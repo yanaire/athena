@@ -3,3 +3,4 @@
 pub mod discovery;
 pub mod manuscript;
 pub mod trial;
+pub mod writing;

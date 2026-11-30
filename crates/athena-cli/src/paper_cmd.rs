@@ -1,0 +1,99 @@
+//! CLI entry point for evidence-bound paper writing stages.
+use athena_core::EngineError;
+use athena_providers::Ollama;
+use athena_research::writing::{self, Input};
+use athena_runtime::CancellationToken;
+use athena_storage::DesktopStore;
+use clap::Subcommand;
+use std::{path::PathBuf, time::Duration};
+
+#[derive(Subcommand)]
+pub(super) enum PaperCommand {
+    /// Run outline, evidence index, draft, refinement and independent review.
+    Write {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        plan_version: u64,
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        planner: String,
+        #[arg(long)]
+        writer: String,
+        #[arg(long)]
+        reviewer: String,
+        /// Pinned discovery or text evidence edition in name@version form.
+        #[arg(long)]
+        source_edition: Vec<String>,
+        #[arg(long, default_value_t = 300)]
+        timeout_seconds: u64,
+    },
+}
+
+fn reference(value: &str) -> Result<(&str, u64), EngineError> {
+    value
+        .rsplit_once('@')
+        .and_then(|(name, version)| {
+            let version = version.parse().ok()?;
+            (!name.is_empty() && version > 0).then_some((name, version))
+        })
+        .ok_or_else(|| EngineError::new("invalid_edition", "Use a name@version source edition."))
+}
+
+pub(super) async fn execute(
+    command: PaperCommand,
+    endpoint: Option<&str>,
+) -> Result<(), EngineError> {
+    match command {
+        PaperCommand::Write {
+            db,
+            project,
+            plan_version,
+            title,
+            model,
+            planner,
+            writer,
+            reviewer,
+            source_edition,
+            timeout_seconds,
+        } => {
+            let sources = source_edition
+                .iter()
+                .map(|value| reference(value))
+                .collect::<Result<Vec<_>, _>>()?;
+            let store = DesktopStore::open(&db, None)?;
+            let provider = Ollama::new(endpoint.unwrap_or("http://127.0.0.1:11434"))?;
+            let cancel = CancellationToken::new();
+            let signal_cancel = cancel.clone();
+            let signal = tokio::spawn(async move {
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    signal_cancel.cancel();
+                }
+            });
+            let outcome = writing::orchestrate(
+                &store,
+                &provider,
+                Input {
+                    project: &project,
+                    plan_version,
+                    title: &title,
+                    model: &model,
+                    planner: &planner,
+                    writer: &writer,
+                    reviewer: &reviewer,
+                    sources: &sources,
+                    timeout: Duration::from_secs(timeout_seconds),
+                },
+                cancel,
+            )
+            .await;
+            signal.abort();
+            super::write_json(&outcome?)
+        }
+    }
+}

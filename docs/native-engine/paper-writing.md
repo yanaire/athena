@@ -1,0 +1,24 @@
+# Native paper writing stages
+
+Athena can run a local writing workflow over a completed numeric reproduction and exact source editions. Assign three distinct project bots. Use an overall or mission bot for planning and evidence indexing, a worker for drafting and revision, and a reviewer for the independent critique.
+
+```sh
+athena-native --endpoint http://127.0.0.1:11434 paper write \
+  --db ./native-data/study.db --project PROJECT --plan-version VERSION \
+  --title "Reproducibility of the sample mean" --model LOCAL_MODEL \
+  --planner PLANNER --writer WRITER --reviewer REVIEWER \
+  --source-edition discovery-crossref.json@1 \
+  --source-edition discovery-arxiv.json@1
+```
+
+The workflow re-assesses the exact trial version before asking a model to write. It freezes the matching worker and reviewer measurements, hypothesis outcome, bot profile revisions, and source version digests. Saved discovery editions provide bibliographic metadata. An explicitly selected plain-text edition contributes a labeled excerpt with its byte range. The index records omitted entries when a bounded selection is needed.
+
+Five separate local model runs produce an outline, literature and evidence index, draft, refined draft, and reviewer response. Each uses an isolated session with tools disabled. A stage sees the frozen evidence and the exact parent artifacts specified in its input. The review receives the exact refined draft, the frozen evidence, and the reviewer role. The receipt identifies each run, bot revision, and parent artifact.
+
+The evidence edition contains factual values from the original tool receipts and fields from the pinned literature editions. Model drafts remain unverified. Unknown numeric evidence labels, a missing measurement citation, an explicit reviewer rejection, or incomplete review coverage produce a rejection. Passing those checks yields `human_review_required`. A stopped model or failed stage yields `incomplete` and retains completed stage outputs. Another invocation creates a new writing receipt.
+
+Export an exact edition with `athena-native research export --edition NAME@VERSION`. The existing `research manuscript` command renders the separate reproducibility report and can compile its TeX.
+
+The staged design follows PaperOrchestra's division of outlining, literature synthesis, writing and refinement. Native Athena adds typed evidence receipts and a distinct reviewer run. [PaperOrchestra publication](https://research.google/pubs/paperorchestra-a-multi-agent-framework-for-automated-ai-research-paper-writing/)
+
+The live arm64 Ollama run used `qwen3:0.6b` and the isolated reproduction of the synthetic samples `[2, 3, 10]`. All five writing stages completed. The reviewer returned an explicit rejection. The evidence edition retains the measured mean of 5.0 and four bibliographic entries from the pinned Crossref and arXiv editions. The stage and artifact digests were checked against the reopened database. [Live receipt](evidence/synthetic-writing.json)

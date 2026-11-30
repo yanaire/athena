@@ -3,7 +3,9 @@
 
 mod bot_cmd;
 mod engineering_cmd;
+mod extension_cmd;
 mod migration_cmd;
+mod paper_cmd;
 mod research_cmd;
 mod schedule_cmd;
 mod tool_cmd;
@@ -183,6 +185,11 @@ enum Command {
         #[command(subcommand)]
         command: engineering_cmd::EngineeringCommand,
     },
+    /// Manage project-scoped declarative packages and pinned research skills.
+    Extension {
+        #[command(subcommand)]
+        command: extension_cmd::ExtensionCommand,
+    },
     /// Create and check a rollback copy of a legacy Athena workspace database.
     Migration {
         #[command(subcommand)]
@@ -210,6 +217,11 @@ enum Command {
     },
     #[command(hide = true)]
     InternalCsvMcp,
+    /// Run a source-pinned local paper writing workflow.
+    Paper {
+        #[command(subcommand)]
+        command: paper_cmd::PaperCommand,
+    },
 }
 
 fn output_failed() -> EngineError {
@@ -256,7 +268,20 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
     };
     match cli.command {
         Command::Schema => write_json(&schemars::schema_for!(Event)),
+        Command::Paper { command } => {
+            if !matches!(cli.provider, ProviderKind::Ollama)
+                || cli.api_key_env.is_some()
+                || cli.api_key_origin.is_some()
+            {
+                return Err(EngineError::new(
+                    "invalid_provider",
+                    "Paper writing uses a local Ollama model.",
+                ));
+            }
+            paper_cmd::execute(command, cli.endpoint.as_deref()).await
+        }
         Command::Engineering { command } => engineering_cmd::execute(command).await,
+        Command::Extension { command } => extension_cmd::execute(command),
         Command::Migration { command } => migration_cmd::execute(command),
         Command::Schedule { command } => schedule_cmd::execute(command),
         Command::Research { command } => {

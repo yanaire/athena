@@ -1,0 +1,341 @@
+{
+  "observation": "Local macOS arm64 Ollama writing run over the bound synthetic experiment.",
+  "provider": "ollama",
+  "model": "qwen3:0.6b",
+  "assessment": {
+    "hypothesis_supported": true,
+    "input": {
+      "media_type": "application/json",
+      "name": "experiment-plan.json",
+      "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+      "run": null,
+      "session": null,
+      "sha256": "2f3db2f19ce9d997ac2a4722aa5108bce3406a996094dc2c76c0c9b124647129",
+      "size": 347,
+      "version": 2
+    },
+    "reproduced": true,
+    "reviewer": {
+      "bot": "check",
+      "call": "ollama-call-0-0",
+      "result": {
+        "count": 3,
+        "max": 10.0,
+        "mean": 5.0,
+        "min": 2.0
+      },
+      "revision": 1,
+      "run": "12b32539-0421-47ed-a133-34a00b16a445-review-run",
+      "session": "12b32539-0421-47ed-a133-34a00b16a445-review",
+      "task": "12b32539-0421-47ed-a133-34a00b16a445-review-task"
+    },
+    "worker": {
+      "bot": "measure",
+      "call": "ollama-call-0-0",
+      "result": {
+        "count": 3,
+        "max": 10.0,
+        "mean": 5.0,
+        "min": 2.0
+      },
+      "revision": 1,
+      "run": "12b32539-0421-47ed-a133-34a00b16a445-measure-run",
+      "session": "12b32539-0421-47ed-a133-34a00b16a445-measure",
+      "task": "12b32539-0421-47ed-a133-34a00b16a445-measure-task"
+    }
+  },
+  "receipt": {
+    "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+    "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-receipt.json",
+    "version": 1,
+    "media_type": "application/json",
+    "session": null,
+    "run": null,
+    "sha256": "7697c090800a7f76b8c6f90b47fff7ba4ab8e959e6a2d21154a3e7b7c4348030",
+    "size": 6918
+  },
+  "frozen_inputs": {
+    "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+    "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-inputs.json",
+    "version": 1,
+    "media_type": "application/json",
+    "session": null,
+    "run": null,
+    "sha256": "0650428c95b7a27efcbbf33d6ecfd2a23886fb931477a741011ceed97a662394",
+    "size": 1967
+  },
+  "evidence": {
+    "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+    "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-evidence.json",
+    "version": 1,
+    "media_type": "application/json",
+    "session": null,
+    "run": null,
+    "sha256": "64c8c21ef4de880de8f8f37b7e9a2371f1eb888935bca164a1ab06899f7454c1",
+    "size": 4357
+  },
+  "sources": [
+    {
+      "media_type": "application/json",
+      "name": "discovery-crossref.json",
+      "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+      "run": null,
+      "session": null,
+      "sha256": "490aab0bfb6ce92af101cfc070b095382fd55ab8885ebe1be6ae798fce4020dd",
+      "size": 5250,
+      "version": 1
+    },
+    {
+      "media_type": "application/json",
+      "name": "discovery-arxiv.json",
+      "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+      "run": null,
+      "session": null,
+      "sha256": "35adc7f5ed36c9d7f300e798cb776d5c3d951f122be6ff12ab3eaa224d8836eb",
+      "size": 1710,
+      "version": 1
+    }
+  ],
+  "result": {
+    "draft_claims_verified": false,
+    "evidence": {
+      "media_type": "application/json",
+      "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-evidence.json",
+      "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+      "run": null,
+      "session": null,
+      "sha256": "64c8c21ef4de880de8f8f37b7e9a2371f1eb888935bca164a1ab06899f7454c1",
+      "size": 4357,
+      "version": 1
+    },
+    "frozen_inputs": {
+      "media_type": "application/json",
+      "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-inputs.json",
+      "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+      "run": null,
+      "session": null,
+      "sha256": "0650428c95b7a27efcbbf33d6ecfd2a23886fb931477a741011ceed97a662394",
+      "size": 1967,
+      "version": 1
+    },
+    "id": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e",
+    "latest_draft": {
+      "media_type": "text/plain",
+      "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine.txt",
+      "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+      "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-run",
+      "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine",
+      "sha256": "84d22a6bb3acb73b60ed1a378b8ceb0b27a6129318df820b030ab77904ac3fa9",
+      "size": 1958,
+      "version": 1
+    },
+    "reason": "reviewer_rejected",
+    "reviewed_draft": {
+      "media_type": "text/plain",
+      "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine.txt",
+      "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+      "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-run",
+      "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine",
+      "sha256": "84d22a6bb3acb73b60ed1a378b8ceb0b27a6129318df820b030ab77904ac3fa9",
+      "size": 1958,
+      "version": 1
+    },
+    "stages": [
+      {
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline-run",
+          "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline",
+          "sha256": "51f19dc7a09dbcef107acbd0c0f27995eb422718de78b7a053a9368ca58ddacd",
+          "size": 848,
+          "version": 1
+        },
+        "bot": "paper-planner",
+        "error": null,
+        "parents": [],
+        "revision": 1,
+        "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline-run",
+        "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline",
+        "stage": "outline",
+        "task": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline-task"
+      },
+      {
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature-run",
+          "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature",
+          "sha256": "3a5c717a6dadd7245d1fa2de96bb4463e2a9c06b88eaea433aebe7e580522325",
+          "size": 761,
+          "version": 1
+        },
+        "bot": "paper-planner",
+        "error": null,
+        "parents": [
+          {
+            "media_type": "text/plain",
+            "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline.txt",
+            "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+            "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline-run",
+            "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline",
+            "sha256": "51f19dc7a09dbcef107acbd0c0f27995eb422718de78b7a053a9368ca58ddacd",
+            "size": 848,
+            "version": 1
+          }
+        ],
+        "revision": 1,
+        "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature-run",
+        "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature",
+        "stage": "literature",
+        "task": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature-task"
+      },
+      {
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft-run",
+          "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft",
+          "sha256": "925a0f9236887a41fc1cce4a708e3aa48a465ded5212238e047d528d282cc978",
+          "size": 1963,
+          "version": 1
+        },
+        "bot": "paper-writer",
+        "error": null,
+        "parents": [
+          {
+            "media_type": "text/plain",
+            "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline.txt",
+            "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+            "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline-run",
+            "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline",
+            "sha256": "51f19dc7a09dbcef107acbd0c0f27995eb422718de78b7a053a9368ca58ddacd",
+            "size": 848,
+            "version": 1
+          },
+          {
+            "media_type": "text/plain",
+            "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature.txt",
+            "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+            "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature-run",
+            "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature",
+            "sha256": "3a5c717a6dadd7245d1fa2de96bb4463e2a9c06b88eaea433aebe7e580522325",
+            "size": 761,
+            "version": 1
+          }
+        ],
+        "revision": 1,
+        "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft-run",
+        "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft",
+        "stage": "draft",
+        "task": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft-task"
+      },
+      {
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-run",
+          "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine",
+          "sha256": "84d22a6bb3acb73b60ed1a378b8ceb0b27a6129318df820b030ab77904ac3fa9",
+          "size": 1958,
+          "version": 1
+        },
+        "bot": "paper-writer",
+        "error": null,
+        "parents": [
+          {
+            "media_type": "text/plain",
+            "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature.txt",
+            "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+            "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature-run",
+            "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature",
+            "sha256": "3a5c717a6dadd7245d1fa2de96bb4463e2a9c06b88eaea433aebe7e580522325",
+            "size": 761,
+            "version": 1
+          },
+          {
+            "media_type": "text/plain",
+            "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft.txt",
+            "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+            "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft-run",
+            "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft",
+            "sha256": "925a0f9236887a41fc1cce4a708e3aa48a465ded5212238e047d528d282cc978",
+            "size": 1963,
+            "version": 1
+          }
+        ],
+        "revision": 1,
+        "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-run",
+        "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine",
+        "stage": "refine",
+        "task": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-task"
+      },
+      {
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review-run",
+          "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review",
+          "sha256": "e2e527574f4cf51ae2f5fd04ef4215c4378d36dcf13abcabfe608d1c6699decc",
+          "size": 882,
+          "version": 1
+        },
+        "bot": "paper-reviewer",
+        "error": null,
+        "parents": [
+          {
+            "media_type": "text/plain",
+            "name": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine.txt",
+            "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+            "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-run",
+            "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine",
+            "sha256": "84d22a6bb3acb73b60ed1a378b8ceb0b27a6129318df820b030ab77904ac3fa9",
+            "size": 1958,
+            "version": 1
+          }
+        ],
+        "revision": 1,
+        "run": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review-run",
+        "session": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review",
+        "stage": "review",
+        "task": "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review-task"
+      }
+    ],
+    "status": "rejected"
+  },
+  "plan": {
+    "id": "12b32539-0421-47ed-a133-34a00b16a445",
+    "input": {
+      "expected_mean": 5.0,
+      "goal": "Does the arithmetic mean of the synthetic vector equal the registered target?",
+      "model": "qwen3:0.6b",
+      "reviewer": "check",
+      "synthetic": true,
+      "tolerance": 1e-06,
+      "units": "arbitrary units",
+      "values": [
+        2.0,
+        3.0,
+        10.0
+      ],
+      "worker": "measure"
+    },
+    "reviewer_revision": 1,
+    "worker_revision": 1
+  },
+  "exact_utf8_editions": {
+    "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-receipt.json": "{\"draft_claims_verified\":false,\"evidence\":{\"media_type\":\"application/json\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-evidence.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"64c8c21ef4de880de8f8f37b7e9a2371f1eb888935bca164a1ab06899f7454c1\",\"size\":4357,\"version\":1},\"frozen_inputs\":{\"media_type\":\"application/json\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-inputs.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"0650428c95b7a27efcbbf33d6ecfd2a23886fb931477a741011ceed97a662394\",\"size\":1967,\"version\":1},\"id\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e\",\"latest_draft\":{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine\",\"sha256\":\"84d22a6bb3acb73b60ed1a378b8ceb0b27a6129318df820b030ab77904ac3fa9\",\"size\":1958,\"version\":1},\"reason\":\"reviewer_rejected\",\"reviewed_draft\":{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine\",\"sha256\":\"84d22a6bb3acb73b60ed1a378b8ceb0b27a6129318df820b030ab77904ac3fa9\",\"size\":1958,\"version\":1},\"stages\":[{\"artifact\":{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline\",\"sha256\":\"51f19dc7a09dbcef107acbd0c0f27995eb422718de78b7a053a9368ca58ddacd\",\"size\":848,\"version\":1},\"bot\":\"paper-planner\",\"error\":null,\"parents\":[],\"revision\":1,\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline\",\"stage\":\"outline\",\"task\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline-task\"},{\"artifact\":{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature\",\"sha256\":\"3a5c717a6dadd7245d1fa2de96bb4463e2a9c06b88eaea433aebe7e580522325\",\"size\":761,\"version\":1},\"bot\":\"paper-planner\",\"error\":null,\"parents\":[{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline\",\"sha256\":\"51f19dc7a09dbcef107acbd0c0f27995eb422718de78b7a053a9368ca58ddacd\",\"size\":848,\"version\":1}],\"revision\":1,\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature\",\"stage\":\"literature\",\"task\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature-task\"},{\"artifact\":{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft\",\"sha256\":\"925a0f9236887a41fc1cce4a708e3aa48a465ded5212238e047d528d282cc978\",\"size\":1963,\"version\":1},\"bot\":\"paper-writer\",\"error\":null,\"parents\":[{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline\",\"sha256\":\"51f19dc7a09dbcef107acbd0c0f27995eb422718de78b7a053a9368ca58ddacd\",\"size\":848,\"version\":1},{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature\",\"sha256\":\"3a5c717a6dadd7245d1fa2de96bb4463e2a9c06b88eaea433aebe7e580522325\",\"size\":761,\"version\":1}],\"revision\":1,\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft\",\"stage\":\"draft\",\"task\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft-task\"},{\"artifact\":{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine\",\"sha256\":\"84d22a6bb3acb73b60ed1a378b8ceb0b27a6129318df820b030ab77904ac3fa9\",\"size\":1958,\"version\":1},\"bot\":\"paper-writer\",\"error\":null,\"parents\":[{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature\",\"sha256\":\"3a5c717a6dadd7245d1fa2de96bb4463e2a9c06b88eaea433aebe7e580522325\",\"size\":761,\"version\":1},{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft\",\"sha256\":\"925a0f9236887a41fc1cce4a708e3aa48a465ded5212238e047d528d282cc978\",\"size\":1963,\"version\":1}],\"revision\":1,\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine\",\"stage\":\"refine\",\"task\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-task\"},{\"artifact\":{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review\",\"sha256\":\"e2e527574f4cf51ae2f5fd04ef4215c4378d36dcf13abcabfe608d1c6699decc\",\"size\":882,\"version\":1},\"bot\":\"paper-reviewer\",\"error\":null,\"parents\":[{\"media_type\":\"text/plain\",\"name\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine.txt\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine\",\"sha256\":\"84d22a6bb3acb73b60ed1a378b8ceb0b27a6129318df820b030ab77904ac3fa9\",\"size\":1958,\"version\":1}],\"revision\":1,\"run\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review-run\",\"session\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review\",\"stage\":\"review\",\"task\":\"paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review-task\"}],\"status\":\"rejected\"}",
+    "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-inputs.json": "{\"assessment\":{\"hypothesis_supported\":true,\"input\":{\"media_type\":\"application/json\",\"name\":\"experiment-plan.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"2f3db2f19ce9d997ac2a4722aa5108bce3406a996094dc2c76c0c9b124647129\",\"size\":347,\"version\":2},\"reproduced\":true,\"reviewer\":{\"bot\":\"check\",\"call\":\"ollama-call-0-0\",\"result\":{\"count\":3,\"max\":10.0,\"mean\":5.0,\"min\":2.0},\"revision\":1,\"run\":\"12b32539-0421-47ed-a133-34a00b16a445-review-run\",\"session\":\"12b32539-0421-47ed-a133-34a00b16a445-review\",\"task\":\"12b32539-0421-47ed-a133-34a00b16a445-review-task\"},\"worker\":{\"bot\":\"measure\",\"call\":\"ollama-call-0-0\",\"result\":{\"count\":3,\"max\":10.0,\"mean\":5.0,\"min\":2.0},\"revision\":1,\"run\":\"12b32539-0421-47ed-a133-34a00b16a445-measure-run\",\"session\":\"12b32539-0421-47ed-a133-34a00b16a445-measure\",\"task\":\"12b32539-0421-47ed-a133-34a00b16a445-measure-task\"}},\"model\":\"qwen3:0.6b\",\"plan\":{\"id\":\"12b32539-0421-47ed-a133-34a00b16a445\",\"input\":{\"expected_mean\":5.0,\"goal\":\"Does the arithmetic mean of the synthetic vector equal the registered target?\",\"model\":\"qwen3:0.6b\",\"reviewer\":\"check\",\"synthetic\":true,\"tolerance\":1e-6,\"units\":\"arbitrary units\",\"values\":[2.0,3.0,10.0],\"worker\":\"measure\"},\"reviewer_revision\":1,\"worker_revision\":1},\"planner\":{\"id\":\"paper-planner\",\"revision\":1},\"provider\":\"ollama\",\"reviewer\":{\"id\":\"paper-reviewer\",\"revision\":1},\"sources\":[{\"media_type\":\"application/json\",\"name\":\"discovery-crossref.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"490aab0bfb6ce92af101cfc070b095382fd55ab8885ebe1be6ae798fce4020dd\",\"size\":5250,\"version\":1},{\"media_type\":\"application/json\",\"name\":\"discovery-arxiv.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"35adc7f5ed36c9d7f300e798cb776d5c3d951f122be6ff12ab3eaa224d8836eb\",\"size\":1710,\"version\":1}],\"title\":\"Reproducibility of a synthetic sample mean\",\"writer\":{\"id\":\"paper-writer\",\"revision\":1}}",
+    "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-evidence.json": "{\"measurement\":{\"facts\":{\"count\":3,\"expected_mean\":5.0,\"goal\":\"Does the arithmetic mean of the synthetic vector equal the registered target?\",\"hypothesis_supported\":true,\"maximum\":10.0,\"mean\":5.0,\"minimum\":2.0,\"reproduced\":true,\"synthetic\":true,\"tolerance\":1e-6,\"units\":\"arbitrary units\"},\"input\":{\"media_type\":\"application/json\",\"name\":\"experiment-plan.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"2f3db2f19ce9d997ac2a4722aa5108bce3406a996094dc2c76c0c9b124647129\",\"size\":347,\"version\":2},\"label\":\"E1\",\"reviewer\":{\"bot\":\"check\",\"call\":\"ollama-call-0-0\",\"result\":{\"count\":3,\"max\":10.0,\"mean\":5.0,\"min\":2.0},\"revision\":1,\"run\":\"12b32539-0421-47ed-a133-34a00b16a445-review-run\",\"session\":\"12b32539-0421-47ed-a133-34a00b16a445-review\",\"task\":\"12b32539-0421-47ed-a133-34a00b16a445-review-task\"},\"worker\":{\"bot\":\"measure\",\"call\":\"ollama-call-0-0\",\"result\":{\"count\":3,\"max\":10.0,\"mean\":5.0,\"min\":2.0},\"revision\":1,\"run\":\"12b32539-0421-47ed-a133-34a00b16a445-measure-run\",\"session\":\"12b32539-0421-47ed-a133-34a00b16a445-measure\",\"task\":\"12b32539-0421-47ed-a133-34a00b16a445-measure-task\"}},\"sources\":{\"editions\":[{\"media_type\":\"application/json\",\"name\":\"discovery-crossref.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"490aab0bfb6ce92af101cfc070b095382fd55ab8885ebe1be6ae798fce4020dd\",\"size\":5250,\"version\":1},{\"media_type\":\"application/json\",\"name\":\"discovery-arxiv.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"35adc7f5ed36c9d7f300e798cb776d5c3d951f122be6ff12ab3eaa224d8836eb\",\"size\":1710,\"version\":1}],\"index\":[{\"coverage\":\"bibliographic_metadata\",\"edition\":{\"media_type\":\"application/json\",\"name\":\"discovery-crossref.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"490aab0bfb6ce92af101cfc070b095382fd55ab8885ebe1be6ae798fce4020dd\",\"size\":5250,\"version\":1},\"label\":\"E2\",\"locator\":\"/papers/0\",\"material\":{\"authors\":[\"Hediyeh-Zadeh, Soroor\",\"Davis, Melissa J.\"],\"doi\":\"10.7490/f1000research.1113332.1\",\"id\":\"10.7490/f1000research.1113332.1\",\"oa_url\":null,\"provider\":\"crossref\",\"title\":\"Computational workflows for research students: towards a reproducible research\",\"year\":2016}},{\"coverage\":\"bibliographic_metadata\",\"edition\":{\"media_type\":\"application/json\",\"name\":\"discovery-crossref.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"490aab0bfb6ce92af101cfc070b095382fd55ab8885ebe1be6ae798fce4020dd\",\"size\":5250,\"version\":1},\"label\":\"E3\",\"locator\":\"/papers/1\",\"material\":{\"authors\":[\"Bhadani, Rahul\"],\"doi\":\"10.22541/au.174965568.86721412/v1\",\"id\":\"10.22541/au.174965568.86721412/v1\",\"oa_url\":null,\"provider\":\"crossref\",\"title\":\"Reproducible Science In Intelligent Transportation Research: Lessons from Computational Biology and Bioinformatics\",\"year\":2025}},{\"coverage\":\"bibliographic_metadata\",\"edition\":{\"media_type\":\"application/json\",\"name\":\"discovery-arxiv.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"35adc7f5ed36c9d7f300e798cb776d5c3d951f122be6ff12ab3eaa224d8836eb\",\"size\":1710,\"version\":1},\"label\":\"E4\",\"locator\":\"/papers/0\",\"material\":{\"authors\":[\"Jesse H. Krijthe\",\"Marco Loog\"],\"doi\":null,\"id\":\"http://arxiv.org/abs/1612.08650v1\",\"oa_url\":null,\"provider\":\"arxiv\",\"title\":\"Reproducible Pattern Recognition Research: The Case of Optimistic SSL\",\"year\":2016}},{\"coverage\":\"bibliographic_metadata\",\"edition\":{\"media_type\":\"application/json\",\"name\":\"discovery-arxiv.json\",\"project\":\"39661a15-395b-4ae0-baeb-c6df164810bb\",\"run\":null,\"session\":null,\"sha256\":\"35adc7f5ed36c9d7f300e798cb776d5c3d951f122be6ff12ab3eaa224d8836eb\",\"size\":1710,\"version\":1},\"label\":\"E5\",\"locator\":\"/papers/1\",\"material\":{\"authors\":[\"Sylwester Arabas\",\"Michael R. Bareford\",\"Lakshitha R. de Silva\",\"Ian P. Gent\",\"Benjamin M. Gorman\",\"Masih Hajiarabderkani\",\"Tristan Henderson\",\"Luke Hutton\",\"Alexander Konovalov\",\"Lars Kotthoff\",\"Ciaran McCreesh\",\"Miguel A. Nacenta\",\"Ruma R. Paul\",\"Karen E. J. Petrie\",\"Abdul Razaq\",\"Daniël Reijsbergen\",\"Kenji Takeda\"],\"doi\":null,\"id\":\"http://arxiv.org/abs/1408.2123v2\",\"oa_url\":null,\"provider\":\"arxiv\",\"title\":\"Case Studies and Challenges in Reproducibility in the Computational Sciences\",\"year\":2014}}],\"omitted_records\":0},\"title\":\"Reproducibility of a synthetic sample mean\"}",
+    "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-outline.txt": "\n\n**IMRAD Outline for the Study on Reproducibility of a Synthetic Sample Mean**\n\nThe study investigates the reproducibility of a synthetic sample mean, supported by evidence from computational workflows and research literature. [E1] indicates that the arithmetic mean of the synthetic vector is expected to equal the registered target, with a mean of 5.0 and a tolerance of 1e-6. [E2] and [E3] provide evidence for computational reproducibility. The study also acknowledges limitations, such as the reliance on synthetic data and potential biases in the tested models. [E4] highlights the challenges in maintaining reproducibility in pattern recognition research, while [E5] references case studies from computational sciences. The title of the study, \"Reproducibility of a synthetic sample mean,\" encapsulates the research focus.\n\nWord count: 120.",
+    "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-literature.txt": "\n\n**Literature and Evidence Index for \"Reproducibility of a synthetic sample mean\"**  \n[**E1**] states that the arithmetic mean of the synthetic vector is expected to equal the registered target, with a mean of 5.0 and a tolerance of 1e-6. This evidence supports the claim of reproducibility.  \n\n**[E2]** and **[E3]** provide evidence for computational reproducibility. The study acknowledges limitations, such as the reliance on synthetic data and potential biases in the tested models.  \n\n**[E4]** highlights challenges in maintaining reproducibility in pattern recognition research, while **[E5]** references case studies from computational sciences. The study, titled \"Reproducibility of a synthetic sample mean,\" encapsulates the focus.  \n\nWord count: 120.",
+    "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-draft.txt": "\n\n**Title**: Reproducibility of a synthetic sample mean  \n\n**Introduction**  \nThe reproducibility of a synthetic sample mean is a critical aspect of computational research. This study investigates whether the arithmetic mean of a synthetic vector aligns with a registered target, supported by evidence from computational workflows and research literature. [E1] indicates that the expected mean of the synthetic vector is 5.0 with a tolerance of 1e-6, and [E2] and [E3] provide evidence for reproducibility. The study acknowledges limitations, such as the reliance on synthetic data and potential biases in the tested models. [E4] highlights challenges in maintaining reproducibility in pattern recognition research, while [E5] references case studies from computational sciences. The title of the study, \"Reproducibility of a synthetic sample mean,\" encapsulates the research focus.  \n\n**Methods**  \nThe study employed computational workflows to generate synthetic vectors, as described in [E2]. The synthetic vectors were generated using statistical methods, ensuring reproducibility. The tested models were evaluated for their ability to produce consistent results, as detailed in [E1].  \n\n**Results**  \nThe arithmetic mean of the synthetic vector was found to be 5.0, within the expected tolerance. [E1] confirms this result, while [E3] supports the reproducibility of the computational methods used.  \n\n**Discussion**  \nThe findings support the claim that the arithmetic mean of the synthetic vector aligns with the registered target, as confirmed by [E1]. However, the study acknowledges the limitations of relying on synthetic data and potential biases in the models. [E4] emphasizes the challenges in maintaining reproducibility in pattern recognition research, while [E5] references case studies from computational sciences. This research contributes to understanding the reliability of computational methods in scientific inquiry.  \n\n**Word count**: 120.",
+    "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-refine.txt": "\n\n**Revised Paper**\n\n**Title**: Reproducibility of a synthetic sample mean  \n\n**Introduction**  \nThe reproducibility of a synthetic sample mean is a critical aspect of computational research. This study investigates whether the arithmetic mean of a synthetic vector aligns with a registered target, supported by evidence from computational workflows and research literature. [E1] states that the expected mean of the synthetic vector is 5.0 with a tolerance of 1e-6, and [E2] and [E3] provide evidence for computational reproducibility. The study acknowledges limitations, such as the reliance on synthetic data and potential biases in the tested models. [E4] highlights challenges in maintaining reproducibility in pattern recognition research, while [E5] references case studies from computational sciences. The title of the study, \"Reproducibility of a synthetic sample mean,\" encapsulates the research focus.  \n\n**Methods**  \nThe study employed computational workflows as described in [E2]. Synthetic vectors were generated using statistical methods, ensuring reproducibility. The tested models were evaluated for their ability to produce consistent results, as detailed in [E1].  \n\n**Results**  \nThe arithmetic mean of the synthetic vector was found to be 5.0, within the expected tolerance. [E1] confirms this result, while [E3] supports the reproducibility of the computational methods used.  \n\n**Discussion**  \nThe findings support the claim that the arithmetic mean of the synthetic vector aligns with the registered target, as confirmed by [E1]. However, the study acknowledges the limitations of relying on synthetic data and potential biases in the models. [E4] emphasizes the challenges in maintaining reproducibility in pattern recognition research, while [E5] references case studies from computational sciences. This research contributes to understanding the reliability of computational methods in scientific inquiry.  \n\n**Word count**: 120.",
+    "paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e-review.txt": "\n\n```json\n{\n  \"verdict\": \"reject\",\n  \"checked\": [\n    \"E1\",\n    \"E2\",\n    \"E3\",\n    \"E4\",\n    \"E5\"\n  ],\n  \"issues\": [\n    \"The arithmetic mean of the synthetic vector was found to be 5.0, within the expected tolerance. [E1] confirms this result, while [E3] supports the reproducibility of the computational methods used. However, [E4] highlights challenges in maintaining reproducibility in pattern recognition research, and [E5] references case studies from computational sciences. The title of the study, \\\"Reproducibility of a synthetic sample mean,\\\" encapsulates the research focus.\",\n    \"The study acknowledges limitations, such as the reliance on synthetic data and potential biases in the tested models. [E4] emphasizes the challenges in maintaining reproducibility in pattern recognition research, while [E5] references case studies from computational sciences.\"\n  ]\n}\n```"
+  }
+}
