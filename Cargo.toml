@@ -6,6 +6,7 @@ members = [
     "crates/athena-storage",
     "crates/athena-runtime",
     "crates/athena-cli",
+    "crates/athena-research",
     "crates/athena-tooling",
 ]
 # The separately shipped binaries retain their pinned toolchains and lockfiles.

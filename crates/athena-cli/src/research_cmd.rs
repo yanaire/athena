@@ -1,0 +1,271 @@
+//! Research commands operate on the same native projects and immutable editions as the desktop.
+use athena_core::EngineError;
+use athena_research::discovery::{self, Credentials, Search};
+use athena_research::trial::{self, PlanInput};
+use athena_storage::DesktopStore;
+use clap::Subcommand;
+use std::{io::Write, path::PathBuf};
+use uuid::Uuid;
+
+#[derive(Subcommand)]
+pub enum ResearchCommand {
+    /// Create a project and return its persistent identifier.
+    Project {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        name: String,
+    },
+    /// Search a named source (Unpaywall accepts a DOI). Publish the metadata in this project.
+    Search {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long,value_parser=["crossref","openalex","semantic-scholar","arxiv","pubmed","europe-pmc","unpaywall"])]
+        source: String,
+        #[arg(long)]
+        query: String,
+        #[arg(long, default_value_t = 5)]
+        limit: usize,
+        /// Contact sent exclusively to Unpaywall.
+        #[arg(long)]
+        contact: Option<String>,
+        /// Send an explicitly selected environment variable only to this source.
+        #[arg(long)]
+        key_env: Option<String>,
+    },
+    /// Freeze a numeric experiment and its worker/reviewer profile revisions. Reads PlanInput JSON from stdin.
+    Plan {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+    },
+    /// Run (or resume) the worker and a blinded reviewer on the frozen input.
+    Reproduce {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        plan_version: u64,
+    },
+    /// Compile a reproducibility report for an already executed paired experiment.
+    Manuscript {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        plan_version: u64,
+        #[arg(long)]
+        source_edition: Vec<String>,
+        #[arg(long)]
+        output_parent: PathBuf,
+        #[arg(long)]
+        compile: bool,
+    },
+    /// Merge one or more pinned discovery editions into BibTeX; pass name@version.
+    Bibliography {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long, required = true)]
+        edition: Vec<String>,
+    },
+    /// Verify the saved digest and export one edition to a new local file.
+    Export {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        edition: String,
+        #[arg(long)]
+        output: PathBuf,
+    },
+}
+fn reference(value: &str) -> Result<(&str, u64), EngineError> {
+    value
+        .rsplit_once('@')
+        .and_then(|(name, v)| Some((name, v.parse().ok()?)))
+        .filter(|(n, v)| !n.is_empty() && *v > 0)
+        .ok_or_else(|| {
+            EngineError::new(
+                "invalid_edition",
+                "Use a name@version publication reference.",
+            )
+        })
+}
+pub async fn execute(command: ResearchCommand, endpoint: Option<&str>) -> Result<(), EngineError> {
+    match command {
+        ResearchCommand::Project { db, name } => {
+            let store = DesktopStore::open(&db, None)?;
+            super::write_json(&store.create_project(&Uuid::new_v4().to_string(), &name)?)
+        }
+        ResearchCommand::Search {
+            db,
+            project,
+            source,
+            query,
+            limit,
+            contact,
+            key_env,
+        } => {
+            let store = DesktopStore::open(&db, None)?;
+            store.require_project(&project)?;
+            if key_env.is_some() && !matches!(source.as_str(), "openalex" | "semantic-scholar") {
+                return Err(EngineError::new(
+                    "unsupported_auth",
+                    "This adapter does not accept a key.",
+                ));
+            }
+            let key = key_env
+                .map(|name| {
+                    std::env::var(name).map_err(|_| {
+                        EngineError::new("missing_key", "The selected key is unavailable.")
+                    })
+                })
+                .transpose()?;
+            let data = discovery::search(
+                &source,
+                &query,
+                limit,
+                Credentials {
+                    contact: contact.as_deref(),
+                    openalex_key: key.as_deref(),
+                    semantic_key: key.as_deref(),
+                },
+            )
+            .await?;
+            let bytes = serde_json::to_vec(&data).map_err(|_| super::output_failed())?;
+            let receipt = store.publish(
+                &project,
+                &format!("discovery-{source}.json"),
+                "application/json",
+                None,
+                &bytes,
+            )?;
+            super::write_json(&serde_json::json!({"receipt":receipt,"count":data.papers.len()}))
+        }
+        ResearchCommand::Plan { db, project } => {
+            let input: PlanInput = serde_json::from_str(&super::read_prompt(None, 16 * 1024)?)
+                .map_err(|_| {
+                    EngineError::new(
+                        "invalid_plan",
+                        "Supply a JSON numeric experiment plan on stdin.",
+                    )
+                })?;
+            super::write_json(&trial::plan(
+                &DesktopStore::open(&db, None)?,
+                &project,
+                input,
+            )?)
+        }
+        ResearchCommand::Reproduce {
+            db,
+            project,
+            plan_version,
+        } => {
+            let store = DesktopStore::open(&db, None)?;
+            let cancel = athena_runtime::CancellationToken::new();
+            let signal = cancel.clone();
+            let signal_task = tokio::spawn(async move {
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    signal.cancel()
+                }
+            });
+            let outcome = trial::reproduce(
+                &store,
+                &project,
+                plan_version,
+                endpoint.unwrap_or("http://127.0.0.1:11434"),
+                cancel,
+            )
+            .await;
+            signal_task.abort();
+            super::write_json(&outcome?)
+        }
+        ResearchCommand::Manuscript {
+            db,
+            project,
+            plan_version,
+            source_edition,
+            output_parent,
+            compile,
+        } => {
+            let store = DesktopStore::open(&db, None)?;
+            let sources = source_edition
+                .iter()
+                .map(|v| reference(v))
+                .collect::<Result<Vec<_>, _>>()?;
+            let out = athena_research::manuscript::render(
+                &store,
+                &project,
+                plan_version,
+                &sources,
+                &output_parent,
+                compile,
+            )?;
+            super::write_json(&out)
+        }
+        ResearchCommand::Bibliography {
+            db,
+            project,
+            edition,
+        } => {
+            if edition.len() > 32 {
+                return Err(EngineError::new(
+                    "edition_limit",
+                    "Select up to 32 editions.",
+                ));
+            }
+            let store = DesktopStore::open(&db, None)?;
+            let mut batches = Vec::new();
+            for spec in edition {
+                let (n, v) = reference(&spec)?;
+                let (_, bytes) = store.publication(&project, n, v)?;
+                let batch: Search = serde_json::from_slice(&bytes).map_err(|_| {
+                    EngineError::new("invalid_metadata", "Expected a literature search edition.")
+                })?;
+                batches.push(batch);
+            }
+            let bib = discovery::bibliography(&batches);
+            super::write_json(&store.publish(
+                &project,
+                "references.bib",
+                "application/x-bibtex",
+                None,
+                bib.as_bytes(),
+            )?)
+        }
+        ResearchCommand::Export {
+            db,
+            project,
+            edition,
+            output,
+        } => {
+            let (n, v) = reference(&edition)?;
+            let store = DesktopStore::open(&db, None)?;
+            let (receipt, bytes) = store.publication(&project, n, v)?;
+            let err = || {
+                EngineError::new(
+                    "export_failed",
+                    "Use a new filename in an existing writable directory.",
+                )
+            };
+            let parent = output
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new("."));
+            let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|_| err())?;
+            tmp.write_all(&bytes)
+                .and_then(|_| tmp.as_file().sync_all())
+                .map_err(|_| err())?;
+            tmp.persist_noclobber(&output).map_err(|_| err())?;
+            super::write_json(&receipt)
+        }
+    }
+}

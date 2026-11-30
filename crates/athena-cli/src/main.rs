@@ -214,7 +214,9 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
         Command::Schema => write_json(&schemars::schema_for!(Event)),
         Command::Migration { command } => migration_cmd::execute(command),
         Command::Schedule { command } => schedule_cmd::execute(command),
-        Command::Research { command } => research_cmd::execute(command).await,
+        Command::Research { command } => {
+            research_cmd::execute(command, cli.endpoint.as_deref()).await
+        }
         Command::Bot { command } => bot_cmd::execute(command, configure).await,
         Command::Tool { command } => tool_cmd::execute(command).await,
         Command::InternalCsvMcp => {
