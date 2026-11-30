@@ -318,3 +318,102 @@ fn local_named_presets_require_explicit_loopback_bases_and_refuse_keys() {
         }
     }
 }
+
+#[test]
+fn azure_cli_requires_a_matching_resource_binding_and_a_deployment_name() {
+    let root = tempfile::tempdir().unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_athena-native"))
+            .current_dir(root.path())
+            .env("ATHENA_AZURE_FIXTURE_KEY", "synthetic-key")
+            .args(["--provider", "azure", "capabilities"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let origin = "https://study-23.services.ai.azure.com";
+    let endpoint = "https://study-23.services.ai.azure.com/openai/v1/";
+    let valid = invoke(&[
+        "--endpoint",
+        endpoint,
+        "--api-key-env",
+        "ATHENA_AZURE_FIXTURE_KEY",
+        "--api-key-origin",
+        origin,
+        "--model",
+        "Study_4.1-Blue",
+    ]);
+    let caps: Value = serde_json::from_str(&stdout(valid)).unwrap();
+    assert_eq!(caps["model"], "Study_4.1-Blue");
+    assert_eq!(caps["model_capabilities_verified"], false);
+    for (options, code) in [
+        (&["--model", "deployed"][..], "invalid_endpoint"),
+        (
+            &[
+                "--endpoint",
+                endpoint,
+                "--api-key-env",
+                "ATHENA_AZURE_FIXTURE_KEY",
+                "--model",
+                "deployed",
+            ][..],
+            "invalid_credentials",
+        ),
+        (
+            &[
+                "--endpoint",
+                endpoint,
+                "--api-key-origin",
+                origin,
+                "--model",
+                "deployed",
+            ][..],
+            "invalid_credentials",
+        ),
+        (
+            &[
+                "--endpoint",
+                endpoint,
+                "--api-key-env",
+                "ATHENA_AZURE_FIXTURE_KEY",
+                "--api-key-origin",
+                "https://another.services.ai.azure.com",
+                "--model",
+                "deployed",
+            ][..],
+            "credential_origin_mismatch",
+        ),
+        (
+            &[
+                "--endpoint",
+                "https://eastus.api.cognitive.microsoft.com/openai/v1",
+                "--api-key-env",
+                "ATHENA_AZURE_FIXTURE_KEY",
+                "--api-key-origin",
+                origin,
+                "--model",
+                "deployed",
+            ][..],
+            "invalid_endpoint",
+        ),
+        (
+            &[
+                "--endpoint",
+                endpoint,
+                "--api-key-env",
+                "ATHENA_AZURE_FIXTURE_KEY",
+                "--api-key-origin",
+                origin,
+                "--model",
+                "other%2Fdeployment",
+            ][..],
+            "invalid_model",
+        ),
+    ] {
+        let result = invoke(options);
+        assert!(!result.status.success());
+        let error: Value = serde_json::from_slice(&result.stderr).unwrap();
+        assert_eq!(error["code"], code);
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("synthetic-key"));
+    }
+}

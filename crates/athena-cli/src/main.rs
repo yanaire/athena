@@ -32,13 +32,13 @@ struct Cli {
     /// Provider protocol for model discovery and runs.
     #[arg(long, global = true, value_enum, default_value = "ollama")]
     provider: ProviderKind,
-    /// Loopback Ollama origin or explicit API base for a local or generic Chat Completions provider.
+    /// Explicit API base for Ollama, local, generic, or Azure Chat Completions.
     #[arg(long, global = true)]
     endpoint: Option<String>,
     /// Explicit environment variable containing the selected provider's API key.
     #[arg(long, global = true, value_name = "VAR")]
     api_key_env: Option<String>,
-    /// HTTPS origin separately bound to a generic compatible bearer token.
+    /// HTTPS origin separately bound to a generic bearer token or Azure API key.
     #[arg(long, global = true, value_name = "HTTPS_ORIGIN")]
     api_key_origin: Option<String>,
     #[command(subcommand)]
@@ -52,6 +52,7 @@ enum ProviderKind {
     OpenAiCompatible,
     #[value(name = "openai-chat-completions", alias = "openai")]
     OpenAiChatCompletions,
+    Azure,
     #[value(name = "openrouter")]
     OpenRouter,
     #[value(name = "deepseek")]
@@ -140,6 +141,22 @@ impl ConfiguredProvider {
                 )?))
             }
             ProviderKind::OpenAiChatCompletions => compatible(ChatCompletionsPreset::OpenAi),
+            ProviderKind::Azure => {
+                let endpoint = endpoint.ok_or_else(|| {
+                    EngineError::new(
+                        "invalid_endpoint",
+                        "Specify the Azure resource origin or /openai/v1 base with --endpoint",
+                    )
+                })?;
+                let Some((key_env, origin)) = api_key_env.zip(api_key_origin) else {
+                    return Err(EngineError::new(
+                        "invalid_credentials",
+                        "Provide --api-key-env and --api-key-origin for the Azure resource API key",
+                    ));
+                };
+                OpenAiCompatible::for_azure(endpoint, origin, &read_key(key_env)?)
+                    .map(Self::OpenAiCompatible)
+            }
             ProviderKind::OpenRouter => compatible(ChatCompletionsPreset::OpenRouter),
             ProviderKind::DeepSeek => compatible(ChatCompletionsPreset::DeepSeek),
             ProviderKind::Xai => compatible(ChatCompletionsPreset::Xai),
@@ -190,11 +207,12 @@ fn read_key(name: &str) -> Result<String, EngineError> {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List model IDs returned by the configured provider.
+    /// List catalog model IDs returned by the configured provider.
     Models,
     /// Report protocol features and available model capability metadata.
     Capabilities {
         #[arg(long)]
+        /// Model ID or, for Azure, your exact deployment name.
         model: String,
     },
     /// Stream durable JSON events for one new turn. Reads the prompt from stdin if omitted.
@@ -208,6 +226,7 @@ enum Command {
         #[arg(long)]
         session: String,
         #[arg(long)]
+        /// Model ID or, for Azure, your exact deployment name.
         model: String,
         #[arg(long)]
         prompt: Option<String>,

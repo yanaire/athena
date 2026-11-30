@@ -16,8 +16,15 @@ const MAX_METADATA: usize = 2 << 20;
 pub struct OpenAiCompatible {
     base: Url,
     http: Client,
-    authorization: Option<header::HeaderValue>,
-    preset: Option<ChatCompletionsPreset>,
+    credential: Option<(header::HeaderName, header::HeaderValue)>,
+    selection: Selection,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Generic,
+    Preset(ChatCompletionsPreset),
+    Azure,
 }
 
 pub struct BoundBearer<'a> {
@@ -143,6 +150,51 @@ fn validate_model(model: &str) -> Result<(), EngineError> {
     Ok(())
 }
 
+fn azure_resource_host(input: &str, allow_api_base: bool) -> Option<String> {
+    // Check raw URL components before any normalization of escapes or dot segments.
+    let input = input.strip_prefix("https://")?;
+    let (authority, path) = input.split_once('/').unwrap_or((input, ""));
+    if !(path.is_empty() || allow_api_base && matches!(path, "openai/v1" | "openai/v1/")) {
+        return None;
+    }
+    if authority.len() > 63 + ".services.ai.azure.com".len() + ":443".len() {
+        return None;
+    }
+    let host = authority
+        .strip_suffix(":443")
+        .unwrap_or(authority)
+        .to_ascii_lowercase();
+    let resource = host
+        .strip_suffix(".openai.azure.com")
+        .or_else(|| host.strip_suffix(".services.ai.azure.com"))?;
+    if !(2..=63).contains(&resource.len())
+        || !resource.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !resource.ends_with(|c: char| c.is_ascii_alphanumeric())
+        || !resource
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    {
+        return None;
+    }
+    Some(host)
+}
+
+fn credential_value(
+    token: &str,
+    prefix: &str,
+    message: &'static str,
+) -> Result<header::HeaderValue, EngineError> {
+    let invalid = || EngineError::new("invalid_credentials", message);
+    if token.is_empty() || token.len() > 8192 || !token.bytes().all(|byte| byte.is_ascii_graphic())
+    {
+        return Err(invalid());
+    }
+    let mut value =
+        header::HeaderValue::from_str(&format!("{prefix}{token}")).map_err(|_| invalid())?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
 fn is_loopback(host: &str) -> bool {
     host == "localhost"
         || host
@@ -186,7 +238,7 @@ impl OpenAiCompatible {
         if !base.path().ends_with('/') {
             base.path_segments_mut().map_err(|_| invalid())?.push("");
         }
-        let authorization = bearer
+        let credential = bearer
             .map(|bearer| {
                 let origin = Url::parse(bearer.origin).map_err(|_| invalid())?;
                 if origin.scheme() != "https"
@@ -202,18 +254,8 @@ impl OpenAiCompatible {
                         "The bearer credential must be explicitly bound to this HTTPS origin.",
                     ));
                 }
-                let token = bearer.token;
-                let invalid = || EngineError::new("invalid_credentials", "Invalid bearer token");
-                if token.is_empty()
-                    || token.len() > 8192
-                    || !token.bytes().all(|byte| byte.is_ascii_graphic())
-                {
-                    return Err(invalid());
-                }
-                let mut value = header::HeaderValue::from_str(&format!("Bearer {token}"))
-                    .map_err(|_| invalid())?;
-                value.set_sensitive(true);
-                Ok(value)
+                credential_value(bearer.token, "Bearer ", "Invalid bearer token")
+                    .map(|value| (header::AUTHORIZATION, value))
             })
             .transpose()?;
         let http = Client::builder()
@@ -226,9 +268,30 @@ impl OpenAiCompatible {
         Ok(Self {
             base,
             http,
-            authorization,
-            preset: None,
+            credential,
+            selection: Selection::Generic,
         })
+    }
+
+    /// An Azure v1 key is scoped to one explicitly approved public-cloud resource.
+    pub fn for_azure(endpoint: &str, key_origin: &str, api_key: &str) -> Result<Self, EngineError> {
+        let host = azure_resource_host(endpoint, true).ok_or_else(|| {
+            EngineError::new(
+                "invalid_endpoint",
+                "Expected a public Azure resource HTTPS origin or its /openai/v1 API base",
+            )
+        })?;
+        if azure_resource_host(key_origin, false).as_deref() != Some(host.as_str()) {
+            return Err(EngineError::new(
+                "credential_origin_mismatch",
+                "The Azure API key must be bound to this exact HTTPS resource origin",
+            ));
+        }
+        let key = credential_value(api_key, "", "Invalid Azure API key")?;
+        let mut provider = Self::new(&format!("https://{host}/openai/v1/"), None)?;
+        provider.credential = Some((header::HeaderName::from_static("api-key"), key));
+        provider.selection = Selection::Azure;
+        Ok(provider)
     }
 
     /// Hosted presets require a bearer for a fixed official HTTPS origin. Local
@@ -282,7 +345,7 @@ impl OpenAiCompatible {
             }
             Self::new(endpoint, None)?
         };
-        provider.preset = Some(preset);
+        provider.selection = Selection::Preset(preset);
         Ok(provider)
     }
 
@@ -292,8 +355,8 @@ impl OpenAiCompatible {
             .join(path)
             .map_err(|_| EngineError::new("invalid_endpoint", "Invalid API base"))?;
         let mut request = self.http.request(method, url);
-        if let Some(authorization) = &self.authorization {
-            request = request.header(header::AUTHORIZATION, authorization.clone());
+        if let Some((name, value)) = &self.credential {
+            request = request.header(name, value.clone());
         }
         Ok(request)
     }
@@ -333,8 +396,26 @@ impl OpenAiCompatible {
     }
 
     pub fn capabilities(&self, model: &str) -> Result<CompatibleCapabilities, EngineError> {
-        validate_model(model)?;
+        self.validate_model_argument(model)?;
         Ok(CompatibleCapabilities::text_tools(model))
+    }
+
+    fn validate_model_argument(&self, model: &str) -> Result<(), EngineError> {
+        if self.selection != Selection::Azure {
+            return validate_model(model);
+        }
+        if !(1..=64).contains(&model.len())
+            || !model.bytes().any(|c| c.is_ascii_alphanumeric())
+            || !model
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        {
+            return Err(EngineError::new(
+                "invalid_model",
+                "Expected a bounded Azure deployment name using ASCII letters, digits, hyphens, underscores, or periods",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -381,8 +462,11 @@ fn wire_message(message: &Message) -> Result<Value, EngineError> {
 #[async_trait]
 impl Provider for OpenAiCompatible {
     fn id(&self) -> &str {
-        self.preset
-            .map_or("openai-compatible", ChatCompletionsPreset::id)
+        match self.selection {
+            Selection::Generic => "openai-compatible",
+            Selection::Preset(preset) => preset.id(),
+            Selection::Azure => "azure",
+        }
     }
 
     async fn stream(
@@ -390,7 +474,11 @@ impl Provider for OpenAiCompatible {
         request: &ModelRequest,
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
-        validate_model(&request.model)?;
+        self.validate_model_argument(&request.model)?;
+        let preset = match self.selection {
+            Selection::Preset(preset) => Some(preset),
+            _ => None,
+        };
         let messages: Vec<_> = request
             .messages
             .iter()
@@ -401,10 +489,10 @@ impl Provider for OpenAiCompatible {
             "messages":messages,
             "stream":true
         });
-        if self.preset != Some(ChatCompletionsPreset::Groq) {
+        if preset != Some(ChatCompletionsPreset::Groq) {
             body["stream_options"] = json!({"include_usage":true});
         }
-        if self.preset == Some(ChatCompletionsPreset::DeepSeek) {
+        if preset == Some(ChatCompletionsPreset::DeepSeek) {
             body["thinking"] = json!({"type":"disabled"});
         }
         if !request.tools.is_empty() {
@@ -440,7 +528,7 @@ impl Provider for OpenAiCompatible {
                 "Expected a Chat Completions event stream",
             ));
         }
-        let mut stream = ChatStream::new(self.preset);
+        let mut stream = ChatStream::new(preset);
         while let Some(chunk) = response.chunk().await.map_err(transport)? {
             if stream.push(&chunk, emit)? {
                 break;
@@ -454,6 +542,199 @@ impl Provider for OpenAiCompatible {
 mod tests {
     use super::*;
     use crate::vendor_fixture::{event, fixture, history, model, response};
+    use std::io::Write;
+
+    #[test]
+    fn azure_configuration_pins_the_header_to_one_resource_origin() {
+        for host in [
+            "sample-23.openai.azure.com",
+            "sample-23.services.ai.azure.com",
+        ] {
+            let origin = format!("https://{host}");
+            for tail in ["", "/", "/openai/v1", "/openai/v1/"] {
+                let provider = OpenAiCompatible::for_azure(
+                    &format!("https://{}:443{tail}", host.to_ascii_uppercase()),
+                    &origin,
+                    "synthetic-key",
+                )
+                .unwrap();
+                assert_eq!(provider.id(), "azure");
+                for (method, route) in [(Method::GET, "models"), (Method::POST, "chat/completions")]
+                {
+                    let request = provider.request(method, route).unwrap().build().unwrap();
+                    assert_eq!(
+                        request.url().as_str(),
+                        format!("{origin}/openai/v1/{route}")
+                    );
+                    assert!(request.url().query().is_none());
+                    assert_eq!(request.headers()["api-key"], "synthetic-key");
+                    assert!(request.headers()["api-key"].is_sensitive());
+                    assert!(!request.headers().contains_key(header::AUTHORIZATION));
+                }
+            }
+        }
+        let origin = "https://sample-23.openai.azure.com";
+        for endpoint in [
+            "http://sample-23.openai.azure.com",
+            "https://127.0.0.1/openai/v1",
+            "https://openai.azure.com",
+            "https://x.openai.azure.com",
+            "https://-sample.openai.azure.com",
+            "https://sample-.openai.azure.com",
+            "https://sample_23.openai.azure.com",
+            "https://sample-23.openai.azure.com:8443/openai/v1",
+            "https://sample-23.openai.azure.com.evil.invalid/openai/v1",
+            "https://sample-23.openai.azure.com./openai/v1",
+            "https://sample-23.openai.azure.com@evil.invalid/openai/v1",
+            "https://someone@sample-23.openai.azure.com/openai/v1",
+            "https://sample-23%2eopenai.azure.com/openai/v1",
+            "https://sample-23\\.openai.azure.com/openai/v1",
+            "https://sample-23.eastus.openai.azure.com/openai/v1",
+            "https://eastus.api.cognitive.microsoft.com/openai/v1",
+            "https://sample-23.openai.azure.us/openai/v1",
+            "https://sample-23.openai.azure.com/openai/deployments/example",
+            "https://sample-23.openai.azure.com/openai/v1?api-version=preview",
+            "https://sample-23.openai.azure.com/openai/v1/#key",
+            "https://sample-23.openai.azure.com/openai/../openai/v1/",
+            "https://sample-23.services.ai.azure.com/api/projects/name/openai/v1/",
+        ] {
+            let error = OpenAiCompatible::for_azure(endpoint, origin, "synthetic-key")
+                .err()
+                .unwrap();
+            assert_eq!(error.code, "invalid_endpoint", "{endpoint}");
+            assert!(!error.message.contains("synthetic-key"));
+        }
+        for bound in [
+            "https://another.openai.azure.com",
+            "https://sample-23.services.ai.azure.com",
+            "https://sample-23.openai.azure.com/openai/v1",
+            "https://sample-23.openai.azure.com:8443",
+            "https://key-owner@sample-23.openai.azure.com",
+        ] {
+            assert_eq!(
+                OpenAiCompatible::for_azure(origin, bound, "synthetic-key")
+                    .err()
+                    .unwrap()
+                    .code,
+                "credential_origin_mismatch",
+            );
+        }
+        for key in ["", "synthetic-key\r\nHeader: value", "synthetic key"] {
+            let error = OpenAiCompatible::for_azure(origin, origin, key)
+                .err()
+                .unwrap();
+            assert_eq!(error.code, "invalid_credentials");
+            assert!(!error.message.contains("synthetic"));
+        }
+    }
+
+    #[tokio::test]
+    async fn azure_v1_sends_deployment_in_json_and_correlates_streamed_tools() {
+        let deployment = "Study_4.1-Blue";
+        let stream = |frames: Vec<Value>| {
+            let mut body: String = frames.into_iter().map(event).collect();
+            body.push_str("data: [DONE]\r\n\r\n");
+            response("200 OK", "text/event-stream", body)
+        };
+        let annotations = json!({"choices":[],"usage":null,"prompt_filter_results":[{"prompt_index":0,"content_filter_results":{"hate":{"filtered":false}}}]});
+        let usage = json!({"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":4}});
+        let (loopback, server) = fixture(vec![
+            response(
+                "200 OK",
+                "application/json",
+                r#"{"object":"list","data":[{"id":"gpt-4.1-mini","object":"model"}]}"#.into(),
+            ),
+            stream(vec![
+                annotations.clone(),
+                json!({"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"type":"function","id":"azure-call","function":{"name":"double","arguments":"{\"value\":"}}]},"finish_reason":null}]}),
+                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"2}"}}]},"finish_reason":"tool_calls"}]}),
+                usage.clone(),
+            ]),
+            stream(vec![
+                annotations,
+                json!({"choices":[{"index":0,"delta":{"content":"Four."},"finish_reason":"stop"}]}),
+                usage,
+            ]),
+            Box::new(|mut stream| {
+                write!(stream, "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:1/unapproved\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }),
+            stream(vec![
+                json!({"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}),
+            ]),
+        ]);
+        let origin = "https://sample-23.openai.azure.com";
+        let mut provider = OpenAiCompatible::for_azure(origin, origin, "synthetic-key").unwrap();
+        // Only the test substitutes a transport base. The public constructor rejects loopback.
+        provider.base = Url::parse(&format!("{loopback}openai/v1/")).unwrap();
+        assert_eq!(provider.models().await.unwrap(), ["gpt-4.1-mini"]);
+        for invalid in [
+            "..",
+            "openai/gpt",
+            "name%2Fetc",
+            "name?x",
+            "name#x",
+            "hello world",
+            "na\nme",
+            "한글",
+            &"x".repeat(65),
+        ] {
+            assert_eq!(
+                provider.capabilities(invalid).unwrap_err().code,
+                "invalid_model"
+            );
+            assert_eq!(
+                provider
+                    .stream(&model(invalid), &mut |_| Ok(()))
+                    .await
+                    .unwrap_err()
+                    .code,
+                "invalid_model"
+            );
+        }
+        let mut request = model(deployment);
+        let mut text = String::new();
+        let first = provider.stream(&request, &mut |_| Ok(())).await.unwrap();
+        assert_eq!(first.tool_calls.len(), 1);
+        assert_eq!(first.tool_calls[0].arguments, json!({"value":2}));
+        history(&mut request, first.tool_calls.into_iter().next().unwrap());
+        let second = provider
+            .stream(&request, &mut |ModelDelta::Text(delta)| {
+                text.push_str(&delta);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(text, "Four.");
+        assert_eq!(second.usage.input_tokens, Some(9));
+        assert_eq!(second.usage.output_tokens, Some(4));
+        assert_eq!(
+            provider.models().await.unwrap_err().code,
+            "provider_rejected"
+        );
+        assert_eq!(
+            provider
+                .stream(&model(deployment), &mut |_| Ok(()))
+                .await
+                .unwrap_err()
+                .code,
+            "provider_rejected"
+        );
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0].line, "GET /openai/v1/models HTTP/1.1");
+        for request in &requests {
+            assert_eq!(request.headers["api-key"], "synthetic-key");
+            assert!(!request.headers.contains_key("authorization"));
+        }
+        for request in [&requests[1], &requests[2], &requests[4]] {
+            assert_eq!(request.line, "POST /openai/v1/chat/completions HTTP/1.1");
+            assert_eq!(request.body["model"], deployment);
+            assert_eq!(request.body["stream_options"]["include_usage"], true);
+        }
+        assert_eq!(
+            requests[2].body["messages"][3]["tool_call_id"],
+            "azure-call"
+        );
+    }
 
     #[tokio::test]
     async fn hosted_presets_pin_routes_and_stream_their_protocol_over_loopback_fixtures() {
@@ -542,7 +823,7 @@ mod tests {
             let mut provider =
                 OpenAiCompatible::new(&format!("{}{prefix}", loopback.trim_end_matches('/')), None)
                     .unwrap();
-            provider.preset = Some(preset);
+            provider.selection = Selection::Preset(preset);
             assert_eq!(provider.models().await.unwrap(), ["fixture/model"]);
             let mut request = model("fixture/model");
             let mut public = String::new();
