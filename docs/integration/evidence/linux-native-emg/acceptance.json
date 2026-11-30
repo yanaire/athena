@@ -312,6 +312,11 @@
       ]
     }
   ],
+  "final_restart": {
+    "same_conversation_selected": true,
+    "korean_paper_request_visible": true,
+    "review_disposition_visible": "rejected"
+  },
   "database_quick_check": "ok",
   "platform_scope": "Linux development binary on an isolated X server; distribution package installation and macOS/Windows runtime acceptance require their own platform evidence.",
   "export": {
@@ -343,6 +348,7 @@
     "11-manuscript.png": "0500a7cf3f0548f602c04468f8c69912532d25739171037c57c884b289a20deb",
     "12-export.png": "b33b21b9b77719ed35e03f3e41c68356862c7b7379ef52108ff608116873a90a",
     "13-second-page.png": "ac6271747adcd13ee0a2e58901d1883fb780d622e2e21a620ac13295ff3faeca",
+    "14-reopened-conversation.png": "4c0309f1f4c9488287fd97e859630f3a731696a81a707c4116d79e669a31c337",
     "reviewed-manuscript.pdf": "aee1cbb238bd7766f149d92068fee4f52f6e95a24af239d8920abe219e1b71b7"
   }
 }
