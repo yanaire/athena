@@ -1,0 +1,17 @@
+[package]
+name = "athena-storage"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+athena-core = { path = "../athena-core" }
+rusqlite = { version = "0.38", features = ["bundled"] }
+serde_json = "1"
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
