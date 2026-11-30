@@ -22,15 +22,28 @@ cleanup() {
   return "$status"
 }
 trap cleanup EXIT
-download() { curl --proto '=https' --tlsv1.2 --retry 2 --fail --silent --show-error --location "$1" -o "$2"; }
-download 'https://github.com/ollama/ollama/releases/download/v0.12.3/ollama-linux-amd64.tgz' "$stage/ollama.tgz"
-echo "649ac33e3e22304f650207e4f6379dbc2c2397d840593caf5bba6605c2886229  $stage/ollama.tgz" | sha256sum --check --status
+# Use versioned asset paths without an anonymous API lookup. Retry transient host errors
+# and authenticate the downloaded bytes before extraction or model import.
+download() {
+  local component=$1 url=$2 destination=$3 digest=$4 http_status curl_status
+  printf 'Downloading %s\n' "$component"
+  http_status=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 --location --fail --silent \
+    --connect-timeout 20 --max-time 600 --retry 2 --retry-all-errors --retry-max-time 600 \
+    --output "$destination" --write-out '%{http_code}' "$url") || {
+    curl_status=$?
+    printf '%s download failed (HTTP %s, curl %d)\n' "$component" "$http_status" "$curl_status" >&2
+    return "$curl_status"
+  }
+  if ! printf '%s  %s\n' "$digest" "$destination" | sha256sum --check --status; then
+    printf '%s checksum verification failed\n' "$component" >&2
+    return 1
+  fi
+}
+download 'Ollama server' 'https://github.com/ollama/ollama/releases/download/v0.12.3/ollama-linux-amd64.tgz' \
+  "$stage/ollama.tgz" '649ac33e3e22304f650207e4f6379dbc2c2397d840593caf5bba6605c2886229'
 tar -xzf "$stage/ollama.tgz" -C "$stage" --wildcards './bin/ollama' './lib/ollama/libggml-base.so' './lib/ollama/libggml-cpu-*.so'
-download 'https://api.github.com/repos/wuliao00/PriceLens/releases/tags/model-qwen3-0.6b-q4km-v1' "$stage/release.json"
-# Match the pinned size in the release metadata, then authenticate the downloaded bytes.
-model_url=$(jq -er '[.assets[] | select(.size == 396705472) | .browser_download_url] | if length == 1 then .[0] else error("model artifact missing") end' "$stage/release.json")
-download "$model_url" "$stage/Qwen3-0.6B-Q4_K_M.gguf"
-echo "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a  $stage/Qwen3-0.6B-Q4_K_M.gguf" | sha256sum --check --status
+download 'Qwen3 model weights' 'https://github.com/wuliao00/PriceLens/releases/download/model-qwen3-0.6b-q4km-v1/Qwen3-0.6B-Q4_K_M.gguf' \
+  "$stage/Qwen3-0.6B-Q4_K_M.gguf" 'ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a'
 cp scripts/fixtures/emg-acceptance/Modelfile "$stage/Modelfile"
 export OLLAMA_HOST=127.0.0.1:14321 OLLAMA_MODELS="$stage/models" OLLAMA_NUM_PARALLEL=1
 mkdir -m 700 "$stage/profile"
