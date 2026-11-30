@@ -286,6 +286,8 @@ The browser uses `GET /api/bootstrap`, `POST /api/rpc` and `GET /api/events`. Mo
 
 ## Development and verification
 
+The experimental Rust engine has a standalone Ollama CLI with tool calling and durable session replay. [Native engine build and validation](docs/native-engine/m1-validation.md) · [Migration plan](docs/native-engine/migration-plan.md)
+
 ```sh
 npm run check
 npm run analysis:prepare

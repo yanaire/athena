@@ -1,0 +1,244 @@
+//! Standalone native host. The desktop continues to select its legacy engine.
+#![forbid(unsafe_code)]
+
+use athena_core::{EngineError, Event};
+use athena_providers::Ollama;
+use athena_runtime::{run, CancellationToken, Limits, RunInput};
+use athena_storage::Store;
+use clap::{Parser, Subcommand};
+use serde::Serialize;
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::mpsc::{sync_channel, TrySendError};
+use std::time::Duration;
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(version, about = "Athena native research runtime")]
+struct Cli {
+    /// Address of the local Ollama service.
+    #[arg(long, global = true, default_value = "http://127.0.0.1:11434")]
+    endpoint: String,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List model names installed on the local service.
+    Models,
+    /// Report adapter features supported for this installed model.
+    Capabilities {
+        #[arg(long)]
+        model: String,
+    },
+    /// Stream durable JSON events for one new turn. Reads the prompt from stdin if omitted.
+    Run {
+        /// Dedicated native database. Use a private directory.
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        session: String,
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        prompt: Option<String>,
+        #[arg(long)]
+        no_tools: bool,
+        #[arg(long, default_value_t = 120)]
+        timeout_seconds: u64,
+        #[arg(long, default_value_t = 8)]
+        max_rounds: usize,
+        /// Stop after a turn if the provider-reported token ceiling is reached.
+        #[arg(long)]
+        max_tokens: Option<u64>,
+    },
+    /// Replay persisted events with sequence numbers strictly greater than the cursor.
+    Replay {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        session: String,
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+    },
+    /// Print JSON Schema for a native v1 event envelope.
+    Schema,
+}
+
+fn output_failed() -> EngineError {
+    EngineError::new("output_failed", "Could not write to standard output.")
+}
+
+fn write_json(value: &impl Serialize) -> Result<(), EngineError> {
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, value).map_err(|_| output_failed())?;
+    out.write_all(b"\n")
+        .and_then(|_| out.flush())
+        .map_err(|_| output_failed())
+}
+
+fn read_prompt(value: Option<String>, limit: usize) -> Result<String, EngineError> {
+    let prompt = match value {
+        Some(text) => text,
+        None => {
+            let mut input = String::new();
+            io::stdin()
+                .take(limit as u64 + 1)
+                .read_to_string(&mut input)
+                .map_err(|_| EngineError::new("invalid_input", "Expected a UTF-8 prompt."))?;
+            input
+        }
+    };
+    if prompt.len() > limit || prompt.trim().is_empty() {
+        return Err(EngineError::new(
+            "invalid_input",
+            "Prompt is empty or exceeds the context budget.",
+        ));
+    }
+    Ok(prompt)
+}
+
+async fn execute(cli: Cli) -> Result<(), EngineError> {
+    match cli.command {
+        Command::Schema => write_json(&schemars::schema_for!(Event)),
+        Command::Models => write_json(&Ollama::new(&cli.endpoint)?.models().await?),
+        Command::Capabilities { model } => {
+            write_json(&Ollama::new(&cli.endpoint)?.capabilities(&model).await?)
+        }
+        Command::Replay { db, session, after } => {
+            let store = Store::open_existing(&db)?;
+            let end = store.last_seq(&session)?;
+            let mut cursor = after;
+            while cursor < end {
+                let page = store.replay_page(&session, cursor, 128)?;
+                if page.is_empty() {
+                    return Err(EngineError::new(
+                        "replay_gap",
+                        "Session history ends before its recorded cursor.",
+                    ));
+                }
+                for event in page {
+                    write_json(&event)?;
+                    cursor = event.seq;
+                    if cursor == end {
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        }
+        Command::Run {
+            db,
+            session,
+            model,
+            prompt,
+            no_tools,
+            timeout_seconds,
+            max_rounds,
+            max_tokens,
+        } => {
+            if !(1..=3600).contains(&timeout_seconds)
+                || !(1..=64).contains(&max_rounds)
+                || max_tokens == Some(0)
+            {
+                return Err(EngineError::new(
+                    "invalid_limits",
+                    "Use 1–3600 seconds, 1–64 rounds, and a positive token budget.",
+                ));
+            }
+            let limits = Limits {
+                timeout: Duration::from_secs(timeout_seconds),
+                max_rounds,
+                max_tokens,
+                tools_enabled: !no_tools,
+                ..Limits::default()
+            };
+            let prompt = read_prompt(prompt, limits.max_context_bytes)?;
+            let provider = Ollama::new(&cli.endpoint)?;
+            let store = Store::open(&db)?;
+            let cancel = CancellationToken::new();
+            let signal_cancel = cancel.clone();
+            let signal = tokio::spawn(async move {
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    signal_cancel.cancel();
+                }
+            });
+            let run_id = Uuid::new_v4().to_string();
+            // A pipe with a live reader can block an OS write indefinitely. Keep
+            // those writes off Tokio's execution thread so cancellation still runs.
+            let (events, pending) = sync_channel::<Event>(64);
+            let (flushed, flush_result) = tokio::sync::oneshot::channel();
+            let writer_cancel = cancel.clone();
+            std::thread::Builder::new()
+                .name("athena-output".into())
+                .spawn(move || {
+                    let result = pending.into_iter().try_for_each(|event| write_json(&event));
+                    if result.is_err() {
+                        writer_cancel.cancel();
+                    }
+                    let _ = flushed.send(result);
+                })
+                .map_err(|_| output_failed())?;
+            let mut output_error = None;
+            let result = run(
+                &store,
+                &provider,
+                RunInput {
+                    session: &session,
+                    run: &run_id,
+                    model: &model,
+                    prompt: &prompt,
+                },
+                &limits,
+                cancel.clone(),
+                |event| {
+                    if output_error.is_none() {
+                        if let Err(reason) = events.try_send(event.clone()) {
+                            output_error = Some(match reason {
+                                TrySendError::Full(_) => EngineError::new(
+                                    "output_backpressure",
+                                    "Output queue filled. Replay from the last received sequence.",
+                                ),
+                                TrySendError::Disconnected(_) => output_failed(),
+                            });
+                            cancel.cancel();
+                        }
+                    }
+                },
+            )
+            .await;
+            drop(events);
+            let drain = tokio::time::timeout(Duration::from_secs(2), flush_result)
+                .await
+                .map_err(|_| {
+                    EngineError::new(
+                        "output_timeout",
+                        "Output did not drain. Replay from the last received sequence.",
+                    )
+                })
+                .and_then(|result| result.map_err(|_| output_failed()))
+                .and_then(|result| result);
+            signal.abort();
+            if let Some(error) = output_error {
+                return Err(error);
+            }
+            drain?;
+            result
+        }
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    match execute(Cli::parse()).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let mut stderr = io::stderr().lock();
+            let _ = serde_json::to_writer(&mut stderr, &error);
+            let _ = stderr.write_all(b"\n");
+            ExitCode::FAILURE
+        }
+    }
+}

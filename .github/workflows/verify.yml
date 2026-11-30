@@ -64,6 +64,8 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
       - name: Check types
         run: npm run check
+      - name: Check the legacy model migration baseline
+        run: node scripts/check-native-baseline.mjs
       - name: Prepare the offline runner
         run: npm run analysis:prepare
       - name: Run host and controlled provider tests
@@ -196,3 +198,42 @@ jobs:
       - name: Install the Windows package in an isolated runner directory
         shell: pwsh
         run: ./scripts/check-windows-installer.ps1
+
+  native-engine:
+    name: native-engine (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare the Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        run: cargo +1.99.1 fmt --all -- --check
+      - name: Check all native targets
+        run: cargo +1.99.1 clippy --locked --workspace --all-targets -- -D warnings
+      - name: Prepare the Windows storage helper for test executables
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          node scripts/prepare-windows-storage.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $artifacts = cargo +1.99.1 test --locked --workspace --no-run --message-format=json | ForEach-Object { $_ | ConvertFrom-Json }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dirs = @('target/debug') + @($artifacts | Where-Object executable | ForEach-Object { Split-Path -Parent $_.executable })
+          foreach ($dir in ($dirs | Sort-Object -Unique)) {
+            Copy-Item runtime/windows-private-storage.exe* $dir -Force
+          }
+      - name: Test provider contracts, runtime, storage and the standalone CLI
+        run: cargo +1.99.1 test --locked --workspace
+      - name: Build the release engine
+        run: cargo +1.99.1 build --locked --release --workspace
+      - name: Stage the release storage helper
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Copy-Item runtime/windows-private-storage.exe* target/release/ -Force
