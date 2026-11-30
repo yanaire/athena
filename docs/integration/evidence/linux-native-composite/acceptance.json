@@ -1,0 +1,114 @@
+{
+  "scenario": "Korean composite EMG request through the Linux native desktop",
+  "question": "첨부한 EMG 데이터셋을 분석하고 관련 논문을 검색해 실험 조건을 비교해 주세요. 독립적인 검증을 수행한 후 연구 보고서와 LaTeX 논문 초안을 작성해 주세요.",
+  "result": "Authorized local analysis and numeric reproduction completed. Crossref retrieval failed. The reviewed revision was rejected and exported.",
+  "source": {
+    "kind": "Operator-labelled synthetic calibration CSV",
+    "repositoryFile": "docs/integration/evidence/hosted-emg-46431144437/manuscript/experimental_results/emg-input.csv",
+    "selectedFilename": "calibration.csv",
+    "bytes": 3390,
+    "sha256": "ac3f3a413e480370b3c539c944f12dc49272e470a5aa0485e61fbba72f046d64",
+    "edition": "attachment-calibration.csv@1"
+  },
+  "execution": {
+    "platform": "Debian GNU/Linux 13, x86_64; unbundled Tauri debug binary, custom protocol and embedded frontend.",
+    "surface": "GTK 3.24.49; WebKitGTK 2.54.3; Xvfb 21.1.16, 1440×960 X11; 1340×900 window; software rendering.",
+    "webKitLibrary": "Unprivileged diagnostic copy of Debian 2.54.3-1~deb13u1 with two library resource paths redirected to the extracted official helpers and injected bundle.",
+    "debianWebKitSha256": "dc6279e8c4ccfc718c6a243c5a26c0412b1dfa378352d5ef8ae57845c0b170d3",
+    "relocatedWebKitSha256": "f636b3cf70d08ef982b8dd3ed6d575a4d8808942c4d8b825521cec4a7a17e50f",
+    "interaction": "Native pointer/keyboard, confirmation dialogs, Tauri IPC, Rust, SQLite and offline pdflatex.",
+    "model": {"provider": "ollama", "tag": "athena-qwen-toolcheck:latest", "digest": "ded4be69987ee577453f27d15c23ff3d0fb5b16d0a3ce0f90292fa407356920a", "sizeBytes": 396707382, "parameters": "596.05M", "quantization": "Q4_K_M"},
+    "launches": [
+      {"phase": "emg", "head": "e0b776a530c094d8feef604ca9e85d1950ee86c3", "workingTree": "18 files changed, 719 insertions, 137 deletions", "executableSha256": "2fbbf07d6a4360c54bacd6044a481b4a9e9a99ca0655b49ec6641013ae4bdb55", "workspaceJsSha256": "b91859d7b1a46782ee63c9bf6707fa788c8930712d6fc3bbcb6434b5d042a59f", "buildHashCapturedAtUtc": "2026-11-30T15:21:19Z"},
+      {"phase": "manuscript", "head": "e0b776a530c094d8feef604ca9e85d1950ee86c3", "workingTree": "28 files changed, 1566 insertions, 333 deletions", "executableSha256": "c9db15bfc4ea21c64a2e76ab752835af1cf89a0aa32b15ecdfd2446dfa38e195", "workspaceJsSha256": "49292f19f7e58b439f0a0c48950fc7ee5a89765d35eb3f0aa45f6bbe47d5b767", "buildHashCapturedAtUtc": "2026-11-30T15:26:52Z"},
+      {"phase": "reopen", "head": "47f299fe97a1c2eb2b28321e1423400f12e3499d", "workingTree": "clean", "executableSha256": "9b7944782fba7221b172716f667d64e9e4aba0791ce891014426b41b680a5ca3", "workspaceJsSha256": "d2583163314b54b9b3c5efbf124adc131b902ec97bd6ebd0d0ea4621e5a3325d", "buildHashCapturedAtUtc": "2026-11-30T15:38:24Z"}
+    ],
+    "frontendAssetsSharedAcrossLaunches": {"native.html": "109450506ad98e8b9baa73fee171927ecd68601d8047adf6505574a5404879ad", "workspace.css": "9cff3553a2295c9bb9b3db46111a20a8c867b801dd671bb0f7114c186a3c83ec", "pdf-viewer.mjs": "b0cf7c3c9ff1864290a82e46b9071b2b69eeda3f4b45979c613d2a3179815d6d"},
+    "observationUtc": {"firstPromptCapture": "2026-11-30T15:22:53Z", "reviewedEditionsSnapshot": "2026-11-30T15:33:14Z", "reopenedEditionsSnapshot": "2026-11-30T15:38:50Z"},
+    "timeSource": "Observation file mtimes"
+  },
+  "limits": {
+    "reportedTokens": 16384,
+    "emgTimeSeconds": 120,
+    "measurementMissionTimeSeconds": 600,
+    "manuscriptTimeSeconds": 600,
+    "missionIterations": 1,
+    "manuscriptRevisionLimit": 1,
+    "modelAccess": "Local Ollama",
+    "accounting": "Token spend unmeasured. No compiler timeout supplied to export."
+  },
+  "parentSession": {
+    "projectId": "6292109b-40d0-4095-9354-3554c526f132",
+    "sessionId": "d0a51322-0a23-4d23-a5a9-a82c2142d85a",
+    "routing": "Chief with team delegation enabled"
+  },
+  "literature": {
+    "provider": "Crossref",
+    "approvedPublicQuery": "surface electromyography RMS amplitude experimental conditions",
+    "actor": "paper-explorer",
+    "error": "discovery_transport",
+    "retrievedRecords": 0,
+    "frozenSourceEditions": 0,
+    "bibliographyEntries": 0,
+    "interpretation": "No retrieved studies were available for cross-study comparison."
+  },
+  "analysis": {
+    "input": "96 samples per condition at 1,000 Hz; three 32-sample nonoverlapping windows. No filtering, baseline subtraction or omitted samples.",
+    "activeRmsMv": [0.75, 0.75, 0.75],
+    "restingRmsMv": [0.25, 0.25, 0.25],
+    "numericCrossCheck": {"method": "sqrt(mean(x*x)) compared with iterated hypot(x)/sqrt(n) on full conditions and all windows", "absoluteTolerance": 1e-12, "relativeTolerance": 1e-12, "matched": true, "independentReviewerSession": false},
+    "registeredMission": {"missionId": "8670f229-3439-4315-8e11-f19c8c3ba5d0", "planId": "207ef975-14bc-42cb-a946-07e38dab34e8", "planner": "engineering-bot", "condition": "active", "targetMeanMv": 0.75, "toleranceMv": 1e-06, "worker": "data-analyst", "independentReviewer": "research-verifier", "reproduction": "Separate model runs and tool calls returned count 3 and min/mean/max 0.75 mV from the same registered active values.", "targetMet": true},
+    "scope": "Synthetic numerical reproduction on the same registered data. Clinical, independent-data and cross-study validity remain unverified."
+  },
+  "manuscript": {
+    "paperId": "paper-aa5e76f3-a8bc-4bd4-8cdd-fbc87065dd83",
+    "stageActors": {"chief": "outline, literature", "data-analyst": "plot", "paper-explorer": "draft, refine, revision", "research-verifier": "review, review_revision"},
+    "allActorRevisions": 1,
+    "stageIdentityChecks": "Eight stage bot/run/task identities matched actor rows. All 41 edition pins in the receipt, inputs and evidence matched project/name/version/hash/size/media type and run/session.",
+    "decisionHistory": [
+      {"draftSha256": "7bed55a79375477f1db1339eba15123b80e031e9ef5f8e438a76116fce8b104d", "reviewSha256": "0cac88e6aa815fe7ed4331ed18ad0204c34656fdaa68c7b8253f26188b636afc", "status": "rejected", "reason": "unstructured_review", "draft": "refine.txt", "review": "review.txt"},
+      {"draftSha256": "d7a53e953140f22cd614a840f5fdda42c754824eb97337ce65626c112192362e", "reviewSha256": "0671acf6b0bcc4c44eda03aaebac71569fcfe7fd332913c871a51f58d9b180e1", "status": "rejected", "reason": "invalid_evidence_references", "draft": "revision.txt", "review": "review_revision.txt"}
+    ],
+    "latestMatchesReviewedDraft": true,
+    "draftClaimsVerified": false,
+    "scientificQualification": "The literature section and revision claim consistent amplitude across conditions. The measured RMS values were 0.75 mV active and 0.25 mV rest. Both PDF pages carry the rejected-draft warning.",
+    "compiler": "pdflatex",
+    "pages": 2,
+    "recompile": "Offline compilation of the supplied TeX and figure input reproduced both pages and identical extracted text."
+  },
+  "pinnedEditionSha256": {
+    "emg-metrics.json": "9dc733f41ba68da9da785885f1d68395230aa87b1c6bc78eaf0763e79646fc12",
+    "emg-computation-check.json": "f65b6a00ee9f5de1a3f03b6919cc880317802c1302685f6d3c5bb43259cae7e4",
+    "experiment-plan.json": "448151a0655ff22df317d4783cba4d48c162a8b7a36fb074a13e4ae2300f2a03",
+    "verification.json": "0a62fce76ba87ac18b5ae5e3131efaef2a57e995b563ba91d2e327f07c98b9ed",
+    "mission/checkpoint.json": "d5fef290049a01e9623eedfaff8d1abfe11153bdffa692719beece5733172486",
+    "paper/inputs.json": "af501ac643f87fc3f2beb0884f473e2b5d5d2a8ce2df73751aaae787cda2d34e",
+    "paper/receipt.json": "d9592ffa085fe072f2f864a730ceba8c56ca0d641f905d5c61b44acbf66ff017",
+    "paper/provenance.json": "1a0d9a6fc5c3e03aca16dd96218bb34283c09e583264b0d2a9fea37a295995bb"
+  },
+  "exportedFiles": {
+    "manuscript/manuscript.pdf": {"bytes": 79838, "sha256": "a0afb5073de7c2e24c6d330dbdf1bb23697a22a6a8750884672b6da23bce82d1"},
+    "manuscript/manuscript.tex": {"bytes": 2840, "sha256": "28e02a470cf0bf672c7aef685d1acd05c1419a84cc005a0089428c73f1fd2c28"},
+    "manuscript/figures/observations.tex": {"bytes": 215, "sha256": "9bff0156f39689aaec0796ff54e6de72e88984037f8ecbbcbd08929880367ce0"},
+    "manuscript/verification_report.md": {"bytes": 837, "sha256": "88d705282fb7083c82cd2412cb99f3edf0245f2bbd8a4680571c5bd6307a8617"},
+    "manuscript/literature.json": {"bytes": 2, "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"},
+    "manuscript/references.bib": {"bytes": 0, "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+  },
+  "durability": {
+    "beforeAndAfterQuickCheck": "ok",
+    "runs": 24,
+    "states": {"run.completed": 23, "run.failed": 1},
+    "sessions": 16,
+    "contiguousPersistedEvents": 2436,
+    "parentCliReplayRecords": 37,
+    "beforeAndAfterParentJsonlSha256": "e057ce101b49baaf5d8081b4e3ecaf1cc8a29531e1c586fc0dcb5eb0f05d0170",
+    "publicTaskEvents": {"file": "public-task-events.jsonl", "sha256": "164e80534c5b18f5879b5fc30b148a5eb99e745d401b55c3d360cb8de1d918b2", "counts": {"workflow.task_started": 10, "workflow.task_failed": 1, "workflow.task_completed": 9}},
+    "snapshotComparison": "The pre/post snapshots matched. Every session retained contiguous sequence numbers and all 40 immutable editions were byte-identical with verified digests. All 15 export file hashes and sizes matched their provenance."
+  },
+  "pinNotation": "All pins are version 1. paper/ abbreviates the paperId prefix. mission/ abbreviates the missionId and iteration 1 prefix.",
+  "screenshots": {
+    "source": "Final clean reopen build, native window captures",
+    "files": ["chat-and-emg-tasks.png", "manuscript-flow.png", "manuscript-editor.png", "pdf-page-two.png"]
+  },
+  "researchArtifacts": ["research/emg-metrics.json", "research/emg-computation-check.json", "research/mission-checkpoint.json", "research/manuscript-receipt.json"]
+}

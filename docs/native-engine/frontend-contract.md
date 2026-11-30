@@ -114,6 +114,8 @@ Resolve aliases at the bridge before enabling any of these controls. The declare
 
 ## Typed desktop wire contract
 
+New internal tool, mission, manuscript and delegated-bot sessions carry a durable storage marker. They remain available for scoped runtime audit. The desktop conversation list, selection and public replay expose the parent conversation and its recorded task events. Previously created sessions without this marker retain their original visibility.
+
 The native Tauri host serializes the Core definitions for the handshake, live project envelopes, admitted run IDs and replay pages. The generated declarations preserve the wire's casing and explicit null fields. Event-specific payloads require the projector's runtime validation. The Rust contract test compares the committed schema to the current serialization types. Browser CI checks that the declarations agree with that schema. [JSON Schema](desktop-v1.schema.json) · [TypeScript](../../athena-backend-handoff/athena-codex-ui/integrations/native-desktop.d.ts)
 
 Regenerate after changing a wire type.
