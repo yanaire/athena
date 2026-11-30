@@ -20,15 +20,7 @@ pub(super) fn prepare_database(
     let path = std::path::absolute(path).map_err(|_| path_error())?;
     let parent = path.parent().ok_or_else(path_error)?;
     let name = path.file_name().ok_or_else(path_error)?;
-    #[cfg(unix)]
-    if let Some(ancestor) = parent.parent() {
-        validate_ancestry(ancestor)?;
-    }
-    if create && !parent.exists() {
-        create_private_dir(parent, windows_acl_helper)?;
-    }
-    validate_directory(parent, windows_acl_helper)?;
-    let parent = parent.canonicalize().map_err(|_| path_error())?;
+    let parent = private_directory(parent, create, windows_acl_helper)?;
     let path = parent.join(name);
     match fs::symlink_metadata(&path) {
         Ok(_) => (),
@@ -51,12 +43,33 @@ pub(super) fn prepare_database(
     Ok(path)
 }
 
+pub(super) fn private_directory(
+    path: &Path,
+    create: bool,
+    windows_acl_helper: Option<&Path>,
+) -> Result<PathBuf> {
+    #[cfg(unix)]
+    if let Some(ancestor) = path.parent() {
+        validate_ancestry(ancestor)?;
+    }
+    if create && !path.exists() {
+        create_private_dir(path, windows_acl_helper)?;
+    }
+    validate_directory(path, windows_acl_helper)?;
+    path.canonicalize().map_err(|_| path_error())
+}
+
+pub(super) fn protect_temporary(path: &Path, windows_acl_helper: Option<&Path>) -> Result<()> {
+    #[cfg(windows)]
+    windows_acl(path, "protect", windows_acl_helper)?;
+    validate_file(path, windows_acl_helper)
+}
+
 fn initialize(path: &Path, parent: &Path, _windows_acl_helper: Option<&Path>) -> Result<()> {
     // Publish the complete schema in one no-clobber operation. Empty, foreign and
     // newer databases are never adopted. A racing opener sees a complete store.
     let candidate = tempfile::NamedTempFile::new_in(parent).map_err(|_| path_error())?;
-    #[cfg(windows)]
-    windows_acl(candidate.path(), "protect", _windows_acl_helper)?;
+    protect_temporary(candidate.path(), _windows_acl_helper)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let mut db = Connection::open_with_flags(candidate.path(), flags).map_err(sql_error)?;
     let tx = db.transaction().map_err(sql_error)?;

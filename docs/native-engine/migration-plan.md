@@ -22,6 +22,19 @@ Baseline main is `de1b59050d3a8501672412e8e049f131a0d9e04e`. Branch from this re
 5. Compare counts and hashes, restore conversations against their active leaves, verify causal links on retries and re-open the destination from a second process. Test interrupted import, insufficient space, malformed history, revoked permissions, legacy and verification-branch formats and mixed schema versions. Run a clean second import and prove that the reports agree.
 6. Switch the engine selector only after parity review. Keep the pre-cutover source and backup available for rollback. If there were post-cutover writes, retain that native journal separately and reconcile/export those new sessions before returning a project to a writable legacy host. Never allow two writers to a single legacy project store. There is no automatic reverse converter in M1.
 
+### Capture a legacy SQLite rollback copy
+
+Create a private staging directory and choose a destination filename that does not exist. Save the JSON receipt alongside the copy and pass its `sha256` to validation.
+
+```sh
+athena-native migration snapshot --source "$legacy_dir/workspace.sqlite" \
+  --destination "$staging_dir/workspace.backup.sqlite"
+athena-native migration validate --snapshot "$staging_dir/workspace.backup.sqlite" \
+  --sha256 "$recorded_sha256"
+```
+
+The command captures one committed SQLite view, including WAL changes from an active writer. It checks the legacy schema and row counts against the captured view before publishing a standalone database. Validation checks the file digest, integrity and foreign keys. This step covers `workspace.sqlite` only. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
+
 ## Regression and release evidence
 
 The pinned catalog is reproducible with `npm ci --ignore-scripts` and `node scripts/check-native-baseline.mjs`. Source-level inventory and controlled regression cases are linked per feature. An installed desktop smoke, live provider call, controlled HTTP stream and pure policy unit test must be identified separately in release notes. Negative cases include unsolicited tool calls, read scope violations, leaked secrets, interrupted streams, post-cancel operations and cursor repair. [Legacy feature evidence](legacy-feature-inventory.md) · [Research and manuscript migration](research-workflows.md)

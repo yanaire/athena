@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod bot_cmd;
+mod migration_cmd;
 mod research_cmd;
 
 use athena_core::{EngineError, Event, Provider};
@@ -137,6 +138,11 @@ enum Command {
     },
     /// Print JSON Schema for a native v1 event envelope.
     Schema,
+    /// Create and check a rollback copy of a legacy Athena workspace database.
+    Migration {
+        #[command(subcommand)]
+        command: migration_cmd::MigrationCommand,
+    },
     /// Prepare and inspect native research artifacts.
     Research {
         #[command(subcommand)]
@@ -192,6 +198,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
     };
     match cli.command {
         Command::Schema => write_json(&schemars::schema_for!(Event)),
+        Command::Migration { command } => migration_cmd::execute(command),
         Command::Research { command } => research_cmd::execute(command).await,
         Command::Bot { command } => bot_cmd::execute(command, configure).await,
         Command::Models => match configure()? {

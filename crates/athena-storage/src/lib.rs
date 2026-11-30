@@ -4,6 +4,7 @@
 mod bots;
 mod desktop;
 mod files;
+pub mod migration;
 
 pub use bots::{BotDelivery, BotDispatch, BotDraft, BotProfile, BotRole, BotRunReceipt, BotTask};
 pub use desktop::{DesktopStore, Project, Selection, Session};
