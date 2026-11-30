@@ -4,6 +4,7 @@
 pub mod book;
 mod bots;
 mod desktop;
+pub mod engineering;
 pub mod extensions;
 mod files;
 pub mod http_mcp;
