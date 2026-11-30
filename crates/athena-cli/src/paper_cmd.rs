@@ -38,6 +38,9 @@ pub(super) enum PaperCommand {
         writer: String,
         #[arg(long)]
         reviewer: String,
+        /// Separate worker to choose a plot of the frozen experiment values.
+        #[arg(long)]
+        plotter: Option<String>,
         /// After a rejected review, run one revision and a fresh independent review on the same evidence.
         #[arg(long)]
         revise_on_rejection: bool,
@@ -85,6 +88,7 @@ pub(super) async fn execute(
             planner,
             writer,
             reviewer,
+            plotter,
             source_edition,
             timeout_seconds,
             revise_on_rejection,
@@ -113,6 +117,7 @@ pub(super) async fn execute(
                     planner: &planner,
                     writer: &writer,
                     reviewer: &reviewer,
+                    plotter: plotter.as_deref(),
                     sources: &sources,
                     timeout: Duration::from_secs(timeout_seconds),
                     revise_on_rejection,

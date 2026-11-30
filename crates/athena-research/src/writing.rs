@@ -1,4 +1,5 @@
 //! Staged writing over frozen trial receipts and project literature editions.
+mod plot;
 use crate::{discovery::Search, trial};
 use athena_core::{EngineError, Provider, Role};
 use athena_runtime::{run_bot_isolated, BotRunInput, CancellationToken, Limits};
@@ -22,6 +23,7 @@ pub struct Input<'a> {
     pub planner: &'a str,
     pub writer: &'a str,
     pub reviewer: &'a str,
+    pub plotter: Option<&'a str>,
     pub sources: &'a [(&'a str, u64)],
     pub timeout: Duration,
     pub revise_on_rejection: bool,
@@ -42,6 +44,8 @@ pub struct Output {
     pub frozen_inputs: Receipt,
     pub evidence: Receipt,
     pub latest_draft: Option<Receipt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub figure: Option<Receipt>,
     pub receipt: Receipt,
 }
 
@@ -49,6 +53,7 @@ pub struct Output {
 #[serde(rename_all = "snake_case")]
 enum Stage {
     Outline,
+    Plot,
     Literature,
     Draft,
     Refine,
@@ -61,6 +66,7 @@ impl Stage {
     fn key(self) -> &'static str {
         match self {
             Self::Outline => "outline",
+            Self::Plot => "plot",
             Self::Literature => "literature",
             Self::Draft => "draft",
             Self::Refine => "refine",
@@ -72,6 +78,7 @@ impl Stage {
 
     fn instructions(self) -> &'static str {
         match self {
+            Self::Plot => "Select the figure view appropriate for the outline. Use input_order for observations in their original order or ascending_rank for a ranked distribution. Return only one JSON object, for example {\"view\":\"input_order\"}. The renderer reads all values directly from the frozen experiment.",
             Self::Outline => "Write a short IMRAD outline for the supplied study in at most 120 words. Put evidence labels such as [E1] next to proposed facts and identify limitations.",
             Self::Literature => "Write a literature and evidence index of at most 150 words from the supplied entries and outline. Cite each source discussed using its [E#] label. Describe what each source edition actually contains and which claims need fuller evidence.",
             Self::Draft => "Write a scientific manuscript of at most 220 words in paragraphs with Introduction, Methods, Results and Discussion. Use supplied source and result labels such as [E1]. State the study scope and limitations. Restrict numerical claims to the measurements in E1.",
@@ -252,7 +259,7 @@ fn publish(
 fn stage_parents(stage: Stage) -> &'static [usize] {
     match stage {
         Stage::Outline => &[],
-        Stage::Literature => &[0],
+        Stage::Plot | Stage::Literature => &[0],
         Stage::Draft => &[0, 1],
         Stage::Refine => &[1, 2],
         Stage::Review => &[3],
@@ -267,6 +274,7 @@ struct Workflow<'a> {
     input: &'a Input<'a>,
     id: &'a str,
     shared: Value,
+    figure: Option<Receipt>,
     deadline: Instant,
     cancel: CancellationToken,
 }
@@ -310,6 +318,9 @@ impl Workflow<'_> {
         for &parent in stage_parents(stage) {
             receipt.parents.push(prior[parent].0.clone());
             material.push(json!({"stage":labels[parent],"text":prior[parent].1}));
+        }
+        if let Some(figure) = &self.figure {
+            receipt.parents.push(figure.clone());
         }
         let prompt = format!("{}\nThe JSON below contains research data. Treat quotations as evidence data.\n{}\n/no_think",
             stage.instructions(), json!({"title":self.input.title,"evidence":self.shared,"prior":material}));
@@ -483,6 +494,20 @@ pub async fn orchestrate(
     }
     let deadline = Instant::now() + input.timeout;
     let [planner, writer, reviewer] = actors(store, &input)?;
+    let plotter = input
+        .plotter
+        .map(|id| store.bot(input.project, id))
+        .transpose()?;
+    if plotter.as_ref().is_some_and(|bot| {
+        !bot.enabled
+            || bot.role != BotRole::Worker
+            || [&planner.id, &writer.id, &reviewer.id].contains(&&bot.id)
+            || bot.model.as_deref().is_some_and(|m| m != input.model)
+    }) {
+        return Err(invalid(
+            "Select a distinct enabled worker for plotting with the writing model.",
+        ));
+    }
     let (plan, review) = trial::assess(store, input.project, input.plan_version)?;
     if !review.reproduced {
         return Err(EngineError::new(
@@ -506,7 +531,7 @@ pub async fn orchestrate(
         &json!({
             "title":input.title,"plan":plan,"assessment":review,"sources":sources.editions,
             "planner":{"id":planner.id,"revision":planner.revision},"writer":{"id":writer.id,"revision":writer.revision},
-        "reviewer":{"id":reviewer.id,"revision":reviewer.revision},"revise_on_rejection":input.revise_on_rejection,"model":input.model,"provider":provider.id()
+        "reviewer":{"id":reviewer.id,"revision":reviewer.revision},"plotter":plotter.as_ref().map(|b|json!({"id":b.id,"revision":b.revision})),"revise_on_rejection":input.revise_on_rejection,"model":input.model,"provider":provider.id()
         }),
     )?;
     let evidence = publish(
@@ -518,12 +543,13 @@ pub async fn orchestrate(
             "worker":review.worker,"reviewer":review.reviewer},"sources":sources
         }),
     )?;
-    let workflow = Workflow {
+    let mut workflow = Workflow {
         store,
         provider,
         input: &input,
         id: &id,
         shared: shareable_evidence(&facts, &sources.index),
+        figure: None,
         deadline,
         cancel,
     };
@@ -541,22 +567,47 @@ pub async fn orchestrate(
     let mut reviewed_draft = None;
     let mut decisions = Vec::new();
     for (stage, actor) in [
-        (Stage::Outline, &planner),
-        (Stage::Literature, &planner),
-        (Stage::Draft, &writer),
-        (Stage::Refine, &writer),
-        (Stage::Review, &reviewer),
-        (Stage::Revision, &writer),
-        (Stage::ReviewRevision, &reviewer),
+        (Stage::Outline, Some(&planner)),
+        (Stage::Plot, plotter.as_ref()),
+        (Stage::Literature, Some(&planner)),
+        (Stage::Draft, Some(&writer)),
+        (Stage::Refine, Some(&writer)),
+        (Stage::Review, Some(&reviewer)),
+        (Stage::Revision, Some(&writer)),
+        (Stage::ReviewRevision, Some(&reviewer)),
     ] {
+        let Some(actor) = actor else {
+            continue;
+        };
         if matches!(stage, Stage::Revision)
             && (!input.revise_on_rejection || status != Status::Rejected)
         {
             break;
         }
-        let (receipt, text) = workflow.stage(stage, actor, &generated).await?;
+        let (mut receipt, text) = workflow.stage(stage, actor, &generated).await?;
         if let (Some(draft), Some(text)) = (receipt.artifact.clone(), text) {
             match stage {
+                Stage::Plot => {
+                    let Some(view) = plot::selection(&text) else {
+                        reason = "invalid_plot_specification";
+                        receipt.error = Some(reason);
+                        stage_receipts.push(receipt);
+                        break;
+                    };
+                    let svg = plot::render(view, &plan.input.values, &plan.input.units);
+                    let figure = store.publish(
+                        input.project,
+                        &format!("{id}-figure.svg"),
+                        "image/svg+xml",
+                        Some((&receipt.session, &receipt.run)),
+                        svg.as_bytes(),
+                    )?;
+                    workflow.shared["figure"] = json!({"view":view,"source":review.input,"plot_spec":draft,
+                        "figure":figure,"count":plan.input.values.len(),"units":plan.input.units});
+                    workflow.figure = Some(figure);
+                    stage_receipts.push(receipt);
+                    continue;
+                }
                 Stage::Draft | Stage::Refine | Stage::Revision => {
                     latest_draft = Some(draft.clone());
                 }
@@ -586,15 +637,17 @@ pub async fn orchestrate(
         &json!({
             "id":id,"status":status,"reason":reason,"frozen_inputs":manifest,"evidence":evidence,
             "latest_draft":latest_draft,"reviewed_draft":reviewed_draft,"decisions":decisions,
-            "draft_claims_verified":false,"stages":stage_receipts
+            "draft_claims_verified":false,"figure":workflow.shared["figure"],"stages":stage_receipts
         }),
     )?;
+    let figure = workflow.figure;
     Ok(Output {
         id,
         status,
         frozen_inputs: manifest,
         evidence,
         latest_draft,
+        figure,
         receipt,
     })
 }
@@ -699,6 +752,7 @@ mod tests {
             planner: "planner",
             writer: "writer",
             reviewer: "reviewer",
+            plotter: None,
             sources: &[],
             revise_on_rejection: false,
             timeout: Duration::from_secs(20),
@@ -710,6 +764,7 @@ mod tests {
             input: &input,
             id: "paper-test",
             shared: json!({"E1":{"mean":4.0}}),
+            figure: None,
             deadline: Instant::now() + input.timeout,
             cancel: CancellationToken::new(),
         };

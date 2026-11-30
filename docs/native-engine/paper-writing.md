@@ -30,3 +30,9 @@ The opt-in `--revise-on-rejection` flag admits one additional editorial revision
 `athena-native paper verify-citation --db <db> --project <project> --source-edition discovery-crossref.json@1 --doi <doi>` reopens the selected edition and sends its DOI to Crossref. Athena compares title, publication year and ordered author names, and retains the dated authority record and any reference DOIs the registry reported. A missing author or year yields a partial match. Registry lookup failures and a missing Crossref record have distinct outcomes. A separate export of the versioned report verifies its digest. The comparison covers bibliographic identity. Establishing evidentiary support for a manuscript claim still requires checking the text of the cited work.
 
 The live check for `10.7490/f1000research.1113332.1` matched all three fields. [Execution receipt](evidence/crossref-citation.json) · [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)
+
+## A plotting worker for numeric experiments
+
+Pass `--plotter BOT_ID` to `paper write` to give a fourth, separately registered worker the outline and frozen study facts. It chooses an input-order or ascending-rank plot. The host validates the choice and calculates every coordinate from the original observations. It publishes an SVG identifying the plotting task and includes that exact edition in every subsequent writing stage. A model-supplied value, unexpected instruction, or malformed specification stops the workflow before drafting.
+
+In a local six-stage Qwen run the plotting worker selected input order. The three plotted values were 2, 3 and 10. The final reviewer rejected the prose. [Published figure](evidence/synthetic-writing-figure.svg) · [Run, author and edition receipts](evidence/synthetic-writing-figure.json)
