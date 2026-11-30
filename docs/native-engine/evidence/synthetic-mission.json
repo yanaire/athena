@@ -403,5 +403,12 @@
       }
     ],
     "stop": null
+  },
+  "observed_synthesis_error": {
+    "iteration": 1,
+    "expected_mean": 7.0,
+    "measured_mean": 4.0,
+    "hypothesis_supported": false,
+    "commentary": "The Overall agent reported the target as the measured mean and described a successful criterion. The host used the measured tool result and kept the next iteration available."
   }
 }
