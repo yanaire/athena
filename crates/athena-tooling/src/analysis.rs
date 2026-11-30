@@ -21,8 +21,8 @@ use crate::{cancelled, digest, io_error, timeout};
 const MAX_FILE: usize = 1 << 20;
 const MAX_SNAPSHOT: usize = 2 << 20;
 const MAX_STREAM: usize = 16 << 10;
-const READY: &[u8] = b"ATHENA_SANDBOX_READY\n";
-const IDENTITY: &str = "athena-sandbox/1 wasmtime/51.0.0";
+pub(crate) const READY: &[u8] = b"ATHENA_SANDBOX_READY\n";
+pub(crate) const IDENTITY: &str = "athena-sandbox/1 wasmtime/51.0.0";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -158,7 +158,17 @@ fn verify_file(path: &Path, pin: Option<&String>) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn installed(runtime: &Path, language: Language) -> Result<(PathBuf, PathBuf), EngineError> {
+pub(crate) struct InstalledRuntime {
+    pub root: PathBuf,
+    pub binary: PathBuf,
+    pub helper_sha256: String,
+    pub guest_sha256: String,
+}
+
+pub(crate) fn installed(
+    runtime: &Path,
+    language: Language,
+) -> Result<InstalledRuntime, EngineError> {
     let runtime = runtime.canonicalize().map_err(|_| unavailable())?;
     let mut manifest = Vec::new();
     File::open(runtime.join("provenance.json"))
@@ -178,10 +188,20 @@ fn installed(runtime: &Path, language: Language) -> Result<(PathBuf, PathBuf), E
     } else {
         "athena-sandbox"
     });
-    verify_file(&binary, provenance.files.get("athena-sandbox"))?;
+    let helper_sha256 = provenance
+        .files
+        .get("athena-sandbox")
+        .ok_or_else(unavailable)?;
+    verify_file(&binary, Some(helper_sha256))?;
     let wasm = language.wasm_name();
-    verify_file(&runtime.join(wasm), provenance.files.get(wasm))?;
-    Ok((runtime, binary))
+    let guest_sha256 = provenance.files.get(wasm).ok_or_else(unavailable)?;
+    verify_file(&runtime.join(wasm), Some(guest_sha256))?;
+    Ok(InstalledRuntime {
+        root: runtime,
+        binary,
+        helper_sha256: helper_sha256.clone(),
+        guest_sha256: guest_sha256.clone(),
+    })
 }
 
 pub(crate) async fn bounded_stream(
@@ -213,7 +233,11 @@ pub async fn run_analysis(
     if cancel.is_cancelled() {
         return Err(cancelled());
     }
-    let (runtime, binary) = installed(job.runtime, job.language)?;
+    let InstalledRuntime {
+        root: runtime,
+        binary,
+        ..
+    } = installed(job.runtime, job.language)?;
     let work = tempfile::Builder::new()
         .prefix("athena-wasi-")
         .tempdir()

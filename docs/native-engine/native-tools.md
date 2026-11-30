@@ -28,7 +28,7 @@ athena-native tool analyze --db ./native-data/study.db --project PROJECT \
 
 Select `--language quickjs` for an approved `.mjs` or `.js` script. The CLI verifies the selected guest module and existing Wasmtime helper against the installation's provenance manifest. The helper receives a private copy of the approved inputs, an empty environment and explicit output names. The helper enforces read-only input preopens, a single declared writable basename for this command, and disabled guest network access. The CLI bounds stdout and stderr, checks the helper's readiness and exit, validates the declared output and publishes the result with a SHA-256 receipt. Use an app-owned installation or a trusted staged build.
 
-The native read contract supports a single exact text edition. Native code runs use a static set of operator-approved input editions. The legacy #31 dynamic guest-to-host read callbacks and external MCP registration require separate integration.
+The native read contract supports a single exact text edition. Use offline analysis for a static set of snapshotted input files and [Code Mode](code-mode.md) for guest-driven calls to an approved native tool catalog. Manual external MCP calls use their [separate registry](streamable-http-mcp.md).
 
 The CLI fixture exercised the bundled stdio worker and reopened its result edition. The arm64 Wasmtime smoke used staged CPython 3.15.2 and QuickJS-ng 0.18.0. Both guests read the pinned vector `2,4,6` and published a mean of 4.0. The helper denied writes to undeclared filenames and the timed-out QuickJS run published no edition.
 

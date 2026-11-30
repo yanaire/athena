@@ -204,9 +204,11 @@ fn run(args: &[String]) -> Result<u8> {
     let (outputs, rest) = tail.split_at(sep);
     let script_args = &rest[1..];
     ensure!(outputs.len() <= MAX_OUTPUTS && outputs.iter().all(|s| name(s)), "Invalid output names");
+    let code = language == "code";
+    ensure!(!code || script == "bridge.mjs" && outputs.is_empty() && script_args.is_empty(), "Invalid Code Mode bridge");
     let python = match language.as_str() {
         "python" => true,
-        "node" => false,
+        "node" | "code" => false,
         _ => bail!("Unsupported sandbox language"),
     };
 
@@ -217,12 +219,33 @@ fn run(args: &[String]) -> Result<u8> {
     native_limits(hard_deadline_ms)?;
     memory::start(memory::LIMIT_BYTES)?;
 
-    // This is a host-only liveness pipe. The guest has an empty stdin instead.
-    thread::Builder::new().name("athena-parent".into()).spawn(|| {
-        let mut byte = [0];
-        let _event = io::stdin().lock().read(&mut byte);
-        process::exit(125);
-    })?;
+    // Only Code Mode delivers bounded host replies on guest stdin. The same
+    // forwarding thread retains the existing parent-EOF liveness guarantee.
+    let code_stdin = if code {
+        let (mut send, receive) = tokio::io::duplex(128 * 1024);
+        thread::Builder::new().name("athena-parent".into()).spawn(move || {
+            use tokio::io::AsyncWriteExt;
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread().build() else {
+                process::exit(125);
+            };
+            let mut stdin = io::stdin().lock();
+            let mut bytes = [0; 8192];
+            while let Ok(length @ 1..) = stdin.read(&mut bytes) {
+                if runtime.block_on(send.write_all(&bytes[..length])).is_err() {
+                    break;
+                }
+            }
+            process::exit(125);
+        })?;
+        Some(wasmtime_wasi::cli::AsyncStdinStream::new(receive))
+    } else {
+        thread::Builder::new().name("athena-parent".into()).spawn(|| {
+            let mut byte = [0];
+            let _event = io::stdin().lock().read(&mut byte);
+            process::exit(125);
+        })?;
+        None
+    };
     // Independent deadlines also cover blocking host calls, which the guest
     // epoch cannot interrupt. Startup never consumes or extends the guest budget.
     let (guest_ready, readiness) = mpsc::channel::<Instant>();
@@ -249,6 +272,9 @@ fn run(args: &[String]) -> Result<u8> {
     config.epoch_interruption(true).max_wasm_stack(1_048_576);
     let engine = Engine::new(&config)?;
     let mut wasi = WasiCtxBuilder::new();
+    if let Some(stdin) = code_stdin {
+        wasi.stdin(stdin);
+    }
     let script = format!("/workspace/{script}");
     wasi.inherit_stdout().inherit_stderr()
         .allow_tcp(false).allow_udp(false).allow_ip_name_lookup(false)
@@ -283,7 +309,11 @@ fn run(args: &[String]) -> Result<u8> {
         engine.increment_epoch();
     })?;
     // The first stdout line precedes any guest code and is consumed by the host.
-    io::stdout().lock().write_all(b"ATHENA_SANDBOX_READY\n")?;
+    {
+        let mut output = io::stdout().lock();
+        output.write_all(b"ATHENA_SANDBOX_READY\n")?;
+        output.flush()?;
+    }
     match start.call(&mut store, ()) {
         Ok(()) => Ok(0),
         Err(error) if error.downcast_ref::<wasmtime::Trap>() == Some(&wasmtime::Trap::Interrupt) => Ok(124),

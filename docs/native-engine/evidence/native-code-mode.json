@@ -1,0 +1,85 @@
+{
+  "upstreamPrHead": "342de79ec85b695839976c19b95e782ee5dee2bf",
+  "fixtureCsv": "voltage\n2\n4\n6\n",
+  "syntheticScript": "const pinned = await call({...tools[\"athena.artifacts.read_file\"], args: inputs[0]});\nconst doubled = pinned.text.trim().split(\"\\n\").slice(1).map(value => Number(value) * 2);\nconst result = await call({...tools[\"athena.analysis.csv_statistics\"], args:{csv:\"voltage\\n\"+doubled.join(\"\\n\"), column:\"voltage\"}});\nreturn {count:result.rowCount, mean:result.statistics[0].mean, sourceSha256:pinned.receipt.sha256};\n",
+  "receiptExportVerified": true,
+  "receipt": {
+    "media_type": "application/json",
+    "name": "composed.json",
+    "project": "ff796edd-e880-403e-80c9-cc929c6c0185",
+    "run": null,
+    "session": null,
+    "sha256": "3ef4c983d836d7facb3337f665a368a81213ab4ff1262759da5462344cbf3bce",
+    "size": 1987,
+    "version": 1
+  },
+  "result": {
+    "execution": {
+      "bridgeSha256": "5b496ba799fda16b1e42a92c258ff335a93a116f722c2210798a9958f6bb9cfb",
+      "calls": [
+        {
+          "argumentsSha256": "c564c16c315c31ad61a9b1209d7bcb274e474a9cc3dbfcbf2048f7af887b015f",
+          "hash": "9263516bb0942e601b6c916dad48b7de8d981a6944e57d817e810d6219730e27",
+          "id": "athena.artifacts.read_file",
+          "resultBytes": 259,
+          "resultSha256": "a3f9daa9d4b2cde60d74ff1e8bdb87f27eea5274d1c2155bafb815b04c327585",
+          "version": 1
+        },
+        {
+          "argumentsSha256": "08c40a2ae649a520d4baa723fb9a5e14022ccc3326161fc724cb5db79f8b2ea8",
+          "hash": "04f09ab1684e28c08141939ea2d8b94015d06534d5f901afd20135a245ceb655",
+          "id": "athena.analysis.csv_statistics",
+          "resultBytes": 159,
+          "resultSha256": "855db4e1f71bd3ae9fb2e9ffd10778c0aa2dcc13bd95888cb0c9a83fd975b789",
+          "version": 1
+        }
+      ],
+      "guestSha256": "2c218412cb8b17e46ee91bea7556ec38f5b9b6bd6312fddd3ceeed14aa71eaaa",
+      "helperSha256": "f6a6d8d937f91e14e7e44bc50da026e4f447156d0f485a916ba21e582de76291",
+      "runtime": "athena-sandbox/1 wasmtime/51.0.0",
+      "sourceSha256": "303be9ddd13a0e76093438f24245902335a70a8de4d2b010487cc7a47d784b85",
+      "value": {
+        "count": 3,
+        "mean": 8,
+        "sourceSha256": "b088fc40dbb07433ac1a4b64632eb30d339af9b8578fa16d3cc65faa8caeb012"
+      }
+    },
+    "format": "athena-native-code-mode",
+    "inputEditions": [
+      {
+        "media_type": "text/csv",
+        "name": "measure.csv",
+        "project": "ff796edd-e880-403e-80c9-cc929c6c0185",
+        "run": null,
+        "session": null,
+        "sha256": "b088fc40dbb07433ac1a4b64632eb30d339af9b8578fa16d3cc65faa8caeb012",
+        "size": 14,
+        "version": 1
+      }
+    ],
+    "operatorApproval": true,
+    "script": {
+      "media_type": "text/plain",
+      "name": "compose.mjs",
+      "project": "ff796edd-e880-403e-80c9-cc929c6c0185",
+      "run": null,
+      "session": null,
+      "sha256": "303be9ddd13a0e76093438f24245902335a70a8de4d2b010487cc7a47d784b85",
+      "size": 409,
+      "version": 1
+    },
+    "tools": {
+      "athena.analysis.csv_statistics": {
+        "hash": "04f09ab1684e28c08141939ea2d8b94015d06534d5f901afd20135a245ceb655",
+        "id": "athena.analysis.csv_statistics",
+        "version": 1
+      },
+      "athena.artifacts.read_file": {
+        "hash": "9263516bb0942e601b6c916dad48b7de8d981a6944e57d817e810d6219730e27",
+        "id": "athena.artifacts.read_file",
+        "version": 1
+      }
+    },
+    "version": 1
+  }
+}

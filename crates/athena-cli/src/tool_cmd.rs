@@ -1,4 +1,5 @@
 //! Operator-approved input editions and the bundled native research tool worker.
+mod code_mode;
 mod http_mcp;
 
 use super::write_json;
@@ -64,6 +65,11 @@ pub(super) enum AnalysisLanguage {
 
 #[derive(Subcommand)]
 pub(super) enum ToolCommand {
+    /// Discover and compose approved read-only tools in offline QuickJS.
+    CodeMode {
+        #[command(subcommand)]
+        command: code_mode::Command,
+    },
     /// Register and invoke explicitly approved Streamable HTTP MCP tools.
     Mcp {
         #[command(subcommand)]
@@ -177,6 +183,7 @@ fn signal_cancellation() -> (CancellationToken, tokio::task::JoinHandle<()>) {
 
 pub(super) async fn execute(command: ToolCommand) -> Result<(), EngineError> {
     match command {
+        ToolCommand::CodeMode { command } => code_mode::execute(command).await,
         ToolCommand::Mcp { command } => http_mcp::execute(command).await,
         ToolCommand::Catalog => {
             write_json(&json!({"mcp":[csv_catalog()],"read":[read_contract()]}))

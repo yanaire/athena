@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod analysis;
+pub mod code_mode;
 mod csv;
 mod engineering;
 pub mod http_mcp;
