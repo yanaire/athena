@@ -33,6 +33,7 @@
       <button class="ac-icon-button cursor-interaction" id="ac-left-toggle" data-action="toggle-left" aria-label="Expand projects" aria-expanded="false" aria-controls="ac-sidebar" data-morph-tooltip="Expand projects" hidden><i data-lucide="panel-left-open" aria-hidden="true"></i></button>
       <div class="ac-header-title"><strong id="ac-thread-title">RC filter validation</strong><span>Biosignal circuits</span></div>
       <div class="ac-mode-switcher" id="ac-mode-switcher"></div>
+      <button type="button" class="ac-icon-button ac-cmd-trigger cursor-interaction" id="ac-command-palette-trigger" data-action="command-palette" aria-label="Open command palette (Ctrl+K)" data-morph-tooltip="Command palette (⌘K)"><i data-lucide="command" aria-hidden="true"></i></button>
       <button type="button" class="ac-icon-button ac-panel-toggle cursor-interaction" id="ac-panel-toggle" aria-controls="ac-research-panel" aria-expanded="false" aria-pressed="false" aria-label="Open side view" data-morph-tooltip="Open side view" data-action="toggle-panel"><i data-lucide="panel-right-open" aria-hidden="true"></i></button>
     </header>
     <div class="ac-workspace">
@@ -111,6 +112,7 @@
         </nav>
 <!-- /legacy-only -->        <div id="ac-inspector-team-slot" class="ac-inspector-slot" hidden></div>
         <div id="ac-inspector-tools-slot" class="ac-inspector-slot" hidden></div>
+        <div id="ac-inspector-hyra-slot" class="ac-inspector-slot" hidden></div>
         <div id="ac-surface-slot" class="ac-surface-slot"></div>
         <div id="ac-workbench-slot" class="ac-workbench-slot" hidden></div>
 <!-- legacy-only -->        <div id="ac-knowledge-slot" class="ac-knowledge-slot" hidden></div>
@@ -136,6 +138,7 @@
           <button class="ac-button cursor-interaction" data-open="manuscript"><i data-lucide="file-pen-line" aria-hidden="true"></i>View linked manuscript</button>
         </section>
         <section class="ac-panel-body" id="ac-view-manuscript" role="tabpanel" aria-labelledby="ac-tab-manuscript" hidden>
+          <div id="ac-paper-studio-slot"></div>
           <section id="ac-research-flow" class="ac-paper-project" hidden aria-label="Research workflow">
             <div data-flow-body></div><p data-flow-notice role="status"></p>
           </section>

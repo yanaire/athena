@@ -2,10 +2,14 @@
  * Removes Pi-only frontend assumptions by normalizing capabilities across
  * legacy Node/Pi hosts and future Native Rust Engine bridges (PR #38 / PR #40).
  *
- * Honesty invariants (per docs/native-engine/frontend-contract.md):
+ * Honesty & Safety Invariants (per docs/native-engine/frontend-contract.md
+ * and crates/athena-runtime/src/lib.rs):
  * - Never synthesize bot handoffs from text deltas, tool calls, or user @mentions.
  * - Never fabricate artifact download handles from tool.completed without a publication receipt.
- * - Keep missing usage/price unknown (null), never coerced to zero.
+ * - Keep missing usage/price unknown (null), never coerced to zero, and never double-counted per round.
+ * - Reject events with missing session_id or mismatched project_id.
+ * - Transition in-flight running tools to terminal status when the enclosing run fails, cancels, or interrupts.
+ * - Strip hidden reasoning tags (<think>/<reasoning>) and redact credential tokens from public display text.
  * - Handle unknown event version/kind explicitly without crashing or inventing state.
  */
 (() => {
@@ -37,6 +41,32 @@
       for (const [key, val] of Object.entries(input)) if (val === true) out.add(key);
     }
     return out;
+  }
+
+  /**
+   * Strip private model reasoning tags and redact credential tokens from public text.
+   */
+  function sanitizePublicText(input) {
+    let text = String(input ?? '');
+    text = text.replace(/<(think|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    text = text.replace(/\b(sk-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{16,})\b/g, '[redacted-key]');
+    text = text.replace(/\bBearer\s+[A-Za-z0-9._-]{12,}\b/gi, 'Bearer [redacted-token]');
+    return text;
+  }
+
+  /**
+   * Honest Native Desktop Bridge readiness status.
+   * Never claims live Rust Native Engine bridge connectivity unless attached.
+   */
+  function getBridgeStatus(attachedTransport = null) {
+    const tauriIpcAvailable = typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+    const connected = Boolean(attachedTransport && typeof attachedTransport.subscribe === 'function');
+    return Object.freeze({
+      nativeBridgeConnected: connected,
+      tauriIpcAvailable,
+      status: connected ? 'connected' : 'backend_pending',
+      reason: connected ? 'Native bridge transport attached.' : 'Native Desktop Bridge arrives in M6.'
+    });
   }
 
   /**
@@ -141,6 +171,9 @@
         }
       }
     }
+    if (typeof sanitizePublicText === 'function' && draft.message.text) {
+      draft.message.text = sanitizePublicText(draft.message.text);
+    }
   }
 
   function teamMembers(receipt) {
@@ -187,6 +220,7 @@
     let sessionId = hasId(options.sessionId) ? options.sessionId : null;
     let lastAppliedSeq = Number.isSafeInteger(options.afterSeq) && options.afterSeq >= 0 ? options.afterSeq : 0;
     let needsReplayFrom = null;
+    let gapTargetSeq = null;
     const messages = [];
     const runs = new Map();
     const tools = new Map();
@@ -203,19 +237,27 @@
         !hasId(event.bot_id) || !botIdPattern.test(event.bot_id) || (event.bot_id === 'chief' && event.task_id !== event.run_id)) {
         return reject(event, 'invalid_identity');
       }
+      if (projectId && hasId(event.project_id) && event.project_id !== projectId) {
+        return reject(event, 'wrong_project', { projectId: event.project_id });
+      }
       if (sessionId && event.session_id !== sessionId) return { applied: false, reason: 'wrong_session' };
       if (!isRound(event.seq)) return reject(event, 'invalid_sequence');
       if (event.seq <= lastAppliedSeq) return { applied: false, reason: 'duplicate' };
       if (event.version !== 1) return reject(event, 'unknown_version', { version: event.version });
       if (event.seq > lastAppliedSeq + 1) {
-        needsReplayFrom = lastAppliedSeq;
+        if (needsReplayFrom == null) needsReplayFrom = lastAppliedSeq;
+        gapTargetSeq = Math.max(gapTargetSeq ?? 0, event.seq);
         reject(event, 'sequence_gap', { expected: lastAppliedSeq + 1, received: event.seq });
         return { applied: false, reason: 'gap', needsReplayFrom };
       }
 
       sessionId ||= event.session_id;
       lastAppliedSeq = event.seq;
-      needsReplayFrom = null;
+      if (gapTargetSeq != null) {
+        if (lastAppliedSeq >= gapTargetSeq) { needsReplayFrom = null; gapTargetSeq = null; }
+      } else {
+        needsReplayFrom = null;
+      }
       if (!NATIVE_V1_KINDS.includes(event.kind)) return reject(event, 'unknown_kind', { kind: event.kind });
       const payload = event.payload;
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return reject(event, 'invalid_payload');
@@ -335,13 +377,39 @@
           }
           for (const key of run.tools) {
             const tool = tools.get(key);
-            if (tool.status === 'running') tool.status = 'stopped';
+            if (tool.status === 'running') {
+              tool.status = 'stopped';
+              if (run.status !== 'succeeded' && !tool.errorCode) tool.errorCode = run.errorCode || run.interruptedReason || run.status;
+            }
             for (const member of tool.members || []) if (member.state === 'delegated') member.state = 'unreported';
           }
           break;
         }
       }
       return { applied: true, seq: event.seq };
+    }
+
+    function applyNdjson(ndjsonText) {
+      let appliedCount = 0;
+      const lines = String(ndjsonText ?? '').split(/\r?\n/).filter(l => l.trim());
+      for (const line of lines) {
+        try {
+          const parsed = JSON.parse(line);
+          if (apply(parsed).applied) appliedCount += 1;
+        } catch (_) {
+          diagnostics.push({ level: 'error', code: 'invalid_json_line' });
+        }
+      }
+      return { appliedCount, lastAppliedSeq, needsReplayFrom };
+    }
+
+    function applyReplayBatch(batch) {
+      const sorted = (Array.isArray(batch) ? [...batch] : []).sort((a, b) => (a?.seq ?? 0) - (b?.seq ?? 0));
+      let appliedCount = 0;
+      for (const item of sorted) {
+        if (apply(item).applied) appliedCount += 1;
+      }
+      return { appliedCount, lastAppliedSeq, needsReplayFrom };
     }
 
     function summarizeRun(run) {
@@ -377,11 +445,19 @@
       };
     }
 
-    return Object.freeze({ apply, getState, getCursor: () => lastAppliedSeq });
+    return Object.freeze({
+      apply,
+      applyNdjson,
+      applyReplayBatch,
+      getState,
+      getCursor: () => lastAppliedSeq
+    });
   }
 
   window.AthenaEngineAdapter = Object.freeze({
     NATIVE_V1_KINDS,
+    sanitizePublicText,
+    getBridgeStatus,
     resolveCapabilities,
     createNativeV1Projector
   });
