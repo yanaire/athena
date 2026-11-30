@@ -165,6 +165,16 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      - name: Retain screenshots from an incomplete installed-app check
+        if: failure() && hashFiles('release-evidence/*.png') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-diagnostics-${{ matrix.name }}-${{ github.sha }}
+          path: |
+            release-evidence/*.png
+            release-evidence/*.json
+          retention-days: 14
+
   browser-chat:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -295,6 +305,16 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
+
+      - name: Retain screenshots from an incomplete installed-app check
+        if: failure() && hashFiles('release-evidence/*.png') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-diagnostics-${{ matrix.name }}-${{ github.sha }}
+          path: |
+            release-evidence/*.png
+            release-evidence/*.json
+          retention-days: 14
 
   native-engine:
     name: native-engine (${{ matrix.os }})

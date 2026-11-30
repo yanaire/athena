@@ -707,7 +707,7 @@ mod continuation_tests {
     #[test]
     fn verified_checkpoint_uses_its_frozen_analysis_even_after_a_new_edition() {
         let dir = tempfile::tempdir().unwrap();
-        let store = DesktopStore::open(&dir.path().join("private/study.sqlite"), None).unwrap();
+        let store = crate::native::open_test_store(dir.path());
         store.create_project("study", "Study").unwrap();
         let csv = store
             .publish("study", "recording.csv", "text/csv", None, b"signal")
