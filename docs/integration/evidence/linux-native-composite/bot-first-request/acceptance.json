@@ -1,0 +1,400 @@
+{
+  "status": "complete",
+  "sourceHead": "47f299fe97a1c2eb2b28321e1423400f12e3499d",
+  "buildSha256": {
+    "athena-desktop": "9b7944782fba7221b172716f667d64e9e4aba0791ce891014426b41b680a5ca3",
+    "workspace.js": "d2583163314b54b9b3c5efbf124adc131b902ec97bd6ebd0d0ea4621e5a3325d"
+  },
+  "model": "athena-qwen-toolcheck:latest",
+  "projectId": "0f127b3c-7fcb-4bb0-81f8-7e69b66aefaf",
+  "parentSessionId": "175d08c3-662d-4661-9d8e-ab9cba2f5b73",
+  "exactRequest": {
+    "text": "EMG 데이터셋을 분석하고 관련 논문을 찾아 실험 결과를 독립적으로 검증한 뒤 논문 초안을 작성해 줘.",
+    "bytes": 135,
+    "sha256": "7712fd351dbd401e9ae34a025ca3ef342efd6c72f78de7a63128e52383876cc0",
+    "newline": false,
+    "durableMatchingMessageStages": [
+      "emg_analysis",
+      "paper_writing"
+    ],
+    "firstRunId": "155c9e2a-94f6-4ed2-9a48-3f4b10946757",
+    "matchingRunStartAndStoredMessage": true,
+    "interpretation": "The operator submitted the original composer request once. A matching stored goal on a later stage represents continuation through the workflow UI. The journal checks stage identity and persisted bytes; it does not count physical clicks."
+  },
+  "inputEdition": {
+    "name": "attachment-calibration.csv",
+    "version": 1,
+    "sha256": "ac3f3a413e480370b3c539c944f12dc49272e470a5aa0485e61fbba72f046d64",
+    "bytes": 3390
+  },
+  "literature": {
+    "provider": "Crossref",
+    "state": "failed",
+    "error": "discovery_transport",
+    "sourcesRetrieved": 0
+  },
+  "emg": {
+    "synthetic": true,
+    "rmsWindowSamples": 32,
+    "conditions": {
+      "active": {
+        "samples": 96,
+        "sampling_hz": 1000.0,
+        "rms_mv": 0.75,
+        "window_rms_mv": [
+          0.75,
+          0.75,
+          0.75
+        ]
+      },
+      "rest": {
+        "samples": 96,
+        "sampling_hz": 1000.0,
+        "rms_mv": 0.25,
+        "window_rms_mv": [
+          0.25,
+          0.25,
+          0.25
+        ]
+      }
+    },
+    "check": {
+      "name": "emg-computation-check.json",
+      "version": 1,
+      "sha256": "bcc773c1c0a15b4c834e56d9349a8fdb9d98ba7f7507591739de9f05d66fb371",
+      "bytes": 527
+    },
+    "numericalScope": "Full-condition and 32-sample window RMS only",
+    "separateReviewerForArithmeticCheck": false,
+    "clinicalClaimsVerified": false
+  },
+  "plan": {
+    "previous": {
+      "name": "experiment-plan.json",
+      "version": 1,
+      "sha256": "0aa2d88858a5bf55ad3e577e7acc529f37094ec54cc49d05d8b0efa5219ef143",
+      "bytes": 920
+    },
+    "previousTarget": 0.7,
+    "corrected": {
+      "name": "experiment-plan.json",
+      "version": 2,
+      "sha256": "fa4b22a4698b4c770c27edc4dc9834ff80c65f39b28667ea14c7060b82c5ee8c",
+      "bytes": 921
+    },
+    "correctedTarget": 0.75,
+    "tolerance": 1e-06,
+    "candidateVersion": 2,
+    "proposalVersion": 2,
+    "maximumIterations": 1,
+    "missionSeconds": 600,
+    "missionId": "a2571efe-44c3-4043-8cd9-73d2bad172b9",
+    "planId": "b481c972-6d89-4145-8c55-af6a492d3a88",
+    "approval": {
+      "name": "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-1-approval.json",
+      "version": 1,
+      "sha256": "665825669278ec794c4a802eebb8724f59a596d61e4091524966712841001b26",
+      "bytes": 399
+    },
+    "approvedVersion": 2,
+    "previousVersionApproved": false,
+    "operatorCorrection": "The driver entered an incorrect target and tolerance when typing into separate fields in rapid succession. The first registration persisted as a distinct edition. The operator corrected both values before proposing or approving a plan. Only v2 was proposed and approved."
+  },
+  "workflow": {
+    "counts": {
+      "workflow.task_started": 10,
+      "workflow.task_failed": 1,
+      "workflow.task_completed": 9
+    },
+    "startedByOperation": {
+      "emg_analysis": 1,
+      "literature_search": 1,
+      "paper_outline": 1,
+      "paper_plot": 1,
+      "paper_literature": 1,
+      "paper_draft": 1,
+      "paper_refine": 1,
+      "paper_review": 1,
+      "paper_revision": 1,
+      "paper_review_revision": 1
+    },
+    "transitions": [
+      {
+        "seq": 7,
+        "stage": "emg_analysis",
+        "next": "register_hypothesis",
+        "editionCount": 5
+      },
+      {
+        "seq": 9,
+        "stage": "operator_action",
+        "next": "propose_mission",
+        "editionCount": 1
+      },
+      {
+        "seq": 11,
+        "stage": "operator_action",
+        "next": "propose_mission",
+        "editionCount": 1
+      },
+      {
+        "seq": 14,
+        "stage": "operator_action",
+        "next": "review_proposal",
+        "editionCount": 2
+      },
+      {
+        "seq": 16,
+        "stage": "operator_action",
+        "next": "run_approved",
+        "editionCount": 3
+      },
+      {
+        "seq": 18,
+        "stage": "operator_action",
+        "next": "continue_manuscript",
+        "editionCount": 5
+      },
+      {
+        "seq": 37,
+        "stage": "paper_writing",
+        "next": "review_manuscript",
+        "editionCount": 5
+      },
+      {
+        "seq": 39,
+        "stage": "operator_action",
+        "next": null,
+        "editionCount": 16
+      }
+    ]
+  },
+  "journal": {
+    "quickCheck": "ok",
+    "contiguousEvents": 1790,
+    "sessions": 16,
+    "runs": {
+      "run.completed": 24,
+      "run.failed": 1
+    },
+    "parentEvents": 39,
+    "verifiedImmutableEditions": 41,
+    "parentReplaySha256": "1ec6e13636f8482e77439799d19c4f759af78797d5412edfb7a4c81a993d381f",
+    "parentReplayBytes": 39646,
+    "cliReplayEqualsIndependentSql": true,
+    "sourceUnchangedDuringCliReplay": true,
+    "publicTaskEventsSha256": "f341ebd4ef2af4ffe26ea199d54043d71b7515bd90ec59e27747f824ef4ee8e3",
+    "publicTaskEventsBytes": 20796,
+    "freshProcessReopen": {
+      "beforeSha256": "1ec6e13636f8482e77439799d19c4f759af78797d5412edfb7a4c81a993d381f",
+      "afterSha256": "1ec6e13636f8482e77439799d19c4f759af78797d5412edfb7a4c81a993d381f",
+      "completeCountsAndAllPublicationDigestsUnchanged": true
+    }
+  },
+  "missionCheck": {
+    "checkpoint": {
+      "name": "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-1-checkpoint.json",
+      "version": 1,
+      "sha256": "0c1a7247a48e993d52e68374f04fb4e1105276b00448d318a30bfde737e7a0b6",
+      "bytes": 1593
+    },
+    "worker": {
+      "bot": "data-analyst",
+      "revision": 1,
+      "session": "b481c972-6d89-4145-8c55-af6a492d3a88-measure",
+      "run": "b481c972-6d89-4145-8c55-af6a492d3a88-measure-run",
+      "task": "b481c972-6d89-4145-8c55-af6a492d3a88-measure-task",
+      "call": "ollama-call-0-0",
+      "result": {
+        "count": 3,
+        "max": 0.75,
+        "mean": 0.75,
+        "min": 0.75
+      }
+    },
+    "reviewer": {
+      "bot": "research-verifier",
+      "revision": 1,
+      "session": "b481c972-6d89-4145-8c55-af6a492d3a88-review",
+      "run": "b481c972-6d89-4145-8c55-af6a492d3a88-review-run",
+      "task": "b481c972-6d89-4145-8c55-af6a492d3a88-review-task",
+      "call": "ollama-call-0-0",
+      "result": {
+        "count": 3,
+        "max": 0.75,
+        "mean": 0.75,
+        "min": 0.75
+      }
+    },
+    "reproduced": true,
+    "scope": "Independent calls on the same three registered synthetic active RMS values."
+  },
+  "manuscript": {
+    "id": "paper-df35ea6e-433a-453f-8440-ea493e504e65",
+    "status": "rejected",
+    "reason": "reviewer_rejected",
+    "claimsVerified": false,
+    "stages": [
+      {
+        "stage": "outline",
+        "bot": "chief",
+        "revision": 1,
+        "inputPins": 0,
+        "error": null
+      },
+      {
+        "stage": "plot",
+        "bot": "data-analyst",
+        "revision": 1,
+        "inputPins": 1,
+        "error": null
+      },
+      {
+        "stage": "literature",
+        "bot": "chief",
+        "revision": 1,
+        "inputPins": 2,
+        "error": null
+      },
+      {
+        "stage": "draft",
+        "bot": "paper-explorer",
+        "revision": 1,
+        "inputPins": 3,
+        "error": null
+      },
+      {
+        "stage": "refine",
+        "bot": "paper-explorer",
+        "revision": 1,
+        "inputPins": 3,
+        "error": null
+      },
+      {
+        "stage": "review",
+        "bot": "research-verifier",
+        "revision": 1,
+        "inputPins": 2,
+        "error": null
+      },
+      {
+        "stage": "revision",
+        "bot": "paper-explorer",
+        "revision": 1,
+        "inputPins": 3,
+        "error": null
+      },
+      {
+        "stage": "review_revision",
+        "bot": "research-verifier",
+        "revision": 1,
+        "inputPins": 2,
+        "error": null
+      }
+    ],
+    "decisions": [
+      {
+        "status": "rejected",
+        "reason": "unstructured_review",
+        "draft": {
+          "name": "paper-df35ea6e-433a-453f-8440-ea493e504e65-refine.txt",
+          "version": 1,
+          "sha256": "15dbc29108736f21161e893628835e13e86c36fed845a513bdf08ae7aed45a98",
+          "bytes": 1917
+        },
+        "review": {
+          "name": "paper-df35ea6e-433a-453f-8440-ea493e504e65-review.txt",
+          "version": 1,
+          "sha256": "1e3100f87098aa4189c8f3f02ff620cfd8c6563f3b8a22b0bb1b3d55ad97fc7f",
+          "bytes": 218
+        }
+      },
+      {
+        "status": "rejected",
+        "reason": "reviewer_rejected",
+        "draft": {
+          "name": "paper-df35ea6e-433a-453f-8440-ea493e504e65-revision.txt",
+          "version": 1,
+          "sha256": "c3c1e235b72f93db5e5f5d4743031f78e13443daa02ad80b8398341fa9165439",
+          "bytes": 807
+        },
+        "review": {
+          "name": "paper-df35ea6e-433a-453f-8440-ea493e504e65-review_revision.txt",
+          "version": 1,
+          "sha256": "f3f1167d775a426bae96e9dc7e3138dbcd419abba05a10214445a0a8d1eba63e",
+          "bytes": 304
+        }
+      }
+    ],
+    "verifiedReceiptPins": 41,
+    "latestDraftMatchesReviewed": true,
+    "attachedLiteratureSources": 0,
+    "scientificScope": "The revised draft cites internal E1 and describes the 0.75 mV result. The reviewer rejected the claim for insufficient claim-specific numerical and source support. Crossref returned no sources. The registered synthetic arithmetic was reproduced; the manuscript and its claims were not verified.",
+    "editorialObservation": "The revision states the active 0.75 mV result and 1e-6 tolerance and cites internal E1. No external papers were retrieved. The reviewer rejected the support for the claims. The data and reproduction were synthetic."
+  },
+  "export": {
+    "compiler": "pdflatex",
+    "files": {
+      "literature.json": {
+        "bytes": 2,
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "manuscript.pdf": {
+        "bytes": 80465,
+        "sha256": "054983d28154864d43ce9d47f10caef76bdca21fcc45241ca1ce04c801930bd1"
+      },
+      "manuscript.tex": {
+        "bytes": 2668,
+        "sha256": "2fedd22b8da58a88d05d8c5923f542e7d577bfec69f546a42abd76427602c281"
+      },
+      "references.bib": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "verification_report.md": {
+        "bytes": 827,
+        "sha256": "dd066fca540cbcbb3efa0b3afa959eb96fcdf16379f49bd7af7dc9f8e47443f6"
+      }
+    },
+    "allProvenanceEntriesVerified": 15,
+    "pages": 2,
+    "pageLabels": [
+      "rejected",
+      "rejected"
+    ]
+  },
+  "nativeDesktop": {
+    "dateUtc": "2026-11-30T15:55:33+00:00",
+    "host": "Debian GNU/Linux 13, x86_64, Xvfb, GTK3 and WebKitGTK 2.54.3",
+    "build": "Same unoptimized Tauri custom-protocol executable and private Debian WebKitGTK diagnostic runtime recorded in ../acceptance.json, using an empty, separate project database for the shorter request.",
+    "modelManifestSha256": "ded4be69987ee577453f27d15c23ff3d0fb5b16d0a3ce0f90292fa407356920a",
+    "operatorSettings": {
+      "researchTimeLimitSeconds": 600,
+      "reportedTokenBudget": 16384,
+      "localModelOnly": true,
+      "initialLead": "chief",
+      "publicQuery": "surface electromyography RMS amplitude experimental conditions",
+      "syntheticDatasetConfirmed": true,
+      "compilerConfirmed": true
+    },
+    "phase": "The first process completed data analysis, literature retrieval attempt, independent measurement, writing, review, revision and PDF export. The second process reopened the same session with the same executable and frontend."
+  },
+  "evidenceFiles": {
+    "public-task-events.jsonl": {
+      "sha256": "f341ebd4ef2af4ffe26ea199d54043d71b7515bd90ec59e27747f824ef4ee8e3",
+      "bytes": 20796
+    },
+    "public-transcript.json": {
+      "sha256": "fa8e4e69df8302c27dc7c4f535710d1af8e82ddcc8c0e1510de015abfee98101",
+      "bytes": 3712
+    },
+    "reopened-chat-and-review.png": {
+      "sha256": "b03229e53ab23078db6ba1b474cff46c6fc4b1717775d48b4fd6d8045818f9b9",
+      "bytes": 198819
+    },
+    "manuscript.pdf": {
+      "sha256": "054983d28154864d43ce9d47f10caef76bdca21fcc45241ca1ce04c801930bd1",
+      "bytes": 80465
+    }
+  }
+}
