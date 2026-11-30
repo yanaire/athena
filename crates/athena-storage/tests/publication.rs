@@ -99,3 +99,49 @@ fn publication_pages_stay_project_scoped_and_do_not_load_oversized_bytes() {
         "integrity_error"
     );
 }
+
+#[test]
+fn failed_bundle_insertion_rolls_back_earlier_artifacts() {
+    use athena_storage::publication::Publication;
+
+    let directory = tempfile::tempdir().unwrap();
+    let db = directory.path().join("private/bundle.sqlite");
+    let store = DesktopStore::open(&db, None).unwrap();
+    store.create_project("project", "Project").unwrap();
+    assert!(store
+        .publications_page("project", None)
+        .unwrap()
+        .editions
+        .is_empty());
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER fail_figure BEFORE INSERT ON native_publications
+            WHEN NEW.name='figure.png' BEGIN SELECT RAISE(ABORT, 'fixture insert failure'); END;",
+        )
+        .unwrap();
+    let editions = [
+        Publication {
+            name: "curve.csv",
+            media_type: "text/csv",
+            bytes: b"f,gain\n100,0.7",
+        },
+        Publication {
+            name: "figure.png",
+            media_type: "image/png",
+            bytes: b"triggered failure",
+        },
+    ];
+    assert_eq!(
+        store
+            .publish_bundle("project", None, &editions)
+            .unwrap_err()
+            .code,
+        "storage_error"
+    );
+    assert!(store
+        .publications_page("project", None)
+        .unwrap()
+        .editions
+        .is_empty());
+}

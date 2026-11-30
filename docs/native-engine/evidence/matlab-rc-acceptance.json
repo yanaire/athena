@@ -1,0 +1,33 @@
+{
+  "platform": "Darwin arm64",
+  "operatorApproval": true,
+  "matlabInstalledLauncher": true,
+  "inputs": {
+    "capacitanceFarads": 1e-06,
+    "frequencyHz": 159.15494309189535,
+    "resistanceOhms": 1000.0
+  },
+  "matlab": {
+    "status": "offline_batch_failed",
+    "error": {
+      "code": "matlab_batch_failed",
+      "message": "The installed MATLAB exited before completing the offline batch."
+    },
+    "publishedEditions": 0
+  },
+  "ngspice": {
+    "status": "verified",
+    "gainVoltsPerVolt": 0.7071067811865475,
+    "phaseDegrees": -45.0,
+    "receipt": {
+      "media_type": "application/json",
+      "name": "rc-low-pass-28e3b729-661c-49d2-a835-704afcc51f91.json",
+      "project": "39c09c2a-14b9-4e5d-87fc-50f1688f70ed",
+      "run": null,
+      "session": null,
+      "sha256": "1644ac7a18deba156c3f1f7ff467f5bb100e6251ec1f9cace18de560b382e376",
+      "size": 1084,
+      "version": 1
+    }
+  }
+}

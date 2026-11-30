@@ -41,6 +41,13 @@ pub struct PublicationPage {
     pub next_after: Option<PublicationCursor>,
 }
 
+/// A named immutable publication created by a trusted host.
+pub struct Publication<'a> {
+    pub name: &'a str,
+    pub media_type: &'a str,
+    pub bytes: &'a [u8],
+}
+
 fn invalid() -> EngineError {
     EngineError::new(
         "invalid_publication",
@@ -128,31 +135,59 @@ impl DesktopStore {
         producer: Option<(&str, &str)>,
         bytes: &[u8],
     ) -> Result<Receipt> {
-        if name.is_empty()
-            || name.len() > 180
-            || name.starts_with('.')
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-            || !matches!(
+        let mut receipts = self.publish_bundle(
+            project,
+            producer,
+            &[Publication {
+                name,
                 media_type,
-                "application/json"
-                    | "application/pdf"
-                    | "text/csv"
-                    | "text/plain"
-                    | "text/markdown"
-                    | "application/x-tex"
-                    | "application/x-bibtex"
-                    | "image/png"
-                    | "image/svg+xml"
-            )
-            || bytes.len() > MAX_PUBLICATION_BYTES
-        {
+                bytes,
+            }],
+        )?;
+        Ok(receipts.remove(0))
+    }
+
+    /// Commit related editions together so a failed artifact leaves no partial result.
+    pub fn publish_bundle(
+        &self,
+        project: &str,
+        producer: Option<(&str, &str)>,
+        editions: &[Publication<'_>],
+    ) -> Result<Vec<Receipt>> {
+        if !(1..=32).contains(&editions.len()) {
             return Err(invalid());
+        }
+        for Publication {
+            name,
+            media_type,
+            bytes,
+        } in editions
+        {
+            if name.is_empty()
+                || name.len() > 180
+                || name.starts_with('.')
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                || !matches!(
+                    *media_type,
+                    "application/json"
+                        | "application/pdf"
+                        | "text/csv"
+                        | "text/plain"
+                        | "text/markdown"
+                        | "application/x-tex"
+                        | "application/x-bibtex"
+                        | "image/png"
+                        | "image/svg+xml"
+                )
+                || bytes.len() > MAX_PUBLICATION_BYTES
+            {
+                return Err(invalid());
+            }
         }
         self.require_project(project)?;
         let (session, run) = producer.unzip();
-        let sha256 = format!("{:x}", Sha256::digest(bytes));
         let mut state = self.journal().state()?;
         let tx = state
             .db
@@ -168,19 +203,29 @@ impl DesktopStore {
                 ));
             }
         }
-        let version:i64 = tx.query_row("INSERT INTO native_publications(project,name,version,media_type,session,run,digest,bytes) SELECT ?1,?2,COALESCE(MAX(version),0)+1,?3,?4,?5,?6,?7 FROM native_publications WHERE project=?1 AND name=?2 RETURNING version",
-            params![project,name,media_type,session,run,sha256,bytes],|r|r.get(0)).map_err(sql_error)?;
+        let mut receipts = Vec::with_capacity(editions.len());
+        for &Publication {
+            name,
+            media_type,
+            bytes,
+        } in editions
+        {
+            let sha256 = format!("{:x}", Sha256::digest(bytes));
+            let version:i64 = tx.query_row("INSERT INTO native_publications(project,name,version,media_type,session,run,digest,bytes) SELECT ?1,?2,COALESCE(MAX(version),0)+1,?3,?4,?5,?6,?7 FROM native_publications WHERE project=?1 AND name=?2 RETURNING version",
+                params![project,name,media_type,session,run,sha256,bytes],|r|r.get(0)).map_err(sql_error)?;
+            receipts.push(Receipt {
+                project: project.to_owned(),
+                name: name.to_owned(),
+                version: version as u64,
+                media_type: media_type.to_owned(),
+                session: session.map(str::to_owned),
+                run: run.map(str::to_owned),
+                sha256,
+                size: bytes.len(),
+            });
+        }
         tx.commit().map_err(sql_error)?;
-        Ok(Receipt {
-            project: project.to_owned(),
-            name: name.to_owned(),
-            version: version as u64,
-            media_type: media_type.to_owned(),
-            session: session.map(str::to_owned),
-            run: run.map(str::to_owned),
-            sha256,
-            size: bytes.len(),
-        })
+        Ok(receipts)
     }
 
     pub fn publication(

@@ -1,13 +1,15 @@
 use athena_core::EngineError;
 use athena_runtime::CancellationToken;
-use athena_storage::DesktopStore;
-use athena_tooling::{measure_rc_low_pass, RcInput};
+use athena_storage::{publication::Publication, DesktopStore};
+use athena_tooling::{measure_matlab_rc, measure_rc_low_pass, RcInput};
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::{future::Future, path::PathBuf};
 use uuid::Uuid;
 
 const FORMAT: &str = "athena-ngspice-rc-low-pass";
+const MATLAB_FORMAT: &str = "athena-matlab-rc-low-pass";
+const APPROVAL: &str = "one-time explicit local process approval";
 
 #[derive(Args)]
 pub struct Scope {
@@ -17,21 +19,52 @@ pub struct Scope {
     project: String,
 }
 
+impl Scope {
+    fn open(&self) -> Result<DesktopStore, EngineError> {
+        let store = DesktopStore::open_existing(&self.db)?;
+        store.require_project(&self.project)?;
+        Ok(store)
+    }
+}
+
+#[derive(Args)]
+pub struct RcArguments {
+    #[arg(long)]
+    resistance_ohms: f64,
+    #[arg(long)]
+    capacitance_farads: f64,
+    #[arg(long)]
+    frequency_hz: f64,
+    /// Approve one bounded invocation of the selected local program.
+    #[arg(long)]
+    approve_local_process: bool,
+}
+
+impl From<&RcArguments> for RcInput {
+    fn from(args: &RcArguments) -> Self {
+        Self {
+            resistance_ohms: args.resistance_ohms,
+            capacitance_farads: args.capacitance_farads,
+            frequency_hz: args.frequency_hz,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum EngineeringCommand {
-    /// Measure the transfer gain and phase of a fixed first-order RC low-pass circuit.
+    /// Measure gain and phase at one frequency using local ngspice.
     RcLowPass {
         #[command(flatten)]
         scope: Scope,
-        #[arg(long)]
-        resistance_ohms: f64,
-        #[arg(long)]
-        capacitance_farads: f64,
-        #[arg(long)]
-        frequency_hz: f64,
-        /// Give one-time approval to start the installed ngspice process.
-        #[arg(long)]
-        approve_local_process: bool,
+        #[command(flatten)]
+        rc: RcArguments,
+    },
+    /// Calculate and plot the RC frequency response with local MATLAB R2026a.
+    MatlabRcLowPass {
+        #[command(flatten)]
+        scope: Scope,
+        #[command(flatten)]
+        rc: RcArguments,
     },
     /// Read a completed project measurement and its immutable publication receipt.
     Receipt {
@@ -42,42 +75,33 @@ pub enum EngineeringCommand {
     },
 }
 
+async fn cancellable<T, F: Future<Output = Result<T, EngineError>>>(
+    start: impl FnOnce(CancellationToken) -> F,
+) -> Result<T, EngineError> {
+    let cancel = CancellationToken::new();
+    let signal_cancel = cancel.clone();
+    let signal = tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            signal_cancel.cancel();
+        }
+    });
+    let result = start(cancel).await;
+    signal.abort();
+    result
+}
+
 pub async fn execute(command: EngineeringCommand) -> Result<(), EngineError> {
     match command {
-        EngineeringCommand::RcLowPass {
-            scope,
-            resistance_ohms,
-            capacitance_farads,
-            frequency_hz,
-            approve_local_process,
-        } => {
-            let store = DesktopStore::open_existing(&scope.db)?;
-            store.require_project(&scope.project)?;
-            let cancel = CancellationToken::new();
-            let signal_cancel = cancel.clone();
-            let signal = tokio::spawn(async move {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    signal_cancel.cancel();
-                }
-            });
-            let result = measure_rc_low_pass(
-                RcInput {
-                    resistance_ohms,
-                    capacitance_farads,
-                    frequency_hz,
-                },
-                approve_local_process,
-                cancel,
-            )
-            .await;
-            signal.abort();
+        EngineeringCommand::RcLowPass { scope, rc } => {
+            let store = scope.open()?;
+            let measurement = cancellable(|cancel| {
+                measure_rc_low_pass(RcInput::from(&rc), rc.approve_local_process, cancel)
+            })
+            .await?;
             let run = Uuid::new_v4();
             let record = json!({
-                "format": FORMAT,
-                "version": 1,
-                "runId": run.to_string(),
-                "operatorApproval": "one-time explicit local process approval",
-                "measurement": result?,
+                "format": FORMAT, "version": 1, "runId": run.to_string(),
+                "operatorApproval": APPROVAL, "measurement": measurement,
             });
             let bytes = serde_json::to_vec(&record).map_err(|_| invalid_receipt())?;
             let receipt = store.publish(
@@ -89,17 +113,81 @@ pub async fn execute(command: EngineeringCommand) -> Result<(), EngineError> {
             )?;
             super::write_json(&json!({ "receipt": receipt, "result": record }))
         }
+        EngineeringCommand::MatlabRcLowPass { scope, rc } => {
+            let store = scope.open()?;
+            let result = cancellable(|cancel| {
+                measure_matlab_rc(RcInput::from(&rc), rc.approve_local_process, cancel)
+            })
+            .await?;
+            let run = Uuid::new_v4();
+            let curve = format!("matlab-rc-{run}.csv");
+            let figure = format!("matlab-rc-{run}.png");
+            let record = json!({
+                "format": MATLAB_FORMAT, "version": 1, "runId": run.to_string(),
+                "operatorApproval": APPROVAL,
+                "artifacts": {
+                    "curve": {"name": curve, "sha256": result.measurement.curve_sha256},
+                    "figure": {"name": figure, "sha256": result.measurement.figure_sha256},
+                },
+                "measurement": result.measurement,
+            });
+            let bytes = serde_json::to_vec(&record).map_err(|_| invalid_receipt())?;
+            let receipts = store.publish_bundle(
+                &scope.project,
+                None,
+                &[
+                    Publication {
+                        name: &edition(run),
+                        media_type: "application/json",
+                        bytes: &bytes,
+                    },
+                    Publication {
+                        name: &curve,
+                        media_type: "text/csv",
+                        bytes: &result.curve,
+                    },
+                    Publication {
+                        name: &figure,
+                        media_type: "image/png",
+                        bytes: &result.figure,
+                    },
+                ],
+            )?;
+            super::write_json(&json!({
+                "receipt": receipts[0], "artifacts": {"curve": receipts[1], "figure": receipts[2]},
+                "result": record
+            }))
+        }
         EngineeringCommand::Receipt { scope, run } => {
-            let store = DesktopStore::open_existing(&scope.db)?;
+            let store = scope.open()?;
             let (receipt, bytes) = store.publication(&scope.project, &edition(run), 1)?;
             let record: Value = serde_json::from_slice(&bytes).map_err(|_| invalid_receipt())?;
-            if record["format"] != FORMAT
-                || record["version"] != 1
-                || record["runId"] != run.to_string()
-            {
+            if record["version"] != 1 || record["runId"] != run.to_string() {
                 return Err(invalid_receipt());
             }
-            super::write_json(&json!({ "receipt": receipt, "result": record }))
+            match record["format"].as_str() {
+                Some(FORMAT) => super::write_json(&json!({ "receipt": receipt, "result": record })),
+                Some(MATLAB_FORMAT) => {
+                    let artifact = |kind: &str, extension: &str, media_type: &str| {
+                        let name = format!("matlab-rc-{run}.{extension}");
+                        let (artifact, _) = store.publication(&scope.project, &name, 1)?;
+                        let pinned = &record["artifacts"][kind];
+                        if pinned["name"] != name
+                            || pinned["sha256"] != artifact.sha256
+                            || artifact.media_type != media_type
+                        {
+                            return Err(invalid_receipt());
+                        }
+                        Ok(artifact)
+                    };
+                    let curve = artifact("curve", "csv", "text/csv")?;
+                    let figure = artifact("figure", "png", "image/png")?;
+                    super::write_json(&json!({
+                        "receipt": receipt, "result": record, "artifacts": { "curve": curve, "figure": figure },
+                    }))
+                }
+                _ => Err(invalid_receipt()),
+            }
         }
     }
 }

@@ -4,10 +4,12 @@
 mod analysis;
 mod csv;
 mod engineering;
+mod matlab;
 mod mcp;
 
 pub use analysis::{run_analysis, AnalysisJob, AnalysisResult, Edition, Language};
 pub use engineering::{measure_rc_low_pass, RcInput, RcMeasurement};
+pub use matlab::{measure_matlab_rc, MatlabRcMeasurement, MatlabRcRun};
 pub use mcp::{calculate_csv, csv_catalog, serve_csv_worker, CsvRun};
 
 use athena_core::EngineError;
