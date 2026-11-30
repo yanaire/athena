@@ -38,6 +38,7 @@ Each event has `version` (1), `session_id`, `bot_id`, `run_id`, `task_id`, `seq`
 | Kind | Payload and consumer behavior |
 | --- | --- |
 | `run.started` | `message` is the committed user message object with `role: "user"` and text `content`. Start the recorded actor's task. |
+| `skill.loaded` | Project-scoped selection receipt with the run and task identity, package pin, body hash, role, and capability gaps. The project Skills panel retrieves the recorded receipt. |
 | `model.requested` | `provider`, `model`, one-based `round`. Record the attempted provider request. |
 | `model.text_delta` | `round`, `text`. Append once to the draft for that run and round. Partial text remains attributable on failure. |
 | `tool.started`, `tool.completed` | `round`, `id`, `name`, and `result` on completion. Identify a call by run, round and ID. A tool start can be followed by run failure. |

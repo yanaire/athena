@@ -5194,6 +5194,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
   const NATIVE_V1_KINDS = Object.freeze([
     'run.started',
+    'skill.loaded',
     'model.requested',
     'model.text_delta',
     'tool.started',
@@ -5384,6 +5385,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
       if (!run || run.status !== 'running') return reject(event, 'inactive_run');
       if (run.botId !== event.bot_id || run.taskId !== taskId) return reject(event, 'run_identity_changed');
+      if (event.kind === 'skill.loaded') {
+        if (payload.sessionId !== event.session_id || payload.runId !== runId || payload.taskId !== taskId ||
+          (projectId && payload.projectId !== projectId) || !hasId(payload.skillId) ||
+          !['loaded', 'limited'].includes(payload.status)) return reject(event, 'invalid_skill_receipt');
+        return { applied: true, seq: event.seq };
+      }
       if (!event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
       if (event.kind.startsWith('tool.') && (!hasId(payload.id) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
 
@@ -12887,13 +12894,14 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const q = selector => host.querySelector(selector);
     const workspace = () => options.getWorkspace?.() || {};
     const supported = () => Boolean(service?.getExtensions && projectId);
+    const canUse = skill => skill.enabled && Boolean(options.onUseSkill) && (options.canUseSkill?.(skill) ?? true);
     const safe = value => window.AthenaActivityLabels ? window.AthenaActivityLabels.text(value, '', [projectId, sessionId, ...rows(workspace().tasks).map(item => item.id), ...rows(workspace().attempts).map(item => item.id)]) : String(value ?? '');
     const diagnostics = (fields, key) => '<details class="aex-details" data-aex-detail="' + esc(key) + '"><summary>Technical details</summary><dl>' + fields.filter(([, value]) => value !== undefined && value !== null && value !== '').map(([label, value]) => '<div><dt>' + esc(label) + '</dt><dd>' + esc(typeof value === 'object' ? JSON.stringify(value, null, 2) : value) + '</dd></div>').join('') + '</dl></details>';
     host.classList.add('aex-host');
     host.innerHTML = '<div class="aex-heading"><div><h3>Project tools &amp; skills</h3><p data-aex-project></p></div><button type="button" class="ast-button cursor-interaction" data-aex-action="refresh">' + icon('refresh-cw') + 'Refresh</button></div>'
       + '<p class="aex-note" data-aex-availability></p><p class="aex-error" role="alert" data-aex-error hidden></p><p class="aex-note" role="status" data-aex-status hidden></p>'
       + '<div data-aex-content hidden><button type="button" class="ast-button cursor-interaction" data-aex-action="install-github">Install GitHub plugin</button><details class="aex-import" data-aex-detail="import"><summary class="cursor-interaction">Import or update a plugin</summary>'
-      + '<p class="aex-note">Import a declarative JSON package containing skills and MCP server settings. New and updated packages start disabled. No package scripts are executed.</p>'
+      + '<p class="aex-note">' + (options.skillsOnly ? 'Import a JSON package with inline skills. New versions start disabled until you enable them.' : 'Import a declarative JSON package containing skills and MCP server settings. New and updated packages start disabled. No package scripts are executed.') + '</p>'
       + '<label class="aex-field">Package file<input type="file" accept=".json,application/json" data-aex-file></label>'
       + '<label class="aex-field">Package JSON<textarea rows="7" spellcheck="false" autocomplete="off" data-aex-manifest placeholder="Paste the plugin manifest"></textarea></label>'
       + '<button type="button" class="ast-button cursor-interaction" data-aex-action="install">Import package</button></details>'
@@ -12944,7 +12952,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         + '<label class="aex-toggle"><input type="checkbox" data-aex-skill-enabled="' + esc(skill.id) + '" data-aex-focus="skill-' + esc(skill.id) + '"' + (configured ? ' checked' : '') + '><span>Use</span></label></div><p>' + esc(skill.description) + '</p>'
         + '<p class="aex-note">' + (skill.enabled ? 'Available to ' + rows(skill.roles).map(role => role === 'parent' ? 'coordinator' : 'worker').join(' and ') : plugin?.enabled === false ? 'The package is disabled for this project.' : 'Disabled for this project.') + '</p>'
         + (rows(skill.requiredCapabilities).length ? '<p class="aex-note">Requires: ' + rows(skill.requiredCapabilities).map(esc).join(', ') + '</p>' : '')
-        + '<button type="button" class="aex-text-button cursor-interaction" data-aex-action="use-skill" data-skill="' + esc(skill.id) + '"' + (!skill.enabled || !options.onUseSkill ? ' disabled' : '') + '>Add to request</button>'
+        + '<button type="button" class="aex-text-button cursor-interaction" data-aex-action="use-skill" data-skill="' + esc(skill.id) + '"' + (!canUse(skill) ? ' disabled' : '') + '>Add to request</button>'
         + diagnostics([['Skill ID', skill.id], ['Package', plugin?.name || skill.pluginId], ['SHA-256', skill.sha256], ['Package revision', skill.pluginRevision]], 'skill-' + skill.id) + '</article>';
     }
 
@@ -12963,8 +12971,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       options.onSkillsChange?.(sessionId && supported() ? snapshot?.skills || [] : []);
       const project = rows(workspace().projects).find(item => item.id === projectId);
       q('[data-aex-project]').textContent = project?.name || (projectId ? 'Current project' : 'Select a project');
-      q('[data-aex-availability]').textContent = !service ? 'Connect an Athena host with extension support to manage real packages and skills.' : !projectId ? 'Open a project conversation to manage its tools and skills.' : '';
-      q('[data-aex-availability]').hidden = Boolean(service && projectId);
+      const availability = !service ? 'Connect an Athena host with extension support to manage packages and skills.'
+        : !projectId ? 'Select a project to manage its tools and skills.'
+          : !snapshot && !failure ? 'Loading project skills…' : '';
+      q('[data-aex-availability]').textContent = availability;
+      q('[data-aex-availability]').hidden = !availability;
       q('[data-aex-error]').textContent = failure; q('[data-aex-error]').hidden = !failure;
       q('[data-aex-status]').textContent = status; q('[data-aex-status]').hidden = !status;
       q('[data-aex-content]').hidden = !snapshot || !supported();
@@ -13076,11 +13087,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           if (new TextEncoder().encode(value).length > MAX_PACKAGE_BYTES) throw new Error('The package exceeds the 512 KiB import limit.');
           manifest = JSON.parse(value);
         } catch (error) { failure = error instanceof SyntaxError ? 'Enter a valid JSON plugin package.' : String(error.message || error); render(); return; }
-        void mutate((scope, revision) => service.installPlugin(scope, manifest, revision), 'Package imported and disabled. Review its connections and skills before enabling it.'); return;
+        void mutate((scope, revision) => service.installPlugin(scope, manifest, revision), options.skillsOnly ? 'Package saved. Review its skills in this project.' : 'Package imported and disabled. Review its connections and skills before enabling it.'); return;
       }
       if (action === 'use-skill') {
         const skill = rows(snapshot?.skills).find(item => item.id === button.dataset.skill);
-        if (skill?.enabled) options.onUseSkill?.(skill); return;
+        if (skill && canUse(skill)) options.onUseSkill(skill); return;
       }
       const plugin = rows(snapshot?.plugins).find(item => item.id === button.dataset.plugin);
       if (!plugin) return;
@@ -13106,6 +13117,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       setService(value) { service = value || null; ++attachment; ++request; busy = false; snapshot = null; failure = ''; status = ''; for (const input of host.querySelectorAll('[data-aex-token]')) input.value = ''; render(); void refresh(); },
       setWorkspace,
       refresh,
+      render,
       getState: () => ({ connected: Boolean(service), projectId, sessionId, snapshot, busy, error: failure }),
       destroy() { if (destroyed) return; destroyed = true; ++attachment; ++request; clearTimeout(refreshTimer); controller.abort(); for (const input of host.querySelectorAll('[data-aex-token]')) input.value = ''; host.replaceChildren(); host.classList.remove('aex-host'); }
     };

@@ -1,0 +1,50 @@
+{
+  "sourceEdition": {
+    "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+    "name": "verified-method.json",
+    "version": 1,
+    "media_type": "application/json",
+    "session": "12b32539-0421-47ed-a133-34a00b16a445-review",
+    "run": "12b32539-0421-47ed-a133-34a00b16a445-review-run",
+    "sha256": "4fef5a92b77d6e14878ec5e7a8a3313c9d91ff9dfc3c293f810c610c1e6a3ad7",
+    "size": 1126
+  },
+  "pluginRevision": "4fef5a92b77d6e14878ec5e7a8a3313c9d91ff9dfc3c293f810c610c1e6a3ad7",
+  "skill": {
+    "agentSessionId": "68ae299c-d386-4b55-829d-907c774839a3",
+    "attemptId": "51001e9f-eafc-4730-b464-bd5e3bb3193d",
+    "effectiveCapabilities": [
+      "descriptive_stats"
+    ],
+    "id": "fe1399e3033d22a1567e49199c0ceb475f461712179ffac89355383222fc82a2",
+    "loadedAt": 1796028153793,
+    "missingCapabilities": [],
+    "mode": "explicit",
+    "pinRevision": "006ca3a92f2834738faca0a3a46eef73e4964aefee77d7bad009af231b4aed41",
+    "pluginId": "numeric-study-12b32539-0421-47ed-a133-34a00b16a445",
+    "pluginRevision": "4fef5a92b77d6e14878ec5e7a8a3313c9d91ff9dfc3c293f810c610c1e6a3ad7",
+    "projectId": "f8924fb8-62da-4620-b274-114b62bfa896",
+    "reason": "Selected in the current request.",
+    "role": "parent",
+    "runId": "51001e9f-eafc-4730-b464-bd5e3bb3193d",
+    "sessionId": "68ae299c-d386-4b55-829d-907c774839a3",
+    "sha256": "d98cee21ec19caf87fa4ba09dfba49c66e06e8402fcf792e010f91e4258a5d26",
+    "skillId": "numeric-study-12b32539-0421-47ed-a133-34a00b16a445/paired-mean",
+    "skillVersion": "1.0.0",
+    "status": "loaded",
+    "taskId": "51001e9f-eafc-4730-b464-bd5e3bb3193d"
+  },
+  "provider": "localhost fixture",
+  "tool": {
+    "id": "ollama-call-0-0",
+    "name": "descriptive_stats",
+    "result": {
+      "count": 3,
+      "max": 6.0,
+      "mean": 4.0,
+      "min": 2.0
+    },
+    "round": 1
+  },
+  "terminal": "run.completed"
+}

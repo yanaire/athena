@@ -104,6 +104,23 @@
 
   const panel = q('#ac-research-panel');
   const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), { invoke, failure });
+  const extensions = window.AthenaNativeExtensions.mount(root, {
+    invoke, icons,
+    onUseSkill(skill) {
+      const value = composer.getValue();
+      const separator = value && !/\s$/.test(value) ? ' ' : '';
+      composer.setValue(value + separator + '$' + skill.id + ' ');
+      if (root.dataset.panelLayout === 'overlay') closePanel();
+      composer.focus();
+    },
+  });
+  function syncExtensions() {
+    extensions.sync({
+      available: capabilities().extensions === true,
+      open: !panel.hidden && panelTab === 'skills',
+      project, sessionId: binding?.sessionId, role: routeBot() ? 'child' : 'parent',
+    });
+  }
   const dialog = q('#ac-dialog-backdrop');
   const scrim = q('#ac-overlay-scrim');
   const sidebar = q('#ac-sidebar');
@@ -178,6 +195,7 @@
     panelToggle.setAttribute('aria-label', 'Open side view');
     panelToggle.dataset.morphTooltip = 'Open side view';
     team.setExpanded(false);
+    syncExtensions();
     layout.refresh();
     syncOverlay();
     panelToggle.focus({ preventScroll: true });
@@ -415,6 +433,7 @@
   }
 
   function renderWorkbench(state) {
+    syncExtensions();
     if (panel.hidden || panelTab !== 'results') results.hide();
     if (panel.hidden) return;
     if (panelTab === 'results') {
@@ -579,6 +598,7 @@
     scope.pending.set(event.seq, event);
     if (!scope.replaying && !drain(scope)) void replay(scope);
     reconcilePending(scope);
+    if (event.kind === 'skill.loaded') extensions.refresh();
     scheduleRender();
   }
 

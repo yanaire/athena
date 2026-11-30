@@ -13,6 +13,7 @@
 
   const NATIVE_V1_KINDS = Object.freeze([
     'run.started',
+    'skill.loaded',
     'model.requested',
     'model.text_delta',
     'tool.started',
@@ -203,6 +204,12 @@
 
       if (!run || run.status !== 'running') return reject(event, 'inactive_run');
       if (run.botId !== event.bot_id || run.taskId !== taskId) return reject(event, 'run_identity_changed');
+      if (event.kind === 'skill.loaded') {
+        if (payload.sessionId !== event.session_id || payload.runId !== runId || payload.taskId !== taskId ||
+          (projectId && payload.projectId !== projectId) || !hasId(payload.skillId) ||
+          !['loaded', 'limited'].includes(payload.status)) return reject(event, 'invalid_skill_receipt');
+        return { applied: true, seq: event.seq };
+      }
       if (!event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
       if (event.kind.startsWith('tool.') && (!hasId(payload.id) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
 

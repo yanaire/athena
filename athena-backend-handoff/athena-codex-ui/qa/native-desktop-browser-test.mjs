@@ -25,11 +25,29 @@ try {
   const botProfiles = [];
   const publications = [];
   const reminders = [];
+  const extensionStates = new Map();
+  function extensionState(projectId) {
+    if (!extensionStates.has(projectId)) extensionStates.set(projectId, {
+      schemaVersion: 1, projectId, revision: 0, skillUses: [], plugins: [{
+        id: 'athena-research-skills', name: 'Athena research skills', version: '0.1.0', revision: 'builtin',
+        description: 'Research procedures', enabled: true, builtin: true, servers: [], skills: [{
+          id: 'athena-data-quality', name: '데이터 품질 검사', version: '0.1.0', roles: ['parent', 'child'],
+          description: 'Review the evidence', requiredCapabilities: ['read'], pluginId: 'athena-research-skills',
+          enabled: true, configuredEnabled: true, automaticEligible: true,
+        }],
+      }],
+    });
+    return extensionStates.get(projectId);
+  }
+  const extensionView = projectId => {
+    const state = extensionState(projectId);
+    return { ...state, skills: state.plugins.flatMap(item => item.skills.map(skill => ({ ...skill, enabled: item.enabled && skill.configuredEnabled }))) };
+  };
   const journals = new Map();
   let selectedProjectId = null, selectedSessionId = null, active = null, runCount = 0, denyCancelOnce = false;
   let eventCallbackCount = 0;
   const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true,
-    bot_registry: true, bot_direct: true, mention_routing: true, publications: true, reminderManagement: true };
+    bot_registry: true, bot_direct: true, mention_routing: true, publications: true, reminderManagement: true, extensions: true };
   const publishEdition = (project, name, version, text, meta = {}) => {
     const receipt = { project, name, version, media_type: 'text/plain', session: null, run: null,
       sha256: createHash('sha256').update(text).digest('hex'), size: Buffer.byteLength(text), ...meta };
@@ -52,7 +70,10 @@ try {
     events.push(event);
     return event;
   };
-  const emit = (kind, payload, scope = active) => publish(scope.projectId, append(kind, payload, scope));
+  const emit = (kind, payload, scope = active) => {
+    if (kind === 'skill.loaded') extensionState(scope.projectId).skillUses.push(payload);
+    return publish(scope.projectId, append(kind, payload, scope));
+  };
   await page.exposeFunction('testNativeListen', (event, options) => {
     assert.equal(event, 'athena-native-event');
     assert.deepEqual(options, { target: { kind: 'WebviewWindow', label: 'native' } });
@@ -118,6 +139,26 @@ try {
         assert.ok(edition && edition.receipt.sha256 === args.sha256);
         if (command === 'native_publication_save') return true;
         return { receipt: edition.receipt, text: edition.text, truncated: false };
+      }
+      case 'native_extension_snapshot':
+        assert.equal(args.projectId, selectedProjectId);
+        return extensionView(args.projectId);
+      case 'native_extension_change': {
+        assert.equal(args.projectId, selectedProjectId);
+        const state = extensionState(args.projectId), change = args.change;
+        assert.equal(args.expectedRevision, state.revision++);
+        if (change.action === 'install') {
+          const item = change.manifest;
+          state.plugins.push({ ...item, enabled: false, builtin: false, servers: [],
+            skills: item.skills.map(skill => ({ ...skill, id: item.id + '/' + skill.id, pluginId: item.id, configuredEnabled: true })) });
+        } else if (change.action === 'pluginEnabled') {
+          state.plugins.find(item => item.id === change.pluginId).enabled = change.enabled;
+        } else if (change.action === 'skillEnabled') {
+          state.plugins.flatMap(item => item.skills).find(item => item.id === change.skillId).configuredEnabled = change.enabled;
+        } else if (change.action === 'remove') {
+          state.plugins = state.plugins.filter(item => item.id !== change.pluginId);
+        } else assert.fail('Unexpected extension mutation');
+        return extensionView(args.projectId);
       }
       case 'native_reminder_schedules':
         assert.equal(args.projectId, selectedProjectId);
@@ -239,6 +280,29 @@ try {
   assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Numeric Statistics ToolEnabled/);
   assert.equal(await page.locator('#ac-inspector-tools-slot [data-art-tool-nav]:not([disabled])').count(), 0);
   assert.equal(await page.locator('#ac-mode-select option[value="team"]').isDisabled(), true);
+  await inspector.getByRole('button', { name: 'Skills', exact: true }).click();
+  const extensions = page.locator('.ac-native-extensions');
+  await extensions.getByRole('heading', { name: '데이터 품질 검사' }).waitFor();
+  const builtinSkill = extensions.locator('[data-aex-skill="athena-data-quality"]');
+  await builtinSkill.getByRole('button', { name: 'Add to request' }).click();
+  assert.equal(await prompt.inputValue(), '$athena-data-quality ');
+  await builtinSkill.getByLabel('Use').uncheck();
+  await waitFor(() => document.querySelector('[data-aex-skill="athena-data-quality"] [data-aex-action="use-skill"]').disabled);
+  await builtinSkill.getByLabel('Use').check();
+  await waitFor(() => !document.querySelector('[data-aex-skill="athena-data-quality"] [data-aex-action="use-skill"]').disabled);
+  assert.equal(await extensions.getByRole('button', { name: 'Install GitHub plugin' }).isVisible(), false);
+  await extensions.getByText('Import or update a plugin', { exact: true }).click();
+  await extensions.getByLabel('Package JSON').fill(JSON.stringify({ schemaVersion: 1, id: 'lab', name: 'Lab methods', version: '1.0.0',
+    description: 'Lab methods', skills: [{ id: 'check', name: 'Check a sample', description: 'Worker checks a sample', body: 'fixture',
+      version: '1.0.0', roles: ['child'], requiredCapabilities: [] }] }));
+  await extensions.getByRole('button', { name: 'Import package', exact: true }).click();
+  const lab = extensions.locator('[data-aex-plugin="lab"]');
+  await waitText(lab, 'Installed · Disabled');
+  await lab.getByRole('button', { name: 'Enable', exact: true }).click();
+  await waitText(lab, 'Enabled');
+  assert.equal(await extensions.locator('[data-aex-skill="lab/check"]').getByRole('button', { name: 'Add to request' }).isDisabled(), true);
+  await lab.getByRole('button', { name: 'Remove', exact: true }).click();
+  await lab.waitFor({ state: 'detached' });
   await inspector.getByRole('button', { name: 'Team', exact: true }).click();
   await waitText(page.locator('#ac-inspector-team-slot'), 'Chief');
   assert.equal(await page.locator('#ac-inspector-team-slot [data-art-bot="data-analyst"]').count(), 0);
@@ -246,9 +310,13 @@ try {
   await doSend('Retain this unsent draft');
   await waitText(page.locator('#ac-pi-statuses'), 'Controlled admission failure');
   assert.equal(await prompt.inputValue(), 'Retain this unsent draft');
-  await doSend('Calculate the example statistics');
+  await doSend('Calculate the example statistics $athena-data-quality');
   await runStatus('running');
   await waitFor(() => document.querySelector('#ac-prompt-input').value === '');
+  await emit('skill.loaded', { id: 'test-skill-use', projectId: active.projectId, sessionId: active.sessionId,
+    runId: active.runId, taskId: active.taskId ?? active.runId, skillId: 'athena-data-quality',
+    skillVersion: '0.1.0', status: 'limited', missingCapabilities: ['read'], loadedAt: 1796027800000,
+  });
   await emit('model.text_delta', { round: 1, text: 'Public <ThI' });
   await waitText(transcript, 'Public');
   append('model.text_delta', { round: 1, text: 'nK style=">">hidden clue' });
@@ -276,6 +344,8 @@ try {
   await waitText(page.locator('#ac-workbench-slot'), 'Input tokens 120 · Output tokens 32');
   assert.ok(commands.some(([name, args]) => name === 'native_replay' && args.through !== undefined));
   assert.equal(await transcript.locator('[data-role="user"]').count(), 1);
+  await inspector.getByRole('button', { name: 'Skills', exact: true }).click();
+  await waitText(extensions, 'Limited capabilities');
   await inspector.getByRole('button', { name: 'Results', exact: true }).click();
   const results = page.locator('#ac-workbench-slot');
   await waitText(results, 'No published artifacts in this project.');
@@ -431,6 +501,8 @@ try {
   await openInspector();
   await inspector.getByRole('button', { name: 'Flow', exact: true }).click();
   await waitText(page.locator('#ac-workbench-slot'), 'Latest Chief run · Cancelled');
+  await inspector.getByRole('button', { name: 'Skills', exact: true }).click();
+  await page.locator('.ac-native-extensions').getByRole('heading', { name: '데이터 품질 검사' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('button', { name: 'Open side view' }).isVisible(), true);
   assert.deepEqual(failures, []);
@@ -449,7 +521,7 @@ try {
   await attachments.locator('canvas').waitFor({ state: 'visible' });
   assert.equal(await attachments.locator('img, .acm-chip-name a').count(), 0);
   assert.equal(await attachments.count(), 2);
-  console.log('Native desktop browser verified scoped streaming and replay, receipts, cancellation, pinned bot mentions, and published editions.');
+  console.log('Native desktop browser verified scoped streaming and replay, receipts, cancellation, pinned bot mentions, published editions, and project skills.');
 } finally {
   await browser.close();
 }
