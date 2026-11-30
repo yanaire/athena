@@ -14,7 +14,7 @@
  const piManualTools=new Map(), sessionDrafts=new Map();
  let piTaskManagerSessionId=null;
  const failedDrafts=[];
- let paperPanel, researchFlow, researchTeam, commandPalette, hyraWorkspace, paperStudio, shownResearchSession=null,currentResearchStage='';
+ let paperPanel, researchFlow, researchTeam, commandPalette, hyraWorkspace, paperStudio, workspaceHub, shownResearchSession=null,currentResearchStage='';
  let researchQuestion, researchReplyId, researchReplyPending=false;
  let projectSignature='', activeProjectId='project-rc', activeDocumentId='research-note', requestedDocumentVersion=null, lifecyclePending=false, nativeSessionTransition=null;
  const activityHome=q('#aw-activity').parentElement,activityBefore=q('#aw-activity').nextElementSibling;
@@ -327,7 +327,7 @@
    if(!piSession)q('#ac-pi-session-status').textContent=snapshot.taskManagerConnected?'TaskManager connected · model session not connected':'Workspace service is not connected';
    if(snapshot.sessionBound===false){q('#ac-pi-session-status').textContent='Connect the model to this conversation';preservePendingSubmission('The selected conversation is no longer bound to the model connection.');if(piEngaged)resetPiActivity();}
   }
-  piView?.refresh();piManualView?.refresh();settings?.refresh?.();extensions?.setWorkspace();researchTeam?.update(snapshot);hyraWorkspace?.update(snapshot);paperStudio?.update(snapshot);icons();
+  piView?.refresh();piManualView?.refresh();settings?.refresh?.();extensions?.setWorkspace();researchTeam?.update(snapshot);hyraWorkspace?.update(snapshot);paperStudio?.update(snapshot);workspaceHub?.update(snapshot);icons();
  }
  function resolvedNewSessionModel(workspace,projectId){const projectModel=projectId===workspace.projectId?workspace.modelScopes?.projectDefault:workspace.projects.find(project=>project.id===projectId)?.defaultModel;return projectModel||connectionManager.getDefaultModel()||null;}
  function canCreateSession(){return !nativeSessionTransition&&Boolean(workspaceStore.getState().capabilities?.createSession||connectionManager.getState().capabilities.createSession||piRuntime.available('new_session'));}
@@ -892,6 +892,11 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   icons,getSnapshot:()=>workspaceStore?.getState(),
   onStudioToggle:expanded=>{if(expanded)root.dataset.manuscriptStudio='true';else delete root.dataset.manuscriptStudio;layout?.refresh();overlay();}
  });
+ workspaceHub=window.AthenaWorkspaceHub?.mount(root,{
+  icons,toast,getSnapshot:()=>workspaceStore?.getState(),
+  getKnowledgeState:()=>knowledge?.getState(),
+  getBots:()=>researchTeam?.getBots()||[]
+ });
  commandPalette=window.AthenaCommandPalette?.mount(root,{
   icons,getSnapshot:()=>workspaceStore?.getState(),
   getBots:()=>researchTeam?.getBots()||[],
@@ -934,7 +939,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   attachExtensions:adapter=>{extensionService=adapter||null;extensions?.setService(extensionService);extensions?.setWorkspace();workspaceViews?.setResearchService(extensionService);},
   openSettings,closeSettings:()=>settings?.close(),openModelPicker:(kind='model')=>chatModelPicker?.open(kind),
   getState:()=>({...state,piActivity:piActivity?.getState(),reply:reply.getState(),piConnected:Boolean(piSession),piRuntime:piRuntime?.getState(),piWorkbench:piWorkbench?.getState(),modelPicker:chatModelPicker?.getState(),workspace:workspaceStore?.getState(),workspaceView:workspaceViews?.getState(),knowledge:knowledge?.getState(),records:records?.getState(),connections:connectionManager?.getState(),models:modelSettings?.getState(),extensions:extensions?.getState(),approval:workspaceChrome?.getState(),settings:settings?.getState(),settingsOpen:Boolean(settings?.isOpen()),surface:surfaces?.getState(),layout:layout?.getState(),document:q('#ac-document-editor').value,prompt:composer.getValue(),researchMode:researchTeam?.getMode(),activeBot:researchTeam?.getActiveBot()?.id||null}),submit,search,
-  destroy(){appDestroyed=true;delete root.dataset.manuscriptStudio;clearPiPreview();piSessionUnsubscribe?.();piSubscription?.();piRuntimeSubscription?.();piEventSubscription?.();workspaceOff?.();connectionOff?.();recordsOff?.();recordToolbar?.destroy();paperPanel?.destroy();researchFlow?.destroy();paperStudio?.destroy();hyraWorkspace?.destroy();commandPalette?.destroy();researchTeam?.destroy();records?.destroy();connectionManager?.destroy();chatModelPicker?.destroy();piWorkbench?.destroy();piRuntime?.destroy();piManualView?.destroy();piManualTools.clear();piView?.destroy();piActivity?.destroy();workspaceChrome?.destroy();workspaceViews?.destroy();knowledge?.destroy();modelSettings?.destroy();providerProfiles?.destroy();extensions?.destroy();workspaceStore?.destroy();demoStore?.destroy();settings?.destroy();controller.abort();resize?.disconnect();layout?.destroy();surfaces?.destroy();clearTimeout(toastTimer);clearTimeout(reconcileTimer);composer.destroy();reply.destroy();taskList.destroy();command?.destroy();tooltips.destroy()}
+  destroy(){appDestroyed=true;delete root.dataset.manuscriptStudio;clearPiPreview();piSessionUnsubscribe?.();piSubscription?.();piRuntimeSubscription?.();piEventSubscription?.();workspaceOff?.();connectionOff?.();recordsOff?.();recordToolbar?.destroy();paperPanel?.destroy();researchFlow?.destroy();workspaceHub?.destroy();paperStudio?.destroy();hyraWorkspace?.destroy();commandPalette?.destroy();researchTeam?.destroy();records?.destroy();connectionManager?.destroy();chatModelPicker?.destroy();piWorkbench?.destroy();piRuntime?.destroy();piManualView?.destroy();piManualTools.clear();piView?.destroy();piActivity?.destroy();workspaceChrome?.destroy();workspaceViews?.destroy();knowledge?.destroy();modelSettings?.destroy();providerProfiles?.destroy();extensions?.destroy();workspaceStore?.destroy();demoStore?.destroy();settings?.destroy();controller.abort();resize?.disconnect();layout?.destroy();surfaces?.destroy();clearTimeout(toastTimer);clearTimeout(reconcileTimer);composer.destroy();reply.destroy();taskList.destroy();command?.destroy();tooltips.destroy()}
  };
  window.dispatchEvent(new CustomEvent('athena:ready'));
 })();

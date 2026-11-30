@@ -206,8 +206,8 @@
     render();
 
     return Object.freeze({
-      setTab(tab) { if (SUBVIEWS.some(t => t.id === tab)) { activeTab = tab; render(); } },
-      update(nextSnapshot) { snapshot = nextSnapshot || {}; render(); },
+      setTab(tab) { if (SUBVIEWS.some(t => t.id === tab)) activeTab = tab; render(); },
+      update(nextSnapshot) { snapshot = nextSnapshot || {}; if (!host.hidden) render(); },
       getState: () => ({ activeTab, bookFilter }),
       destroy() { destroyed = true; controller.abort(); host.replaceChildren(); }
     });

@@ -5526,6 +5526,389 @@ html[data-athena-theme="dark"] body {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
+/* U6 Computer Use & Engineering Apps + U7 Workspace Hub (Marketplace, Providers, Memory, Scheduler) */
+#athena-codex .acs-cu-section {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: var(--ac-radius-md, 8px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  display: grid;
+  gap: 9px;
+}
+
+#athena-codex .acs-cu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#athena-codex .acs-cu-head h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#athena-codex .acs-cu-pill {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--ac-status-warn-bg);
+  color: var(--ac-status-warn);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+#athena-codex .acs-cu-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ac-muted);
+}
+
+#athena-codex .acs-cu-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#athena-codex .acs-cu-btn {
+  padding: 5px 9px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-border);
+  background: var(--ac-button-bg);
+  color: var(--ac-text);
+  font-size: 11px;
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+#athena-codex .acs-cu-apps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+#athena-codex .acs-cu-apps li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+}
+
+#athena-codex .acs-cu-apps li > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#athena-codex .acs-cu-apps strong {
+  font-size: 12px;
+  color: var(--ac-text);
+}
+
+#athena-codex .acs-cu-apps small {
+  font-size: 10.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .acs-cu-apps span {
+  font-size: 10.5px;
+  color: var(--ac-muted);
+  white-space: nowrap;
+}
+
+/* U7 Workspace Hub sections inside Settings */
+#athena-codex .awh-section {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border-radius: var(--ac-radius-md, 8px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  display: grid;
+  gap: 10px;
+}
+
+#athena-codex .awh-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#athena-codex .awh-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+
+#athena-codex .awh-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ac-muted);
+}
+
+#athena-codex .awh-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+#athena-codex .awh-seg {
+  display: inline-flex;
+  border: 1px solid var(--ac-line);
+  border-radius: var(--ac-radius-sm, 6px);
+  overflow: hidden;
+  background: var(--ac-surface);
+}
+
+#athena-codex .awh-tab {
+  padding: 4px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--ac-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+#athena-codex .awh-tab.is-active {
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+  font-weight: 500;
+}
+
+#athena-codex .awh-input,
+#athena-codex .awh-select {
+  padding: 5px 8px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-input-border);
+  background: var(--ac-input-bg);
+  color: var(--ac-text);
+  font-size: 12px;
+}
+
+#athena-codex .awh-toolbar .awh-input {
+  flex: 1;
+  min-width: 150px;
+}
+
+#athena-codex .awh-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#athena-codex .awh-cat {
+  padding: 3px 8px;
+  border-radius: var(--ac-radius-xs, 4px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+  color: var(--ac-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#athena-codex .awh-cat.is-active {
+  background: var(--ac-surface-active);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+  font-weight: 500;
+}
+
+#athena-codex .awh-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+#athena-codex .awh-card {
+  padding: 9px 10px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+  display: grid;
+  gap: 5px;
+}
+
+#athena-codex .awh-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+#athena-codex .awh-card-top strong {
+  font-size: 12px;
+  color: var(--ac-text);
+}
+
+#athena-codex .awh-card-meta {
+  display: flex;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .awh-card p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ac-text-secondary, var(--ac-muted));
+}
+
+#athena-codex .awh-pill,
+#athena-codex .awh-badge {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ac-status-idle-bg);
+  color: var(--ac-status-idle);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#athena-codex .awh-badge[data-ok="true"] {
+  background: var(--ac-status-ok-bg);
+  color: var(--ac-status-ok);
+}
+
+#athena-codex .awh-details summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ac-text);
+  cursor: pointer;
+}
+
+#athena-codex .awh-details summary svg {
+  width: 14px;
+  height: 14px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .awh-table-wrap {
+  overflow-x: auto;
+  margin-top: 8px;
+}
+
+#athena-codex .awh-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+#athena-codex .awh-table th,
+#athena-codex .awh-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ac-line);
+  text-align: left;
+}
+
+#athena-codex .awh-table th {
+  font-size: 10.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .awh-list {
+  display: grid;
+  gap: 6px;
+}
+
+#athena-codex .awh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+}
+
+#athena-codex .awh-row > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#athena-codex .awh-row strong {
+  font-size: 12px;
+  color: var(--ac-text);
+}
+
+#athena-codex .awh-row small {
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .awh-sched-form {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 0.9fr auto;
+  gap: 6px;
+}
+
+#athena-codex .awh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 0;
+  background: var(--ac-button-primary-bg);
+  color: var(--ac-button-primary-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#athena-codex .awh-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+#athena-codex .awh-row-actions {
+  display: flex;
+  gap: 5px;
+  flex-direction: row !important;
+}
+
+#athena-codex .awh-mini-btn {
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--ac-border);
+  background: var(--ac-button-bg);
+  color: var(--ac-text);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+#athena-codex .awh-mini-btn.awh-danger {
+  color: var(--ac-status-err);
+}
+
+#athena-codex .awh-empty {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ac-muted);
+}
+
+@media (max-width: 720px) {
+  #athena-codex .awh-sched-form {
+    grid-template-columns: 1fr;
+  }
+}
+
 </style>
 </head>
 <body>
@@ -15622,7 +16005,29 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     }
 
     function deviceHTML() {
-      return header('device') + '<div class="acs-scroll acs-device-pane"><div class="acs-empty-state acs-device-empty"><span class="acs-device-icon">' + icon('monitor') + '</span><h2>No devices connected</h2><p>Device connection is not implemented. Athena cannot pair a computer or lab server, control its desktop, or access its folders from this panel.</p><span class="acs-status-label"><span class="acs-neutral-dot"></span>Connection unavailable</span></div><div class="acs-device-details"><h3>Available in this workspace</h3><p>The connected Athena host reports its research tasks and saved results in Workflow.</p><button type="button" class="acs-text-button" data-acs-workspace="workflow">Open Workflow' + icon('arrow-up-right') + '</button></div></div>';
+      const apps = [
+        { name: 'FreeCAD', status: 'PR #29/#30 pending', note: 'Headless CAD job & GUI takeover fallback' },
+        { name: 'SPICE / ngspice', status: 'Built-in RC worker', note: 'Circuit simulation via approved MCP worker' },
+        { name: 'Python / WASI', status: 'Sandboxed analysis', note: 'Offline statistical execution worker' },
+        { name: 'MATLAB', status: 'Permission required', note: 'App-scoped desktop control (PR #28 / M6)' },
+        { name: 'Jupyter', status: 'Backend pending', note: 'Notebook kernel & plot inspection' },
+        { name: 'Browser Automation', status: 'Web links only', note: 'System URL launch only; agent browsing not active' }
+      ];
+      return header('device') + '<div class="acs-scroll acs-device-pane">'
+        + '<div class="acs-empty-state acs-device-empty"><span class="acs-device-icon">' + icon('monitor') + '</span><h2>No devices connected</h2><p>Device connection is not implemented. Athena cannot pair a computer or lab server, control its desktop, or access its folders from this panel.</p><span class="acs-status-label"><span class="acs-neutral-dot"></span>Connection unavailable</span></div>'
+        + '<section class="acs-cu-section" aria-label="Computer Use and engineering applications">'
+        + '<div class="acs-cu-head"><h3>Computer Use &amp; Engineering Apps</h3><span class="acs-cu-pill">OS permission not granted</span></div>'
+        + '<p class="acs-cu-note">No live screen capture is active. Desktop automation, window capture, and user takeover activate only when a desktop-control host is connected and OS permission is explicitly granted.</p>'
+        + '<div class="acs-cu-controls" role="group" aria-label="Computer Use controls">'
+        + '<button type="button" class="acs-cu-btn" disabled title="Requires connected desktop-control host (PR #28 / M6)">Request permission</button>'
+        + '<button type="button" class="acs-cu-btn" disabled title="No active Computer Use session">User takeover</button>'
+        + '<button type="button" class="acs-cu-btn" disabled title="No active Computer Use action">Stop control</button>'
+        + '</div>'
+        + '<ul class="acs-cu-apps">'
+        + apps.map(app => '<li><div><strong>' + esc(app.name) + '</strong><small>' + esc(app.note) + '</small></div><span>' + esc(app.status) + '</span></li>').join('')
+        + '</ul>'
+        + '</section>'
+        + '<div class="acs-device-details"><h3>Available in this workspace</h3><p>The connected Athena host reports its research tasks and saved results in Workflow.</p><button type="button" class="acs-text-button" data-acs-workspace="workflow">Open Workflow' + icon('arrow-up-right') + '</button></div></div>';
     }
 
     function render(moveFocus = false) {
@@ -18870,8 +19275,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     render();
 
     return Object.freeze({
-      setTab(tab) { if (SUBVIEWS.some(t => t.id === tab)) { activeTab = tab; render(); } },
-      update(nextSnapshot) { snapshot = nextSnapshot || {}; render(); },
+      setTab(tab) { if (SUBVIEWS.some(t => t.id === tab)) activeTab = tab; render(); },
+      update(nextSnapshot) { snapshot = nextSnapshot || {}; if (!host.hidden) render(); },
       getState: () => ({ activeTab, bookFilter }),
       destroy() { destroyed = true; controller.abort(); host.replaceChildren(); }
     });
@@ -19013,6 +19418,272 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
 </script>
 <script>
+/* U7: Marketplace Browser, Provider Engine Support Matrix,
+ * Memory 5-Scope Manager, and Research Scheduler UI.
+ * Mounts cleanly into existing Settings sections without altering existing RPC flows.
+ */
+(() => {
+  'use strict';
+
+  const SCHEDULES_KEY = 'athena.ui.schedules.v1';
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+  const icon = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
+
+  const MARKETPLACE_ITEMS = Object.freeze([
+    { id: 'worker-csv', name: 'CSV Statistics Worker', kind: 'MCP', category: 'Data Analysis', installed: true, connectedLegacy: true, connectedNative: false, desc: 'Built-in bounded statistical worker with SHA-256 verified artifact receipts.' },
+    { id: 'worker-rc', name: 'RC Circuit Analysis Worker', kind: 'MCP', category: 'Engineering', installed: true, connectedLegacy: true, connectedNative: false, desc: 'Frequency response and cutoff verification worker for linear RC networks.' },
+    { id: 'adapter-crossref', name: 'Crossref Bibliography Adapter', kind: 'Plugin', category: 'Literature', installed: true, connectedLegacy: true, connectedNative: false, desc: 'Bounded DOI and bibliographic query adapter with cached source editions.' },
+    { id: 'numeric-m1', name: 'Native Numeric Statistics Tool', kind: 'Tool', category: 'Data Analysis', installed: false, connectedLegacy: false, connectedNative: true, desc: 'Rust Native Engine M1 bounded numeric statistics tool (structured receipts).' },
+    { id: 'skill-paper-review', name: 'Independent Verification & Review Skills', kind: 'Skills', category: 'Research', installed: true, connectedLegacy: true, connectedNative: false, desc: '12 version-pinned research skills selectable per project via $skill in composer.' },
+    { id: 'code-mode-ro', name: 'Read-Only JavaScript Code Mode', kind: 'Tool', category: 'Productivity', installed: false, connectedLegacy: false, connectedNative: false, desc: 'Sandboxed QuickJS result analysis tracked in PR #31 and Native Engine M2.' }
+  ]);
+
+  const PROVIDER_MATRIX = Object.freeze([
+    { id: 'ollama', name: 'Ollama (Local)', legacy: 'Legacy Supported', native: 'Native Supported (M1)', auth: 'Local endpoint' },
+    { id: 'openai', name: 'OpenAI', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'API Key / Official Sign-in' },
+    { id: 'anthropic', name: 'Anthropic', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'API Key' },
+    { id: 'gemini', name: 'Google Gemini', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'API Key' },
+    { id: 'vertex', name: 'Vertex AI', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'Cloud credentials' },
+    { id: 'azure', name: 'Azure OpenAI', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'Endpoint + Key' },
+    { id: 'bedrock', name: 'AWS Bedrock', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'IAM / Profile' },
+    { id: 'openrouter', name: 'OpenRouter', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'API Key' },
+    { id: 'deepseek', name: 'DeepSeek', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'API Key' },
+    { id: 'xai', name: 'xAI', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'API Key' },
+    { id: 'mistral', name: 'Mistral', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'API Key' },
+    { id: 'groq', name: 'Groq', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'API Key' },
+    { id: 'lmstudio', name: 'LM Studio / llama.cpp / MLX', legacy: 'OpenAI-compatible', native: 'M2+ Pending', auth: 'Local endpoint' },
+    { id: 'custom', name: 'Custom OpenAI-Compatible Endpoint', legacy: 'Legacy Supported', native: 'M2+ Pending', auth: 'Masked API Key' }
+  ]);
+
+  function loadSchedules() {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(SCHEDULES_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.slice(0, 20) : [];
+    } catch (_) { return []; }
+  }
+
+  function saveSchedules(items) {
+    try { window.localStorage.setItem(SCHEDULES_KEY, JSON.stringify(items)); } catch (_) { /* ignore */ }
+  }
+
+  function mount(root, options = {}) {
+    if (!root) return null;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    let schedules = loadSchedules();
+    let marketTab = 'all';
+    let marketCategory = 'All';
+    let marketQuery = '';
+    let snapshot = options.getSnapshot?.() || {};
+    let destroyed = false;
+
+    const slots = {};
+
+    function ensureSlot(panelSelector, slotId, position = 'append') {
+      const panel = root.querySelector(panelSelector);
+      if (!panel) return null;
+      let el = panel.querySelector('#' + slotId);
+      if (!el) {
+        el = document.createElement('section');
+        el.id = slotId;
+        el.className = 'awh-section';
+        if (position === 'prepend') panel.prepend(el);
+        else panel.appendChild(el);
+      }
+      return el;
+    }
+
+    function getCaps() {
+      return window.AthenaEngineAdapter?.resolveCapabilities
+        ? window.AthenaEngineAdapter.resolveCapabilities(snapshot)
+        : { engineKind: snapshot?.mode === 'runtime' ? 'legacy-pi' : 'disconnected', engineLabel: 'Athena Host', scheduler: false, connected: snapshot?.mode === 'runtime' };
+    }
+
+    function renderMarketplace() {
+      const host = slots.marketplace;
+      if (!host) return;
+      const caps = getCaps();
+      const isNative = caps.engineKind === 'native-m1';
+      const q = marketQuery.trim().toLocaleLowerCase();
+      const items = MARKETPLACE_ITEMS.filter(item => {
+        if (marketTab === 'installed' && !item.installed) return false;
+        if (marketTab === 'available' && item.installed) return false;
+        if (marketCategory !== 'All' && item.category !== marketCategory) return false;
+        if (!q) return true;
+        return [item.name, item.kind, item.category, item.desc].join(' ').toLocaleLowerCase().includes(q);
+      });
+
+      host.innerHTML = '<div class="awh-head"><h3>Marketplace &amp; Capabilities</h3><span class="awh-pill">' + esc(caps.engineLabel) + '</span></div>'
+        + '<p class="awh-note">Installed packages and active host connections are shown separately. Only verified host registries execute tools.</p>'
+        + '<div class="awh-toolbar">'
+        + '<div class="awh-seg" role="group" aria-label="Marketplace filter">'
+        + [['all', 'All'], ['installed', 'Installed'], ['available', 'Available']].map(([id, lbl]) => '<button type="button" class="awh-tab cursor-interaction' + (marketTab === id ? ' is-active' : '') + '" data-awh-mtab="' + id + '">' + lbl + '</button>').join('')
+        + '</div>'
+        + '<input type="search" class="awh-input" data-awh-msearch value="' + esc(marketQuery) + '" placeholder="Search MCP, plugins, skills…" aria-label="Search marketplace">'
+        + '</div>'
+        + '<div class="awh-cats">'
+        + ['All', 'Engineering', 'Research', 'Literature', 'Data Analysis', 'Productivity'].map(cat => '<button type="button" class="awh-cat cursor-interaction' + (marketCategory === cat ? ' is-active' : '') + '" data-awh-mcat="' + esc(cat) + '">' + esc(cat) + '</button>').join('')
+        + '</div>'
+        + '<div class="awh-grid">'
+        + (items.length ? items.map(item => {
+          const connected = isNative ? item.connectedNative : (caps.connected && item.connectedLegacy);
+          const statusLabel = connected ? 'Connected' : item.installed ? (isNative ? 'Legacy only (M2 pending)' : 'Installed (preview)') : (item.connectedNative ? 'Native M1' : 'Backend pending');
+          return '<article class="awh-card"><div class="awh-card-top"><strong>' + esc(item.name) + '</strong><span class="awh-badge" data-ok="' + connected + '">' + esc(statusLabel) + '</span></div>'
+            + '<div class="awh-card-meta"><span>' + esc(item.kind) + '</span><span>' + esc(item.category) + '</span></div>'
+            + '<p>' + esc(item.desc) + '</p></article>';
+        }).join('') : '<p class="awh-empty">No matching packages in this category.</p>')
+        + '</div>';
+    }
+
+    function renderProviderMatrix() {
+      const host = slots.providers;
+      if (!host) return;
+      const caps = getCaps();
+      host.innerHTML = '<details class="awh-details">'
+        + '<summary class="cursor-interaction">' + icon('shield-check') + '<span>Provider Engine Support Matrix (Legacy Pi vs Native Rust Engine)</span></summary>'
+        + '<p class="awh-note">Catalog presence does not imply Native Rust M1 support. API keys are masked and owned exclusively by the host credential store.</p>'
+        + '<div class="awh-table-wrap"><table class="awh-table"><thead><tr><th>Provider</th><th>Legacy Host</th><th>Native Rust Engine</th><th>Auth</th></tr></thead><tbody>'
+        + PROVIDER_MATRIX.map(p => '<tr><td><strong>' + esc(p.name) + '</strong></td><td>' + esc(p.legacy) + '</td><td><span class="awh-badge" data-ok="' + (p.native.includes('M1')) + '">' + esc(p.native) + '</span></td><td>' + esc(p.auth) + '</td></tr>').join('')
+        + '</tbody></table></div>'
+        + '<p class="awh-note">Active engine: <strong>' + esc(caps.engineLabel) + '</strong>. Assign per-bot worker models in the Role Models section above.</p>'
+        + '</details>';
+    }
+
+    function renderMemoryScopes() {
+      const host = slots.memory;
+      if (!host) return;
+      const knowledgeState = options.getKnowledgeState?.() || {};
+      const knowledgeCount = Array.isArray(knowledgeState.items) ? knowledgeState.items.length : 0;
+      const sessionCount = Array.isArray(snapshot?.sessions) ? snapshot.sessions.length : 0;
+      const scopes = [
+        { name: 'Bot Memory', status: 'Backend pending (M3)', desc: 'Persistent per-bot learnings isolated by bot identity and project permissions.' },
+        { name: 'Project Memory', status: 'Project scoped', desc: 'Shared project decisions and conventions; isolated across projects.' },
+        { name: 'Research Books', status: 'Hyra 2.0 structured', desc: 'Observation, Verified Knowledge, Convention, Methods & Evidence records.' },
+        { name: 'Knowledge Library', status: knowledgeCount + ' item(s)', desc: 'Uploaded papers, notes, and datasets scoped to the active project.' },
+        { name: 'Conversation History', status: sessionCount ? sessionCount + ' session(s)' : 'Session scoped', desc: 'Durable chat transcripts and execution traces restored on reload.' }
+      ];
+      host.innerHTML = '<div class="awh-head"><h3>Memory &amp; Knowledge Scopes</h3><span class="awh-pill">Project-isolated</span></div>'
+        + '<p class="awh-note">Private records from one project are never mixed into another project’s context.</p>'
+        + '<div class="awh-list">'
+        + scopes.map(s => '<div class="awh-row"><div><strong>' + esc(s.name) + '</strong><small>' + esc(s.desc) + '</small></div><span class="awh-badge">' + esc(s.status) + '</span></div>').join('')
+        + '</div>';
+    }
+
+    function renderScheduler() {
+      const host = slots.scheduler;
+      if (!host) return;
+      const caps = getCaps();
+      const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'; } catch (_) { return 'Local'; } })();
+      const bots = typeof options.getBots === 'function' ? options.getBots() : [{ id: 'chief', name: 'Chief' }];
+
+      host.innerHTML = '<div class="awh-head"><h3>Research Scheduler</h3><span class="awh-badge" data-ok="' + Boolean(caps.scheduler) + '">' + (caps.scheduler ? 'Connected' : 'Local presets · M6 pending') + '</span></div>'
+        + '<p class="awh-note">' + (caps.scheduler ? 'Recurring schedules run via the connected scheduler service.' : 'Local schedule presets only. Running scheduled research while Athena is closed requires a separate headless scheduler service (Native Engine M6).') + '</p>'
+        + '<form class="awh-sched-form" data-awh-sched-form>'
+        + '<input type="text" name="title" class="awh-input" placeholder="e.g. Weekly arXiv literature scan" maxlength="64" required aria-label="Schedule title">'
+        + '<select name="botId" class="awh-select" aria-label="Assigned research bot">'
+        + bots.map(b => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('')
+        + '</select>'
+        + '<select name="cadence" class="awh-select" aria-label="Repeat cadence"><option value="Daily">Daily</option><option value="Weekly" selected>Weekly</option><option value="On new data">On new data</option></select>'
+        + '<button type="submit" class="awh-btn cursor-interaction">' + icon('plus') + '<span>Add schedule</span></button>'
+        + '</form>'
+        + (schedules.length
+          ? '<div class="awh-list">' + schedules.map(item => '<div class="awh-row">'
+            + '<div><strong>' + esc(item.title) + '</strong><small>' + esc(item.botName + ' · ' + item.cadence + ' · ' + (item.timezone || tz)) + ' · ' + (item.paused ? 'Paused' : 'Preset active') + '</small></div>'
+            + '<div class="awh-row-actions">'
+            + '<button type="button" class="awh-mini-btn cursor-interaction" data-awh-sched-toggle="' + esc(item.id) + '">' + (item.paused ? 'Resume' : 'Pause') + '</button>'
+            + '<button type="button" class="awh-mini-btn awh-danger cursor-interaction" data-awh-sched-del="' + esc(item.id) + '">Remove</button>'
+            + '</div></div>').join('') + '</div>'
+          : '<p class="awh-empty">No recurring research schedules configured yet.</p>');
+    }
+
+    function renderAll() {
+      if (destroyed) return;
+      slots.marketplace = ensureSlot('#ast-panel-tools', 'awh-marketplace-slot', 'prepend');
+      slots.providers = ensureSlot('#ast-panel-models', 'awh-providers-slot', 'append');
+      slots.memory = ensureSlot('#ast-files-contract-slot', 'awh-memory-slot', 'append');
+      slots.scheduler = ensureSlot('#ast-panel-execution', 'awh-scheduler-slot', 'append');
+      renderMarketplace();
+      renderProviderMatrix();
+      renderMemoryScopes();
+      renderScheduler();
+      options.icons?.();
+    }
+
+    root.addEventListener('click', event => {
+      if (destroyed) return;
+      if (event.target.closest('[data-action="settings"], [data-action="marketplace"], [data-action="programs"], [data-ast-section]')) {
+        renderAll();
+      }
+      const mtab = event.target.closest('[data-awh-mtab]');
+      if (mtab) { marketTab = mtab.dataset.awhMtab; renderMarketplace(); return; }
+      const mcat = event.target.closest('[data-awh-mcat]');
+      if (mcat) { marketCategory = mcat.dataset.awhMcat; renderMarketplace(); return; }
+      const toggleId = event.target.closest('[data-awh-sched-toggle]')?.dataset.awhSchedToggle;
+      if (toggleId) {
+        schedules = schedules.map(s => s.id === toggleId ? { ...s, paused: !s.paused } : s);
+        saveSchedules(schedules);
+        renderScheduler();
+        return;
+      }
+      const delId = event.target.closest('[data-awh-sched-del]')?.dataset.awhSchedDel;
+      if (delId) {
+        schedules = schedules.filter(s => s.id !== delId);
+        saveSchedules(schedules);
+        renderScheduler();
+        options.toast?.('Schedule preset removed.');
+      }
+    }, { signal });
+
+    root.addEventListener('input', event => {
+      if (destroyed) return;
+      if (event.target.matches('[data-awh-msearch]')) {
+        marketQuery = event.target.value;
+        renderMarketplace();
+        const input = root.querySelector('[data-awh-msearch]');
+        if (input) { input.focus(); input.setSelectionRange(marketQuery.length, marketQuery.length); }
+      }
+    }, { signal });
+
+    root.addEventListener('submit', event => {
+      if (destroyed) return;
+      if (!event.target.matches('[data-awh-sched-form]')) return;
+      event.preventDefault();
+      const form = event.target;
+      const title = form.querySelector('[name="title"]')?.value?.trim();
+      if (!title) return;
+      const botId = form.querySelector('[name="botId"]')?.value || 'chief';
+      const botSelect = form.querySelector('[name="botId"]');
+      const botName = botSelect?.options?.[botSelect.selectedIndex]?.textContent || botId;
+      const cadence = form.querySelector('[name="cadence"]')?.value || 'Weekly';
+      const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'; } catch (_) { return 'Local'; } })();
+      schedules = [{ id: 'sched-' + Date.now().toString(36), title, botId, botName, cadence, timezone: tz, paused: false }, ...schedules].slice(0, 20);
+      saveSchedules(schedules);
+      renderScheduler();
+      options.toast?.('Research schedule preset saved.');
+    }, { signal });
+
+    renderAll();
+
+    return Object.freeze({
+      update(nextSnapshot) { snapshot = nextSnapshot || {}; if (root.dataset.settingsOpen === 'true') renderAll(); },
+      refresh: renderAll,
+      getState: () => ({ schedules: schedules.map(s => ({ ...s })), marketTab, marketCategory }),
+      destroy() {
+        destroyed = true;
+        controller.abort();
+        for (const el of Object.values(slots)) el?.remove();
+      }
+    });
+  }
+
+  window.AthenaWorkspaceHub = Object.freeze({ mount, MARKETPLACE_ITEMS, PROVIDER_MATRIX });
+})();
+
+</script>
+<script>
 (()=>{'use strict';
  const root=document.getElementById('athena-codex');if(!root)return;
  const hosted=window.AthenaHosted===true||(/^https?:$/.test(window.location?.protocol||'')&&window.location?.pathname==='/');
@@ -19029,7 +19700,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
  const piManualTools=new Map(), sessionDrafts=new Map();
  let piTaskManagerSessionId=null;
  const failedDrafts=[];
- let paperPanel, researchFlow, researchTeam, commandPalette, hyraWorkspace, paperStudio, shownResearchSession=null,currentResearchStage='';
+ let paperPanel, researchFlow, researchTeam, commandPalette, hyraWorkspace, paperStudio, workspaceHub, shownResearchSession=null,currentResearchStage='';
  let researchQuestion, researchReplyId, researchReplyPending=false;
  let projectSignature='', activeProjectId='project-rc', activeDocumentId='research-note', requestedDocumentVersion=null, lifecyclePending=false, nativeSessionTransition=null;
  const activityHome=q('#aw-activity').parentElement,activityBefore=q('#aw-activity').nextElementSibling;
@@ -19342,7 +20013,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
    if(!piSession)q('#ac-pi-session-status').textContent=snapshot.taskManagerConnected?'TaskManager connected · model session not connected':'Workspace service is not connected';
    if(snapshot.sessionBound===false){q('#ac-pi-session-status').textContent='Connect the model to this conversation';preservePendingSubmission('The selected conversation is no longer bound to the model connection.');if(piEngaged)resetPiActivity();}
   }
-  piView?.refresh();piManualView?.refresh();settings?.refresh?.();extensions?.setWorkspace();researchTeam?.update(snapshot);hyraWorkspace?.update(snapshot);paperStudio?.update(snapshot);icons();
+  piView?.refresh();piManualView?.refresh();settings?.refresh?.();extensions?.setWorkspace();researchTeam?.update(snapshot);hyraWorkspace?.update(snapshot);paperStudio?.update(snapshot);workspaceHub?.update(snapshot);icons();
  }
  function resolvedNewSessionModel(workspace,projectId){const projectModel=projectId===workspace.projectId?workspace.modelScopes?.projectDefault:workspace.projects.find(project=>project.id===projectId)?.defaultModel;return projectModel||connectionManager.getDefaultModel()||null;}
  function canCreateSession(){return !nativeSessionTransition&&Boolean(workspaceStore.getState().capabilities?.createSession||connectionManager.getState().capabilities.createSession||piRuntime.available('new_session'));}
@@ -19907,6 +20578,11 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   icons,getSnapshot:()=>workspaceStore?.getState(),
   onStudioToggle:expanded=>{if(expanded)root.dataset.manuscriptStudio='true';else delete root.dataset.manuscriptStudio;layout?.refresh();overlay();}
  });
+ workspaceHub=window.AthenaWorkspaceHub?.mount(root,{
+  icons,toast,getSnapshot:()=>workspaceStore?.getState(),
+  getKnowledgeState:()=>knowledge?.getState(),
+  getBots:()=>researchTeam?.getBots()||[]
+ });
  commandPalette=window.AthenaCommandPalette?.mount(root,{
   icons,getSnapshot:()=>workspaceStore?.getState(),
   getBots:()=>researchTeam?.getBots()||[],
@@ -19949,7 +20625,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   attachExtensions:adapter=>{extensionService=adapter||null;extensions?.setService(extensionService);extensions?.setWorkspace();workspaceViews?.setResearchService(extensionService);},
   openSettings,closeSettings:()=>settings?.close(),openModelPicker:(kind='model')=>chatModelPicker?.open(kind),
   getState:()=>({...state,piActivity:piActivity?.getState(),reply:reply.getState(),piConnected:Boolean(piSession),piRuntime:piRuntime?.getState(),piWorkbench:piWorkbench?.getState(),modelPicker:chatModelPicker?.getState(),workspace:workspaceStore?.getState(),workspaceView:workspaceViews?.getState(),knowledge:knowledge?.getState(),records:records?.getState(),connections:connectionManager?.getState(),models:modelSettings?.getState(),extensions:extensions?.getState(),approval:workspaceChrome?.getState(),settings:settings?.getState(),settingsOpen:Boolean(settings?.isOpen()),surface:surfaces?.getState(),layout:layout?.getState(),document:q('#ac-document-editor').value,prompt:composer.getValue(),researchMode:researchTeam?.getMode(),activeBot:researchTeam?.getActiveBot()?.id||null}),submit,search,
-  destroy(){appDestroyed=true;delete root.dataset.manuscriptStudio;clearPiPreview();piSessionUnsubscribe?.();piSubscription?.();piRuntimeSubscription?.();piEventSubscription?.();workspaceOff?.();connectionOff?.();recordsOff?.();recordToolbar?.destroy();paperPanel?.destroy();researchFlow?.destroy();paperStudio?.destroy();hyraWorkspace?.destroy();commandPalette?.destroy();researchTeam?.destroy();records?.destroy();connectionManager?.destroy();chatModelPicker?.destroy();piWorkbench?.destroy();piRuntime?.destroy();piManualView?.destroy();piManualTools.clear();piView?.destroy();piActivity?.destroy();workspaceChrome?.destroy();workspaceViews?.destroy();knowledge?.destroy();modelSettings?.destroy();providerProfiles?.destroy();extensions?.destroy();workspaceStore?.destroy();demoStore?.destroy();settings?.destroy();controller.abort();resize?.disconnect();layout?.destroy();surfaces?.destroy();clearTimeout(toastTimer);clearTimeout(reconcileTimer);composer.destroy();reply.destroy();taskList.destroy();command?.destroy();tooltips.destroy()}
+  destroy(){appDestroyed=true;delete root.dataset.manuscriptStudio;clearPiPreview();piSessionUnsubscribe?.();piSubscription?.();piRuntimeSubscription?.();piEventSubscription?.();workspaceOff?.();connectionOff?.();recordsOff?.();recordToolbar?.destroy();paperPanel?.destroy();researchFlow?.destroy();workspaceHub?.destroy();paperStudio?.destroy();hyraWorkspace?.destroy();commandPalette?.destroy();researchTeam?.destroy();records?.destroy();connectionManager?.destroy();chatModelPicker?.destroy();piWorkbench?.destroy();piRuntime?.destroy();piManualView?.destroy();piManualTools.clear();piView?.destroy();piActivity?.destroy();workspaceChrome?.destroy();workspaceViews?.destroy();knowledge?.destroy();modelSettings?.destroy();providerProfiles?.destroy();extensions?.destroy();workspaceStore?.destroy();demoStore?.destroy();settings?.destroy();controller.abort();resize?.disconnect();layout?.destroy();surfaces?.destroy();clearTimeout(toastTimer);clearTimeout(reconcileTimer);composer.destroy();reply.destroy();taskList.destroy();command?.destroy();tooltips.destroy()}
  };
  window.dispatchEvent(new CustomEvent('athena:ready'));
 })();
