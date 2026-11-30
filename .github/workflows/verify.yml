@@ -15,7 +15,7 @@ concurrency:
 jobs:
   candidate-codeql:
     name: CodeQL (${{ matrix.language }})
-    if: github.head_ref == 'feat/athena-native-release-integration'
+    if: github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -370,7 +370,7 @@ jobs:
         run: Copy-Item runtime/windows-private-storage.exe* target/release/ -Force
 
       - name: Prepare the offline TeX compiler for candidate research acceptance
-        if: runner.os == 'Linux' && github.head_ref == 'feat/athena-native-release-integration'
+        if: runner.os == 'Linux' && (github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop')
         run: |
           if command -v pdflatex && kpsewhich article.cls; then exit 0; fi
           # Stage the official TeX distribution in the runner temp directory when available.
@@ -401,10 +401,10 @@ jobs:
           pdflatex --version
           kpsewhich article.cls
       - name: Run a live local model on the synthetic EMG research scenario
-        if: runner.os == 'Linux' && github.head_ref == 'feat/athena-native-release-integration'
+        if: runner.os == 'Linux' && (github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop')
         run: bash scripts/ci-native-emg.sh
       - name: Upload the available synthetic study receipts and manuscript
-        if: always() && runner.os == 'Linux' && github.head_ref == 'feat/athena-native-release-integration'
+        if: always() && runner.os == 'Linux' && (github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: native-emg-research-${{ github.sha }}
