@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -74,6 +76,53 @@ async function closeWindow(pid) {
   }`, String(pid)], { timeout: 8000 });
 }
 
+// The native page subscribes, completes its Tauri capability handshake and
+// invokes list_models before it can ask Ollama for this catalog. A new
+// ephemeral listener per launch also distinguishes the restart from a retry.
+async function verifyNativeLaunch(home, database) {
+  let catalogRead = false;
+  const catalog = createServer((request, response) => {
+    if (request.method !== 'GET' || request.url !== '/api/tags') {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ models: [{ name: 'installed-smoke:synthetic' }] }), () => { catalogRead = true; });
+  });
+  await new Promise((ready, reject) => catalog.once('error', reject).listen(0, '127.0.0.1', ready));
+  let child;
+  let stopped;
+  let launchError;
+  try {
+    child = spawn(application, [], {
+      cwd: home, stdio: ['ignore', 'ignore', 'inherit'],
+      env: { ...isolatedRuntimeEnvironment(home), ATHENA_DESKTOP_ENGINE: 'native',
+        ATHENA_NATIVE_DATA_DIR: database, ATHENA_OLLAMA_ENDPOINT: `http://127.0.0.1:${catalog.address().port}` },
+    });
+    child.once('error', error => { launchError = error; });
+    child.once('exit', (code, signal) => { stopped = { code, signal }; });
+    await waitFor(() => {
+      if (launchError) throw launchError;
+      assert.ok(!stopped, 'Installed native host exited before model discovery.');
+      return catalogRead;
+    }, 45000, 'installed native WebView bootstrap and model catalog request');
+    await closeWindow(child.pid);
+    assert.deepEqual(await waitFor(() => stopped, 18000, 'native host shutdown'), { code: 0, signal: null });
+    const store = new DatabaseSync(join(database, 'athena-core.sqlite'), { readOnly: true });
+    try {
+      assert.equal(store.prepare('PRAGMA quick_check').get().quick_check, 'ok');
+      assert.equal(store.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='table' AND name IN ('desktop_projects','desktop_sessions')").get().n, 2);
+    } finally { store.close(); }
+  } finally {
+    if (child?.pid && !stopped) {
+      child.kill('SIGKILL');
+      await waitFor(() => stopped, 10000, 'isolated native host termination');
+    }
+    catalog.closeAllConnections();
+    await new Promise(resolve => catalog.close(resolve));
+  }
+}
+
 const home = await mkdtemp(join(await realpath(tmpdir()), 'athena-installed-smoke-'));
 const workspace = join(home, 'isolated workspace');
 let desktop;
@@ -106,6 +155,10 @@ try {
   assert.deepEqual(closed, { code: 0, signal: null }, 'Installed desktop quit with an error.');
   await waitFor(() => !alive(sidecarPid), 10000, 'the installed desktop sidecar to stop');
   console.log(`Installed desktop startup and shutdown verified (${platform} ${arch}, ${macOS ? ready.webview : `WebView2 ${ready.webview}`}).`);
+  const nativeData = join(home, 'native workspace');
+  await verifyNativeLaunch(home, nativeData);
+  await verifyNativeLaunch(home, nativeData);
+  console.log(`Installed opt-in native WebView negotiated its Rust host, queried a loopback catalog, reopened its private SQLite database and quit cleanly twice (${platform} ${arch}).`);
 } finally {
   if (desktop?.pid && !exit) {
     desktop.kill('SIGKILL');

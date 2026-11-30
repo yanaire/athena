@@ -68,6 +68,10 @@ jobs:
         run: node scripts/check-native-baseline.mjs
       - name: Prepare the offline runner
         run: npm run analysis:prepare
+      - name: Execute the native CLI with the prepared WASI guests
+        env:
+          ATHENA_TEST_ANALYSIS_RUNTIME: ${{ github.workspace }}/.analysis-runtime/staged
+        run: cargo test --locked -p athena-cli --test native_tools --test native_code_mode -- --ignored
       - name: Run host and controlled provider tests
         run: npm test
       - name: Audit production npm dependencies
