@@ -58,7 +58,7 @@ impl NativeHost {
         prompt: String,
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
-        self.store.require_session(&project, &session)?;
+        self.store.require_writable_session(&project, &session)?;
         let profile = self.store.bot(&project, &bot)?;
         if profile.revision != revision {
             return Err(EngineError::new(

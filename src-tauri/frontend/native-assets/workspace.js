@@ -2286,6 +2286,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const text = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => String(block.text || '')).join('\n');
   const context = value => value && typeof value.runId === 'string' && typeof value.attemptId === 'string' ? Object.fromEntries(['projectId', 'sessionId', 'runId', 'taskId', 'parentTaskId', 'agentSessionId', 'attemptId'].filter(key => typeof value[key] === 'string' || key === 'parentTaskId' && value[key] === null).map(key => [key, value[key]])) : null;
   const timestamp = value => Number.isFinite(value) ? value : typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
+  const archiveStopLabel = Object.freeze({ pending: 'Pending when archived', length: 'Length limit', toolUse: 'Tool use', error: 'Response error', aborted: 'Response aborted', deferred: 'Response deferred' });
   const attachmentNames = value => (Array.isArray(value) ? value : []).filter(file => file && typeof file.name === 'string' && file.name).map(file => ({ name: file.name }));
 
   function mount(host, options = {}) {
@@ -2352,7 +2353,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       } else if (entry.kind !== 'tool') {
         article.dataset.role = entry.role;
         const label = document.createElement('strong');
-        if (entry.botRequest) {
+        if (entry.archived) {
+          article.dataset.piArchive = '';
+          label.textContent = entry.role === 'user' ? 'User' : 'Pi assistant';
+        } else if (entry.botRequest) {
           label.textContent = 'Bot request';
         } else if (entry.speakerBotId && entry.speakerBotId !== 'chief') {
           label.className = 'ac-speaker-heading';
@@ -2363,10 +2367,24 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         } else {
           label.textContent = entry.role === 'user' ? 'You' : 'Athena';
         }
-        const isAssistantMd = entry.role === 'assistant' && typeof window.AthenaMarkdown?.render === 'function';
+        const isAssistantMd = !entry.archived && entry.role === 'assistant' && typeof window.AthenaMarkdown?.render === 'function';
         const body = document.createElement(isAssistantMd ? 'div' : 'p');
         body.className = isAssistantMd ? 'ac-stream-text ac-md-body' : 'ac-stream-text';
         article.append(label, body);
+        if (entry.archived && (entry.at != null || archiveStopLabel[entry.stopReason])) {
+          const metadata = document.createElement('small');
+          metadata.className = 'art-mini-meta';
+          if (entry.at != null) {
+            const time = document.createElement('time');
+            time.dateTime = new Date(entry.at).toISOString();
+            time.textContent = time.dateTime.replace('T', ' ').replace('Z', ' UTC');
+            metadata.append(time);
+          }
+          if (archiveStopLabel[entry.stopReason]) {
+            metadata.append((entry.at != null ? ' · ' : '') + archiveStopLabel[entry.stopReason]);
+          }
+          label.after(metadata);
+        }
         if (entry.role === 'assistant') {
           const actions = document.createElement('div');
           actions.className = 'ac-stream-actions';
@@ -2465,7 +2483,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
     function layout() {
       if (destroyed) return;
-      const arranged = entries.filter(entry => entry.kind === 'tool' || entry.text !== '' || entry.attachments?.length).map(entry => ({ entry, node: nodes.get(entry.key) })).filter(item => item.node);
+      const arranged = entries.filter(entry => entry.kind === 'tool' || entry.text !== '' || entry.attachments?.length || (entry.archived && entry.stopReason)).map(entry => ({ entry, node: nodes.get(entry.key) })).filter(item => item.node);
       // A child attempt belongs to an exact run supplied by the host. Use
       // recorded timestamps only for placement within that run; unmatched
       // legacy records stay in the workspace fallback instead of being guessed.
@@ -2518,7 +2536,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           const actions = node.querySelector('.ac-stream-actions');
           if (actions) actions.hidden = !entry.text;
           if (entry.partial != null) node.dataset.partial = String(entry.partial);
-          node.hidden = !entry.text && !entry.attachments?.length;
+          node.hidden = !entry.text && !entry.attachments?.length && !(entry.archived && entry.stopReason);
           let attachmentList = node.querySelector('.ac-message-attachments');
           if (entry.attachments?.length) {
             if (!attachmentList) { attachmentList = document.createElement('div'); attachmentList.className = 'ac-message-attachments'; node.appendChild(attachmentList); }
@@ -2671,8 +2689,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       entries.sort((a, b) => a.order - b.order);
       render();
     }
+    function archive(messages) {
+      tools.clear();
+      entries = messages.map(message => ({
+        key: 'pi-archive:' + message.sourceEntrySha256, kind: 'message', role: message.role,
+        text: message.text, archived: true, at: timestamp(message.timestamp), stopReason: message.stopReason
+      }));
+      render();
+    }
     return Object.freeze({
-      history, beginUser, observe, render: live, native, reset: finish, clear, refresh: render,
+      history, beginUser, observe, render: live, native, archive, reset: finish, clear, refresh: render,
       revealTool: view.revealTool, hasTool: id => tools.has(id),
       removeActivity(id) { return withLayout(() => { const item = activities.get(id); item?.node.remove(); activities.delete(id); }); },
       placeActivity(node, details) { return withLayout(() => { const key = details.attemptId || details.key, previous = activities.get(key); if (previous && previous.node !== node) previous.node.remove(); const item = { node, ...details, at: timestamp(details.at) }; activities.set(key, item); layout(); return entries.some(entry => entry.athena?.runId === details.runId); }); },
@@ -4739,7 +4765,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const runActor = run => run?.mode === 'team' ? 'Team' : run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
   const canSend = () => {
-    if (!capabilities().streaming || !binding || binding.loading || binding.error || changing) return false;
+    if (!capabilities().streaming || !binding || binding.loading || binding.archive || binding.error || changing) return false;
     if (teamMode === 'team') return !teamIssue();
     const target = routeBot();
     const model = target ? target.model : project?.model;
@@ -5314,6 +5340,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       : !project ? 'Create a project to get started.'
         : !session ? 'Start a conversation in this project.'
           : binding.loading ? 'Restoring conversation…'
+            : binding.archive ? 'Read-only Pi archive'
             : active ? runActor(state.run) + ' is running'
               : chosenMention && !target ? 'The selected mention changed or is unavailable. Remove it and choose the bot again.'
               : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
@@ -5330,8 +5357,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     set(q('.ac-header-title > span'), project?.name || 'Athena Native Engine');
     set(projectCaption, project?.name || 'No project selected');
     set(sessionStatus, base);
-    emptyMessage.hidden = !!(state.messages.length || active || binding?.loading);
-    set(emptyMessage, session ? binding.error ? 'Conversation history unavailable.' : 'No messages yet.' : !snapshot ? base : project ? 'Start a conversation to begin.' : 'Create your first project.');
+    emptyMessage.hidden = !!(state.messages.length || binding?.archive?.entries.length || active || binding?.loading);
+    set(emptyMessage, session ? binding.error ? 'Conversation history unavailable.' : binding.archive ? 'This archive branch has no public messages.' : 'No messages yet.' : !snapshot ? base : project ? 'Start a conversation to begin.' : 'Create your first project.');
     set(issueText, error || '');
     retry.hidden = !!snapshot && !binding?.error && !modelsError && !botsError;
     issue.hidden = !error;
@@ -5340,7 +5367,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
-    const canMention = !!binding && teamMode !== 'team' && mentionsAvailable();
+    const canMention = !!binding && !binding.archive && teamMode !== 'team' && mentionsAvailable();
     const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(bot.model)) : [];
     const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
     if (nextMentions !== mentionSignature) {
@@ -5377,7 +5404,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const signature = JSON.stringify([view.capabilities, view.projectId, view.activeModel, view.modelTools,
       view.run?.id, view.run?.status, view.tasks, bots, teamMode, teamOptions, teamResults, teamLocked]);
     if (signature !== teamSignature) { teamSignature = signature; team.update(view); }
-    transcript.native({ ...state, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
+    q('#ac-composer-slot').hidden = !!binding?.archive;
+    if (binding?.archive) transcript.archive(binding.archive.entries);
+    else transcript.native({ ...state, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
     renderWorkbench(state);
     icons();
     if (active && !pollTimer && binding && !binding.loading) {
@@ -5450,13 +5479,31 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   function onLive({ payload } = {}) {
     const scope = binding;
     const event = payload?.event;
-    if (!scope || payload?.projectId !== scope.projectId || event?.session_id !== scope.sessionId
+    if (!scope || scope.archive || payload?.projectId !== scope.projectId || event?.session_id !== scope.sessionId
       || !Number.isSafeInteger(event.seq) || event.seq <= scope.projector.getCursor()) return;
     scope.pending.set(event.seq, event);
     if (!scope.replaying && !drain(scope)) void replay(scope);
     reconcilePending(scope);
     if (event.kind === 'skill.loaded') extensions.refresh();
     scheduleRender();
+  }
+
+  function readArchivePage(scope, page, cursor, highWater) {
+    const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+    const sameArchive = !scope.archive || scope.archive.sourceSha256 === page?.sourceSha256
+      && scope.archive.leafSha256 === page?.branch?.leafSha256;
+    const count = Math.min(128, highWater - cursor);
+    if (page?.readOnly !== true || page.highWater !== highWater || page.branch?.sessionId !== scope.sessionId
+      || page.branch.messages !== highWater || !digest(page.sourceSha256) || !digest(page.branch.leafSha256)
+      || !sameArchive || !Array.isArray(page.entries) || page.entries.length !== count
+      || page.entries.some((entry, i) => entry?.seq !== cursor + i + 1 || !digest(entry.sourceEntrySha256)
+        || !['user', 'assistant'].includes(entry.role) || typeof entry.text !== 'string'
+        || entry.timestamp !== null && typeof entry.timestamp !== 'string'
+        || entry.stopReason !== null && !['pending', 'stop', 'length', 'toolUse', 'error', 'aborted', 'deferred'].includes(entry.stopReason))) {
+      throw new Error('The desktop engine returned an invalid Pi archive page.');
+    }
+    if (!scope.archive) scope.archive = { sourceSha256: page.sourceSha256, leafSha256: page.branch.leafSha256, entries: [] };
+    scope.archive.entries.push(...page.entries);
   }
 
   function replay(scope) {
@@ -5470,15 +5517,22 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     scope.replaying = (async () => {
       try {
         for (;;) {
-          const start = current.getCursor();
+          const cursor = () => scope.archive?.entries.length ?? current.getCursor();
+          const start = cursor();
           let through;
           do {
-            const after = current.getCursor();
+            const after = cursor();
             const response = await invoke('replay', { projectId: scope.projectId, sessionId: scope.sessionId, after, ...(through === undefined ? {} : { through }) });
             if (binding !== scope) return;
             if (!Number.isSafeInteger(response?.highWater) || response.highWater < after ||
               (through !== undefined && through !== response.highWater) || !Array.isArray(response.events)) throw new Error('The desktop engine returned an invalid history cursor.');
             through = response.highWater;
+            if (response.archive !== undefined) {
+              if (response.events.length || current.getCursor() !== 0) throw new Error('Pi archive history mixed with native events.');
+              readArchivePage(scope, response.archive, after, through);
+              continue;
+            }
+            if (scope.archive) throw new Error('The Pi archive page is missing.');
             for (const event of response.events) {
               const expected = current.getCursor() + 1;
               if (event?.seq !== expected || event.seq > through) throw new Error('Conversation history has a sequence gap.');
@@ -5486,9 +5540,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               if (current.getCursor() !== expected) throw new Error('Conversation history contains an unrecognized event.');
             }
             if (current.getCursor() < through && current.getCursor() === after) throw new Error('Conversation history is incomplete.');
-          } while (current.getCursor() < through);
-          if (drain(scope)) break;
-          if (current.getCursor() === start) throw new Error('Waiting for missing conversation history.');
+          } while (cursor() < through);
+          if (scope.archive || drain(scope)) break;
+          if (cursor() === start) throw new Error('Waiting for missing conversation history.');
         }
         scope.error = '';
         reconcilePending(scope);

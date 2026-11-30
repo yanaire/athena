@@ -138,6 +138,12 @@ impl DesktopStore {
         Ok(())
     }
 
+    pub fn require_writable_session(&self, project: &str, session: &str) -> Result<()> {
+        self.require_session(project, session)?;
+        let state = self.0.state()?;
+        super::migration::pi_archive::require_writable(&state.db, session)
+    }
+
     pub fn select_model(&self, project: &str, model: &str, tools: bool) -> Result<Selection> {
         self.change(|tx| {
             let updated = tx
@@ -154,9 +160,8 @@ impl DesktopStore {
     }
 
     pub fn session_model(&self, project: &str, session: &str) -> Result<(String, bool)> {
-        let (model, tools): (Option<String>, bool) = self
-            .0
-            .state()?
+        let state = self.0.state()?;
+        let (model, tools): (Option<String>, bool) = state
             .db
             .query_row(
                 "SELECT p.model,p.model_tools FROM desktop_sessions s
@@ -167,6 +172,7 @@ impl DesktopStore {
             .optional()
             .map_err(sql_error)?
             .ok_or_else(missing_session)?;
+        super::migration::pi_archive::require_writable(&state.db, session)?;
         Ok((
             model.ok_or_else(|| EngineError::new("no_model", "Select an Ollama model first."))?,
             tools,
@@ -252,7 +258,12 @@ fn select_session(tx: &Transaction<'_>, project: &str, session: &str) -> Result<
     Ok(())
 }
 
-fn insert_session(tx: &Transaction<'_>, project: &str, session: &str, name: &str) -> Result<()> {
+pub(super) fn insert_session(
+    tx: &Transaction<'_>,
+    project: &str,
+    session: &str,
+    name: &str,
+) -> Result<()> {
     tx.execute("INSERT INTO sessions(session) VALUES (?1)", [session])
         .map_err(sql_error)?;
     tx.execute(

@@ -46,7 +46,24 @@ athena-native migration restore-pi-tree --db "$native_db" --project "$project" \
   --session-id "$session_id" --sha256 "$tree_sha" --destination "$private_dir/recovered.jsonl"
 ```
 
-Recovery verifies the digest and creates a new private file. The pinned Pi SessionManager created a synthetic two-branch tree and reopened the recovered file with identical bytes and tree structure. This covers individual supplied v3 trees up to 32 MiB and 100,000 entries. Bulk project mapping, conversion to live native conversations, credential grants and older Pi format conversion remain open. [Round-trip receipt](evidence/pi-tree-round-trip.json)
+Recovery verifies the digest and creates a new private file. The pinned Pi SessionManager created a synthetic two-branch tree and reopened the recovered file with identical bytes and tree structure. This covers individual supplied v3 trees up to 32 MiB and 100,000 entries. [Round-trip receipt](evidence/pi-tree-round-trip.json)
+
+### Display a verified tree as a read-only archive
+
+After importing a private backup, explicitly approve its projection into the same native project. The receipt includes one native conversation ID per source leaf. Pass one of those IDs to the scoped reader or select its numbered branch from the native conversation list.
+
+```sh
+athena-native migration import-pi-archive --db "$native_db" --project "$project" \
+  --source-session-id "$session_id" --sha256 "$tree_sha" --approve
+athena-native migration read-pi-archive --db "$native_db" --project "$project" \
+  --session-id "$archive_branch_id" --after 0 --limit 128
+```
+
+A branch follows its original ancestor path and retains public user and assistant text, entry timestamps and recognized Pi stop reasons. The archive reader returns typed entries and source hashes. The desktop shows plain text and disables sending. Unanswered prompts remain unanswered, and historical errors and aborts remain visible. No native journal events, run IDs, tool receipts or provider context are generated.
+
+The original backup remains separately recoverable byte for byte. The display projection excludes private thinking, tool calls and results, attachments and custom metadata. It masks recognized credential patterns in public text. Review the selected backup before approval if it can contain secrets written as ordinary prose.
+
+Retrying the same project, source session and digest returns the same branch IDs without replacing the active conversation. Projection is atomic and capped at 256 leaves, 16,384 displayed entries, 64 KiB per message and 32 MiB displayed across branches. Bulk project mapping, live conversation conversion, credential grants and older Pi formats remain open. [Native archive proof](evidence/pi-native-archive.json)
 
 ## Regression and release evidence
 

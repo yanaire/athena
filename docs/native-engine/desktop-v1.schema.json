@@ -168,6 +168,131 @@
         "system_web_links"
       ]
     },
+    "PiArchiveBranch": {
+      "type": "object",
+      "properties": {
+        "leafSha256": {
+          "type": "string"
+        },
+        "messages": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "ordinal": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "ordinal",
+        "leafSha256",
+        "messages"
+      ]
+    },
+    "PiArchiveEntry": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/PiArchiveRole"
+        },
+        "seq": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sourceEntrySha256": {
+          "type": "string"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PiStopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "sourceEntrySha256",
+        "role",
+        "text",
+        "timestamp",
+        "stopReason"
+      ]
+    },
+    "PiArchivePage": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/PiArchiveBranch"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PiArchiveEntry"
+          }
+        },
+        "highWater": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "sourceSessionSha256": {
+          "type": "string"
+        },
+        "sourceSha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "readOnly",
+        "sourceSessionSha256",
+        "sourceSha256",
+        "branch",
+        "highWater",
+        "entries"
+      ]
+    },
+    "PiArchiveRole": {
+      "type": "string",
+      "enum": [
+        "user",
+        "assistant"
+      ]
+    },
+    "PiStopReason": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "stop",
+        "length",
+        "toolUse",
+        "error",
+        "aborted",
+        "deferred"
+      ]
+    },
     "Project": {
       "type": "object",
       "properties": {
@@ -197,6 +322,16 @@
     "ReplayPage": {
       "type": "object",
       "properties": {
+        "archive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PiArchivePage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "events": {
           "type": "array",
           "items": {

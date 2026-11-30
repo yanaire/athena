@@ -14375,6 +14375,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   const text = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => String(block.text || '')).join('\n');
   const context = value => value && typeof value.runId === 'string' && typeof value.attemptId === 'string' ? Object.fromEntries(['projectId', 'sessionId', 'runId', 'taskId', 'parentTaskId', 'agentSessionId', 'attemptId'].filter(key => typeof value[key] === 'string' || key === 'parentTaskId' && value[key] === null).map(key => [key, value[key]])) : null;
   const timestamp = value => Number.isFinite(value) ? value : typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
+  const archiveStopLabel = Object.freeze({ pending: 'Pending when archived', length: 'Length limit', toolUse: 'Tool use', error: 'Response error', aborted: 'Response aborted', deferred: 'Response deferred' });
   const attachmentNames = value => (Array.isArray(value) ? value : []).filter(file => file && typeof file.name === 'string' && file.name).map(file => ({ name: file.name }));
 
   function mount(host, options = {}) {
@@ -14441,7 +14442,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       } else if (entry.kind !== 'tool') {
         article.dataset.role = entry.role;
         const label = document.createElement('strong');
-        if (entry.botRequest) {
+        if (entry.archived) {
+          article.dataset.piArchive = '';
+          label.textContent = entry.role === 'user' ? 'User' : 'Pi assistant';
+        } else if (entry.botRequest) {
           label.textContent = 'Bot request';
         } else if (entry.speakerBotId && entry.speakerBotId !== 'chief') {
           label.className = 'ac-speaker-heading';
@@ -14452,10 +14456,24 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         } else {
           label.textContent = entry.role === 'user' ? 'You' : 'Athena';
         }
-        const isAssistantMd = entry.role === 'assistant' && typeof window.AthenaMarkdown?.render === 'function';
+        const isAssistantMd = !entry.archived && entry.role === 'assistant' && typeof window.AthenaMarkdown?.render === 'function';
         const body = document.createElement(isAssistantMd ? 'div' : 'p');
         body.className = isAssistantMd ? 'ac-stream-text ac-md-body' : 'ac-stream-text';
         article.append(label, body);
+        if (entry.archived && (entry.at != null || archiveStopLabel[entry.stopReason])) {
+          const metadata = document.createElement('small');
+          metadata.className = 'art-mini-meta';
+          if (entry.at != null) {
+            const time = document.createElement('time');
+            time.dateTime = new Date(entry.at).toISOString();
+            time.textContent = time.dateTime.replace('T', ' ').replace('Z', ' UTC');
+            metadata.append(time);
+          }
+          if (archiveStopLabel[entry.stopReason]) {
+            metadata.append((entry.at != null ? ' · ' : '') + archiveStopLabel[entry.stopReason]);
+          }
+          label.after(metadata);
+        }
         if (entry.role === 'assistant') {
           const actions = document.createElement('div');
           actions.className = 'ac-stream-actions';
@@ -14554,7 +14572,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     }
     function layout() {
       if (destroyed) return;
-      const arranged = entries.filter(entry => entry.kind === 'tool' || entry.text !== '' || entry.attachments?.length).map(entry => ({ entry, node: nodes.get(entry.key) })).filter(item => item.node);
+      const arranged = entries.filter(entry => entry.kind === 'tool' || entry.text !== '' || entry.attachments?.length || (entry.archived && entry.stopReason)).map(entry => ({ entry, node: nodes.get(entry.key) })).filter(item => item.node);
       // A child attempt belongs to an exact run supplied by the host. Use
       // recorded timestamps only for placement within that run; unmatched
       // legacy records stay in the workspace fallback instead of being guessed.
@@ -14607,7 +14625,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           const actions = node.querySelector('.ac-stream-actions');
           if (actions) actions.hidden = !entry.text;
           if (entry.partial != null) node.dataset.partial = String(entry.partial);
-          node.hidden = !entry.text && !entry.attachments?.length;
+          node.hidden = !entry.text && !entry.attachments?.length && !(entry.archived && entry.stopReason);
           let attachmentList = node.querySelector('.ac-message-attachments');
           if (entry.attachments?.length) {
             if (!attachmentList) { attachmentList = document.createElement('div'); attachmentList.className = 'ac-message-attachments'; node.appendChild(attachmentList); }
@@ -14760,8 +14778,16 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       entries.sort((a, b) => a.order - b.order);
       render();
     }
+    function archive(messages) {
+      tools.clear();
+      entries = messages.map(message => ({
+        key: 'pi-archive:' + message.sourceEntrySha256, kind: 'message', role: message.role,
+        text: message.text, archived: true, at: timestamp(message.timestamp), stopReason: message.stopReason
+      }));
+      render();
+    }
     return Object.freeze({
-      history, beginUser, observe, render: live, native, reset: finish, clear, refresh: render,
+      history, beginUser, observe, render: live, native, archive, reset: finish, clear, refresh: render,
       revealTool: view.revealTool, hasTool: id => tools.has(id),
       removeActivity(id) { return withLayout(() => { const item = activities.get(id); item?.node.remove(); activities.delete(id); }); },
       placeActivity(node, details) { return withLayout(() => { const key = details.attemptId || details.key, previous = activities.get(key); if (previous && previous.node !== node) previous.node.remove(); const item = { node, ...details, at: timestamp(details.at) }; activities.set(key, item); layout(); return entries.some(entry => entry.athena?.runId === details.runId); }); },

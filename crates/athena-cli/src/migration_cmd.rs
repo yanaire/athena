@@ -23,6 +23,33 @@ pub enum MigrationCommand {
         #[arg(long)]
         sha256: String,
     },
+    /// Project a verified private Pi backup as read-only native branch conversations.
+    ImportPiArchive {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        source_session_id: String,
+        #[arg(long)]
+        sha256: String,
+        /// Explicitly opt in to creating displayable native archive conversations.
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Read one page from an imported Pi archive branch in its own project.
+    ReadPiArchive {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        session_id: String,
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+        #[arg(long, default_value_t = 128)]
+        limit: usize,
+    },
     /// Restore the exact Pi v3 session backup to a fresh file in a private directory.
     RestorePiTree {
         #[arg(long)]
@@ -56,6 +83,39 @@ pub fn execute(command: MigrationCommand) -> Result<(), EngineError> {
                 &project,
                 &sha256,
                 std::io::stdin().lock(),
+            )?);
+        }
+        MigrationCommand::ImportPiArchive {
+            db,
+            project,
+            source_session_id,
+            sha256,
+            approve,
+        } => {
+            if !approve {
+                return Err(EngineError::new(
+                    "pi_archive_approval_required",
+                    "Explicitly approve the Pi archive projection before importing it.",
+                ));
+            }
+            return super::write_json(&DesktopStore::open_existing(&db)?.import_pi_archive(
+                &project,
+                &source_session_id,
+                &sha256,
+            )?);
+        }
+        MigrationCommand::ReadPiArchive {
+            db,
+            project,
+            session_id,
+            after,
+            limit,
+        } => {
+            return super::write_json(&DesktopStore::open_existing(&db)?.read_pi_archive(
+                &project,
+                &session_id,
+                after,
+                limit,
             )?);
         }
         MigrationCommand::RestorePiTree {

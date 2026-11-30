@@ -40,6 +40,35 @@ export type NativeCapabilities = {
   readonly "team_mode": boolean;
 };
 
+export type PiArchiveBranch = {
+  readonly "leafSha256": string;
+  readonly "messages": number;
+  readonly "ordinal": number;
+  readonly "sessionId": string;
+};
+
+export type PiArchiveEntry = {
+  readonly "role": PiArchiveRole;
+  readonly "seq": number;
+  readonly "sourceEntrySha256": string;
+  readonly "stopReason": PiStopReason | null;
+  readonly "text": string;
+  readonly "timestamp": string | null;
+};
+
+export type PiArchivePage = {
+  readonly "branch": PiArchiveBranch;
+  readonly "entries": ReadonlyArray<PiArchiveEntry>;
+  readonly "highWater": number;
+  readonly "readOnly": boolean;
+  readonly "sourceSessionSha256": string;
+  readonly "sourceSha256": string;
+};
+
+export type PiArchiveRole = "user" | "assistant";
+
+export type PiStopReason = "pending" | "stop" | "length" | "toolUse" | "error" | "aborted" | "deferred";
+
 export type Project = {
   readonly "id": string;
   readonly "model": string | null;
@@ -48,6 +77,7 @@ export type Project = {
 };
 
 export type ReplayPage = {
+  readonly "archive"?: PiArchivePage | null;
   readonly "events": ReadonlyArray<Event>;
   readonly "highWater": number;
 };

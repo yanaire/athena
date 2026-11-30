@@ -89,6 +89,8 @@ impl Store {
         .map_err(sql_error)?;
         db.execute_batch(include_str!("run-actors.sql"))
             .map_err(sql_error)?;
+        db.execute_batch(include_str!("pi-archive.sql"))
+            .map_err(sql_error)?;
         Ok(Self {
             path,
             windows_acl_helper,
@@ -144,6 +146,7 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
+        migration::pi_archive::require_writable(&tx, session)?;
         if tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM runs WHERE run=?1)",
@@ -363,6 +366,7 @@ impl Store {
     /// Highest durable cursor at the start of an inspection or replay request.
     pub fn last_seq(&self, session: &str) -> Result<u64> {
         let state = self.state()?;
+        migration::pi_archive::require_journal(&state.db, session)?;
         let seq: i64 = state
             .db
             .query_row(
@@ -386,10 +390,11 @@ impl Store {
     }
 
     fn read_events(&self, session: &str, after: u64, limit: i64) -> Result<Vec<Event>> {
+        let state = self.state()?;
+        migration::pi_archive::require_journal(&state.db, session)?;
         let Ok(after) = i64::try_from(after) else {
             return Ok(vec![]);
         };
-        let state = self.state()?;
         let mut stmt = state
             .db
             .prepare(

@@ -1,5 +1,5 @@
 //! Types serialized by the local desktop bridge and consumed by the renderer.
-use crate::Event;
+use crate::{pi_archive::PiArchivePage, Event};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -92,6 +92,8 @@ pub struct Started {
 pub struct ReplayPage {
     pub events: Vec<Event>,
     pub high_water: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive: Option<PiArchivePage>,
 }
 
 /// Any of the typed wire payloads sent at bootstrap, admission, streaming or replay.

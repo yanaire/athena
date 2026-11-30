@@ -1,0 +1,39 @@
+{
+  "fixture": "Synthetic tree written and reopened by Pi SessionManager and projected by the native CLI",
+  "pi_package": "1.6.0",
+  "source_sha256": "cc11b82ddc3ca776aaa292e337d2cd818d388195c3eb1245b939a1f3e0ddc2dc",
+  "source_bytes": 1552,
+  "approval_required": true,
+  "retry_identical": true,
+  "recovered_bytes_identical": true,
+  "recovered_pi_leaves": 2,
+  "branches": [
+    {
+      "ordinal": 1,
+      "read_only": true,
+      "roles": [
+        "user",
+        "assistant"
+      ],
+      "text": [
+        "Compare the two archived branches.",
+        "Left branch partial answer."
+      ],
+      "assistant_stop_reason": "error"
+    },
+    {
+      "ordinal": 2,
+      "read_only": true,
+      "roles": [
+        "user",
+        "assistant"
+      ],
+      "text": [
+        "Compare the two archived branches.",
+        "Right branch answer."
+      ],
+      "assistant_stop_reason": "stop"
+    }
+  ],
+  "private_fixture_markers_visible": false
+}

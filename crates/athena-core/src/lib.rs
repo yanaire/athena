@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 pub mod desktop;
+pub mod pi_archive;
+pub mod public_text;
 
 use async_trait::async_trait;
 use schemars::JsonSchema;

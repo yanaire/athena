@@ -48,7 +48,7 @@
   const runActor = run => run?.mode === 'team' ? 'Team' : run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
   const canSend = () => {
-    if (!capabilities().streaming || !binding || binding.loading || binding.error || changing) return false;
+    if (!capabilities().streaming || !binding || binding.loading || binding.archive || binding.error || changing) return false;
     if (teamMode === 'team') return !teamIssue();
     const target = routeBot();
     const model = target ? target.model : project?.model;
@@ -623,6 +623,7 @@
       : !project ? 'Create a project to get started.'
         : !session ? 'Start a conversation in this project.'
           : binding.loading ? 'Restoring conversation…'
+            : binding.archive ? 'Read-only Pi archive'
             : active ? runActor(state.run) + ' is running'
               : chosenMention && !target ? 'The selected mention changed or is unavailable. Remove it and choose the bot again.'
               : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
@@ -639,8 +640,8 @@
     set(q('.ac-header-title > span'), project?.name || 'Athena Native Engine');
     set(projectCaption, project?.name || 'No project selected');
     set(sessionStatus, base);
-    emptyMessage.hidden = !!(state.messages.length || active || binding?.loading);
-    set(emptyMessage, session ? binding.error ? 'Conversation history unavailable.' : 'No messages yet.' : !snapshot ? base : project ? 'Start a conversation to begin.' : 'Create your first project.');
+    emptyMessage.hidden = !!(state.messages.length || binding?.archive?.entries.length || active || binding?.loading);
+    set(emptyMessage, session ? binding.error ? 'Conversation history unavailable.' : binding.archive ? 'This archive branch has no public messages.' : 'No messages yet.' : !snapshot ? base : project ? 'Start a conversation to begin.' : 'Create your first project.');
     set(issueText, error || '');
     retry.hidden = !!snapshot && !binding?.error && !modelsError && !botsError;
     issue.hidden = !error;
@@ -649,7 +650,7 @@
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
-    const canMention = !!binding && teamMode !== 'team' && mentionsAvailable();
+    const canMention = !!binding && !binding.archive && teamMode !== 'team' && mentionsAvailable();
     const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(bot.model)) : [];
     const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
     if (nextMentions !== mentionSignature) {
@@ -686,7 +687,9 @@
     const signature = JSON.stringify([view.capabilities, view.projectId, view.activeModel, view.modelTools,
       view.run?.id, view.run?.status, view.tasks, bots, teamMode, teamOptions, teamResults, teamLocked]);
     if (signature !== teamSignature) { teamSignature = signature; team.update(view); }
-    transcript.native({ ...state, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
+    q('#ac-composer-slot').hidden = !!binding?.archive;
+    if (binding?.archive) transcript.archive(binding.archive.entries);
+    else transcript.native({ ...state, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
     renderWorkbench(state);
     icons();
     if (active && !pollTimer && binding && !binding.loading) {
@@ -759,13 +762,31 @@
   function onLive({ payload } = {}) {
     const scope = binding;
     const event = payload?.event;
-    if (!scope || payload?.projectId !== scope.projectId || event?.session_id !== scope.sessionId
+    if (!scope || scope.archive || payload?.projectId !== scope.projectId || event?.session_id !== scope.sessionId
       || !Number.isSafeInteger(event.seq) || event.seq <= scope.projector.getCursor()) return;
     scope.pending.set(event.seq, event);
     if (!scope.replaying && !drain(scope)) void replay(scope);
     reconcilePending(scope);
     if (event.kind === 'skill.loaded') extensions.refresh();
     scheduleRender();
+  }
+
+  function readArchivePage(scope, page, cursor, highWater) {
+    const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+    const sameArchive = !scope.archive || scope.archive.sourceSha256 === page?.sourceSha256
+      && scope.archive.leafSha256 === page?.branch?.leafSha256;
+    const count = Math.min(128, highWater - cursor);
+    if (page?.readOnly !== true || page.highWater !== highWater || page.branch?.sessionId !== scope.sessionId
+      || page.branch.messages !== highWater || !digest(page.sourceSha256) || !digest(page.branch.leafSha256)
+      || !sameArchive || !Array.isArray(page.entries) || page.entries.length !== count
+      || page.entries.some((entry, i) => entry?.seq !== cursor + i + 1 || !digest(entry.sourceEntrySha256)
+        || !['user', 'assistant'].includes(entry.role) || typeof entry.text !== 'string'
+        || entry.timestamp !== null && typeof entry.timestamp !== 'string'
+        || entry.stopReason !== null && !['pending', 'stop', 'length', 'toolUse', 'error', 'aborted', 'deferred'].includes(entry.stopReason))) {
+      throw new Error('The desktop engine returned an invalid Pi archive page.');
+    }
+    if (!scope.archive) scope.archive = { sourceSha256: page.sourceSha256, leafSha256: page.branch.leafSha256, entries: [] };
+    scope.archive.entries.push(...page.entries);
   }
 
   function replay(scope) {
@@ -779,15 +800,22 @@
     scope.replaying = (async () => {
       try {
         for (;;) {
-          const start = current.getCursor();
+          const cursor = () => scope.archive?.entries.length ?? current.getCursor();
+          const start = cursor();
           let through;
           do {
-            const after = current.getCursor();
+            const after = cursor();
             const response = await invoke('replay', { projectId: scope.projectId, sessionId: scope.sessionId, after, ...(through === undefined ? {} : { through }) });
             if (binding !== scope) return;
             if (!Number.isSafeInteger(response?.highWater) || response.highWater < after ||
               (through !== undefined && through !== response.highWater) || !Array.isArray(response.events)) throw new Error('The desktop engine returned an invalid history cursor.');
             through = response.highWater;
+            if (response.archive !== undefined) {
+              if (response.events.length || current.getCursor() !== 0) throw new Error('Pi archive history mixed with native events.');
+              readArchivePage(scope, response.archive, after, through);
+              continue;
+            }
+            if (scope.archive) throw new Error('The Pi archive page is missing.');
             for (const event of response.events) {
               const expected = current.getCursor() + 1;
               if (event?.seq !== expected || event.seq > through) throw new Error('Conversation history has a sequence gap.');
@@ -795,9 +823,9 @@
               if (current.getCursor() !== expected) throw new Error('Conversation history contains an unrecognized event.');
             }
             if (current.getCursor() < through && current.getCursor() === after) throw new Error('Conversation history is incomplete.');
-          } while (current.getCursor() < through);
-          if (drain(scope)) break;
-          if (current.getCursor() === start) throw new Error('Waiting for missing conversation history.');
+          } while (cursor() < through);
+          if (scope.archive || drain(scope)) break;
+          if (cursor() === start) throw new Error('Waiting for missing conversation history.');
         }
         scope.error = '';
         reconcilePending(scope);

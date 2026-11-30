@@ -524,6 +524,7 @@ impl DesktopStore {
         }
         validate_text(input.body, MAX_NOTE, false)?;
         self.bot_transaction(|tx| {
+            crate::migration::pi_archive::require_writable(tx, input.session)?;
             let bot = profile(tx, input.project, input.bot)?;
             available(&bot)?;
             if expected.is_some_and(|revision| revision != bot.revision) {

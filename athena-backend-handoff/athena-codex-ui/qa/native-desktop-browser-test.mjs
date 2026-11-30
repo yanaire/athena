@@ -44,6 +44,7 @@ try {
     return { ...state, skills: state.plugins.flatMap(item => item.skills.map(skill => ({ ...skill, enabled: item.enabled && skill.configuredEnabled }))) };
   };
   const journals = new Map();
+  const archives = new Map();
   let selectedProjectId = null, selectedSessionId = null, active = null, runCount = 0, denyCancelOnce = false;
   let eventCallbackCount = 0, rejectBoardPin = false;
   let consentToBrowser = false;
@@ -125,6 +126,14 @@ try {
       }
       case 'native_replay': {
         sessionFor(args.projectId, args.sessionId);
+        const saved = archives.get(args.sessionId);
+        if (saved) {
+          const highWater = saved.entries.length;
+          assert.ok(args.after <= highWater);
+          if (args.through !== undefined) assert.equal(args.through, highWater);
+          return { events: [], highWater, archive: { ...saved, highWater,
+            entries: saved.entries.slice(args.after, args.after + 128) } };
+        }
         const events = journals.get(args.sessionId);
         const highWater = args.through ?? events.length;
         assert.ok(args.after <= highWater && highWater <= events.length);
@@ -754,6 +763,43 @@ try {
   await page.locator('.ac-native-extensions').getByRole('heading', { name: '데이터 품질 검사' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('button', { name: 'Open side view' }).isVisible(), true);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const digest = value => createHash('sha256').update(value).digest('hex');
+  const archiveRecord = (role, text, stopReason = null) => ({ role, text, stopReason, timestamp: '2026-01-01T00:00:00.000Z' });
+  const shared = Array.from({ length: 128 }, (_, index) => archiveRecord('user', 'Archived message ' + index));
+  const activeSessionId = selectedSessionId;
+  for (const [index, end] of [
+    [archiveRecord('assistant', '<img src="https://no-load.invalid/"><script>legacyText()</script>', 'error')],
+    [archiveRecord('assistant', '', 'aborted'), archiveRecord('user', 'Unanswered archive question')]
+  ].entries()) {
+    const ordinal = index + 1, name = 'Pi archive · branch ' + ordinal, sessionId = 'pi-archive-' + digest(name);
+    const records = [...shared, ...end].map((entry, i) => ({ ...entry, seq: i + 1, sourceEntrySha256: digest(sessionId + ':' + i) }));
+    sessions.push({ id: sessionId, projectId: selectedProjectId, name });
+    archives.set(sessionId, { readOnly: true, sourceSessionSha256: digest('synthetic session'), sourceSha256: digest('synthetic source'),
+      branch: { sessionId, ordinal, leafSha256: digest(name), messages: records.length }, entries: records });
+  }
+  await page.reload();
+  await waitText(transcript, 'Partial answer remains visible.');
+  await page.getByRole('button', { name: 'Pi archive · branch 1', exact: true }).click();
+  await waitText(status, 'Read-only Pi archive');
+  await waitText(transcript, 'Response error');
+  assert.equal(await transcript.locator('[data-pi-archive]').count(), 129);
+  assert.match(await transcript.getByText(/legacyText/).textContent(), /<script>legacyText[(][)]<[/]script>/);
+  assert.equal(await transcript.locator('[data-pi-archive] img, [data-pi-archive] script, [data-pi-archive][data-run-id]').count(), 0);
+  assert.equal(await page.locator('#ac-composer-slot').isVisible(), false);
+  assert.equal(await page.locator('#athena-codex').getAttribute('data-run-status'), '');
+  await page.getByRole('button', { name: 'Pi archive · branch 2', exact: true }).click();
+  await waitText(transcript, 'Unanswered archive question');
+  assert.equal(await transcript.locator('[data-pi-archive]').count(), 130);
+  assert.equal(await transcript.getByText('Response aborted', { exact: false }).isVisible(), true);
+  assert.equal(await transcript.getByText(/legacyText/).count(), 0);
+  await page.reload();
+  await waitText(transcript, 'Unanswered archive question');
+  const activeSession = sessions.find(session => session.id === activeSessionId);
+  await page.getByRole('button', { name: activeSession.name, exact: true }).click();
+  await waitText(transcript, 'Partial answer remains visible.');
+  assert.equal(await page.locator('#ac-composer-slot').isVisible(), true);
+  assert.equal(await transcript.locator('[data-pi-archive]').count(), 0);
   assert.deepEqual(failures, []);
   const legacy = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   const preview = await readFile(new URL('../athena-preview.html', import.meta.url));
@@ -770,7 +816,7 @@ try {
   await attachments.locator('canvas').waitFor({ state: 'visible' });
   assert.equal(await attachments.locator('img, .acm-chip-name a').count(), 0);
   assert.equal(await attachments.count(), 2);
-  console.log('Native desktop browser verified Team receipt replay, mentions, publications, Paper discovery, exact citation reports, the research board, and project skills.');
+  console.log('Native desktop browser verified Team receipt replay, mentions, publications, Paper discovery, exact citation reports, the research board, project skills, and read-only Pi archives.');
 } finally {
   await browser.close();
 }

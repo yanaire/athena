@@ -3,7 +3,7 @@ const TAGS: [&str; 4] = ["think", "thinking", "reasoning", "analysis"];
 /// Holds an unfinished tag across provider deltas. Dropping the filter at the
 /// turn boundary discards partial markup and any unclosed private section.
 #[derive(Default)]
-pub(crate) struct PublicText {
+pub struct PublicText {
     pending: String,
     private: Vec<&'static str>,
     tail: Option<TagTail>,
@@ -17,7 +17,7 @@ struct TagTail {
 }
 
 impl PublicText {
-    pub(crate) fn push(&mut self, fragment: &str) -> String {
+    pub fn push(&mut self, fragment: &str) -> String {
         let mut visible = String::new();
         for ch in fragment.chars() {
             if let Some(tail) = &mut self.tail {

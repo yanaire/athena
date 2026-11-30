@@ -35,7 +35,7 @@ fn invalid() -> EngineError {
     )
 }
 
-fn id(entry: &Value) -> Result<&str> {
+pub(super) fn id(entry: &Value) -> Result<&str> {
     entry["id"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control))
@@ -158,18 +158,7 @@ impl DesktopStore {
         expected: &str,
         destination: &Path,
     ) -> Result<PiTreeReceipt> {
-        self.require_project(project)?;
-        let body: Vec<u8> = {
-            let state = self.journal().state()?;
-            state.db.execute_batch(SCHEMA).map_err(sql_error)?;
-            state.db.query_row("SELECT body FROM pi_tree_backups WHERE project=?1 AND session_id=?2 AND sha256=?3 AND length(body)<=?4",
-              params![project,session,expected.to_ascii_lowercase(),MAX_BYTES as i64], |row| row.get(0)).optional().map_err(sql_error)?
-              .ok_or_else(|| EngineError::new("pi_tree_missing", "No matching backup in this project."))?
-        };
-        let receipt = inspect(&body, expected)?;
-        if receipt.session_id != session {
-            return Err(invalid());
-        }
+        let (receipt, body) = self.verified_pi_tree(project, session, expected)?;
         let dest = std::path::absolute(destination).map_err(super::io_error)?;
         let parent =
             files::private_directory(dest.parent().ok_or_else(super::path_error)?, false, None)?;
@@ -187,5 +176,25 @@ impl DesktopStore {
             }
         })?;
         Ok(receipt)
+    }
+    pub(super) fn verified_pi_tree(
+        &self,
+        project: &str,
+        session: &str,
+        expected: &str,
+    ) -> Result<(PiTreeReceipt, Vec<u8>)> {
+        self.require_project(project)?;
+        let body: Vec<u8> = {
+            let state = self.journal().state()?;
+            state.db.execute_batch(SCHEMA).map_err(sql_error)?;
+            state.db.query_row("SELECT body FROM pi_tree_backups WHERE project=?1 AND session_id=?2 AND sha256=?3 AND length(body)<=?4",
+              params![project,session,expected.to_ascii_lowercase(),MAX_BYTES as i64], |row| row.get(0)).optional().map_err(sql_error)?
+              .ok_or_else(|| EngineError::new("pi_tree_missing", "No matching backup in this project."))?
+        };
+        let receipt = inspect(&body, expected)?;
+        if receipt.session_id != session {
+            return Err(invalid());
+        }
+        Ok((receipt, body))
     }
 }

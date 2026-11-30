@@ -390,6 +390,16 @@ impl NativeHost {
         after: u64,
         through: Option<u64>,
     ) -> Result<ReplayPage> {
+        if let Some(archive) =
+            self.store
+                .replay_pi_archive(project, session, after, through, REPLAY_PAGE_SIZE)?
+        {
+            return Ok(ReplayPage {
+                events: Vec::new(),
+                high_water: archive.high_water,
+                archive: Some(archive),
+            });
+        }
         if through.is_none() {
             self.store.recover_session(project, session)?;
         } else {
@@ -421,7 +431,11 @@ impl NativeHost {
                 "Conversation history is missing a recorded event.",
             ));
         }
-        Ok(ReplayPage { events, high_water })
+        Ok(ReplayPage {
+            events,
+            high_water,
+            archive: None,
+        })
     }
 
     pub fn stop(&self) {

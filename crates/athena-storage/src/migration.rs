@@ -1,6 +1,9 @@
 //! Read-only capture and verification of the legacy workspace SQLite database.
 
+pub(crate) mod pi_archive;
 pub mod pi_tree;
+
+pub use pi_archive::PiArchiveReceipt;
 
 use crate::{files, Result};
 use athena_core::EngineError;

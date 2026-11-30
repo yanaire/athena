@@ -169,6 +169,70 @@ fn replay_keeps_its_first_high_water_when_a_session_continues() {
 }
 
 #[test]
+fn archive_replay_is_project_scoped_and_never_admits_a_native_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("private/workspace.sqlite");
+    let host = NativeHost::open(&path, None, "http://127.0.0.1:11434").unwrap();
+    host.store.create_project("p", "Project").unwrap();
+    host.store.create_project("other", "Other").unwrap();
+    let source = r#"{"type":"session","version":3,"id":"archive","cwd":"/synthetic","timestamp":"2026-01-01T00:00:00.000Z"}
+{"type":"message","id":"question","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"Question"}}
+{"type":"message","id":"reply","parentId":"question","timestamp":"2026-01-01T00:00:02.000Z","message":{"role":"assistant","content":"Public partial reply","stopReason":"error","errorMessage":"fixture private error"}}
+"#;
+    let sha = "ee2ce36eb27d9b3b7bac13835b4d49b8a86505ccb1128feda503d000d6a2b116";
+    host.store
+        .import_pi_tree("p", sha, source.as_bytes())
+        .unwrap();
+    let projection = host.store.import_pi_archive("p", "archive", sha).unwrap();
+    let session = &projection.branches[0].session_id;
+    let replay = host.replay("p", session, 0, None).unwrap();
+    assert!(replay.events.is_empty());
+    assert_eq!(replay.high_water, 2);
+    let archive = replay.archive.unwrap();
+    assert!(archive.read_only);
+    assert_eq!(archive.entries[0].message.text, "Question");
+    assert_eq!(archive.entries[1].message.text, "Public partial reply");
+    assert_eq!(
+        archive.entries[1].message.stop_reason,
+        Some(athena_core::pi_archive::PiStopReason::Error)
+    );
+    assert_eq!(
+        host.replay("other", session, 0, None).err().unwrap().code,
+        "session_not_found"
+    );
+    assert_eq!(
+        host.replay("p", session, 0, Some(3)).err().unwrap().code,
+        "invalid_cursor"
+    );
+    assert_eq!(
+        host.replay("p", session, 1, Some(2))
+            .unwrap()
+            .archive
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    assert!(host.store.journal().history(session).unwrap().is_empty());
+    tauri::async_runtime::block_on(async {
+        let direct = host.send("p".into(), session.clone(), "Blocked".into(), |_, _| {
+            panic!("no archive events")
+        });
+        assert_eq!(direct.await.err().unwrap().code, "pi_archive_read_only");
+        let bot = host.send_bot(
+            "p".into(),
+            session.clone(),
+            "bot".into(),
+            1,
+            "Blocked".into(),
+            |_, _| panic!("no archive events"),
+        );
+        assert_eq!(bot.await.err().unwrap().code, "pi_archive_read_only");
+    });
+    assert!(!host.cancel("p", session, "run").unwrap());
+}
+
+#[test]
 fn reminder_ticks_stop_with_the_native_host() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("private/workspace.sqlite");
