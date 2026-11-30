@@ -382,7 +382,7 @@ mod tests {
             .await
             .is_err());
         let tmp = tempfile::tempdir().unwrap();
-        let store = DesktopStore::open(&tmp.path().join("store.db"), None).unwrap();
+        let store = DesktopStore::open(&tmp.path().join("private/store.db"), None).unwrap();
         store.create_project("study", "Study").unwrap();
         let p = paper("https://arxiv.org/abs/2106.15928v2", json!({}));
         let target = candidate("arxiv", &p).unwrap();

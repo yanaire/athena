@@ -8,8 +8,18 @@ result="$repo/emg-acceptance"
 test ! -e "$result"
 server_pid=
 cleanup() {
+  local status=$?
+  if [[ -d "$stage/study" ]]; then
+    mkdir -p "$result/receipts"
+    for receipt in outcome literature-search emg-analysis mission writing compile published-results; do
+      if [[ -f "$stage/study/$receipt.json" ]]; then
+        cp -- "$stage/study/$receipt.json" "$result/receipts/"
+      fi
+    done
+  fi
   if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
   rm -rf -- "$stage"
+  return "$status"
 }
 trap cleanup EXIT
 download() { curl --proto '=https' --tlsv1.2 --retry 2 --fail --silent --show-error --location "$1" -o "$2"; }

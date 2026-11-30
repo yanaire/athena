@@ -191,7 +191,7 @@ export async function prepareRestartFixture(database) {
     const selected=store.prepare('SELECT project FROM desktop_selection WHERE singleton=1').get().project;
     assert.equal(store.prepare('SELECT name FROM desktop_projects WHERE id=?').get(selected).name,'Installed Windows research');
     const profiles = store.prepare('SELECT id FROM bots WHERE project=? ORDER BY id').all(selected).map(row => row.id);
-    assert.deepEqual(profiles, expectedRoster.filter(id => id !== 'chief').sort());
+    assert.deepEqual(profiles, [...expectedRoster].sort());
     assert.equal(store.prepare("SELECT count(*) AS n FROM events WHERE kind='run.completed'").get().n,1);
     assert.equal(store.prepare("SELECT count(*) AS n FROM events WHERE kind='run.cancelled'").get().n,1);
     store.prepare("INSERT INTO native_publications(project,name,version,media_type,digest,bytes) VALUES (?,'manuscript.pdf',1,'application/pdf',?,?)").run(selected,digest,bytes);

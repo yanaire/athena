@@ -13,6 +13,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  candidate-codeql:
+    name: CodeQL (${{ matrix.language }})
+    if: github.head_ref == 'feat/athena-native-release-integration'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, rust]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          upload: never
+          output: codeql-results
+      - name: Preserve the candidate scan for review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-codeql-${{ matrix.language }}
+          path: codeql-results/*.sarif
+          if-no-files-found: error
+          retention-days: 14
+
   history-secrets:
     runs-on: macos-15
     timeout-minutes: 15
@@ -167,7 +196,6 @@ jobs:
           node qa/native-desktop-browser-test.mjs
           node qa/scoped-chat-browser-test.mjs
           node qa/native-pdf-browser-test.mjs
-          node qa/scoped-chat-browser-test.mjs
       - name: Exercise chat and workflow in Chromium
         working-directory: athena-backend-handoff/athena-codex-ui
         env:
@@ -299,15 +327,24 @@ jobs:
 
       - name: Prepare the offline TeX compiler for candidate research acceptance
         if: runner.os == 'Linux' && github.head_ref == 'feat/athena-native-release-integration'
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends texlive-latex-recommended texlive-latex-extra
+        run: |
+          # The export uses article.cls and the built-in picture environment.
+          # Fall back to a second signed Ubuntu mirror when the runner's regional mirror is down.
+          for mirror in https://archive.ubuntu.com/ubuntu https://mirrors.edge.kernel.org/ubuntu; do
+            echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] $mirror noble main universe" > "$RUNNER_TEMP/athena-tex.list"
+            apt_options=(-o "Dir::Etc::sourcelist=$RUNNER_TEMP/athena-tex.list" -o Dir::Etc::sourceparts=- -o Acquire::Retries=2)
+            if sudo apt-get "${apt_options[@]}" update -qq && sudo apt-get "${apt_options[@]}" install -y --no-install-recommends texlive-latex-base; then break; fi
+          done
+          pdflatex --version
+          kpsewhich article.cls
       - name: Run a live local model on the synthetic EMG research scenario
         if: runner.os == 'Linux' && github.head_ref == 'feat/athena-native-release-integration'
         run: bash scripts/ci-native-emg.sh
-      - name: Upload the actual synthetic study and reviewed manuscript
-        if: runner.os == 'Linux' && github.head_ref == 'feat/athena-native-release-integration'
+      - name: Upload the available synthetic study receipts and manuscript
+        if: always() && runner.os == 'Linux' && github.head_ref == 'feat/athena-native-release-integration'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: native-emg-research-${{ github.sha }}
           path: emg-acceptance/
           retention-days: 14
-          if-no-files-found: error
+          if-no-files-found: warn
