@@ -180,3 +180,155 @@ fn reminder_ticks_stop_with_the_native_host() {
     assert_eq!(receipts[0].due_at, 20);
     assert!(reopened.tick_reminders(45).unwrap().unwrap().is_empty());
 }
+
+#[test]
+fn directed_bot_uses_persisted_profile_model_and_scoped_journal() {
+    use super::bots::ProfileInput;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = thread::spawn(move || {
+        for _ in 0..2 {
+            reply(
+                request(&listener, "/api/tags").0,
+                r#"{"models":[{"name":"fixture:1"}]}"#,
+            );
+            reply(
+                request(&listener, "/api/show").0,
+                r#"{"capabilities":["completion"]}"#,
+            );
+        }
+        reply(
+            request(&listener, "/api/show").0,
+            r#"{"capabilities":["completion"]}"#,
+        );
+        let (chat, payload) = request(&listener, "/api/chat");
+        let body: Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(body["model"], "fixture:1");
+        assert!(body.get("tools").is_none());
+        assert!(body["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Verify independently."));
+        assert!(body["messages"]
+            .to_string()
+            .contains("Review this measurement."));
+        assert!(!body["messages"]
+            .to_string()
+            .contains("Unrelated Chief context"));
+        reply(
+            chat,
+            r#"{"message":{"role":"assistant","content":"Recorded review."},"done":true,"prompt_eval_count":40,"eval_count":4}"#,
+        );
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("private/workspace.sqlite");
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let host = NativeHost::open(&path, None, &endpoint).unwrap();
+            host.store.create_project("p", "Project").unwrap();
+            host.store.create_project("other", "Other").unwrap();
+            host.store.create_session("p", "s", "Conversation").unwrap();
+            let profile = |name: &str, model: Option<&str>| ProfileInput {
+                name: name.into(),
+                role: "reviewer".into(),
+                instructions: "Verify independently.".into(),
+                enabled: true,
+                model: model.map(str::to_owned),
+            };
+            let bot = host
+                .save_bot("p", None, profile("First name", Some("fixture:1")))
+                .await
+                .unwrap();
+            let renamed = host
+                .save_bot(
+                    "p",
+                    Some((&bot.id, bot.revision)),
+                    profile("Reviewer", None),
+                )
+                .await
+                .unwrap();
+            assert_eq!(renamed.id, bot.id);
+            assert_eq!(renamed.revision, bot.revision + 1);
+            assert_eq!(renamed.model.as_deref(), Some("fixture:1"));
+            assert!(host.store.bots("other").unwrap().is_empty());
+            let err = host
+                .send_bot(
+                    "p".into(),
+                    "s".into(),
+                    bot.id.clone(),
+                    bot.revision,
+                    "Stale".into(),
+                    |_, _| {},
+                )
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(err.code, "bot_revision_changed");
+            let err = host
+                .send_bot(
+                    "other".into(),
+                    "s".into(),
+                    bot.id.clone(),
+                    renamed.revision,
+                    "Foreign project".into(),
+                    |_, _| {},
+                )
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(err.code, "session_not_found");
+
+            host.store
+                .journal()
+                .begin_run("s", "chief-old", "Unrelated Chief context")
+                .unwrap();
+            host.store
+                .journal()
+                .finish("s", "chief-old", "run.failed", &json!({}))
+                .unwrap();
+            let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+            let admitted = host
+                .send_bot(
+                    "p".into(),
+                    "s".into(),
+                    bot.id.clone(),
+                    renamed.revision,
+                    "Review this measurement.".into(),
+                    move |project, event| {
+                        assert_eq!(project, "p");
+                        tx.send(event.clone()).unwrap();
+                    },
+                )
+                .await
+                .unwrap();
+            let start = events.recv().await.unwrap();
+            assert_eq!(start.run_id, admitted.run_id);
+            assert_ne!(start.task_id, start.run_id);
+            assert_eq!(start.bot_id, bot.id);
+            assert_eq!(
+                start.payload["message"]["content"],
+                "Review this measurement."
+            );
+            loop {
+                let event = events.recv().await.unwrap();
+                if event.kind.starts_with("run.") {
+                    assert_eq!(event.kind, "run.completed", "{:?}", event.payload);
+                    break;
+                }
+            }
+            drop(host);
+
+            let reopened = NativeHost::open(&path, None, &endpoint).unwrap();
+            let replay = reopened.replay("p", "s", 2, None).unwrap();
+            assert_eq!(replay.events.first().unwrap(), &start);
+            assert_eq!(replay.events.last().unwrap().kind, "run.completed");
+            let persisted = reopened.store.bot("p", &bot.id).unwrap();
+            assert_eq!(persisted.name, "Reviewer");
+            assert_eq!(persisted.model.as_deref(), Some("fixture:1"));
+        })
+        .await
+        .unwrap();
+    });
+    fixture.join().unwrap();
+}

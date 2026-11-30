@@ -1,6 +1,6 @@
 use athena_core::{EngineError, Event};
 use athena_providers::Ollama;
-use athena_runtime::{run, CancellationToken, Limits, RunInput};
+use athena_runtime::{run, run_bot, BotRunInput, CancellationToken, Limits, RunInput};
 use athena_storage::{DesktopStore, Selection};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter as _, EventTarget, Manager as _};
 use tokio::sync::{oneshot, Notify};
 use uuid::Uuid;
 
+pub(crate) mod bots;
 pub(crate) mod scheduler;
 #[cfg(all(test, unix))]
 mod tests;
@@ -41,6 +42,17 @@ struct Reservation {
     session: String,
     run: String,
     cancel: CancellationToken,
+}
+
+enum RunTarget {
+    Chief { prompt: String },
+    Bot { task: String },
+}
+
+struct RunSpec {
+    model: String,
+    limits: Limits,
+    target: RunTarget,
 }
 
 impl Reservation {
@@ -87,7 +99,9 @@ impl From<Selection> for Snapshot {
                 "replay": true,
                 "cancellation": true,
                 "descriptiveStats": true,
-                "scheduledReminders": true
+                "scheduledReminders": true,
+                "bot_registry": true,
+                "bot_direct": true
             }),
             selection,
         }
@@ -167,6 +181,11 @@ impl NativeHost {
 
     async fn select_model(&self, project: &str, model: &str) -> Result<Selection> {
         self.store.require_project(project)?;
+        self.store
+            .select_model(project, model, self.model_tools(model).await?)
+    }
+
+    async fn model_tools(&self, model: &str) -> Result<bool> {
         if !self.ollama.models().await?.iter().any(|tag| tag == model) {
             return Err(EngineError::new(
                 "model_not_found",
@@ -180,7 +199,7 @@ impl NativeHost {
                 "The selected Ollama model does not support chat.",
             ));
         }
-        self.store.select_model(project, model, caps.tools)
+        Ok(caps.tools)
     }
 
     async fn send(
@@ -188,7 +207,7 @@ impl NativeHost {
         project: String,
         session: String,
         prompt: String,
-        mut emit: impl FnMut(&str, &Event) + Send + 'static,
+        emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
         let (model, tools_enabled) = self.store.session_model(&project, &session)?;
         let limits = Limits {
@@ -202,46 +221,89 @@ impl NativeHost {
             ));
         }
         let reservation = self.reserve(&session)?;
+        self.start_run(
+            project,
+            reservation,
+            RunSpec {
+                model,
+                limits,
+                target: RunTarget::Chief { prompt },
+            },
+            emit,
+        )
+        .await
+    }
+
+    async fn start_run(
+        self: &Arc<Self>,
+        project: String,
+        reservation: Reservation,
+        spec: RunSpec,
+        mut emit: impl FnMut(&str, &Event) + Send + 'static,
+    ) -> Result<Started> {
         let host = Arc::clone(self);
         let (reply, admitted) = oneshot::channel();
         tauri::async_runtime::spawn(async move {
             let mut reply = Some(reply);
             let mut last_emitted = 0;
             let mut terminal_emitted = false;
-            let result = run(
-                host.store.journal(),
-                &host.ollama,
-                RunInput {
-                    session: &session,
-                    run: &reservation.run,
-                    model: &model,
-                    prompt: &prompt,
-                },
-                &limits,
-                reservation.cancel.clone(),
-                |event| {
-                    last_emitted = event.seq;
-                    match event.kind.as_str() {
-                        "run.started" => {
-                            if let Some(tx) = reply.take() {
-                                let _ = tx.send(Ok(Started {
-                                    run_id: event.run_id.clone(),
-                                }));
-                            }
+            let session = &reservation.session;
+            let on_event = |event: &Event| {
+                last_emitted = event.seq;
+                match event.kind.as_str() {
+                    "run.started" => {
+                        if let Some(tx) = reply.take() {
+                            let _ = tx.send(Ok(Started {
+                                run_id: event.run_id.clone(),
+                            }));
                         }
-                        "run.completed" | "run.failed" | "run.cancelled" => {
-                            terminal_emitted = true;
-                            reservation.release();
-                        }
-                        _ => {}
                     }
-                    emit(&project, event);
-                },
-            )
-            .await;
+                    "run.completed" | "run.failed" | "run.cancelled" => {
+                        terminal_emitted = true;
+                        reservation.release();
+                    }
+                    _ => {}
+                }
+                emit(&project, event);
+            };
+            let result = match &spec.target {
+                RunTarget::Chief { prompt } => {
+                    run(
+                        host.store.journal(),
+                        &host.ollama,
+                        RunInput {
+                            session,
+                            run: &reservation.run,
+                            model: &spec.model,
+                            prompt,
+                        },
+                        &spec.limits,
+                        reservation.cancel.clone(),
+                        on_event,
+                    )
+                    .await
+                }
+                RunTarget::Bot { task } => {
+                    run_bot(
+                        &host.store,
+                        &host.ollama,
+                        BotRunInput {
+                            project: &project,
+                            session,
+                            run: &reservation.run,
+                            task,
+                            model: &spec.model,
+                        },
+                        &spec.limits,
+                        reservation.cancel.clone(),
+                        on_event,
+                    )
+                    .await
+                }
+            };
             if reply.is_none() && !terminal_emitted {
                 // The runtime's lease guard may have committed a terminal event on error.
-                if let Ok(page) = host.replay(&project, &session, last_emitted, None) {
+                if let Ok(page) = host.replay(&project, session, last_emitted, None) {
                     for event in &page.events {
                         emit(&project, event);
                     }
@@ -249,6 +311,15 @@ impl NativeHost {
             }
             reservation.release();
             if let Some(tx) = reply {
+                if let RunTarget::Bot { task } = &spec.target {
+                    if let Err(error) = host
+                        .store
+                        .discard_unadmitted_direct_bot_delivery(&project, session, task)
+                    {
+                        let _ = tx.send(Err(error));
+                        return;
+                    }
+                }
                 let _ = tx.send(Err(result.err().unwrap_or_else(unavailable)));
             }
         });
@@ -409,15 +480,19 @@ pub async fn native_send(
     prompt: String,
 ) -> Result<Started> {
     host(&app)?
-        .send(project_id, session_id, prompt, move |project_id, event| {
-            // A missed delivery can be recovered from the committed journal.
-            let _ = app.emit_to(
-                EventTarget::webview_window(WINDOW),
-                EVENT,
-                LiveEvent { project_id, event },
-            );
-        })
+        .send(project_id, session_id, prompt, emit_to_native(app))
         .await
+}
+
+fn emit_to_native(app: AppHandle) -> impl FnMut(&str, &Event) + Send + 'static {
+    move |project_id, event| {
+        // A missed delivery can be recovered from the committed journal.
+        let _ = app.emit_to(
+            EventTarget::webview_window(WINDOW),
+            EVENT,
+            LiveEvent { project_id, event },
+        );
+    }
 }
 
 #[tauri::command]

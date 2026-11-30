@@ -21,6 +21,14 @@ CREATE TABLE IF NOT EXISTS bot_memory (
     PRIMARY KEY (project, bot),
     FOREIGN KEY (project, bot) REFERENCES bots(project, id)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS bot_models (
+    project TEXT NOT NULL,
+    bot TEXT NOT NULL,
+    model TEXT NOT NULL,
+    tools INTEGER NOT NULL CHECK (tools IN (0, 1)),
+    PRIMARY KEY (project, bot),
+    FOREIGN KEY (project, bot) REFERENCES bots(project, id)
+) STRICT;
 CREATE TABLE IF NOT EXISTS bot_deliveries (
     seq INTEGER PRIMARY KEY,
     task TEXT NOT NULL UNIQUE,

@@ -77,7 +77,7 @@
           label.textContent = 'Bot request';
         } else if (entry.speakerBotId && entry.speakerBotId !== 'chief') {
           label.className = 'ac-speaker-heading';
-          label.textContent = 'Research bot';
+          label.textContent = entry.speakerBotName || 'Research bot';
         } else if (entry.role === 'assistant' && typeof window.AthenaResearchTeam?.botMarkHTML === 'function') {
           label.className = 'ac-speaker-heading';
           label.innerHTML = '<span class="ac-speaker-avatar" aria-hidden="true">' + window.AthenaResearchTeam.botMarkHTML({ id: 'chief', role: 'researcher' }, 'done', 20) + '</span><span>Athena</span><small class="ac-speaker-role">Chief</small>';
@@ -223,6 +223,7 @@
           if (row && row.parentElement !== node) node.appendChild(row);
         } else {
           const body = node.querySelector('.ac-stream-text');
+          if (entry.speakerBotId && entry.speakerBotId !== 'chief') node.querySelector('.ac-speaker-heading').textContent = entry.speakerBotName || 'Research bot';
           const prevRaw = rawTextCache.get(node);
           if (prevRaw !== entry.text) {
             rawTextCache.set(node, entry.text);
@@ -377,7 +378,8 @@
       tools.clear();
       entries = (snapshot.messages || []).map(message => ({
         key: message.id, kind: 'message', role: message.role, text: message.text,
-        speakerBotId: message.speakerBotId, botRequest: message.role === 'user' && message.botId !== 'chief',
+        speakerBotId: message.speakerBotId, speakerBotName: message.speakerBotName,
+        botRequest: message.role === 'user' && message.botId !== 'chief',
         partial: message.partial, order: message.seq, athena: owner(message)
       }));
       for (const tool of snapshot.tools || []) {

@@ -21,10 +21,11 @@ try {
   const commands = [];
   const projects = [];
   const sessions = [];
+  const botProfiles = [];
   const journals = new Map();
   let selectedProjectId = null, selectedSessionId = null, active = null, runCount = 0, denyCancelOnce = false;
   let eventCallbackCount = 0;
-  const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true };
+  const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true, bot_registry: true, bot_direct: true };
   const snapshot = () => ({
     engineKind: 'native', capabilities: caps, projects, sessions: sessions.filter(item => item.projectId === selectedProjectId),
     selectedProjectId, selectedSessionId
@@ -91,15 +92,37 @@ try {
         assert.ok(args.after <= highWater && highWater <= events.length);
         return { highWater, events: events.slice(args.after, Math.min(highWater, args.after + 128)) };
       }
-      case 'native_send': {
+      case 'native_bot_list':
+        return botProfiles.filter(bot => bot.project === args.projectId);
+      case 'native_bot_create': {
+        assert.equal(args.projectId, selectedProjectId);
+        const bot = { id: 'native-bot-' + (botProfiles.length + 1), project: args.projectId,
+          revision: 1, ...args.draft, modelTools: args.draft.model === 'Athena Stats' };
+        botProfiles.push(bot);
+        return bot;
+      }
+      case 'native_bot_configure': {
+        const bot = botProfiles.find(bot => bot.id === args.botId && bot.project === args.projectId);
+        assert.equal(bot.revision, args.revision);
+        const model = args.draft.model ?? bot.model;
+        Object.assign(bot, args.draft, { model, modelTools: model === 'Athena Stats', revision: bot.revision + 1 });
+        return bot;
+      }
+      case 'native_send':
+      case 'native_bot_send': {
         sessionFor(args.projectId, args.sessionId);
         assert.equal(args.projectId, selectedProjectId);
         assert.equal(args.sessionId, selectedSessionId);
         if (args.prompt === 'Retain this unsent draft') throw new Error('Controlled admission failure');
         active = { ...args, runId: 'run-' + ++runCount };
         const project = projects.find(item => item.id === selectedProjectId);
+        const bot = command === 'native_bot_send' ? botProfiles.find(item => item.id === args.botId && item.project === selectedProjectId) : null;
+        if (command === 'native_bot_send') {
+          assert.ok(bot?.enabled && bot.model && bot.revision === args.revision);
+          active.taskId = 'bot-task-' + runCount;
+        }
         await emit('run.started', { message: { role: 'user', content: args.prompt } });
-        await emit('model.requested', { round: 1, provider: 'ollama', model: project.model });
+        await emit('model.requested', { round: 1, provider: 'ollama', model: bot?.model || project.model });
         return { runId: active.runId };
       }
       case 'native_cancel':
@@ -148,6 +171,7 @@ try {
   assert.equal(await page.locator('#ac-example-projects').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Mention a research bot' }).isVisible(), false);
   await create('Project', 'Signal lab');
+  await page.getByRole('button', { name: 'Create or configure research bot' }).waitFor({ state: 'visible' });
   await create('Conversation', 'Baseline');
   const model = page.getByLabel('Project model');
   await model.selectOption('Athena Stats');
@@ -161,7 +185,8 @@ try {
   assert.equal(await page.locator('#ac-inspector-tools-slot [data-art-tool-nav]:not([disabled])').count(), 0);
   assert.equal(await page.locator('#ac-mode-select option[value="team"]').isDisabled(), true);
   await inspector.getByRole('button', { name: 'Team', exact: true }).click();
-  await waitText(page.locator('#ac-inspector-team-slot'), 'Single-agent mode (M1)');
+  await waitText(page.locator('#ac-inspector-team-slot'), 'Chief');
+  assert.equal(await page.locator('#ac-inspector-team-slot [data-art-bot="data-analyst"]').count(), 0);
 
   await doSend('Retain this unsent draft');
   await waitText(page.locator('#ac-pi-statuses'), 'Controlled admission failure');
@@ -244,20 +269,52 @@ try {
   await waitText(transcript, 'Research bot');
   assert.doesNotMatch(await transcript.textContent(), /native\.reviewer/);
 
+  await page.getByRole('button', { name: 'Create or configure research bot' }).click();
+  await page.getByRole('textbox', { name: 'Bot name' }).fill('Stats reviewer');
+  await page.getByLabel('Bot role').selectOption('reviewer');
+  await page.getByLabel('Bot model').selectOption('Athena Stats');
+  await page.getByRole('textbox', { name: 'Bot instructions' }).fill('Check the receipt.');
+  await page.getByRole('button', { name: 'Create bot', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  const reviewer = page.locator('#ac-sidebar-team').getByRole('button', { name: /Stats reviewer/ });
+  await reviewer.click();
+  await waitText(page.locator('#ac-bot-direct-banner'), 'Send this message to Stats reviewer · Athena Stats');
+  await page.getByRole('button', { name: 'Configure role' }).click();
+  await page.getByRole('textbox', { name: 'Bot name' }).fill('Measurement reviewer');
+  assert.equal(await page.getByLabel('Bot model').inputValue(), 'Athena Stats');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await waitText(page.locator('#ac-bot-direct-banner'), 'Measurement reviewer');
+  await doSend('Review current measurements');
+  await waitText(transcript, 'Review current measurements');
+  await emit('model.text_delta', { round: 1, text: 'Verified directed response.' });
+  await emit('run.completed', { round: 1, tool_calls: 0 });
+  await waitText(transcript, 'Verified directed response.');
+  await waitText(transcript, 'Measurement reviewer');
+  const [botSend] = commands.filter(([name]) => name === 'native_bot_send');
+  assert.deepEqual(botSend[1],
+    { projectId: selectedProjectId, sessionId: selectedSessionId, prompt: 'Review current measurements', botId: botProfiles[0].id, revision: 2 });
+  await page.getByRole('button', { name: 'Back to Chief' }).click();
+  await page.reload();
+  await waitText(transcript, 'Verified directed response.');
+  await waitText(transcript, 'Measurement reviewer');
+  await waitText(page.locator('#ac-sidebar-team'), 'Measurement reviewer');
+
   await page.getByRole('button', { name: 'Signal lab', exact: true }).click();
   await waitText(transcript, 'Partial answer remains visible.');
+  assert.doesNotMatch(await page.locator('#ac-sidebar-team').textContent(), /Measurement reviewer/);
   await page.setViewportSize({ width: 430, height: 820 });
   await page.reload();
   await waitText(transcript, 'Partial answer remains visible.');
   assert.match(await status.textContent(), /Run cancelled/);
-  assert.equal(eventCallbackCount, 2);
+  assert.equal(eventCallbackCount, 3);
   await openInspector();
   await inspector.getByRole('button', { name: 'Flow', exact: true }).click();
   await waitText(page.locator('#ac-workbench-slot'), 'Latest Chief run · Cancelled');
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('button', { name: 'Open side view' }).isVisible(), true);
   assert.deepEqual(failures, []);
-  console.log('Native desktop browser verified project, session and model controls, stream and replay, tool receipts, cancellation, and reload.');
+  console.log('Native desktop browser verified workspace controls, scoped streaming and replay, receipts, cancellation, and persistent directed bots.');
 } finally {
   await browser.close();
 }

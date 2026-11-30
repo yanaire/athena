@@ -51,6 +51,10 @@ pub struct BotProfile {
     pub role: BotRole,
     pub instructions: String,
     pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "modelTools")]
+    pub model_tools: bool,
 }
 
 pub struct BotDraft<'a> {
@@ -162,13 +166,16 @@ fn profile_row(row: &Row<'_>) -> rusqlite::Result<BotProfile> {
         role: role_column(row, 4)?,
         instructions: row.get(5)?,
         enabled: row.get(6)?,
+        model: row.get(7)?,
+        model_tools: row.get(8)?,
     })
 }
 
 fn profile(db: &Connection, project: &str, bot: &str) -> Result<BotProfile> {
     db.query_row(
-        "SELECT project,bot,revision,name,role,instructions,enabled FROM bot_profiles
-         WHERE project=?1 AND bot=?2 ORDER BY revision DESC LIMIT 1",
+        "SELECT p.project,p.bot,p.revision,p.name,p.role,p.instructions,p.enabled,m.model,COALESCE(m.tools,0)
+         FROM bot_profiles p LEFT JOIN bot_models m ON m.project=p.project AND m.bot=p.bot
+         WHERE p.project=?1 AND p.bot=?2 ORDER BY p.revision DESC LIMIT 1",
         params![project, bot],
         profile_row,
     )
@@ -183,6 +190,7 @@ fn write_profile(
     bot: &str,
     revision: i64,
     draft: BotDraft<'_>,
+    model: Option<(&str, bool)>,
 ) -> Result<BotProfile> {
     validate_text(draft.name, 256, false)?;
     validate_text(draft.instructions, MAX_NOTE, true)?;
@@ -193,6 +201,21 @@ fn write_profile(
         "INSERT INTO bot_profiles(project,bot,revision,name,role,instructions,enabled) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         params![project,bot,revision,draft.name.trim(),draft.role.as_str(),draft.instructions,draft.enabled],
     ).map_err(sql_error)?;
+    if let Some((tag, tools)) = model {
+        validate_text(tag, 256, false)?;
+        if tag.chars().any(char::is_control) {
+            return Err(EngineError::new(
+                "invalid_model",
+                "Bot model must use one line.",
+            ));
+        }
+        db.execute(
+            "INSERT INTO bot_models(project,bot,model,tools) VALUES (?1,?2,?3,?4)
+             ON CONFLICT(project,bot) DO UPDATE SET model=excluded.model,tools=excluded.tools",
+            params![project, bot, tag, tools],
+        )
+        .map_err(sql_error)?;
+    }
     profile(db, project, bot)
 }
 
@@ -318,6 +341,16 @@ impl DesktopStore {
     }
 
     pub fn create_bot(&self, project: &str, bot: &str, draft: BotDraft<'_>) -> Result<BotProfile> {
+        self.create_bot_with_model(project, bot, draft, None)
+    }
+
+    pub fn create_bot_with_model(
+        &self,
+        project: &str,
+        bot: &str,
+        draft: BotDraft<'_>,
+        model: Option<(&str, bool)>,
+    ) -> Result<BotProfile> {
         self.require_project(project)?;
         if invalid_id(bot) || bot == "chief" {
             return Err(EngineError::new(
@@ -351,7 +384,7 @@ impl DesktopStore {
                     "Bot identifiers cannot be reused within a project.",
                 ));
             }
-            write_profile(tx, project, bot, 1, draft)
+            write_profile(tx, project, bot, 1, draft, model)
         })
     }
 
@@ -361,6 +394,17 @@ impl DesktopStore {
         bot: &str,
         expected: i64,
         draft: BotDraft<'_>,
+    ) -> Result<BotProfile> {
+        self.revise_bot_with_model(project, bot, expected, draft, None)
+    }
+
+    pub fn revise_bot_with_model(
+        &self,
+        project: &str,
+        bot: &str,
+        expected: i64,
+        draft: BotDraft<'_>,
+        model: Option<(&str, bool)>,
     ) -> Result<BotProfile> {
         self.bot_transaction(|tx| {
             let current = profile(tx, project, bot)?;
@@ -373,7 +417,7 @@ impl DesktopStore {
             let next = expected.checked_add(1).ok_or_else(|| {
                 EngineError::new("bot_limit", "The bot profile revision limit was reached.")
             })?;
-            write_profile(tx, project, bot, next, draft)
+            write_profile(tx, project, bot, next, draft, model)
         })
     }
 
@@ -385,7 +429,8 @@ impl DesktopStore {
         self.require_project(project)?;
         let state = self.journal().state()?;
         let mut stmt = state.db.prepare(
-            "SELECT p.project,p.bot,p.revision,p.name,p.role,p.instructions,p.enabled FROM bot_profiles p
+            "SELECT p.project,p.bot,p.revision,p.name,p.role,p.instructions,p.enabled,m.model,COALESCE(m.tools,0)
+             FROM bot_profiles p LEFT JOIN bot_models m ON m.project=p.project AND m.bot=p.bot
              WHERE p.project=?1 AND p.revision=(SELECT MAX(r.revision) FROM bot_profiles r
                WHERE r.project=p.project AND r.bot=p.bot) ORDER BY p.bot",
         ).map_err(sql_error)?;
@@ -414,6 +459,14 @@ impl DesktopStore {
     }
 
     pub fn dispatch_bot(&self, input: BotDispatch<'_>) -> Result<BotDelivery> {
+        self.dispatch_bot_revision(input, None)
+    }
+
+    pub fn dispatch_bot_revision(
+        &self,
+        input: BotDispatch<'_>,
+        expected: Option<i64>,
+    ) -> Result<BotDelivery> {
         self.require_session(input.project, input.session)?;
         if invalid_id(input.task) {
             return Err(EngineError::new(
@@ -425,6 +478,9 @@ impl DesktopStore {
         self.bot_transaction(|tx| {
             let bot = profile(tx, input.project, input.bot)?;
             available(&bot)?;
+            if expected.is_some_and(|revision| revision != bot.revision) {
+                return Err(EngineError::new("bot_revision_changed", "The bot profile has changed."));
+            }
             let pending: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM bot_deliveries WHERE project=?1 AND session=?2 AND target=?3
                  AND profile_revision=?4 AND run IS NULL",
@@ -453,6 +509,22 @@ impl DesktopStore {
                 return Err(EngineError::new("duplicate_delivery", "Delivery identifiers cannot be reused."));
             }
             delivery(tx, input.project, input.session, input.task)
+        })
+    }
+
+    /// Remove a staged desktop request only if it never acquired a run.
+    pub fn discard_unadmitted_direct_bot_delivery(
+        &self,
+        project: &str,
+        session: &str,
+        task: &str,
+    ) -> Result<()> {
+        self.bot_transaction(|tx| {
+            tx.execute(
+                "DELETE FROM bot_deliveries WHERE project=?1 AND session=?2 AND task=?3 AND run IS NULL AND source_run IS NULL",
+                params![project,session,task],
+            ).map_err(sql_error)?;
+            Ok(())
         })
     }
 

@@ -390,6 +390,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       singleAgent: engineKind !== 'disconnected',
       multiBotDelegation: isLegacy ? true : has('multi_bot_delegation'),
       botRegistry: has('bot_registry'),
+      botDirect: has('bot_direct'),
       mentionRouting: has('mention_routing'),
       steering: has('steer_run'),
       scheduler: has('scheduler'),
@@ -2256,7 +2257,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           label.textContent = 'Bot request';
         } else if (entry.speakerBotId && entry.speakerBotId !== 'chief') {
           label.className = 'ac-speaker-heading';
-          label.textContent = 'Research bot';
+          label.textContent = entry.speakerBotName || 'Research bot';
         } else if (entry.role === 'assistant' && typeof window.AthenaResearchTeam?.botMarkHTML === 'function') {
           label.className = 'ac-speaker-heading';
           label.innerHTML = '<span class="ac-speaker-avatar" aria-hidden="true">' + window.AthenaResearchTeam.botMarkHTML({ id: 'chief', role: 'researcher' }, 'done', 20) + '</span><span>Athena</span><small class="ac-speaker-role">Chief</small>';
@@ -2402,6 +2403,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           if (row && row.parentElement !== node) node.appendChild(row);
         } else {
           const body = node.querySelector('.ac-stream-text');
+          if (entry.speakerBotId && entry.speakerBotId !== 'chief') node.querySelector('.ac-speaker-heading').textContent = entry.speakerBotName || 'Research bot';
           const prevRaw = rawTextCache.get(node);
           if (prevRaw !== entry.text) {
             rawTextCache.set(node, entry.text);
@@ -2556,7 +2558,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       tools.clear();
       entries = (snapshot.messages || []).map(message => ({
         key: message.id, kind: 'message', role: message.role, text: message.text,
-        speakerBotId: message.speakerBotId, botRequest: message.role === 'user' && message.botId !== 'chief',
+        speakerBotId: message.speakerBotId, speakerBotName: message.speakerBotName,
+        botRequest: message.role === 'user' && message.botId !== 'chief',
         partial: message.partial, order: message.seq, athena: owner(message)
       }));
       for (const tool of snapshot.tools || []) {
@@ -2985,7 +2988,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
   function computeBotState(bot, snapshot, caps) {
     const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
-    const runStatus = snapshot?.run?.status || 'idle';
+    const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
+    const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
       if (runStatus === 'running') return { status: 'working', label: caps?.multiBotDelegation ? 'Coordinating' : 'Running' };
       if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting' };
@@ -2994,6 +2998,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (runStatus === 'interrupted') return { status: 'stopped', label: 'Interrupted' };
       if (runStatus === 'succeeded' && tasks.length) return { status: 'done', label: caps?.multiBotDelegation ? 'Coordinated' : 'Completed' };
       return { status: 'waiting', label: bot.caption };
+    }
+    if (bot.nativeProfile) {
+      if (runStatus === 'running') return { status: 'working', label: 'Running' };
+      if (runStatus === 'failed' || runStatus === 'cancelled' || runStatus === 'interrupted') return { status: 'stopped', label: runStatus === 'failed' ? 'Needs attention' : runStatus === 'cancelled' ? 'Cancelled' : 'Interrupted' };
+      if (!bot.enabled) return { status: 'waiting', label: 'Disabled' };
+      if (!bot.model) return { status: 'waiting', label: 'Choose a model' };
+      if (runStatus === 'succeeded') return { status: 'done', label: 'Completed' };
+      return { status: 'waiting', label: bot.model };
     }
     // Per PR #40: On single-agent Native M1, never infer specialist bot execution from task titles.
     if (caps?.engineKind === 'native-m1' && !caps.multiBotDelegation) {
@@ -3039,8 +3051,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     let destroyed = false;
 
     const currentCaps = () => getCapabilities(lastSnapshot);
-    const canManageBots = () => currentCaps().engineKind !== 'native-m1' || currentCaps().botRegistry;
-    const allBots = () => canManageBots() ? [...BUILTIN_BOTS, ...customBots] : BUILTIN_BOTS;
+    const canManageBots = () => currentCaps().engineKind !== 'native-m1' || (currentCaps().botRegistry && !!lastSnapshot.projectId);
+    const managedBots = () => currentCaps().engineKind === 'native-m1' && currentCaps().botRegistry;
+    const allBots = () => {
+      if (managedBots()) return [BUILTIN_BOTS[0], ...(lastSnapshot.bots || []).map(bot => ({
+        ...bot, nativeProfile: true,
+        role: ({ reviewer: 'reviewer', worker: 'analyst', mission: 'researcher', overall: 'researcher' })[bot.role],
+        profileRole: bot.role
+      }))];
+      return canManageBots() ? [...BUILTIN_BOTS, ...customBots] : BUILTIN_BOTS;
+    };
 
     function syncRootDataset() {
       const caps = currentCaps();
@@ -3072,11 +3092,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const caps = currentCaps();
       sidebarHost.innerHTML = '<div class="ac-sidebar-label art-team-heading"><span>Research Team</span>'
         + (canManageBots() ? '<button type="button" class="ac-icon-button cursor-interaction" data-art-action="create-bot" aria-label="Create or configure research bot" title="Create or configure bot">' + icon('plus') + '</button>' : '') + '</div>'
-        + '<div class="art-bot-list" role="list" aria-label="Research bots">'
+        + '<div class="art-bot-list" role="' + (managedBots() ? 'group' : 'list') + '" aria-label="Research bots">'
         + bots.map(bot => {
           const st = computeBotState(bot, lastSnapshot, caps);
           const selected = activeBotId === bot.id;
-          return '<button type="button" role="listitem" class="art-bot-item cursor-interaction' + (selected ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '" aria-pressed="' + selected + '" title="' + esc(bot.name + ' · ' + st.label) + '">'
+          return '<button type="button"' + (managedBots() ? '' : ' role="listitem"') + ' class="art-bot-item cursor-interaction' + (selected ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '" aria-pressed="' + selected + '" title="' + esc(bot.name + ' · ' + st.label) + '">'
             + '<span class="art-bot-avatar">' + avatarHTML(bot, st.status, 24) + '</span>'
             + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small data-art-state="' + st.status + '">' + esc(st.label) + '</small></span>'
             + (st.status === 'working' ? '<span class="art-live-dot" aria-hidden="true"></span>' : '')
@@ -3097,7 +3117,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (!bot) { activeBotId = null; directBanner.hidden = true; return; }
       const caps = currentCaps();
       const st = computeBotState(bot, lastSnapshot, caps);
-      const routingNote = caps.mentionRouting
+      const routingNote = caps.botDirect && bot.nativeProfile
+        ? bot.enabled && bot.model ? 'Send this message to ' + bot.name + ' · ' + bot.model : 'This bot needs an enabled profile and a local model.'
+        : caps.mentionRouting
         ? 'Direct routing active via connected host.'
         : caps.connected
           ? 'Display focus only · Bot routing is not connected yet; prompts are handled by Chief.'
@@ -3109,7 +3131,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         + '<small>' + esc(st.label + ' · ' + routingNote) + '</small></div>'
         + '<div class="art-direct-actions">'
         + (canManageBots() ? '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="bot-settings">' + icon('sliders-horizontal') + '<span>Configure role</span></button>' : '')
-        + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="exit-direct">' + icon('users') + '<span>Team chat</span></button>'
+        + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="exit-direct">' + icon('users') + '<span>' + (caps.botDirect ? 'Back to Chief' : 'Team chat') + '</span></button>'
         + '</div></div>';
       options.icons?.();
     }
@@ -3134,7 +3156,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       for (const task of tasks) {
         if (!task?.id || seenTasks.has(task.id)) continue;
         seenTasks.add(task.id);
-        const owner = caps.engineKind === 'native-m1' ? BUILTIN_BOTS[0] : matchBotForTask(task, BUILTIN_BOTS);
+        const owner = caps.engineKind === 'native-m1'
+          ? bots.find(bot => bot.id === task.botId) || (task.botId ? { name: 'Research bot', role: 'researcher' } : BUILTIN_BOTS[0])
+          : matchBotForTask(task, BUILTIN_BOTS);
         const title = window.AthenaActivityLabels?.task?.(task, tasks, 'Research task') || 'Research task';
         const taskArtifacts = artifacts.filter(a => a.taskId === task.id);
         collabRows.push({ task, owner, title, taskArtifacts });
@@ -3148,12 +3172,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         + botStates.map(({ bot, state }) => '<button type="button" class="art-team-card cursor-interaction' + (activeBotId === bot.id ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '">'
           + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 26) + '</span>'
           + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small>' + esc(state.label) + '</small></span>'
-          + '<span class="art-status-pill" data-state="' + state.status + '">' + (isNative && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
+          + '<span class="art-status-pill" data-state="' + state.status + '">' + (bot.nativeProfile && !bot.enabled ? 'Disabled' : isNative && !caps.botRegistry && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
           + '</button>').join('')
         + '</div></section>'
 
         + '<section class="art-inspector-section">'
-        + '<header class="art-inspector-subhead"><h3>' + (isNative ? 'Chief activity' : 'Workflow overview') + '</h3><button type="button" class="art-link-btn cursor-interaction" data-inspector-tab="flow">' + (isNative ? 'Open run history' : 'Open DAG') + icon('arrow-up-right') + '</button></header>'
+        + '<header class="art-inspector-subhead"><h3>' + (isNative ? 'Recorded runs' : 'Workflow overview') + '</h3><button type="button" class="art-link-btn cursor-interaction" data-inspector-tab="flow">' + (isNative ? 'Open run history' : 'Open DAG') + icon('arrow-up-right') + '</button></header>'
         + (collabRows.length
           ? '<div class="art-collab-list">' + collabRows.slice(0, 6).map(({ task, owner, title, taskArtifacts }) =>
             '<div class="art-collab-item">'
@@ -3276,7 +3300,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
 
     function selectBot(botId) {
-      if (activeBotId === botId) activeBotId = null;
+      if (activeBotId === botId || managedBots() && botId === 'chief') activeBotId = null;
       else activeBotId = botId;
       syncRootDataset();
       renderSidebar();
@@ -3286,6 +3310,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const bot = allBots().find(b => b.id === activeBotId);
         if (bot) options.onSelectBot?.(bot);
       }
+      options.onBotFocusChange?.();
     }
 
     function clearBotSelection() {
@@ -3295,6 +3320,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       renderSidebar();
       renderDirectBanner();
       renderTeamInspector();
+      options.onBotFocusChange?.();
     }
 
     root.addEventListener('click', event => {
@@ -3307,8 +3333,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const actionBtn = event.target.closest('[data-art-action]');
       if (actionBtn && root.contains(actionBtn)) {
         const act = actionBtn.dataset.artAction;
-        if (act === 'create-bot') { openCreateBotDialog(); return; }
+        if (act === 'create-bot') { if (managedBots()) options.onCreateBot?.(); else openCreateBotDialog(); return; }
         if (act === 'exit-direct') { clearBotSelection(); return; }
+        if (act === 'bot-settings' && managedBots()) { options.onConfigureBot?.(activeBotId); return; }
         if (act === 'bot-settings' || act === 'open-model-settings') { options.closeDialog?.(); options.openSettings?.('models'); return; }
       }
       const inspectorBtn = event.target.closest('[data-inspector-tab]');
@@ -3413,16 +3440,24 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const empty = projector().getState();
   const drafts = new Map();
   let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
+  let bots = [], botsError = '', botRequest = 0, focusedBotId = null;
   let connecting = false, changing = false, listing = false, listening = false;
-  let panelTab = 'team', dialogSubmit = null, dialogOpener = null, leftOpen = root.clientWidth > 600;
+  let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
   let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
   const pendingIcons = { querySelectorAll: selector => qa(selector + ':not(svg)') };
   const icons = () => window.lucide.createIcons({ root: pendingIcons, attrs: { 'aria-hidden': 'true' } });
   const capabilities = () => snapshot?.capabilities || {};
   const latest = () => binding?.projector.getState() || empty;
-  const runActor = run => run?.botId && run.botId !== 'chief' ? 'Research bot' : 'Chief';
+  const botProfile = botId => bots.find(bot => bot.id === botId);
+  const routeBot = () => capabilities().bot_direct ? botProfile(focusedBotId) : null;
+  const runActor = run => run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
-  const canSend = () => !!(capabilities().streaming && binding && !binding.loading && !binding.error && !changing && project?.model && models.includes(project.model));
+  const canSend = () => {
+    const target = routeBot();
+    const model = target ? target.model : project?.model;
+    return !!(capabilities().streaming && binding && !binding.loading && !binding.error && !changing &&
+      (!target || target.enabled) && model && models.includes(model));
+  };
   const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
   const button = (label, cls = 'ac-button cursor-interaction') => {
     const element = document.createElement('button');
@@ -3484,7 +3519,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const team = window.AthenaResearchTeam.mount(root, {
     icons, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
     onLayoutChange() { layout.refresh(); syncOverlay(); },
-    onSelectBot() { q('#ac-prompt-input')?.focus({ preventScroll: true }); }
+    onSelectBot() { q('#ac-prompt-input')?.focus({ preventScroll: true }); },
+    onBotFocusChange() { focusedBotId = team.getActiveBot()?.id ?? null; scheduleRender(); },
+    onCreateBot() { showBotEditor(); },
+    onConfigureBot(id) { const bot = botProfile(id); if (bot) showBotEditor(bot); }
   });
   window.AthenaControls.tooltip(root);
   const theme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -3551,7 +3589,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const creatingProject = kind === 'project';
     if (isBlocked() || (creatingProject ? !capabilities().projects : !project || !capabilities().sessions)) return;
     dialogOpener = document.activeElement;
-    dialogSubmit = creatingProject ? 'create_project' : 'create_session';
+    const command = creatingProject ? 'create_project' : 'create_session';
     if (root.clientWidth <= 600) toggleSidebar(false);
     const input = node('input', '', 'ac-select');
     input.id = 'ac-native-name';
@@ -3559,37 +3597,78 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     input.maxLength = 120;
     const label = node('label', creatingProject ? 'Project name' : 'Conversation name', 'ac-field-label');
     label.htmlFor = input.id;
+    openEditor(creatingProject ? 'New project' : 'New conversation', [label, input], 'Create', async () => {
+      const name = input.value.trim();
+      if (!name) return false;
+      return changeSelection(command, creatingProject ? { name } : { projectId: project.id, name });
+    });
+  }
+
+  function openEditor(title, elements, action, save) {
     const error = node('p', '', 'ac-project-empty');
     error.setAttribute('role', 'alert');
-    q('#ac-dialog-content').replaceChildren(label, input, error);
-    q('#ac-dialog-title').textContent = creatingProject ? 'New project' : 'New conversation';
     const primary = q('#ac-dialog-primary');
+    q('#ac-dialog-title').textContent = title;
+    q('#ac-dialog-content').replaceChildren(...elements, error);
+    primary.textContent = action;
     primary.hidden = false;
     primary.disabled = false;
-    primary.textContent = 'Create';
+    const input = q('#ac-dialog-content input');
     const submit = async () => {
-      const name = input.value.trim();
-      if (!name) { input.focus(); return; }
+      workspaceError = '';
       primary.disabled = true;
-      const success = await changeSelection(dialogSubmit, creatingProject ? { name } : { projectId: project.id, name });
-      if (success) { closeDialog(); composer.focus(); }
+      if (await save()) { closeDialog(); composer.focus(); }
       else {
-        error.textContent = workspaceError;
+        error.textContent = workspaceError || 'Enter a name.';
         primary.disabled = false;
-        input.focus();
+        input?.focus();
       }
     };
     primary.onclick = submit;
-    input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(); } });
+    input?.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(); } });
     dialog.hidden = false;
     syncOverlay();
-    input.focus();
+    input?.focus();
+  }
+
+  function showBotEditor(bot = null) {
+    if (isBlocked() || !project || !capabilities().bot_registry) return;
+    dialogOpener = document.activeElement;
+    if (root.clientWidth <= 600) toggleSidebar(false);
+    const field = (tag, title, value) => {
+      const control = node(tag, '', 'ac-select');
+      control.id = 'ac-bot-' + title.toLowerCase().replaceAll(' ', '-');
+      const label = node('label', title, 'ac-field-label');
+      label.htmlFor = control.id;
+      if (value != null) control.value = value;
+      return [label, control];
+    };
+    const [nameLabel, name] = field('input', 'Bot name', bot?.name);
+    name.maxLength = 120;
+    const [roleLabel, role] = field('select', 'Bot role');
+    role.append(...[['overall', 'Overall'], ['mission', 'Mission'], ['worker', 'Worker'], ['reviewer', 'Reviewer']].map(([id, text]) => new Option(text, id)));
+    role.value = bot?.role || 'worker';
+    const [instructionsLabel, instructions] = field('textarea', 'Bot instructions', bot?.instructions);
+    instructions.rows = 3;
+    const [modelLabel, model] = field('select', 'Bot model');
+    model.append(new Option(bot?.model && !models.includes(bot.model) ? 'Keep ' + bot.model + ' (unavailable)' : 'Choose later', ''), ...models.map(tag => new Option(tag, tag)));
+    model.value = models.includes(bot?.model) ? bot.model : '';
+    const [enabledLabel, enabled] = field('input', 'Bot enabled');
+    enabled.type = 'checkbox';
+    enabled.checked = bot?.enabled ?? true;
+    openEditor(bot ? 'Configure bot' : 'New bot', [
+      nameLabel, name, roleLabel, role, modelLabel, model, instructionsLabel, instructions, enabledLabel, enabled
+    ], bot ? 'Save changes' : 'Create bot', async () => {
+      if (!name.value.trim()) return false;
+      const draft = { name: name.value.trim(), role: role.value, instructions: instructions.value, enabled: enabled.checked,
+        model: model.value && model.value !== bot?.model ? model.value : null };
+      return saveBot(draft, bot);
+    });
   }
 
   function closeDialog() {
     if (changing) return;
     dialog.hidden = true;
-    dialogSubmit = null;
     syncOverlay();
     if (dialogOpener?.isConnected && dialogOpener.getClientRects().length) dialogOpener.focus();
     else composer.focus();
@@ -3657,7 +3736,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   function renderWorkbench(state) {
     if (panelTab !== 'flow' && panelTab !== 'results') return;
     const host = q('#ac-workbench-slot');
-    const signature = JSON.stringify([panelTab, state.run, state.tasks, state.tools.map(tool => [tool.key, tool.status])]);
+    const signature = JSON.stringify([panelTab, state.run, runActor(state.run), state.tasks, state.tools.map(tool => [tool.key, tool.status])]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
     const area = node('div', '', 'art-inspector-scroll');
@@ -3696,7 +3775,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const state = latest();
     const active = runActive(state);
     const session = snapshot?.sessions.find(item => item.id === binding?.sessionId);
-    const error = workspaceError || binding?.error || binding?.operationError || modelsError;
+    const target = routeBot();
+    const error = workspaceError || binding?.error || binding?.operationError || modelsError || botsError;
     const base = !snapshot ? (connecting ? 'Connecting to the desktop engine…' : 'Desktop engine unavailable')
       : !project ? 'Create a project to get started.'
         : !session ? 'Start a conversation in this project.'
@@ -3705,6 +3785,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
                 : state.run?.status === 'cancelled' ? 'Run cancelled'
                   : state.run?.status === 'interrupted' ? 'Run interrupted'
+                    : target ? !target.enabled ? 'This bot is disabled.' : !target.model ? 'Choose a local model for ' + target.name
+                      : !models.includes(target.model) ? 'The bot model is unavailable.' : 'Direct to ' + target.name + ' · ' + target.model
                     : !project.model ? 'Choose a local model to send a message.'
                       : !models.includes(project.model) ? 'The project model is unavailable.'
                         : 'Local desktop engine';
@@ -3716,14 +3798,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     emptyMessage.hidden = !!(state.messages.length || active || binding?.loading);
     set(emptyMessage, session ? binding.error ? 'Conversation history unavailable.' : 'No messages yet.' : !snapshot ? base : project ? 'Start a conversation to begin.' : 'Create your first project.');
     set(issueText, error || '');
-    retry.hidden = !!snapshot && !binding?.error && !modelsError;
+    retry.hidden = !!snapshot && !binding?.error && !modelsError && !botsError;
     issue.hidden = !error;
     root.dataset.projectId = project?.id || '';
     root.dataset.sessionId = session?.id || '';
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
-    const canStop = capabilities().cancellation === true && state.run?.botId === 'chief' && state.run.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
+    const canStop = capabilities().cancellation === true && (state.run?.botId === 'chief' || capabilities().bot_direct) && state.run?.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
     const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : runActor(state.run) + ' is working';
     const nextBusy = JSON.stringify([active, canStop, busyLabel, canSend(), binding?.retryStop]);
     if (nextBusy !== busySignature) {
@@ -3731,11 +3813,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       composer.setBusy(active, active ? busyLabel : undefined, { canStop, retryStop: binding?.retryStop });
       if (binding) binding.retryStop = false;
     }
-    const view = { ...nativeEngine, ...snapshot, ...state, activeModel: project?.model, modelTools: project?.modelTools,
-      run: state.run?.botId === 'chief' ? state.run : null, tasks: state.tasks.filter(task => task.botId === 'chief') };
-    const signature = JSON.stringify([view.capabilities, view.activeModel, view.modelTools, view.run?.id, view.run?.status, view.tasks]);
+    const modelScope = target || project;
+    const view = { ...nativeEngine, ...snapshot, ...state, projectId: project?.id || null,
+      bots, activeModel: modelScope?.model, modelTools: modelScope?.modelTools && (!target || target.enabled) };
+    const signature = JSON.stringify([view.capabilities, view.projectId, view.activeModel, view.modelTools, view.run?.id, view.run?.status, view.tasks, bots]);
     if (signature !== teamSignature) { teamSignature = signature; team.update(view); }
-    transcript.native(state);
+    transcript.native({ ...state, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
     renderWorkbench(state);
     icons();
     if (active && !pollTimer && binding && !binding.loading) {
@@ -3752,6 +3835,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const nextSession = value.sessions.find(item => id(item?.id) && id(item.name) && item.id === value.selectedSessionId && nextProject && item.projectId === nextProject.id) || null;
     if (value.selectedProjectId != null && !nextProject || value.selectedSessionId != null && !nextSession) throw new Error('The desktop engine returned an invalid workspace selection.');
     const previous = binding;
+    const changedProject = nextProject?.id !== project?.id;
+    if (changedProject) { bots = []; botsError = ''; botRequest++; }
     if (nextProject?.id !== project?.id || nextSession?.id !== previous?.sessionId) {
       if (previous) drafts.set(previous.sessionId, composer.getValue());
       clearTimeout(pollTimer);
@@ -3770,6 +3855,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       sessions: value.sessions.filter(item => id(item?.id) && id(item.name) && nextProject && item.projectId === nextProject.id)
     };
     project = nextProject;
+    if (changedProject && project && capabilities().bot_registry) void loadBots(project.id);
     if (binding?.loading && binding !== previous) void replay(binding);
     scheduleRender();
   }
@@ -3872,6 +3958,43 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
   }
 
+  async function loadBots(projectId) {
+    const request = ++botRequest;
+    try {
+      const records = await invoke('bot_list', { projectId });
+      if (!Array.isArray(records) || !records.every(bot => bot?.project === projectId && id(bot.id) && bot.id !== 'chief'
+        && id(bot.name) && Number.isSafeInteger(bot.revision) && bot.revision > 0 && typeof bot.enabled === 'boolean'
+        && ['overall', 'mission', 'worker', 'reviewer'].includes(bot.role))) throw new Error('The desktop engine returned an invalid bot list.');
+      if (request !== botRequest) return;
+      bots = records;
+      botsError = '';
+      if (focusedBotId && !botProfile(focusedBotId)) team.clearBotSelection();
+    } catch (error) {
+      if (request === botRequest) botsError = failure(error);
+    } finally {
+      if (request === botRequest) scheduleRender();
+    }
+  }
+
+  async function saveBot(draft, profile) {
+    if (!project || isBlocked()) return false;
+    changing = true;
+    try {
+      const projectId = project.id;
+      const idArgs = profile ? { botId: profile.id, revision: profile.revision } : {};
+      await invoke(profile ? 'bot_configure' : 'bot_create', { projectId, ...idArgs, draft });
+      await loadBots(projectId);
+      return true;
+    } catch (error) {
+      workspaceError = failure(error);
+      if (error?.code === 'bot_revision_changed') void loadBots(project.id);
+      return false;
+    } finally {
+      changing = false;
+      scheduleRender();
+    }
+  }
+
   async function bootstrap() {
     if (connecting) return;
     connecting = true;
@@ -3916,15 +4039,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     scope.admitting = true;
     scope.operationError = '';
     workspaceError = '';
+    const target = routeBot();
     scheduleRender();
     try {
-      const reply = await invoke('send', { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() });
+      const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
+      const reply = target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision }) : await invoke('send', args);
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
       if (binding === scope && composer.getValue() === value) composer.setValue('');
     } catch (error) {
       if (binding === scope) scope.operationError = failure(error);
+      if (target && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);
     } finally {
       scope.admitting = false;
       if (binding === scope) {
@@ -3937,7 +4063,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   async function stop() {
     const scope = binding;
     const run = latest().run;
-    if (run?.status !== 'running' || run.botId !== 'chief' || scope.cancelling || scope.stopAccepted) return;
+    if (run?.status !== 'running' || scope.cancelling || scope.stopAccepted) return;
     scope.cancelling = true;
     scope.operationError = '';
     scheduleRender();
@@ -3968,6 +4094,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (!snapshot) void bootstrap();
     else if (binding?.error) void replay(binding);
     else if (modelsError) void loadModels();
+    else if (botsError && project) void loadBots(project.id);
   });
 
   root.addEventListener('click', async event => {
@@ -4004,7 +4131,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       else if (!panel.hidden) closePanel();
     }
     if (event.key === 'Tab' && !dialog.hidden) {
-      const controls = [...dialog.querySelectorAll('button:not([disabled]),input')].filter(item => item.getClientRects().length);
+      const controls = [...dialog.querySelectorAll('button:not([disabled]),input,select,textarea')].filter(item => item.getClientRects().length);
       const end = event.shiftKey ? controls.at(0) : controls.at(-1);
       if (document.activeElement === end) { event.preventDefault(); controls.at(event.shiftKey ? -1 : 0)?.focus(); }
     }

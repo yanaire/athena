@@ -13,4 +13,8 @@ commands.allow = [
   "native_cancel",
   "native_replay",
   "native_list_reminders",
+  "native_bot_list",
+  "native_bot_create",
+  "native_bot_configure",
+  "native_bot_send",
 ]

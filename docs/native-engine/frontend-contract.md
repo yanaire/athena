@@ -10,6 +10,8 @@ The bridge lists installed Ollama models and persists project, conversation, and
 
 The host advertises the descriptive statistics capability and the selected model's tool support separately. The inspector displays a tool result only when its completion receipt matches the original run, round, and call ID. Results remains empty until there is a published artifact available to the desktop bridge.
 
+When the host advertises `bot_registry` and `bot_direct`, the Team inspector lists saved profiles for the selected project. A profile has its own local model, role, instructions, and enabled state. Selecting a saved profile puts the composer in direct mode for the current conversation. The send binds the profile ID and revision so a stale profile selection cannot route work to a different bot. Return to Chief to resume ordinary conversation. Direct runs use the same scoped cancellation and journal replay as Chief runs.
+
 ## Current desktop interface
 
 `src-tauri/src/{main,sidecar}.rs` starts the packaged host, exchanges the desktop bootstrap token and opens its loopback origin. The current web bridge is `athena-backend-handoff/athena-codex-ui/integrations/athena-host.js`; method and snapshot types live in `task-manager.d.ts` in the same directory. Preserve desktop token, origin and request-body validation in any replacement.

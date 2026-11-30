@@ -67,6 +67,7 @@
       singleAgent: engineKind !== 'disconnected',
       multiBotDelegation: isLegacy ? true : has('multi_bot_delegation'),
       botRegistry: has('bot_registry'),
+      botDirect: has('bot_direct'),
       mentionRouting: has('mention_routing'),
       steering: has('steer_run'),
       scheduler: has('scheduler'),

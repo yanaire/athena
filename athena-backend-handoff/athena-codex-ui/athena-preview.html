@@ -5248,6 +5248,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       singleAgent: engineKind !== 'disconnected',
       multiBotDelegation: isLegacy ? true : has('multi_bot_delegation'),
       botRegistry: has('bot_registry'),
+      botDirect: has('bot_direct'),
       mentionRouting: has('mention_routing'),
       steering: has('steer_run'),
       scheduler: has('scheduler'),
@@ -14340,7 +14341,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           label.textContent = 'Bot request';
         } else if (entry.speakerBotId && entry.speakerBotId !== 'chief') {
           label.className = 'ac-speaker-heading';
-          label.textContent = 'Research bot';
+          label.textContent = entry.speakerBotName || 'Research bot';
         } else if (entry.role === 'assistant' && typeof window.AthenaResearchTeam?.botMarkHTML === 'function') {
           label.className = 'ac-speaker-heading';
           label.innerHTML = '<span class="ac-speaker-avatar" aria-hidden="true">' + window.AthenaResearchTeam.botMarkHTML({ id: 'chief', role: 'researcher' }, 'done', 20) + '</span><span>Athena</span><small class="ac-speaker-role">Chief</small>';
@@ -14486,6 +14487,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           if (row && row.parentElement !== node) node.appendChild(row);
         } else {
           const body = node.querySelector('.ac-stream-text');
+          if (entry.speakerBotId && entry.speakerBotId !== 'chief') node.querySelector('.ac-speaker-heading').textContent = entry.speakerBotName || 'Research bot';
           const prevRaw = rawTextCache.get(node);
           if (prevRaw !== entry.text) {
             rawTextCache.set(node, entry.text);
@@ -14640,7 +14642,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       tools.clear();
       entries = (snapshot.messages || []).map(message => ({
         key: message.id, kind: 'message', role: message.role, text: message.text,
-        speakerBotId: message.speakerBotId, botRequest: message.role === 'user' && message.botId !== 'chief',
+        speakerBotId: message.speakerBotId, speakerBotName: message.speakerBotName,
+        botRequest: message.role === 'user' && message.botId !== 'chief',
         partial: message.partial, order: message.seq, athena: owner(message)
       }));
       for (const tool of snapshot.tools || []) {
@@ -17066,7 +17069,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
   function computeBotState(bot, snapshot, caps) {
     const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
-    const runStatus = snapshot?.run?.status || 'idle';
+    const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
+    const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
       if (runStatus === 'running') return { status: 'working', label: caps?.multiBotDelegation ? 'Coordinating' : 'Running' };
       if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting' };
@@ -17075,6 +17079,14 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       if (runStatus === 'interrupted') return { status: 'stopped', label: 'Interrupted' };
       if (runStatus === 'succeeded' && tasks.length) return { status: 'done', label: caps?.multiBotDelegation ? 'Coordinated' : 'Completed' };
       return { status: 'waiting', label: bot.caption };
+    }
+    if (bot.nativeProfile) {
+      if (runStatus === 'running') return { status: 'working', label: 'Running' };
+      if (runStatus === 'failed' || runStatus === 'cancelled' || runStatus === 'interrupted') return { status: 'stopped', label: runStatus === 'failed' ? 'Needs attention' : runStatus === 'cancelled' ? 'Cancelled' : 'Interrupted' };
+      if (!bot.enabled) return { status: 'waiting', label: 'Disabled' };
+      if (!bot.model) return { status: 'waiting', label: 'Choose a model' };
+      if (runStatus === 'succeeded') return { status: 'done', label: 'Completed' };
+      return { status: 'waiting', label: bot.model };
     }
     // Per PR #40: On single-agent Native M1, never infer specialist bot execution from task titles.
     if (caps?.engineKind === 'native-m1' && !caps.multiBotDelegation) {
@@ -17120,8 +17132,16 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     let destroyed = false;
 
     const currentCaps = () => getCapabilities(lastSnapshot);
-    const canManageBots = () => currentCaps().engineKind !== 'native-m1' || currentCaps().botRegistry;
-    const allBots = () => canManageBots() ? [...BUILTIN_BOTS, ...customBots] : BUILTIN_BOTS;
+    const canManageBots = () => currentCaps().engineKind !== 'native-m1' || (currentCaps().botRegistry && !!lastSnapshot.projectId);
+    const managedBots = () => currentCaps().engineKind === 'native-m1' && currentCaps().botRegistry;
+    const allBots = () => {
+      if (managedBots()) return [BUILTIN_BOTS[0], ...(lastSnapshot.bots || []).map(bot => ({
+        ...bot, nativeProfile: true,
+        role: ({ reviewer: 'reviewer', worker: 'analyst', mission: 'researcher', overall: 'researcher' })[bot.role],
+        profileRole: bot.role
+      }))];
+      return canManageBots() ? [...BUILTIN_BOTS, ...customBots] : BUILTIN_BOTS;
+    };
 
     function syncRootDataset() {
       const caps = currentCaps();
@@ -17153,11 +17173,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const caps = currentCaps();
       sidebarHost.innerHTML = '<div class="ac-sidebar-label art-team-heading"><span>Research Team</span>'
         + (canManageBots() ? '<button type="button" class="ac-icon-button cursor-interaction" data-art-action="create-bot" aria-label="Create or configure research bot" title="Create or configure bot">' + icon('plus') + '</button>' : '') + '</div>'
-        + '<div class="art-bot-list" role="list" aria-label="Research bots">'
+        + '<div class="art-bot-list" role="' + (managedBots() ? 'group' : 'list') + '" aria-label="Research bots">'
         + bots.map(bot => {
           const st = computeBotState(bot, lastSnapshot, caps);
           const selected = activeBotId === bot.id;
-          return '<button type="button" role="listitem" class="art-bot-item cursor-interaction' + (selected ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '" aria-pressed="' + selected + '" title="' + esc(bot.name + ' · ' + st.label) + '">'
+          return '<button type="button"' + (managedBots() ? '' : ' role="listitem"') + ' class="art-bot-item cursor-interaction' + (selected ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '" aria-pressed="' + selected + '" title="' + esc(bot.name + ' · ' + st.label) + '">'
             + '<span class="art-bot-avatar">' + avatarHTML(bot, st.status, 24) + '</span>'
             + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small data-art-state="' + st.status + '">' + esc(st.label) + '</small></span>'
             + (st.status === 'working' ? '<span class="art-live-dot" aria-hidden="true"></span>' : '')
@@ -17178,7 +17198,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       if (!bot) { activeBotId = null; directBanner.hidden = true; return; }
       const caps = currentCaps();
       const st = computeBotState(bot, lastSnapshot, caps);
-      const routingNote = caps.mentionRouting
+      const routingNote = caps.botDirect && bot.nativeProfile
+        ? bot.enabled && bot.model ? 'Send this message to ' + bot.name + ' · ' + bot.model : 'This bot needs an enabled profile and a local model.'
+        : caps.mentionRouting
         ? 'Direct routing active via connected host.'
         : caps.connected
           ? 'Display focus only · Bot routing is not connected yet; prompts are handled by Chief.'
@@ -17190,7 +17212,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         + '<small>' + esc(st.label + ' · ' + routingNote) + '</small></div>'
         + '<div class="art-direct-actions">'
         + (canManageBots() ? '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="bot-settings">' + icon('sliders-horizontal') + '<span>Configure role</span></button>' : '')
-        + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="exit-direct">' + icon('users') + '<span>Team chat</span></button>'
+        + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="exit-direct">' + icon('users') + '<span>' + (caps.botDirect ? 'Back to Chief' : 'Team chat') + '</span></button>'
         + '</div></div>';
       options.icons?.();
     }
@@ -17215,7 +17237,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       for (const task of tasks) {
         if (!task?.id || seenTasks.has(task.id)) continue;
         seenTasks.add(task.id);
-        const owner = caps.engineKind === 'native-m1' ? BUILTIN_BOTS[0] : matchBotForTask(task, BUILTIN_BOTS);
+        const owner = caps.engineKind === 'native-m1'
+          ? bots.find(bot => bot.id === task.botId) || (task.botId ? { name: 'Research bot', role: 'researcher' } : BUILTIN_BOTS[0])
+          : matchBotForTask(task, BUILTIN_BOTS);
         const title = window.AthenaActivityLabels?.task?.(task, tasks, 'Research task') || 'Research task';
         const taskArtifacts = artifacts.filter(a => a.taskId === task.id);
         collabRows.push({ task, owner, title, taskArtifacts });
@@ -17229,12 +17253,12 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         + botStates.map(({ bot, state }) => '<button type="button" class="art-team-card cursor-interaction' + (activeBotId === bot.id ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '">'
           + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 26) + '</span>'
           + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small>' + esc(state.label) + '</small></span>'
-          + '<span class="art-status-pill" data-state="' + state.status + '">' + (isNative && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
+          + '<span class="art-status-pill" data-state="' + state.status + '">' + (bot.nativeProfile && !bot.enabled ? 'Disabled' : isNative && !caps.botRegistry && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
           + '</button>').join('')
         + '</div></section>'
 
         + '<section class="art-inspector-section">'
-        + '<header class="art-inspector-subhead"><h3>' + (isNative ? 'Chief activity' : 'Workflow overview') + '</h3><button type="button" class="art-link-btn cursor-interaction" data-inspector-tab="flow">' + (isNative ? 'Open run history' : 'Open DAG') + icon('arrow-up-right') + '</button></header>'
+        + '<header class="art-inspector-subhead"><h3>' + (isNative ? 'Recorded runs' : 'Workflow overview') + '</h3><button type="button" class="art-link-btn cursor-interaction" data-inspector-tab="flow">' + (isNative ? 'Open run history' : 'Open DAG') + icon('arrow-up-right') + '</button></header>'
         + (collabRows.length
           ? '<div class="art-collab-list">' + collabRows.slice(0, 6).map(({ task, owner, title, taskArtifacts }) =>
             '<div class="art-collab-item">'
@@ -17357,7 +17381,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     }
 
     function selectBot(botId) {
-      if (activeBotId === botId) activeBotId = null;
+      if (activeBotId === botId || managedBots() && botId === 'chief') activeBotId = null;
       else activeBotId = botId;
       syncRootDataset();
       renderSidebar();
@@ -17367,6 +17391,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         const bot = allBots().find(b => b.id === activeBotId);
         if (bot) options.onSelectBot?.(bot);
       }
+      options.onBotFocusChange?.();
     }
 
     function clearBotSelection() {
@@ -17376,6 +17401,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       renderSidebar();
       renderDirectBanner();
       renderTeamInspector();
+      options.onBotFocusChange?.();
     }
 
     root.addEventListener('click', event => {
@@ -17388,8 +17414,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const actionBtn = event.target.closest('[data-art-action]');
       if (actionBtn && root.contains(actionBtn)) {
         const act = actionBtn.dataset.artAction;
-        if (act === 'create-bot') { openCreateBotDialog(); return; }
+        if (act === 'create-bot') { if (managedBots()) options.onCreateBot?.(); else openCreateBotDialog(); return; }
         if (act === 'exit-direct') { clearBotSelection(); return; }
+        if (act === 'bot-settings' && managedBots()) { options.onConfigureBot?.(activeBotId); return; }
         if (act === 'bot-settings' || act === 'open-model-settings') { options.closeDialog?.(); options.openSettings?.('models'); return; }
       }
       const inspectorBtn = event.target.closest('[data-inspector-tab]');

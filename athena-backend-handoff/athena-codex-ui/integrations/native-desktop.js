@@ -14,16 +14,24 @@
   const empty = projector().getState();
   const drafts = new Map();
   let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
+  let bots = [], botsError = '', botRequest = 0, focusedBotId = null;
   let connecting = false, changing = false, listing = false, listening = false;
-  let panelTab = 'team', dialogSubmit = null, dialogOpener = null, leftOpen = root.clientWidth > 600;
+  let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
   let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
   const pendingIcons = { querySelectorAll: selector => qa(selector + ':not(svg)') };
   const icons = () => window.lucide.createIcons({ root: pendingIcons, attrs: { 'aria-hidden': 'true' } });
   const capabilities = () => snapshot?.capabilities || {};
   const latest = () => binding?.projector.getState() || empty;
-  const runActor = run => run?.botId && run.botId !== 'chief' ? 'Research bot' : 'Chief';
+  const botProfile = botId => bots.find(bot => bot.id === botId);
+  const routeBot = () => capabilities().bot_direct ? botProfile(focusedBotId) : null;
+  const runActor = run => run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
-  const canSend = () => !!(capabilities().streaming && binding && !binding.loading && !binding.error && !changing && project?.model && models.includes(project.model));
+  const canSend = () => {
+    const target = routeBot();
+    const model = target ? target.model : project?.model;
+    return !!(capabilities().streaming && binding && !binding.loading && !binding.error && !changing &&
+      (!target || target.enabled) && model && models.includes(model));
+  };
   const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
   const button = (label, cls = 'ac-button cursor-interaction') => {
     const element = document.createElement('button');
@@ -85,7 +93,10 @@
   const team = window.AthenaResearchTeam.mount(root, {
     icons, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
     onLayoutChange() { layout.refresh(); syncOverlay(); },
-    onSelectBot() { q('#ac-prompt-input')?.focus({ preventScroll: true }); }
+    onSelectBot() { q('#ac-prompt-input')?.focus({ preventScroll: true }); },
+    onBotFocusChange() { focusedBotId = team.getActiveBot()?.id ?? null; scheduleRender(); },
+    onCreateBot() { showBotEditor(); },
+    onConfigureBot(id) { const bot = botProfile(id); if (bot) showBotEditor(bot); }
   });
   window.AthenaControls.tooltip(root);
   const theme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -152,7 +163,7 @@
     const creatingProject = kind === 'project';
     if (isBlocked() || (creatingProject ? !capabilities().projects : !project || !capabilities().sessions)) return;
     dialogOpener = document.activeElement;
-    dialogSubmit = creatingProject ? 'create_project' : 'create_session';
+    const command = creatingProject ? 'create_project' : 'create_session';
     if (root.clientWidth <= 600) toggleSidebar(false);
     const input = node('input', '', 'ac-select');
     input.id = 'ac-native-name';
@@ -160,37 +171,78 @@
     input.maxLength = 120;
     const label = node('label', creatingProject ? 'Project name' : 'Conversation name', 'ac-field-label');
     label.htmlFor = input.id;
+    openEditor(creatingProject ? 'New project' : 'New conversation', [label, input], 'Create', async () => {
+      const name = input.value.trim();
+      if (!name) return false;
+      return changeSelection(command, creatingProject ? { name } : { projectId: project.id, name });
+    });
+  }
+
+  function openEditor(title, elements, action, save) {
     const error = node('p', '', 'ac-project-empty');
     error.setAttribute('role', 'alert');
-    q('#ac-dialog-content').replaceChildren(label, input, error);
-    q('#ac-dialog-title').textContent = creatingProject ? 'New project' : 'New conversation';
     const primary = q('#ac-dialog-primary');
+    q('#ac-dialog-title').textContent = title;
+    q('#ac-dialog-content').replaceChildren(...elements, error);
+    primary.textContent = action;
     primary.hidden = false;
     primary.disabled = false;
-    primary.textContent = 'Create';
+    const input = q('#ac-dialog-content input');
     const submit = async () => {
-      const name = input.value.trim();
-      if (!name) { input.focus(); return; }
+      workspaceError = '';
       primary.disabled = true;
-      const success = await changeSelection(dialogSubmit, creatingProject ? { name } : { projectId: project.id, name });
-      if (success) { closeDialog(); composer.focus(); }
+      if (await save()) { closeDialog(); composer.focus(); }
       else {
-        error.textContent = workspaceError;
+        error.textContent = workspaceError || 'Enter a name.';
         primary.disabled = false;
-        input.focus();
+        input?.focus();
       }
     };
     primary.onclick = submit;
-    input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(); } });
+    input?.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(); } });
     dialog.hidden = false;
     syncOverlay();
-    input.focus();
+    input?.focus();
+  }
+
+  function showBotEditor(bot = null) {
+    if (isBlocked() || !project || !capabilities().bot_registry) return;
+    dialogOpener = document.activeElement;
+    if (root.clientWidth <= 600) toggleSidebar(false);
+    const field = (tag, title, value) => {
+      const control = node(tag, '', 'ac-select');
+      control.id = 'ac-bot-' + title.toLowerCase().replaceAll(' ', '-');
+      const label = node('label', title, 'ac-field-label');
+      label.htmlFor = control.id;
+      if (value != null) control.value = value;
+      return [label, control];
+    };
+    const [nameLabel, name] = field('input', 'Bot name', bot?.name);
+    name.maxLength = 120;
+    const [roleLabel, role] = field('select', 'Bot role');
+    role.append(...[['overall', 'Overall'], ['mission', 'Mission'], ['worker', 'Worker'], ['reviewer', 'Reviewer']].map(([id, text]) => new Option(text, id)));
+    role.value = bot?.role || 'worker';
+    const [instructionsLabel, instructions] = field('textarea', 'Bot instructions', bot?.instructions);
+    instructions.rows = 3;
+    const [modelLabel, model] = field('select', 'Bot model');
+    model.append(new Option(bot?.model && !models.includes(bot.model) ? 'Keep ' + bot.model + ' (unavailable)' : 'Choose later', ''), ...models.map(tag => new Option(tag, tag)));
+    model.value = models.includes(bot?.model) ? bot.model : '';
+    const [enabledLabel, enabled] = field('input', 'Bot enabled');
+    enabled.type = 'checkbox';
+    enabled.checked = bot?.enabled ?? true;
+    openEditor(bot ? 'Configure bot' : 'New bot', [
+      nameLabel, name, roleLabel, role, modelLabel, model, instructionsLabel, instructions, enabledLabel, enabled
+    ], bot ? 'Save changes' : 'Create bot', async () => {
+      if (!name.value.trim()) return false;
+      const draft = { name: name.value.trim(), role: role.value, instructions: instructions.value, enabled: enabled.checked,
+        model: model.value && model.value !== bot?.model ? model.value : null };
+      return saveBot(draft, bot);
+    });
   }
 
   function closeDialog() {
     if (changing) return;
     dialog.hidden = true;
-    dialogSubmit = null;
     syncOverlay();
     if (dialogOpener?.isConnected && dialogOpener.getClientRects().length) dialogOpener.focus();
     else composer.focus();
@@ -258,7 +310,7 @@
   function renderWorkbench(state) {
     if (panelTab !== 'flow' && panelTab !== 'results') return;
     const host = q('#ac-workbench-slot');
-    const signature = JSON.stringify([panelTab, state.run, state.tasks, state.tools.map(tool => [tool.key, tool.status])]);
+    const signature = JSON.stringify([panelTab, state.run, runActor(state.run), state.tasks, state.tools.map(tool => [tool.key, tool.status])]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
     const area = node('div', '', 'art-inspector-scroll');
@@ -297,7 +349,8 @@
     const state = latest();
     const active = runActive(state);
     const session = snapshot?.sessions.find(item => item.id === binding?.sessionId);
-    const error = workspaceError || binding?.error || binding?.operationError || modelsError;
+    const target = routeBot();
+    const error = workspaceError || binding?.error || binding?.operationError || modelsError || botsError;
     const base = !snapshot ? (connecting ? 'Connecting to the desktop engine…' : 'Desktop engine unavailable')
       : !project ? 'Create a project to get started.'
         : !session ? 'Start a conversation in this project.'
@@ -306,6 +359,8 @@
               : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
                 : state.run?.status === 'cancelled' ? 'Run cancelled'
                   : state.run?.status === 'interrupted' ? 'Run interrupted'
+                    : target ? !target.enabled ? 'This bot is disabled.' : !target.model ? 'Choose a local model for ' + target.name
+                      : !models.includes(target.model) ? 'The bot model is unavailable.' : 'Direct to ' + target.name + ' · ' + target.model
                     : !project.model ? 'Choose a local model to send a message.'
                       : !models.includes(project.model) ? 'The project model is unavailable.'
                         : 'Local desktop engine';
@@ -317,14 +372,14 @@
     emptyMessage.hidden = !!(state.messages.length || active || binding?.loading);
     set(emptyMessage, session ? binding.error ? 'Conversation history unavailable.' : 'No messages yet.' : !snapshot ? base : project ? 'Start a conversation to begin.' : 'Create your first project.');
     set(issueText, error || '');
-    retry.hidden = !!snapshot && !binding?.error && !modelsError;
+    retry.hidden = !!snapshot && !binding?.error && !modelsError && !botsError;
     issue.hidden = !error;
     root.dataset.projectId = project?.id || '';
     root.dataset.sessionId = session?.id || '';
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
-    const canStop = capabilities().cancellation === true && state.run?.botId === 'chief' && state.run.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
+    const canStop = capabilities().cancellation === true && (state.run?.botId === 'chief' || capabilities().bot_direct) && state.run?.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
     const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : runActor(state.run) + ' is working';
     const nextBusy = JSON.stringify([active, canStop, busyLabel, canSend(), binding?.retryStop]);
     if (nextBusy !== busySignature) {
@@ -332,11 +387,12 @@
       composer.setBusy(active, active ? busyLabel : undefined, { canStop, retryStop: binding?.retryStop });
       if (binding) binding.retryStop = false;
     }
-    const view = { ...nativeEngine, ...snapshot, ...state, activeModel: project?.model, modelTools: project?.modelTools,
-      run: state.run?.botId === 'chief' ? state.run : null, tasks: state.tasks.filter(task => task.botId === 'chief') };
-    const signature = JSON.stringify([view.capabilities, view.activeModel, view.modelTools, view.run?.id, view.run?.status, view.tasks]);
+    const modelScope = target || project;
+    const view = { ...nativeEngine, ...snapshot, ...state, projectId: project?.id || null,
+      bots, activeModel: modelScope?.model, modelTools: modelScope?.modelTools && (!target || target.enabled) };
+    const signature = JSON.stringify([view.capabilities, view.projectId, view.activeModel, view.modelTools, view.run?.id, view.run?.status, view.tasks, bots]);
     if (signature !== teamSignature) { teamSignature = signature; team.update(view); }
-    transcript.native(state);
+    transcript.native({ ...state, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
     renderWorkbench(state);
     icons();
     if (active && !pollTimer && binding && !binding.loading) {
@@ -353,6 +409,8 @@
     const nextSession = value.sessions.find(item => id(item?.id) && id(item.name) && item.id === value.selectedSessionId && nextProject && item.projectId === nextProject.id) || null;
     if (value.selectedProjectId != null && !nextProject || value.selectedSessionId != null && !nextSession) throw new Error('The desktop engine returned an invalid workspace selection.');
     const previous = binding;
+    const changedProject = nextProject?.id !== project?.id;
+    if (changedProject) { bots = []; botsError = ''; botRequest++; }
     if (nextProject?.id !== project?.id || nextSession?.id !== previous?.sessionId) {
       if (previous) drafts.set(previous.sessionId, composer.getValue());
       clearTimeout(pollTimer);
@@ -371,6 +429,7 @@
       sessions: value.sessions.filter(item => id(item?.id) && id(item.name) && nextProject && item.projectId === nextProject.id)
     };
     project = nextProject;
+    if (changedProject && project && capabilities().bot_registry) void loadBots(project.id);
     if (binding?.loading && binding !== previous) void replay(binding);
     scheduleRender();
   }
@@ -473,6 +532,43 @@
     }
   }
 
+  async function loadBots(projectId) {
+    const request = ++botRequest;
+    try {
+      const records = await invoke('bot_list', { projectId });
+      if (!Array.isArray(records) || !records.every(bot => bot?.project === projectId && id(bot.id) && bot.id !== 'chief'
+        && id(bot.name) && Number.isSafeInteger(bot.revision) && bot.revision > 0 && typeof bot.enabled === 'boolean'
+        && ['overall', 'mission', 'worker', 'reviewer'].includes(bot.role))) throw new Error('The desktop engine returned an invalid bot list.');
+      if (request !== botRequest) return;
+      bots = records;
+      botsError = '';
+      if (focusedBotId && !botProfile(focusedBotId)) team.clearBotSelection();
+    } catch (error) {
+      if (request === botRequest) botsError = failure(error);
+    } finally {
+      if (request === botRequest) scheduleRender();
+    }
+  }
+
+  async function saveBot(draft, profile) {
+    if (!project || isBlocked()) return false;
+    changing = true;
+    try {
+      const projectId = project.id;
+      const idArgs = profile ? { botId: profile.id, revision: profile.revision } : {};
+      await invoke(profile ? 'bot_configure' : 'bot_create', { projectId, ...idArgs, draft });
+      await loadBots(projectId);
+      return true;
+    } catch (error) {
+      workspaceError = failure(error);
+      if (error?.code === 'bot_revision_changed') void loadBots(project.id);
+      return false;
+    } finally {
+      changing = false;
+      scheduleRender();
+    }
+  }
+
   async function bootstrap() {
     if (connecting) return;
     connecting = true;
@@ -517,15 +613,18 @@
     scope.admitting = true;
     scope.operationError = '';
     workspaceError = '';
+    const target = routeBot();
     scheduleRender();
     try {
-      const reply = await invoke('send', { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() });
+      const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
+      const reply = target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision }) : await invoke('send', args);
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
       if (binding === scope && composer.getValue() === value) composer.setValue('');
     } catch (error) {
       if (binding === scope) scope.operationError = failure(error);
+      if (target && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);
     } finally {
       scope.admitting = false;
       if (binding === scope) {
@@ -538,7 +637,7 @@
   async function stop() {
     const scope = binding;
     const run = latest().run;
-    if (run?.status !== 'running' || run.botId !== 'chief' || scope.cancelling || scope.stopAccepted) return;
+    if (run?.status !== 'running' || scope.cancelling || scope.stopAccepted) return;
     scope.cancelling = true;
     scope.operationError = '';
     scheduleRender();
@@ -569,6 +668,7 @@
     if (!snapshot) void bootstrap();
     else if (binding?.error) void replay(binding);
     else if (modelsError) void loadModels();
+    else if (botsError && project) void loadBots(project.id);
   });
 
   root.addEventListener('click', async event => {
@@ -605,7 +705,7 @@
       else if (!panel.hidden) closePanel();
     }
     if (event.key === 'Tab' && !dialog.hidden) {
-      const controls = [...dialog.querySelectorAll('button:not([disabled]),input')].filter(item => item.getClientRects().length);
+      const controls = [...dialog.querySelectorAll('button:not([disabled]),input,select,textarea')].filter(item => item.getClientRects().length);
       const end = event.shiftKey ? controls.at(0) : controls.at(-1);
       if (document.activeElement === end) { event.preventDefault(); controls.at(event.shiftKey ? -1 : 0)?.focus(); }
     }

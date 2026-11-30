@@ -313,7 +313,11 @@ fn main() -> Result<()> {
             native::native_send,
             native::native_cancel,
             native::native_replay,
-            native::scheduler::native_list_reminders
+            native::scheduler::native_list_reminders,
+            native::bots::native_bot_list,
+            native::bots::native_bot_create,
+            native::bots::native_bot_configure,
+            native::bots::native_bot_send
         ])
         .setup(|app| {
             if let Err(error) = startup(app) {
