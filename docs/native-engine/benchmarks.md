@@ -40,3 +40,7 @@ Three alternating samples per engine completed on Linux x86_64 with Node 24.22.3
 | Process lifetime peak RSS | 15.0 MiB | 168.1 MiB |
 
 The kernel's process-lifetime RSS can include the Python launcher's footprint before exec. In particular, the identical native high-water value in all three runs limits the resolution of that measurement for the smaller executable. Sample counts here support a smoke baseline. Re-run on the target platform and timing conditions for release comparisons.
+
+## Concurrent cold sessions
+
+Pass `--parallel 4` to run four independent CLI sessions together with a separate loopback listener and private store per session. A barrier releases all four fresh processes. Makespan runs from the earliest launch to the last turn exit. Every session verifies its replay after all turn processes finish. The reported throughput measures independent single-turn sessions and excludes replay. The Team coordinator, shared model hardware and a long-running server have different contention patterns.

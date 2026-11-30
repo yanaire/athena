@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Compare a cold native CLI turn with Athena's legacy Pi session adapter."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import json
 import os
 import platform
@@ -139,7 +141,7 @@ def run_process(command, cwd, env):
     return start, first, end, peak
 
 
-def sample(engine, args, server):
+def sample(engine, args, server, cohort=None):
     with tempfile.TemporaryDirectory(prefix="athena-bench-") as data:
         endpoint = f"http://127.0.0.1:{server.server_port}"
         env = {key: os.environ[key] for key in
@@ -159,7 +161,14 @@ def sample(engine, args, server):
             replay = base + ["replay", data, PROMPT]
 
         server.calls.clear()
+        if cohort:
+            cohort["barrier"].wait(timeout=65)
         start, first, end, peak = run_process(run, cwd, env)
+        if cohort:
+            # Keep the verification process out of every measured turn.
+            with cohort["lock"]:
+                cohort["intervals"].append((start, end))
+            cohort["barrier"].wait(timeout=65)
         if len(server.calls) != 1:
             raise RuntimeError("Expected one model request for the benchmark turn")
         received, sending, tools = server.calls[0]
@@ -181,25 +190,46 @@ def main():
     parser.add_argument("--legacy-root", type=Path, help="Node 24 checkout with npm ci installed")
     parser.add_argument("--native", type=Path, help="Path to a built release binary")
     parser.add_argument("--runs", type=int, default=3, choices=range(1, 101), metavar="1..100")
+    parser.add_argument("--parallel", type=int, choices=range(1, 9), default=1,
+                        metavar="1..8", help="Independent fresh sessions in each timed cohort")
     args = parser.parse_args()
     args.native = args.native or args.root / "target/release" / ("athena-native.exe" if os.name == "nt" else "athena-native")
     args.legacy_root = args.legacy_root or args.root
     engines = ["native", "legacy"] if args.engine == "both" else [args.engine]
     samples = []
-    with ThreadingHTTPServer(("127.0.0.1", 0), ModelFixture) as server:
-        server.calls = []
-        worker = threading.Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        try:
-            for trial in range(args.runs):
-                for engine in (engines if trial % 2 == 0 else reversed(engines)):
-                    samples.append({"trial": trial + 1, **sample(engine, args, server)})
-        finally:
-            server.shutdown()
-            worker.join()
+    groups = []
+    with ExitStack() as stack:
+        servers = []
+        for _ in range(args.parallel):
+            server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), ModelFixture))
+            server.calls = []
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            stack.callback(worker.join)
+            stack.callback(server.shutdown)
+            servers.append(server)
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=args.parallel))
+        for trial in range(args.runs):
+            for engine in (engines if trial % 2 == 0 else reversed(engines)):
+                if args.parallel == 1:
+                    samples.append({"trial": trial + 1, **sample(engine, args, servers[0])})
+                    continue
+                cohort = {"barrier": threading.Barrier(args.parallel), "intervals": [], "lock": threading.Lock()}
+                def measured(endpoint):
+                    try:
+                        return sample(engine, args, endpoint, cohort)
+                    except Exception:
+                        cohort["barrier"].abort()
+                        raise
+                for index, result in enumerate(pool.map(measured, servers), 1):
+                    samples.append({"trial": trial + 1, "session": index, **result})
+                duration = max(end for _, end in cohort["intervals"]) - min(start for start, _ in cohort["intervals"])
+                groups.append({"trial": trial + 1, "engine": engine, "sessions": args.parallel,
+                               "makespan_ms": ms(duration), "turns_per_second": round(args.parallel / duration, 3)})
     print(json.dumps({"scenario": "one cold text turn, one cold restore",
                       "model_source": "loopback protocol fixture", "platform": platform.platform(),
                       "architecture": platform.machine(), "fixture_delay_ms": ms(DELAY),
+                      "parallel_sessions": args.parallel, "cohorts": groups,
                       "unmeasured": {"idle_rss_bytes": None, "tool_overhead_ms": None,
                                      "concurrent_agents": None, "installer_bytes": None,
                                      "live_model_latency_ms": None}, "samples": samples}, indent=2))
