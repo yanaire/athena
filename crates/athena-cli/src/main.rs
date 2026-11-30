@@ -14,6 +14,7 @@ mod tool_cmd;
 use athena_core::{EngineError, Event, Provider};
 use athena_providers::{
     Anthropic, BoundBearer, ChatCompletionsPreset, Gemini, Ollama, OpenAiCompatible,
+    OpenAiResponses,
 };
 use athena_runtime::{run, run_project, CancellationToken, Limits, RunInput};
 use athena_storage::{DesktopStore, Store};
@@ -52,6 +53,8 @@ enum ProviderKind {
     OpenAiCompatible,
     #[value(name = "openai-chat-completions", alias = "openai")]
     OpenAiChatCompletions,
+    #[value(name = "openai-responses")]
+    OpenAiResponses,
     Azure,
     #[value(name = "openrouter")]
     OpenRouter,
@@ -70,6 +73,7 @@ enum ProviderKind {
 enum ConfiguredProvider {
     Ollama(Ollama),
     OpenAiCompatible(OpenAiCompatible),
+    OpenAiResponses(OpenAiResponses),
     Anthropic(Anthropic),
     Gemini(Gemini),
 }
@@ -164,7 +168,7 @@ impl ConfiguredProvider {
             ProviderKind::LlamaCpp => compatible(ChatCompletionsPreset::LlamaCpp),
             ProviderKind::LmStudio => compatible(ChatCompletionsPreset::LmStudio),
             ProviderKind::MlxLm => compatible(ChatCompletionsPreset::MlxLm),
-            ProviderKind::Anthropic | ProviderKind::Gemini => {
+            ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::OpenAiResponses => {
                 if endpoint.is_some() || api_key_origin.is_some() {
                     return Err(EngineError::new(
                         "invalid_endpoint",
@@ -177,10 +181,13 @@ impl ConfiguredProvider {
                         "Choose the provider API key explicitly with --api-key-env.",
                     )
                 })?)?;
-                if matches!(kind, ProviderKind::Anthropic) {
-                    Ok(Self::Anthropic(Anthropic::new(&key)?))
-                } else {
-                    Ok(Self::Gemini(Gemini::new(&key)?))
+                match kind {
+                    ProviderKind::Anthropic => Anthropic::new(&key).map(Self::Anthropic),
+                    ProviderKind::Gemini => Gemini::new(&key).map(Self::Gemini),
+                    ProviderKind::OpenAiResponses => {
+                        OpenAiResponses::new(&key).map(Self::OpenAiResponses)
+                    }
+                    _ => unreachable!(),
                 }
             }
         }
@@ -190,6 +197,7 @@ impl ConfiguredProvider {
         match self {
             Self::Ollama(provider) => provider,
             Self::OpenAiCompatible(provider) => provider,
+            Self::OpenAiResponses(provider) => provider,
             Self::Anthropic(provider) => provider,
             Self::Gemini(provider) => provider,
         }
@@ -372,6 +380,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
         Command::Models => match configure()? {
             ConfiguredProvider::Ollama(provider) => write_json(&provider.models().await?),
             ConfiguredProvider::OpenAiCompatible(provider) => write_json(&provider.models().await?),
+            ConfiguredProvider::OpenAiResponses(provider) => write_json(&provider.models().await?),
             ConfiguredProvider::Anthropic(provider) => write_json(&provider.models().await?),
             ConfiguredProvider::Gemini(provider) => write_json(&provider.models().await?),
         },
@@ -380,6 +389,9 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
                 write_json(&provider.capabilities(&model).await?)
             }
             ConfiguredProvider::OpenAiCompatible(provider) => {
+                write_json(&provider.capabilities(&model)?)
+            }
+            ConfiguredProvider::OpenAiResponses(provider) => {
                 write_json(&provider.capabilities(&model)?)
             }
             ConfiguredProvider::Anthropic(provider) => write_json(&provider.capabilities(&model)?),

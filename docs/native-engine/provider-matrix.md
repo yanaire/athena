@@ -4,7 +4,8 @@
 | --- | --- | --- |
 | `ollama` | Loopback native Ollama API. Lists installed local models, reads advertised capabilities, streams text and tools, and reports usage when present. | Local HTTP contract fixtures and a real Ollama inference run. [M1 verification](m1-validation.md) |
 | `openai-compatible` | Explicit Chat Completions API base. Lists IDs through `GET models` and streams text and function calls through `POST chat/completions`. Sends messages, tool definitions and correlated tool results. Reports token counts when the stream supplies them. | Local HTTP contract fixtures cover protocol behavior. Each service and model has its own feature support and availability. [M1 verification](m1-validation.md) |
-| `openai-chat-completions` | Chat Completions at `https://api.openai.com/v1/`. Alias `openai`. | Loopback fixtures. Responses API, Codex and ChatGPT sign-in require separate implementations. [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat) |
+| `openai-chat-completions` | Chat Completions at `https://api.openai.com/v1/`. Alias `openai`. | Loopback fixtures. Codex and ChatGPT sign-in require separate implementations. [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat) |
+| `openai-responses` | Official OpenAI Responses at `https://api.openai.com/v1/`. Streams public text and client functions, correlates tool outputs, and reads usage from the completed response. | Scripted local HTTP fixtures and offline CLI credential/origin tests. Live accounts and model capabilities remain unverified. [Responses streaming events](https://developers.openai.com/api/reference/resources/responses/streaming-events) |
 | `azure` | Azure OpenAI v1 Chat Completions at an explicitly bound public Azure resource. Uses the `api-key` header and sends the deployment name in the JSON `model` field. | Local wire fixtures and offline origin-binding tests. Live Azure resources, deployments, and accounts remain unverified. [Microsoft v1 Chat Completions](https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/azureopenai/chat) · [Azure deployment routing](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle) |
 | `openrouter` | Chat Completions at `https://openrouter.ai/api/v1/`. | Loopback fixtures. Model-specific parameters and reasoning replay vary by upstream. [OpenRouter Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion) |
 | `deepseek` | Chat Completions at `https://api.deepseek.com/`. Disables thinking mode to allow client tool continuations using standard messages. | Loopback fixtures. [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion) · [Thinking mode](https://api-docs.deepseek.com/guides/thinking_mode) |
@@ -19,6 +20,17 @@
 Each Chat Completions selection supports SSE `data:` events and requires a finish reason and a complete `[DONE]` event before it returns tool calls or commits a completed turn. The adapter requests `stream_options.include_usage` except where noted in the table. If the stream omits usage, a run with a token budget stops when it receives the unmetered turn. The `capabilities` command reports adapter support and sets `model_capabilities_verified` to `false`. Use `--no-tools` for a model that serves text only. Image input, structured output, adjustable reasoning and price tracking require separate support. A `models` response establishes which IDs the server lists. Hosted accounts and local inference server binaries for the new Chat Completions selections were outside the fixture verification.
 
 For `openai-compatible`, supply the exact API base, including any gateway prefix and `/v1` where applicable. HTTP works on loopback without credentials. For a generic compatible bearer, specify both `--api-key-env VAR` and `--api-key-origin HTTPS_ORIGIN`. Athena checks that the credential origin matches the endpoint's scheme, host and port before sending a request. Named hosted selections use `--api-key-env VAR` and the official HTTPS origins documented here. Named local Chat Completions selections require `--endpoint` with an explicit unauthenticated loopback HTTP base. Each adapter bypasses system proxies and declines redirects. Provider errors use normalized codes and omit provider response bodies. Hosted transports retry once on an explicit HTTP 429 with a decimal Retry-After of at most two seconds. Remaining throttles surface to the caller. Transport errors and partially delivered streams end the attempt.
+
+### OpenAI Responses
+
+Select this protocol explicitly and name the environment variable holding your API key. The adapter uses the fixed official HTTPS origin. `capabilities` is a local adapter query. `models` reports the service catalog and does not verify which listed models support Responses, function calls or your account. Inference may incur charges.
+
+```sh
+athena-native --provider openai-responses --api-key-env OPENAI_API_KEY \
+  capabilities --model YOUR-MODEL-ID
+```
+
+The adapter streams text and requires a matching `response.completed` event before returning tool calls or reporting a completed turn. It uses terminal input and output token totals, which already include cached input and reasoning output counts. Athena runs client-side functions through its existing local tool policy. Each request uses `store: false`, and the adapter keeps encrypted reasoning and message phase in memory bounded to the admitted native run for the matching tool continuation. Persisted history contains public messages and native tool receipts. Cross-process replay reconstructs public input and function history from the journal. Hosted tools, Codex OAuth, and account-specific retention guarantees are outside this adapter's scope. [Function calling](https://developers.openai.com/api/docs/guides/function-calling) · [Reasoning continuations](https://developers.openai.com/api/docs/guides/reasoning)
 
 ### Azure OpenAI v1
 
@@ -64,7 +76,7 @@ The M0 catalog contains 1,698 entries across 43 registered provider IDs. The lis
 | `moonshotai` | 6 | `openai-completions` | Pending |
 | `moonshotai-cn` | 6 | `openai-completions` | Pending |
 | `nvidia` | 12 | `openai-completions` | Pending |
-| `openai` | 47 | `openai-responses` | Pinned Responses family pending. Separate native `openai-chat-completions` selection has fixtures. |
+| `openai` | 47 | `openai-responses` | Native `openai-responses` text and client functions verified with fixtures. Legacy account and model catalog parity pending. |
 | `openai-codex` | 10 | `openai-codex-responses` | Pending |
 | `opencode` | 84 | `anthropic-messages`, `google-generative-ai`, `openai-completions`, `openai-responses` | Pending |
 | `opencode-go` | 33 | `anthropic-messages`, `google-generative-ai`, `openai-completions`, `openai-responses` | Pending |

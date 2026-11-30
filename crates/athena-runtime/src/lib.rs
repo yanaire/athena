@@ -8,7 +8,8 @@ pub use stats::execute as descriptive_stats;
 pub mod team;
 
 use athena_core::{
-    EngineError, Event, Message, ModelDelta, ModelRequest, Provider, Role, ToolCall, Usage,
+    EngineError, Event, Message, ModelDelta, ModelRequest, Provider, ProviderRunState, Role,
+    ToolCall, Usage,
 };
 use athena_storage::{
     extensions::{LoadedSkill, SkillRole},
@@ -377,6 +378,7 @@ async fn execute(
         messages,
         tools,
     };
+    let mut provider_state = ProviderRunState::default();
     let mut bytes = 0;
     let mut stream_events = 0;
     let mut tokens = 0;
@@ -402,7 +404,7 @@ async fn execute(
         let mut text = String::new();
         let mut public_text = PublicText::default();
         let turn = provider
-            .stream(&request, &mut |delta| {
+            .stream_in_run(&request, &mut provider_state, &mut |delta| {
                 check_active(cancel, deadline)?;
                 let ModelDelta::Text(fragment) = delta;
                 if !fragment.is_empty() {

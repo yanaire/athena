@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fmt;
+use std::{any::Any, fmt};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -125,9 +125,34 @@ impl fmt::Display for EngineError {
 
 impl std::error::Error for EngineError {}
 
+/// In-memory provider state owned by one admitted runtime execution.
+#[derive(Default)]
+pub struct ProviderRunState(Option<Box<dyn Any + Send>>);
+
+impl ProviderRunState {
+    pub fn state<T: Any + Default + Send>(&mut self) -> Result<&mut T, EngineError> {
+        self.0
+            .get_or_insert_with(|| Box::<T>::default())
+            .downcast_mut()
+            .ok_or_else(|| {
+                EngineError::new("provider_state", "Provider changed during a native run.")
+            })
+    }
+}
+
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn id(&self) -> &str;
+
+    /// Providers may associate opaque continuation state with this run only.
+    async fn stream_in_run(
+        &self,
+        request: &ModelRequest,
+        _state: &mut ProviderRunState,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
+        self.stream(request, emit).await
+    }
 
     /// Return only after a verified terminal frame. Dropping the future cancels the request.
     async fn stream(

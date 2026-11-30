@@ -5,6 +5,7 @@ mod event_stream;
 mod gemini;
 mod ollama;
 mod openai_compatible;
+mod responses;
 mod retry;
 mod sse;
 mod stream;
@@ -18,3 +19,4 @@ pub use ollama::{ModelCapabilities, Ollama};
 pub use openai_compatible::{
     BoundBearer, ChatCompletionsPreset, CompatibleCapabilities, OpenAiCompatible,
 };
+pub use responses::OpenAiResponses;

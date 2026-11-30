@@ -23,11 +23,27 @@ impl Vendor {
         token: &str,
         protocol: Option<(&'static str, &'static str)>,
     ) -> Result<Self, EngineError> {
+        Self::with_credential(name, base, header_name, "", token, protocol)
+    }
+
+    pub(crate) fn bearer(name: &'static str, base: &str, key: &str) -> Result<Self, EngineError> {
+        Self::with_credential(name, base, "authorization", "Bearer ", key, None)
+    }
+
+    fn with_credential(
+        name: &'static str,
+        base: &str,
+        header_name: &'static str,
+        prefix: &'static str,
+        token: &str,
+        protocol: Option<(&'static str, &'static str)>,
+    ) -> Result<Self, EngineError> {
         let incorrect = || EngineError::new("invalid_credentials", "Invalid provider API key.");
         if token.is_empty() || token.len() > 8192 || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(incorrect());
         }
-        let mut value = header::HeaderValue::from_str(token).map_err(|_| incorrect())?;
+        let mut value =
+            header::HeaderValue::from_str(&format!("{prefix}{token}")).map_err(|_| incorrect())?;
         value.set_sensitive(true);
         let mut headers = header::HeaderMap::new();
         headers.insert(header::HeaderName::from_static(header_name), value);
