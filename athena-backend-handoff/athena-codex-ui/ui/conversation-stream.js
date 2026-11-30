@@ -24,6 +24,23 @@
     }
     const rawTextCache = new WeakMap();
     const copyFeedbackTimers = new WeakMap();
+    const exportUrls = new Set();
+
+    function exportMarkdown(value, label = 'athena-response') {
+      try {
+        const blob = new Blob([String(value ?? '')], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        exportUrls.add(url);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = label.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase() + '.md';
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(url); exportUrls.delete(url); }, 1000);
+        options.toast?.('Exported Markdown response.');
+      } catch (_) {
+        options.toast?.('Export is unavailable in this environment.');
+      }
+    }
 
     async function copyText(value, button) {
       try {
@@ -57,6 +74,13 @@
         const article = copyMsg.closest('.ac-stream-message');
         const raw = rawTextCache.get(article) ?? article?.querySelector('.ac-stream-text')?.textContent ?? '';
         copyText(raw, copyMsg);
+        return;
+      }
+      const exportMsg = event.target?.closest?.('[data-ac-export-message]');
+      if (exportMsg) {
+        const article = exportMsg.closest('.ac-stream-message');
+        const raw = rawTextCache.get(article) ?? article?.querySelector('.ac-stream-text')?.textContent ?? '';
+        exportMarkdown(raw);
       }
     };
     host.addEventListener('click', onHostClick);
@@ -92,7 +116,13 @@
           copyBtn.dataset.acCopyMessage = '';
           copyBtn.setAttribute('aria-label', 'Copy response');
           copyBtn.innerHTML = '<i data-lucide="copy" aria-hidden="true"></i><span>Copy</span>';
-          actions.appendChild(copyBtn);
+          const exportBtn = document.createElement('button');
+          exportBtn.type = 'button';
+          exportBtn.className = 'ac-stream-action-btn cursor-interaction';
+          exportBtn.dataset.acExportMessage = '';
+          exportBtn.setAttribute('aria-label', 'Export response as Markdown');
+          exportBtn.innerHTML = '<i data-lucide="download" aria-hidden="true"></i><span>Export .md</span>';
+          actions.append(copyBtn, exportBtn);
           article.appendChild(actions);
         }
       }
@@ -370,7 +400,7 @@
       revealTool: view.revealTool, hasTool: id => tools.has(id),
       removeActivity(id) { return withLayout(() => { const item = activities.get(id); item?.node.remove(); activities.delete(id); }); },
       placeActivity(node, details) { return withLayout(() => { const key = details.attemptId || details.key, previous = activities.get(key); if (previous && previous.node !== node) previous.node.remove(); const item = { node, ...details, at: timestamp(details.at) }; activities.set(key, item); layout(); return entries.some(entry => entry.athena?.runId === details.runId); }); },
-      destroy() { if (destroyed) return; host.removeEventListener('click', onHostClick); clear(); view.destroy(); destroyed = true; }
+      destroy() { if (destroyed) return; for (const url of exportUrls) URL.revokeObjectURL(url); exportUrls.clear(); host.removeEventListener('click', onHostClick); clear(); view.destroy(); destroyed = true; }
     });
   }
   window.AthenaConversationStream = Object.freeze({ mount });

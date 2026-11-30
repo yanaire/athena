@@ -4712,7 +4712,12 @@ html[data-athena-theme="dark"] body {
 #athena-codex .art-bot-form {
   display: grid;
   gap: 10px;
-  margin-top: 12px;
+  margin-top: 10px;
+}
+#athena-codex .art-bot-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 #athena-codex .art-bot-form label {
   display: grid;
@@ -4722,8 +4727,21 @@ html[data-athena-theme="dark"] body {
   color: var(--ac-muted);
 }
 #athena-codex .art-bot-form input,
-#athena-codex .art-bot-form select {
+#athena-codex .art-bot-form select,
+#athena-codex .art-bot-form textarea {
   margin-top: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ac-input-border);
+  background: var(--ac-input-bg);
+  color: var(--ac-text);
+  font: inherit;
+  font-size: 12.5px;
+}
+#athena-codex .art-studio-lead {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+  margin: 0 0 6px;
 }
 #athena-codex .art-form-note {
   font-size: 11px;
@@ -4735,12 +4753,91 @@ html[data-athena-theme="dark"] body {
   background: var(--ac-surface-subtle);
 }
 #athena-codex .art-form-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: 2px;
+}
+#athena-codex .art-danger-link {
+  color: var(--ac-status-err);
+}
+#athena-codex .art-preset-tag,
+#athena-codex .art-scope-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-muted);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+#athena-codex .art-bot-detail {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  display: grid;
+  gap: 10px;
+}
+#athena-codex .art-bot-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#athena-codex .art-bot-detail-head > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+#athena-codex .art-bot-detail-head strong {
+  font-size: 12.5px;
+  color: var(--ac-text);
+}
+#athena-codex .art-bot-detail-head small {
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+#athena-codex .art-bot-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  margin: 0;
+}
+#athena-codex .art-bot-meta dt {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ac-muted);
+}
+#athena-codex .art-bot-meta dd {
+  margin: 1px 0 0;
+  font-size: 11.5px;
+  color: var(--ac-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#athena-codex .art-bot-instructions {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--ac-line);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ac-text-secondary, var(--ac-muted));
+  white-space: pre-wrap;
 }
 
 @media (max-width: 760px) {
   #athena-codex .ac-mode-switcher { display: none; }
   #athena-codex .ac-side-picker span { display: none; }
+  #athena-codex .art-bot-grid-2 { grid-template-columns: 1fr; }
 }
 
 /* Command Palette (⌘K) styling aligned with Athena's warm neutral light/dark tokens */
@@ -10655,7 +10752,7 @@ window.AthenaResearchFlow={mount(root,options){
     const warnings = [model.missing.length ? 'Some linked tasks are not available in this run.' : '', model.cyclicIds.length ? 'Circular relationships were reported. These tasks are grouped without a claimed execution order.' : '', model.duplicates.length ? 'Duplicate task records were reported; each task is shown once.' : ''].filter(Boolean);
     const summary = model.nodes.filter(node => node.task.status === 'succeeded').length + ' complete · ' + model.nodes.filter(node => ['running', 'queued', 'cancelling'].includes(node.task.status)).length + ' active · ' + model.nodes.filter(node => ['failed', 'cancelled', 'timed_out', 'paused', 'interrupted'].includes(node.task.status)).length + ' stopped';
     return '<section class="awg" aria-label="Workflow graph">'
-      + '<div class="awg-controls"><span class="awg-summary">' + esc(summary) + '</span><div role="group" aria-label="Graph zoom"><button type="button" data-awv-action="graph-zoom-out" data-awv-focus="graph-zoom-out" aria-label="Zoom out workflow graph">−</button><output data-awg-zoom aria-label="Graph zoom">100%</output><button type="button" data-awv-action="graph-zoom-in" data-awv-focus="graph-zoom-in" aria-label="Zoom in workflow graph">+</button><button type="button" data-awv-action="graph-fit" data-awv-focus="graph-fit">Fit</button><button type="button" data-awv-action="graph-actual" data-awv-focus="graph-actual" aria-label="Show workflow graph at actual size">1:1</button></div></div>'
+      + '<div class="awg-controls"><span class="awg-summary">' + esc(summary) + '</span><div role="group" aria-label="Graph zoom"><button type="button" data-workspace-view="timeline" aria-label="Switch to execution timeline">Timeline</button><button type="button" data-awv-action="graph-zoom-out" data-awv-focus="graph-zoom-out" aria-label="Zoom out workflow graph">−</button><output data-awg-zoom aria-label="Graph zoom">100%</output><button type="button" data-awv-action="graph-zoom-in" data-awv-focus="graph-zoom-in" aria-label="Zoom in workflow graph">+</button><button type="button" data-awv-action="graph-fit" data-awv-focus="graph-fit">Fit</button><button type="button" data-awv-action="graph-actual" data-awv-focus="graph-actual" aria-label="Show workflow graph at actual size">1:1</button></div></div>'
       + (warnings.length ? '<p class="awg-warning" role="status">' + warnings.map(esc).join(' ') + '</p>' : '')
       + '<div class="awg-viewport" data-awg-viewport tabindex="0" aria-label="Workflow graph. Scroll to explore. Use Tab to select a task or process."><div class="awg-plane" data-awg-plane style="width:' + model.width + 'px;height:' + model.height + 'px"><div class="awg-canvas" data-awg-canvas style="width:' + model.width + 'px;height:' + model.height + 'px">'
       + '<svg class="awg-edges" width="' + model.width + '" height="' + model.height + '" viewBox="0 0 ' + model.width + ' ' + model.height + '" aria-hidden="true"><defs><marker id="awg-dependency-arrow" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="7" refY="4" orient="auto-start-reverse"><path d="M 0 0 L 8 4 L 0 8 z"/></marker></defs>'
@@ -14543,6 +14640,23 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     }
     const rawTextCache = new WeakMap();
     const copyFeedbackTimers = new WeakMap();
+    const exportUrls = new Set();
+
+    function exportMarkdown(value, label = 'athena-response') {
+      try {
+        const blob = new Blob([String(value ?? '')], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        exportUrls.add(url);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = label.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase() + '.md';
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(url); exportUrls.delete(url); }, 1000);
+        options.toast?.('Exported Markdown response.');
+      } catch (_) {
+        options.toast?.('Export is unavailable in this environment.');
+      }
+    }
 
     async function copyText(value, button) {
       try {
@@ -14576,6 +14690,13 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         const article = copyMsg.closest('.ac-stream-message');
         const raw = rawTextCache.get(article) ?? article?.querySelector('.ac-stream-text')?.textContent ?? '';
         copyText(raw, copyMsg);
+        return;
+      }
+      const exportMsg = event.target?.closest?.('[data-ac-export-message]');
+      if (exportMsg) {
+        const article = exportMsg.closest('.ac-stream-message');
+        const raw = rawTextCache.get(article) ?? article?.querySelector('.ac-stream-text')?.textContent ?? '';
+        exportMarkdown(raw);
       }
     };
     host.addEventListener('click', onHostClick);
@@ -14611,7 +14732,13 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           copyBtn.dataset.acCopyMessage = '';
           copyBtn.setAttribute('aria-label', 'Copy response');
           copyBtn.innerHTML = '<i data-lucide="copy" aria-hidden="true"></i><span>Copy</span>';
-          actions.appendChild(copyBtn);
+          const exportBtn = document.createElement('button');
+          exportBtn.type = 'button';
+          exportBtn.className = 'ac-stream-action-btn cursor-interaction';
+          exportBtn.dataset.acExportMessage = '';
+          exportBtn.setAttribute('aria-label', 'Export response as Markdown');
+          exportBtn.innerHTML = '<i data-lucide="download" aria-hidden="true"></i><span>Export .md</span>';
+          actions.append(copyBtn, exportBtn);
           article.appendChild(actions);
         }
       }
@@ -14889,7 +15016,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       revealTool: view.revealTool, hasTool: id => tools.has(id),
       removeActivity(id) { return withLayout(() => { const item = activities.get(id); item?.node.remove(); activities.delete(id); }); },
       placeActivity(node, details) { return withLayout(() => { const key = details.attemptId || details.key, previous = activities.get(key); if (previous && previous.node !== node) previous.node.remove(); const item = { node, ...details, at: timestamp(details.at) }; activities.set(key, item); layout(); return entries.some(entry => entry.athena?.runId === details.runId); }); },
-      destroy() { if (destroyed) return; host.removeEventListener('click', onHostClick); clear(); view.destroy(); destroyed = true; }
+      destroy() { if (destroyed) return; for (const url of exportUrls) URL.revokeObjectURL(url); exportUrls.clear(); host.removeEventListener('click', onHostClick); clear(); view.destroy(); destroyed = true; }
     });
   }
   window.AthenaConversationStream = Object.freeze({ mount });
@@ -17200,10 +17327,19 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         .map(item => ({
           id: item.id,
           name: item.name.trim().slice(0, 48),
-          role: ['researcher', 'analyst', 'reviewer', 'writer'].includes(item.role) ? item.role : 'analyst',
+          role: ['researcher', 'analyst', 'reviewer', 'writer', 'mission', 'experiment', 'editor', 'custom'].includes(item.role) ? item.role : 'analyst',
           workerRoles: Array.isArray(item.workerRoles) ? item.workerRoles : ['worker'],
           seed: String(item.seed || item.id),
           caption: String(item.caption || 'Local role preset').slice(0, 64),
+          instructions: String(item.instructions || '').slice(0, 1200),
+          modelProfile: String(item.modelProfile || '').slice(0, 80),
+          reasoningLevel: ['off', 'minimal', 'low', 'medium', 'high', 'max'].includes(item.reasoningLevel) ? item.reasoningLevel : 'medium',
+          tools: Array.isArray(item.tools) ? item.tools.slice(0, 8) : ['mcp', 'skills'],
+          memoryPolicy: ['session', 'project', 'persistent'].includes(item.memoryPolicy) ? item.memoryPolicy : 'project',
+          permissionPolicy: ['read-only', 'ask-before-write', 'approved-workspace'].includes(item.permissionPolicy) ? item.permissionPolicy : 'ask-before-write',
+          avatarShape: ['circle', 'triangle', 'squircle', 'diamond'].includes(item.avatarShape) ? item.avatarShape : null,
+          avatarColor: /^#[0-9a-f]{6}$/i.test(String(item.avatarColor || '')) ? item.avatarColor : null,
+          source: item.source === 'registry' ? 'registry' : 'local-preset',
           builtIn: false
         }));
     } catch (_) {
@@ -17234,11 +17370,19 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     researcher: { shape: 'circle', color: '#469e8a' },
     analyst: { shape: 'triangle', color: '#7e6bc4' },
     writer: { shape: 'squircle', color: '#4d82c4' },
-    reviewer: { shape: 'diamond', color: '#c96442' }
+    reviewer: { shape: 'diamond', color: '#c96442' },
+    mission: { shape: 'diamond', color: '#3b8278' },
+    experiment: { shape: 'triangle', color: '#9c7232' },
+    editor: { shape: 'squircle', color: '#5c7c9e' },
+    custom: { shape: 'circle', color: '#6b7064' }
   });
 
   function botMarkHTML(bot, status = 'waiting', size = 24) {
-    const spec = BOT_SHAPES[bot?.id] || ROLE_SHAPES[bot?.role] || { shape: 'circle', color: '#6b7064' };
+    const base = BOT_SHAPES[bot?.id] || ROLE_SHAPES[bot?.role] || { shape: 'circle', color: '#6b7064' };
+    const spec = {
+      shape: bot?.avatarShape || base.shape,
+      color: bot?.avatarColor || base.color
+    };
     const s = Math.max(16, Math.min(40, Math.round(size)));
     const shapeSvg = spec.shape === 'triangle'
       ? '<path d="M12 2.5 L21.5 19.5 Q22 20.5 21 20.5 L3 20.5 Q2 20.5 2.5 19.5 Z" fill="' + spec.color + '"/>'
@@ -17459,25 +17603,49 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         collabRows.push({ task, owner, title, taskArtifacts });
       }
 
+      const selectedBotEntry = activeBotId ? botStates.find(b => b.bot.id === activeBotId) : null;
+      const selectedDetailHTML = selectedBotEntry ? (() => {
+        const { bot, state } = selectedBotEntry;
+        const persistence = bot.builtIn ? 'Persistent role' : bot.source === 'registry' ? 'Server Bot Registry' : 'Local workspace preset';
+        const botTasks = tasks.filter(t => (bot.id === 'chief' ? !t.parentTaskId : t.parentTaskId && matchBotForTask(t, BUILTIN_BOTS)?.id === bot.id));
+        const modelText = bot.modelProfile || caps.activeModel || 'Workspace / role default';
+        return '<section class="art-bot-detail" aria-label="Selected bot details">'
+          + '<div class="art-bot-detail-head">'
+          + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 28) + '</span>'
+          + '<div><strong>' + esc(bot.name) + '</strong><small>' + esc(persistence) + ' · ' + esc(bot.role) + '</small></div>'
+          + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="' + (bot.builtIn ? 'bot-settings' : 'edit-bot') + '" data-art-bot-id="' + esc(bot.id) + '">' + icon('sliders-horizontal') + '<span>Configure</span></button>'
+          + '</div>'
+          + '<dl class="art-bot-meta">'
+          + '<div><dt>Model</dt><dd>' + esc(modelText) + '</dd></div>'
+          + '<div><dt>Reasoning</dt><dd>' + esc(bot.reasoningLevel || 'Session default') + '</dd></div>'
+          + '<div><dt>Memory</dt><dd>' + esc(bot.memoryPolicy === 'persistent' ? 'Bot memory (M3)' : bot.memoryPolicy === 'session' ? 'Session only' : 'Project scoped') + '</dd></div>'
+          + '<div><dt>Tasks</dt><dd>' + botTasks.length + ' recorded</dd></div>'
+          + '</dl>'
+          + (bot.instructions ? '<p class="art-bot-instructions">' + esc(bot.instructions) + '</p>' : '')
+          + '</section>';
+      })() : '';
+
       teamSlot.innerHTML = '<div class="art-inspector-scroll">'
         + '<section class="art-inspector-section">'
-        + '<header class="art-inspector-head"><div><h2>Research team</h2><p>' + esc(caps.engineLabel) + ' · ' + bots.length + ' roles · ' + runningCount + ' active</p></div>'
+        + '<header class="art-inspector-head"><div><h2>Research team</h2><p>' + esc(caps.engineLabel) + ' · ' + bots.length + ' persistent roles · ' + runningCount + ' active</p></div>'
         + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="create-bot">' + icon('plus') + '<span>Add bot</span></button></header>'
         + '<div class="art-team-cards">'
         + botStates.map(({ bot, state }) => '<button type="button" class="art-team-card cursor-interaction' + (activeBotId === bot.id ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '">'
           + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 26) + '</span>'
-          + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small>' + esc(state.label) + '</small></span>'
+          + '<span class="art-bot-copy"><strong>' + esc(bot.name) + (bot.builtIn ? '' : ' <em class="art-preset-tag">Preset</em>') + '</strong><small>' + esc(state.label) + '</small></span>'
           + '<span class="art-status-pill" data-state="' + state.status + '">' + (state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
           + '</button>').join('')
-        + '</div></section>'
+        + '</div>'
+        + selectedDetailHTML
+        + '</section>'
 
         + '<section class="art-inspector-section">'
-        + '<header class="art-inspector-subhead"><h3>Workflow overview</h3><button type="button" class="art-link-btn cursor-interaction" data-inspector-tab="flow">Open DAG' + icon('arrow-up-right') + '</button></header>'
+        + '<header class="art-inspector-subhead"><h3>Delegation &amp; subagent runs</h3><button type="button" class="art-link-btn cursor-interaction" data-inspector-tab="flow">Open DAG' + icon('arrow-up-right') + '</button></header>'
         + (collabRows.length
           ? '<div class="art-collab-list">' + collabRows.slice(0, 6).map(({ task, owner, title, taskArtifacts }) =>
             '<div class="art-collab-item">'
             + '<span class="art-bot-avatar">' + avatarHTML(owner, task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting', 18) + '</span>'
-            + '<div class="art-collab-copy"><strong>' + esc(owner.name) + '</strong><span>' + esc(title) + '</span>'
+            + '<div class="art-collab-copy"><strong>' + esc(owner.name) + '<em class="art-scope-tag">' + (task.parentTaskId ? 'Subagent' : 'Coordinator') + '</em></strong><span>' + esc(title) + '</span>'
             + (taskArtifacts.length ? '<div class="art-inline-files">' + taskArtifacts.map(a => '<button type="button" class="art-file-pill cursor-interaction" data-art-artifact="' + esc(a.id) + '" data-art-version="' + esc(a.version || '') + '">' + icon('file-text') + '<span>' + esc(a.file?.name || a.title || 'Result') + '</span></button>').join('') + '</div>' : '')
             + '</div><span class="art-status-pill" data-state="' + (task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting') + '">' + esc(task.status || 'recorded') + '</span></div>'
           ).join('') + '</div>'
@@ -17511,11 +17679,12 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           desc: caps.activeModel ? 'Active model: ' + caps.activeModel + '. Produces structured tool receipts (not downloadable files).' : 'Bounded M1 numeric statistics tool.',
           action: 'none'
         }] : []),
-        { id: 'browser', label: 'Browser', icon: 'globe', status: caps.browserLinks ? 'Web links only' : isNativeM1 ? 'Unavailable on M1' : 'Preview', tone: caps.browserLinks ? 'warn' : 'idle', desc: 'Open HTTP(S) links in system browser or copy address. Agent browsing unavailable.', action: isNativeM1 ? 'none' : 'surface:browser' },
-        { id: 'files', label: 'Files', icon: 'files', status: caps.files ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : caps.connected ? 'Unavailable' : 'Preview', tone: caps.files ? 'ok' : 'idle', desc: 'Workspace folder explorer is not connected. Use attachments, Knowledge, and Artifacts.', action: isNativeM1 ? 'none' : 'surface:files' },
-        { id: 'device', label: 'Device', icon: 'smartphone', status: caps.device ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Unavailable', tone: caps.device ? 'ok' : 'idle', desc: 'Device pairing and remote desktop control are not connected.', action: isNativeM1 ? 'none' : 'surface:device' },
-        { id: 'computer-use', label: 'Computer Use', icon: 'mouse-pointer-click', status: caps.computerUse ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Not merged', tone: caps.computerUse ? 'ok' : 'idle', desc: 'App-scoped desktop control is tracked separately (PR #28) and not active in this runtime.', action: 'none' },
-        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', status: caps.codeMode ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Not merged', tone: caps.codeMode ? 'ok' : 'idle', desc: 'Read-only JavaScript code mode is tracked separately (PR #31) and not active in this runtime.', action: 'none' },
+        { id: 'browser', label: 'Browser', icon: 'globe', status: caps.browserLinks ? 'Web links only' : isNativeM1 ? 'Unavailable on M1' : 'Preview', tone: caps.browserLinks ? 'warn' : 'idle', desc: 'Open HTTP(S) links in system browser or copy address. Embedded agent browsing requires backend support.', action: isNativeM1 ? 'none' : 'surface:browser' },
+        { id: 'files', label: 'Files', icon: 'files', status: caps.files ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : caps.connected ? 'Unavailable' : 'Preview', tone: caps.files ? 'ok' : 'idle', desc: 'Project file tree & diff viewer. Use attachments, Knowledge, and Artifacts when workspace_files is absent.', action: isNativeM1 ? 'none' : 'surface:files' },
+        { id: 'terminal', label: 'Terminal', icon: 'terminal', status: isNativeM1 ? 'Unavailable on M1' : 'Backend pending', tone: 'idle', desc: 'Interactive sandboxed shell is pending host transport. Direct slash commands appear inline in chat.', action: 'none' },
+        { id: 'computer-use', label: 'Computer Use & Engineering Apps', icon: 'mouse-pointer-click', status: caps.computerUse ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Permission / PR #28', tone: caps.computerUse ? 'ok' : 'idle', desc: 'App-scoped desktop control for FreeCAD, MATLAB, SPICE, Python & Jupyter. Inspect capability & takeover policy.', action: isNativeM1 ? 'none' : 'surface:device' },
+        { id: 'device', label: 'Device', icon: 'smartphone', status: caps.device ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Unavailable', tone: caps.device ? 'ok' : 'idle', desc: 'Device pairing and remote desktop bridge are not connected.', action: isNativeM1 ? 'none' : 'surface:device' },
+        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', status: caps.codeMode ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Not merged (PR #31)', tone: caps.codeMode ? 'ok' : 'idle', desc: 'Read-only JavaScript code mode for research results is tracked in PR #31 and M2.', action: 'none' },
         { id: 'mcp', label: 'MCP Servers', icon: 'plug', status: caps.mcp ? 'Connected' : 'Unavailable on M1', tone: caps.mcp ? 'ok' : 'idle', desc: caps.mcp ? 'Built-in CSV/RC workers and approved Streamable HTTP external MCP servers.' : 'Per-project MCP grants arrive in Native Engine M2.', action: caps.mcp ? 'settings:tools' : 'none' },
         { id: 'plugins', label: 'Plugins', icon: 'package', status: caps.plugins ? 'Connected' : 'Unavailable on M1', tone: caps.plugins ? 'ok' : 'idle', desc: caps.plugins ? 'Project-scoped declarative research packages and revisions.' : 'Per-project plugin grants arrive in Native Engine M2.', action: caps.plugins ? 'settings:tools' : 'none' },
         { id: 'skills', label: 'Skills', icon: 'sparkles', status: caps.skills ? 'Connected' : 'Unavailable on M1', tone: caps.skills ? 'ok' : 'idle', desc: caps.skills ? '12 version-pinned research skills selectable per project ($skill in composer).' : 'Per-project skill grants arrive in Native Engine M2.', action: caps.skills ? 'settings:tools' : 'none' }
@@ -17564,32 +17733,80 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       options.onLayoutChange?.();
     }
 
-    function openCreateBotDialog() {
-      const html = '<p>Built-in specialist roles map directly to Athena\'s runtime worker roles. Assign their models in <strong>Settings → Models &amp; connections</strong>.</p>'
+    function openCreateBotDialog(existingBot = null) {
+      const caps = currentCaps();
+      const editing = existingBot && !existingBot.builtIn ? existingBot : null;
+      const html = '<p class="art-studio-lead">' + (caps.botRegistry ? 'Connected to server Bot Registry.' : 'Saved locally as a workspace preset. Server Bot Registry &amp; Mention Routing arrive in Native Engine M3.') + '</p>'
         + '<form id="art-create-bot-form" class="art-bot-form">'
-        + '<label>Bot name<input type="text" id="art-bot-name" maxlength="48" placeholder="e.g. Spectroscopy Bot" required></label>'
-        + '<label>Role &amp; geometric identity<select id="art-bot-role">'
-        + '<option value="researcher">Researcher (literature &amp; discovery)</option>'
-        + '<option value="analyst">Data Analyst (statistics &amp; signals)</option>'
-        + '<option value="reviewer">Verifier (evidence &amp; methodology)</option>'
-        + '<option value="writer">Engineer / Writer (modeling &amp; paper)</option>'
+        + '<div class="art-bot-grid-2">'
+        + '<label>Bot name<input type="text" id="art-bot-name" maxlength="48" value="' + esc(editing?.name || '') + '" placeholder="e.g. Spectroscopy Bot" required></label>'
+        + '<label>Role<select id="art-bot-role">'
+        + [['researcher', 'Researcher (literature)'], ['analyst', 'Data Analyst (statistics)'], ['reviewer', 'Verifier (independent audit)'], ['writer', 'Engineering / Writer'], ['mission', 'Mission Agent (Hyra)'], ['experiment', 'Experiment Agent'], ['editor', 'Manuscript Editor'], ['custom', 'Custom Research Bot']]
+          .map(([val, lbl]) => '<option value="' + val + '"' + ((editing?.role || 'analyst') === val ? ' selected' : '') + '>' + lbl + '</option>').join('')
         + '</select></label>'
-        + '<label>Short description<input type="text" id="art-bot-caption" maxlength="64" placeholder="e.g. Raman spectrum baseline analysis"></label>'
-        + '<p class="art-form-note">Saved locally as a workspace preset. Server-side Bot Registry &amp; Mention Routing require the Phase 2 backend contract.</p>'
-        + '<div class="art-form-links"><button type="button" class="ac-text-button cursor-interaction" data-art-action="open-model-settings">' + icon('cpu') + 'Assign worker models in Settings</button></div>'
+        + '</div>'
+        + '<label>Short description<input type="text" id="art-bot-caption" maxlength="64" value="' + esc(editing?.caption || '') + '" placeholder="e.g. Raman spectrum baseline &amp; peak fitting"></label>'
+        + '<label>System instructions<textarea id="art-bot-instructions" rows="3" maxlength="1200" placeholder="Role boundaries, verification criteria, preferred output format…">' + esc(editing?.instructions || '') + '</textarea></label>'
+        + '<div class="art-bot-grid-2">'
+        + '<label>Model / Profile preference<input type="text" id="art-bot-model" maxlength="80" value="' + esc(editing?.modelProfile || '') + '" placeholder="e.g. openai/gpt-5 or local Ollama"></label>'
+        + '<label>Reasoning level<select id="art-bot-reasoning">'
+        + [['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['max', 'Max']]
+          .map(([val, lbl]) => '<option value="' + val + '"' + ((editing?.reasoningLevel || 'medium') === val ? ' selected' : '') + '>' + lbl + '</option>').join('')
+        + '</select></label>'
+        + '</div>'
+        + '<div class="art-bot-grid-2">'
+        + '<label>Memory scope<select id="art-bot-memory">'
+        + [['session', 'Session only'], ['project', 'Project scoped'], ['persistent', 'Persistent bot memory (M3)']]
+          .map(([val, lbl]) => '<option value="' + val + '"' + ((editing?.memoryPolicy || 'project') === val ? ' selected' : '') + '>' + lbl + '</option>').join('')
+        + '</select></label>'
+        + '<label>Execution permission<select id="art-bot-permission">'
+        + [['read-only', 'Read-only analysis'], ['ask-before-write', 'Ask before writes / external tools'], ['approved-workspace', 'Approved project workspace']]
+          .map(([val, lbl]) => '<option value="' + val + '"' + ((editing?.permissionPolicy || 'ask-before-write') === val ? ' selected' : '') + '>' + lbl + '</option>').join('')
+        + '</select></label>'
+        + '</div>'
+        + '<div class="art-bot-grid-2">'
+        + '<label>Avatar shape<select id="art-bot-shape">'
+        + [['circle', 'Circle'], ['triangle', 'Triangle'], ['squircle', 'Squircle'], ['diamond', 'Diamond']]
+          .map(([val, lbl]) => '<option value="' + val + '"' + ((editing?.avatarShape || 'circle') === val ? ' selected' : '') + '>' + lbl + '</option>').join('')
+        + '</select></label>'
+        + '<label>Avatar accent<select id="art-bot-color">'
+        + [['#469e8a', 'Teal'], ['#7e6bc4', 'Slate Violet'], ['#4d82c4', 'Steel Blue'], ['#c96442', 'Terracotta'], ['#d99335', 'Amber'], ['#6b7064', 'Warm Stone']]
+          .map(([val, lbl]) => '<option value="' + val + '"' + ((editing?.avatarColor || '#469e8a') === val ? ' selected' : '') + '>' + lbl + '</option>').join('')
+        + '</select></label>'
+        + '</div>'
+        + '<div class="art-form-links">'
+        + '<button type="button" class="ac-text-button cursor-interaction" data-art-action="open-model-settings">' + icon('cpu') + 'Assign provider models in Settings</button>'
+        + (editing ? '<button type="button" class="ac-text-button art-danger-link cursor-interaction" data-art-action="delete-bot" data-art-bot-id="' + esc(editing.id) + '">' + icon('trash-2') + 'Delete preset</button>' : '')
+        + '</div>'
         + '</form>';
-      options.openDialog?.('Research team bot', html, 'Add local preset', () => {
+      options.openDialog?.(editing ? 'Configure research bot' : 'Research Bot Studio', html, editing ? 'Save preset' : 'Add local preset', () => {
         const name = q('#art-bot-name')?.value?.trim();
         if (!name) { options.toast?.('Enter a bot name.'); return false; }
-        const role = q('#art-bot-role')?.value || 'analyst';
-        const caption = q('#art-bot-caption')?.value?.trim() || 'Local role preset';
-        const id = 'custom-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Date.now().toString(36);
-        customBots = [...customBots, { id, name, role, workerRoles: ['worker'], seed: id, caption, builtIn: false }];
+        const entry = {
+          id: editing ? editing.id : 'custom-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Date.now().toString(36),
+          name,
+          role: q('#art-bot-role')?.value || 'analyst',
+          workerRoles: ['worker'],
+          seed: editing ? editing.seed : name,
+          caption: q('#art-bot-caption')?.value?.trim() || 'Local role preset',
+          instructions: q('#art-bot-instructions')?.value?.trim() || '',
+          modelProfile: q('#art-bot-model')?.value?.trim() || '',
+          reasoningLevel: q('#art-bot-reasoning')?.value || 'medium',
+          tools: ['mcp', 'skills'],
+          memoryPolicy: q('#art-bot-memory')?.value || 'project',
+          permissionPolicy: q('#art-bot-permission')?.value || 'ask-before-write',
+          avatarShape: q('#art-bot-shape')?.value || 'circle',
+          avatarColor: q('#art-bot-color')?.value || '#469e8a',
+          source: caps.botRegistry ? 'registry' : 'local-preset',
+          builtIn: false
+        };
+        customBots = editing ? customBots.map(b => b.id === editing.id ? entry : b) : [...customBots, entry];
         saveCustomBots(customBots);
         renderSidebar();
+        renderDirectBanner();
         renderTeamInspector();
         options.onBotsChange?.(allBots());
-        options.toast?.(name + ' added to Research Team.');
+        options.toast?.(name + (editing ? ' updated.' : ' added to Research Team.'));
         return true;
       });
     }
@@ -17627,6 +17844,25 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       if (actionBtn && root.contains(actionBtn)) {
         const act = actionBtn.dataset.artAction;
         if (act === 'create-bot') { openCreateBotDialog(); return; }
+        if (act === 'edit-bot') {
+          const bot = customBots.find(b => b.id === actionBtn.dataset.artBotId);
+          if (bot) openCreateBotDialog(bot);
+          return;
+        }
+        if (act === 'delete-bot') {
+          const targetId = actionBtn.dataset.artBotId;
+          customBots = customBots.filter(b => b.id !== targetId);
+          if (activeBotId === targetId) activeBotId = null;
+          saveCustomBots(customBots);
+          options.closeDialog?.();
+          syncRootDataset();
+          renderSidebar();
+          renderDirectBanner();
+          renderTeamInspector();
+          options.onBotsChange?.(allBots());
+          options.toast?.('Local bot preset removed.');
+          return;
+        }
         if (act === 'exit-direct') { clearBotSelection(); return; }
         if (act === 'bot-settings' || act === 'open-model-settings') { options.closeDialog?.(); options.openSettings?.('models'); return; }
       }
