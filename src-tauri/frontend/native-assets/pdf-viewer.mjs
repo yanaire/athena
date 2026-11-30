@@ -10,7 +10,7 @@ export function mountPdf(container, bytes) {
     useWorkerFetch: false, disableFontFace: true, maxImageSize: 4000000,
     isOffscreenCanvasSupported: false, isImageDecoderSupported: false,
   });
-  let document, rendering, current = 1, busy = false, closed = false;
+  let document, rendering, textJob, current = 1, busy = false, closed = false;
   const status = container.ownerDocument.createElement('p');
   status.setAttribute('role', 'status');
   const canvas = container.ownerDocument.createElement('canvas');
@@ -26,11 +26,74 @@ export function mountPdf(container, bytes) {
     return node;
   };
   const previous = button('Previous PDF page', -1), next = button('Next PDF page', 1);
-  container.replaceChildren(status, canvas, previous, next);
+  const readText = container.ownerDocument.createElement('button');
+  readText.type = 'button';
+  readText.disabled = true;
+  const pageText = container.ownerDocument.createElement('section');
+  const textStatus = container.ownerDocument.createElement('p');
+  textStatus.setAttribute('role', 'status');
+  const transcript = container.ownerDocument.createElement('pre');
+  pageText.append(textStatus, transcript);
+  function hideText() {
+    const old = textJob;
+    textJob = undefined;
+    if (old?.reader) void old.reader.cancel().catch(() => {});
+    pageText.hidden = true;
+    textStatus.textContent = transcript.textContent = '';
+    readText.textContent = 'Read page text';
+    readText.setAttribute('aria-expanded', 'false');
+  }
+  hideText();
+  readText.addEventListener('click', async () => {
+    if (closed || busy || readText.disabled) return;
+    if (textJob) { hideText(); return; }
+    const job = { page: current };
+    textJob = job;
+    readText.textContent = 'Hide page text';
+    readText.setAttribute('aria-expanded', 'true');
+    pageText.setAttribute('aria-label', 'Embedded text for PDF page ' + job.page);
+    pageText.hidden = false;
+    textStatus.textContent = 'Reading PDF page ' + job.page + '…';
+    try {
+      const page = await document.getPage(job.page);
+      if (textJob !== job) return;
+      const reader = page.streamTextContent().getReader();
+      job.reader = reader;
+      let text = '', items = 0, truncated = false;
+      while (!truncated) {
+        const chunk = await reader.read();
+        if (textJob !== job) return;
+        if (chunk.done) break;
+        for (const item of chunk.value.items) {
+          if (++items > 10000) { truncated = true; break; }
+          if (typeof item.str !== 'string') continue;
+          const value = item.str + (item.hasEOL ? '\n' : '');
+          const available = 32768 - text.length;
+          text += value.slice(0, available);
+          if (value.length > available) { truncated = true; break; }
+        }
+      }
+      if (truncated) {
+        // Keep the prefix valid if the limit fell inside a UTF-16 surrogate pair.
+        text = text.replace(/[\uD800-\uDBFF]$/, '');
+        void reader.cancel().catch(() => {});
+      }
+      transcript.textContent = text;
+      textStatus.textContent = truncated ? 'Page ' + job.page + ' text (truncated).'
+        : text.trim() ? 'Page ' + job.page + ' text' : 'This page has no embedded text.';
+    } catch (_) {
+      if (textJob === job) textStatus.textContent = 'Embedded text could not be read for this page.';
+    } finally {
+      job.reader?.releaseLock();
+      job.reader = undefined;
+    }
+  });
+  container.replaceChildren(status, readText, pageText, canvas, previous, next);
   function failed() { status.textContent = 'PDF preview unavailable. Save this edition to open the original file.'; }
   async function draw(number) {
     if (closed || busy || number < 1 || number > document.numPages) return;
-    busy = previous.disabled = next.disabled = true;
+    hideText();
+    busy = previous.disabled = next.disabled = readText.disabled = true;
     try {
       const page = await document.getPage(number);
       if (closed) return;
@@ -43,6 +106,7 @@ export function mountPdf(container, bytes) {
       await rendering.promise;
       if (closed) return;
       current = number;
+      readText.disabled = false;
       status.textContent = 'PDF page ' + current + ' of ' + document.numPages;
       page.cleanup();
     } catch (_) {
@@ -61,6 +125,7 @@ export function mountPdf(container, bytes) {
   }).catch(() => { if (!closed) failed(); });
   return () => {
     closed = true;
+    hideText();
     rendering?.cancel();
     void loading.destroy().catch(() => {});
   };

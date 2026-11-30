@@ -113,12 +113,37 @@ try {
     return ink;
   });
   const first = await pixels(); assert.ok(first>1000,'Page one contains visible ink');
-  await results.getByRole('button',{name:'Next PDF page'}).click();
+  const textCalls = calls.length;
+  await results.getByRole('button',{name:'Read page text'}).click();
+  const textPage = number => results.getByRole('region',{name:'Embedded text for PDF page '+number});
+  await textPage(1).getByText('Page 1 text',{exact:true}).waitFor();
+  assert.match(await textPage(1).locator('pre').textContent(), /Synthetic EMG calibration/);
+  assert.match(await textPage(1).locator('pre').textContent(), /REJECTED/);
+  if (process.env.ATHENA_PDF_TEXT_SCREENSHOT) {
+    await page.getByRole('button',{name:'Expand inspector'}).click();
+    await textPage(1).evaluate(node=>node.scrollIntoView({block:'center'}));
+    await page.screenshot({path:process.env.ATHENA_PDF_TEXT_SCREENSHOT,animations:'disabled'});
+    await page.getByRole('button',{name:'Restore inspector width'}).click();
+  }
+  assert.equal(calls.length, textCalls, 'Reading the displayed page reuses the verified local PDF bytes');
+  await results.getByRole('button',{name:'Hide page text'}).click();
+  assert.equal(await textPage(1).count(),0);
+  // Start extraction and change the page before getPage's promise resumes.
+  await results.getByRole('button',{name:'Read page text'}).evaluate(button => {
+    button.click();
+    [...button.parentElement.querySelectorAll('button')].find(next => next.textContent === 'Next PDF page').click();
+  });
   await results.getByText('PDF page 2 of 3',{exact:true}).waitFor();
+  assert.equal(await textPage(1).count(),0);
   const second = await pixels(); assert.ok(second>1000 && second!==first,'Page two has distinct rendered content');
+  await results.getByRole('button',{name:'Read page text'}).click();
+  await textPage(2).getByText('Page 2 text',{exact:true}).waitFor();
+  assert.equal(await textPage(1).count(),0);
   await results.getByRole('button',{name:'Next PDF page'}).click();
   await results.getByText('PDF page 3 of 3',{exact:true}).waitFor();
   const third = await pixels(); assert.ok(third>1000 && third!==second);
+  assert.equal(await textPage(2).count(),0);
+  assert.equal(await results.getByRole('button',{name:'Read page text'}).getAttribute('aria-expanded'),'false');
   assert.equal(await results.getByRole('button',{name:'Next PDF page'}).isDisabled(),true);
   await results.getByRole('button',{name:'Previous PDF page'}).click();
   await results.getByText('PDF page 2 of 3',{exact:true}).waitFor();
@@ -139,7 +164,7 @@ try {
   assert.equal(await rendered.count(),0);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({source:manuscript.name,sha256:manuscript.sha256,pages:3,pageInkPixels:[first,second,third],
-    chromium:browser.version(),transport:'Controlled Tauri IPC; actual packaged PDF.js renderer and worker',checks:['pinned IPC','project/digest rejection','corrupt bytes','save fallback','selection cancellation','tab cancellation','three-page navigation']}));
+    chromium:browser.version(),transport:'Controlled Tauri IPC; actual packaged PDF.js renderer and worker',checks:['pinned IPC','project/digest rejection','corrupt bytes','save fallback','selection cancellation','tab cancellation','three-page navigation','local page-scoped text and stale-text removal']}));
 } finally {
   await browser?.close(); await new Promise(resolve => server.close(resolve));
 }
