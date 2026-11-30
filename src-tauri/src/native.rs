@@ -17,6 +17,7 @@ use uuid::Uuid;
 pub(crate) mod bots;
 pub(crate) mod extensions;
 pub(crate) mod publications;
+pub(crate) mod research_api;
 pub(crate) mod scheduler;
 pub(crate) mod team;
 #[cfg(all(test, unix))]
@@ -124,6 +125,8 @@ impl From<Selection> for Snapshot {
                 "team_mode": true,
                 "extensions": true,
                 "mention_routing": true,
+                "paperDiscovery": true,
+                "researchBoard": true,
                 "publications": true
             }),
             selection,

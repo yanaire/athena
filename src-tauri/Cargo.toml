@@ -13,6 +13,7 @@ tauri-plugin = "=2.7.4"
 anyhow = "1"
 athena-core = { path = "../crates/athena-core" }
 athena-providers = { path = "../crates/athena-providers" }
+athena-research = { path = "../crates/athena-research" }
 athena-runtime = { path = "../crates/athena-runtime" }
 athena-storage = { path = "../crates/athena-storage" }
 getrandom = "0.4"

@@ -214,7 +214,9 @@ pub async fn execute(command: ResearchCommand, endpoint: Option<&str>) -> Result
                     })
                 })
                 .transpose()?;
-            let data = discovery::search(
+            let (receipt, data) = discovery::search_and_publish(
+                &store,
+                &project,
                 &source,
                 &query,
                 limit,
@@ -225,14 +227,6 @@ pub async fn execute(command: ResearchCommand, endpoint: Option<&str>) -> Result
                 },
             )
             .await?;
-            let bytes = serde_json::to_vec(&data).map_err(|_| super::output_failed())?;
-            let receipt = store.publish(
-                &project,
-                &format!("discovery-{source}.json"),
-                "application/json",
-                None,
-                &bytes,
-            )?;
             super::write_json(&serde_json::json!({"receipt":receipt,"count":data.papers.len()}))
         }
         ResearchCommand::Plan { db, project } => {

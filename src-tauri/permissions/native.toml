@@ -23,6 +23,8 @@ commands.allow = [
   "native_team_send",
   "native_extension_snapshot",
   "native_extension_change",
+  "native_paper_search",
+  "native_research_board",
   "native_publication_list",
   "native_publication_read",
   "native_publication_save",

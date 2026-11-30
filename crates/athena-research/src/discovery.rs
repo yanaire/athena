@@ -252,6 +252,28 @@ fn atom(data: &[u8]) -> Result<Vec<Paper>> {
         .collect()
 }
 
+/// Resolve a literature query and commit its exact records to the selected project.
+pub async fn search_and_publish(
+    store: &athena_storage::DesktopStore,
+    project: &str,
+    provider: &str,
+    query: &str,
+    limit: usize,
+    credentials: Credentials<'_>,
+) -> Result<(athena_storage::publication::Receipt, Search)> {
+    store.require_project(project)?;
+    let data = search(provider, query, limit, credentials).await?;
+    let bytes = serde_json::to_vec(&data).map_err(|_| malformed())?;
+    let receipt = store.publish(
+        project,
+        &format!("discovery-{provider}.json"),
+        "application/json",
+        None,
+        &bytes,
+    )?;
+    Ok((receipt, data))
+}
+
 pub async fn search(
     provider: &str,
     term: &str,
