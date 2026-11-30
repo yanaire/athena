@@ -11,6 +11,10 @@ tauri-plugin = "=2.7.4"
 
 [dependencies]
 anyhow = "1"
+athena-core = { path = "../crates/athena-core" }
+athena-providers = { path = "../crates/athena-providers" }
+athena-runtime = { path = "../crates/athena-runtime" }
+athena-storage = { path = "../crates/athena-storage" }
 getrandom = "0.4"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
@@ -24,6 +28,11 @@ tauri-plugin-dialog = "=2.7.3"
 # Keep the dialog and filesystem plugins pinned to the tested pair.
 tauri-plugin-fs = { version = "=2.7.1", default-features = false }
 tauri-plugin-single-instance = "=2.5.5"
+tokio = { version = "1", features = ["sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

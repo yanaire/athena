@@ -1,15 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod legacy_keychain;
+mod native;
 mod sidecar;
 
 use anyhow::{ensure, Context as _, Result};
 use sidecar::{Notice, Sidecar};
 use std::{
-    path::Path,
+    env,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -82,6 +84,16 @@ fn is_workspace(app: &AppHandle, url: &Url) -> bool {
     })
 }
 
+fn is_local_app_asset(url: &Url) -> bool {
+    ((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+        || (cfg!(target_os = "windows")
+            && url.scheme() == "http"
+            && url.host_str() == Some("tauri.localhost")))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+}
+
 fn is_artifact(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("/api/artifacts/") else {
         return false;
@@ -116,11 +128,16 @@ fn windows_download_path(download: &Path, proposed: &Path) -> Option<std::path::
 }
 
 fn focus(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = workspace_window(app) {
         if let Err(error) = window.unminimize().and_then(|()| window.set_focus()) {
             eprintln!("Could not focus Athena: {error}");
         }
     }
+}
+
+fn workspace_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    app.get_webview_window("main")
+        .or_else(|| app.get_webview_window(native::WINDOW))
 }
 
 fn show_failure(app: &AppHandle, headline: &str, detail: &str) {
@@ -130,7 +147,7 @@ fn show_failure(app: &AppHandle, headline: &str, detail: &str) {
         .message(detail)
         .title(headline)
         .kind(MessageDialogKind::Error);
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = workspace_window(app) {
         dialog = dialog.parent(&window);
     }
     dialog.show(move |_| exit.exit(1));
@@ -155,7 +172,45 @@ fn supervise(app: AppHandle, sidecar: Sidecar) {
     }
 }
 
-fn startup(app: &mut tauri::App) -> Result<()> {
+fn startup_native(app: &tauri::App) -> Result<()> {
+    let data = match env::var_os("ATHENA_NATIVE_DATA_DIR") {
+        Some(path) => PathBuf::from(path),
+        None => app
+            .path()
+            .local_data_dir()?
+            .join(format!("{}-native", app.config().identifier)),
+    };
+    ensure!(data.is_absolute(), "ATHENA_NATIVE_DATA_DIR must be absolute");
+    let endpoint = match env::var("ATHENA_OLLAMA_ENDPOINT") {
+        Ok(endpoint) => endpoint,
+        Err(env::VarError::NotPresent) => "http://127.0.0.1:11434".into(),
+        Err(error) => return Err(error.into()),
+    };
+    #[cfg(target_os = "windows")]
+    let helper = Some(
+        app.path()
+            .resource_dir()?
+            .join("host/runtime/windows-private-storage.exe"),
+    );
+    #[cfg(not(target_os = "windows"))]
+    let helper = None;
+    let host = native::NativeHost::open(&data.join("athena-core.sqlite"), helper, &endpoint)?;
+    app.manage(host);
+    WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
+        .title("Athena")
+        .inner_size(1340.0, 900.0)
+        .min_inner_size(680.0, 480.0)
+        .incognito(true)
+        .disable_drag_drop_handler()
+        .devtools(false)
+        .center()
+        .on_navigation(|url| is_local_app_asset(url) && url.path() == "/native.html")
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build()?;
+    Ok(())
+}
+
+fn startup_legacy(app: &tauri::App) -> Result<()> {
     let main = app.handle().clone();
     let download = app
         .path()
@@ -170,10 +225,7 @@ fn startup(app: &mut tauri::App) -> Result<()> {
         .devtools(false)
         .center()
         .on_navigation(move |url| {
-            (((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-                || (cfg!(target_os = "windows") && url.scheme() == "http" && url.host_str() == Some("tauri.localhost")))
-                && url.username().is_empty() && url.password().is_none() && url.port().is_none()
-                && matches!(url.path(), "/" | "/index.html"))
+            (is_local_app_asset(url) && matches!(url.path(), "/" | "/index.html"))
                 || (is_workspace(&main, url) && (url.path() == "/" || is_artifact(url.path())))
         })
         .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -211,9 +263,27 @@ fn startup(app: &mut tauri::App) -> Result<()> {
     Ok(())
 }
 
+fn startup(app: &tauri::App) -> Result<()> {
+    match env::var("ATHENA_DESKTOP_ENGINE").as_deref() {
+        Ok("native") => startup_native(app),
+        Ok("legacy") | Err(env::VarError::NotPresent) => startup_legacy(app),
+        _ => anyhow::bail!("ATHENA_DESKTOP_ENGINE must be native or legacy"),
+    }
+}
+
 fn wait_for_shutdown(app: &AppHandle, state: &State<'_, Desktop>) {
     if !state.stopping.swap(true, Ordering::AcqRel) {
         let exit = app.clone();
+        if let Some(host) = app.try_state::<Arc<native::NativeHost>>() {
+            let host = Arc::clone(host.inner());
+            host.stop();
+            tauri::async_runtime::spawn(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(12), host.drain()).await;
+                exit.state::<Desktop>().stopped.store(true, Ordering::Release);
+                exit.exit(0);
+            });
+            return;
+        }
         // Closing stdin is the clean shutdown signal. Bound shutdown even if
         // the backend cannot finish draining its active requests.
         thread::spawn(move || {
@@ -231,6 +301,18 @@ fn main() -> Result<()> {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| focus(app)))
         .plugin(tauri_plugin_dialog::init())
         .manage(Desktop::default())
+        .invoke_handler(tauri::generate_handler![
+            native::native_bootstrap,
+            native::native_create_project,
+            native::native_select_project,
+            native::native_create_session,
+            native::native_select_session,
+            native::native_list_models,
+            native::native_select_model,
+            native::native_send,
+            native::native_cancel,
+            native::native_replay
+        ])
         .setup(|app| {
             if let Err(error) = startup(app) {
                 app.state::<Desktop>()

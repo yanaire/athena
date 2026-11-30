@@ -1,0 +1,303 @@
+use super::{files, interrupt, running, sql_error, OptionalExtension, Result, Store};
+use athena_core::EngineError;
+use rusqlite::{params, Transaction, TransactionBehavior};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+pub struct DesktopStore(Store);
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub model: Option<String>,
+    pub model_tools: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Selection {
+    pub projects: Vec<Project>,
+    pub sessions: Vec<Session>,
+    pub selected_project_id: Option<String>,
+    pub selected_session_id: Option<String>,
+}
+
+impl DesktopStore {
+    pub fn open(path: &Path, windows_acl_helper: Option<PathBuf>) -> Result<Self> {
+        let store = Store::open_path(path, true, windows_acl_helper)?;
+        {
+            let mut state = store.state()?;
+            let tx = state
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(sql_error)?;
+            tx.execute_batch(include_str!("desktop.sql"))
+                .map_err(sql_error)?;
+            tx.commit().map_err(sql_error)?;
+        }
+        Ok(Self(store))
+    }
+
+    pub fn journal(&self) -> &Store {
+        &self.0
+    }
+
+    pub fn selection(&self) -> Result<Selection> {
+        let mut state = self.0.state()?;
+        let tx = state.db.transaction().map_err(sql_error)?;
+        snapshot(&tx)
+    }
+
+    fn change(&self, mutate: impl FnOnce(&Transaction<'_>) -> Result<()>) -> Result<Selection> {
+        let mut state = self.0.state()?;
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        mutate(&tx)?;
+        let selection = snapshot(&tx)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(selection)
+    }
+
+    pub fn create_project(&self, project: &str, name: &str) -> Result<Selection> {
+        let name = checked_name(name)?;
+        self.change(|tx| {
+            tx.execute(
+                "INSERT INTO desktop_projects(id,name) VALUES (?1,?2)",
+                params![project, name],
+            )
+            .map_err(sql_error)?;
+            select_project(tx, project)
+        })
+    }
+
+    pub fn select_project(&self, project: &str) -> Result<Selection> {
+        self.change(|tx| select_project(tx, project))
+    }
+
+    pub fn create_session(&self, project: &str, session: &str, name: &str) -> Result<Selection> {
+        let name = checked_name(name)?;
+        self.change(|tx| {
+            select_project(tx, project)?;
+            tx.execute("INSERT INTO sessions(session) VALUES (?1)", [session])
+                .map_err(sql_error)?;
+            tx.execute(
+                "INSERT INTO desktop_sessions(session,project,name) VALUES (?1,?2,?3)",
+                params![session, project, name],
+            )
+            .map_err(sql_error)?;
+            select_session(tx, project, session)
+        })
+    }
+
+    pub fn select_session(&self, project: &str, session: &str) -> Result<Selection> {
+        self.change(|tx| {
+            select_session(tx, project, session)?;
+            select_project(tx, project)
+        })
+    }
+
+    pub fn require_project(&self, project: &str) -> Result<()> {
+        let exists: bool = self
+            .0
+            .state()?
+            .db
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM desktop_projects WHERE id=?1)",
+                [project],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !exists {
+            return Err(missing_project());
+        }
+        Ok(())
+    }
+
+    pub fn require_session(&self, project: &str, session: &str) -> Result<()> {
+        let exists: bool = self
+            .0
+            .state()?
+            .db
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM desktop_sessions WHERE project=?1 AND session=?2)",
+                params![project, session],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !exists {
+            return Err(missing_session());
+        }
+        Ok(())
+    }
+
+    pub fn select_model(&self, project: &str, model: &str, tools: bool) -> Result<Selection> {
+        self.change(|tx| {
+            let updated = tx
+                .execute(
+                    "UPDATE desktop_projects SET model=?2,model_tools=?3 WHERE id=?1",
+                    params![project, model, tools],
+                )
+                .map_err(sql_error)?;
+            if updated == 0 {
+                return Err(missing_project());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn session_model(&self, project: &str, session: &str) -> Result<(String, bool)> {
+        let (model, tools): (Option<String>, bool) = self
+            .0
+            .state()?
+            .db
+            .query_row(
+                "SELECT p.model,p.model_tools FROM desktop_sessions s
+                 JOIN desktop_projects p ON p.id=s.project WHERE s.project=?1 AND s.session=?2",
+                params![project, session],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(sql_error)?
+            .ok_or_else(missing_session)?;
+        Ok((
+            model.ok_or_else(|| EngineError::new("no_model", "Select an Ollama model first."))?,
+            tools,
+        ))
+    }
+
+    /// Reopening a selected conversation reconciles a dead writer before replay.
+    pub fn recover_session(&self, project: &str, session: &str) -> Result<()> {
+        self.require_session(project, session)?;
+        let mut state = self.0.state()?;
+        if state.leases.contains_key(session) {
+            return Ok(());
+        }
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        let Some(run) = running(&tx, session)? else {
+            return Ok(());
+        };
+        let key = tx
+            .query_row("SELECT id FROM sessions WHERE session=?1", [session], |r| {
+                r.get(0)
+            })
+            .map_err(sql_error)?;
+        let _lease = match files::lease(&self.0.path, key, self.0.windows_acl_helper.as_deref()) {
+            Ok(lease) => lease,
+            Err(error) if error.code == "session_busy" => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        interrupt(&tx, session, &run)?;
+        tx.commit().map_err(sql_error)
+    }
+}
+
+fn checked_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+        return Err(EngineError::new(
+            "invalid_name",
+            "Enter a name of 1 to 256 bytes on one line.",
+        ));
+    }
+    Ok(name)
+}
+
+fn missing_project() -> EngineError {
+    EngineError::new("project_not_found", "Project is unavailable.")
+}
+
+fn missing_session() -> EngineError {
+    EngineError::new(
+        "session_not_found",
+        "Conversation is unavailable in this project.",
+    )
+}
+
+fn select_project(tx: &Transaction<'_>, project: &str) -> Result<()> {
+    let updated = tx
+        .execute(
+            "UPDATE desktop_selection SET project=?1 WHERE singleton=1
+             AND EXISTS (SELECT 1 FROM desktop_projects WHERE id=?1)",
+            [project],
+        )
+        .map_err(sql_error)?;
+    if updated == 0 {
+        return Err(missing_project());
+    }
+    Ok(())
+}
+
+fn select_session(tx: &Transaction<'_>, project: &str, session: &str) -> Result<()> {
+    let updated = tx
+        .execute(
+            "UPDATE desktop_projects SET active_session=?2 WHERE id=?1
+             AND EXISTS (SELECT 1 FROM desktop_sessions WHERE project=?1 AND session=?2)",
+            params![project, session],
+        )
+        .map_err(sql_error)?;
+    if updated == 0 {
+        return Err(missing_session());
+    }
+    Ok(())
+}
+
+fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
+    let (selected_project_id, selected_session_id): (Option<String>, Option<String>) = tx
+        .query_row(
+            "SELECT s.project,p.active_session FROM desktop_selection s
+             LEFT JOIN desktop_projects p ON p.id=s.project WHERE s.singleton=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(sql_error)?;
+    let mut projects = tx
+        .prepare("SELECT id,name,model,model_tools FROM desktop_projects ORDER BY seq")
+        .map_err(sql_error)?;
+    let projects = projects
+        .query_map([], |row| {
+            Ok(Project {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                model: row.get(2)?,
+                model_tools: row.get(3)?,
+            })
+        })
+        .map_err(sql_error)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(sql_error)?;
+    let mut sessions = tx
+        .prepare("SELECT session,project,name FROM desktop_sessions WHERE project=?1 ORDER BY seq")
+        .map_err(sql_error)?;
+    let sessions = sessions
+        .query_map([&selected_project_id], |row| {
+            Ok(Session {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                name: row.get(2)?,
+            })
+        })
+        .map_err(sql_error)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(sql_error)?;
+    Ok(Selection {
+        projects,
+        sessions,
+        selected_project_id,
+        selected_session_id,
+    })
+}

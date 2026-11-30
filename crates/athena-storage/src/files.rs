@@ -12,7 +12,11 @@ fn path_error() -> EngineError {
     )
 }
 
-pub(super) fn prepare_database(path: &Path, create: bool) -> Result<PathBuf> {
+pub(super) fn prepare_database(
+    path: &Path,
+    create: bool,
+    windows_acl_helper: Option<&Path>,
+) -> Result<PathBuf> {
     let path = std::path::absolute(path).map_err(|_| path_error())?;
     let parent = path.parent().ok_or_else(path_error)?;
     let name = path.file_name().ok_or_else(path_error)?;
@@ -21,17 +25,19 @@ pub(super) fn prepare_database(path: &Path, create: bool) -> Result<PathBuf> {
         validate_ancestry(ancestor)?;
     }
     if create && !parent.exists() {
-        create_private_dir(parent)?;
+        create_private_dir(parent, windows_acl_helper)?;
     }
-    validate_directory(parent)?;
+    validate_directory(parent, windows_acl_helper)?;
     let parent = parent.canonicalize().map_err(|_| path_error())?;
     let path = parent.join(name);
     match fs::symlink_metadata(&path) {
         Ok(_) => (),
-        Err(e) if e.kind() == ErrorKind::NotFound && create => initialize(&path, &parent)?,
+        Err(e) if e.kind() == ErrorKind::NotFound && create => {
+            initialize(&path, &parent, windows_acl_helper)?;
+        }
         Err(_) => return Err(path_error()),
     }
-    validate_file(&path)?;
+    validate_file(&path, windows_acl_helper)?;
 
     // Identify even foreign WAL databases without opening them in SQLite or creating
     // their shared-memory files. The transaction header is checked again by SQLite.
@@ -45,12 +51,12 @@ pub(super) fn prepare_database(path: &Path, create: bool) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn initialize(path: &Path, parent: &Path) -> Result<()> {
+fn initialize(path: &Path, parent: &Path, _windows_acl_helper: Option<&Path>) -> Result<()> {
     // Publish the complete schema in one no-clobber operation. Empty, foreign and
     // newer databases are never adopted. A racing opener sees a complete store.
     let candidate = tempfile::NamedTempFile::new_in(parent).map_err(|_| path_error())?;
     #[cfg(windows)]
-    windows_acl(candidate.path(), "protect")?;
+    windows_acl(candidate.path(), "protect", _windows_acl_helper)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let mut db = Connection::open_with_flags(candidate.path(), flags).map_err(sql_error)?;
     let tx = db.transaction().map_err(sql_error)?;
@@ -65,12 +71,16 @@ fn initialize(path: &Path, parent: &Path) -> Result<()> {
     }
 }
 
-pub(super) fn lease(path: &Path, session_key: i64) -> Result<File> {
+pub(super) fn lease(
+    path: &Path,
+    session_key: i64,
+    windows_acl_helper: Option<&Path>,
+) -> Result<File> {
     // A database-assigned integer keeps user-controlled identifiers out of paths.
     // Do not remove lease files on release: unlinking a locked inode can split owners.
     let lock_path = path.with_added_extension(format!("lease-{session_key}"));
-    ensure_lock_file(&lock_path)?;
-    validate_file(&lock_path)?;
+    ensure_lock_file(&lock_path, windows_acl_helper)?;
+    validate_file(&lock_path, windows_acl_helper)?;
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -87,13 +97,13 @@ pub(super) fn lease(path: &Path, session_key: i64) -> Result<File> {
 }
 
 #[cfg(unix)]
-fn create_private_dir(path: &Path) -> Result<()> {
+fn create_private_dir(path: &Path, _: Option<&Path>) -> Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     existing_ok(fs::DirBuilder::new().mode(0o700).create(path))
 }
 
 #[cfg(unix)]
-fn ensure_lock_file(path: &Path) -> Result<()> {
+fn ensure_lock_file(path: &Path, _: Option<&Path>) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     existing_ok(
         OpenOptions::new()
@@ -135,7 +145,7 @@ fn validate_ancestry(path: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn validate_directory(path: &Path) -> Result<()> {
+fn validate_directory(path: &Path, _: Option<&Path>) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let info = fs::symlink_metadata(path).map_err(|_| path_error())?;
     if info.is_dir()
@@ -149,7 +159,7 @@ fn validate_directory(path: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn validate_file(path: &Path) -> Result<()> {
+fn validate_file(path: &Path, _: Option<&Path>) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let info = fs::symlink_metadata(path).map_err(|_| path_error())?;
     if info.is_file()
@@ -164,13 +174,17 @@ fn validate_file(path: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn windows_acl(path: &Path, operation: &str) -> Result<()> {
+fn windows_acl(path: &Path, operation: &str, installed_helper: Option<&Path>) -> Result<()> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    let exe = std::env::current_exe().map_err(|_| path_error())?;
-    let dir = exe.parent().ok_or_else(path_error)?;
-    let helper = dir.join("windows-private-storage.exe");
-    for asset in [&helper, &dir.join("windows-private-storage.exe.config")] {
+    let helper = match installed_helper {
+        Some(path) => path.to_path_buf(),
+        None => std::env::current_exe()
+            .map_err(|_| path_error())?
+            .with_file_name("windows-private-storage.exe"),
+    };
+    let dir = helper.parent().ok_or_else(path_error)?;
+    for asset in [&helper, &helper.with_added_extension("config")] {
         if !fs::symlink_metadata(asset).is_ok_and(|info| info.is_file()) {
             return Err(EngineError::new(
                 "storage_acl_unavailable",
@@ -214,29 +228,29 @@ fn windows_acl(path: &Path, operation: &str) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn create_private_dir(path: &Path) -> Result<()> {
-    windows_acl(path, "create-directory")
+fn create_private_dir(path: &Path, helper: Option<&Path>) -> Result<()> {
+    windows_acl(path, "create-directory", helper)
 }
 
 #[cfg(windows)]
-fn ensure_lock_file(path: &Path) -> Result<()> {
-    windows_acl(path, "create-lock")
+fn ensure_lock_file(path: &Path, helper: Option<&Path>) -> Result<()> {
+    windows_acl(path, "create-lock", helper)
 }
 
 #[cfg(windows)]
-fn validate_directory(path: &Path) -> Result<()> {
+fn validate_directory(path: &Path, helper: Option<&Path>) -> Result<()> {
     if !fs::symlink_metadata(path).is_ok_and(|info| info.is_dir()) {
         return Err(path_error());
     }
-    windows_acl(path, "check")
+    windows_acl(path, "check", helper)
 }
 
 #[cfg(windows)]
-fn validate_file(path: &Path) -> Result<()> {
+fn validate_file(path: &Path, helper: Option<&Path>) -> Result<()> {
     if !fs::symlink_metadata(path).is_ok_and(|info| info.is_file()) {
         return Err(path_error());
     }
-    windows_acl(path, "check")?;
+    windows_acl(path, "check", helper)?;
     let file = File::open(path).map_err(|_| path_error())?;
     let info = winapi_util::file::information(&file).map_err(|_| path_error())?;
     if info.number_of_links() != 1 {

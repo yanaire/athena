@@ -1,0 +1,15 @@
+[[permission]]
+identifier = "allow-native-workspace"
+description = "Operate the isolated local Athena Core desktop workspace."
+commands.allow = [
+  "native_bootstrap",
+  "native_create_project",
+  "native_select_project",
+  "native_create_session",
+  "native_select_session",
+  "native_list_models",
+  "native_select_model",
+  "native_send",
+  "native_cancel",
+  "native_replay",
+]

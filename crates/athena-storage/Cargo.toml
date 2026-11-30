@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 athena-core = { path = "../athena-core" }
 rusqlite = { version = "0.38", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 

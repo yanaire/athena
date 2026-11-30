@@ -1,7 +1,10 @@
 //! Versioned native session database. Each session has at most one writer across hosts.
 #![forbid(unsafe_code)]
 
+mod desktop;
 mod files;
+
+pub use desktop::{DesktopStore, Project, Selection, Session};
 
 use athena_core::{EngineError, Event, Message, Role};
 use rusqlite::{
@@ -18,6 +21,7 @@ type Result<T> = std::result::Result<T, EngineError>;
 
 pub struct Store {
     path: PathBuf,
+    windows_acl_helper: Option<PathBuf>,
     state: Mutex<State>,
 }
 
@@ -48,16 +52,16 @@ fn busy() -> EngineError {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::open_path(path, true)
+        Self::open_path(path, true, None)
     }
 
     /// Replay and inspection should never initialize a new database on a miss.
     pub fn open_existing(path: &Path) -> Result<Self> {
-        Self::open_path(path, false)
+        Self::open_path(path, false, None)
     }
 
-    fn open_path(path: &Path, create: bool) -> Result<Self> {
-        let path = files::prepare_database(path, create)?;
+    fn open_path(path: &Path, create: bool, windows_acl_helper: Option<PathBuf>) -> Result<Self> {
+        let path = files::prepare_database(path, create, windows_acl_helper.as_deref())?;
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         let db = Connection::open_with_flags(&path, flags).map_err(sql_error)?;
         db.busy_timeout(Duration::from_secs(5)).map_err(sql_error)?;
@@ -76,6 +80,7 @@ impl Store {
         .map_err(sql_error)?;
         Ok(Self {
             path,
+            windows_acl_helper,
             state: Mutex::new(State {
                 db,
                 leases: HashMap::new(),
@@ -130,28 +135,9 @@ impl Store {
                 r.get(0)
             })
             .map_err(sql_error)?;
-        let lease = files::lease(&self.path, session_key)?;
-        let stale: Option<String> = tx
-            .query_row(
-                "SELECT run FROM runs WHERE session=?1 AND state='running'",
-                [session],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(sql_error)?;
-        if let Some(stale) = stale {
-            tx.execute(
-                "UPDATE runs SET state='run.interrupted' WHERE run=?1",
-                [&stale],
-            )
-            .map_err(sql_error)?;
-            append_event(
-                &tx,
-                session,
-                &stale,
-                "run.interrupted",
-                &json!({"reason":"writer_disconnected"}),
-            )?;
+        let lease = files::lease(&self.path, session_key, self.windows_acl_helper.as_deref())?;
+        if let Some(stale) = running(&tx, session)? {
+            interrupt(&tx, session, &stale)?;
         }
         tx.execute(
             "INSERT INTO runs (run, session, state) VALUES (?1,?2,'running')",
@@ -376,6 +362,32 @@ impl Store {
         })
         .collect()
     }
+}
+
+fn running(tx: &Transaction<'_>, session: &str) -> Result<Option<String>> {
+    tx.query_row(
+        "SELECT run FROM runs WHERE session=?1 AND state='running'",
+        [session],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(sql_error)
+}
+
+fn interrupt(tx: &Transaction<'_>, session: &str, run: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE runs SET state='run.interrupted' WHERE run=?1",
+        [run],
+    )
+    .map_err(sql_error)?;
+    append_event(
+        tx,
+        session,
+        run,
+        "run.interrupted",
+        &json!({"reason":"writer_disconnected"}),
+    )?;
+    Ok(())
 }
 
 fn append_messages(tx: &Transaction<'_>, run: &str, messages: &[Message]) -> Result<()> {

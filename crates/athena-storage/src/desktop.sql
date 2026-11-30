@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS desktop_projects (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    model TEXT,
+    model_tools INTEGER NOT NULL DEFAULT 0 CHECK (model_tools IN (0, 1)),
+    active_session TEXT,
+    FOREIGN KEY (id, active_session) REFERENCES desktop_sessions(project, session)
+) STRICT;
+CREATE TABLE IF NOT EXISTS desktop_sessions (
+    seq INTEGER PRIMARY KEY,
+    session TEXT NOT NULL UNIQUE REFERENCES sessions(session),
+    project TEXT NOT NULL REFERENCES desktop_projects(id),
+    name TEXT NOT NULL,
+    UNIQUE (project, session)
+) STRICT;
+CREATE TABLE IF NOT EXISTS desktop_selection (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    project TEXT REFERENCES desktop_projects(id)
+) STRICT;
+INSERT OR IGNORE INTO desktop_selection(singleton) VALUES (1);
