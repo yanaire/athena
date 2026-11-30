@@ -1,5 +1,5 @@
 {
-  "id": "4ff1df5b-449d-435d-a4a9-7b906f55d231",
+  "id": "12b32539-0421-47ed-a133-34a00b16a445",
   "input": {
     "expected_mean": 5.0,
     "goal": "Does the arithmetic mean of the synthetic vector equal the registered target?",

@@ -582,6 +582,21 @@ impl DesktopStore {
         ).optional().map_err(sql_error)?.ok_or_else(missing_run)
     }
 
+    /// Older journal entries have no context policy and cannot prove blinding.
+    pub fn isolated_ollama_run(
+        &self,
+        project: &str,
+        session: &str,
+        run: &str,
+        model: &str,
+    ) -> Result<bool> {
+        self.require_session(project, session)?;
+        self.journal().state()?.db.query_row(
+            "SELECT count(*) > 0 AND count(*) = count(CASE WHEN json_extract(payload,'$.context_policy')='isolated-v1'
+              AND json_extract(payload,'$.model')=?3 AND json_extract(payload,'$.provider')='ollama' THEN 1 END)
+              FROM events WHERE session=?1 AND run=?2 AND kind='model.requested'",params![session,run,model],|r|r.get(0)).map_err(sql_error)
+    }
+
     pub fn bot_run_messages(
         &self,
         project: &str,

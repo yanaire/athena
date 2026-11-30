@@ -59,12 +59,19 @@ pub struct BotRunInput<'a> {
     pub model: &'a str,
 }
 
+#[derive(Clone, Copy)]
+enum Actor<'a> {
+    Chief,
+    Directed(&'a BotTask),
+    Isolated(&'a BotTask),
+}
+
 struct ActiveRun<'a> {
     store: &'a Store,
     session: &'a str,
     id: &'a str,
     active: bool,
-    bot: Option<&'a BotTask>,
+    actor: Actor<'a>,
 }
 
 impl Drop for ActiveRun<'_> {
@@ -96,7 +103,16 @@ pub async fn run(
     cancel: CancellationToken,
     on_event: impl FnMut(&Event) + Send,
 ) -> Result<(), EngineError> {
-    run_internal(store, provider, input, limits, cancel, on_event, None).await
+    run_internal(
+        store,
+        provider,
+        input,
+        limits,
+        cancel,
+        on_event,
+        Actor::Chief,
+    )
+    .await
 }
 
 pub async fn run_bot(
@@ -108,7 +124,7 @@ pub async fn run_bot(
     on_event: impl FnMut(&Event) + Send,
 ) -> Result<(), EngineError> {
     let task = store.bot_task(input.project, input.session, input.task)?;
-    let run = RunInput {
+    let requested = RunInput {
         session: input.session,
         run: input.run,
         model: input.model,
@@ -117,11 +133,40 @@ pub async fn run_bot(
     run_internal(
         store.journal(),
         provider,
-        run,
+        requested,
         limits,
         cancel,
         on_event,
-        Some(&task),
+        Actor::Directed(&task),
+    )
+    .await
+}
+
+/// Supply only the fixed host policy and the explicit delivery body. Discard personal
+/// memory, prior conversation, profile instructions, names and upstream handoff text.
+pub async fn run_bot_isolated(
+    store: &DesktopStore,
+    provider: &dyn Provider,
+    input: BotRunInput<'_>,
+    limits: &Limits,
+    cancel: CancellationToken,
+    on_event: impl FnMut(&Event) + Send,
+) -> Result<(), EngineError> {
+    let task = store.bot_task(input.project, input.session, input.task)?;
+    let requested = RunInput {
+        session: input.session,
+        run: input.run,
+        model: input.model,
+        prompt: &task.delivery.body,
+    };
+    run_internal(
+        store.journal(),
+        provider,
+        requested,
+        limits,
+        cancel,
+        on_event,
+        Actor::Isolated(&task),
     )
     .await
 }
@@ -133,7 +178,7 @@ async fn run_internal(
     limits: &Limits,
     cancel: CancellationToken,
     mut on_event: impl FnMut(&Event) + Send,
-    bot: Option<&BotTask>,
+    actor: Actor<'_>,
 ) -> Result<(), EngineError> {
     if input.model.trim().is_empty()
         || input.model.len() > 256
@@ -163,22 +208,22 @@ async fn run_internal(
         .checked_add(limits.timeout)
         .ok_or_else(|| EngineError::new("invalid_limits", "Run timeout is too large"))?;
     check_active(&cancel, deadline)?;
-    let started = match bot {
-        Some(task) => store.begin_bot_run(
+    let started = match actor {
+        Actor::Directed(task) | Actor::Isolated(task) => store.begin_bot_run(
             &task.delivery.project,
             input.session,
             input.run,
             &task.delivery.task_id,
             input.prompt,
         )?,
-        None => store.begin_run(input.session, input.run, input.prompt)?,
+        Actor::Chief => store.begin_run(input.session, input.run, input.prompt)?,
     };
     let mut lease = ActiveRun {
         store,
         session: input.session,
         id: input.run,
         active: true,
-        bot,
+        actor,
     };
     on_event(&started);
     let outcome = tokio::select! {
@@ -222,9 +267,13 @@ async fn execute(
     } else {
         "You are Athena, a research assistant. Tool execution is disabled for this run."
     };
-    let messages = match lease.bot {
-        Some(task) => bot_context(lease, task, instructions, limits.max_context_bytes)?,
-        None => {
+    let messages = match lease.actor {
+        Actor::Isolated(_) => vec![
+            Message::text(Role::System, instructions),
+            Message::text(Role::User, input.prompt),
+        ],
+        Actor::Directed(task) => bot_context(lease, task, instructions, limits.max_context_bytes)?,
+        Actor::Chief => {
             let mut messages = lease
                 .store
                 .history_bounded(lease.session, limits.max_context_bytes)?;
@@ -260,7 +309,7 @@ async fn execute(
             lease.session,
             lease.id,
             "model.requested",
-            &json!({"round":round, "provider":provider.id(),"model":input.model}),
+            &json!({"round":round, "provider":provider.id(),"model":input.model, "context_policy": match lease.actor {Actor::Isolated(_)=>"isolated-v1", Actor::Chief|Actor::Directed(_)=>"conversation-v1"}}),
         )?;
         on_event(&event);
         check_active(cancel, deadline)?;

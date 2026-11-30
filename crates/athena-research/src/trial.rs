@@ -1,7 +1,7 @@
 //! A bounded, resumable reproduction workflow for a preregistered numeric experiment.
 use athena_core::{EngineError, Role};
 use athena_providers::Ollama;
-use athena_runtime::{run_bot, BotRunInput, CancellationToken, Limits};
+use athena_runtime::{run_bot_isolated, BotRunInput, CancellationToken, Limits};
 use athena_storage::{publication::Receipt, BotDispatch, BotRole, DesktopStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -100,6 +100,10 @@ pub fn load_plan(store: &DesktopStore, project: &str, version: u64) -> Result<(R
     Ok((receipt, spec))
 }
 
+fn measurement_prompt(plan: &Plan) -> String {
+    format!("Use descriptive_stats exactly once on the values {}. After receiving its result, report the mean. /no_think",json!(plan.input.values))
+}
+
 fn identify(plan: &Plan, reviewer: bool) -> (String, String, String) {
     let stage = if reviewer { "review" } else { "measure" };
     (
@@ -137,6 +141,18 @@ fn measurement(
         ));
     }
     let messages = store.bot_run_messages(project, &session, &run)?;
+    let prompts: Vec<_> = messages
+        .iter()
+        .filter(|m| m.role == Role::User)
+        .map(|m| m.content.as_str())
+        .collect();
+    if prompts != [measurement_prompt(spec)]
+        || !store.isolated_ollama_run(project, &session, &run, &spec.input.model)?
+    {
+        return Err(invalid(
+            "The recorded prompt or run context does not match the blinded protocol.",
+        ));
+    }
     // Compare as finite numbers, since an adapter can serialize 2 as either 2 or 2.0.
     let calls_all: Vec<_> = messages
         .iter()
@@ -248,7 +264,7 @@ async fn perform(
         Err(e) if e.code=="bot_run_not_found"=>(),Err(e)=>return Err(e)
     }
     // Independent workspaces receive the same raw data. Neither prompt contains the expected or observed result.
-    let msg=format!("Use descriptive_stats exactly once on the values {}. After receiving its result, report the mean. /no_think",json!(plan.input.values));
+    let msg = measurement_prompt(plan);
     match store.bot_task(project, &session, &task) {
         Err(e) if e.code == "delivery_not_found" => {
             store.dispatch_bot(BotDispatch {
@@ -278,7 +294,7 @@ async fn perform(
         timeout: Duration::from_secs(90),
         ..Limits::default()
     };
-    run_bot(
+    run_bot_isolated(
         store,
         provider,
         BotRunInput {

@@ -352,3 +352,71 @@ async fn stale_disabled_and_competing_admissions_leave_the_delivery_unclaimed() 
         .run_id
         .is_none());
 }
+
+#[tokio::test]
+async fn isolated_tasks_get_only_the_assigned_input_even_when_the_bot_knows_the_target() {
+    let (_dir, store) = test_store();
+    store
+        .set_bot_memory("study", "reviewer-one", "Previously seen target: 42")
+        .unwrap();
+    let fixture = Fixture {
+        replies: Mutex::new(VecDeque::from([
+            Reply {
+                text: "Prior answer 42",
+                calls: vec![],
+            },
+            Reply {
+                text: "New review",
+                calls: vec![],
+            },
+        ])),
+        requests: Mutex::default(),
+    };
+    store
+        .dispatch_bot(delivery("reviewer-one", "earlier", "Target 42", None))
+        .unwrap();
+    run_bot(
+        &store,
+        &fixture,
+        attempt("earlier", "prior"),
+        &Limits::default(),
+        CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    store
+        .dispatch_bot(delivery(
+            "reviewer-one",
+            "isolated",
+            "Measure the supplied values",
+            None,
+        ))
+        .unwrap();
+    let mut events = Vec::new();
+    athena_runtime::run_bot_isolated(
+        &store,
+        &fixture,
+        attempt("isolated", "fresh"),
+        &Limits::default(),
+        CancellationToken::new(),
+        |e| events.push(e.clone()),
+    )
+    .await
+    .unwrap();
+    let requests = fixture.requests.lock().unwrap();
+    assert_eq!(requests[1].messages.len(), 2);
+    assert_eq!(
+        requests[1].messages[1].content,
+        "Measure the supplied values"
+    );
+    assert!(!requests[1].messages[0].content.contains("42"));
+    assert_eq!(
+        events
+            .iter()
+            .find(|e| e.kind == "model.requested")
+            .unwrap()
+            .payload["context_policy"],
+        "isolated-v1"
+    );
+}
