@@ -64,6 +64,8 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
       - name: Check types
         run: npm run check
+      - name: Check the legacy model migration baseline
+        run: node scripts/check-native-baseline.mjs
       - name: Prepare the offline runner
         run: npm run analysis:prepare
       - name: Run host and controlled provider tests

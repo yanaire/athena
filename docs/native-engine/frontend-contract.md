@@ -1,0 +1,46 @@
+# Desktop and native host contract
+
+Antigravity can continue to use the desktop bridge on the inspected main. The M1 CLI and Rust library expose a v1 native stream for integration. The default Tauri application still opens the existing host. No native HTTP endpoint is assumed in the client.
+
+## Current desktop interface
+
+`src-tauri/src/{main,sidecar}.rs` starts the packaged host, exchanges the desktop bootstrap token and opens its loopback origin. The current web bridge is `athena-backend-handoff/athena-codex-ui/integrations/athena-host.js`; method and snapshot types live in `task-manager.d.ts` in the same directory. Preserve desktop token, origin and request-body validation in any replacement.
+
+| Operation | Wire contract |
+| --- | --- |
+| Bootstrap | `GET /api/bootstrap` returns snapshot, execution, cursor, connection, capabilities, piCapabilities and inputContract. |
+| RPC | `POST /api/rpc` accepts JSON `{method,args}`, returning `{result}` or a bounded error with optional code. Keep existing project/session IDs, model profiles, cancellation and approval semantics. |
+| Event subscription | `GET /api/events` provides SSE frames with `id: epoch:sequence`. Subscribe with Last-Event-ID or epoch/after. On reset or expired cursor re-fetch bootstrap and hydrate history. Legacy replay is bounded to 512 frames or 4 MiB and one host lifetime. |
+| Artifact read | `GET /api/artifacts/{id}/{id}` resolves a scoped handle in the host and streams verified bytes. A file mentioned in model text has no download handle until publication. |
+
+## Native v1 surface
+
+The executable is `athena-native` in package `athena-cli`. `models` returns the provider's installed local model names. `capabilities --model MODEL` reports the intersection of adapter and model support. `run --db FILE --session ID --model MODEL` reads a UTF-8 prompt on stdin or from `--prompt`, emits NDJSON on stdout and supplies a fresh run UUID. `--no-tools` selects text-only operation. `replay --db FILE --session ID --after N` reads committed events after the exclusive cursor. A normal completion exits zero. Runtime failures exit nonzero with a sanitized JSON error on stderr; any admitted run persists its terminal disposition where the database is writable. Command-line usage errors come from the argument parser.
+
+Each event has `version` (1), `session_id`, `bot_id`, `run_id`, `task_id`, `seq`, `kind` and `payload`. For the M1 single-agent run, `bot_id` is `chief` and `task_id` equals the run ID. The per-session sequence starts at 1 and survives process restarts. The database is the scope of these identities. A future multiproject host must authorize the project/session association before serving events. Users who choose a session ID in the CLI also choose its conversation history.
+
+| Kind | Payload and consumer behavior |
+| --- | --- |
+| `run.started` | `message` is the committed user message. Start the Chief's task. |
+| `model.requested` | `provider`, `model`, one-based `round`. Record the attempted provider request. |
+| `model.text_delta` | `round`, `text`. Append once to the draft for that run and round. Partial text remains attributable on failure. |
+| `tool.started`, `tool.completed` | `round`, `id`, `name`, and `result` on completion. Identify a call by run, round and ID. A tool start can be followed by run failure. |
+| `model.turn_completed` | `round`, `tool_calls` count, `usage` with optional input/output counts. The call and result messages for this tool-producing turn have committed. |
+| `run.completed` | Final assistant message committed, `round`, last-turn `usage`, `tool_calls` zero. Aggregate usage across successful turns only when counters exist. Missing usage and price stay unknown. |
+| `run.failed`, `run.cancelled` | `code` identifies the failure or cancellation. Preserve the existing partial trace. |
+| `run.interrupted` | `reason` records writer loss detected at the next admission. No inference or tool action is replayed automatically. |
+
+Deduplicate by database identity, session and sequence. Apply contiguous events in order, ignore already applied events, and repair a gap with replay from the last applied sequence. After reopening the host, replay first and then join the live feed with the same cursor discipline. A consumer that loses a callback must repair from SQLite. Live run callbacks cover the selected run; recovery can also append events to the previous run. The desktop's epoch cursor addresses a different, workspace-wide feed and cannot be converted to a native sequence. An opt-in future bridge can bootstrap a durable native high-water mark, subscribe, then replay any gap into the existing SSE wrapper.
+
+The CLI's `schema` command derives JSON Schema from the Rust event envelope. The kind-specific payloads above form the v1 contract; the envelope schema alone does not validate their contents. A generated TypeScript discriminated union and a verifier against the downstream UI fixtures belong in the first native bridge PR. Keep unknown version/kind handling explicit in consumers.
+
+## Research Inspector bindings
+
+| Tab | M1 data available to a bridge | Dependency for more data |
+| --- | --- | --- |
+| Team | The Chief's messages, run lifecycle and tool receipts | M3 bot identities, scoped participation, delegation and approvals |
+| Flow | Actual rounds for the single task and their tool events | M3 DAG nodes/edges, M4 trials, review identity and decision |
+| Results | No published artifact in the numeric tool case. Its structured result is a tool receipt. | M4/M5 verified edition, MIME type, digest, producer and scoped artifact handle |
+| Tools | Active Ollama model capability result and the single allowed numeric tool when enabled | M2 verified per-project MCP/plugin/skill/Code Mode grants and M6 OS permissions |
+
+Show partial input, missing review, provider errors and unavailable features explicitly. Results require actual output bytes and a successful publication receipt. Development fixtures belong to controlled tests and must never populate production inspector state.
