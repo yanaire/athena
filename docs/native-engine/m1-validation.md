@@ -28,6 +28,8 @@ The release binary received the prompt “Use the descriptive_stats tool for the
 | Second turn | The model received the assistant call and tool result. It ended with “The mean is 5.0.” Ollama reported 270 input and 121 output tokens. |
 | Restart | A separate CLI invocation replayed all 131 committed events in sequence. Live and replay NDJSON were byte-identical, SHA-256 `d5d08c50105b6041d0cd8b2a6e177e152b55caef59466b2bdfbccafce873aa4d` for this run. Fresh runs allocate new IDs and can yield different text and digests. |
 
+The imported model template emitted inline thinking markup in its content stream. The CLI preserved the provider text in its private journal. The UI bridge needs a tested public-text projection before exposing such model streams in shared chat.
+
 The native path currently covers model discovery, per-model capabilities, streamed text, calls, result correlation, usage, cancellation, timeout and limited pre-stream retry. Context and cumulative model output have byte limits. The optional token cutoff uses actual counts at the end of a model turn and can be exceeded within an in-flight request. The adapter requests disabled automatic truncation/context shifting; older Ollama versions can ignore options. No price is inferred. Hosted API auth/OAuth, multimodal input, structured output, adjustable reasoning, semantic context compression, per-project tool grants, steering and cost reservation remain open.
 
 ## Reproduced checks
@@ -37,9 +39,9 @@ The native path currently covers model discovery, per-model capabilities, stream
 | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `cargo build --workspace --release --locked` | Passed with Rust 1.99.1 on Linux x86-64. 26 tests passed. The full native suite requires no inference server. |
 | Provider contract tests | 3 stream parser tests and 5 local HTTP tests, including split UTF-8, incomplete/error frames, rate limit/retry, tool capability negotiation, returned tool IDs, loopback restriction and sanitized failures. |
 | Runtime, storage and CLI | 18 tests, including checkpoint rollback on write failure, concurrent session ownership, abrupt child process exit, replay during another writer, unknown or disabled tools, finite-number bounds, cancellation under stdout backpressure, and multiprocess CLI history. |
-| Windows cross-build on Linux | All workspace libraries, CLI and 10 test executables linked for x86_64-pc-windows-gnullvm. Cross-target Clippy passed. Native Windows ACL behavior and installation require a Windows runner. |
-| macOS/Windows/Linux native CI | A matrix in the existing verification workflow runs formatting, strict Clippy, provider contracts, security/storage/CLI tests and release builds on each OS. Desktop packaging retains its separate CI and support policy. |
-| Existing desktop and WASI | Main Linux host 343 passed, four Windows-specific skips. WASI guest preparation and execution succeeded. Browser E2E used a controlled provider. [Baseline details](legacy-feature-inventory.md) |
+| Windows cross-build on Linux | All workspace libraries, CLI and 10 test executables linked for x86_64-pc-windows-gnullvm. Cross-target Clippy passed. Windows execution and ACL checks were subsequently exercised on the Windows Server 2022 runner listed below. |
+| macOS/Windows/Linux native CI | All three native jobs passed for implementation commit `c9a0786`, including strict Clippy, provider, security/storage and CLI tests, and release builds. The Windows job also staged the ACL helper for test and release executables. [Ubuntu](https://github.com/yanaire/athena/actions/runs/46364333499/job/141666406975) · [macOS](https://github.com/yanaire/athena/actions/runs/46364333499/job/141666407137) · [Windows](https://github.com/yanaire/athena/actions/runs/46364333499/job/141666406993) |
+| Existing desktop and WASI | Main Linux host 343 passed, four Windows-specific skips. WASI guest preparation and execution succeeded. M0 CI also built and exercised the installed macOS arm64 DMG and Windows x64 package. Browser E2E used a controlled provider. [M0 CI](https://github.com/yanaire/athena/actions/runs/46362730121) · [Baseline details](legacy-feature-inventory.md) |
 
 ## Outstanding acceptance
 
