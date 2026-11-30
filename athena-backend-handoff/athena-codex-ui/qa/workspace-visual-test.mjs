@@ -91,6 +91,13 @@ try {
           await ui('openSettings', section); await shot(screen, '#ast-panel-' + section); await ui('closeSettings');
         }
         await ui('openCommandPalette'); await shot('command-palette', '#acp-search-input');
+        const retiredNames = ['Hyra', 'PaperOrchestra', '3-Pane Studio', 'Autonomous Research'];
+        const navLabels = await page.locator('nav:visible button:visible').allTextContents();
+        for (const name of retiredNames) {
+          assert.ok(navLabels.every(label => !label.toLowerCase().includes(name.toLowerCase())));
+          await page.locator('#acp-search-input').fill(name);
+          assert.equal(await page.getByRole('dialog', { name: 'Command palette' }).getByRole('option').count(), 0);
+        }
       } catch (error) {
         console.error('Visual check failed', { width, height, theme }, await page.locator('#athena-codex').evaluate(root => ({ ...root.dataset })));
         await page.screenshot({ path: join(directory, 'failed-' + theme + '-' + width + '.png') });

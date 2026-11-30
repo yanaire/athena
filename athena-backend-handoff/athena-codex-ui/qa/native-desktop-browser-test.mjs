@@ -1,6 +1,7 @@
 // Opens the packaged Tauri entry with a controlled invoke/listen boundary.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
@@ -8,26 +9,70 @@ import { chromium } from 'playwright';
 const frontend = new URL('../../../src-tauri/frontend/', import.meta.url);
 const { app } = JSON.parse(await readFile(new URL('../tauri.conf.json', frontend), 'utf8'));
 const assets = new Map(await Promise.all([
-  ['native.html', 'text/html'], ['native-assets/workspace.js', 'text/javascript'], ['native-assets/workspace.css', 'text/css']
+  ['native.html', 'text/html'], ['native-assets/workspace.js', 'text/javascript'], ['native-assets/workspace.css', 'text/css'],
+  ...['pdf-viewer.mjs','pdfjs/pdf.min.mjs','pdfjs/pdf.worker.min.mjs'].map(name=>['native-assets/'+name,'text/javascript'])
 ].map(async ([name, type]) => ['/' + name, { type, bytes: await readFile(new URL(name, frontend)) }])));
-const entry = 'https://athena-native.test/native.html';
+const server = createServer((req,res)=>{
+  const asset=assets.get(new URL(req.url,'http://localhost').pathname);
+  if (!asset) {res.writeHead(404).end();return;}
+  res.writeHead(200,{'Content-Type':asset.type,'Content-Security-Policy':app.security.csp});
+  res.end(asset.bytes);
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const entry = 'http://127.0.0.1:' + server.address().port + '/native.html';
 const evidence = process.env.ATHENA_NATIVE_BROWSER_EVIDENCE;
 const captures = [];
 const browser = await chromium.launch(process.env.ATHENA_TEST_CHROMIUM ? { executablePath: process.env.ATHENA_TEST_CHROMIUM } : {});
-async function capture(page, name) {
+const researchEvidence = new URL('../../../docs/native-engine/evidence/synthetic-emg/',import.meta.url);
+const replayEvidence = new URL('../../../docs/integration/evidence/',import.meta.url);
+const accepted = JSON.parse(await readFile(new URL('acceptance.json',researchEvidence),'utf8'));
+const archivedEditions = new Map();
+async function loadEdition(pin, url) {
+  const bytes = await readFile(url);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),pin.sha256,pin.name);
+  assert.equal(bytes.length,pin.size);
+  archivedEditions.set(pin.name,{receipt:pin,bytes,text:pin.media_type==='application/pdf'?null:bytes.toString('utf8')});
+  return bytes;
+}
+const publishedPaper = JSON.parse(await loadEdition(accepted.writing.receipt,new URL('native-manuscript-receipt.json',replayEvidence)));
+await loadEdition(publishedPaper.latest_draft,new URL('model-draft.txt',researchEvidence));
+await loadEdition(accepted.analysis_receipts.metrics,new URL('experimental_results/emg-metrics.json',researchEvidence));
+await loadEdition(accepted.results_publication.compiled_pdf,new URL('native-published-manuscript.pdf',replayEvidence));
+
+const archivedResearch = JSON.parse(await readFile(new URL('native-emg-research.json',replayEvidence),'utf8'));
+for (const {receipt,text} of archivedResearch.editions) {
+  assert.equal(createHash('sha256').update(text).digest('hex'),receipt.sha256);
+  assert.equal(Buffer.byteLength(text),receipt.size);
+  archivedEditions.set(receipt.name,{receipt,text});
+}
+
+async function capture(page, name, target = null) {
+  if (target) await target.waitFor({state:'visible'});
   if (!evidence) return;
   await mkdir(evidence, { recursive: true });
-  const file = name + '.png';
-  const bytes = await page.screenshot({ path: join(evidence, file), animations: 'disabled' });
-  captures.push({ file, viewport: page.viewportSize(), sha256: createHash('sha256').update(bytes).digest('hex') });
+  const originalViewport = page.viewportSize();
+  const originalTheme = await page.locator('#athena-codex').getAttribute('data-theme');
+  try {
+    for (const [width,height] of [[1366,768],[1440,900],[1920,1080],[760,900]]) {
+      await page.setViewportSize({width,height});
+      for (const theme of ['light','dark']) {
+        await page.emulateMedia({colorScheme:theme,reducedMotion:'reduce'});
+        await page.waitForFunction(value=>document.querySelector('#athena-codex').dataset.theme===value,theme);
+        if (target) await target.scrollIntoViewIfNeeded();
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth+1),name+' overflows at '+width);
+        const file = [theme,width+'x'+height,name].join('-')+'.png';
+        const bytes = await page.screenshot({path:join(evidence,file),animations:'disabled'});
+        captures.push({file,screen:name,theme,width,height,sha256:createHash('sha256').update(bytes).digest('hex')});
+      }
+    }
+  } finally {
+    await page.setViewportSize(originalViewport);
+    await page.emulateMedia({colorScheme:originalTheme,reducedMotion:'reduce'});
+  }
 }
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
-  await page.route('https://athena-native.test/**', async route => {
-    const asset = assets.get(new URL(route.request().url()).pathname);
-    if (!asset) await route.fulfill({ status: 404 });
-    else await route.fulfill({ contentType: asset.type, headers: { 'Content-Security-Policy': app.security.csp }, body: asset.bytes });
-  });
   const failures = [];
   const commands = [];
   const projects = [];
@@ -173,9 +218,16 @@ try {
         const entries = publications.map(item => item.receipt).filter(item => item.project === args.projectId)
           .sort((a, b) => a.name.localeCompare(b.name) || a.version - b.version);
         const start = args.after ? entries.findIndex(item => item.name === args.after.name && item.version === args.after.version) + 1 : 0;
-        const editions = entries.slice(start, start + 1);
-        const nextAfter = start + 1 < entries.length ? { name: editions[0].name, version: editions[0].version } : null;
+        const size = selectedProjectId === accepted.dataset.project ? 32 : 1;
+        const editions = entries.slice(start, start + size);
+        const nextAfter = start + size < entries.length ? { name: editions.at(-1).name, version: editions.at(-1).version } : null;
         return { editions, nextAfter };
+      }
+      case 'native_publication_pdf': {
+        const item = archivedEditions.get(args.name);
+        assert.deepEqual(args,{projectId:selectedProjectId,name:item.receipt.name,version:item.receipt.version,sha256:item.receipt.sha256});
+        assert.equal(item.receipt.project,selectedProjectId);
+        return [...item.bytes];
       }
       case 'native_publication_read':
       case 'native_publication_save': {
@@ -199,6 +251,10 @@ try {
         return { receipt, papers };
       }
       case 'native_research_board': {
+        if (args.projectId === accepted.dataset.project) {
+          assert.deepEqual(args,{projectId:selectedProjectId,version:archivedResearch.board.plan.version,sha256:archivedResearch.board.plan.sha256});
+          return archivedResearch.board;
+        }
         assert.equal(args.projectId, selectedProjectId);
         const edition = publications.find(({ receipt }) => receipt.project === args.projectId && receipt.name === 'experiment-plan.json' && receipt.version === args.version);
         assert.ok(edition && edition.receipt.sha256 === args.sha256);
@@ -593,7 +649,6 @@ try {
   await waitText(board, 'Has a registered prerequisite.');
   await waitText(board, 'Observed mean · 5.2 V');
   await waitText(board, 'Operator recorded a measurement.');
-  await capture(page, 'research-board');
   assert.deepEqual(commands.filter(([command]) => command === 'native_research_board').at(-1),
     ['native_research_board', { projectId: selectedProjectId, version: plan.version, sha256: plan.sha256 }]);
   await results.getByRole('button', { name: 'Next page' }).click();
@@ -604,7 +659,6 @@ try {
   await results.getByRole('button', { name: 'Next page' }).click();
   await results.getByRole('button', { name: 'Read verification.json · v1' }).click();
   await waitText(results, 'Verification');
-  await capture(page, 'verification');
   await waitText(results, 'Hypothesis supported · No');
 
   await results.getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -861,6 +915,9 @@ try {
   await waitText(teamInspector, 'Methods teammate · Failed');
   await waitText(teamInspector, 'provider_timeout');
   await capture(page, 'team-inspector');
+  await page.getByRole('button',{name:'Close side view'}).click();
+  await attributedReviews.waitFor({state:'visible'});
+
   await waitText(transcript, 'One available review informed the final response.');
   await page.reload();
   await waitText(transcript, 'One available review informed the final response.');
@@ -993,12 +1050,21 @@ try {
   await knowledge.getByRole('button',{name:'Load project editions'}).click();
   await knowledge.getByLabel('Source edition').selectOption({label:'measurement.txt · v1'});
   await knowledge.getByRole('button',{name:'Save note'}).click();
+  await knowledge.getByLabel('Operator memory').fill('My unsaved project memory');
+  notebooks.get(JSON.stringify([selectedProjectId,null])).memory='Concurrent operator update';
   await knowledge.getByRole('button',{name:'Pin note',exact:true}).click();
+  await knowledge.getByText('Saved memory changed',{exact:true}).click();
+  await waitText(knowledge,'Concurrent operator update');
+  assert.equal(await knowledge.getByRole('button',{name:'Save memory'}).isDisabled(),true);
+  assert.equal(await knowledge.getByLabel('Operator memory').inputValue(),'My unsaved project memory');
   await knowledge.getByRole('button',{name:'Pinned · Baseline units'}).waitFor();
   await capture(page,'research-knowledge');
   await notebook.selectOption('data-analyst');
   await knowledge.getByText('No notes in this notebook.').waitFor();
   assert.equal(await knowledge.getByLabel('Operator memory').inputValue(),'Calibrate in millivolts.');
+  await notebook.selectOption('');
+  await knowledge.getByText('Saved memory changed',{exact:true}).waitFor();
+  assert.equal(await knowledge.getByRole('button',{name:'Save memory'}).isDisabled(),true);
   await knowledge.getByRole('button',{name:'Done',exact:true}).click();
   await knowledgeButton.click();
   await notebook.selectOption('');
@@ -1007,11 +1073,108 @@ try {
   await knowledge.getByRole('button',{name:'Open measurement.txt · v1'}).click();
   await waitText(results,'Saved measurement 5.0');
 
+  // A scope change, new edition listing, and live traffic must preserve the
+  // researcher’s explicit document choice and the open Results panel.
+  await delegation.selectOption('single');
+  await delegation.selectOption('team');
+  await waitText(results,'Saved measurement 5.0');
+  publishEdition(selectedProjectId,'measurement.txt',3,'Later measurement 21.0');
+  await doSend('Keep reading the selected edition');
+  await runStatus('running');
+  await emit('model.text_delta',{round:1,text:'Recorded separately from the open measurement.'});
+  await emit('run.completed',{round:1,tool_calls:0});
+  await waitText(transcript,'Recorded separately from the open measurement.');
+  await results.getByRole('button',{name:'Refresh',exact:true}).click();
+  await waitText(results,'Saved measurement 5.0');
+  assert.doesNotMatch(await results.locator('.ac-native-edition-preview').textContent(),/Later measurement 21/);
+  await page.getByRole('button',{name:/Open command palette/}).click();
+  const palette = page.getByRole('dialog',{name:'Command palette'});
+  for (const alias of ['Hyra','PaperOrchestra','3-Pane Studio','Autonomous Research']) {
+    await palette.getByRole('combobox').fill(alias);
+    assert.equal(await palette.getByRole('option').count(),0);
+  }
+  await page.keyboard.press('Escape');
+  await waitText(results,'Saved measurement 5.0');
+  // Reopen immutable editions from the recorded synthetic EMG run through the same UI.
+  // Only the invoke/listen transport is simulated here; every scientific payload is digest-checked.
+  const recordedProject = accepted.dataset.project;
+  const archivedSession = 'evidence-session';
+  caps.numericMission = true; caps.paperWriting = true; caps.engineeringRuns = true; caps.pdfPreview = true;
+  projects.push({id:recordedProject,name:'Synthetic EMG study',model:'Athena Stats',modelTools:true});
+  sessions.push({id:archivedSession,projectId:recordedProject,name:'Review recorded editions'});
+  journals.set(archivedSession,[]);
+  publications.push(...archivedEditions.values());
+  await page.reload();
+  await page.getByRole('button',{name:'Synthetic EMG study',exact:true}).click();
+  await waitText(page.locator('#ac-thread-title'),'Review recorded editions');
+  await openInspector();
+  await inspector.getByRole('button',{name:'Results',exact:true}).click();
+  const readRecorded = pin => results.getByRole('button',{name:'Read '+pin.name+' · v'+pin.version,exact:true}).click();
+  await results.getByRole('button',{name:'Research Plan for experiment-plan.json · v1'}).click();
+  await waitText(results,'Observed mean');
+  await capture(page,'research-board',results.getByRole('heading',{name:'Research Plan',exact:true}));
+  await waitText(results,'Independent bot receipts on the fixed synthetic trial.');
+  await capture(page,'research-books',results.getByRole('heading',{name:'Research Knowledge',exact:true}));
+  await readRecorded(archivedEditions.get('verification.json').receipt);
+  await waitText(results,'Hypothesis supported · Yes');
+  await capture(page,'verification',results.getByRole('heading',{name:'Verification',exact:true}));
+  await readRecorded(accepted.analysis_receipts.metrics);
+  const experiments = results.getByRole('heading',{name:'Experiments',exact:true});
+  await waitText(results,'Synthetic samples');
+  assert.match(await results.locator('table').textContent(),/0\.75/);
+  await capture(page,'experiments',experiments);
+  await readRecorded(accepted.writing.receipt);
+  const progress = results.getByRole('heading',{name:'Manuscript Progress',exact:true});
+  await waitText(results,'Status · Rejected');
+  await capture(page,'manuscript-progress',progress);
+  await results.getByRole('button',{name:'Open Manuscript Editor',exact:true}).click();
+  const editor = page.locator('dialog.aps-edition-dialog[open]');
+  assert.deepEqual(await editor.getByRole('heading').allTextContents(),['Sources','Manuscript','Review']);
+  assert.equal(await editor.locator('.aps-three-pane > section pre').textContent(),archivedEditions.get(publishedPaper.latest_draft.name).text);
+  await waitText(editor,'rejected');
+  await capture(page,'manuscript-editor',editor);
+  await editor.getByRole('button',{name:'Close Manuscript Editor'}).click();
+  await readRecorded(accepted.results_publication.compiled_pdf);
+  await waitText(results,'PDF page 1 of 3');
+  const renderedPage = results.locator('canvas[aria-label="Rendered manuscript page"]');
+  await capture(page,'published-manuscript-pdf',renderedPage);
+  await inspector.getByRole('button',{name:'Tools',exact:true}).click();
+  await page.locator('[data-art-tool-nav="engineering"]').click();
+  const engineering = page.getByRole('dialog',{name:'Engineering workspace'});
+  await engineering.getByLabel('Engineering operation').selectOption('rc_low_pass');
+  await capture(page,'engineering-workspace',engineering);
+  await engineering.getByRole('button',{name:'Close',exact:true}).last().click();
+  const publicJournal = JSON.parse(await readFile(new URL('bot-scoped-public-journal.json',replayEvidence),'utf8'));
+  const realTeamRun = JSON.parse(await readFile(new URL('bot-scoped-ollama.json',replayEvidence),'utf8')).cases.find(item=>item.kind==='delegated');
+  const recordedTerminal = publicJournal.events.find(e=>e.seq===realTeamRun.lastSeq);
+  assert.equal(recordedTerminal.run_id,realTeamRun.runId);
+  assert.equal(recordedTerminal.kind,'run.completed');
+  assert.deepEqual(publicJournal.events.filter(e=>e.run_id===recordedTerminal.run_id && e.kind==='tool.completed').map(e=>e.payload),realTeamRun.delegations);
+  projects.push(publicJournal.project); sessions.push(publicJournal.session);
+  botProfiles.push(...publicJournal.bots);
+  journals.set(publicJournal.session.id,publicJournal.events);
+  await page.reload();
+  await page.getByRole('button',{name:publicJournal.project.name,exact:true}).click();
+  const child = realTeamRun.delegations[0].result.children[0];
+  const childRow = transcript.locator('[data-bot-id="'+child.bot_id+'"]');
+  await waitText(childRow,child.result.text.trim());
+  await waitText(transcript,realTeamRun.output.answer.trim());
+  await capture(page,'bot-collaboration',childRow);
   assert.deepEqual(failures, []);
   const legacy = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   const preview = await readFile(new URL('../athena-preview.html', import.meta.url));
   await legacy.route('https://athena-preview.test/legacy.html', route => route.fulfill({ contentType: 'text/html', body: preview }));
   await legacy.goto('https://athena-preview.test/legacy.html');
+  await legacy.locator('#ac-command-palette-trigger').click();
+  for (const alias of ['Hyra','PaperOrchestra','3-Pane Studio','Autonomous Research']) {
+    await legacy.locator('#acp-search-input').fill(alias);
+    assert.equal(await legacy.locator('#acp-results [role="option"]').count(),0);
+  }
+  await legacy.keyboard.press('Escape');
+  for (const shell of [page,legacy]) {
+    const labels = await shell.locator('nav:visible button:visible').allTextContents();
+    assert.doesNotMatch(labels.join(' '),/Hyra|PaperOrchestra|3-Pane Studio|Autonomous Research/i);
+  }
   const raster = await readFile(new URL('../icons/icon.png', frontend));
   await legacy.locator('.acm-file-input').setInputFiles([
     { name: 'Circuit <A> & B.png', mimeType: 'image/png', buffer: raster },
@@ -1026,6 +1189,7 @@ try {
   if (evidence) {
     await writeFile(join(evidence, 'report.json'), JSON.stringify({
       source: 'native.html', host: 'controlled invoke/listen boundary in Chromium', browser: browser.version(),
+      editionHashes:Object.fromEntries([...archivedEditions.values()].map(({receipt})=>[receipt.name,receipt.sha256])),
       assetHashes: Object.fromEntries([...assets].map(([name, asset]) => [name, createHash('sha256').update(asset.bytes).digest('hex')])),
       captures
     }, null, 2) + '\n');
@@ -1033,4 +1197,5 @@ try {
   console.log('Native desktop browser verified Team receipts, publications, research, measurement schedules, project skills, and read-only Pi archives.');
 } finally {
   await browser.close();
+  await new Promise(resolve=>server.close(resolve));
 }
