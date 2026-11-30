@@ -318,6 +318,8 @@ fn main() -> Result<()> {
             native::bots::native_bot_create,
             native::bots::native_bot_configure,
             native::bots::native_bot_send,
+            native::extensions::native_extension_snapshot,
+            native::extensions::native_extension_change,
             native::publications::native_publication_list,
             native::publications::native_publication_read,
             native::publications::native_publication_save

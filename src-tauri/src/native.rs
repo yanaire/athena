@@ -1,6 +1,6 @@
 use athena_core::{EngineError, Event};
 use athena_providers::Ollama;
-use athena_runtime::{run, run_bot, BotRunInput, CancellationToken, Limits, RunInput};
+use athena_runtime::{run_bot, run_project, BotRunInput, CancellationToken, Limits, RunInput};
 use athena_storage::{DesktopStore, Selection};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -14,6 +14,7 @@ use tokio::sync::{oneshot, Notify};
 use uuid::Uuid;
 
 pub(crate) mod bots;
+pub(crate) mod extensions;
 pub(crate) mod publications;
 pub(crate) mod scheduler;
 #[cfg(all(test, unix))]
@@ -103,6 +104,7 @@ impl From<Selection> for Snapshot {
                 "scheduledReminders": true,
                 "bot_registry": true,
                 "bot_direct": true,
+                "extensions": true,
                 "mention_routing": true,
                 "publications": true
             }),
@@ -271,8 +273,9 @@ impl NativeHost {
             };
             let result = match &spec.target {
                 RunTarget::Chief { prompt } => {
-                    run(
-                        host.store.journal(),
+                    run_project(
+                        &host.store,
+                        &project,
                         &host.ollama,
                         RunInput {
                             session,

@@ -12,8 +12,8 @@ mod tool_cmd;
 
 use athena_core::{EngineError, Event, Provider};
 use athena_providers::{Anthropic, BoundBearer, Gemini, Ollama, OpenAiCompatible};
-use athena_runtime::{run, CancellationToken, Limits, RunInput};
-use athena_storage::Store;
+use athena_runtime::{run, run_project, CancellationToken, Limits, RunInput};
+use athena_storage::{DesktopStore, Store};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use std::io::{self, Read, Write};
@@ -153,6 +153,9 @@ enum Command {
         /// Dedicated native database. Use a private directory.
         #[arg(long)]
         db: PathBuf,
+        /// Require an existing project conversation and enable its skill selections.
+        #[arg(long)]
+        project: Option<String>,
         #[arg(long)]
         session: String,
         #[arg(long)]
@@ -332,6 +335,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
         }
         Command::Run {
             db,
+            project,
             session,
             model,
             prompt,
@@ -358,7 +362,10 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
             };
             let prompt = read_prompt(prompt, limits.max_context_bytes)?;
             let provider = configure()?;
-            let store = Store::open(&db)?;
+            let desktop = project
+                .as_ref()
+                .map(|_| DesktopStore::open_existing(&db))
+                .transpose()?;
             let cancel = CancellationToken::new();
             let signal_cancel = cancel.clone();
             let signal = tokio::spawn(async move {
@@ -383,33 +390,51 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
                 })
                 .map_err(|_| output_failed())?;
             let mut output_error = None;
-            let result = run(
-                &store,
-                provider.adapter(),
-                RunInput {
-                    session: &session,
-                    run: &run_id,
-                    model: &model,
-                    prompt: &prompt,
-                },
-                &limits,
-                cancel.clone(),
-                |event| {
-                    if output_error.is_none() {
-                        if let Err(reason) = events.try_send(event.clone()) {
-                            output_error = Some(match reason {
-                                TrySendError::Full(_) => EngineError::new(
-                                    "output_backpressure",
-                                    "Output queue filled. Replay from the last received sequence.",
-                                ),
-                                TrySendError::Disconnected(_) => output_failed(),
-                            });
-                            cancel.cancel();
-                        }
+            let input = RunInput {
+                session: &session,
+                run: &run_id,
+                model: &model,
+                prompt: &prompt,
+            };
+            let on_event = |event: &Event| {
+                if output_error.is_none() {
+                    if let Err(reason) = events.try_send(event.clone()) {
+                        output_error = Some(match reason {
+                            TrySendError::Full(_) => EngineError::new(
+                                "output_backpressure",
+                                "Output queue filled. Replay from the last received sequence.",
+                            ),
+                            TrySendError::Disconnected(_) => output_failed(),
+                        });
+                        cancel.cancel();
                     }
-                },
-            )
-            .await;
+                }
+            };
+            let result = match (desktop.as_ref(), project.as_deref()) {
+                (Some(desktop), Some(project)) => {
+                    run_project(
+                        desktop,
+                        project,
+                        provider.adapter(),
+                        input,
+                        &limits,
+                        cancel.clone(),
+                        on_event,
+                    )
+                    .await
+                }
+                _ => {
+                    run(
+                        &Store::open(&db)?,
+                        provider.adapter(),
+                        input,
+                        &limits,
+                        cancel.clone(),
+                        on_event,
+                    )
+                    .await
+                }
+            };
             drop(events);
             let drain = tokio::time::timeout(Duration::from_secs(2), flush_result)
                 .await

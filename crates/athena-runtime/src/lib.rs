@@ -3,12 +3,16 @@
 #![forbid(unsafe_code)]
 
 mod public_text;
+mod skills;
 mod stats;
 
 use athena_core::{
     EngineError, Event, Message, ModelDelta, ModelRequest, Provider, Role, ToolCall, Usage,
 };
-use athena_storage::{BotRole, BotTask, DesktopStore, Store};
+use athena_storage::{
+    extensions::{LoadedSkill, SkillRole},
+    BotRole, BotTask, DesktopStore, Store,
+};
 use serde_json::{json, Value};
 use std::{collections::HashSet, time::Duration};
 use tokio::time::Instant;
@@ -61,7 +65,7 @@ pub struct BotRunInput<'a> {
 
 #[derive(Clone, Copy)]
 enum Actor<'a> {
-    Chief,
+    Chief(Option<&'a str>),
     Directed(&'a BotTask),
     Isolated(&'a BotTask),
 }
@@ -72,6 +76,7 @@ struct ActiveRun<'a> {
     id: &'a str,
     active: bool,
     actor: Actor<'a>,
+    skill_selection: Vec<LoadedSkill>,
 }
 
 impl Drop for ActiveRun<'_> {
@@ -110,7 +115,29 @@ pub async fn run(
         limits,
         cancel,
         on_event,
-        Actor::Chief,
+        Actor::Chief(None),
+    )
+    .await
+}
+
+pub async fn run_project(
+    store: &DesktopStore,
+    project: &str,
+    provider: &dyn Provider,
+    input: RunInput<'_>,
+    limits: &Limits,
+    cancel: CancellationToken,
+    on_event: impl FnMut(&Event) + Send,
+) -> Result<(), EngineError> {
+    store.require_session(project, input.session)?;
+    run_internal(
+        store.journal(),
+        provider,
+        input,
+        limits,
+        cancel,
+        on_event,
+        Actor::Chief(Some(project)),
     )
     .await
 }
@@ -208,6 +235,21 @@ async fn run_internal(
         .checked_add(limits.timeout)
         .ok_or_else(|| EngineError::new("invalid_limits", "Run timeout is too large"))?;
     check_active(&cancel, deadline)?;
+    let skill_scope = match actor {
+        Actor::Chief(project) => project.map(|id| (id, SkillRole::Parent)),
+        Actor::Directed(task) => Some((task.delivery.project.as_str(), SkillRole::Child)),
+        Actor::Isolated(_) => None,
+    };
+    let selection = if let Some((project, role)) = skill_scope {
+        let caps: &[&str] = if limits.tools_enabled {
+            &[stats::NAME]
+        } else {
+            &[]
+        };
+        store.resolve_run_skills(project, &skills::mentions(input.prompt), role, caps)?
+    } else {
+        Vec::new()
+    };
     let started = match actor {
         Actor::Directed(task) | Actor::Isolated(task) => store.begin_bot_run(
             &task.delivery.project,
@@ -216,7 +258,7 @@ async fn run_internal(
             &task.delivery.task_id,
             input.prompt,
         )?,
-        Actor::Chief => store.begin_run(input.session, input.run, input.prompt)?,
+        Actor::Chief(_) => store.begin_run(input.session, input.run, input.prompt)?,
     };
     let mut lease = ActiveRun {
         store,
@@ -224,13 +266,23 @@ async fn run_internal(
         id: input.run,
         active: true,
         actor,
+        skill_selection: selection,
     };
     on_event(&started);
     let outcome = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(cancelled()),
         _ = tokio::time::sleep_until(deadline) => Err(timeout()),
-        result = execute(&lease, provider, &input, limits, &cancel, deadline, &mut on_event) => result,
+        result = async {
+            if let Some((project, role)) = skill_scope {
+                for skill in &lease.skill_selection {
+                    let receipt = skill.run_receipt(project, &started, role);
+                    let event = store.record_event(input.session, input.run, "skill.loaded", &receipt)?;
+                    on_event(&event);
+                }
+            }
+            execute(&lease, provider, &input, limits, &cancel, deadline, &mut on_event).await
+        } => result,
     };
     let (event, outcome) = match outcome {
         Ok((message, payload)) => (
@@ -267,13 +319,13 @@ async fn execute(
     } else {
         "You are Athena, a research assistant. Tool execution is disabled for this run."
     };
-    let messages = match lease.actor {
+    let mut messages = match lease.actor {
         Actor::Isolated(_) => vec![
             Message::text(Role::System, instructions),
             Message::text(Role::User, input.prompt),
         ],
         Actor::Directed(task) => bot_context(lease, task, instructions, limits.max_context_bytes)?,
-        Actor::Chief => {
+        Actor::Chief(_) => {
             let mut messages = lease
                 .store
                 .history_bounded(lease.session, limits.max_context_bytes)?;
@@ -281,6 +333,27 @@ async fn execute(
             messages
         }
     };
+    if !lease.skill_selection.is_empty() {
+        let prompts: Vec<_> = lease
+            .skill_selection
+            .iter()
+            .map(|skill| &skill.instructions)
+            .collect();
+        let context = json!({"projectSkillGuidance": prompts});
+        let current = messages
+            .last_mut()
+            .filter(|message| message.role == Role::User)
+            .ok_or_else(|| {
+                EngineError::new(
+                    "invalid_skill_context",
+                    "The current skill request is unavailable.",
+                )
+            })?;
+        current
+            .content
+            .push_str("\n\nProject skill guidance for this request:\n");
+        current.content.push_str(&context.to_string());
+    }
     let tools = if limits.tools_enabled {
         vec![stats::definition()]
     } else {
@@ -309,7 +382,7 @@ async fn execute(
             lease.session,
             lease.id,
             "model.requested",
-            &json!({"round":round, "provider":provider.id(),"model":input.model, "context_policy": match lease.actor {Actor::Isolated(_)=>"isolated-v1", Actor::Chief|Actor::Directed(_)=>"conversation-v1"}}),
+            &json!({"round":round, "provider":provider.id(),"model":input.model, "context_policy": match lease.actor {Actor::Isolated(_)=>"isolated-v1", Actor::Chief(_)|Actor::Directed(_)=>"conversation-v1"}}),
         )?;
         on_event(&event);
         check_active(cancel, deadline)?;
