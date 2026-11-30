@@ -77,6 +77,15 @@
         copyText(raw, copyMsg);
         return;
       }
+      const inlineBtn = event.target?.closest?.('[data-asr-inline-action]');
+      if (inlineBtn) {
+        const act = inlineBtn.dataset.asrInlineAction;
+        const artifactId = inlineBtn.dataset.artifactId;
+        const version = inlineBtn.dataset.artifactVersion || undefined;
+        if (act === 'inspect') options.onInspectArtifact?.(artifactId, version, inlineBtn);
+        else if (act === 'open-tab') options.onOpenArtifactTab?.(artifactId, version, inlineBtn);
+        return;
+      }
       const exportMsg = event.target?.closest?.('[data-ac-export-message]');
       if (exportMsg) {
         const article = exportMsg.closest('.ac-stream-message');
@@ -297,6 +306,65 @@
               for (const file of entry.attachments) { const label = document.createElement('span'); label.className = 'ac-message-attachment'; label.textContent = file.name; attachmentList.appendChild(label); }
             }
           } else attachmentList?.remove();
+        }
+      }
+      // Attach verified Inline Surface cards once on the final completed assistant message per run.
+      const ws = options.getWorkspace?.();
+      const contract = window.AthenaSurfaceContract;
+      const renderer = window.AthenaSurfaceRenderer;
+      const lastAssistantByRun = new Map();
+      for (const entry of entries) {
+        if (entry.kind === 'message' && entry.role === 'assistant' && entry.text && entry.athena?.runId) {
+          lastAssistantByRun.set(entry.athena.runId, entry.key);
+        }
+      }
+      for (const entry of entries) {
+        const node = nodes.get(entry.key);
+        if (!node || entry.kind !== 'message') continue;
+        const runId = entry.athena?.runId;
+        const isFinalRunAnchor = Boolean(runId && lastAssistantByRun.get(runId) === entry.key && !entry.partial);
+        const runArtifacts = isFinalRunAnchor && ws?.mode === 'runtime' && contract && renderer
+          ? (ws.artifacts || []).filter(item => {
+            if (!item || item.status === 'unavailable') return false;
+            const proc = (ws.processes || []).find(p => p.id === item.processId);
+            const itemRun = item.runId || proc?.runId;
+            if (itemRun !== runId) return false;
+            return Boolean(window.AthenaResultFiles?.href(ws.sessionId, item, proc));
+          })
+          : [];
+        let strip = node.querySelector('.asr-inline-strip');
+        if (runArtifacts.length) {
+          const sig = JSON.stringify(runArtifacts.map(a => [a.id, a.version, a.file?.name || a.title, a.file?.sha256, a.review?.status]));
+          if (!strip) { strip = document.createElement('div'); strip.className = 'asr-inline-strip'; node.appendChild(strip); }
+          if (strip.dataset.inlineSig !== sig) {
+            strip.dataset.inlineSig = sig;
+            strip.innerHTML = runArtifacts.map(item => {
+              const proc = (ws.processes || []).find(p => p.id === item.processId);
+              const reg = proc && window.AthenaResultFiles?.mcpOutput(proc, item);
+              const file = item.file || item;
+              const pubRef = contract.createPublicationRef({
+                projectId: item.projectId || ws.projectId || 'default',
+                sessionId: item.sessionId || ws.sessionId || null,
+                artifactId: item.id,
+                name: file.name || item.title || 'Result file',
+                version: item.version != null ? String(item.version) : '1',
+                mediaType: file.mimeType || item.mimeType || 'application/octet-stream',
+                bytes: file.bytes ?? item.bytes ?? null,
+                sha256: file.sha256 || item.sha256 || null,
+                uri: window.AthenaResultFiles?.href(ws.sessionId, item, proc) || null,
+                resultKind: reg?.resultKind || null,
+                runId,
+                taskId: item.taskId || proc?.taskId || null,
+                processId: item.processId || proc?.id || null,
+                review: item.review || null,
+                verification: item.verification || null,
+                verificationContext: { receiptMatched: true }
+              });
+              return renderer.inlineCardHTML(pubRef, reg?.name ? reg.name + ' · ' + pubRef.mediaType : '');
+            }).join('');
+          }
+        } else {
+          strip?.remove();
         }
       }
       layout();

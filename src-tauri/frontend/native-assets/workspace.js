@@ -2432,6 +2432,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         copyText(raw, copyMsg);
         return;
       }
+      const inlineBtn = event.target?.closest?.('[data-asr-inline-action]');
+      if (inlineBtn) {
+        const act = inlineBtn.dataset.asrInlineAction;
+        const artifactId = inlineBtn.dataset.artifactId;
+        const version = inlineBtn.dataset.artifactVersion || undefined;
+        if (act === 'inspect') options.onInspectArtifact?.(artifactId, version, inlineBtn);
+        else if (act === 'open-tab') options.onOpenArtifactTab?.(artifactId, version, inlineBtn);
+        return;
+      }
       const exportMsg = event.target?.closest?.('[data-ac-export-message]');
       if (exportMsg) {
         const article = exportMsg.closest('.ac-stream-message');
@@ -2652,6 +2661,65 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               for (const file of entry.attachments) { const label = document.createElement('span'); label.className = 'ac-message-attachment'; label.textContent = file.name; attachmentList.appendChild(label); }
             }
           } else attachmentList?.remove();
+        }
+      }
+      // Attach verified Inline Surface cards once on the final completed assistant message per run.
+      const ws = options.getWorkspace?.();
+      const contract = window.AthenaSurfaceContract;
+      const renderer = window.AthenaSurfaceRenderer;
+      const lastAssistantByRun = new Map();
+      for (const entry of entries) {
+        if (entry.kind === 'message' && entry.role === 'assistant' && entry.text && entry.athena?.runId) {
+          lastAssistantByRun.set(entry.athena.runId, entry.key);
+        }
+      }
+      for (const entry of entries) {
+        const node = nodes.get(entry.key);
+        if (!node || entry.kind !== 'message') continue;
+        const runId = entry.athena?.runId;
+        const isFinalRunAnchor = Boolean(runId && lastAssistantByRun.get(runId) === entry.key && !entry.partial);
+        const runArtifacts = isFinalRunAnchor && ws?.mode === 'runtime' && contract && renderer
+          ? (ws.artifacts || []).filter(item => {
+            if (!item || item.status === 'unavailable') return false;
+            const proc = (ws.processes || []).find(p => p.id === item.processId);
+            const itemRun = item.runId || proc?.runId;
+            if (itemRun !== runId) return false;
+            return Boolean(window.AthenaResultFiles?.href(ws.sessionId, item, proc));
+          })
+          : [];
+        let strip = node.querySelector('.asr-inline-strip');
+        if (runArtifacts.length) {
+          const sig = JSON.stringify(runArtifacts.map(a => [a.id, a.version, a.file?.name || a.title, a.file?.sha256, a.review?.status]));
+          if (!strip) { strip = document.createElement('div'); strip.className = 'asr-inline-strip'; node.appendChild(strip); }
+          if (strip.dataset.inlineSig !== sig) {
+            strip.dataset.inlineSig = sig;
+            strip.innerHTML = runArtifacts.map(item => {
+              const proc = (ws.processes || []).find(p => p.id === item.processId);
+              const reg = proc && window.AthenaResultFiles?.mcpOutput(proc, item);
+              const file = item.file || item;
+              const pubRef = contract.createPublicationRef({
+                projectId: item.projectId || ws.projectId || 'default',
+                sessionId: item.sessionId || ws.sessionId || null,
+                artifactId: item.id,
+                name: file.name || item.title || 'Result file',
+                version: item.version != null ? String(item.version) : '1',
+                mediaType: file.mimeType || item.mimeType || 'application/octet-stream',
+                bytes: file.bytes ?? item.bytes ?? null,
+                sha256: file.sha256 || item.sha256 || null,
+                uri: window.AthenaResultFiles?.href(ws.sessionId, item, proc) || null,
+                resultKind: reg?.resultKind || null,
+                runId,
+                taskId: item.taskId || proc?.taskId || null,
+                processId: item.processId || proc?.id || null,
+                review: item.review || null,
+                verification: item.verification || null,
+                verificationContext: { receiptMatched: true }
+              });
+              return renderer.inlineCardHTML(pubRef, reg?.name ? reg.name + ' · ' + pubRef.mediaType : '');
+            }).join('');
+          }
+        } else {
+          strip?.remove();
         }
       }
       layout();
@@ -4180,6 +4248,1661 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
 
   window.AthenaSurfaces = { mount };
+})();
+
+;
+/* Athena Surfaces — Explicit Reference Contracts, 4-State Verification,
+ * Action Trust Policy, and Separated Data-Selection vs Per-View Layout Store. */
+(() => {
+  'use strict';
+
+  const INLINE_PUBLICATION_MAX_BYTES = 8 * 1024 * 1024;
+  const INLINE_PUBLICATION_MEDIA_TYPES = Object.freeze([
+    'application/json',
+    'application/pdf',
+    'text/csv',
+    'text/plain',
+    'text/markdown',
+    'application/x-tex',
+    'application/x-bibtex',
+    'image/png',
+    'image/svg+xml'
+  ]);
+
+  const LARGE_DATASET_MEDIA_TYPES = Object.freeze([
+    'application/vnd.apache.parquet',
+    'application/x-hdf5',
+    'application/vnd.apache.arrow.file',
+    'application/vnd.apache.arrow.stream',
+    'application/x-netcdf',
+    'text/csv',
+    'application/json',
+    'image/tiff',
+    'application/dicom',
+    'model/gltf-binary',
+    'model/step',
+    'model/stl'
+  ]);
+
+  const LARGE_DATASET_FORMATS = Object.freeze([
+    'parquet', 'hdf5', 'arrow', 'netcdf', 'csv-chunked', 'json-chunked',
+    'tiff-stack', 'dicom', 'gltf', 'step', 'stl'
+  ]);
+
+  const VERIFICATION_STATES = Object.freeze({
+    published: Object.freeze({ id: 'published', label: 'Published', tone: 'neutral', description: 'Immutable edition recorded by the host.' }),
+    integrity_verified: Object.freeze({ id: 'integrity_verified', label: 'Integrity Verified', tone: 'info', description: 'SHA-256 digest and host publication receipt verified (not independent scientific verification).' }),
+    independently_verified: Object.freeze({ id: 'independently_verified', label: 'Independently Verified', tone: 'ok', description: 'Reproduced and verified by an independent reviewer run.' }),
+    rejected: Object.freeze({ id: 'rejected', label: 'Rejected', tone: 'err', description: 'Rejected by independent review or verification checks.' })
+  });
+
+  const LOCAL_VIEW_ACTIONS = Object.freeze([
+    'select_data_range', 'select_data_row', 'select_data_column', 'select_channel',
+    'toggle_series', 'sort_table', 'zoom_pan_view', 'switch_workspace_tab', 'toggle_compare'
+  ]);
+
+  const HOST_EXECUTION_ACTIONS = Object.freeze([
+    'invoke_mcp_tool', 'submit_bot_selection_task', 'rerun_analysis',
+    'open_external_link', 'export_published_file'
+  ]);
+
+  const SHA256_RE = /^[a-f0-9]{64}$/;
+  const ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
+  const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,179}$/;
+
+  const validId = value => typeof value === 'string' && ID_RE.test(value);
+  const validSha256 = value => typeof value === 'string' && SHA256_RE.test(value);
+
+  /**
+   * Resolves the 4 mutually exclusive verification states cleanly.
+   * Never elevates SHA-256 integrity alone to Independently Verified.
+   */
+  function resolveVerificationState(ref, context = {}) {
+    const reviewStatus = String(context.reviewStatus || ref?.review?.status || '').toLowerCase();
+    const verification = context.verification || ref?.verification || null;
+
+    if (
+      reviewStatus === 'rejected'
+      || verification?.status === 'rejected'
+      || verification?.reproduced === false
+      || verification?.hypothesis_supported === false
+    ) {
+      return 'rejected';
+    }
+
+    const independentReviewer = Boolean(
+      verification
+      && verification.reproduced === true
+      && (verification.independent === true || (verification.reviewerRunId && verification.workerRunId && verification.reviewerRunId !== verification.workerRunId))
+    );
+    if (
+      independentReviewer
+      || reviewStatus === 'independently_verified'
+      || reviewStatus === 'verified_independent'
+    ) {
+      return 'independently_verified';
+    }
+
+    const hasReceiptIntegrity = Boolean(
+      validSha256(ref?.sha256)
+      && Number.isSafeInteger(ref?.bytes)
+      && ref.bytes >= 0
+      && (context.receiptMatched !== false)
+    );
+    if (hasReceiptIntegrity) return 'integrity_verified';
+    return 'published';
+  }
+
+  /**
+   * Explicit Contract 1: Durable, versioned, host-published artifact reference.
+   */
+  function createPublicationRef(input = {}) {
+    const sha256 = validSha256(input.sha256) ? input.sha256 : null;
+    const bytes = Number.isSafeInteger(input.bytes) && input.bytes >= 0 ? input.bytes : null;
+    const version = input.version != null && String(input.version).trim() ? String(input.version).trim() : '1';
+    const mediaType = typeof input.mediaType === 'string' && input.mediaType ? input.mediaType
+      : typeof input.mimeType === 'string' && input.mimeType ? input.mimeType : 'application/octet-stream';
+    const verificationState = input.verificationState && VERIFICATION_STATES[input.verificationState]
+      ? input.verificationState
+      : resolveVerificationState({ sha256, bytes, review: input.review, verification: input.verification }, input.verificationContext);
+    const projectId = input.projectId ? String(input.projectId) : 'default';
+    const artifactId = String(input.artifactId || input.id || '');
+    const dataVersionKey = [projectId, artifactId || input.name || 'artifact', version, sha256 || 'unhashed'].join(':');
+
+    return Object.freeze({
+      kind: 'publication_ref',
+      trustBoundary: 'native_renderer',
+      downloadable: Boolean(input.uri && artifactId),
+      projectId,
+      sessionId: input.sessionId ? String(input.sessionId) : null,
+      artifactId,
+      name: String(input.name || input.title || 'Artifact'),
+      version,
+      mediaType,
+      bytes,
+      sha256,
+      uri: typeof input.uri === 'string' ? input.uri : null,
+      resultKind: input.resultKind ? String(input.resultKind) : null,
+      runId: input.runId ? String(input.runId) : null,
+      taskId: input.taskId ? String(input.taskId) : null,
+      attemptId: input.attemptId ? String(input.attemptId) : null,
+      processId: input.processId ? String(input.processId) : null,
+      verificationState,
+      dataVersionKey
+    });
+  }
+
+  /**
+   * Explicit Contract 2: Ephemeral run-scoped tool execution receipt.
+   * Explicitly NOT downloadable unless backed by a separate PublicationReference.
+   */
+  function createToolResultRef(input = {}) {
+    const pubRef = input.publicationRef?.kind === 'publication_ref' ? input.publicationRef : null;
+    return Object.freeze({
+      kind: 'tool_result_ref',
+      trustBoundary: 'native_renderer',
+      downloadable: Boolean(pubRef?.downloadable),
+      runId: String(input.runId || ''),
+      taskId: String(input.taskId || ''),
+      round: Number.isSafeInteger(input.round) ? input.round : 1,
+      toolCallId: String(input.toolCallId || input.id || ''),
+      toolName: String(input.toolName || input.name || 'tool'),
+      status: String(input.status || 'running'),
+      structuredContent: input.structuredContent && typeof input.structuredContent === 'object' ? input.structuredContent : null,
+      textContent: typeof input.textContent === 'string' ? input.textContent : null,
+      publicationRef: pubRef,
+      dataVersionKey: pubRef ? pubRef.dataVersionKey : ['tool', input.runId || 'run', input.round || 1, input.toolCallId || 'call'].join(':')
+    });
+  }
+
+  /**
+   * Explicit Contract 3: Ephemeral sandboxed third-party MCP App instance (SEP-1865).
+   * Host NEVER arbitrarily serializes or clones unsupported internal app state.
+   */
+  function createExternalAppInstance(input = {}) {
+    const resourceUri = typeof input.resourceUri === 'string' ? input.resourceUri.trim() : '';
+    if (!resourceUri.startsWith('ui://')) {
+      throw new TypeError('ExternalAppInstance requires a ui:// resourceUri per SEP-1865.');
+    }
+    const mimeType = input.mimeType || 'text/html;profile=mcp-app';
+    if (mimeType !== 'text/html;profile=mcp-app') {
+      throw new TypeError('ExternalAppInstance requires text/html;profile=mcp-app MIME type.');
+    }
+    return Object.freeze({
+      kind: 'external_app_instance',
+      trustBoundary: 'mcp_apps_host',
+      protocol: 'io.modelcontextprotocol/ui',
+      specVersion: '2026-01-26',
+      instanceId: String(input.instanceId || 'mcp-app-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)),
+      server: String(input.server || 'external-mcp'),
+      tool: String(input.tool || ''),
+      title: String(input.title || input.tool || 'MCP App'),
+      resourceUri,
+      mimeType,
+      cspPolicy: Object.freeze({
+        connectDomains: Array.isArray(input.csp?.connectDomains) ? Object.freeze([...input.csp.connectDomains]) : Object.freeze([]),
+        resourceDomains: Array.isArray(input.csp?.resourceDomains) ? Object.freeze([...input.csp.resourceDomains]) : Object.freeze([])
+      }),
+      boundResultRef: input.boundResultRef || null,
+      statePersistence: 'ephemeral_host_unserialized',
+      downloadable: false
+    });
+  }
+
+  /**
+   * Explicit Contract 4: Content-addressed reference for large scientific datasets
+   * exceeding Rust's 8 MiB inline publication cap or outside inline MIME allowlist.
+   */
+  function createLargeDatasetRef(input = {}) {
+    const totalBytes = Number(input.totalBytes);
+    const chunkCount = Number(input.chunkCount);
+    const chunkSizeBytes = Number(input.chunkSizeBytes);
+    const mediaType = String(input.mediaType || '');
+    const format = String(input.format || '');
+    const requiresExternal = totalBytes > INLINE_PUBLICATION_MAX_BYTES || !INLINE_PUBLICATION_MEDIA_TYPES.includes(mediaType);
+
+    if (
+      input.schemaVersion !== 1
+      || !validId(input.datasetId)
+      || !validId(input.projectId)
+      || !NAME_RE.test(String(input.name || ''))
+      || !Number.isSafeInteger(input.version) || input.version < 1
+      || !LARGE_DATASET_FORMATS.includes(format)
+      || !LARGE_DATASET_MEDIA_TYPES.includes(mediaType)
+      || !Number.isSafeInteger(totalBytes) || totalBytes <= 0 || !requiresExternal
+      || !validSha256(input.sha256)
+      || !Number.isSafeInteger(chunkCount) || chunkCount < 1
+      || !Number.isSafeInteger(chunkSizeBytes) || chunkSizeBytes < 64 * 1024 || chunkSizeBytes > 16 * 1024 * 1024
+      || input.accessPolicy !== 'host_stream_range_only'
+    ) {
+      throw new TypeError('Invalid LargeDatasetReference: violates schema v1, SHA-256, chunk bounds, or >8 MiB / external scientific MIME rules.');
+    }
+    const preview = input.previewPublication ? createPublicationRef(input.previewPublication) : null;
+    if (preview && preview.projectId !== input.projectId) {
+      throw new TypeError('LargeDatasetReference previewPublication must share the same projectId.');
+    }
+    return Object.freeze({
+      kind: 'large_dataset_ref',
+      trustBoundary: 'native_renderer',
+      schemaVersion: 1,
+      datasetId: input.datasetId,
+      projectId: input.projectId,
+      name: input.name,
+      version: input.version,
+      format,
+      mediaType,
+      totalBytes,
+      sha256: input.sha256,
+      chunkCount,
+      chunkSizeBytes,
+      accessPolicy: 'host_stream_range_only',
+      verificationState: input.verificationState && VERIFICATION_STATES[input.verificationState]
+        ? input.verificationState : 'integrity_verified',
+      previewPublication: preview,
+      dataVersionKey: [input.projectId, input.datasetId, String(input.version), input.sha256].join(':')
+    });
+  }
+
+  /**
+   * Classifies any surface interaction against the Rust/host trust policy boundary.
+   * Local GUI actions never require approval prompts; backend executions always do
+   * and never overwrite prior published versions.
+   */
+  function classifyAction(actionKind) {
+    if (LOCAL_VIEW_ACTIONS.includes(actionKind)) {
+      return Object.freeze({
+        actionKind,
+        trustScope: 'local_view_only',
+        requiresHostPolicy: false,
+        requiresApprovalGate: false,
+        mutatesExistingPublication: false
+      });
+    }
+    if (HOST_EXECUTION_ACTIONS.includes(actionKind)) {
+      return Object.freeze({
+        actionKind,
+        trustScope: 'host_execution',
+        requiresHostPolicy: true,
+        requiresApprovalGate: true,
+        mutatesExistingPublication: false
+      });
+    }
+    return Object.freeze({
+      actionKind: String(actionKind || 'unknown'),
+      trustScope: 'denied_unknown',
+      requiresHostPolicy: true,
+      requiresApprovalGate: true,
+      mutatesExistingPublication: false
+    });
+  }
+
+  function shortVersionLabel(version) {
+    const raw = String(version || '').trim();
+    if (!raw) return 'v1';
+    if (/^v?\d{1,5}$/i.test(raw)) return raw.startsWith('v') || raw.startsWith('V') ? 'v' + raw.slice(1) : 'v' + raw;
+    if (raw.length > 10) return 'rev:' + raw.slice(0, 8);
+    return 'v' + raw;
+  }
+
+  /**
+   * Formats a researcher's interactive chart/table selection into a structured,
+   * provenance-grounded prompt for Bot task input or non-overwriting re-analysis.
+   */
+  function formatSelectionPrompt(pubRef, selection, mode = 'ask') {
+    const name = pubRef?.name || 'artifact';
+    const version = pubRef?.version ? shortVersionLabel(pubRef.version) : 'current';
+    const digestShort = pubRef?.sha256 ? pubRef.sha256.slice(0, 12) : 'unhashed';
+    const parts = [];
+    if (Array.isArray(selection?.selectedColumns) && selection.selectedColumns.length) {
+      parts.push('column(s): ' + selection.selectedColumns.join(', '));
+    }
+    if (Array.isArray(selection?.selectedChannels) && selection.selectedChannels.length) {
+      parts.push('channel(s): ' + selection.selectedChannels.join(', '));
+    }
+    if (Array.isArray(selection?.timeRange) && selection.timeRange.length === 2) {
+      parts.push('time window: [' + selection.timeRange[0] + ' s, ' + selection.timeRange[1] + ' s]');
+    }
+    if (Array.isArray(selection?.selectedRows) && selection.selectedRows.length) {
+      parts.push('row indices: [' + selection.selectedRows.slice(0, 12).join(', ') + (selection.selectedRows.length > 12 ? ', …' : '') + ']');
+    }
+    if (selection?.experimentConditions && typeof selection.experimentConditions === 'object') {
+      const entries = Object.entries(selection.experimentConditions);
+      if (entries.length) {
+        parts.push('conditions: ' + entries.map(([k, v]) => k + '=' + v).join(', '));
+      }
+    }
+    const scope = parts.length ? parts.join(' · ') : 'full dataset';
+    if (mode === 'rerun') {
+      return 'Re-run analysis on ' + name + ' (' + version + ', sha256:' + digestShort + ') focusing on ' + scope + '. Publish a new versioned result without overwriting existing outputs.';
+    }
+    return 'Analyze the selected subset of ' + name + ' (' + version + ', sha256:' + digestShort + ') — ' + scope + '. Explain anomalies, uncertainty, and next verification steps.';
+  }
+
+  /**
+   * Shared Data Selection Store + Independent Per-View Layout Store.
+   * Multiple surfaces pointing to the same immutable dataVersionKey share selection
+   * state while maintaining completely isolated zoom/sort/table/layout states.
+   */
+  function createSurfaceStore() {
+    const selectionsByVersion = new Map();
+    const layoutsByView = new Map();
+    const listeners = new Set();
+
+    function notify(change) {
+      for (const fn of [...listeners]) {
+        try { fn(change); } catch (_) { /* ignore subscriber errors */ }
+      }
+    }
+
+    function getSelection(dataVersionKey) {
+      if (!dataVersionKey) return null;
+      const cur = selectionsByVersion.get(dataVersionKey);
+      return cur ? {
+        dataVersionKey,
+        selectedColumns: [...cur.selectedColumns],
+        selectedChannels: [...cur.selectedChannels],
+        selectedRows: [...cur.selectedRows],
+        timeRange: cur.timeRange ? [...cur.timeRange] : null,
+        experimentConditions: { ...cur.experimentConditions },
+        summary: cur.summary || ''
+      } : null;
+    }
+
+    function setSelection(dataVersionKey, next) {
+      if (!dataVersionKey) return null;
+      if (!next) {
+        selectionsByVersion.delete(dataVersionKey);
+        notify({ kind: 'selection', dataVersionKey, selection: null });
+        return null;
+      }
+      const normalized = {
+        dataVersionKey,
+        selectedColumns: Array.isArray(next.selectedColumns) ? [...new Set(next.selectedColumns.map(String))] : [],
+        selectedChannels: Array.isArray(next.selectedChannels) ? [...new Set(next.selectedChannels.map(String))] : [],
+        selectedRows: Array.isArray(next.selectedRows) ? [...new Set(next.selectedRows.filter(Number.isInteger))] : [],
+        timeRange: Array.isArray(next.timeRange) && next.timeRange.length === 2 && next.timeRange.every(Number.isFinite)
+          ? [Math.min(next.timeRange[0], next.timeRange[1]), Math.max(next.timeRange[0], next.timeRange[1])] : null,
+        experimentConditions: next.experimentConditions && typeof next.experimentConditions === 'object' ? { ...next.experimentConditions } : {},
+        summary: String(next.summary || '')
+      };
+      const empty = !normalized.selectedColumns.length && !normalized.selectedChannels.length
+        && !normalized.selectedRows.length && !normalized.timeRange && !Object.keys(normalized.experimentConditions).length;
+      if (empty) {
+        selectionsByVersion.delete(dataVersionKey);
+        notify({ kind: 'selection', dataVersionKey, selection: null });
+        return null;
+      }
+      selectionsByVersion.set(dataVersionKey, normalized);
+      notify({ kind: 'selection', dataVersionKey, selection: getSelection(dataVersionKey) });
+      return getSelection(dataVersionKey);
+    }
+
+    function getLayout(viewId) {
+      return {
+        zoom: 1,
+        sortColumn: null,
+        sortDir: 'asc',
+        showTable: true,
+        showChart: true,
+        ...(layoutsByView.get(viewId) || {})
+      };
+    }
+
+    function setLayout(viewId, patch) {
+      if (!viewId) return null;
+      const merged = { ...getLayout(viewId), ...(patch || {}) };
+      layoutsByView.set(viewId, merged);
+      notify({ kind: 'layout', viewId, layout: merged });
+      return merged;
+    }
+
+    function subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    }
+
+    return Object.freeze({
+      getSelection,
+      setSelection,
+      clearSelection: key => setSelection(key, null),
+      getLayout,
+      setLayout,
+      subscribe
+    });
+  }
+
+  window.AthenaSurfaceContract = Object.freeze({
+    INLINE_PUBLICATION_MAX_BYTES,
+    INLINE_PUBLICATION_MEDIA_TYPES,
+    LARGE_DATASET_MEDIA_TYPES,
+    LARGE_DATASET_FORMATS,
+    VERIFICATION_STATES,
+    resolveVerificationState,
+    createPublicationRef,
+    createToolResultRef,
+    createExternalAppInstance,
+    createLargeDatasetRef,
+    classifyAction,
+    shortVersionLabel,
+    formatSelectionPrompt,
+    createSurfaceStore
+  });
+})();
+
+;
+/* Athena MCP Apps Host — Independent Untrusted Sandbox Boundary (SEP-1865 / io.modelcontextprotocol/ui).
+ * Implements official 2026-01-26 JSON-RPC 2.0 over postMessage lifecycle without
+ * ever granting same-origin host access or arbitrarily serializing external app memory. */
+(() => {
+  'use strict';
+
+  const PROTOCOL_EXTENSION = 'io.modelcontextprotocol/ui';
+  const SPEC_VERSION = '2026-01-26';
+  const SUPPORTED_MIME = 'text/html;profile=mcp-app';
+  const SAFE_ORIGIN_RE = /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?$/i;
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function advertiseCapabilities() {
+    return Object.freeze({
+      extensions: Object.freeze({
+        [PROTOCOL_EXTENSION]: Object.freeze({
+          mimeTypes: Object.freeze([SUPPORTED_MIME]),
+          specVersion: SPEC_VERSION
+        })
+      })
+    });
+  }
+
+  /**
+   * Resolves SEP-1865 tool metadata (_meta.ui.resourceUri) with strict validation.
+   */
+  function resolveUiResource(toolDef) {
+    const uiMeta = toolDef?._meta?.ui;
+    const uri = typeof uiMeta?.resourceUri === 'string' ? uiMeta.resourceUri.trim() : null;
+    if (!uri || !uri.startsWith('ui://')) return null;
+    const csp = uiMeta.csp && typeof uiMeta.csp === 'object' ? uiMeta.csp : {};
+    const connectDomains = Array.isArray(csp.connectDomains) ? csp.connectDomains.filter(d => typeof d === 'string' && SAFE_ORIGIN_RE.test(d)) : [];
+    const resourceDomains = Array.isArray(csp.resourceDomains) ? csp.resourceDomains.filter(d => typeof d === 'string' && SAFE_ORIGIN_RE.test(d)) : [];
+    return Object.freeze({
+      resourceUri: uri,
+      mimeType: SUPPORTED_MIME,
+      csp: Object.freeze({
+        connectDomains: Object.freeze(connectDomains),
+        resourceDomains: Object.freeze(resourceDomains)
+      })
+    });
+  }
+
+  /**
+   * Builds restrictive default CSP for sandboxed MCP App iframes per SEP-1865.
+   * Blocks all network egress unless explicitly declared in approved _meta.ui.csp.
+   */
+  function buildContentSecurityPolicy(csp = {}) {
+    const connect = Array.isArray(csp.connectDomains) && csp.connectDomains.length
+      ? csp.connectDomains.filter(d => SAFE_ORIGIN_RE.test(d)).join(' ')
+      : "'none'";
+    const resources = Array.isArray(csp.resourceDomains) && csp.resourceDomains.length
+      ? "'unsafe-inline' " + csp.resourceDomains.filter(d => SAFE_ORIGIN_RE.test(d)).join(' ')
+      : "'unsafe-inline'";
+    const imgSrc = Array.isArray(csp.resourceDomains) && csp.resourceDomains.length
+      ? "data: " + csp.resourceDomains.filter(d => SAFE_ORIGIN_RE.test(d)).join(' ')
+      : "data:";
+    return [
+      "default-src 'none'",
+      "script-src 'unsafe-inline'",
+      "style-src " + resources,
+      "img-src " + imgSrc,
+      "connect-src " + connect,
+      "form-action 'none'",
+      "base-uri 'none'",
+      "frame-ancestors 'none'"
+    ].join('; ');
+  }
+
+  /**
+   * Injects CSP <meta> header into an HTML UI resource template without executing it in host DOM.
+   */
+  function wrapSandboxedHtml(rawHtml, csp) {
+    const policy = buildContentSecurityPolicy(csp);
+    const metaTag = '<meta http-equiv="Content-Security-Policy" content="' + esc(policy) + '">';
+    const html = String(rawHtml || '');
+    if (/<head[^>]*>/i.test(html)) {
+      return html.replace(/<head[^>]*>/i, match => match + metaTag);
+    }
+    return '<!doctype html><html><head><meta charset="utf-8">' + metaTag + '<' + '/head><body>' + html + '<' + '/body><' + '/html>';
+  }
+
+  /**
+   * Mounts an isolated SEP-1865 MCP App instance inside a sandboxed iframe.
+   * Trust boundary guarantees:
+   * - sandbox="allow-scripts" ONLY (no allow-same-origin, no allow-top-navigation)
+   * - Auditable JSON-RPC 2.0 over postMessage
+   * - All tools/call requests pass through host policy & approval gate
+   * - Ephemeral instance: never serializes or clones unsupported external app state.
+   */
+  function mount(container, instance, options = {}) {
+    if (!container || instance?.kind !== 'external_app_instance') {
+      throw new TypeError('AthenaMcpAppHost.mount requires a container and an ExternalAppInstance.');
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    let destroyed = false;
+    let initialized = false;
+    let frame = null;
+    const auditLog = [];
+
+    const shell = document.createElement('section');
+    shell.className = 'asw-mcp-host';
+    shell.dataset.trustBoundary = 'mcp_apps_host';
+    shell.dataset.instanceId = instance.instanceId;
+    shell.dataset.statePersistence = instance.statePersistence;
+
+    const banner = document.createElement('div');
+    banner.className = 'asw-mcp-boundary-bar';
+    banner.innerHTML = '<span class="asw-boundary-badge">Sandboxed MCP App · SEP-1865</span>'
+      + '<span class="asw-boundary-meta">' + esc(instance.server) + ' · ' + esc(instance.resourceUri) + ' · Ephemeral (unserialized)</span>';
+    shell.append(banner);
+
+    if (options.restoredWithoutLiveHtml) {
+      const notice = document.createElement('div');
+      notice.className = 'asw-mcp-ephemeral-notice';
+      notice.innerHTML = '<h4>External MCP App state is not serialized across restarts</h4>'
+        + '<p>Per SEP-1865 trust boundaries, Athena does not snapshot or clone third-party iframe memory. Re-invoke <code>'
+        + esc(instance.tool || instance.resourceUri) + '</code> through the host policy gate to start a fresh instance.</p>';
+      shell.append(notice);
+      container.replaceChildren(shell);
+      return Object.freeze({
+        instance,
+        isInitialized: () => false,
+        getAuditLog: () => [...auditLog],
+        sendToolInput: () => false,
+        sendToolResult: () => false,
+        destroy() { destroyed = true; controller.abort(); shell.remove(); }
+      });
+    }
+
+    frame = document.createElement('iframe');
+    frame.className = 'asw-mcp-iframe';
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.setAttribute('title', instance.title + ' (Sandboxed MCP App)');
+    frame.style.width = '100%';
+    frame.style.minHeight = '260px';
+    frame.style.border = '0';
+    frame.srcdoc = wrapSandboxedHtml(options.html || '<p>No UI resource HTML loaded.</p>', instance.cspPolicy);
+    shell.append(frame);
+    container.replaceChildren(shell);
+
+    function postToView(message) {
+      if (destroyed || !frame?.contentWindow) return false;
+      frame.contentWindow.postMessage(message, '*');
+      auditLog.push({ direction: 'host->view', method: message.method || 'response', id: message.id ?? null });
+      return true;
+    }
+
+    function sendToolInput(args) {
+      if (!initialized) return false;
+      return postToView({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-input',
+        params: { arguments: args && typeof args === 'object' ? args : {} }
+      });
+    }
+
+    function sendToolResult(result) {
+      if (!initialized) return false;
+      return postToView({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-result',
+        params: {
+          content: Array.isArray(result?.content) ? result.content : [],
+          ...(result?.structuredContent && typeof result.structuredContent === 'object' ? { structuredContent: result.structuredContent } : {}),
+          isError: Boolean(result?.isError)
+        }
+      });
+    }
+
+    async function handleMessage(event) {
+      if (destroyed || !frame || event.source !== frame.contentWindow) return;
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return;
+      auditLog.push({ direction: 'view->host', method: msg.method, id: msg.id ?? null });
+
+      const respond = (result) => {
+        if (msg.id !== undefined) postToView({ jsonrpc: '2.0', id: msg.id, result });
+      };
+      const respondError = (code, message) => {
+        if (msg.id !== undefined) postToView({ jsonrpc: '2.0', id: msg.id, error: { code, message } });
+      };
+
+      if (msg.method === 'ui/initialize') {
+        respond({
+          protocolVersion: SPEC_VERSION,
+          hostInfo: { name: 'Athena Desktop', version: '0.2.0' },
+          hostCapabilities: {
+            openLinks: {},
+            serverTools: { listChanged: false },
+            logging: {}
+          },
+          hostContext: {
+            theme: options.getTheme?.() || 'light',
+            displayMode: options.displayMode || 'inline',
+            availableDisplayModes: ['inline', 'fullscreen'],
+            locale: 'en-US'
+          }
+        });
+        return;
+      }
+
+      if (msg.method === 'ui/notifications/initialized') {
+        initialized = true;
+        if (options.initialToolInput) sendToolInput(options.initialToolInput);
+        if (options.initialToolResult) sendToolResult(options.initialToolResult);
+        options.onInitialized?.(instance);
+        return;
+      }
+
+      if (!initialized) {
+        respondError(-32002, 'MCP App must complete ui/initialize and ui/notifications/initialized before invoking host methods.');
+        return;
+      }
+
+      if (msg.method === 'ui/notifications/size-changed') {
+        const height = Number(msg.params?.height);
+        if (Number.isFinite(height) && height >= 120 && height <= 2400) {
+          frame.style.height = Math.round(height) + 'px';
+        }
+        return;
+      }
+
+      if (msg.method === 'tools/call') {
+        const policy = window.AthenaSurfaceContract?.classifyAction('invoke_mcp_tool');
+        if (!options.onToolCall || !policy?.requiresHostPolicy) {
+          respondError(-32601, 'Tool calls require an active host policy and approval handler.');
+          return;
+        }
+        try {
+          const result = await options.onToolCall({
+            instance,
+            name: String(msg.params?.name || ''),
+            arguments: msg.params?.arguments && typeof msg.params.arguments === 'object' ? msg.params.arguments : {}
+          });
+          respond(result);
+        } catch (err) {
+          respondError(-32001, err?.message || 'Host policy denied or failed tool call.');
+        }
+        return;
+      }
+
+      if (msg.method === 'ui/message') {
+        if (!options.onUiMessage) { respondError(-32601, 'Host message bridge unavailable.'); return; }
+        try {
+          const res = await options.onUiMessage({ instance, params: msg.params || {} });
+          respond(res || { accepted: true });
+        } catch (err) {
+          respondError(-32001, err?.message || 'Message rejected.');
+        }
+        return;
+      }
+
+      if (msg.method === 'ui/update-model-context') {
+        options.onModelContext?.({ instance, params: msg.params || {} });
+        respond({});
+        return;
+      }
+
+      if (msg.method === 'ui/open-link') {
+        const url = String(msg.params?.url || '');
+        if (!/^https?:\/\//i.test(url)) {
+          respondError(-32602, 'Only http(s) URLs may be opened via ui/open-link.');
+          return;
+        }
+        if (options.onOpenLink) {
+          await options.onOpenLink(url, instance);
+          respond({});
+        } else {
+          respondError(-32601, 'Host link opener unavailable.');
+        }
+        return;
+      }
+
+      respondError(-32601, 'Unsupported SEP-1865 method: ' + msg.method);
+    }
+
+    window.addEventListener('message', handleMessage, { signal });
+
+    return Object.freeze({
+      instance,
+      isInitialized: () => initialized,
+      getAuditLog: () => [...auditLog],
+      sendToolInput,
+      sendToolResult,
+      destroy() {
+        if (destroyed) return;
+        if (initialized && frame?.contentWindow) {
+          try {
+            frame.contentWindow.postMessage({ jsonrpc: '2.0', method: 'ui/resource-teardown', params: {} }, '*');
+          } catch (_) { /* ignore */ }
+        }
+        destroyed = true;
+        controller.abort();
+        shell.remove();
+      }
+    });
+  }
+
+  window.AthenaMcpAppHost = Object.freeze({
+    PROTOCOL_EXTENSION,
+    SPEC_VERSION,
+    SUPPORTED_MIME,
+    advertiseCapabilities,
+    resolveUiResource,
+    buildContentSecurityPolicy,
+    wrapSandboxedHtml,
+    mount
+  });
+})();
+
+;
+/* Athena Native Surface Renderer — First-Party Deterministic Trust Boundary.
+ * Renders interactive scientific surfaces (CSV statistics, RC step response,
+ * declarative Dynamic Dashboards, LargeDatasetReferences, Inline cards) using
+ * validated schemas only. Arbitrary JavaScript execution is strictly forbidden. */
+(() => {
+  'use strict';
+
+  const ALLOWED_DASHBOARD_WIDGETS = Object.freeze([
+    'kpi_grid', 'bar_chart', 'line_chart', 'data_table', 'markdown_note', 'verification_banner'
+  ]);
+  const FORBIDDEN_DASHBOARD_KEYS = new Set([
+    'script', 'html', 'innerhtml', 'outerhtml', 'eval', 'function', 'code', 'js', 'javascript', 'onload', 'onclick', 'onerror'
+  ]);
+  const DANGEROUS_TEXT_RE = /<\s*script|javascript\s*:|\bon[a-z]+\s*=|\beval\s*\(|new\s+Function\s*\(/i;
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes < 0) return '—';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KiB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MiB';
+  }
+
+  function shortVer(version) {
+    return window.AthenaSurfaceContract?.shortVersionLabel?.(version) || ('v' + String(version || '1').slice(0, 8));
+  }
+
+  function verificationBadgeHTML(stateId) {
+    const states = window.AthenaSurfaceContract?.VERIFICATION_STATES;
+    const spec = states?.[stateId] || states?.published || { id: 'published', label: 'Published', tone: 'neutral', description: 'Recorded publication' };
+    return '<span class="asr-verify-badge" data-verification-state="' + esc(spec.id) + '" data-tone="' + esc(spec.tone) + '" title="' + esc(spec.description) + '">' + esc(spec.label) + '</span>';
+  }
+
+  function containsForbiddenKey(obj, depth = 0) {
+    if (depth > 8 || !obj || typeof obj !== 'object') return false;
+    if (Array.isArray(obj)) return obj.some(item => containsForbiddenKey(item, depth + 1));
+    for (const [key, val] of Object.entries(obj)) {
+      const lower = key.toLowerCase();
+      if (FORBIDDEN_DASHBOARD_KEYS.has(lower) || lower.startsWith('on')) return true;
+      if (typeof val === 'string' && DANGEROUS_TEXT_RE.test(val)) return true;
+      if (val && typeof val === 'object' && containsForbiddenKey(val, depth + 1)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Validates a declarative Dynamic Dashboard schema (`athena-dashboard-v1`).
+   * Strictly forbids arbitrary JS, raw HTML, unknown widget types, or unbound fake data.
+   */
+  function validateDashboardSchema(schema, availableRefs = new Map()) {
+    if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+      return { valid: false, reason: 'Dashboard schema must be a JSON object.' };
+    }
+    if (schema.schemaVersion !== 'athena-dashboard-v1') {
+      return { valid: false, reason: 'Unsupported dashboard schemaVersion; expected athena-dashboard-v1.' };
+    }
+    if (containsForbiddenKey(schema)) {
+      return { valid: false, reason: 'Dashboard schema rejected: executable code, inline script, or raw HTML fields are forbidden.' };
+    }
+    if (!Array.isArray(schema.widgets) || !schema.widgets.length || schema.widgets.length > 24) {
+      return { valid: false, reason: 'Dashboard schema requires 1 to 24 declarative widgets.' };
+    }
+    for (const widget of schema.widgets) {
+      if (!widget || typeof widget !== 'object' || !ALLOWED_DASHBOARD_WIDGETS.includes(widget.type)) {
+        return { valid: false, reason: 'Unsupported widget type: ' + String(widget?.type || 'missing') };
+      }
+      if (widget.type !== 'markdown_note' && widget.type !== 'verification_banner') {
+        const refId = widget.dataRef;
+        if (typeof refId !== 'string' || !refId.trim()) {
+          return { valid: false, reason: 'Widget "' + widget.type + '" must declare a real dataRef.' };
+        }
+        if (availableRefs.size > 0 && !availableRefs.has(refId)) {
+          return { valid: false, reason: 'Widget dataRef "' + refId + '" does not match a verified publication or tool result reference.' };
+        }
+      }
+    }
+    return { valid: true, reason: null };
+  }
+
+  function resolvePath(obj, path) {
+    if (!path || typeof path !== 'string') return obj;
+    return path.split('.').reduce((cur, key) => (cur && typeof cur === 'object' && Object.hasOwn(cur, key) ? cur[key] : undefined), obj);
+  }
+
+  /**
+   * Renders a validated declarative Dynamic Dashboard strictly from real data references.
+   */
+  function renderDynamicDashboard(container, schema, dataMap = new Map()) {
+    const check = validateDashboardSchema(schema, dataMap);
+    if (!check.valid) {
+      container.innerHTML = '<section class="asr-schema-error" role="alert"><h4>Dynamic Dashboard Blocked</h4><p>' + esc(check.reason) + '</p></section>';
+      return { rendered: false, reason: check.reason };
+    }
+    const widgetsHtml = schema.widgets.map(widget => {
+      const bound = widget.dataRef ? dataMap.get(widget.dataRef) : null;
+      const data = bound?.data ?? bound ?? null;
+      const refMeta = bound?.ref || null;
+      if (widget.type === 'verification_banner') {
+        const st = refMeta?.verificationState || 'published';
+        return '<div class="asr-dash-widget asr-dash-banner"><strong>' + esc(widget.title || 'Verification Status') + '</strong>' + verificationBadgeHTML(st) + '</div>';
+      }
+      if (widget.type === 'markdown_note') {
+        return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Note') + '</h4><p>' + esc(widget.text || '') + '</p></div>';
+      }
+      if (widget.type === 'kpi_grid') {
+        const metrics = Array.isArray(widget.metrics) ? widget.metrics : [];
+        return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Summary Metrics') + '</h4><dl class="asr-kpi-grid">'
+          + metrics.map(m => {
+            const raw = resolvePath(data, m.field);
+            return '<div><dt>' + esc(m.label || m.field) + '</dt><dd>' + esc(raw ?? '—') + (m.unit ? '<small> ' + esc(m.unit) + '</small>' : '') + '</dd></div>';
+          }).join('') + '</dl></div>';
+      }
+      if (widget.type === 'bar_chart') {
+        const rows = Array.isArray(resolvePath(data, widget.seriesField)) ? resolvePath(data, widget.seriesField) : [];
+        const labelKey = widget.labelField || 'column';
+        const valueKey = widget.valueField || 'mean';
+        const vals = rows.map(r => Number(r?.[valueKey])).filter(Number.isFinite);
+        const maxVal = Math.max(1, ...vals.map(Math.abs));
+        return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Bar Chart') + '</h4><div class="asr-bars">'
+          + rows.slice(0, 12).map(r => {
+            const v = Number(r?.[valueKey]);
+            const pct = Number.isFinite(v) ? Math.min(100, Math.max(4, Math.round((Math.abs(v) / maxVal) * 100))) : 0;
+            return '<div class="asr-bar-row"><span>' + esc(r?.[labelKey] ?? '—') + '</span><div class="asr-bar-track"><div class="asr-bar-fill" style="width:' + pct + '%"></div></div><strong>' + esc(Number.isFinite(v) ? v : '—') + '</strong></div>';
+          }).join('') + '</div></div>';
+      }
+      if (widget.type === 'line_chart') {
+        const rows = Array.isArray(resolvePath(data, widget.seriesField)) ? resolvePath(data, widget.seriesField) : [];
+        const xKey = widget.xField || 'timeSeconds';
+        const yKey = widget.yField || 'outputVolt';
+        const pts = rows.filter(r => Number.isFinite(Number(r?.[xKey])) && Number.isFinite(Number(r?.[yKey])));
+        if (!pts.length) return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Line Chart') + '</h4><p class="asr-muted">No finite numeric points.</p></div>';
+        const xs = pts.map(p => Number(p[xKey])), ys = pts.map(p => Number(p[yKey]));
+        const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+        const dx = maxX - minX || 1, dy = maxY - minY || 1;
+        const poly = pts.map((p, i) => (i ? 'L' : 'M') + (24 + ((Number(p[xKey]) - minX) / dx) * 312).toFixed(1) + ',' + (120 - ((Number(p[yKey]) - minY) / dy) * 96).toFixed(1)).join(' ');
+        return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Line Chart') + '</h4><svg class="asr-svg" viewBox="0 0 360 140" role="img" aria-label="' + esc(widget.title || 'Line chart') + '"><path d="' + poly + '" fill="none" stroke="var(--ac-accent)" stroke-width="2"/></svg></div>';
+      }
+      if (widget.type === 'data_table') {
+        const rows = Array.isArray(resolvePath(data, widget.rowsField)) ? resolvePath(data, widget.rowsField) : [];
+        const cols = Array.isArray(widget.columns) && widget.columns.length ? widget.columns : Object.keys(rows[0] || {});
+        return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Data Table') + '</h4><div class="asr-table-wrap"><table class="asr-table"><thead><tr>'
+          + cols.map(c => '<th scope="col">' + esc(c) + '</th>').join('') + '</tr></thead><tbody>'
+          + rows.slice(0, 20).map(r => '<tr>' + cols.map(c => '<td>' + esc(r?.[c] ?? '—') + '</td>').join('') + '</tr>').join('')
+          + '</tbody></table></div></div>';
+      }
+      return '';
+    }).join('');
+    container.innerHTML = '<section class="asr-dashboard" data-trust-boundary="native_renderer" data-schema-version="athena-dashboard-v1">'
+      + '<header class="asr-dash-head"><h3>' + esc(schema.title || 'Declarative Research Dashboard') + '</h3><span class="asr-boundary-pill">Declarative · No arbitrary JS</span></header>'
+      + '<div class="asr-dash-grid">' + widgetsHtml + '</div></section>';
+    return { rendered: true, reason: null };
+  }
+
+  /**
+   * Renders a LargeDatasetReference descriptor (for >8 MiB or external scientific formats).
+   */
+  function renderLargeDatasetCard(datasetRef) {
+    return '<section class="asr-large-dataset" data-trust-boundary="native_renderer">'
+      + '<div class="asr-surface-head"><h4>' + esc(datasetRef.name) + '</h4>' + verificationBadgeHTML(datasetRef.verificationState) + '</div>'
+      + '<p class="asr-muted">External chunked scientific dataset · ' + esc(datasetRef.format.toUpperCase()) + ' · ' + esc(datasetRef.mediaType) + '</p>'
+      + '<dl class="asr-kpi-grid">'
+      + '<div><dt>Total size</dt><dd>' + esc(formatBytes(datasetRef.totalBytes)) + '</dd></div>'
+      + '<div><dt>Chunks</dt><dd>' + esc(datasetRef.chunkCount) + ' × ' + esc(formatBytes(datasetRef.chunkSizeBytes)) + '</dd></div>'
+      + '<div><dt>Access policy</dt><dd>Range-streamed only</dd></div>'
+      + '<div><dt>SHA-256</dt><dd><code>' + esc(datasetRef.sha256.slice(0, 14)) + '…</code></dd></div>'
+      + '</dl>'
+      + (datasetRef.previewPublication ? '<p class="asr-muted">Bounded preview edition linked: <strong>' + esc(datasetRef.previewPublication.name) + ' · v' + esc(datasetRef.previewPublication.version) + '</strong></p>' : '')
+      + '</section>';
+  }
+
+  /**
+   * Renders the shared Selection Context Action Bar allowing researchers to
+   * send interactive selections directly to a Bot or trigger a non-overwriting re-run.
+   */
+  function selectionActionBarHTML(pubRef, selection) {
+    if (!selection) return '';
+    const bits = [];
+    if (selection.selectedColumns?.length) bits.push('Columns: ' + selection.selectedColumns.join(', '));
+    if (selection.selectedChannels?.length) bits.push('Channels: ' + selection.selectedChannels.join(', '));
+    if (selection.timeRange) bits.push('Time: ' + selection.timeRange[0] + 's–' + selection.timeRange[1] + 's');
+    if (selection.selectedRows?.length) bits.push(selection.selectedRows.length + ' row(s)');
+    if (selection.experimentConditions && Object.keys(selection.experimentConditions).length) {
+      bits.push(Object.entries(selection.experimentConditions).map(([k, v]) => k + '=' + v).join(', '));
+    }
+    return '<div class="asr-selection-bar" data-asr-selection-bar role="region" aria-label="Selected data context">'
+      + '<div class="asr-selection-summary"><strong>Selected context</strong><span>' + esc(bits.join(' · ') || selection.summary || 'Subset') + '</span></div>'
+      + '<div class="asr-selection-actions">'
+      + '<button type="button" class="asr-btn asr-btn-primary cursor-interaction" data-asr-action="ask-bot">Ask Bot about selection</button>'
+      + '<button type="button" class="asr-btn cursor-interaction" data-asr-action="rerun-selection">Re-run as new version</button>'
+      + '<button type="button" class="asr-btn asr-btn-ghost cursor-interaction" data-asr-action="clear-selection">Clear</button>'
+      + '</div></div>';
+  }
+
+  /**
+   * Mounts an interactive First-Party Native Surface bound to an immutable PublicationReference.
+   * Synchronizes shared Data Selection State across all surfaces viewing the same dataVersionKey,
+   * while keeping view layout state (sort, zoom, table toggle) strictly isolated per viewId.
+   */
+  function mountInteractiveSurface(container, options = {}) {
+    const {
+      pubRef,
+      resultKind,
+      data,
+      viewId,
+      store,
+      onAskBot,
+      onRerun,
+      onOpenWorkspaceTab
+    } = options;
+    const dataVersionKey = pubRef?.dataVersionKey || viewId;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let destroyed = false;
+
+    function getSelection() {
+      return store?.getSelection(dataVersionKey) || null;
+    }
+
+    function getLayout() {
+      return store?.getLayout(viewId) || { zoom: 1, sortColumn: null, sortDir: 'asc', showTable: true, showChart: true };
+    }
+
+    function renderCsvStatistics() {
+      const stats = Array.isArray(data?.statistics) ? [...data.statistics] : [];
+      const layout = getLayout();
+      const selection = getSelection();
+      const selectedCols = new Set(selection?.selectedColumns || []);
+      const selectedRows = new Set(selection?.selectedRows || []);
+
+      if (layout.sortColumn) {
+        const col = layout.sortColumn;
+        const dir = layout.sortDir === 'desc' ? -1 : 1;
+        stats.sort((a, b) => {
+          const av = a[col], bv = b[col];
+          if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
+          return String(av ?? '').localeCompare(String(bv ?? '')) * dir;
+        });
+      }
+
+      const allVals = stats.flatMap(s => [s.min, s.mean, s.max]).filter(Number.isFinite);
+      const minV = allVals.length ? Math.min(...allVals) : 0;
+      const maxV = allVals.length ? Math.max(...allVals) : 1;
+      const span = maxV - minV || 1;
+      const plotW = Math.round(360 * Math.max(0.8, Math.min(1.6, layout.zoom || 1)));
+      const rowH = 34;
+      const svgH = Math.max(82, stats.length * rowH + 34);
+      const xPos = v => 118 + ((v - minV) / span) * (plotW - 144);
+
+      const svgBars = stats.map((stat, idx) => {
+        const y = 24 + idx * rowH;
+        const isSel = selectedCols.has(stat.column) || selectedRows.has(idx);
+        const hasFinite = Number.isFinite(stat.min) && Number.isFinite(stat.max) && Number.isFinite(stat.mean);
+        return '<g class="asr-svg-row' + (isSel ? ' is-selected' : '') + '" data-asr-select-col="' + esc(stat.column) + '" data-asr-select-row="' + idx + '" tabindex="0" role="button" aria-pressed="' + isSel + '" aria-label="Select column ' + esc(stat.column) + ' (mean ' + esc(stat.mean) + ')">'
+          + '<rect x="2" y="' + (y - 13) + '" width="' + (plotW - 4) + '" height="26" rx="5" class="asr-svg-hit"/>'
+          + '<text x="10" y="' + (y + 4) + '" class="asr-svg-label">' + esc(stat.column) + '</text>'
+          + (hasFinite
+            ? '<line x1="' + xPos(stat.min).toFixed(1) + '" x2="' + xPos(stat.max).toFixed(1) + '" y1="' + y + '" y2="' + y + '" class="asr-range-line"/>'
+              + '<circle cx="' + xPos(stat.min).toFixed(1) + '" cy="' + y + '" r="3.5" class="asr-range-end"/>'
+              + '<circle cx="' + xPos(stat.max).toFixed(1) + '" cy="' + y + '" r="3.5" class="asr-range-end"/>'
+              + '<circle cx="' + xPos(stat.mean).toFixed(1) + '" cy="' + y + '" r="5.5" class="asr-range-mean"/>'
+            : '<text x="122" y="' + (y + 4) + '" class="asr-svg-muted">No finite numeric values</text>')
+          + '</g>';
+      }).join('');
+
+      const conditionVal = selection?.experimentConditions?.missing_handling || '';
+      const headings = [['column', 'Column'], ['count', 'Numeric'], ['missing', 'Missing'], ['nonNumeric', 'Nonnumeric'], ['min', 'Min'], ['mean', 'Mean'], ['max', 'Max']];
+
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="csv-statistics" data-asr-view="' + esc(viewId) + '">'
+        + '<header class="asr-surface-head">'
+        + '<div class="asr-surface-title"><h4>' + esc(pubRef?.name || 'Measurement statistics') + '</h4>'
+        + '<span class="asr-version-pill" title="' + esc(pubRef?.version || '1') + '">' + esc(shortVer(pubRef?.version)) + '</span>'
+        + verificationBadgeHTML(pubRef?.verificationState) + '</div>'
+        + '<div class="asr-surface-toolbar">'
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="zoom-out" title="Zoom out (local view state)">−</button>'
+        + '<span class="asr-zoom-val">' + Math.round((layout.zoom || 1) * 100) + '%</span>'
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="zoom-in" title="Zoom in (local view state)">+</button>'
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="toggle-table" aria-pressed="' + Boolean(layout.showTable) + '">' + (layout.showTable ? 'Hide table' : 'Show table') + '</button>'
+        + (onOpenWorkspaceTab ? '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-action="open-tab">Open Tab</button>' : '')
+        + '</div></header>'
+        + '<p class="asr-muted">Click any range bar or table row to select a column/condition for Bot follow-up. Local zoom &amp; sort never trigger approval prompts.</p>'
+        + '<div class="asr-chart-scroll"><svg class="asr-svg" viewBox="0 0 ' + plotW + ' ' + svgH + '" style="width:' + plotW + 'px;max-width:100%" role="group" aria-label="Interactive column min-mean-max chart">'
+        + '<text x="118" y="10" class="asr-svg-axis">Min ' + esc(minV) + '</text>'
+        + '<text x="' + (plotW - 26) + '" y="10" text-anchor="end" class="asr-svg-axis">Max ' + esc(maxV) + '</text>'
+        + svgBars + '</svg></div>'
+        + '<div class="asr-condition-strip"><span>Condition filter:</span>'
+        + [['exclude', 'Exclude missing'], ['flag-outliers', 'Flag outliers (>2σ)'], ['impute-median', 'Median check']].map(([val, lbl]) =>
+          '<button type="button" class="asr-chip cursor-interaction' + (conditionVal === val ? ' is-active' : '') + '" data-asr-condition-key="missing_handling" data-asr-condition-val="' + val + '" aria-pressed="' + (conditionVal === val) + '">' + lbl + '</button>'
+        ).join('') + '</div>'
+        + selectionActionBarHTML(pubRef, selection)
+        + (layout.showTable
+          ? '<div class="asr-table-wrap"><table class="awv-table asr-table"><caption>Measurement statistics · ' + esc(data.rowCount) + ' rows</caption><thead><tr>'
+            + headings.map(([key, label]) => '<th scope="col"><button type="button" class="asr-sort-btn" data-asr-sort="' + key + '">' + label + (layout.sortColumn === key ? (layout.sortDir === 'desc' ? ' ↓' : ' ↑') : '') + '</button></th>').join('')
+            + '</tr></thead><tbody>'
+            + stats.map((stat, idx) => {
+              const isSel = selectedCols.has(stat.column) || selectedRows.has(idx);
+              return '<tr class="asr-selectable-row' + (isSel ? ' is-selected' : '') + '" data-asr-select-col="' + esc(stat.column) + '" data-asr-select-row="' + idx + '">'
+                + '<th scope="row">' + esc(stat.column) + '</th>'
+                + '<td>' + esc(stat.count) + '</td><td>' + esc(stat.missing) + '</td><td>' + esc(stat.nonNumeric) + '</td>'
+                + '<td>' + esc(stat.min ?? '—') + '</td><td>' + esc(stat.mean ?? '—') + '</td><td>' + esc(stat.max ?? '—') + '</td></tr>';
+            }).join('') + '</tbody></table></div>'
+          : '')
+        + '</section>';
+    }
+
+    function renderRcStepResponse() {
+      const samples = Array.isArray(data?.samples) ? data.samples : [];
+      const layout = getLayout();
+      const selection = getSelection();
+      const selectedRows = new Set(selection?.selectedRows || []);
+      const range = selection?.timeRange || null;
+
+      const times = samples.map(s => s.timeSeconds);
+      const volts = samples.map(s => s.outputVolt);
+      const minT = times.length ? Math.min(...times) : 0;
+      const maxT = times.length ? Math.max(...times) : 1;
+      const minV = volts.length ? Math.min(0, ...volts) : 0;
+      const maxV = volts.length ? Math.max(...volts) : 1;
+      const dt = maxT - minT || 1, dv = maxV - minV || 1;
+      const w = Math.round(380 * Math.max(0.8, Math.min(1.6, layout.zoom || 1))), h = 156;
+      const xAt = t => 34 + ((t - minT) / dt) * (w - 50);
+      const yAt = v => (h - 26) - ((v - minV) / dv) * (h - 46);
+      const pathD = samples.map((s, i) => (i ? 'L' : 'M') + xAt(s.timeSeconds).toFixed(1) + ',' + yAt(s.outputVolt).toFixed(1)).join(' ');
+      const brushRect = range
+        ? '<rect x="' + xAt(range[0]).toFixed(1) + '" y="16" width="' + Math.max(4, xAt(range[1]) - xAt(range[0])).toFixed(1) + '" height="' + (h - 42) + '" class="asr-brush-rect"/>'
+        : '';
+
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="rc-step-response" data-asr-view="' + esc(viewId) + '" data-awv-rc-response>'
+        + '<header class="asr-surface-head">'
+        + '<div class="asr-surface-title"><h4>' + esc(pubRef?.name || 'RC step response') + '</h4>'
+        + '<span class="asr-version-pill" title="' + esc(pubRef?.version || '1') + '">' + esc(shortVer(pubRef?.version)) + '</span>'
+        + verificationBadgeHTML(pubRef?.verificationState) + '</div>'
+        + '<div class="asr-surface-toolbar">'
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="zoom-out">−</button>'
+        + '<span class="asr-zoom-val">' + Math.round((layout.zoom || 1) * 100) + '%</span>'
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="zoom-in">+</button>'
+        + (onOpenWorkspaceTab ? '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-action="open-tab">Open Tab</button>' : '')
+        + '</div></header>'
+        + '<dl class="awv-metrics"><div><dt>Time constant</dt><dd>' + esc(data.timeConstantSeconds) + '<small> s</small></dd></div>'
+        + '<div><dt>Cutoff frequency</dt><dd>' + esc(data.cutoffHz) + '<small> Hz</small></dd></div></dl>'
+        + '<div class="asr-condition-strip"><span>Time window:</span>'
+        + '<button type="button" class="asr-chip cursor-interaction" data-asr-window="transient">Transient (0–1τ)</button>'
+        + '<button type="button" class="asr-chip cursor-interaction" data-asr-window="settling">Settling (1τ–3τ)</button>'
+        + '<button type="button" class="asr-chip cursor-interaction" data-asr-channel="v_out">Channel: V_out</button></div>'
+        + '<div class="asr-chart-scroll"><svg class="asr-svg" viewBox="0 0 ' + w + ' ' + h + '" style="width:' + w + 'px;max-width:100%" role="group" aria-label="Interactive RC step response waveform">'
+        + brushRect
+        + '<path d="' + pathD + '" fill="none" stroke="var(--ac-accent)" stroke-width="2"/>'
+        + samples.map((s, idx) => '<circle cx="' + xAt(s.timeSeconds).toFixed(1) + '" cy="' + yAt(s.outputVolt).toFixed(1) + '" r="' + (selectedRows.has(idx) ? '5' : '3.2') + '" class="asr-sample-dot' + (selectedRows.has(idx) ? ' is-selected' : '') + '" data-asr-sample-idx="' + idx + '" tabindex="0" role="button" aria-label="Sample ' + idx + ': t=' + s.timeSeconds + 's, V=' + s.outputVolt + 'V"/>').join('')
+        + '</svg></div>'
+        + selectionActionBarHTML(pubRef, selection)
+        + '<div class="asr-table-wrap"><table class="awv-table asr-table"><caption>Saved response · ' + samples.length + ' samples</caption><thead><tr><th scope="col">Time (s)</th><th scope="col">Output (V)</th></tr></thead><tbody>'
+        + samples.map((s, idx) => '<tr class="asr-selectable-row' + (selectedRows.has(idx) ? ' is-selected' : '') + '" data-asr-sample-idx="' + idx + '"><td>' + esc(s.timeSeconds) + '</td><td>' + esc(s.outputVolt) + '</td></tr>').join('')
+        + '</tbody></table></div></section>';
+    }
+
+    function render() {
+      if (destroyed) return;
+      if (resultKind === 'csv-statistics') {
+        container.innerHTML = renderCsvStatistics();
+      } else if (resultKind === 'rc-step-response') {
+        container.innerHTML = renderRcStepResponse();
+      }
+    }
+
+    function handleInteraction(event) {
+      if (destroyed) return;
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function') return;
+
+      const layoutBtn = target.closest('[data-asr-layout]');
+      if (layoutBtn && container.contains(layoutBtn)) {
+        const act = layoutBtn.dataset.asrLayout;
+        const cur = getLayout();
+        if (act === 'zoom-in') store?.setLayout(viewId, { zoom: Math.min(1.6, Number(((cur.zoom || 1) + 0.15).toFixed(2))) });
+        else if (act === 'zoom-out') store?.setLayout(viewId, { zoom: Math.max(0.8, Number(((cur.zoom || 1) - 0.15).toFixed(2))) });
+        else if (act === 'toggle-table') store?.setLayout(viewId, { showTable: !cur.showTable });
+        return;
+      }
+
+      const sortBtn = target.closest('[data-asr-sort]');
+      if (sortBtn && container.contains(sortBtn)) {
+        const col = sortBtn.dataset.asrSort;
+        const cur = getLayout();
+        const nextDir = cur.sortColumn === col && cur.sortDir === 'asc' ? 'desc' : 'asc';
+        store?.setLayout(viewId, { sortColumn: col, sortDir: nextDir });
+        return;
+      }
+
+      const colTarget = target.closest('[data-asr-select-col]');
+      if (colTarget && container.contains(colTarget)) {
+        const col = colTarget.dataset.asrSelectCol;
+        const row = Number(colTarget.dataset.asrSelectRow);
+        const cur = getSelection() || { selectedColumns: [], selectedRows: [], selectedChannels: [], experimentConditions: {} };
+        const cols = new Set(cur.selectedColumns);
+        const rows = new Set(cur.selectedRows);
+        if (cols.has(col)) { cols.delete(col); rows.delete(row); }
+        else { cols.add(col); if (Number.isInteger(row)) rows.add(row); }
+        store?.setSelection(dataVersionKey, { ...cur, selectedColumns: [...cols], selectedRows: [...rows] });
+        return;
+      }
+
+      const condBtn = target.closest('[data-asr-condition-key]');
+      if (condBtn && container.contains(condBtn)) {
+        const k = condBtn.dataset.asrConditionKey;
+        const v = condBtn.dataset.asrConditionVal;
+        const cur = getSelection() || { selectedColumns: [], selectedRows: [], selectedChannels: [], experimentConditions: {} };
+        const nextConds = { ...cur.experimentConditions };
+        if (nextConds[k] === v) delete nextConds[k];
+        else nextConds[k] = v;
+        store?.setSelection(dataVersionKey, { ...cur, experimentConditions: nextConds });
+        return;
+      }
+
+      const winBtn = target.closest('[data-asr-window]');
+      if (winBtn && container.contains(winBtn)) {
+        const tau = Number(data?.timeConstantSeconds) || 0.001;
+        const cur = getSelection() || { selectedColumns: [], selectedRows: [], selectedChannels: [], experimentConditions: {} };
+        const timeRange = winBtn.dataset.asrWindow === 'transient' ? [0, Number(tau.toFixed(6))] : [Number(tau.toFixed(6)), Number((tau * 3).toFixed(6))];
+        const rows = (data?.samples || []).map((s, idx) => (s.timeSeconds >= timeRange[0] && s.timeSeconds <= timeRange[1] ? idx : -1)).filter(i => i >= 0);
+        store?.setSelection(dataVersionKey, { ...cur, timeRange, selectedRows: rows });
+        return;
+      }
+
+      const chBtn = target.closest('[data-asr-channel]');
+      if (chBtn && container.contains(chBtn)) {
+        const ch = chBtn.dataset.asrChannel;
+        const cur = getSelection() || { selectedColumns: [], selectedRows: [], selectedChannels: [], experimentConditions: {} };
+        const chs = new Set(cur.selectedChannels);
+        if (chs.has(ch)) chs.delete(ch); else chs.add(ch);
+        store?.setSelection(dataVersionKey, { ...cur, selectedChannels: [...chs] });
+        return;
+      }
+
+      const sampleTarget = target.closest('[data-asr-sample-idx]');
+      if (sampleTarget && container.contains(sampleTarget)) {
+        const idx = Number(sampleTarget.dataset.asrSampleIdx);
+        const sample = data?.samples?.[idx];
+        const cur = getSelection() || { selectedColumns: [], selectedRows: [], selectedChannels: [], experimentConditions: {} };
+        const rows = new Set(cur.selectedRows);
+        if (rows.has(idx)) rows.delete(idx); else rows.add(idx);
+        const selTimes = [...rows].map(i => data?.samples?.[i]?.timeSeconds).filter(Number.isFinite);
+        const timeRange = selTimes.length >= 2 ? [Math.min(...selTimes), Math.max(...selTimes)] : sample ? [sample.timeSeconds, sample.timeSeconds] : null;
+        store?.setSelection(dataVersionKey, { ...cur, selectedRows: [...rows], timeRange });
+        return;
+      }
+
+      const actionBtn = target.closest('[data-asr-action]');
+      if (actionBtn && container.contains(actionBtn)) {
+        const act = actionBtn.dataset.asrAction;
+        const sel = getSelection();
+        if (act === 'clear-selection') { store?.clearSelection(dataVersionKey); return; }
+        if (act === 'ask-bot') { onAskBot?.(pubRef, sel); return; }
+        if (act === 'rerun-selection') { onRerun?.(pubRef, sel); return; }
+        if (act === 'open-tab') { onOpenWorkspaceTab?.(pubRef, resultKind, data); return; }
+      }
+    }
+
+    container.addEventListener('click', handleInteraction, { signal });
+    container.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        const interactive = event.target?.closest?.('[data-asr-select-col], [data-asr-sample-idx]');
+        if (interactive && container.contains(interactive)) {
+          event.preventDefault();
+          handleInteraction(event);
+        }
+      }
+    }, { signal });
+
+    const unsub = store?.subscribe(change => {
+      if (change.kind === 'selection' && change.dataVersionKey === dataVersionKey) render();
+      else if (change.kind === 'layout' && change.viewId === viewId) render();
+    });
+
+    render();
+
+    return Object.freeze({
+      rerender: render,
+      destroy() {
+        destroyed = true;
+        unsub?.();
+        controller.abort();
+      }
+    });
+  }
+
+  /**
+   * Renders a compact, first-party Inline Surface card for published artifacts in chat.
+   */
+  function inlineCardHTML(pubRef, summaryText = '') {
+    return '<div class="asr-inline-card" data-trust-boundary="native_renderer" data-asr-inline-artifact="' + esc(pubRef.artifactId) + '" data-asr-inline-version="' + esc(pubRef.version) + '">'
+      + '<div class="asr-inline-main">'
+      + '<div class="asr-inline-title"><strong>' + esc(pubRef.name) + '</strong><span class="asr-version-pill" title="' + esc(pubRef.version) + '">' + esc(shortVer(pubRef.version)) + '</span>' + verificationBadgeHTML(pubRef.verificationState) + '</div>'
+      + '<p class="asr-inline-meta">' + esc(summaryText || (pubRef.mediaType + (pubRef.bytes != null ? ' · ' + formatBytes(pubRef.bytes) : ''))) + '</p>'
+      + '</div>'
+      + '<div class="asr-inline-actions">'
+      + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-inline-action="inspect" data-artifact-id="' + esc(pubRef.artifactId) + '" data-artifact-version="' + esc(pubRef.version) + '">Inspect</button>'
+      + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-inline-action="open-tab" data-artifact-id="' + esc(pubRef.artifactId) + '" data-artifact-version="' + esc(pubRef.version) + '">Open Tab</button>'
+      + '</div></div>';
+  }
+
+  window.AthenaSurfaceRenderer = Object.freeze({
+    ALLOWED_DASHBOARD_WIDGETS,
+    validateDashboardSchema,
+    verificationBadgeHTML,
+    renderDynamicDashboard,
+    renderLargeDatasetCard,
+    mountInteractiveSurface,
+    inlineCardHTML
+  });
+})();
+
+;
+/* Athena Expanded Multi-Tab Surface Workspace.
+ * Integrates inside #ac-research-panel without adding global navigation or menus.
+ * Supports multiple open Surface tabs simultaneously, side-by-side comparison,
+ * separated shared data selection vs per-tab layout state, and restart restoration. */
+(() => {
+  'use strict';
+
+  const STORAGE_PREFIX = 'athena:surface-tabs:v1:';
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function mount(root, slot, options = {}) {
+    if (!root || !slot) return null;
+    const contract = window.AthenaSurfaceContract;
+    const renderer = window.AthenaSurfaceRenderer;
+    const mcpHost = window.AthenaMcpAppHost;
+    const store = options.surfaceStore || contract?.createSurfaceStore();
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    let destroyed = false;
+    let isOpen = false;
+    let compareMode = false;
+    let currentConversationId = null;
+    let tabs = [];
+    let activeTabId = null;
+    const mountedViews = new Map();
+    const payloadCache = new Map();
+
+    function storageKey(convId) {
+      return STORAGE_PREFIX + String(convId || 'default');
+    }
+
+    function persistTabs() {
+      if (!currentConversationId) return;
+      try {
+        const serializable = tabs.map(t => {
+          if (t.ref?.kind === 'external_app_instance') {
+            // Never serialize or clone untrusted external MCP App internal memory.
+            return {
+              tabId: t.tabId,
+              kind: 'external_app_instance',
+              server: t.ref.server,
+              tool: t.ref.tool,
+              title: t.ref.title,
+              resourceUri: t.ref.resourceUri,
+              mimeType: t.ref.mimeType
+            };
+          }
+          return {
+            tabId: t.tabId,
+            kind: t.ref?.kind || 'publication_ref',
+            artifactId: t.ref?.artifactId || null,
+            version: t.ref?.version || null,
+            name: t.ref?.name || t.title,
+            resultKind: t.resultKind || t.ref?.resultKind || null
+          };
+        });
+        window.localStorage.setItem(storageKey(currentConversationId), JSON.stringify({
+          open: isOpen,
+          compareMode,
+          activeTabId,
+          tabs: serializable
+        }));
+      } catch (_) { /* ignore storage errors */ }
+    }
+
+    function loadPersistedTabs(convId) {
+      if (!convId) return null;
+      try {
+        const raw = window.localStorage.getItem(storageKey(convId));
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed && Array.isArray(parsed.tabs) ? parsed : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function cleanupMounted() {
+      for (const handle of mountedViews.values()) {
+        try { handle?.destroy?.(); } catch (_) { /* ignore */ }
+      }
+      mountedViews.clear();
+    }
+
+    function syncRootState() {
+      if (isOpen && tabs.length) {
+        root.dataset.surfaceWorkspaceOpen = 'true';
+        slot.hidden = false;
+      } else {
+        delete root.dataset.surfaceWorkspaceOpen;
+        slot.hidden = true;
+      }
+      options.onVisibilityChange?.(isOpen && tabs.length > 0);
+    }
+
+    function openTab(entry, opts = {}) {
+      if (destroyed || !entry) return null;
+      const tabId = entry.tabId || (entry.ref?.kind === 'external_app_instance'
+        ? 'ext:' + entry.ref.instanceId
+        : 'pub:' + (entry.ref?.artifactId || entry.title || Date.now()) + ':' + (entry.ref?.version || '1'));
+      const existing = tabs.find(t => t.tabId === tabId);
+      if (existing) {
+        if (entry.data !== undefined) existing.data = entry.data;
+        if (entry.ref) existing.ref = entry.ref;
+        if (entry.resultKind) existing.resultKind = entry.resultKind;
+        activeTabId = existing.tabId;
+      } else {
+        tabs.push({
+          tabId,
+          title: entry.title || entry.ref?.name || 'Surface',
+          ref: entry.ref,
+          resultKind: entry.resultKind || entry.ref?.resultKind || null,
+          data: entry.data ?? null,
+          dashboardSchema: entry.dashboardSchema || null,
+          dashboardDataMap: entry.dashboardDataMap || null,
+          mcpHtml: entry.mcpHtml || null,
+          restoredWithoutLiveHtml: Boolean(entry.restoredWithoutLiveHtml),
+          status: entry.status || 'ready'
+        });
+        activeTabId = tabId;
+      }
+      if (opts.expand !== false) isOpen = true;
+      syncRootState();
+      persistTabs();
+      render();
+      return tabId;
+    }
+
+    function closeTab(tabId) {
+      tabs = tabs.filter(t => t.tabId !== tabId);
+      if (activeTabId === tabId) activeTabId = tabs.at(-1)?.tabId || null;
+      if (!tabs.length) isOpen = false;
+      if (tabs.length < 2) compareMode = false;
+      syncRootState();
+      persistTabs();
+      render();
+    }
+
+    function setOpen(next) {
+      isOpen = Boolean(next) && tabs.length > 0;
+      syncRootState();
+      persistTabs();
+      render();
+    }
+
+    async function ensureTabData(tab) {
+      if (tab.data || !tab.ref?.uri || tab.ref.kind !== 'publication_ref') return tab.data;
+      const cacheKey = tab.ref.dataVersionKey || tab.ref.uri;
+      if (payloadCache.has(cacheKey)) {
+        tab.data = payloadCache.get(cacheKey);
+        return tab.data;
+      }
+      try {
+        const res = await window.fetch(tab.ref.uri, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const json = await res.json();
+        payloadCache.set(cacheKey, json);
+        tab.data = json;
+        tab.status = 'ready';
+        return json;
+      } catch (err) {
+        tab.status = 'load_error';
+        tab.error = err?.message || 'Could not load saved artifact bytes.';
+        return null;
+      }
+    }
+
+    function renderPane(paneEl, tab) {
+      const viewId = 'workspace-tab:' + tab.tabId;
+      if (tab.ref?.kind === 'external_app_instance') {
+        if (!mcpHost) { paneEl.textContent = 'MCP Apps Host unavailable.'; return; }
+        const handle = mcpHost.mount(paneEl, tab.ref, {
+          html: tab.mcpHtml,
+          restoredWithoutLiveHtml: tab.restoredWithoutLiveHtml || !tab.mcpHtml,
+          displayMode: 'fullscreen',
+          getTheme: () => root.dataset.theme === 'dark' ? 'dark' : 'light',
+          onToolCall: options.onMcpToolCall,
+          onUiMessage: options.onMcpUiMessage,
+          onOpenLink: options.onOpenLink
+        });
+        mountedViews.set(viewId, handle);
+        return;
+      }
+      if (tab.ref?.kind === 'large_dataset_ref') {
+        paneEl.innerHTML = renderer?.renderLargeDatasetCard(tab.ref) || '';
+        return;
+      }
+      if (tab.dashboardSchema) {
+        renderer?.renderDynamicDashboard(paneEl, tab.dashboardSchema, tab.dashboardDataMap || new Map());
+        return;
+      }
+      if (tab.status === 'unavailable') {
+        paneEl.innerHTML = '<div class="asw-empty"><h4>Artifact version unavailable</h4><p>The host did not report <strong>' + esc(tab.title) + '</strong> in this conversation. No synthetic data is substituted.</p></div>';
+        return;
+      }
+      if (tab.status === 'load_error') {
+        paneEl.innerHTML = '<div class="asw-empty"><h4>Could not load published data</h4><p>' + esc(tab.error || 'Artifact fetch failed.') + '</p></div>';
+        return;
+      }
+      if ((tab.resultKind === 'csv-statistics' || tab.resultKind === 'rc-step-response') && tab.data) {
+        const handle = renderer?.mountInteractiveSurface(paneEl, {
+          pubRef: tab.ref,
+          resultKind: tab.resultKind,
+          data: tab.data,
+          viewId,
+          store,
+          onAskBot: (ref, sel) => options.onAskBot?.(ref, sel),
+          onRerun: (ref, sel) => options.onRerun?.(ref, sel)
+        });
+        if (handle) mountedViews.set(viewId, handle);
+        return;
+      }
+      if (tab.ref?.uri && !tab.data) {
+        paneEl.innerHTML = '<div class="asw-loading">Loading verified publication <strong>' + esc(tab.title) + '</strong>…</div>';
+        void ensureTabData(tab).then(() => {
+          if (!destroyed && tabs.some(t => t.tabId === tab.tabId)) render();
+        });
+        return;
+      }
+      paneEl.innerHTML = '<div class="asw-empty"><h4>' + esc(tab.title) + '</h4>'
+        + (renderer ? renderer.verificationBadgeHTML(tab.ref?.verificationState) : '')
+        + '<p class="asr-muted">Version ' + esc(tab.ref?.version || '1') + ' · ' + esc(tab.ref?.mediaType || 'application/octet-stream') + '</p>'
+        + (tab.ref?.uri ? '<a class="asr-btn" href="' + esc(tab.ref.uri) + '" download>Download verified file</a>' : '')
+        + '</div>';
+    }
+
+    function render() {
+      if (destroyed) return;
+      cleanupMounted();
+      if (!isOpen || !tabs.length) {
+        slot.replaceChildren();
+        return;
+      }
+      const active = tabs.find(t => t.tabId === activeTabId) || tabs[0];
+      activeTabId = active.tabId;
+      const secondary = compareMode && tabs.length >= 2
+        ? (tabs.find(t => t.tabId !== active.tabId) || null)
+        : null;
+
+      slot.innerHTML = '<div class="asw-shell" data-asw-compare="' + Boolean(secondary) + '">'
+        + '<header class="asw-tabbar" role="tablist" aria-label="Open research surfaces">'
+        + '<div class="asw-tabs">'
+        + tabs.map(tab => {
+          const selected = tab.tabId === active.tabId;
+          const ver = tab.ref?.version ? contract.shortVersionLabel(tab.ref.version) : tab.ref?.kind === 'external_app_instance' ? 'MCP App' : '';
+          return '<div class="asw-tab-wrap' + (selected ? ' is-active' : '') + '">'
+            + '<button type="button" role="tab" class="asw-tab cursor-interaction" aria-selected="' + selected + '" data-asw-tab="' + esc(tab.tabId) + '">'
+            + '<span>' + esc(tab.title) + '</span>'
+            + (ver ? '<em class="asw-tab-ver" title="' + esc(tab.ref?.version || ver) + '">' + esc(ver) + '</em>' : '')
+            + '</button>'
+            + '<button type="button" class="asw-tab-close cursor-interaction" data-asw-close="' + esc(tab.tabId) + '" aria-label="Close ' + esc(tab.title) + '">×</button>'
+            + '</div>';
+        }).join('')
+        + '</div>'
+        + '<div class="asw-bar-actions">'
+        + (tabs.length >= 2 ? '<button type="button" class="asr-btn-sm cursor-interaction" data-asw-action="toggle-compare" aria-pressed="' + Boolean(secondary) + '">' + (secondary ? 'Single pane' : 'Compare side-by-side') + '</button>' : '')
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asw-action="exit-workspace">Split Chat View</button>'
+        + '</div></header>'
+        + '<div class="asw-panes">'
+        + '<div class="asw-pane" data-asw-pane="primary"></div>'
+        + (secondary ? '<div class="asw-pane asw-pane-secondary" data-asw-pane="secondary"></div>' : '')
+        + '</div></div>';
+
+      const primaryEl = slot.querySelector('[data-asw-pane="primary"]');
+      if (primaryEl) renderPane(primaryEl, active);
+      if (secondary) {
+        const secondaryEl = slot.querySelector('[data-asw-pane="secondary"]');
+        if (secondaryEl) renderPane(secondaryEl, secondary);
+      }
+    }
+
+    /**
+     * Reconciles persisted Surface tabs against a live host workspace snapshot
+     * (including after real host restart + browser reload).
+     */
+    function syncWithSnapshot(snapshot, resolvePublicationRef) {
+      if (destroyed || !snapshot) return;
+      const convId = snapshot.sessionId || null;
+      if (convId && convId !== currentConversationId) {
+        currentConversationId = convId;
+        tabs = [];
+        activeTabId = null;
+        isOpen = false;
+        compareMode = false;
+        const saved = loadPersistedTabs(convId);
+        if (saved?.tabs?.length) {
+          for (const item of saved.tabs) {
+            if (item.kind === 'external_app_instance' && item.resourceUri?.startsWith('ui://')) {
+              const extRef = contract.createExternalAppInstance({
+                server: item.server,
+                tool: item.tool,
+                title: item.title,
+                resourceUri: item.resourceUri,
+                mimeType: item.mimeType
+              });
+              tabs.push({ tabId: item.tabId, title: item.title, ref: extRef, restoredWithoutLiveHtml: true, status: 'ready' });
+            } else {
+              const resolved = resolvePublicationRef?.(item.artifactId, item.version);
+              tabs.push({
+                tabId: item.tabId,
+                title: resolved?.ref?.name || item.name || 'Artifact',
+                ref: resolved?.ref || contract.createPublicationRef({ id: item.artifactId, name: item.name, version: item.version }),
+                resultKind: resolved?.resultKind || item.resultKind || null,
+                data: null,
+                status: resolved ? 'ready' : 'unavailable'
+              });
+            }
+          }
+          activeTabId = saved.activeTabId || tabs[0]?.tabId || null;
+          compareMode = Boolean(saved.compareMode) && tabs.length >= 2;
+          isOpen = Boolean(saved.open) && tabs.length > 0;
+        }
+        syncRootState();
+        render();
+        return;
+      }
+
+      // Re-bind any previously unavailable restored tabs once host hydration arrives
+      let changed = false;
+      for (const tab of tabs) {
+        if (tab.ref?.kind === 'publication_ref' && tab.ref.artifactId) {
+          const resolved = resolvePublicationRef?.(tab.ref.artifactId, tab.ref.version);
+          if (resolved && (tab.status === 'unavailable' || tab.ref.uri !== resolved.ref.uri || tab.ref.verificationState !== resolved.ref.verificationState)) {
+            tab.ref = resolved.ref;
+            tab.resultKind = resolved.resultKind || tab.resultKind;
+            tab.title = resolved.ref.name;
+            tab.status = 'ready';
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        syncRootState();
+        render();
+      }
+    }
+
+    slot.addEventListener('click', event => {
+      if (destroyed) return;
+      const tabBtn = event.target.closest('[data-asw-tab]');
+      if (tabBtn && slot.contains(tabBtn)) {
+        activeTabId = tabBtn.dataset.aswTab;
+        persistTabs();
+        render();
+        return;
+      }
+      const closeBtn = event.target.closest('[data-asw-close]');
+      if (closeBtn && slot.contains(closeBtn)) {
+        closeTab(closeBtn.dataset.aswClose);
+        return;
+      }
+      const actionBtn = event.target.closest('[data-asw-action]');
+      if (actionBtn && slot.contains(actionBtn)) {
+        const act = actionBtn.dataset.aswAction;
+        if (act === 'toggle-compare') { compareMode = !compareMode; persistTabs(); render(); }
+        else if (act === 'exit-workspace') { setOpen(false); }
+      }
+    }, { signal });
+
+    return Object.freeze({
+      openTab,
+      closeTab,
+      setOpen,
+      isOpen: () => isOpen && tabs.length > 0,
+      getTabs: () => tabs.map(t => ({ tabId: t.tabId, title: t.title, ref: t.ref, status: t.status })),
+      getStore: () => store,
+      syncWithSnapshot,
+      destroy() {
+        destroyed = true;
+        cleanupMounted();
+        controller.abort();
+        delete root.dataset.surfaceWorkspaceOpen;
+        slot.replaceChildren();
+      }
+    });
+  }
+
+  window.AthenaSurfaceWorkspace = Object.freeze({ mount });
 })();
 
 ;
