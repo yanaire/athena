@@ -1,0 +1,67 @@
+{
+  "repository": "yanaire/athena",
+  "pull_request": 44,
+  "head_sha": "4bd8918835001e917d8b628011699b08ad671c68",
+  "base_sha": "de1b59050d3a8501672412e8e049f131a0d9e04e",
+  "tested_merge_sha": "b3d40faf001b093c9fc2ef8bbcdc7ce0508b60f6",
+  "workflow_run_id": 46431144437,
+  "job_id": 141891148094,
+  "job_url": "https://github.com/yanaire/athena/actions/runs/46431144437/job/141891148094",
+  "artifact_url": "https://github.com/yanaire/athena/actions/runs/46431144437/artifacts/15383969937",
+  "artifact_sha256": "104d93c5800ef3582f7c4b630100c6602524ffc923603a9501b04a67c55e98c8",
+  "artifact_bytes": 92677,
+  "job": "native-engine (ubuntu-24.04)",
+  "date": "2026-11-30",
+  "scope": "The hosted synthetic study used the release CLI, a local Qwen3-0.6B Q4_K_M Ollama model, a live public Crossref search, and pdfTeX 1.40.25 from the signed Ubuntu noble archive.",
+  "mission_phase": "goal_met",
+  "measurement_rms_mv": {
+    "active": 0.75,
+    "rest": 0.25
+  },
+  "numeric_reviewer": {
+    "reproduced": true,
+    "hypothesis_supported": true,
+    "worker_run": "997e7e60-b63c-4ac4-a145-c92789897186-measure-run",
+    "reviewer_run": "997e7e60-b63c-4ac4-a145-c92789897186-review-run",
+    "verified_window_count": 3
+  },
+  "crossref": {
+    "query": "surface electromyography RMS amplitude",
+    "retrieved_unix": 1796046433,
+    "count": 2,
+    "source_receipt": {
+      "media_type": "application/json",
+      "name": "discovery-crossref.json",
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "run": null,
+      "session": null,
+      "sha256": "f8582d7720134300782edac8be46e56e3729d594b065dd8fad107149701ffcbe",
+      "size": 3804,
+      "version": 1
+    },
+    "metadata": "manuscript/literature.json"
+  },
+  "manuscript": {
+    "status": "rejected",
+    "decision": "reviewer_rejected",
+    "claims_verified": false,
+    "revised_draft_run": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-revision-run",
+    "final_review_run": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-review_revision-run",
+    "pdf_bytes": 78442,
+    "pdf_sha256": "8e1e7ad44b3f58b26a4b33f8ac7bd38c1e74f42610184d16c51e5edd405c6999",
+    "pages": 3,
+    "each_page_marked_rejected": true,
+    "published_editions": 15,
+    "recompiled_project_pdf": {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-manuscript.pdf",
+      "version": 1,
+      "media_type": "application/pdf",
+      "session": null,
+      "run": null,
+      "sha256": "8e1e7ad44b3f58b26a4b33f8ac7bd38c1e74f42610184d16c51e5edd405c6999",
+      "size": 78442
+    }
+  },
+  "artifact_contents": "The job archived scoped editions, role and tool receipts, a source-indexed draft, submission disposition, and rendered manuscript files. It did not archive the private SQLite journal or the full raw Crossref response. The exported metadata and search receipt identify both Crossref records."
+}

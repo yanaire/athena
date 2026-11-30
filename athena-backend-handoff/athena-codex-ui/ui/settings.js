@@ -30,7 +30,7 @@
     const previousAttributes = Object.fromEntries(['data-theme', 'data-theme-preference', 'data-text-size', 'data-reduced-motion', 'data-settings-open'].map(name => [name, root.getAttribute(name)]));
     const previousVariables = Object.fromEntries(['--ac-font-size', '--ac-font-scale'].map(name => [name, root.style.getPropertyValue(name)]));
     const colorSchemeMedia = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-    let preferences = { ...DEFAULTS };
+    let preferences = { ...DEFAULTS, theme: THEMES.includes(options.defaultTheme) ? options.defaultTheme : DEFAULTS.theme };
     let section = 'models';
     let runtimeSection = 'model';
     let opened = false;

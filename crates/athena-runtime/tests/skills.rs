@@ -201,3 +201,53 @@ async fn project_and_directed_runs_load_explicit_skills_without_changing_grants_
     let other = serde_json::to_value(persisted.extension_snapshot("other").unwrap()).unwrap();
     assert_eq!(other["skillUses"], json!([]));
 }
+
+#[tokio::test]
+async fn project_memory_is_private_chief_context_not_chat_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = DesktopStore::open(&temp.path().join("private/work.db"), None).unwrap();
+    store.create_project("p", "Project").unwrap();
+    store.create_session("p", "s", "Conversation").unwrap();
+    store
+        .change_knowledge(
+            "p",
+            "s",
+            None,
+            athena_storage::knowledge::KnowledgeChange::Memory {
+                expected: String::new(),
+                body: "operator-private-setting".into(),
+            },
+        )
+        .unwrap();
+    let fixture = Capture::default();
+    let mut journal = Vec::new();
+    run_project(
+        &store,
+        "p",
+        &fixture,
+        RunInput {
+            session: "s",
+            run: "r",
+            model: "m",
+            prompt: "Hello",
+        },
+        &Limits::default(),
+        CancellationToken::new(),
+        |event| journal.push(event.clone()),
+    )
+    .await
+    .unwrap();
+    let requests = fixture.0.lock().unwrap();
+    assert!(requests[0]
+        .messages
+        .iter()
+        .any(|message| message.content.contains("operator-private-setting")));
+    assert!(!serde_json::to_string(&journal)
+        .unwrap()
+        .contains("operator-private-setting"));
+    assert!(
+        !serde_json::to_string(&store.journal().history_bounded("s", 65536).unwrap())
+            .unwrap()
+            .contains("operator-private-setting")
+    );
+}

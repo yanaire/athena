@@ -1,7 +1,11 @@
 //! Operator navigation from the native research panel to public references.
+use super::research_api::workflow::{confirm, finish, require_selection, start};
 use super::{host, publications::verified_edition, unavailable, Result, WINDOW};
 use athena_core::EngineError;
-use athena_research::discovery::{Paper, Search};
+use athena_research::{
+    discovery::{Paper, Search},
+    literature_pdf,
+};
 use athena_storage::DesktopStore;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -32,6 +36,7 @@ pub(crate) struct Reference {
     doi: Option<String>,
     authors: Vec<String>,
     address: Option<String>,
+    pdf_available: bool,
 }
 
 fn invalid_reference() -> EngineError {
@@ -66,25 +71,6 @@ fn doi(value: &str) -> Option<String> {
         return None;
     }
     Some(format!("https://doi.org/{value}"))
-}
-
-fn arxiv(value: &str) -> bool {
-    let base = value
-        .rsplit_once('v')
-        .filter(|(_, revision)| digits(revision, 1, 6))
-        .map_or(value, |(base, _)| base);
-    if let Some((date, number)) = base.split_once('.') {
-        if digits(date, 4, 4) && digits(number, 4, 5) {
-            return true;
-        }
-    }
-    base.split_once('/').is_some_and(|(archive, number)| {
-        !archive.is_empty()
-            && archive
-                .bytes()
-                .all(|ch| ch.is_ascii_alphabetic() || b".-".contains(&ch))
-            && digits(number, 7, 7)
-    })
 }
 
 fn canonical_address(raw: &str) -> Option<String> {
@@ -125,7 +111,9 @@ fn canonical_address(raw: &str) -> Option<String> {
             let pmc = path.strip_prefix("articles/PMC")?.trim_end_matches('/');
             digits(pmc, 1, 12).then(|| format!("https://pmc.ncbi.nlm.nih.gov/articles/PMC{pmc}/"))
         }
-        "arxiv.org" | "www.arxiv.org" if arxiv(path.strip_prefix("abs/")?) => {
+        "arxiv.org" | "www.arxiv.org"
+            if literature_pdf::arxiv_identifier(path.strip_prefix("abs/")?) =>
+        {
             Some(format!("https://arxiv.org/{path}"))
         }
         _ => None,
@@ -214,6 +202,57 @@ fn resolve(store: &DesktopStore, project: &str, target: Target) -> Result<String
 }
 
 #[tauri::command]
+pub(crate) async fn native_browser_acquire_pdf(
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    name: String,
+    version: u64,
+    sha256: String,
+    index: usize,
+) -> Result<literature_pdf::Saved> {
+    let owner = host(&app)?;
+    require_selection(&owner.store, &project_id, &session_id)?;
+    let records = load_references(&owner.store, &project_id, &name, version, &sha256)?;
+    let candidate = records
+        .papers
+        .get(index)
+        .and_then(|paper| literature_pdf::candidate(&records.provider, paper))
+        .ok_or_else(invalid_reference)?;
+    confirm(
+        &app,
+        format!(
+            "Retrieve this public PDF and save it with its source to this project?\n\n{}",
+            candidate.address()
+        ),
+    )
+    .await?;
+    let task = start(
+        &app,
+        &owner,
+        &project_id,
+        &session_id,
+        "Retrieve the selected public literature PDF",
+    )?;
+    let result=async {
+        let (source,_)=verified_edition(&owner.store,&project_id,&name,version,&sha256)?;
+        let bytes=tokio::select! {
+            result=candidate.fetch()=>result?,
+            ()=task.cancel.cancelled()=>return Err(EngineError::new("cancelled","PDF acquisition was cancelled.")),
+        };
+        require_selection(&owner.store,&project_id,&session_id)?;
+        literature_pdf::publish(&owner.store,&project_id,&source,index,&candidate,&bytes)
+    }.await;
+    finish(
+        &app,
+        &project_id,
+        &task,
+        "Public literature PDF and source published",
+        result,
+    )
+}
+
+#[tauri::command]
 pub(crate) async fn native_browser_references(
     app: AppHandle,
     project_id: String,
@@ -231,6 +270,7 @@ pub(crate) async fn native_browser_references(
         .map(|(index, paper)| Reference {
             index,
             address: saved_address(&search.provider, &paper),
+            pdf_available: literature_pdf::candidate(&search.provider, &paper).is_some(),
             title: paper.title.chars().take(1000).collect(),
             year: paper.year,
             doi: paper

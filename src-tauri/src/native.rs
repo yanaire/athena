@@ -20,10 +20,12 @@ use tauri::{AppHandle, Emitter as _, EventTarget, Manager as _};
 use tokio::sync::{oneshot, Notify};
 use uuid::Uuid;
 
+pub(crate) mod analysis;
 pub(crate) mod bots;
 pub(crate) mod browser;
 pub(crate) mod engineering;
 pub(crate) mod extensions;
+pub(crate) mod knowledge;
 pub(crate) mod publications;
 pub(crate) mod research_api;
 pub(crate) mod scheduler;
@@ -135,6 +137,10 @@ fn native_snapshot(selection: Selection, provider_id: &str) -> Snapshot {
             paper_writing: local_research,
             paper_export: true,
             pdf_preview: true,
+            figure_preview: true,
+            public_pdf_acquisition: true,
+            code_mode: true,
+            research_knowledge: true,
             projects: true,
             sessions: true,
             model_selection: true,
@@ -160,51 +166,89 @@ fn native_snapshot(selection: Selection, provider_id: &str) -> Snapshot {
 }
 
 impl NativeHost {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn open(path: &Path, helper: Option<PathBuf>, endpoint: &str) -> Result<Arc<Self>> {
-        Self::with_provider(path, helper, ConfiguredProvider::Ollama(Ollama::new(endpoint)?))
+        Self::with_provider(
+            path,
+            helper,
+            ConfiguredProvider::Ollama(Ollama::new(endpoint)?),
+        )
     }
 
-    pub fn with_provider(path:&Path, helper:Option<PathBuf>, provider:ConfiguredProvider)->Result<Arc<Self>> {
+    pub fn with_provider(
+        path: &Path,
+        helper: Option<PathBuf>,
+        provider: ConfiguredProvider,
+    ) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
-            provider_binding:provider.binding_id(),provider,
-            store:DesktopStore::open(path,helper)?,activity:Mutex::default(),drained:Notify::new()
+            provider_binding: provider.binding_id(),
+            provider,
+            store: DesktopStore::open(path, helper)?,
+            activity: Mutex::default(),
+            drained: Notify::new(),
         }))
     }
 
-    fn snapshot(&self, mut selection:Selection)->Result<Snapshot> {
-        let local = matches!(self.provider,ConfiguredProvider::Ollama(_));
+    fn snapshot(&self, mut selection: Selection) -> Snapshot {
+        let local = matches!(self.provider, ConfiguredProvider::Ollama(_));
         for project in &mut selection.projects {
-            let binding=self.store.project_model_binding(&project.id)?;
-            if !binding.as_deref().map_or(local, |binding| binding==self.provider_binding) {
-                project.model=None;
-                project.model_tools=false;
+            if !project
+                .model_binding
+                .as_deref()
+                .map_or(local, |binding| binding == self.provider_binding)
+            {
+                project.model = None;
+                project.model_tools = false;
             }
         }
-        Ok(native_snapshot(selection,self.provider.adapter().id()))
+        native_snapshot(selection, self.provider.adapter().id())
     }
 
-    fn local_research(&self)->Result<&Ollama> {
+    fn local_research(&self) -> Result<&Ollama> {
         match &self.provider {
-            ConfiguredProvider::Ollama(ollama)=>Ok(ollama),
-            _=>Err(EngineError::new("unsupported_provider","This research workflow requires the desktop's local Ollama provider.")),
+            ConfiguredProvider::Ollama(ollama) => Ok(ollama),
+            _ => Err(EngineError::new(
+                "unsupported_provider",
+                "This research workflow requires the desktop's local Ollama provider.",
+            )),
         }
     }
 
-    fn session_model(&self,project:&str,session:&str)->Result<(String,bool)> {
-        self.store.bound_session_model(project,session,&self.provider_binding,matches!(self.provider, ConfiguredProvider::Ollama(_)))
+    fn session_model(&self, project: &str, session: &str) -> Result<(String, bool)> {
+        self.store.bound_session_model(
+            project,
+            session,
+            &self.provider_binding,
+            matches!(self.provider, ConfiguredProvider::Ollama(_)),
+        )
     }
 
-    fn bot_model(&self,project:&str,session:&str,profile_model:Option<String>,profile_tools:bool)->Result<(String,bool)> {
-        if let Some(model)=profile_model {
+    fn bot_model(
+        &self,
+        project: &str,
+        session: &str,
+        profile_model: Option<String>,
+        profile_tools: bool,
+    ) -> Result<(String, bool)> {
+        if let Some(model) = profile_model {
             // Legacy bot overrides are unbound local tags. On a hosted provider
             // the current project's explicitly approved model is the authority.
-            if !matches!(self.provider,ConfiguredProvider::Ollama(_)) && self.session_model(project,session)?.0!=model {
-                return Err(EngineError::new("model_binding_changed","Select this model for the project or remove the bot's prior model override."));
+            if !matches!(self.provider, ConfiguredProvider::Ollama(_)) {
+                Self::require_approved_model(&self.session_model(project, session)?.0, &model)?;
             }
-            return Ok((model,profile_tools));
+            return Ok((model, profile_tools));
         }
-        self.session_model(project,session)
+        self.session_model(project, session)
+    }
+
+    fn require_approved_model(approved: &str, bot_model: &str) -> Result<()> {
+        if approved != bot_model {
+            return Err(EngineError::new(
+                "model_binding_changed",
+                "Select this model for the project or remove the bot's prior model override.",
+            ));
+        }
+        Ok(())
     }
 
     fn activity(&self) -> Result<MutexGuard<'_, Activity>> {
@@ -266,8 +310,12 @@ impl NativeHost {
 
     async fn select_model(&self, project: &str, model: &str) -> Result<Selection> {
         self.store.require_project(project)?;
-        self.store
-            .select_bound_model(project, model, self.model_tools(model).await?,Some(&self.provider_binding))
+        self.store.select_bound_model(
+            project,
+            model,
+            self.model_tools(model).await?,
+            Some(&self.provider_binding),
+        )
     }
 
     async fn model_tools(&self, model: &str) -> Result<bool> {
@@ -294,6 +342,7 @@ impl NativeHost {
         prompt: String,
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
+        self.store.require_session_lead(&project, &session, None)?;
         let (model, tools_enabled) = self.session_model(&project, &session)?;
         let limits = Limits {
             tools_enabled,
@@ -562,8 +611,8 @@ fn host(app: &AppHandle) -> Result<Arc<NativeHost>> {
 
 #[tauri::command]
 pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
-    let owner=host(&app)?;
-    owner.snapshot(owner.store.selection()?)
+    let owner = host(&app)?;
+    Ok(owner.snapshot(owner.store.selection()?))
 }
 
 #[tauri::command]
@@ -572,7 +621,7 @@ pub async fn native_create_project(app: AppHandle, name: String) -> Result<Snaps
     owner
         .store
         .create_project(&Uuid::new_v4().to_string(), &name)
-        .and_then(|selection| owner.snapshot(selection))
+        .map(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -581,7 +630,7 @@ pub async fn native_select_project(app: AppHandle, project_id: String) -> Result
     owner
         .store
         .select_project(&project_id)
-        .and_then(|selection| owner.snapshot(selection))
+        .map(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -594,7 +643,7 @@ pub async fn native_create_session(
     owner
         .store
         .create_session(&project_id, &Uuid::new_v4().to_string(), &name)
-        .and_then(|selection| owner.snapshot(selection))
+        .map(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -607,7 +656,7 @@ pub async fn native_select_session(
     owner
         .store
         .select_session(&project_id, &session_id)
-        .and_then(|selection| owner.snapshot(selection))
+        .map(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -625,7 +674,7 @@ pub async fn native_select_model(
     owner
         .select_model(&project_id, &model)
         .await
-        .and_then(|selection| owner.snapshot(selection))
+        .map(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]

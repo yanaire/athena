@@ -1,0 +1,159 @@
+{
+  "source": "Stored editions and trial board returned by the native synthetic EMG acceptance run.",
+  "board": {
+    "books": [
+      {
+        "evidence": {
+          "plan": {
+            "media_type": "application/json",
+            "name": "experiment-plan.json",
+            "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+            "run": null,
+            "session": null,
+            "sha256": "e704048355ef7f29c459be30ad7c60af527f25ef26afba2b0ec3c5d6ea9a064b",
+            "size": 903,
+            "version": 1
+          },
+          "worker": {
+            "bot": "analyst",
+            "call": "ollama-call-0-0",
+            "result": {
+              "count": 3,
+              "max": 0.75,
+              "mean": 0.75,
+              "min": 0.75
+            },
+            "revision": 1,
+            "run": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-run",
+            "session": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure",
+            "task": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-task"
+          }
+        },
+        "level": "observation",
+        "note": "Independent bot receipts on the fixed synthetic trial.",
+        "recorded": 1796042749
+      },
+      {
+        "evidence": {
+          "hypothesis_supported": true,
+          "input": {
+            "media_type": "application/json",
+            "name": "experiment-plan.json",
+            "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+            "run": null,
+            "session": null,
+            "sha256": "e704048355ef7f29c459be30ad7c60af527f25ef26afba2b0ec3c5d6ea9a064b",
+            "size": 903,
+            "version": 1
+          },
+          "reproduced": true,
+          "reviewer": {
+            "bot": "reviewer",
+            "call": "ollama-call-0-0",
+            "result": {
+              "count": 3,
+              "max": 0.75,
+              "mean": 0.75,
+              "min": 0.75
+            },
+            "revision": 1,
+            "run": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review-run",
+            "session": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review",
+            "task": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review-task"
+          },
+          "worker": {
+            "bot": "analyst",
+            "call": "ollama-call-0-0",
+            "result": {
+              "count": 3,
+              "max": 0.75,
+              "mean": 0.75,
+              "min": 0.75
+            },
+            "revision": 1,
+            "run": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-run",
+            "session": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure",
+            "task": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-task"
+          }
+        },
+        "level": "verified",
+        "note": "Independent bot receipts on the fixed synthetic trial.",
+        "recorded": 1796042749
+      }
+    ],
+    "expected_mean": 0.75,
+    "goal": "Reproduce the 32-sample window RMS of the synthetic active EMG calibration signal.",
+    "plan": {
+      "media_type": "application/json",
+      "name": "experiment-plan.json",
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "run": null,
+      "session": null,
+      "sha256": "e704048355ef7f29c459be30ad7c60af527f25ef26afba2b0ec3c5d6ea9a064b",
+      "size": 903,
+      "version": 1
+    },
+    "tasks": [
+      {
+        "attempt": {
+          "bot_id": "analyst",
+          "bot_revision": 1,
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "role": "worker",
+          "run_id": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-run",
+          "session": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure",
+          "state": "run.completed",
+          "task_id": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-task"
+        },
+        "depends_on": null,
+        "session": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure",
+        "task": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-task"
+      },
+      {
+        "attempt": {
+          "bot_id": "reviewer",
+          "bot_revision": 1,
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "role": "reviewer",
+          "run_id": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review-run",
+          "session": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review",
+          "state": "run.completed",
+          "task_id": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review-task"
+        },
+        "depends_on": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-task",
+        "session": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review",
+        "task": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review-task"
+      }
+    ],
+    "tolerance": 1e-06,
+    "units": "mV RMS per 32-sample window"
+  },
+  "editions": [
+    {
+      "receipt": {
+        "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+        "name": "experiment-plan.json",
+        "version": 1,
+        "media_type": "application/json",
+        "session": null,
+        "run": null,
+        "sha256": "e704048355ef7f29c459be30ad7c60af527f25ef26afba2b0ec3c5d6ea9a064b",
+        "size": 903
+      },
+      "text": "{\"emg_origin\":{\"dataset\":{\"project\":\"ef30eda7-fa35-49b6-9f9e-69c6a4b879ef\",\"name\":\"emg-input.csv\",\"version\":1,\"media_type\":\"text/csv\",\"session\":null,\"run\":null,\"sha256\":\"ac3f3a413e480370b3c539c944f12dc49272e470a5aa0485e61fbba72f046d64\",\"size\":3390},\"analysis\":{\"project\":\"ef30eda7-fa35-49b6-9f9e-69c6a4b879ef\",\"name\":\"emg-metrics.json\",\"version\":1,\"media_type\":\"application/json\",\"session\":null,\"run\":null,\"sha256\":\"81d7b4b5b8037c9cfb2fba6ae7112e1c294208e9139e30112ecab05f46e41617\",\"size\":608},\"condition\":\"active\"},\"id\":\"b4eb697d-c8e8-4487-b894-45ec5c2f95af\",\"input\":{\"goal\":\"Reproduce the 32-sample window RMS of the synthetic active EMG calibration signal.\",\"units\":\"mV RMS per 32-sample window\",\"synthetic\":true,\"values\":[0.75,0.75,0.75],\"expected_mean\":0.75,\"tolerance\":1e-6,\"worker\":\"analyst\",\"reviewer\":\"reviewer\",\"model\":\"athena-qwen-toolcheck:latest\"},\"worker_revision\":1,\"reviewer_revision\":1}"
+    },
+    {
+      "receipt": {
+        "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+        "name": "verification.json",
+        "version": 1,
+        "media_type": "application/json",
+        "session": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review",
+        "run": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review-run",
+        "sha256": "7bcd06cc61d1cda9ee9cb09afd0b9d424de5bd530ccb2e85a040f05dcaa6b092",
+        "size": 879
+      },
+      "text": "{\"input\":{\"project\":\"ef30eda7-fa35-49b6-9f9e-69c6a4b879ef\",\"name\":\"experiment-plan.json\",\"version\":1,\"media_type\":\"application/json\",\"session\":null,\"run\":null,\"sha256\":\"e704048355ef7f29c459be30ad7c60af527f25ef26afba2b0ec3c5d6ea9a064b\",\"size\":903},\"worker\":{\"bot\":\"analyst\",\"revision\":1,\"session\":\"b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure\",\"run\":\"b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-run\",\"task\":\"b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-task\",\"call\":\"ollama-call-0-0\",\"result\":{\"count\":3,\"max\":0.75,\"mean\":0.75,\"min\":0.75}},\"reviewer\":{\"bot\":\"reviewer\",\"revision\":1,\"session\":\"b4eb697d-c8e8-4487-b894-45ec5c2f95af-review\",\"run\":\"b4eb697d-c8e8-4487-b894-45ec5c2f95af-review-run\",\"task\":\"b4eb697d-c8e8-4487-b894-45ec5c2f95af-review-task\",\"call\":\"ollama-call-0-0\",\"result\":{\"count\":3,\"max\":0.75,\"mean\":0.75,\"min\":0.75}},\"reproduced\":true,\"hypothesis_supported\":true}"
+    }
+  ]
+}

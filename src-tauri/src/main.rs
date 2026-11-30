@@ -34,6 +34,9 @@ fn show_workspace(app: &AppHandle, ready: sidecar::Ready) -> Result<()> {
     let window = app
         .get_webview_window("main")
         .context("Window was closed")?;
+    // WebKitGTK withholds Secure cookies from this numeric loopback HTTP
+    // origin. Keep the nonpersistent session and navigation scoped to the
+    // sidecar. See the transport check in docs/integration/acceptance-report.md.
     window.set_cookie(
         Cookie::build(("athena_desktop", ready.token.clone()))
             .domain("127.0.0.1")
@@ -194,7 +197,11 @@ fn startup_native(app: &tauri::App) -> Result<()> {
     );
     #[cfg(not(target_os = "windows"))]
     let helper = None;
-    let host = native::NativeHost::with_provider(&data.join("athena-core.sqlite"), helper, athena_providers::desktop_provider()?)?;
+    let host = native::NativeHost::with_provider(
+        &data.join("athena-core.sqlite"),
+        helper,
+        athena_providers::desktop_provider()?,
+    )?;
     app.manage(Arc::clone(&host));
     WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
         .title("Athena")
@@ -342,6 +349,9 @@ fn main() -> Result<()> {
             native::engineering::native_engineering_status,
             native::engineering::native_engineering_submit,
             native::engineering::native_engineering_chat,
+            native::analysis::native_analysis_run,
+            native::knowledge::native_knowledge_read,
+            native::knowledge::native_knowledge_write,
             native::research_api::native_paper_search,
             native::research_api::native_research_board,
             native::research_api::workflow::native_emg_analyze,
@@ -351,10 +361,11 @@ fn main() -> Result<()> {
             native::research_api::native_verify_citation,
             native::browser::native_browser_references,
             native::browser::native_browser_open,
+            native::browser::native_browser_acquire_pdf,
             native::publications::native_publication_list,
             native::publications::native_publication_read,
             native::publications::native_publication_pdf,
-            native::publications::native_publication_png,
+            native::publications::native_publication_figure,
             native::publications::native_attachment_import,
             native::publications::native_publication_save
         ])

@@ -24,6 +24,8 @@
     const { signal } = controller;
 
     let schedules = loadSchedules();
+    const projectForms = new Map();
+    let formProject, pendingBot = '';
     let snapshot = options.getSnapshot?.() || {};
     let destroyed = false;
 
@@ -93,17 +95,36 @@
       const badge = host.querySelector('[data-awh-sched-badge]');
       badge.textContent = 'Local drafts';
       host.querySelector('[data-awh-sched-note]').textContent = 'These drafts are stored on this device. Open the selected plan to approve a recurring measurement.';
-      const botSelect = host.querySelector('[data-awh-sched-form] [name="botId"]');
-      if (botSelect) {
-        const nextSig = bots.map(b => b.id + ':' + b.name).join('|');
-        if (botSelect.dataset.botSig !== nextSig) {
-          const prevVal = botSelect.value;
-          botSelect.innerHTML = bots.map(b => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('');
-          if (prevVal && bots.some(b => b.id === prevVal)) botSelect.value = prevVal;
-          botSelect.dataset.botSig = nextSig;
-        }
+      const form = host.querySelector('[data-awh-sched-form]');
+      const title = form.querySelector('[name="title"]');
+      const cadence = form.querySelector('[name="cadence"]');
+      const bot = form.querySelector('[name="botId"]');
+      const project = snapshot.projectId || null;
+      const switched = formProject !== project;
+      if (switched) {
+        if (formProject) projectForms.set(formProject, {title:title.value, cadence:cadence.value, botId:pendingBot || bot.value});
+        formProject = project;
+        const draft = projectForms.get(project);
+        title.value = draft?.title || '';
+        cadence.value = draft?.cadence || 'Weekly';
+        pendingBot = draft?.botId || '';
       }
-      host.querySelector('[type="submit"]').disabled = !snapshot.projectId || !bots.length;
+      const roster = JSON.stringify(bots.map(item => [item.id,item.name]));
+      if (switched || bot.dataset.botSig !== roster) {
+        const intended = switched ? pendingBot : pendingBot || bot.value;
+        bot.innerHTML = bots.map(item => '<option value="' + esc(item.id) + '">' + esc(item.name) + '</option>').join('');
+        if (intended && !bots.some(item => item.id === intended)) {
+          // Keep the user's assignment while the selected project's roster loads.
+          pendingBot = intended;
+          const choose = document.createElement('option');
+          choose.value = ''; choose.textContent = 'Choose a bot'; bot.prepend(choose); bot.value = '';
+        } else {
+          pendingBot = '';
+          bot.value = intended || bots[0]?.id || '';
+        }
+        bot.dataset.botSig = roster;
+      }
+      form.querySelector('[type="submit"]').disabled = !project || !bot.value;
       renderSchedulerList(host);
     }
 
@@ -137,11 +158,19 @@
       }
     }, { signal });
 
+    root.addEventListener('change', event => {
+      if (event.target.matches('[data-awh-sched-form] [name="botId"]')) {
+        pendingBot = '';
+        renderScheduler();
+      }
+    }, { signal });
+
     root.addEventListener('submit', event => {
       if (destroyed) return;
       if (!event.target.matches('[data-awh-sched-form]')) return;
       event.preventDefault();
       const form = event.target;
+      if (!formProject || formProject !== snapshot.projectId) return;
       const titleInput = form.querySelector('[name="title"]');
       const title = titleInput?.value?.trim();
       if (!title) return;

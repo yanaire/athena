@@ -58,7 +58,8 @@ impl NativeHost {
         prompt: String,
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
-        self.store.require_writable_session(&project, &session)?;
+        self.store
+            .require_session_lead(&project, &session, Some(&bot))?;
         let profile = self.store.bot(&project, &bot)?;
         if profile.revision != revision {
             return Err(EngineError::new(
@@ -69,7 +70,8 @@ impl NativeHost {
         if !profile.enabled {
             return Err(EngineError::new("bot_disabled", "The bot is disabled."));
         }
-        let (model, granted_tools) = self.bot_model(&project,&session,profile.model,profile.model_tools)?;
+        let (model, granted_tools) =
+            self.bot_model(&project, &session, profile.model, profile.model_tools)?;
         let tools_enabled = self.model_tools(&model).await? && granted_tools;
         let limits = Limits {
             max_rounds: 4,
@@ -173,12 +175,12 @@ pub(crate) async fn native_bot_open_session(
     bot_id: String,
     revision: i64,
 ) -> Result<super::Snapshot> {
-    let owner=host(&app)?;
+    let owner = host(&app)?;
     let selection = owner.store.open_bot_session(
         &project_id,
         &bot_id,
         revision,
         &Uuid::new_v4().to_string(),
     )?;
-    owner.snapshot(selection)
+    Ok(owner.snapshot(selection))
 }

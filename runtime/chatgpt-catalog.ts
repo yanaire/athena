@@ -5,6 +5,8 @@ import { object } from './connections.ts';
 
 export const CHATGPT_RESOURCE = 'https://api.openai.com/v1';
 
+// Persisted account identity across token rotation. Only the issued client ID and
+// OpenID subject enter the digest. Authentication uses the credential store.
 export function chatGPTAccountRef(credential: OAuthCredential): string | undefined {
   const { clientId, subject } = credential;
   if (credential.issuer !== 'https://auth.openai.com' || typeof clientId !== 'string' || !/^oaiapp_[\w-]+$/u.test(clientId)

@@ -4,6 +4,10 @@
   const labels = {board:'Research Plan', experiments:'Experiments', verification:'Verification', books:'Research Knowledge'};
   const SUBVIEWS = Object.entries(labels).map(([id, label]) => ({id, label}));
   const rows = value => Array.isArray(value) ? value : [];
+  function projectSources(projectId, knowledge) {
+    if (!projectId || knowledge?.projectId !== projectId) return [];
+    return rows(knowledge.sources).filter(source => source.projectId === projectId && !source.isSample);
+  }
   function el(tag, text, cls) {
     const node = document.createElement(tag);
     if (text != null) node.textContent = text;
@@ -52,7 +56,9 @@
           items.push([entry.title, entry.level, entry.state, entry.method, entry.rationale]);
         }
       }
-      const sig = JSON.stringify([activeTab, projectId, sessionId, items]);
+      const sources = activeTab === 'books' ? projectSources(projectId, options.getKnowledgeState?.()) : [];
+      const sourceRows = sources.map(source => [source.id, source.title, source.format, source.sourceVersion, source.persistence]);
+      const sig = JSON.stringify([activeTab, projectId, sessionId, items, sourceRows]);
       if (sig === last) return;
       last = sig;
       title.textContent = labels[activeTab];
@@ -62,6 +68,23 @@
         for (const text of lines.filter(s => typeof s === 'string' && s.trim())) card.append(el('p', text));
         return card;
       });
+      if (activeTab === 'books' && nodes.length) nodes.unshift(el('h4', 'Research entries'));
+      if (sourceRows.length) {
+        nodes.push(el('h4', 'Project sources'));
+        for (const [id, name, format, version, persistence] of sourceRows) {
+          const card = el('article', null, 'ahy-card');
+          const location = {host:'Stored in project', device:'On this device', session:'This session'}[persistence];
+          card.append(el('h4', name), el('p', [format, 'v' + version, location].filter(Boolean).join(' · ')));
+          if (options.openSource) {
+            const button = el('button', 'Read source', 'ahy-btn');
+            button.type = 'button';
+            button.setAttribute('aria-label', 'Read source ' + name);
+            button.onclick = () => options.openSource(id, projectId);
+            card.append(button);
+          }
+          nodes.push(card);
+        }
+      }
       const empty = {board:'No research plan recorded in this conversation.', experiments:'No recorded trials in this conversation.',
         verification:'No verification receipts in this conversation.', books:'No research knowledge recorded in this project.'};
       body.replaceChildren(...(nodes.length ? nodes : [el('p', empty[activeTab], 'ahy-empty')]));
@@ -74,5 +97,5 @@
       destroy() { host.replaceChildren(); }
     });
   }
-  window.AthenaHyraWorkspace = Object.freeze({mount, SUBVIEWS});
+  window.AthenaHyraWorkspace = Object.freeze({mount, SUBVIEWS, projectSources});
 })();

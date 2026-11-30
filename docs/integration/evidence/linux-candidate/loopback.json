@@ -1,0 +1,96 @@
+{
+  "scenario": "one cold text turn, one cold restore",
+  "model_source": "loopback protocol fixture",
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "architecture": "x86_64",
+  "fixture_delay_ms": 25.0,
+  "parallel_sessions": 1,
+  "cohorts": [],
+  "unmeasured": {
+    "idle_rss_bytes": null,
+    "tool_overhead_ms": null,
+    "concurrent_agents": null,
+    "installer_bytes": null,
+    "live_model_latency_ms": null
+  },
+  "samples": [
+    {
+      "trial": 1,
+      "engine": "native",
+      "process_to_model_request_ms": 34.518,
+      "fixture_service_ms": 25.162,
+      "fixture_send_to_first_text_ms": 2.391,
+      "process_to_first_text_ms": 62.071,
+      "turn_process_ms": 64.611,
+      "turn_process_peak_rss_bytes": 16646144,
+      "restore_process_ms": 4.587,
+      "tools_advertised": 0,
+      "tool_calls": 0
+    },
+    {
+      "trial": 1,
+      "engine": "legacy",
+      "process_to_model_request_ms": 1420.333,
+      "fixture_service_ms": 25.128,
+      "fixture_send_to_first_text_ms": 10.943,
+      "process_to_first_text_ms": 1456.404,
+      "turn_process_ms": 1485.595,
+      "turn_process_peak_rss_bytes": 173617152,
+      "restore_process_ms": 957.877,
+      "tools_advertised": 1,
+      "tool_calls": 0
+    },
+    {
+      "trial": 2,
+      "engine": "legacy",
+      "process_to_model_request_ms": 1024.01,
+      "fixture_service_ms": 25.263,
+      "fixture_send_to_first_text_ms": 11.567,
+      "process_to_first_text_ms": 1060.839,
+      "turn_process_ms": 1084.089,
+      "turn_process_peak_rss_bytes": 174587904,
+      "restore_process_ms": 1223.172,
+      "tools_advertised": 1,
+      "tool_calls": 0
+    },
+    {
+      "trial": 2,
+      "engine": "native",
+      "process_to_model_request_ms": 31.744,
+      "fixture_service_ms": 25.205,
+      "fixture_send_to_first_text_ms": 2.176,
+      "process_to_first_text_ms": 59.125,
+      "turn_process_ms": 61.388,
+      "turn_process_peak_rss_bytes": 16777216,
+      "restore_process_ms": 3.767,
+      "tools_advertised": 0,
+      "tool_calls": 0
+    },
+    {
+      "trial": 3,
+      "engine": "native",
+      "process_to_model_request_ms": 15.385,
+      "fixture_service_ms": 25.2,
+      "fixture_send_to_first_text_ms": 1.735,
+      "process_to_first_text_ms": 42.32,
+      "turn_process_ms": 44.104,
+      "turn_process_peak_rss_bytes": 16777216,
+      "restore_process_ms": 2.588,
+      "tools_advertised": 0,
+      "tool_calls": 0
+    },
+    {
+      "trial": 3,
+      "engine": "legacy",
+      "process_to_model_request_ms": 1023.724,
+      "fixture_service_ms": 25.145,
+      "fixture_send_to_first_text_ms": 99.199,
+      "process_to_first_text_ms": 1148.069,
+      "turn_process_ms": 1215.377,
+      "turn_process_peak_rss_bytes": 175702016,
+      "restore_process_ms": 1030.631,
+      "tools_advertised": 1,
+      "tool_calls": 0
+    }
+  ]
+}

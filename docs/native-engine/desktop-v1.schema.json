@@ -103,6 +103,9 @@
         "citationVerification": {
           "type": "boolean"
         },
+        "code_mode": {
+          "type": "boolean"
+        },
         "descriptiveStats": {
           "type": "boolean"
         },
@@ -113,6 +116,9 @@
           "type": "boolean"
         },
         "extensions": {
+          "type": "boolean"
+        },
+        "figurePreview": {
           "type": "boolean"
         },
         "measurementScheduling": {
@@ -142,6 +148,9 @@
         "projects": {
           "type": "boolean"
         },
+        "publicPdfAcquisition": {
+          "type": "boolean"
+        },
         "publications": {
           "type": "boolean"
         },
@@ -152,6 +161,9 @@
           "type": "boolean"
         },
         "researchBoard": {
+          "type": "boolean"
+        },
+        "researchKnowledge": {
           "type": "boolean"
         },
         "scheduledReminders": {
@@ -182,6 +194,10 @@
         "paperWriting",
         "paperExport",
         "pdfPreview",
+        "figurePreview",
+        "publicPdfAcquisition",
+        "code_mode",
+        "researchKnowledge",
         "projects",
         "sessions",
         "modelSelection",

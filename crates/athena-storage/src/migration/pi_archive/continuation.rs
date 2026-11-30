@@ -1,13 +1,24 @@
 //! Opt-in continuation of a complete, public text conversation; preserve the archived source.
 use super::{hash, invalid, project_branches, tree, Node};
-use crate::{decode_error, desktop::insert_session, sql_error, DesktopStore, Result};
+use crate::{decode_error, desktop::insert_session, sql_error, DesktopStore, Result, Store};
 use athena_core::{
     pi_archive::{PiArchiveMessage, PiArchiveRole, PiStopReason},
-    EngineError, Message, Role,
+    EngineError, Message, Role, TEAM_CHIEF_CONTEXT_BYTES,
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
 use serde_json::Value;
+
+// Leave room for the instructions and initial prompt in the smallest supported chief turn.
+const HISTORY_LIMIT: usize = TEAM_CHIEF_CONTEXT_BYTES - 16 * 1024;
+
+fn native_message(display: &PiArchiveMessage) -> Message {
+    let role = match display.role {
+        PiArchiveRole::User => Role::User,
+        PiArchiveRole::Assistant => Role::Assistant,
+    };
+    Message::text(role, &display.text)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +27,8 @@ pub struct PiBranchEligibility {
     pub supported: bool,
     pub unsupported_entries: usize,
     pub complete_dialogue: bool,
+    pub encoded_history_bytes: usize,
+    pub max_history_bytes: usize,
 }
 
 impl PiBranchEligibility {
@@ -24,7 +37,7 @@ impl PiBranchEligibility {
         path: &[usize],
         nodes: &[Node],
         unsupported: usize,
-    ) -> Self {
+    ) -> Result<Self> {
         let complete = !path.is_empty()
             && path.len().is_multiple_of(2)
             && path.iter().enumerate().all(|(index, node)| {
@@ -38,12 +51,22 @@ impl PiBranchEligibility {
                     .as_ref()
                     .is_some_and(|message| message.role == expected)
             });
-        Self {
+        // Include JSON escaping, role envelopes, commas and array brackets, as the runtime does.
+        let mut bytes = 2 + path.len().saturating_sub(1);
+        for index in path {
+            let display = nodes[*index].message.as_ref().ok_or_else(invalid)?;
+            bytes += serde_json::to_vec(&native_message(display))
+                .map_err(decode_error)?
+                .len();
+        }
+        Ok(Self {
             archive_session: session.to_owned(),
-            supported: unsupported == 0 && complete,
+            supported: unsupported == 0 && complete && bytes <= HISTORY_LIMIT,
             unsupported_entries: unsupported,
             complete_dialogue: complete,
-        }
+            encoded_history_bytes: bytes,
+            max_history_bytes: HISTORY_LIMIT,
+        })
     }
 }
 
@@ -132,6 +155,36 @@ fn missing() -> EngineError {
     )
 }
 
+impl Store {
+    /// Older databases may already contain a fork larger than this entry point accepts.
+    /// Refuse an impossible first turn before a failed run can prevent guarded undo.
+    pub fn preflight_pi_continuation(
+        &self,
+        session: &str,
+        prompt: &str,
+        limit: usize,
+    ) -> Result<()> {
+        let bytes: Option<i64> = self.state()?.db.query_row(
+            "SELECT (SELECT SUM(octet_length(body) + 1) FROM pi_continuation_messages WHERE session=?1)
+             FROM pi_continuations WHERE session=?1 AND NOT EXISTS(SELECT 1 FROM runs WHERE session=?1)",
+            [session], |row| row.get(0),
+        ).optional().map_err(sql_error)?;
+        if let Some(bytes) = bytes {
+            let user_bytes = serde_json::to_vec(&Message::text(Role::User, prompt))
+                .map_err(decode_error)?
+                .len();
+            if usize::try_from(bytes)
+                .unwrap_or(usize::MAX)
+                .saturating_add(user_bytes + 2)
+                > limit
+            {
+                return Err(EngineError::new("context_limit", "The imported dialogue and this prompt exceed the run context limit. The unused fork can still be undone."));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl DesktopStore {
     /// Store public dialogue as imported context. No synthetic run or event is admitted.
     pub fn continue_pi_archive(
@@ -151,9 +204,6 @@ impl DesktopStore {
             .into_iter()
             .find(|b| b.receipt.session_id == archive)
             .ok_or_else(invalid)?;
-        if !branch.eligibility.supported {
-            return Err(EngineError::new("pi_continuation_unsupported", "Only complete public text exchanges may become native context. The original tree remains in the private archive."));
-        }
         let session = format!("pi-continued-{}", hash(archive.as_bytes()));
         let receipt = PiContinuationReceipt {
             project: project.to_owned(),
@@ -172,6 +222,12 @@ impl DesktopStore {
         if existing {
             return Ok(receipt);
         }
+        if branch.eligibility.encoded_history_bytes > HISTORY_LIMIT {
+            return Err(EngineError::new("pi_continuation_context_limit", "The encoded history exceeds the native continuation budget. Open the read-only branch to review the full dialogue."));
+        }
+        if !branch.eligibility.supported {
+            return Err(EngineError::new("pi_continuation_unsupported", "Only complete public text exchanges may become native context. The original tree remains in the private archive."));
+        }
         insert_session(
             &tx,
             project,
@@ -185,11 +241,7 @@ impl DesktopStore {
             for (i, index) in branch.path.iter().enumerate() {
                 let node = &nodes[*index];
                 let display = node.message.as_ref().ok_or_else(invalid)?;
-                let role = match display.role {
-                    PiArchiveRole::User => Role::User,
-                    PiArchiveRole::Assistant => Role::Assistant,
-                };
-                let msg = Message::text(role, &display.text);
+                let msg = native_message(display);
                 add.execute(params![
                     session,
                     (i + 1) as i64,

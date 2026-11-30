@@ -116,7 +116,8 @@
    plan:onFlow&&Boolean(report?.plan||research?.missions?.length),
    experiments:onFlow&&Boolean(report?.experimentMission?.trials?.length||report?.previousExperiments?.length),
    verification:onFlow&&Boolean(report?.verifications?.length||research?.reviews?.length),
-   books:onFlow&&Boolean(research?.books?.length),
+   books:onFlow&&Boolean(research?.books?.some(book=>book.createdBy?.projectId===snapshot.projectId)||
+    window.AthenaHyraWorkspace?.projectSources(snapshot.projectId,knowledge?.getState()).length),
    literature:onResults&&Boolean(report?.sources?.length||snapshot.projects?.find(p=>p.id===snapshot.projectId)?.researchWorkflow),
    manuscript:onResults&&Boolean(report?.documentId||report?.version)
   };
@@ -227,23 +228,31 @@
  function drawChart(){const el=q('#ac-response-chart');if(!el||q('#ac-research-panel').hidden||q('#ac-research-slot').hidden||q('#ac-view-results').hidden||q('#ac-result-response').hidden)return;const W=Math.max(230,Math.round(el.clientWidth||360)),H=220,L=42,R=22,T=25,B=42,pw=W-L-R,ph=H-T-B;const X=f=>L+(Math.log10(f)-1)/4*pw,Y=g=>T-g/40*ph;let line='',theory='';const fc=1/(2*Math.PI*1000*100e-9);for(let i=0;i<=120;i++){const f=10**(1+i/30),prefix=i?'L':'M';line+=prefix+X(f).toFixed(2)+' '+Y(-10*Math.log10(1+(f/1592)**2)).toFixed(2)+' ';theory+=prefix+X(f).toFixed(2)+' '+Y(-10*Math.log10(1+(f/fc)**2)).toFixed(2)+' ';}let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Example RC frequency response: approximately minus 3 decibels at 1.592 kilohertz"><title>RC frequency response · example</title>';for(const g of [0,-10,-20,-30,-40])svg+='<line x1="'+L+'" y1="'+Y(g)+'" x2="'+(W-R)+'" y2="'+Y(g)+'" stroke="#e8e6dc" stroke-width=".7"/><text x="'+(L-9)+'" y="'+(Y(g)+4)+'" text-anchor="end" font-size="11" fill="#8d806c" font-family="Arial">'+g+'</text>';for(const [f,l] of (W<330?[[10,'10'],[1000,'1k'],[100000,'100k']]:[[10,'10'],[100,'100'],[1000,'1k'],[10000,'10k'],[100000,'100k']]))svg+='<text x="'+X(f)+'" y="'+(H-B+19)+'" text-anchor="middle" font-size="11" fill="#8d806c" font-family="Arial">'+l+'</text>';svg+='<text x="8" y="12" font-size="11" fill="#8d806c" font-family="Arial">Gain (dB)</text><text x="'+(W-R)+'" y="'+(H-3)+'" font-size="11" fill="#8d806c" text-anchor="end" font-family="Arial">Frequency (Hz)</text><path d="'+theory+'" fill="none" stroke="#a3a18f" stroke-width="4" opacity=".4"/><path d="'+line+'" fill="none" stroke="#c96442" stroke-width="2"/><line x1="'+X(1592)+'" x2="'+X(1592)+'" y1="'+T+'" y2="'+(H-B)+'" stroke="#c8bfaa" stroke-dasharray="3 4"/><circle cx="'+X(1592)+'" cy="'+Y(-3.0103)+'" r="3.7" fill="#c96442" stroke="#fff" stroke-width="1.5"/>';const ax=Math.min(X(1592)+7,W-94);svg+='<rect x="'+ax+'" y="'+(Y(-3.0103)+12)+'" width="76" height="29" rx="4" fill="#f3e9dd"/><text x="'+(ax+8)+'" y="'+(Y(-3.0103)+31)+'" font-size="11" fill="#8e624a" font-family="Arial">1.592 kHz</text></svg>';el.innerHTML=svg;}
  function mountDocumentToolbar(){
   recordToolbar?.destroy();
-  recordToolbar=window.AthenaResearchRecords.mountToolbar(q('#ac-document-revisions'),{store:records,documentId:activeDocumentId,icons,toast,onVersion(revision){requestedDocumentVersion=null;renderDocumentRecord();paperPanel?.reload(revision.version);},onExport:downloadDocumentExport});
+  recordToolbar=window.AthenaResearchRecords.mountToolbar(q('#ac-document-revisions'),{store:records,documentId:activeDocumentId,icons,toast,onVersion(revision,doc){requestedDocumentVersion=revision.version;showManuscriptEdition(doc,revision);renderDocumentRecord();paperPanel?.reload(revision.version);},onExport:downloadDocumentExport});
+ }
+ function showManuscriptEdition(doc,edition){
+  const scope=workspaceStore.getState();
+  paperStudio?.selectEdition?.(edition.persistence==='host'?{
+   projectId:doc.projectId,sessionId:scope.sessionId,documentId:doc.documentId,version:edition.version,
+   title:edition.title||doc.title,text:edition.text,evidence:edition.evidence,review:edition.review
+  }:null);
  }
  async function openDocument(selection={}){
   state.documentEditing=false;q('#ac-document-editor').hidden=true;q('#ac-editor-label').hidden=true;q('#ac-document').hidden=false;q('#ac-edit-manuscript').innerHTML='<i data-lucide="pencil" aria-hidden="true"></i>Edit';
   if(selection.documentId)activeDocumentId=selection.documentId;
-  requestedDocumentVersion=selection.version||selection.documentVersion||null;mountDocumentToolbar();
+  const requested=selection.version??selection.documentVersion;
+  requestedDocumentVersion=requested==null?null:String(requested);mountDocumentToolbar();
   try{
    const id=activeDocumentId, version=requestedDocumentVersion, project=activeProjectId, session=workspaceStore.getState().sessionId;
    const doc=records.getDocument(id);
    if(!doc && !selection.documentId)return;
    if(!doc||requestedDocumentVersion&&!doc.versions.some(item=>item.version===requestedDocumentVersion))await records.loadDocument(activeDocumentId,requestedDocumentVersion||undefined);
    if(id!==activeDocumentId||version!==requestedDocumentVersion||project!==activeProjectId||session!==workspaceStore.getState().sessionId)return;
-   if(requestedDocumentVersion)records.selectVersion(activeDocumentId,requestedDocumentVersion);
-   const loaded=records.getDocument(id),edition=loaded?.versions.find(item=>item.version===loaded.selectedVersion);
+   const loaded=records.getDocument(id),edition=loaded?.versions.find(item=>item.version===(requestedDocumentVersion||loaded.selectedVersion));
    if(selection.documentId&&edition?.persistence==='host'){
-    paperStudio?.selectEdition?.({projectId:project,sessionId:session,documentId:id,version:edition.version,
-     title:loaded.title||id,text:edition.text,evidence:edition.evidence,review:edition.review});
+    requestedDocumentVersion=edition.version;
+    records.selectVersion(id,edition.version);
+    showManuscriptEdition(loaded,edition);
    }
   }catch(error){toast(String(error.message||error));}
   renderDocumentRecord();
@@ -876,8 +885,12 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
  records=window.AthenaResearchRecords.create({projectId:'project-rc',onError:error=>toast(String(error.message||error))});
  if(!hosted)records.ensureDocument({documentId:'research-note',title:'RC low-pass filter: frequency response validation',text:note,version:'1',originalSample:true,evidence:[{sourceId:'baseline.cir',version:'1'}]});
  surfaces=window.AthenaSurfaces.mount(q('#ac-surface-slot'),{files,icons,toast,onResearch:tab=>openPanel(tab||'results'),onWorkspace:(view,selection)=>openWorkspace(view,selection),onAgents:()=>openWorkspace('timeline'),onClose:()=>closePanel()});
- workspaceViews=window.AthenaWorkspaceViews.mount(q('#ac-workbench-slot'),{store:workspaceStore,records,icons,toast,onNavigate:(view,selection)=>openWorkspace(view,selection),onApproval:openApproval});
- knowledge=window.AthenaKnowledge.mount(q('#ac-knowledge-slot'),{icons,toast,hosted,onUseSource(item){
+ workspaceViews=window.AthenaWorkspaceViews.mount(q('#ac-workbench-slot'),{store:workspaceStore,records,icons,toast,onNavigate:(view,selection)=>openWorkspace(view,selection),onApproval:openApproval,onResearchRecords:()=>{const snapshot=workspaceStore.getState();updateResearchLinks(snapshot);hyraWorkspace?.update(snapshot);}});
+ knowledge=window.AthenaKnowledge.mount(q('#ac-knowledge-slot'),{icons,toast,hosted,
+  onCollectionChange(){
+   if(!knowledge||!['workbench','hyra'].includes(state.sideView))return;
+   const snapshot=workspaceStore.getState();updateResearchLinks(snapshot);hyraWorkspace?.update(snapshot);
+  },onUseSource(item){
   const snippet='['+item.title+']'+(item.metadata?.persistence==='host'?' · sourceId '+item.id+' · version '+item.metadata.sourceVersion:'')+'\n'+String(item.excerpt||'');
   composer.setValue((composer.getValue().trim()?composer.getValue()+'\n\n':'')+snippet);
   closePanel(false);if(!q('#ac-conversation').inert)composer.focus();
@@ -926,6 +939,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   icons,getSnapshot:()=>workspaceStore?.getState(),
   getResearchState:()=>workspaceViews?.getResearchState?.(),getResearchFlow:()=>researchFlow?.getReport?.(),
   getKnowledgeState:()=>knowledge?.getState(),
+  openSource:(id,project)=>{if(workspaceStore.getState().projectId===project)openWorkspace('knowledge',{sourceId:id});},
   openFlow:()=>openInspectorTab('flow'),
   openPaper:()=>openPanel('manuscript'),
   openResults:()=>openInspectorTab('results'),

@@ -1,9 +1,9 @@
 use super::{emit_to_native, host, NativeHost, Result, RunSpec, RunTarget, Started};
 use athena_core::{EngineError, Event};
 use athena_runtime::Limits;
-use athena_storage::BotDispatch;
+use athena_storage::{BotDispatch, BotProfile};
 use serde::Deserialize;
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 use tauri::AppHandle;
 use uuid::Uuid;
 
@@ -15,6 +15,53 @@ pub(crate) struct MemberInput {
 }
 
 impl NativeHost {
+    fn pinned_bot(&self, project: &str, pin: &MemberInput) -> Result<BotProfile> {
+        let bot = self.store.bot(project, &pin.bot_id)?;
+        if bot.revision != pin.revision {
+            return Err(EngineError::new(
+                "bot_revision_changed",
+                "The selected bot profile changed.",
+            ));
+        }
+        if !bot.enabled {
+            return Err(EngineError::new(
+                "bot_disabled",
+                "The selected bot is disabled.",
+            ));
+        }
+        Ok(bot)
+    }
+
+    fn validate_delegates(
+        &self,
+        project: &str,
+        approved_model: &str,
+        lead: &str,
+        members: &[MemberInput],
+    ) -> Result<()> {
+        let mut ids = HashSet::from([lead]);
+        for member in members {
+            if !ids.insert(member.bot_id.as_str()) {
+                return Err(EngineError::new(
+                    "invalid_team",
+                    "Choose distinct delegates other than the lead.",
+                ));
+            }
+            let bot = self.pinned_bot(project, member)?;
+            // The runtime rechecks this revision before dispatch. Check its model
+            // here, before the lead can contact any external provider.
+            if !matches!(
+                self.provider,
+                athena_providers::ConfiguredProvider::Ollama(_)
+            ) {
+                if let Some(model) = bot.model.as_deref() {
+                    Self::require_approved_model(approved_model, model)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn send_team(
         self: &Arc<Self>,
         project: String,
@@ -35,7 +82,9 @@ impl NativeHost {
                 "Select one to four current Team members.",
             ));
         }
+        self.store.require_session_lead(&project, &session, None)?;
         let (model, advertised_tools) = self.session_model(&project, &session)?;
+        self.validate_delegates(&project, &model, "chief", &members)?;
         if !advertised_tools || !self.model_tools(&model).await? {
             return Err(EngineError::new(
                 "unsupported_capability",
@@ -82,11 +131,30 @@ pub(crate) async fn native_team_send(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Scope {
     attachment: Option<Attachment>,
+    #[serde(default)]
+    cost_limit: CostLimit,
     lead: Option<MemberInput>,
     members: Vec<MemberInput>,
     allow_delegation: bool,
     max_tokens: u64,
     timeout_seconds: u64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CostLimit {
+    #[default]
+    LocalOnly,
+    Unlimited,
+}
+
+impl CostLimit {
+    fn authorize(&self, provider: &str) -> Result<()> {
+        if matches!(self, Self::LocalOnly) && provider != "ollama" {
+            return Err(EngineError::new("cost_limit","This run permits local, unmetered Ollama inference only. Change the run cost limit to use this provider."));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -139,6 +207,7 @@ impl NativeHost {
         scope: Scope,
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
+        scope.cost_limit.authorize(self.provider.adapter().id())?;
         if prompt.trim().is_empty() || prompt.len() > 16 * 1024 || prompt.contains('\0') {
             return Err(EngineError::new(
                 "invalid_input",
@@ -159,30 +228,29 @@ impl NativeHost {
                 "Select at most four delegates within the approved collaboration scope.",
             ));
         }
-        self.store.require_writable_session(&project, &session)?;
+        self.store.require_session_lead(
+            &project,
+            &session,
+            scope.lead.as_ref().map(|pin| pin.bot_id.as_str()),
+        )?;
         let prompt = attach_prompt(&self.store, &project, prompt, scope.attachment.as_ref())?;
         let lead = scope
             .lead
             .as_ref()
-            .map(|pin| {
-                let bot = self.store.bot(&project, &pin.bot_id)?;
-                if bot.revision != pin.revision {
-                    return Err(EngineError::new(
-                        "bot_revision_changed",
-                        "The selected bot profile changed.",
-                    ));
-                }
-                if !bot.enabled {
-                    return Err(EngineError::new(
-                        "bot_disabled",
-                        "The selected bot is disabled.",
-                    ));
-                }
-                Ok(bot)
-            })
+            .map(|pin| self.pinned_bot(&project, pin))
             .transpose()?;
-        let (model, grant) = self.bot_model(&project,&session,
-            lead.as_ref().and_then(|bot|bot.model.clone()),lead.as_ref().is_some_and(|bot|bot.model_tools))?;
+        let (model, grant) = self.bot_model(
+            &project,
+            &session,
+            lead.as_ref().and_then(|bot| bot.model.clone()),
+            lead.as_ref().is_some_and(|bot| bot.model_tools),
+        )?;
+        self.validate_delegates(
+            &project,
+            &model,
+            lead.as_ref().map_or("chief", |bot| bot.id.as_str()),
+            &scope.members,
+        )?;
         let tools = self.model_tools(&model).await? && grant;
         let team = scope.allow_delegation && !scope.members.is_empty();
         if team && !tools {
@@ -190,14 +258,6 @@ impl NativeHost {
                 "unsupported_capability",
                 "The selected lead model cannot delegate tasks.",
             ));
-        }
-        if let Some(bot) = &lead {
-            if scope.members.iter().any(|pin| pin.bot_id == bot.id) {
-                return Err(EngineError::new(
-                    "invalid_team",
-                    "A team leader cannot delegate to itself.",
-                ));
-            }
         }
         let reservation = self.reserve_with_slots(&session, if team { 2 } else { 1 })?;
         let task = if let Some(bot) = lead {
@@ -261,4 +321,133 @@ pub(crate) async fn native_conversation_send(
     host(&app)?
         .send_scoped(project_id, session_id, prompt, scope, emit_to_native(app))
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_team_entrypoints_check_the_member_model_before_any_provider_request() {
+        use athena_providers::{ConfiguredProvider, Ollama, OpenAiCompatible};
+        use athena_storage::{BotDraft, BotRole};
+        use std::{net::TcpListener, path::Path};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("private/workspace.sqlite");
+        let helper = cfg!(windows).then(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/windows-private-storage.exe")
+        });
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        probe.set_nonblocking(true).unwrap();
+        let endpoint = format!("http://{}", probe.local_addr().unwrap());
+        let provider =
+            ConfiguredProvider::OpenAiCompatible(OpenAiCompatible::new(&endpoint, None).unwrap());
+        let host = NativeHost::with_provider(&path, helper.clone(), provider).unwrap();
+        host.store.create_project("p", "Project").unwrap();
+        host.store.create_session("p", "s", "Conversation").unwrap();
+        host.store
+            .select_bound_model("p", "project-model", true, Some(&host.provider_binding))
+            .unwrap();
+        let profile = host
+            .store
+            .create_bot_with_model(
+                "p",
+                "analyst",
+                BotDraft {
+                    name: "Analyst",
+                    role: BotRole::Worker,
+                    instructions: "",
+                    enabled: true,
+                },
+                Some(("different-model", true)),
+            )
+            .unwrap();
+        let pin = || MemberInput {
+            bot_id: profile.id.clone(),
+            revision: profile.revision,
+        };
+        tauri::async_runtime::block_on(async {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                let legacy = host
+                    .send_team(
+                        "p".into(),
+                        "s".into(),
+                        "Compare results".into(),
+                        vec![pin()],
+                        |_, _| panic!("Unexpected run event"),
+                    )
+                    .await;
+                assert_eq!(
+                    legacy
+                        .err()
+                        .expect("Legacy Team must reject this model")
+                        .code,
+                    "model_binding_changed"
+                );
+                let scope = Scope {
+                    lead: None,
+                    members: vec![pin()],
+                    allow_delegation: true,
+                    max_tokens: 512,
+                    timeout_seconds: 10,
+                    cost_limit: CostLimit::Unlimited,
+                    attachment: None,
+                };
+                let scoped = host
+                    .send_scoped(
+                        "p".into(),
+                        "s".into(),
+                        "Compare results".into(),
+                        scope,
+                        |_, _| panic!("Unexpected run event"),
+                    )
+                    .await;
+                assert_eq!(
+                    scoped
+                        .err()
+                        .expect("Scoped Team must reject this model")
+                        .code,
+                    "model_binding_changed"
+                );
+            })
+            .await
+            .expect("Model binding must be validated before fetching the catalog");
+        });
+        assert_eq!(
+            probe.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(host.store.journal().last_seq("s").unwrap(), 0);
+        assert!(host.activity().unwrap().sessions.is_empty());
+
+        // The same durable revision is a valid local Ollama override.
+        drop(host);
+        let local = NativeHost::with_provider(
+            &path,
+            helper,
+            ConfiguredProvider::Ollama(Ollama::new(&endpoint).unwrap()),
+        )
+        .unwrap();
+        local
+            .validate_delegates("p", "project-model", "chief", &[pin()])
+            .unwrap();
+    }
+
+    #[test]
+    fn metered_and_unpriced_routes_require_explicit_permission() {
+        let data = serde_json::json!({"lead":null,"members":[],"allowDelegation":false,"maxTokens":1024,"timeoutSeconds":30});
+        let default: Scope = serde_json::from_value(data.clone()).unwrap();
+        assert!(default.cost_limit.authorize("ollama").is_ok());
+        for provider in ["openai-responses", "openai-compatible", "custom", "azure"] {
+            assert_eq!(
+                default.cost_limit.authorize(provider).unwrap_err().code,
+                "cost_limit"
+            );
+        }
+        let mut unlimited = data;
+        unlimited["costLimit"] = serde_json::json!("unlimited");
+        let paid: Scope = serde_json::from_value(unlimited).unwrap();
+        assert!(paid.cost_limit.authorize("openai-responses").is_ok());
+    }
 }

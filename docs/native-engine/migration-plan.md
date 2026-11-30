@@ -33,7 +33,28 @@ athena-native migration validate --snapshot "$staging_dir/workspace.backup.sqlit
   --sha256 "$recorded_sha256"
 ```
 
-The command captures one committed SQLite view, including WAL changes from an active writer. It accepts the original workspace layout at `de1b590` and the subsequent layout with the `records_project_kind` lookup index. The captured file retains its original indexes. It checks the legacy schema and row counts against the captured view before publishing a standalone database. Validation checks the file digest, integrity and foreign keys. This step covers `workspace.sqlite` only. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
+The command captures one committed SQLite view, including WAL changes from an active writer. It accepts the original workspace layout at `de1b590` and the subsequent layout with the `records_project_kind` lookup index. The captured file retains its original indexes. Before publishing a standalone database, the command checks row counts and compares SQLite's resolved schema with the selected legacy layout. It checks column types and nullability, primary and unique keys, foreign-key mappings and actions, and index columns, order and collation. Validation also checks the file digest, integrity and foreign keys. This step covers `workspace.sqlite` only. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
+
+### Import selected analysis results
+
+Download the desired result from the legacy Results view. Use the artifact ID from its download URI (`/api/artifacts/<session>/<artifact>`) and the original project ID. The source is a standalone, validated `workspace.sqlite` snapshot. The command reads the exported result from standard input and verifies its byte length and SHA-256 against the selected project, session, task, attempt and immutable artifact version. It supports completed UTF-8 analysis CSV, JSON, Markdown and `.txt` results up to 1 MiB. Executable scripts and credentials stay outside this transfer. SQLite record values are never interpreted as filesystem paths.
+
+```sh
+athena-native migration import-artifact --db "$native_db" \
+  --snapshot "$snapshot" --snapshot-sha256 "$snapshot_sha" \
+  --source-project "$legacy_project" --artifact-id "$artifact_id" --approve < "$exported_file"
+```
+
+The receipt identifies the original session and version and the destination publication. Results from the same snapshot and legacy project share an isolated native project with the original project name. A retry returns the same edition. Distinct selected results with the same name receive distinct native editions. The import leaves the current desktop selection in place. Select the imported project and open Results to inspect the publications.
+
+To undo an unused import, first select another project. This command removes all transferred editions for that source project and snapshot. It refuses the entire transaction if the imported project is selected, has native conversations, settings, notebooks, independent editions or other dependent records. The desktop may initialize its default team when the project is opened. These native profiles also prevent project removal. To exercise immediate rollback, inspect the import receipt before opening the project. The original legacy workspace, its snapshot and exported files remain available.
+
+```sh
+athena-native migration undo-artifact-project --db "$native_db" \
+  --snapshot-sha256 "$snapshot_sha" --source-project "$legacy_project" --approve
+```
+
+The acceptance script uses the original Node `Storage` and `AnalysisFiles` APIs and the release CLI. Run `node scripts/accept-legacy-artifact.mjs target/release/athena-native` to reproduce the transfer, digest checks, limited undo and retained source data. [Acceptance receipt](evidence/legacy-analysis-artifact.json)
 
 ### Recover a pinned Pi session tree
 
@@ -67,7 +88,7 @@ Retrying the same project, source session and digest returns the same branch IDs
 
 ### Continue a supported Pi branch
 
-After projecting the verified archive, inspect `continuationEligibility` in its receipt. Each row names the archived branch, counts unsupported entries and reports whether it contains complete alternating user and assistant turns. Review its public text and select the target project's model before approving the fork. The next model call will send those prior turns to the selected provider. A person can write a secret in ordinary prose that a token-pattern check cannot identify.
+After projecting the verified archive, inspect `continuationEligibility` in its receipt. Each row names the archived branch, counts unsupported entries and reports whether it contains complete alternating user and assistant turns. The `encodedHistoryBytes` and `maxHistoryBytes` fields measure the dialogue after JSON escaping, including role fields and array framing. A portable fork admits at most 112 KiB of history, leaving 16 KiB for instructions and a first prompt in the 128 KiB desktop Team context. The scoped desktop and CLI allow larger total contexts. Oversized branches stay readable in full and the continuation command reports `pi_continuation_context_limit` before creating a writable session. Review its public text and select the target project's model before approving the fork. The next model call will send those prior turns to the selected provider. A person can write a secret in ordinary prose that a token-pattern check cannot identify.
 
 ```sh
 athena-native migration continue-pi-archive --db "$native_db" --project "$project" \

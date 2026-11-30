@@ -114,7 +114,7 @@ pub(crate) async fn native_publication_pdf(
 }
 
 #[tauri::command]
-pub(crate) async fn native_publication_png(
+pub(crate) async fn native_publication_figure(
     app: AppHandle,
     project_id: String,
     name: String,
@@ -123,10 +123,15 @@ pub(crate) async fn native_publication_png(
 ) -> Result<tauri::ipc::Response> {
     let (receipt, bytes) =
         verified_edition(&host(&app)?.store, &project_id, &name, version, &sha256)?;
-    if receipt.media_type != "image/png" || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+    let supported = match receipt.media_type.as_str() {
+        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/svg+xml" => std::str::from_utf8(&bytes).is_ok(),
+        _ => false,
+    };
+    if !supported || bytes.len() > 4 * 1024 * 1024 {
         return Err(EngineError::new(
-            "unsupported_png_preview",
-            "The selected edition cannot be previewed as a PNG.",
+            "unsupported_figure_preview",
+            "Save this edition to open the original figure.",
         ));
     }
     Ok(tauri::ipc::Response::new(bytes))
@@ -276,8 +281,7 @@ pub(crate) async fn native_attachment_import(
     session_id: String,
 ) -> Result<Option<Receipt>> {
     let host = host(&app)?;
-    host.store
-        .require_writable_session(&project_id, &session_id)?;
+    super::research_api::workflow::require_selection(&host.store, &project_id, &session_id)?;
     let (send, receive) = oneshot::channel();
     let dialog = app
         .dialog()
@@ -292,6 +296,7 @@ pub(crate) async fn native_attachment_import(
     let Some(selection) = receive.await.map_err(|_| export_error())? else {
         return Ok(None);
     };
+    super::research_api::workflow::require_selection(&host.store, &project_id, &session_id)?;
     let path = selection.into_path().map_err(|_| export_error())?;
     let receipt =
         tauri::async_runtime::spawn_blocking(move || import_text(&host.store, &project_id, &path))
@@ -302,6 +307,61 @@ pub(crate) async fn native_attachment_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_import_preserves_actual_bytes_and_rejects_unsupported_content() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = super::super::open_test_store(temp.path());
+        store.create_project("study", "Study").unwrap();
+        store.create_project("other", "Other").unwrap();
+        store.select_project("study").unwrap();
+        let csv = temp.path().join("emg.csv");
+        let bytes = b"condition,time_s,amplitude_mv\na,0,1\n";
+        std::fs::write(&csv, bytes).unwrap();
+        let receipt = import_text(&store, "study", &csv).unwrap();
+        assert_eq!(receipt.media_type, "text/csv");
+        assert_eq!(
+            verified_edition(
+                &store,
+                "study",
+                &receipt.name,
+                receipt.version,
+                &receipt.sha256
+            )
+            .unwrap()
+            .1,
+            bytes
+        );
+        assert!(verified_edition(
+            &store,
+            "other",
+            &receipt.name,
+            receipt.version,
+            &receipt.sha256
+        )
+        .is_err());
+        store.select_project("other").unwrap();
+        assert_eq!(
+            verified_edition(
+                &store,
+                "study",
+                &receipt.name,
+                receipt.version,
+                &receipt.sha256
+            )
+            .unwrap_err()
+            .code,
+            "publication_project_changed"
+        );
+        std::fs::write(&csv, [0, 1]).unwrap();
+        assert!(import_text(&store, "study", &csv).is_err());
+        #[cfg(unix)]
+        {
+            let link = temp.path().join("link.csv");
+            std::os::unix::fs::symlink(&csv, &link).unwrap();
+            assert!(import_text(&store, "study", &link).is_err());
+        }
+    }
 
     #[test]
     fn reads_bounded_utf8_and_saves_exact_bytes_without_overwrite() {

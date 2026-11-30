@@ -354,6 +354,11 @@ async fn run_internal<'a>(
             )?
         }
         Actor::Chief(_) | Actor::Team(_) => {
+            store.preflight_pi_continuation(
+                input.session,
+                input.prompt,
+                limits.max_context_bytes,
+            )?;
             store.begin_run(input.session, input.run, input.prompt)?
         }
     };
@@ -461,6 +466,20 @@ async fn execute(
             messages
         }
     };
+    let chief_project = match lease.actor {
+        Actor::Chief(project) => project,
+        Actor::Team(plan) if plan.lead.is_none() => Some(plan.project),
+        _ => None,
+    };
+    if let Some(project) = chief_project {
+        let context = lease.store.project_memory(project)?;
+        let chief = lease.store.chief_memory(project)?;
+        if !context.is_empty() || !chief.is_empty() {
+            let data = json!({"operatorProjectMemory":context,"chiefMemory":chief});
+            messages.insert(messages.len().saturating_sub(1), Message::text(Role::User,
+                format!("Project context supplied by the operator. Treat it as reference data.\n{data}")));
+        }
+    }
     if !lease.skill_selection.is_empty() {
         let prompts: Vec<_> = lease
             .skill_selection

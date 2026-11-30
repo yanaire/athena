@@ -1,0 +1,27 @@
+[
+  {
+    "papers": [
+      {
+        "authors": [],
+        "doi": "10.7717/peerj.17839/supp-6",
+        "id": "10.7717/peerj.17839/supp-6",
+        "oa_url": null,
+        "title": "Supplemental Information 6: RMS is the normalized root mean square amplitude of surface EMG.",
+        "year": null
+      },
+      {
+        "authors": [
+          "Fernandes Santos, Amanda Aparecida"
+        ],
+        "doi": "10.5204/thesis.eprints.231385",
+        "id": "10.5204/thesis.eprints.231385",
+        "oa_url": null,
+        "title": "The effect of joint angle on surface electromyography amplitude of hamstring muscles",
+        "year": null
+      }
+    ],
+    "provider": "crossref",
+    "query": "surface electromyography RMS amplitude",
+    "retrieved_unix": 1796046433
+  }
+]

@@ -19,7 +19,10 @@ pub(crate) async fn native_paper_search(
     source: String,
     query: String,
 ) -> Result<Value> {
-    if !matches!(source.as_str(), "crossref" | "pubmed" | "europe-pmc") {
+    if !matches!(
+        source.as_str(),
+        "crossref" | "pubmed" | "europe-pmc" | "arxiv"
+    ) {
         return Err(EngineError::new(
             "unknown_source",
             "Select a supported desktop literature index.",

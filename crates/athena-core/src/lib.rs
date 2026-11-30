@@ -6,6 +6,9 @@ pub mod engineering;
 pub mod pi_archive;
 pub mod public_text;
 
+/// Shared limit for a native Team lead's serialized message history.
+pub const TEAM_CHIEF_CONTEXT_BYTES: usize = 128 * 1024;
+
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

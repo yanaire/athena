@@ -1,5 +1,5 @@
 //! A bounded, resumable reproduction workflow for a preregistered numeric experiment.
-use athena_core::{EngineError, Role};
+use athena_core::{EngineError, Provider, Role};
 use athena_providers::Ollama;
 use athena_runtime::{run_bot_isolated, BotRunInput, CancellationToken, Limits};
 use athena_storage::{publication::Receipt, BotDispatch, BotRole, DesktopStore};
@@ -239,7 +239,7 @@ async fn perform(
     project: &str,
     plan: &Plan,
     reviewer: bool,
-    provider: &Ollama,
+    provider: &dyn Provider,
     cancel: CancellationToken,
 ) -> Result<()> {
     let (session, task, run) = identify(plan, reviewer);
@@ -330,18 +330,19 @@ pub async fn reproduce(
     endpoint: &str,
     cancel: CancellationToken,
 ) -> Result<Receipt> {
+    reproduce_with_provider(store, project, version, &Ollama::new(endpoint)?, cancel).await
+}
+
+pub(crate) async fn reproduce_with_provider(
+    store: &DesktopStore,
+    project: &str,
+    version: u64,
+    provider: &dyn Provider,
+    cancel: CancellationToken,
+) -> Result<Receipt> {
     let (_, plan) = load_plan(store, project, version)?;
-    let provider = Ollama::new(endpoint)?;
-    perform(
-        store,
-        project,
-        &plan,
-        false,
-        &provider,
-        cancel.child_token(),
-    )
-    .await?;
-    perform(store, project, &plan, true, &provider, cancel.child_token()).await?;
+    perform(store, project, &plan, false, provider, cancel.child_token()).await?;
+    perform(store, project, &plan, true, provider, cancel.child_token()).await?;
     let (_, review) = assess(store, project, version)?;
     store.publish(
         project,

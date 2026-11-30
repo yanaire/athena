@@ -7365,6 +7365,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const NATIVE_V1_KINDS = Object.freeze([
     'run.started',
     'skill.loaded',
+    'workflow.started',
     'model.requested',
     'model.text_delta',
     'tool.started',
@@ -7523,6 +7524,28 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
   }
 
+  const validPublicationPin = pin => typeof pin?.name === 'string' &&
+    /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,179}$/.test(pin.name) && isRound(pin.version) &&
+    typeof pin.sha256 === 'string' && /^[a-f0-9]{64}$/.test(pin.sha256);
+  const publicationInProject = (receipt, project) => project && validPublicationPin(receipt) && receipt.project === project &&
+    typeof receipt.media_type === 'string' && Number.isSafeInteger(receipt.size) && receipt.size >= 0 && receipt.size <= 8 * 1024 * 1024;
+  const continuationNames = new Map([
+    ['register_hypothesis', /^emg-metrics\.json$/], ['propose_mission', /^experiment-plan\.json$/],
+    ['review_proposal', /^mission-[a-f0-9-]{36}-manifest\.json$/], ['run_approved', /^mission-[a-f0-9-]{36}-manifest\.json$/],
+    ['continue_manuscript', /^mission-[a-f0-9-]{36}-[1-4]-checkpoint\.json$/], ['review_manuscript', /^paper-[a-f0-9-]{36}-receipt\.json$/],
+  ]);
+
+  function nextForEdition(next, receipt) {
+    if (!continuationNames.get(next?.kind)?.test(receipt.name) || receipt.media_type !== 'application/json') return null;
+    const target = next.receipt;
+    if (!publicationInProject(target,receipt.project) ||
+      ['name','version','sha256','size','media_type','session','run'].some(key => (target[key] ?? null) !== (receipt[key] ?? null))) return null;
+    if (next.analysis != null && (next.kind !== 'continue_manuscript' ||
+      !publicationInProject(next.analysis,receipt.project) || next.analysis.name !== 'emg-metrics.json' ||
+      next.analysis.media_type !== 'application/json')) return null;
+    return {kind:next.kind, receipt:{...receipt}, ...(next.analysis ? {analysis:{...next.analysis}} : {})};
+  }
+
   function teamMembers(receipt) {
     const children = receipt?.children;
     if (receipt?.depth !== 1 || ![1, 2].includes(receipt?.max_parallel) || !Array.isArray(children) ||
@@ -7615,6 +7638,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
           runId, taskId, botId: event.bot_id, status: 'running', mode: 'single',
+          goal: sanitizePublicText(prompt).slice(0, 180),
           rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
@@ -7632,6 +7656,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           (projectId && payload.projectId !== projectId) || !hasId(payload.skillId) ||
           !['loaded', 'limited'].includes(payload.status)) return reject(event, 'invalid_skill_receipt');
         return { applied: true, seq: event.seq };
+      }
+      if (event.kind === 'workflow.started') {
+        const source = payload.source;
+        if (payload.stage !== 'emg_analysis' || !validPublicationPin(source)) return reject(event,'invalid_workflow_start');
+        const prompt = messages.find(item => item.role === 'user' && item.runId === runId);
+        if (prompt) prompt.workflow = {stage:'emg_analysis', source:{name:source.name,version:source.version,sha256:source.sha256}};
+        return {applied:true,seq:event.seq};
       }
       if (!event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
       if (event.kind.startsWith('tool.') && (!hasId(payload.id) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
@@ -7717,11 +7748,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           const editions = payload.workflowReceipt?.editions;
           if (run.status === 'succeeded' && Array.isArray(editions) && editions.length <= 32) {
             for (const receipt of editions) {
-              if (!projectId || receipt?.project !== projectId || typeof receipt.name !== 'string' ||
-                !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,179}$/.test(receipt.name) || !isRound(receipt.version) ||
-                typeof receipt.media_type !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.sha256) ||
-                !Number.isSafeInteger(receipt.size) || receipt.size < 0 || receipt.size > 8 * 1024 * 1024) continue;
-              publications.push({ receipt: { ...receipt }, runId, taskId, seq: event.seq });
+              if (!publicationInProject(receipt,projectId)) continue;
+              const next = nextForEdition(payload.workflowReceipt.next, receipt);
+              publications.push({receipt:{...receipt}, runId, taskId, seq:event.seq, ...(next ? {next} : {})});
             }
           }
           if (typeof payload.summary === 'string' && (editions || run.status !== 'succeeded')) {
@@ -7758,7 +7787,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }
       }
       return {
-        id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode,
+        id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode, goal: run.goal,
         status: run.status, botStatus: run.status === 'succeeded' ? 'completed' : run.status,
         errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage,
         rounds: [...run.rounds.values()].map(round => ({ ...round }))
@@ -7770,9 +7799,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       return {
         engineKind: 'native-m1', dbId, projectId, sessionId, lastAppliedSeq, needsReplayFrom,
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
+        runs: runList.map(summarizeRun),
         tasks: runList.map(run => ({
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
-          title: run.mode === 'team' ? (run.botId === 'chief' ? 'Chief Team run' : 'Research team run') : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
+          title: [...run.tools].some(key => tools.get(key)?.members?.length) ? 'Research team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
           status: run.status, mode: run.mode, dependencies: []
         })),
         messages: messages.filter(message => message.text.trim()).map(message => ({ ...message, text: redactCredentials(message.text) })),
@@ -7781,7 +7811,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           .filter(child => child.state === 'run.completed' && child.text)
           .map(child => ({ runId: tool.runId, childRunId: child.runId, taskId: child.taskId, botId: child.botId,
             sessionId: child.sessionId, seq: tool.completedSeq, status: 'completed', text: child.text }))),
-        artifacts: publications.map(item => ({ ...item, receipt: { ...item.receipt } })),
+        artifacts: publications.map(item => ({ ...item, receipt: { ...item.receipt },
+          ...(item.next ? {next:{kind:item.next.kind,receipt:{...item.next.receipt},...(item.next.analysis ? {analysis:{...item.next.analysis}} : {})}} : {}) })),
         approvals: [],
         diagnostics: diagnostics.map(diagnostic => ({ ...diagnostic }))
       };
@@ -11492,6 +11523,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   function create(options = {}) {
     let projectId = text(options.projectId) || 'project-rc', adapter = null, unsubscribe = null, epoch = 0, subscriptionToken = 0, serial = 0, destroyed = false;
     const documents = new Map(), listeners = new Set(), pending = new Map();
+    const explicitSelections = new WeakSet();
     const keyFor = (id, project = projectId) => project + '\u241f' + id;
     const available = method => Boolean(adapter && typeof adapter[method] === 'function' && (!Array.isArray(adapter.capabilities) || adapter.capabilities.includes(method)));
     const getDocument = (id, project = projectId) => copy(documents.get(keyFor(id, project)) || null);
@@ -11540,6 +11572,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function selectVersion(id, value) {
       const doc = record(id), version = String(value);
       if (!doc.versions.some(item => item.version === version)) throw new Error('That document revision is not available.');
+      explicitSelections.add(doc);
       doc.selectedVersion = version; publish(); return copy(doc.versions.find(item => item.version === version));
     }
     function acceptDocument(input, project = projectId, expected = null) {
@@ -11553,7 +11586,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (existing) { existing.persistence = 'host'; existing.originalLocation = revision.originalLocation; existing.review = revision.review; }
       else doc.versions.push(revision);
       if ((!input.currentVersion || input.currentVersion === revision.version) && !doc.draft.dirty && (!expected || doc.currentVersion === expected.version)) {
-        doc.currentVersion = revision.version; doc.selectedVersion = revision.version; doc.title = revision.title;
+        if (!explicitSelections.has(doc) || expected && doc.selectedVersion === expected.version) doc.selectedVersion = revision.version;
+        doc.currentVersion = revision.version; doc.title = revision.title;
         doc.draft = { text: revision.text, baseVersion: revision.version, dirty: false };
       }
       doc.error = null; publish(); return copy(revision);
@@ -11784,7 +11818,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const next = await service.getResearch(project, session);
         if (destroyed || owner !== generation || token !== request || project !== projectId || session !== sessionId) return;
         if (!next || next.schemaVersion !== 1 || next.projectId !== project || !['missions', 'evidence', 'reviews', 'books'].every(key => Array.isArray(next[key]))) throw new Error('The host returned invalid research records.');
-        snapshot = next; failure = ''; render();
+        snapshot = next; failure = ''; render(); options.onRecords?.();
       } catch (error) {
         if (destroyed || owner !== generation || token !== request || project !== projectId || session !== sessionId) return;
         failure = String(error?.message || error); render();
@@ -12971,7 +13005,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       rememberDiagnostics(host);
       host.dataset.workspaceView = state.view;
       host.innerHTML = headerHTML() + ({ workflow: workflowShell, artifacts: artifactShell, timeline: timelineShell }[state.view])();
-      if (state.view === 'workflow' && window.AthenaResearchBoard) researchBoard = window.AthenaResearchBoard.mount(q('[data-awv-research-board]'), { service: researchService, getWorkspace: () => snapshot, icons: refreshIcons, onNavigate: navigate });
+      if (state.view === 'workflow' && window.AthenaResearchBoard) researchBoard = window.AthenaResearchBoard.mount(q('[data-awv-research-board]'), { service: researchService, getWorkspace: () => snapshot, icons: refreshIcons, onNavigate: navigate, onRecords: options.onResearchRecords });
       update(true);
     }
 
@@ -15685,6 +15719,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       q('.akn-empty').hidden = visible.length > 0;
       renderDetail();
       options.icons?.();
+      options.onCollectionChange?.();
     }
     function clearNoteError() {
       noteError.hidden = true;
@@ -16686,7 +16721,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const editionButton = event.target?.closest?.('[data-stream-edition]');
       if (editionButton) {
         const entry = entries.find(item => item.key === editionButton.dataset.streamEdition);
-        if (entry?.receipt) options.onOpenEdition?.(entry.receipt);
+        if (entry?.receipt) {
+          if (editionButton.hasAttribute('data-research-step')) options.onResearchStep?.(entry.receipt);
+          else options.onOpenEdition?.(entry.receipt);
+        }
         return;
       }
       const copyCode = event.target?.closest?.('[data-ac-copy-code]');
@@ -16722,6 +16760,15 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         button.className = 'art-chip-btn cursor-interaction';
         button.textContent = 'Open ' + entry.receipt.name + ' · v' + entry.receipt.version;
         article.append(button);
+        if (entry.actionLabel && options.onResearchStep) {
+          const next = document.createElement('button');
+          next.type = 'button';
+          next.dataset.streamEdition = entry.key;
+          next.dataset.researchStep = '';
+          next.className = 'art-chip-btn cursor-interaction';
+          next.textContent = entry.actionLabel;
+          article.append(next);
+        }
       } else if (entry.kind === 'handoff') {
         article.className = 'ac-stream-handoff';
         const label = document.createElement('summary'); label.className = 'cursor-interaction'; label.textContent = entry.handoff;
@@ -17069,10 +17116,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         for (const item of snapshot.artifacts || []) {
           if (!window.AthenaNativeResults?.validEdition(item.receipt, snapshot.projectId) || !item.runId || !Number.isSafeInteger(item.seq)) continue;
           const { name, version, sha256 } = item.receipt;
-          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256]);
+          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256,item.actionLabel || '']);
           if (editionKeys.has(key)) continue;
           editionKeys.add(key);
-          entries.push({ key, kind: 'edition', receipt: item.receipt, order: item.seq, athena: owner(item) });
+          entries.push({ key, kind: 'edition', receipt: item.receipt, actionLabel:item.actionLabel, order: item.seq, athena: owner(item) });
         }
       }
       const childKeys = new Set();
@@ -17732,7 +17779,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const previousAttributes = Object.fromEntries(['data-theme', 'data-theme-preference', 'data-text-size', 'data-reduced-motion', 'data-settings-open'].map(name => [name, root.getAttribute(name)]));
     const previousVariables = Object.fromEntries(['--ac-font-size', '--ac-font-scale'].map(name => [name, root.style.getPropertyValue(name)]));
     const colorSchemeMedia = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-    let preferences = { ...DEFAULTS };
+    let preferences = { ...DEFAULTS, theme: THEMES.includes(options.defaultTheme) ? options.defaultTheme : DEFAULTS.theme };
     let section = 'models';
     let runtimeSection = 'model';
     let opened = false;
@@ -19575,7 +19622,12 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
     const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
-      if (runStatus === 'running') return { status: 'working', label: (caps.engineKind === 'native-m1' ? actorRun.mode === 'team' : caps.multiBotDelegation) ? 'Coordinating' : 'Running' };
+      if (runStatus === 'running') {
+        const workingWithOthers = caps.engineKind === 'native-m1'
+          ? snapshot.tools?.some(tool => tool.runId === actorRun.runId && tool.name === 'delegate_team' && tool.members?.length)
+          : tasks.some(task => task.parentTaskId && ['queued','running'].includes(task.status));
+        return {status:'working', label:workingWithOthers ? 'Coordinating' : 'Running'};
+      }
       if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting' };
       if (runStatus === 'failed') return { status: 'stopped', label: 'Needs attention' };
       if (runStatus === 'cancelled') return { status: 'stopped', label: 'Cancelled' };
@@ -19600,7 +19652,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     }
     const matching = tasks.filter(task => task.parentTaskId && matchBotForTask(task, BUILTIN_BOTS)?.id === bot.id);
     if (!matching.length) {
-      return { status: 'waiting', label: bot.builtIn ? 'Available' : bot.caption };
+      return { status: 'waiting', label: caps.engineKind === 'legacy-pi' && !caps.botRegistry ? (bot.builtIn ? 'Role preview' : 'Local preset') : bot.caption };
     }
     const active = matching.find(t => ['running', 'queued'].includes(t.status));
     if (active) {
@@ -19653,11 +19705,16 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       : !caps.connected || caps.multiBotDelegation);
     const effectiveMode = () => modeAvailable(mode) ? mode : 'single';
     const allBots = () => {
-      if (managedBots()) return [BUILTIN_BOTS[0], ...(lastSnapshot.bots || []).map(bot => ({
-        ...bot, nativeProfile: true,
-        role: ({ reviewer: 'reviewer', worker: 'analyst', mission: 'researcher', overall: 'researcher' })[bot.role],
-        profileRole: bot.role
-      }))];
+      if (managedBots()) {
+        const profiles = lastSnapshot.bots || [];
+        const chief = profiles.find(bot => bot.id === 'chief');
+        const roster = [{...BUILTIN_BOTS[0], ...chief, role:'researcher', profileRole:'overall', builtIn:true, nativeProfile:!!chief}];
+        for (const bot of profiles.filter(profile => profile.id !== 'chief')) {
+          roster.push({...bot, nativeProfile:true, profileRole:bot.role,
+            role:({reviewer:'reviewer',worker:'analyst',mission:'researcher',overall:'researcher'})[bot.role]});
+        }
+        return roster;
+      }
       return currentCaps().engineKind === 'native-m1' ? [BUILTIN_BOTS[0]] : [...BUILTIN_BOTS, ...customBots];
     };
 
@@ -19806,7 +19863,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         + botStates.map(({ bot, state }) => '<button type="button" class="art-team-card cursor-interaction' + (activeBotId === bot.id ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '">'
           + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 26) + '</span>'
           + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small>' + esc(state.label) + '</small></span>'
-          + '<span class="art-status-pill" data-state="' + state.status + '">' + (bot.nativeProfile && !bot.enabled ? 'Disabled' : isNative && !caps.botRegistry && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
+          + '<span class="art-status-pill" data-state="' + state.status + '">' + (bot.nativeProfile && !bot.enabled ? 'Disabled' : isNative && !caps.botRegistry && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : !isNative && bot.id !== 'chief' && !caps.botRegistry ? 'Preview' : 'Ready') + '</span>'
           + '</button>').join('')
         + '</div>'
         + selectedDetailHTML
@@ -19835,7 +19892,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           ).join('') + '</div>'
           : hasQuestion
             ? '<p class="art-empty-note">A research decision prompt is waiting in the conversation.</p>'
-            : '<p class="art-empty-note">No approval required.</p>')
+            : '<p class="art-empty-note">No pending approvals.</p>')
         + '</section>'
         + '</div>';
       const inspector = teamSlot.firstElementChild;
@@ -19909,6 +19966,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const caps = currentCaps();
       const isNativeM1 = caps.engineKind === 'native-m1';
       const tools = [
+        ...(options.openKnowledge && lastSnapshot.capabilities?.researchKnowledge && lastSnapshot.sessionId ? [{id:'knowledge', label:'Research Knowledge', icon:'library', available:true, detail:'Project notes, pinned sources and bot memory.',action:'knowledge'}] : []),
         ...(lastSnapshot.capabilities?.engineeringRuns && options.openEngineering && lastSnapshot.projectId ? [{
           id: 'engineering', label: 'Engineering workspace', icon: 'cpu', available: true,
           detail: 'Run engineering analyses with project inputs.', action: 'engineering'
@@ -19919,7 +19977,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         { id: 'terminal', label: 'Terminal', icon: 'terminal', available: false, detail: 'Interactive command execution.' },
         { id: 'device', label: 'Device', icon: 'smartphone', available: caps.device, detail: 'Connect a workspace device.', action: 'surface:device' },
         { id: 'computer-use', label: 'Computer Use', icon: 'mouse-pointer-click', available: caps.computerUse, detail: 'Observe and control an approved application.' },
-        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', available: caps.codeMode, detail: 'Compose verified tool calls in an isolated runtime.' },
+        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', available: caps.codeMode, detail: 'Run project analysis in an isolated runtime.', action: options.openCodeMode ? 'code-mode' : 'none' },
         { id: 'mcp', label: 'MCP Servers', icon: 'plug', available: caps.mcp, detail: 'Inspect server registrations and project grants.', action: 'settings:tools' },
         { id: 'plugins', label: 'Plugins', icon: 'package', available: caps.plugins, detail: 'Inspect installed packages and permissions.', action: 'settings:tools' },
         { id: 'skills', label: 'Skills', icon: 'sparkles', available: caps.skills || Boolean(lastSnapshot.capabilities?.extensions), detail: 'Inspect the skills enabled for this project.', action: options.openExtensions ? 'extensions' : 'settings:tools' }
@@ -20113,7 +20171,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const toolBtn = event.target.closest('[data-art-tool-nav]');
       if (toolBtn && !toolBtn.disabled && root.contains(toolBtn)) {
         const target = toolBtn.dataset.artToolNav;
-        if (target === 'engineering') options.openEngineering?.(toolBtn);
+        if (target === 'knowledge') options.openKnowledge?.();
+        else if (target === 'code-mode') options.openCodeMode?.();
+        else if (target === 'engineering') options.openEngineering?.(toolBtn);
         else if (target === 'extensions') options.openExtensions?.(toolBtn);
         else if (target.startsWith('surface:')) options.openSurface?.(target.slice(8), toolBtn);
         else if (target.startsWith('settings:')) options.openSettings?.(target.slice(9));
@@ -20281,7 +20341,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         'cmd:settings-appearance': 'openSettings', 'cmd:toggle-theme': 'toggleTheme',
         'cmd:toggle-left': 'toggleLeft', 'cmd:toggle-expand': 'toggleExpand'
       };
-      const available = list.filter(item => typeof options[handlers[item.id]] === 'function');
+      const available = list.filter(item => typeof options[handlers[item.id]] === 'function' &&
+        (item.id !== 'cmd:knowledge' || caps.engineKind !== 'native-m1' || snap.capabilities?.researchKnowledge && (snap.sessionId || snap.selectedSessionId)));
+      if (snap.capabilities?.code_mode && (snap.sessionId || snap.selectedSessionId) && options.openCodeMode) {
+        available.push({id:'cmd:code-mode',group:'Tools',label:'Code Mode',hint:'Run a project analysis',keywords:'analysis python',icon:'code-2',run:options.openCodeMode});
+      }
       if (snap.capabilities?.engineeringRuns && (snap.projectId || snap.selectedProjectId) && options.openEngineering) {
         available.push({ id: 'cmd:engineering', group: 'Tools', label: 'Engineering workspace',
           hint: 'Run a project analysis', keywords: 'circuit simulation measurement', icon: 'cpu', run: options.openEngineering });
@@ -20436,6 +20500,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   const labels = {board:'Research Plan', experiments:'Experiments', verification:'Verification', books:'Research Knowledge'};
   const SUBVIEWS = Object.entries(labels).map(([id, label]) => ({id, label}));
   const rows = value => Array.isArray(value) ? value : [];
+  function projectSources(projectId, knowledge) {
+    if (!projectId || knowledge?.projectId !== projectId) return [];
+    return rows(knowledge.sources).filter(source => source.projectId === projectId && !source.isSample);
+  }
   function el(tag, text, cls) {
     const node = document.createElement(tag);
     if (text != null) node.textContent = text;
@@ -20484,7 +20552,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           items.push([entry.title, entry.level, entry.state, entry.method, entry.rationale]);
         }
       }
-      const sig = JSON.stringify([activeTab, projectId, sessionId, items]);
+      const sources = activeTab === 'books' ? projectSources(projectId, options.getKnowledgeState?.()) : [];
+      const sourceRows = sources.map(source => [source.id, source.title, source.format, source.sourceVersion, source.persistence]);
+      const sig = JSON.stringify([activeTab, projectId, sessionId, items, sourceRows]);
       if (sig === last) return;
       last = sig;
       title.textContent = labels[activeTab];
@@ -20494,6 +20564,23 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         for (const text of lines.filter(s => typeof s === 'string' && s.trim())) card.append(el('p', text));
         return card;
       });
+      if (activeTab === 'books' && nodes.length) nodes.unshift(el('h4', 'Research entries'));
+      if (sourceRows.length) {
+        nodes.push(el('h4', 'Project sources'));
+        for (const [id, name, format, version, persistence] of sourceRows) {
+          const card = el('article', null, 'ahy-card');
+          const location = {host:'Stored in project', device:'On this device', session:'This session'}[persistence];
+          card.append(el('h4', name), el('p', [format, 'v' + version, location].filter(Boolean).join(' · ')));
+          if (options.openSource) {
+            const button = el('button', 'Read source', 'ahy-btn');
+            button.type = 'button';
+            button.setAttribute('aria-label', 'Read source ' + name);
+            button.onclick = () => options.openSource(id, projectId);
+            card.append(button);
+          }
+          nodes.push(card);
+        }
+      }
       const empty = {board:'No research plan recorded in this conversation.', experiments:'No recorded trials in this conversation.',
         verification:'No verification receipts in this conversation.', books:'No research knowledge recorded in this project.'};
       body.replaceChildren(...(nodes.length ? nodes : [el('p', empty[activeTab], 'ahy-empty')]));
@@ -20506,7 +20593,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       destroy() { host.replaceChildren(); }
     });
   }
-  window.AthenaHyraWorkspace = Object.freeze({mount, SUBVIEWS});
+  window.AthenaHyraWorkspace = Object.freeze({mount, SUBVIEWS, projectSources});
 })();
 
 </script>
@@ -20618,6 +20705,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const { signal } = controller;
 
     let schedules = loadSchedules();
+    const projectForms = new Map();
+    let formProject, pendingBot = '';
     let snapshot = options.getSnapshot?.() || {};
     let destroyed = false;
 
@@ -20687,17 +20776,36 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const badge = host.querySelector('[data-awh-sched-badge]');
       badge.textContent = 'Local drafts';
       host.querySelector('[data-awh-sched-note]').textContent = 'These drafts are stored on this device. Open the selected plan to approve a recurring measurement.';
-      const botSelect = host.querySelector('[data-awh-sched-form] [name="botId"]');
-      if (botSelect) {
-        const nextSig = bots.map(b => b.id + ':' + b.name).join('|');
-        if (botSelect.dataset.botSig !== nextSig) {
-          const prevVal = botSelect.value;
-          botSelect.innerHTML = bots.map(b => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('');
-          if (prevVal && bots.some(b => b.id === prevVal)) botSelect.value = prevVal;
-          botSelect.dataset.botSig = nextSig;
-        }
+      const form = host.querySelector('[data-awh-sched-form]');
+      const title = form.querySelector('[name="title"]');
+      const cadence = form.querySelector('[name="cadence"]');
+      const bot = form.querySelector('[name="botId"]');
+      const project = snapshot.projectId || null;
+      const switched = formProject !== project;
+      if (switched) {
+        if (formProject) projectForms.set(formProject, {title:title.value, cadence:cadence.value, botId:pendingBot || bot.value});
+        formProject = project;
+        const draft = projectForms.get(project);
+        title.value = draft?.title || '';
+        cadence.value = draft?.cadence || 'Weekly';
+        pendingBot = draft?.botId || '';
       }
-      host.querySelector('[type="submit"]').disabled = !snapshot.projectId || !bots.length;
+      const roster = JSON.stringify(bots.map(item => [item.id,item.name]));
+      if (switched || bot.dataset.botSig !== roster) {
+        const intended = switched ? pendingBot : pendingBot || bot.value;
+        bot.innerHTML = bots.map(item => '<option value="' + esc(item.id) + '">' + esc(item.name) + '</option>').join('');
+        if (intended && !bots.some(item => item.id === intended)) {
+          // Keep the user's assignment while the selected project's roster loads.
+          pendingBot = intended;
+          const choose = document.createElement('option');
+          choose.value = ''; choose.textContent = 'Choose a bot'; bot.prepend(choose); bot.value = '';
+        } else {
+          pendingBot = '';
+          bot.value = intended || bots[0]?.id || '';
+        }
+        bot.dataset.botSig = roster;
+      }
+      form.querySelector('[type="submit"]').disabled = !project || !bot.value;
       renderSchedulerList(host);
     }
 
@@ -20731,11 +20839,19 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       }
     }, { signal });
 
+    root.addEventListener('change', event => {
+      if (event.target.matches('[data-awh-sched-form] [name="botId"]')) {
+        pendingBot = '';
+        renderScheduler();
+      }
+    }, { signal });
+
     root.addEventListener('submit', event => {
       if (destroyed) return;
       if (!event.target.matches('[data-awh-sched-form]')) return;
       event.preventDefault();
       const form = event.target;
+      if (!formProject || formProject !== snapshot.projectId) return;
       const titleInput = form.querySelector('[name="title"]');
       const title = titleInput?.value?.trim();
       if (!title) return;
@@ -20889,7 +21005,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
    plan:onFlow&&Boolean(report?.plan||research?.missions?.length),
    experiments:onFlow&&Boolean(report?.experimentMission?.trials?.length||report?.previousExperiments?.length),
    verification:onFlow&&Boolean(report?.verifications?.length||research?.reviews?.length),
-   books:onFlow&&Boolean(research?.books?.length),
+   books:onFlow&&Boolean(research?.books?.some(book=>book.createdBy?.projectId===snapshot.projectId)||
+    window.AthenaHyraWorkspace?.projectSources(snapshot.projectId,knowledge?.getState()).length),
    literature:onResults&&Boolean(report?.sources?.length||snapshot.projects?.find(p=>p.id===snapshot.projectId)?.researchWorkflow),
    manuscript:onResults&&Boolean(report?.documentId||report?.version)
   };
@@ -21000,23 +21117,31 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
  function drawChart(){const el=q('#ac-response-chart');if(!el||q('#ac-research-panel').hidden||q('#ac-research-slot').hidden||q('#ac-view-results').hidden||q('#ac-result-response').hidden)return;const W=Math.max(230,Math.round(el.clientWidth||360)),H=220,L=42,R=22,T=25,B=42,pw=W-L-R,ph=H-T-B;const X=f=>L+(Math.log10(f)-1)/4*pw,Y=g=>T-g/40*ph;let line='',theory='';const fc=1/(2*Math.PI*1000*100e-9);for(let i=0;i<=120;i++){const f=10**(1+i/30),prefix=i?'L':'M';line+=prefix+X(f).toFixed(2)+' '+Y(-10*Math.log10(1+(f/1592)**2)).toFixed(2)+' ';theory+=prefix+X(f).toFixed(2)+' '+Y(-10*Math.log10(1+(f/fc)**2)).toFixed(2)+' ';}let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Example RC frequency response: approximately minus 3 decibels at 1.592 kilohertz"><title>RC frequency response · example</title>';for(const g of [0,-10,-20,-30,-40])svg+='<line x1="'+L+'" y1="'+Y(g)+'" x2="'+(W-R)+'" y2="'+Y(g)+'" stroke="#e8e6dc" stroke-width=".7"/><text x="'+(L-9)+'" y="'+(Y(g)+4)+'" text-anchor="end" font-size="11" fill="#8d806c" font-family="Arial">'+g+'</text>';for(const [f,l] of (W<330?[[10,'10'],[1000,'1k'],[100000,'100k']]:[[10,'10'],[100,'100'],[1000,'1k'],[10000,'10k'],[100000,'100k']]))svg+='<text x="'+X(f)+'" y="'+(H-B+19)+'" text-anchor="middle" font-size="11" fill="#8d806c" font-family="Arial">'+l+'</text>';svg+='<text x="8" y="12" font-size="11" fill="#8d806c" font-family="Arial">Gain (dB)</text><text x="'+(W-R)+'" y="'+(H-3)+'" font-size="11" fill="#8d806c" text-anchor="end" font-family="Arial">Frequency (Hz)</text><path d="'+theory+'" fill="none" stroke="#a3a18f" stroke-width="4" opacity=".4"/><path d="'+line+'" fill="none" stroke="#c96442" stroke-width="2"/><line x1="'+X(1592)+'" x2="'+X(1592)+'" y1="'+T+'" y2="'+(H-B)+'" stroke="#c8bfaa" stroke-dasharray="3 4"/><circle cx="'+X(1592)+'" cy="'+Y(-3.0103)+'" r="3.7" fill="#c96442" stroke="#fff" stroke-width="1.5"/>';const ax=Math.min(X(1592)+7,W-94);svg+='<rect x="'+ax+'" y="'+(Y(-3.0103)+12)+'" width="76" height="29" rx="4" fill="#f3e9dd"/><text x="'+(ax+8)+'" y="'+(Y(-3.0103)+31)+'" font-size="11" fill="#8e624a" font-family="Arial">1.592 kHz</text></svg>';el.innerHTML=svg;}
  function mountDocumentToolbar(){
   recordToolbar?.destroy();
-  recordToolbar=window.AthenaResearchRecords.mountToolbar(q('#ac-document-revisions'),{store:records,documentId:activeDocumentId,icons,toast,onVersion(revision){requestedDocumentVersion=null;renderDocumentRecord();paperPanel?.reload(revision.version);},onExport:downloadDocumentExport});
+  recordToolbar=window.AthenaResearchRecords.mountToolbar(q('#ac-document-revisions'),{store:records,documentId:activeDocumentId,icons,toast,onVersion(revision,doc){requestedDocumentVersion=revision.version;showManuscriptEdition(doc,revision);renderDocumentRecord();paperPanel?.reload(revision.version);},onExport:downloadDocumentExport});
+ }
+ function showManuscriptEdition(doc,edition){
+  const scope=workspaceStore.getState();
+  paperStudio?.selectEdition?.(edition.persistence==='host'?{
+   projectId:doc.projectId,sessionId:scope.sessionId,documentId:doc.documentId,version:edition.version,
+   title:edition.title||doc.title,text:edition.text,evidence:edition.evidence,review:edition.review
+  }:null);
  }
  async function openDocument(selection={}){
   state.documentEditing=false;q('#ac-document-editor').hidden=true;q('#ac-editor-label').hidden=true;q('#ac-document').hidden=false;q('#ac-edit-manuscript').innerHTML='<i data-lucide="pencil" aria-hidden="true"></i>Edit';
   if(selection.documentId)activeDocumentId=selection.documentId;
-  requestedDocumentVersion=selection.version||selection.documentVersion||null;mountDocumentToolbar();
+  const requested=selection.version??selection.documentVersion;
+  requestedDocumentVersion=requested==null?null:String(requested);mountDocumentToolbar();
   try{
    const id=activeDocumentId, version=requestedDocumentVersion, project=activeProjectId, session=workspaceStore.getState().sessionId;
    const doc=records.getDocument(id);
    if(!doc && !selection.documentId)return;
    if(!doc||requestedDocumentVersion&&!doc.versions.some(item=>item.version===requestedDocumentVersion))await records.loadDocument(activeDocumentId,requestedDocumentVersion||undefined);
    if(id!==activeDocumentId||version!==requestedDocumentVersion||project!==activeProjectId||session!==workspaceStore.getState().sessionId)return;
-   if(requestedDocumentVersion)records.selectVersion(activeDocumentId,requestedDocumentVersion);
-   const loaded=records.getDocument(id),edition=loaded?.versions.find(item=>item.version===loaded.selectedVersion);
+   const loaded=records.getDocument(id),edition=loaded?.versions.find(item=>item.version===(requestedDocumentVersion||loaded.selectedVersion));
    if(selection.documentId&&edition?.persistence==='host'){
-    paperStudio?.selectEdition?.({projectId:project,sessionId:session,documentId:id,version:edition.version,
-     title:loaded.title||id,text:edition.text,evidence:edition.evidence,review:edition.review});
+    requestedDocumentVersion=edition.version;
+    records.selectVersion(id,edition.version);
+    showManuscriptEdition(loaded,edition);
    }
   }catch(error){toast(String(error.message||error));}
   renderDocumentRecord();
@@ -21649,8 +21774,12 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
  records=window.AthenaResearchRecords.create({projectId:'project-rc',onError:error=>toast(String(error.message||error))});
  if(!hosted)records.ensureDocument({documentId:'research-note',title:'RC low-pass filter: frequency response validation',text:note,version:'1',originalSample:true,evidence:[{sourceId:'baseline.cir',version:'1'}]});
  surfaces=window.AthenaSurfaces.mount(q('#ac-surface-slot'),{files,icons,toast,onResearch:tab=>openPanel(tab||'results'),onWorkspace:(view,selection)=>openWorkspace(view,selection),onAgents:()=>openWorkspace('timeline'),onClose:()=>closePanel()});
- workspaceViews=window.AthenaWorkspaceViews.mount(q('#ac-workbench-slot'),{store:workspaceStore,records,icons,toast,onNavigate:(view,selection)=>openWorkspace(view,selection),onApproval:openApproval});
- knowledge=window.AthenaKnowledge.mount(q('#ac-knowledge-slot'),{icons,toast,hosted,onUseSource(item){
+ workspaceViews=window.AthenaWorkspaceViews.mount(q('#ac-workbench-slot'),{store:workspaceStore,records,icons,toast,onNavigate:(view,selection)=>openWorkspace(view,selection),onApproval:openApproval,onResearchRecords:()=>{const snapshot=workspaceStore.getState();updateResearchLinks(snapshot);hyraWorkspace?.update(snapshot);}});
+ knowledge=window.AthenaKnowledge.mount(q('#ac-knowledge-slot'),{icons,toast,hosted,
+  onCollectionChange(){
+   if(!knowledge||!['workbench','hyra'].includes(state.sideView))return;
+   const snapshot=workspaceStore.getState();updateResearchLinks(snapshot);hyraWorkspace?.update(snapshot);
+  },onUseSource(item){
   const snippet='['+item.title+']'+(item.metadata?.persistence==='host'?' · sourceId '+item.id+' · version '+item.metadata.sourceVersion:'')+'\n'+String(item.excerpt||'');
   composer.setValue((composer.getValue().trim()?composer.getValue()+'\n\n':'')+snippet);
   closePanel(false);if(!q('#ac-conversation').inert)composer.focus();
@@ -21699,6 +21828,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   icons,getSnapshot:()=>workspaceStore?.getState(),
   getResearchState:()=>workspaceViews?.getResearchState?.(),getResearchFlow:()=>researchFlow?.getReport?.(),
   getKnowledgeState:()=>knowledge?.getState(),
+  openSource:(id,project)=>{if(workspaceStore.getState().projectId===project)openWorkspace('knowledge',{sourceId:id});},
   openFlow:()=>openInspectorTab('flow'),
   openPaper:()=>openPanel('manuscript'),
   openResults:()=>openInspectorTab('results'),

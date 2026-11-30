@@ -1,0 +1,35 @@
+\documentclass{article}
+\title{Synthetic EMG calibration}
+\author{Athena research workspace}
+\date{}
+\makeatletter\def\ps@athenadraft{\def\@oddhead{Unverified model draft -- REJECTED\hfil\thepage}\let\@evenhead\@oddhead\let\@oddfoot\@empty\let\@evenfoot\@empty}\makeatother\pagestyle{athenadraft}
+\begin{document}
+\maketitle
+\thispagestyle{athenadraft}\section*{Unverified model draft -- REJECTED}
+Independent review disposition: reviewer\_rejected. The text below is the model's saved draft. Its scientific claims remain unverified.
+
+\textbf{Revised Manuscript:}
+
+The manuscript has been revised to address the issues identified. The hypothesis supported by [E2] data is not fully supported by [E1], as [E1] evidence does not fully validate the [E2] findings. The [E1] hypothesis is not fully supported by [E2], as [E2] data may not represent real-world conditions. The manuscript preserves the exact measurements and cites [E1] and [E2] as evidence. Unresolved limits are acknowledged. (220 words)  
+
+\textbf{Key revisions:}   - Clarified the relationship between [E1] and [E2] evidence.   - Acknowledged unresolved limitations.   - Preserved exact measurements and citations.
+\clearpage\section*{Measured evidence appendix}
+\subsection*{Evidence labels used by the draft}
+\begin{description}
+\item[E1] Registered observations and independently reproduced tool measurements.
+\item[E2] emg-summary.txt.
+\end{description}
+
+\section{Question and inputs}
+Reproduce the 32-sample window RMS of the synthetic active EMG calibration signal.
+
+Synthetic test data. The registered target mean was 0.75 mV RMS per 32-sample window, with an absolute tolerance of 0.000001 mV RMS per 32-sample window.
+\section{Method}
+Two distinct research bots received the same 3 observations in separate fresh sessions. Each selected the Rust descriptive statistics tool. The verifier compared its pinned inputs and output with the worker's execution record.
+\section{Results}
+Both executions returned a mean of 0.75 mV RMS per 32-sample window (range 0.75 to 0.75 mV RMS per 32-sample window). This value fell within the registered tolerance.
+\begin{figure}[ht]\centering\input{figures/observations.tex}\caption{Observations in input order. The vertical axis spans 0.75 to 0.75 mV RMS per 32-sample window.}\end{figure}
+\section{Scope}
+This reproduces execution of the same numerical method on identical inputs. It does not test an independent numerical implementation or the origin of the observations.
+
+\end{document}

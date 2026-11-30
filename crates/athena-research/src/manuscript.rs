@@ -148,6 +148,15 @@ fn compile_tex(dir: &Path, engine: &str) -> Result<Vec<u8>> {
             }
         }
     }
+    if engine == "pdflatex" {
+        for aux in ["manuscript.aux", "manuscript.log", "manuscript.out"] {
+            match fs::remove_file(dir.join(aux)) {
+                Ok(()) => (),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+                Err(err) => return Err(io(err)),
+            }
+        }
+    }
     let path = dir.join("manuscript.pdf");
     let m = fs::symlink_metadata(&path).map_err(io)?;
     if !m.is_file() || m.len() > 8 * 1024 * 1024 {

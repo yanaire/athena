@@ -8,6 +8,7 @@ pub mod engineering;
 pub mod extensions;
 mod files;
 pub mod http_mcp;
+pub mod knowledge;
 pub mod measurement;
 pub mod migration;
 pub mod publication;

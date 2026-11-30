@@ -1,0 +1,42 @@
+{
+  "hypothesis_supported": true,
+  "input": {
+    "media_type": "application/json",
+    "name": "experiment-plan.json",
+    "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+    "run": null,
+    "session": null,
+    "sha256": "a32cfe501d75954501a8bb17625f20e733315c5b4b14a68e8649325ff30eb0a4",
+    "size": 899,
+    "version": 1
+  },
+  "reproduced": true,
+  "reviewer": {
+    "bot": "reviewer",
+    "call": "ollama-call-0-0",
+    "result": {
+      "count": 3,
+      "max": 0.75,
+      "mean": 0.75,
+      "min": 0.75
+    },
+    "revision": 1,
+    "run": "997e7e60-b63c-4ac4-a145-c92789897186-review-run",
+    "session": "997e7e60-b63c-4ac4-a145-c92789897186-review",
+    "task": "997e7e60-b63c-4ac4-a145-c92789897186-review-task"
+  },
+  "worker": {
+    "bot": "analyst",
+    "call": "ollama-call-0-0",
+    "result": {
+      "count": 3,
+      "max": 0.75,
+      "mean": 0.75,
+      "min": 0.75
+    },
+    "revision": 1,
+    "run": "997e7e60-b63c-4ac4-a145-c92789897186-measure-run",
+    "session": "997e7e60-b63c-4ac4-a145-c92789897186-measure",
+    "task": "997e7e60-b63c-4ac4-a145-c92789897186-measure-task"
+  }
+}

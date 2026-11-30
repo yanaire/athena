@@ -13,7 +13,7 @@ test('Engineering IPC is registered and admitted by the native window capability
   const handlers = fs.readFileSync(path.join(tauri, 'src/main.rs'), 'utf8');
   const acl = fs.readFileSync(path.join(tauri, 'permissions/native.toml'), 'utf8');
   for (const command of ['native_engineering_catalog', 'native_engineering_configure', 'native_engineering_status',
-    'native_engineering_submit', 'native_engineering_chat', 'native_publication_png']) {
+    'native_engineering_submit', 'native_engineering_chat', 'native_publication_figure']) {
     assert.ok(handlers.includes('::' + command + ','), command);
     assert.ok(acl.includes('"' + command + '"'), command);
   }
@@ -437,6 +437,12 @@ test('native bot focus stays independent of delegation scope, member choices and
     onModeChange: value => { snapshot = { ...snapshot, teamMode: value }; api.update(snapshot); }
   });
   api.update(snapshot);
+  const active = {...snapshot, tasks:[{id:'r',runId:'r',botId:'chief',mode:'team',status:'running'}]};
+  api.update(active);
+  assert.doesNotMatch(root.querySelector('#ac-sidebar-team [data-art-bot="chief"]').textContent,/Coordinating/);
+  api.update({...active,tools:[{runId:'r',name:'delegate_team',members:[{botId:alice.id}]}]});
+  assert.match(root.querySelector('#ac-sidebar-team [data-art-bot="chief"]').textContent,/Coordinating/);
+  api.update(snapshot);
   const select = root.querySelector('#ac-mode-select');
   assert.deepEqual(Array.from(select.options, option => option.textContent), ['This bot only', 'Allow team delegation']);
   assert.equal(select.value, 'team');
@@ -534,19 +540,28 @@ test('Scoped research evidence, selected manuscript editions, palette focus and 
   const root = win.document.getElementById('athena-codex');
   const scope = {projectId:'project-rc',sessionId:'session-a'};
   const knowledge = win.AthenaKnowledge.mount(root.querySelector('#knowledge-slot'), { projectId: scope.projectId });
+  root.querySelector('[name="note-title"]').value = 'Operator calibration note';
+  root.querySelector('[name="note-body"]').value = 'Measurements use millivolts.';
+  root.querySelector('.akn-note-form').dispatchEvent(new win.Event('submit', { bubbles:true, cancelable:true }));
+  const operatorNote = knowledge.getState().sources.find(source => source.title === 'Operator calibration note');
+  assert.ok(operatorNote);
   const unrelated = {createdBy:{projectId:'other'},title:'Unrelated work'};
   const book = {createdBy:scope,title:'Windowing method',level:'observation'};
   const report = {plan:{objective:'Analyze selected signal',stages:['Measure RMS']}};
   const hyra = win.AthenaHyraWorkspace.mount(root.querySelector('#hyra-slot'), {
-    getSnapshot: () => scope, getResearchFlow: () => ({...scope,report}),
+    getSnapshot: () => scope, getResearchFlow: () => ({...scope,report}), getKnowledgeState: () => knowledge.getState(),
     getResearchState: () => ({...scope,snapshot:{schemaVersion:1,projectId:scope.projectId,books:[unrelated,book]}})
   });
   assert.match(root.querySelector('#hyra-slot').textContent,/Analyze selected signal/);
   hyra.setTab('books');
   assert.match(root.querySelector('#hyra-slot').textContent,/Windowing method/);
-  assert.doesNotMatch(root.querySelector('#hyra-slot').textContent,/Unrelated work/);
+  assert.match(root.querySelector('#hyra-slot').textContent,/Project sources.*Operator calibration note/);
+  assert.doesNotMatch(root.querySelector('#hyra-slot').textContent,/Unrelated work|RC low-pass filter · Brief/);
   hyra.update({...scope,sessionId:'session-b'});
   assert.doesNotMatch(root.querySelector('#hyra-slot').textContent,/Windowing method/);
+  assert.match(root.querySelector('#hyra-slot').textContent,/Operator calibration note/);
+  hyra.update({projectId:'other',sessionId:'another-session'});
+  assert.doesNotMatch(root.querySelector('#hyra-slot').textContent,/Operator calibration note/);
   hyra.destroy();
 
   let expanded = false;
@@ -647,10 +662,11 @@ test('Native publication actions bind measurements, mission approval, writing an
     [source,{papers:[]}]
   ];
   const capabilities = {numericMission:true,emgAnalysis:true,paperWriting:true,paperExport:true};
-  const bots = ['overall','mission','worker','reviewer'].map(role => ({project:projectId,id:role,name:role,role,enabled:true}));
-  let selected = sessionId, changes = 0;
+  const bots = [['chief','overall'],['engineering-bot','mission'],['data-analyst','worker'],['research-verifier','reviewer'],['paper-explorer','worker']].map(([id,role])=>({project:projectId,id,name:id,role,enabled:true,revision:1}));
+  let workflowBots;
+  let selected = sessionId, changes = 0, timeoutSeconds = 45, maxTokens = 1024;
   const result = win.AthenaNativeResults.mount(host,{
-    getContext:() => ({projectId,sessionId:selected,bots,capabilities}),failure:e=>e.message,onCommitted:()=>changes++,
+    getContext:() => ({projectId,sessionId:selected,bots,workflowBots,capabilities,timeoutSeconds,maxTokens}),failure:e=>e.message,onCommitted:()=>changes++,
     invoke:async (name,args) => {
       calls.push({name,args});
       if (name === 'publication_list') return {editions:catalog.map(([r])=>r)};
@@ -659,6 +675,13 @@ test('Native publication actions bind measurements, mission approval, writing an
         return {receipt,text:typeof body === 'string' ? body : JSON.stringify(body),truncated:false};
       }
       assert.equal(args.projectId,projectId); assert.equal(args.sessionId,sessionId);
+      if (name === 'numeric_mission' || name === 'paper_write') {
+        assert.equal(args.timeoutSeconds,timeoutSeconds);
+        assert.equal(args.maxTokens,maxTokens);
+      } else {
+        assert.ok(!Object.hasOwn(args,'timeoutSeconds'));
+        assert.ok(!Object.hasOwn(args,'maxTokens'));
+      }
       if (name === 'emg_analyze') return {input:csv,metrics,figure:edition('emg-condition-rms.svg','image/svg+xml'),
         windows:edition('emg-windows.csv','text/csv'),verification:edition('emg-computation-check.json'),summary:edition('emg-summary.txt','text/plain')};
       if (name === 'numeric_mission') return args.action.kind==='plan_emg' ? plan :
@@ -686,13 +709,23 @@ test('Native publication actions bind measurements, mission approval, writing an
   await click('Open emg-metrics.json · v1');
   field('Condition').value='A'; field('Research goal').value='Compare RMS';
   field('Expected mean window RMS (mV)').value='2'; field('Tolerance (mV)').value='0.1';
-  field('Worker').value='worker'; field('Independent reviewer').value='reviewer';
+  assert.equal(field('Worker').value,'data-analyst'); assert.equal(field('Independent reviewer').value,'research-verifier');
+  field('Worker').value='paper-explorer'; field('Worker').dispatchEvent(new win.Event('change'));
+  field('Worker').dispatchEvent(new win.Event('focus')); assert.equal(field('Worker').value,'paper-explorer');
+  workflowBots=bots.filter(bot=>bot.id==='paper-explorer');
+  await click('Register hypothesis'); assert.equal(calls.filter(c=>c.name==='numeric_mission').length,0);
+  workflowBots=undefined; field('Independent reviewer').dispatchEvent(new win.Event('focus'));
   await click('Register hypothesis');
   assert.equal(calls.at(-1).args.action.source.name,metrics.name);
   await click('Open experiment-plan.json · v1');
-  field('Mission title').value='Review signal'; field('Overall coordinator').value='overall'; field('Mission planner').value='mission';
+  field('Mission title').value='Review signal'; assert.equal(field('Overall coordinator').value,'chief'); assert.equal(field('Mission planner').value,'engineering-bot');
+  assert.equal(field('Mission time budget in seconds').value,'45');
+  assert.equal(field('Mission time budget in seconds').max,'45');
+  field('Mission time budget in seconds').value = '30';
   await click('Request mission proposal');
   assert.equal(calls.at(-1).args.action.kind,'propose');
+  assert.equal(calls.at(-1).args.action.timeout_seconds,30);
+  timeoutSeconds=25; maxTokens=512;
   assert.ok(![...host.querySelectorAll('button')].some(b=>b.textContent==='Run approved experiment'));
   field('Reason for approval').value='Review the registered condition';
   await click('Approve this proposal');
@@ -700,7 +733,7 @@ test('Native publication actions bind measurements, mission approval, writing an
   await click('Run approved experiment');
   assert.equal(calls.at(-1).args.action.kind,'run');
   await click('Open recorded checkpoint');
-  field('Manuscript title').value='EMG results'; field('Planner').value='mission'; field('Writer').value='worker'; field('Reviewer').value='reviewer';
+  field('Manuscript title').value='EMG results'; assert.equal(field('Planner').value,'chief'); assert.equal(field('Writer').value,'paper-explorer'); assert.equal(field('Reviewer').value,'research-verifier'); assert.equal(field('Figure author').value,'');
   await click('Load project editions');
   field('discovery-crossref.json · v1').checked = true;
   await click('Write and review manuscript');
@@ -716,4 +749,39 @@ test('Native publication actions bind measurements, mission approval, writing an
   result.show(projectId,true,true,false,false);
   await turn();
   assert.equal(host.querySelector('.ac-research-actions'),null);
+});
+
+test('workflow continuation requires the exact edition and keeps the originating chat run through replay', () => {
+  const win = createWindow();
+  loadScript(win,'ui/engine-adapter.js');
+  const projectId = 'emg';
+  const receipt = (name,version) => ({project:projectId,name,version,sha256:'a'.repeat(64),size:12,session:null,run:null,media_type:'application/json'});
+  const metrics = receipt('emg-metrics.json',3), source = {...receipt('recording.csv',2),media_type:'text/csv'};
+  const checkpoint = receipt('mission-bf27820a-0494-4769-b1ac-84bc8657c50b-1-checkpoint.json',1);
+  const project = events => {
+    const projector = win.AthenaEngineAdapter.createNativeV1Projector({projectId,sessionId:'sess-m1-001'});
+    for (const event of events) assert.ok(projector.apply(event).applied,event.kind);
+    return JSON.parse(JSON.stringify(projector.getState()));
+  };
+  const emg = [
+    makeEvent(1,'run.started',{message:'Compare the synthetic EMG conditions.'}),
+    makeEvent(2,'workflow.started',{stage:'emg_analysis',source:{name:source.name,version:source.version,sha256:source.sha256}}),
+    makeEvent(3,'run.completed',{workflowReceipt:{editions:[metrics,source],next:{kind:'register_hypothesis',receipt:metrics}}}),
+  ];
+  const extra = {run_id:'numeric-result',task_id:'numeric-result'};
+  const follow = (next,kind='run.completed') => project([...emg,makeEvent(4,'run.started',{message:'Run the approved experiment.'},extra),
+    makeEvent(5,kind,{workflowReceipt:{editions:[checkpoint],next}},extra)]);
+  const next = {kind:'continue_manuscript',receipt:checkpoint,analysis:metrics};
+  const saved = follow(next);
+  assert.equal(saved.messages[0].workflow.source.name,source.name);
+  assert.equal(saved.artifacts[0].runId,saved.messages[0].runId);
+  assert.equal(saved.artifacts[1].next,undefined);
+  assert.deepEqual(saved.artifacts[2].next,next);
+  assert.equal(saved.artifacts[2].runId,extra.run_id);
+  assert.deepEqual(follow(next),saved);
+  for (const invalid of [{...next,receipt:{...checkpoint,version:2}}, {...next,analysis:{...metrics,project:'other'}},
+      {...next,kind:'run_approved'}, {...next,kind:'unknown'}]) {
+    assert.equal(follow(invalid).artifacts[2].next,undefined);
+  }
+  assert.equal(follow(next,'run.cancelled').artifacts.length,2);
 });

@@ -1,12 +1,9 @@
 use super::{edition, signal_cancellation, write_json, Scope};
 use athena_core::EngineError;
 use athena_storage::{publication::Receipt, DesktopStore};
-use athena_tooling::{
-    code_mode::{self, CodeJob, CSV, READ},
-    pinned_text,
-};
+use athena_tooling::code_mode::{self, CodeJob, CSV, READ};
 use clap::Subcommand;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{collections::BTreeMap, path::PathBuf};
 
 #[derive(Subcommand)]
@@ -158,26 +155,7 @@ pub(super) async fn execute(command: Command) -> Result<(), EngineError> {
                 },
                 cancel.clone(),
                 |pin, arguments| match pin.id.as_str() {
-                    READ => {
-                        let map = arguments
-                            .as_object()
-                            .filter(|args| args.len() == 2)
-                            .ok_or_else(denied)?;
-                        let edition = map
-                            .get("edition")
-                            .and_then(Value::as_str)
-                            .ok_or_else(denied)?;
-                        let sha256 = map
-                            .get("sha256")
-                            .and_then(Value::as_str)
-                            .ok_or_else(denied)?;
-                        let (receipt, bytes) = grants
-                            .get(edition)
-                            .filter(|(receipt, _)| receipt.sha256 == sha256)
-                            .ok_or_else(denied)?;
-                        let text = pinned_text(bytes.clone(), sha256)?;
-                        Ok(json!({"receipt":receipt,"text":text}))
-                    }
+                    READ => code_mode::read_granted(arguments, &grants),
                     CSV => code_mode::summarize_csv(arguments),
                     _ => Err(denied()),
                 },

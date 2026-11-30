@@ -19,6 +19,7 @@ pub enum ProviderKind {
     DeepSeek,
     Xai,
     Groq,
+    Mistral,
     LlamaCpp,
     LmStudio,
     MlxLm,
@@ -38,6 +39,7 @@ impl ProviderKind {
         "deepseek",
         "xai",
         "groq",
+        "mistral",
         "llama-cpp",
         "lm-studio",
         "mlx-lm",
@@ -60,6 +62,7 @@ impl FromStr for ProviderKind {
             "deepseek" => Self::DeepSeek,
             "xai" => Self::Xai,
             "groq" => Self::Groq,
+            "mistral" => Self::Mistral,
             "llama-cpp" => Self::LlamaCpp,
             "lm-studio" => Self::LmStudio,
             "mlx-lm" | "mlx" => Self::MlxLm,
@@ -124,7 +127,7 @@ impl ConfiguredProvider {
                 Some(read_key(api_key_env.ok_or_else(|| {
                     EngineError::new(
                         "invalid_credentials",
-                        "Choose the provider API key explicitly with --api-key-env",
+                        "Specify the name of the host environment variable holding this provider’s API key",
                     )
                 })?)?)
             } else {
@@ -153,15 +156,12 @@ impl ConfiguredProvider {
             }
             ProviderKind::OpenAiCompatible => {
                 let endpoint = endpoint.ok_or_else(|| {
-                    EngineError::new(
-                        "invalid_endpoint",
-                        "Specify the Chat Completions API base with --endpoint",
-                    )
+                    EngineError::new("invalid_endpoint", "Specify the Chat Completions API base")
                 })?;
                 if api_key_env.is_some() != api_key_origin.is_some() {
                     return Err(EngineError::new(
                         "invalid_credentials",
-                        "Provide both --api-key-env and --api-key-origin to authorize a compatible bearer token.",
+                        "Specify both the key variable name and its authorized HTTPS origin.",
                     ));
                 }
                 let token = api_key_env.map(read_key).transpose()?;
@@ -177,13 +177,13 @@ impl ConfiguredProvider {
                 let endpoint = endpoint.ok_or_else(|| {
                     EngineError::new(
                         "invalid_endpoint",
-                        "Specify the Azure resource origin or /openai/v1 base with --endpoint",
+                        "Specify the Azure resource origin or /openai/v1 base",
                     )
                 })?;
                 let Some((key_env, origin)) = api_key_env.zip(api_key_origin) else {
                     return Err(EngineError::new(
                         "invalid_credentials",
-                        "Provide --api-key-env and --api-key-origin for the Azure resource API key",
+                        "Specify the Azure resource key variable and its authorized HTTPS origin",
                     ));
                 };
                 OpenAiCompatible::for_azure(endpoint, origin, &read_key(key_env)?)
@@ -193,6 +193,7 @@ impl ConfiguredProvider {
             ProviderKind::DeepSeek => compatible(ChatCompletionsPreset::DeepSeek),
             ProviderKind::Xai => compatible(ChatCompletionsPreset::Xai),
             ProviderKind::Groq => compatible(ChatCompletionsPreset::Groq),
+            ProviderKind::Mistral => compatible(ChatCompletionsPreset::Mistral),
             ProviderKind::LlamaCpp => compatible(ChatCompletionsPreset::LlamaCpp),
             ProviderKind::LmStudio => compatible(ChatCompletionsPreset::LmStudio),
             ProviderKind::MlxLm => compatible(ChatCompletionsPreset::MlxLm),
@@ -206,7 +207,7 @@ impl ConfiguredProvider {
                 let key = read_key(api_key_env.ok_or_else(|| {
                     EngineError::new(
                         "invalid_credentials",
-                        "Choose the provider API key explicitly with --api-key-env.",
+                        "Specify the name of the host environment variable holding this provider’s API key.",
                     )
                 })?)?;
                 match kind {

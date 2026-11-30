@@ -1,0 +1,1018 @@
+{
+  "checkout": "13d952bc5de6d4d6d6819bf62afcc65fc2ddc433",
+  "tree": "cb55fd8690a6ac3511fded3ed7c9ea1363621b62",
+  "trackedChanges": [
+    "athena-backend-handoff/athena-codex-ui/qa/integration-results.json",
+    "athena-backend-handoff/athena-codex-ui/qa/native-desktop-browser-test.mjs",
+    "athena-backend-handoff/athena-codex-ui/qa/workspace-visual-test.mjs",
+    "crates/athena-cli/src/migration_cmd.rs",
+    "crates/athena-runtime/src/lib.rs",
+    "crates/athena-storage/src/desktop.rs",
+    "crates/athena-storage/src/migration.rs",
+    "crates/athena-storage/src/publication.rs",
+    "docs/integration/acceptance-report.md",
+    "docs/integration/implementation-status.md"
+  ],
+  "browser": "156.0.8078.79",
+  "environment": "linux-x64",
+  "previewSha256": "bbde7fe0fea7194679d4fbe7bff47411047df369f9aff5d0b5fd30cd5061d63f",
+  "entry": "athena-preview.html",
+  "host": "real Node/Pi host, controlled local model, generated CSV/RC results",
+  "capture": "Playwright Chromium",
+  "screenshots": [
+    {
+      "file": "light-1366x768-conversation.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "conversation",
+      "sha256": "748ee497abf755bda7b1533a7d0a01fdfb77cf32379d5d4eca1f7b44751aafa0"
+    },
+    {
+      "file": "light-1366x768-team.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "team",
+      "sha256": "1844277118b45579edb92648ae56b23bcb88401c2d783df71b050bd0470385a2"
+    },
+    {
+      "file": "light-1366x768-flow.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "flow",
+      "sha256": "915af06292cb0ac955876ba195b41ac1fec900d70c7f1172505a5a901a5686d7"
+    },
+    {
+      "file": "light-1366x768-results.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "results",
+      "sha256": "046e11ed6a05d7a95391a4c4c942be2a0cb675b08b336a161dbbb7cadc6e4737"
+    },
+    {
+      "file": "light-1366x768-tools.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "tools",
+      "sha256": "28f28c85abb9f5a421d7b7197cad9a86ae8e15e6cfc7deb0b32ef1317ecbc14b"
+    },
+    {
+      "file": "light-1366x768-manuscript.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "manuscript",
+      "sha256": "9ff4c0e876574bb6d4f48556322643b0ba079eb33f2dc50ebe9f0aa1812f3e40"
+    },
+    {
+      "file": "light-1366x768-manuscript-expanded.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "manuscript-expanded",
+      "sha256": "84e8c0cc3ac906a39053412ed22f940e373f3df0b264774102ba23ff57ab4dc2"
+    },
+    {
+      "file": "light-1366x768-engineering.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "engineering",
+      "sha256": "605c06749172c10020093eccd8986ef36b5ed085b789a85baa60d8bf66666a75"
+    },
+    {
+      "file": "light-1366x768-provider-settings.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "provider-settings",
+      "sha256": "7c0c4bca2c44338ba25d5925a0df59eacc37b7ffc23d58082c43164aa9861c69"
+    },
+    {
+      "file": "light-1366x768-marketplace.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "marketplace",
+      "sha256": "9d0c2bc97ffb8e0d2c8647c96a779482c30cad9a42e1df75ba141eb71358dfc3"
+    },
+    {
+      "file": "light-1366x768-scheduler.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "scheduler",
+      "sha256": "feef76396ce6eb5e7a0e03649a72de4aeca03e783e775d865974c34f7315a755"
+    },
+    {
+      "file": "light-1366x768-command-palette.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "screen": "command-palette",
+      "sha256": "00244dea485ee61eef9eaff5926309df1c0e5a65fb913daece55143984c33523"
+    },
+    {
+      "file": "dark-1366x768-conversation.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "conversation",
+      "sha256": "7a5c9917ec0f7217bd0bfc14645236f96d52572c0b5e6ee0a24a238042e7aa7d"
+    },
+    {
+      "file": "dark-1366x768-team.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "team",
+      "sha256": "190755c73909fbd1c3b3e212d1f9806e5e2f56fd257a57e46f38dc3f29270408"
+    },
+    {
+      "file": "dark-1366x768-flow.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "flow",
+      "sha256": "473a0c017b4e1f0e204779fa19e6f7c9b65bb05f26fa99cb1f71b5e9307553a9"
+    },
+    {
+      "file": "dark-1366x768-results.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "results",
+      "sha256": "d9fd742378f53d9d3f6ffd54516d71b78eb9788fd2644ec9a2193dfe17c66706"
+    },
+    {
+      "file": "dark-1366x768-tools.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "tools",
+      "sha256": "b2d9746c13df99ead35bf2a72b69102d07aa0a033513ef9634c1f20a20609544"
+    },
+    {
+      "file": "dark-1366x768-manuscript.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "manuscript",
+      "sha256": "149f09a7c926e3ce880b5a296f985c044bb8918a0bb9934ca59bd875a52be240"
+    },
+    {
+      "file": "dark-1366x768-manuscript-expanded.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "manuscript-expanded",
+      "sha256": "c3d50c8d0e00e1814719b065e10d6e4376349064f8c69bc9c5e91f7e9e50aa85"
+    },
+    {
+      "file": "dark-1366x768-engineering.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "engineering",
+      "sha256": "9614bab733a8b5b6695544c827c48881a22c3470a41b7352cb3359d3317754b0"
+    },
+    {
+      "file": "dark-1366x768-provider-settings.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "provider-settings",
+      "sha256": "3f4d15a853f012de3a1408719655d459b88770f938d9dd2c5927aa20a037482b"
+    },
+    {
+      "file": "dark-1366x768-marketplace.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "marketplace",
+      "sha256": "4f72afb674c739aae793862b7c51432887ea6406a4145eb16ecff8670aa5b32d"
+    },
+    {
+      "file": "dark-1366x768-scheduler.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "scheduler",
+      "sha256": "86138c35bb30847380df1a846c8cad7ead49d089cd645ec99bcc1f2f64c9cb87"
+    },
+    {
+      "file": "dark-1366x768-command-palette.png",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "screen": "command-palette",
+      "sha256": "e9d549bca34f1ad6b6c6c5937013880c93df4d93640a4e28e409ffb3c4739bab"
+    },
+    {
+      "file": "light-1440x900-conversation.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "conversation",
+      "sha256": "799d32caa203d2294c3e492c48d21f6fbaa2c787e3ef94f3db4e06480b2598dc"
+    },
+    {
+      "file": "light-1440x900-team.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "team",
+      "sha256": "4e775317c7c3dcde03783031f532feff376010be2c636203ac317876b424f280"
+    },
+    {
+      "file": "light-1440x900-flow.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "flow",
+      "sha256": "c2b951a2297846d3ada4d090c043bda7392c94413a55873060b4c0dccece45e7"
+    },
+    {
+      "file": "light-1440x900-results.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "results",
+      "sha256": "df87f2effad2ec0f60ac77f48a00da43f491ebc29268b97385500bef39e38f62"
+    },
+    {
+      "file": "light-1440x900-tools.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "tools",
+      "sha256": "9c74130902d015ec4216ac5009544636e699d8e25b70fe4743899b719464af36"
+    },
+    {
+      "file": "light-1440x900-manuscript.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "manuscript",
+      "sha256": "41b9d12610dc9db99c93e0f53d8b98bc403ffc7ec2f9e52928bc950ed3e933b6"
+    },
+    {
+      "file": "light-1440x900-manuscript-expanded.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "manuscript-expanded",
+      "sha256": "620e8fde53eb6722140d5fdc254270ed6bc4b475071f3c9dba8b378a96dab4e0"
+    },
+    {
+      "file": "light-1440x900-engineering.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "engineering",
+      "sha256": "8b8df9ee28b09e817bb18c07bf67ab035f475efd4f9c60505911fbe85043dfb9"
+    },
+    {
+      "file": "light-1440x900-provider-settings.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "provider-settings",
+      "sha256": "a2de1818ba82ff0e143b2bf770ec237d917143f1ab2131d6bcd6290211dec06f"
+    },
+    {
+      "file": "light-1440x900-marketplace.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "marketplace",
+      "sha256": "e19cd79af2aabc99470dae9b8692c17bcee71f244538277c443fb6465a963c8a"
+    },
+    {
+      "file": "light-1440x900-scheduler.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "scheduler",
+      "sha256": "268c2ad14ae90e2a85ad54b17ad5bc4168cad47da88d488c4452d84b649ed20b"
+    },
+    {
+      "file": "light-1440x900-command-palette.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "screen": "command-palette",
+      "sha256": "a916b9ed3622e75948888c15d80ca603758f652a4dafaf79f30a3635fe2adff5"
+    },
+    {
+      "file": "dark-1440x900-conversation.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "conversation",
+      "sha256": "763f945de20184bf34af01856429dc83cb8779e6e4cc6d62ac9dfd717095ad1b"
+    },
+    {
+      "file": "dark-1440x900-team.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "team",
+      "sha256": "8f97148ccacd5b63981c0938c11bd9cbeef3b7697ea57e424d72850fd2650158"
+    },
+    {
+      "file": "dark-1440x900-flow.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "flow",
+      "sha256": "dda534f59d6aa3427b45efdad1c84e643b89939d5c2f8a6be23333e3a2bac442"
+    },
+    {
+      "file": "dark-1440x900-results.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "results",
+      "sha256": "e44c9c37b1e92add3573539beea4df0872630e38f5a9e102b725bfab7c603ac6"
+    },
+    {
+      "file": "dark-1440x900-tools.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "tools",
+      "sha256": "338acb18ead0eec00136a9e81e2e4d7868187cd6ed87959ae98405a3f9708473"
+    },
+    {
+      "file": "dark-1440x900-manuscript.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "manuscript",
+      "sha256": "b38d02e95c5e9a89c25b5908a9f70913bfd26eb43fb0951859a5e545726c6f0f"
+    },
+    {
+      "file": "dark-1440x900-manuscript-expanded.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "manuscript-expanded",
+      "sha256": "1dd7dd540a65d5012d5215ddf5deebd4a919f20981774fad3be3ad5447947279"
+    },
+    {
+      "file": "dark-1440x900-engineering.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "engineering",
+      "sha256": "957f113c0f19bfe1901950c00f668976bf031848276e9df0461fb079371f4b62"
+    },
+    {
+      "file": "dark-1440x900-provider-settings.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "provider-settings",
+      "sha256": "66ce9de020ab1b7927608cdbc8acd2bfaa66f22847b6a34a9f2dd9fa3a55630b"
+    },
+    {
+      "file": "dark-1440x900-marketplace.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "marketplace",
+      "sha256": "5c39b19039ebf5b5671aa9735c502d3a0752c1df469c0aeed7b94804c2d06551"
+    },
+    {
+      "file": "dark-1440x900-scheduler.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "scheduler",
+      "sha256": "6e5ad7df10c10ca7de404d5f4fe60071d45ae02f0c2659694958f4bfa3f903a4"
+    },
+    {
+      "file": "dark-1440x900-command-palette.png",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "screen": "command-palette",
+      "sha256": "c10c4363a3f6efe9526d31780a018291601cf5df3ed96f8ac7d90d508e87293d"
+    },
+    {
+      "file": "light-1920x1080-conversation.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "conversation",
+      "sha256": "cc66c2569c6e77b7e945e8936e2b441ff13a673da75e43566eaf1d31d0823521"
+    },
+    {
+      "file": "light-1920x1080-team.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "team",
+      "sha256": "9c926d52bc0b8b1ee84c792663017f576606632c4ca22e63ca3e5a62cc2ef633"
+    },
+    {
+      "file": "light-1920x1080-flow.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "flow",
+      "sha256": "9d68a15b010120d58c9dda1fa9d2a3d1fd61cf5ed55b634f433d054d7b7d808a"
+    },
+    {
+      "file": "light-1920x1080-results.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "results",
+      "sha256": "86918b6dc19e3c16a116f516760e44e8e88e96f643aefe4507d7cc15e30dcebb"
+    },
+    {
+      "file": "light-1920x1080-tools.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "tools",
+      "sha256": "7331e97c556380cda4b91024635c922b06a21464e9acc66c7a004377c2b4a196"
+    },
+    {
+      "file": "light-1920x1080-manuscript.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "manuscript",
+      "sha256": "bfb49cad475abc45d895a0e4ed3fac2bfb813d606b3a736eb2bdc6b20440e265"
+    },
+    {
+      "file": "light-1920x1080-manuscript-expanded.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "manuscript-expanded",
+      "sha256": "9f0a9ca7746b8425a6f30f2f52bac763c9aae2692ee83768585d3334fdb4a3cd"
+    },
+    {
+      "file": "light-1920x1080-engineering.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "engineering",
+      "sha256": "8631e67765182b099974414a400f3e6451156cc5492b1fad6442b79a81daf5f1"
+    },
+    {
+      "file": "light-1920x1080-provider-settings.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "provider-settings",
+      "sha256": "9c8ad6fda6f45f9e0436b23e9a7bc25d656843da4126c3d9cdd81814d521c8c3"
+    },
+    {
+      "file": "light-1920x1080-marketplace.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "marketplace",
+      "sha256": "4fd660b39e711e96c5a2bd50fdf96c46d6129c78bc5116ad0059641bbdc38c1a"
+    },
+    {
+      "file": "light-1920x1080-scheduler.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "scheduler",
+      "sha256": "3860c2ff795d99ea2f6f741638aff5a6ce5c09bc7b308d54aa224b74957e9b91"
+    },
+    {
+      "file": "light-1920x1080-command-palette.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "screen": "command-palette",
+      "sha256": "5f35b17f220187e98be20fd09b24da52fd8b041c7dff81e0284a2ac708c56d6b"
+    },
+    {
+      "file": "dark-1920x1080-conversation.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "conversation",
+      "sha256": "78799fabb6d502053b543a898ba0380c1868f46a6464676df5cca246f880e946"
+    },
+    {
+      "file": "dark-1920x1080-team.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "team",
+      "sha256": "0acca47e2c87c34ca4248afe6fee5272c39280acd1ea9256db22ef153a7b4229"
+    },
+    {
+      "file": "dark-1920x1080-flow.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "flow",
+      "sha256": "3b80fbea81520caba4949217740379b26b912cbd5b4b981b07dc0a6a1fb45e40"
+    },
+    {
+      "file": "dark-1920x1080-results.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "results",
+      "sha256": "a651057836b929b3a5c0be7efcc319237f0c2001b8dfae5763e436cbf4942821"
+    },
+    {
+      "file": "dark-1920x1080-tools.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "tools",
+      "sha256": "0ffb8e260a393405984d9cb64e90b6acb764be3796a18ddbf4d0c3998a257c24"
+    },
+    {
+      "file": "dark-1920x1080-manuscript.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "manuscript",
+      "sha256": "06278e4fc667bfb04badb4c2815448dfc813e64c40f2d7c3f8243b24b3e7a2e1"
+    },
+    {
+      "file": "dark-1920x1080-manuscript-expanded.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "manuscript-expanded",
+      "sha256": "e12e9de33b61c7e3002fc21840ce38229d52fcd5b5eddbc8a463395d26dd9739"
+    },
+    {
+      "file": "dark-1920x1080-engineering.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "engineering",
+      "sha256": "613fedd827f297264290f31220d4b6c8e7e24227061006e3cfeb590f441bc1a3"
+    },
+    {
+      "file": "dark-1920x1080-provider-settings.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "provider-settings",
+      "sha256": "6ee5bf0ee969b1fad9fdbb0c54f2800b37e72cf101b32409661ca907a55f5aeb"
+    },
+    {
+      "file": "dark-1920x1080-marketplace.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "marketplace",
+      "sha256": "b9c9a8edc3c0c018e511fc5bf1124c06da9dc61d6cd24ea9787f65d6ec9765df"
+    },
+    {
+      "file": "dark-1920x1080-scheduler.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "scheduler",
+      "sha256": "0fa38a3b0bd77bb8d0f6d5ee09357f37973098d3566c9feb5af6db889e6be1b3"
+    },
+    {
+      "file": "dark-1920x1080-command-palette.png",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "screen": "command-palette",
+      "sha256": "3dad5094dcf9de695ffd09473b2e97b2ac2dd456d561b48e69a2c530a8165fbc"
+    },
+    {
+      "file": "light-760x900-conversation.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "conversation",
+      "sha256": "31831a00e3afad73163861031cc1c9a9061a2f05372fecedfdbfc4ec5feebaff"
+    },
+    {
+      "file": "light-760x900-team.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "team",
+      "sha256": "672497382ebf7032921080c4ef1c735fcc3d1f3666e267d9194d5caa7d6e162c"
+    },
+    {
+      "file": "light-760x900-flow.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "flow",
+      "sha256": "a4ada1f6dae5e081cd62547119919b045d7d22fc923d0910ff6784d9f7483c77"
+    },
+    {
+      "file": "light-760x900-results.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "results",
+      "sha256": "91246770858cb808b215949038d795ff6b602c135d7b1d75ae750960b1ab9657"
+    },
+    {
+      "file": "light-760x900-tools.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "tools",
+      "sha256": "75f0b135220503d0fbcd8facf54ef5942aa0ae32986d7e835740b1275ad5efeb"
+    },
+    {
+      "file": "light-760x900-manuscript.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "manuscript",
+      "sha256": "f30e3ee9b0f50f0e2548ac820fbc64b13f7a4225bbfbe1a6ddcc6a91a40fc737"
+    },
+    {
+      "file": "light-760x900-manuscript-expanded.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "manuscript-expanded",
+      "sha256": "8dd4c8fa7da04226ed975d4c118dc8c754009a5922f9dc6aaa12fa09f5310850"
+    },
+    {
+      "file": "light-760x900-engineering.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "engineering",
+      "sha256": "642802c69d48abdbe791fd2f6575fd01b7f398b8eb13133e15f301605baa4608"
+    },
+    {
+      "file": "light-760x900-provider-settings.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "provider-settings",
+      "sha256": "436ff4c57359d872fb63d2da68fb3a12a3a2d83372f90eb3e92df292ce1210f5"
+    },
+    {
+      "file": "light-760x900-marketplace.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "marketplace",
+      "sha256": "9f3d378d58fd1b95682ffe5008327427294aedd52073f22671ec4acba647457d"
+    },
+    {
+      "file": "light-760x900-scheduler.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "scheduler",
+      "sha256": "01308684ae89b3ea007471f48daec282e9daa2e6d7b3cd140a1bea9532e93048"
+    },
+    {
+      "file": "light-760x900-command-palette.png",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "screen": "command-palette",
+      "sha256": "bab48534e4bf020611539a0bfe55e408ca5448acaddbe5fb9080595f8aaf90b4"
+    },
+    {
+      "file": "dark-760x900-conversation.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "conversation",
+      "sha256": "0c1cee169dba9e94af00e2c425f24feb4d87b325a46342929bb74d990827ac6c"
+    },
+    {
+      "file": "dark-760x900-team.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "team",
+      "sha256": "420a0dd5d0444735d674b2ffbc2ab4cfd360e182217c55e830ecdd31187e834c"
+    },
+    {
+      "file": "dark-760x900-flow.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "flow",
+      "sha256": "c27abc72d7638634d75f4d51178a7f3449bb2f386001a9fc254ead19e2ea052b"
+    },
+    {
+      "file": "dark-760x900-results.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "results",
+      "sha256": "d0ae34282c3516a098c93f4f37a94a1fcc12e75c37f9d3a903201200c5faaf4c"
+    },
+    {
+      "file": "dark-760x900-tools.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "tools",
+      "sha256": "629db06b9d097c2bb33a84a74cad79ff9915628ccdf01e95b9c560609ab8dd05"
+    },
+    {
+      "file": "dark-760x900-manuscript.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "manuscript",
+      "sha256": "3bbf7960ec31698b0ca511a9f302c1400f09629000f7ec2b4ccb23bf8b23c936"
+    },
+    {
+      "file": "dark-760x900-manuscript-expanded.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "manuscript-expanded",
+      "sha256": "ac1fbb32cdb10e819433961b7a40326d22d80a4e59af01280e0476d2ad507e96"
+    },
+    {
+      "file": "dark-760x900-engineering.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "engineering",
+      "sha256": "6216fdc78bd006497225a601915ef745bf5cef2c0161dfcc1a65de805cfb9187"
+    },
+    {
+      "file": "dark-760x900-provider-settings.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "provider-settings",
+      "sha256": "8e0a931b3aa492e3509d6268b1e8a2eb92f288c3d2ba7b3ecd192e5729160659"
+    },
+    {
+      "file": "dark-760x900-marketplace.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "marketplace",
+      "sha256": "936bd9bd91be3137f5e2b13ec33c5ff3e3bcbadd0dbbd6387f74fe657eacc820"
+    },
+    {
+      "file": "dark-760x900-scheduler.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "scheduler",
+      "sha256": "fb097c4af1ab3afe4167cb38913927f5d5b62ab9c500b37f1e754ea7882e252d"
+    },
+    {
+      "file": "dark-760x900-command-palette.png",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "screen": "command-palette",
+      "sha256": "4fd8c0f37458f9d0a191b8d407414219ca5c54705276393e045d1f8f1ad331b8"
+    }
+  ],
+  "unavailable": [
+    {
+      "screen": "research-plan",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-experiments",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-verification",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-books",
+      "width": 1366,
+      "height": 768,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-plan",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-experiments",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-verification",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-books",
+      "width": 1366,
+      "height": 768,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-plan",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-experiments",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-verification",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-books",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-plan",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-experiments",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-verification",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-books",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-plan",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-experiments",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-verification",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-books",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-plan",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-experiments",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-verification",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-books",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-plan",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-experiments",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-verification",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-books",
+      "width": 760,
+      "height": 900,
+      "theme": "light",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-plan",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-experiments",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-verification",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    },
+    {
+      "screen": "research-books",
+      "width": 760,
+      "height": 900,
+      "theme": "dark",
+      "reason": "No corresponding research receipt in this CSV/RC session"
+    }
+  ]
+}

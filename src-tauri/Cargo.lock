@@ -205,6 +205,7 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-codegen",
@@ -241,6 +242,7 @@ dependencies = [
 name = "athena-research"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "athena-core",
  "athena-providers",
  "athena-runtime",

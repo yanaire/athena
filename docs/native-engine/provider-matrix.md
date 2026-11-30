@@ -1,5 +1,21 @@
 # Native provider compatibility
 
+The native CLI and desktop use the same Rust adapter resolver. On desktop the trusted launcher chooses the provider and credential binding before Athena starts. The model picker lists that provider's catalog; a selected model is bound to its provider and endpoint for the project. Changing the provider or a compatible server endpoint requires selecting a model again. Bootstrap returns the provider ID. IPC accepts model IDs, and keeps endpoints, environment-variable names and credential values outside the renderer.
+
+| Desktop launcher setting | Purpose |
+| --- | --- |
+| `ATHENA_DESKTOP_ENGINE=native` | Launch the native workspace. Quit other running instances before switching configuration. |
+| `ATHENA_NATIVE_PROVIDER` | Adapter ID from the table below. Defaults to `ollama`. |
+| `ATHENA_NATIVE_PROVIDER_ENDPOINT` | API base for Ollama, a local server, a custom compatible server or an Azure resource. Official provider presets use their fixed origins. `ATHENA_OLLAMA_ENDPOINT` remains the fallback for Ollama. |
+| `ATHENA_NATIVE_API_KEY_ENV` | Name of the host environment variable holding the chosen API key. Supply it only for a provider that accepts credentials. |
+| `ATHENA_NATIVE_API_KEY_ORIGIN` | Separately authorized HTTPS origin for a generic compatible bearer or Azure key. The adapter verifies it against the target before sending requests. |
+
+For example, a desktop using a local OpenAI-compatible server can launch with `ATHENA_NATIVE_PROVIDER=openai-compatible` and `ATHENA_NATIVE_PROVIDER_ENDPOINT=http://127.0.0.1:11434/v1`. For an official OpenAI Responses account, choose `ATHENA_NATIVE_PROVIDER=openai-responses` and `ATHENA_NATIVE_API_KEY_ENV=OPENAI_API_KEY` in a launcher that already holds that API credential. The resolver does not import legacy subscriptions or login tokens.
+
+Native desktop chat streams text through the selected adapter. Tool-enabled desktop turns and delegated teams require model-specific tool attestation. Current hosted and compatible catalogs describe adapter-level capabilities, so those profiles offer text turns. Numeric missions and model-driven manuscript writing currently require native Ollama. Existing bot model overrides under a different provider require an explicitly matching project model. Verified project data, local analysis, existing results and exports retain their own access controls.
+
+The desktop launcher resolver discovered and streamed a response from `athena-qwen-toolcheck:latest` through both Ollama 0.12.3 at `/api/chat` and its `/v1/chat/completions` endpoint on Linux. Repeat the opt-in `live_desktop_model_discovery_and_stream` test with `ATHENA_NATIVE_LIVE_MODEL` and the relevant launcher settings. CI also exercises an in-process desktop host against a local scripted HTTP server. Hosted account access remains unverified.
+
 | Provider selection | Native support | Verification boundary |
 | --- | --- | --- |
 | `ollama` | Loopback native Ollama API. Lists installed local models, reads advertised capabilities, streams text and tools, and reports usage when present. | Local HTTP contract fixtures and a real Ollama inference run. [M1 verification](m1-validation.md) |
@@ -10,6 +26,7 @@
 | `openrouter` | Chat Completions at `https://openrouter.ai/api/v1/`. | Loopback fixtures. Model-specific parameters and reasoning replay vary by upstream. [OpenRouter Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion) |
 | `deepseek` | Chat Completions at `https://api.deepseek.com/`. Disables thinking mode to allow client tool continuations using standard messages. | Loopback fixtures. [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion) · [Thinking mode](https://api-docs.deepseek.com/guides/thinking_mode) |
 | `xai` | Chat Completions at `https://api.x.ai/v1/`. `models` lists all IDs reported by the endpoint. | Loopback fixtures. Responses API parity is pending. [xAI Chat Completions](https://docs.x.ai/developers/rest-api-reference/inference/chat-completions.md) · [Model list](https://docs.x.ai/developers/rest-api-reference/inference/models) |
+| `mistral` | Chat Completions at `https://api.mistral.ai/v1/`. The live `GET /v1/models` catalog selects IDs marked `capabilities.completion_chat`. Accepts string or structured text deltas, fragmented calls, terminal usage and nine-character tool-result IDs. Private thinking blocks stay out of public history. | Loopback protocol fixtures. Hosted account acceptance and reasoning replay remain pending. [Mistral Chat API](https://docs.mistral.ai/api/endpoint/chat) · [Mistral model catalog](https://docs.mistral.ai/api/endpoint/models) |
 | `groq` | Chat Completions at `https://api.groq.com/openai/v1/`. Omits `stream_options` and reads usage from the terminal `x_groq.usage` object. | Loopback fixtures. [Groq API](https://console.groq.com/docs/api-reference) · [Official streaming example](https://github.com/groq/groq-python/blob/main/examples/chat_completion_streaming.py) |
 | `llama-cpp` | Unauthenticated loopback `llama-server` Chat Completions base. Client tools require a suitable model and chat template. | Loopback fixtures. [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) · [Request schema](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/server-schema.cpp) |
 | `lm-studio` | Unauthenticated loopback OpenAI-compatible LM Studio base. Targets LM Studio 0.3.19 or later for streamed usage with tools. | Loopback fixtures. [LM Studio tool streaming](https://lmstudio.ai/docs/developer/openai-compat/tools) · [API changelog](https://lmstudio.ai/docs/developer/api-changelog) |
@@ -31,6 +48,10 @@ athena-native --provider openai-responses --api-key-env OPENAI_API_KEY \
 ```
 
 The adapter streams text and requires a matching `response.completed` event before returning tool calls or reporting a completed turn. It uses terminal input and output token totals, which already include cached input and reasoning output counts. Athena runs client-side functions through its existing local tool policy. Each request uses `store: false`, and the adapter keeps encrypted reasoning and message phase in memory bounded to the admitted native run for the matching tool continuation. Persisted history contains public messages and native tool receipts. Cross-process replay reconstructs public input and function history from the journal. Hosted tools, Codex OAuth, and account-specific retention guarantees are outside this adapter's scope. [Function calling](https://developers.openai.com/api/docs/guides/function-calling) · [Reasoning continuations](https://developers.openai.com/api/docs/guides/reasoning)
+
+### Mistral Chat Completions
+
+Use `athena-native --provider mistral --api-key-env MISTRAL_API_KEY models` to request the account's current chat catalog, or start the desktop with `ATHENA_NATIVE_PROVIDER=mistral` and `ATHENA_NATIVE_API_KEY_ENV=MISTRAL_API_KEY`. The bearer is bound to `https://api.mistral.ai`. The CLI can send tool definitions and continue with tool receipts. Hosted desktop chat uses its text profile. The protocol fixture exercises structured text, reasoning suppression and tool history. Authenticated provider calls, hosted agents, files and private-reasoning replay require separate acceptance. [Mistral function calling](https://docs.mistral.ai/capabilities/function_calling)
 
 ### Azure OpenAI v1
 
@@ -72,7 +93,7 @@ The M0 catalog contains 1,698 entries across 43 registered provider IDs. The lis
 | `meta` | 7 | `openai-responses` | Pending |
 | `minimax` | 4 | `anthropic-messages` | Pending |
 | `minimax-cn` | 4 | `anthropic-messages` | Pending |
-| `mistral` | 34 | `mistral-conversations` | Pending |
+| `mistral` | 34 | `mistral-conversations` | Native named Chat Completions has protocol fixtures. Pinned Pi 1.6.0 uses this protocol label for its own `v1/chat/completions` client. Legacy reasoning, multimodal, account and full catalog parity remain pending. |
 | `moonshotai` | 6 | `openai-completions` | Pending |
 | `moonshotai-cn` | 6 | `openai-completions` | Pending |
 | `nvidia` | 12 | `openai-completions` | Pending |

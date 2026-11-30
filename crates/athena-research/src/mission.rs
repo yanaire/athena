@@ -1,6 +1,6 @@
 //! Bounded operator-approved continuation over existing frozen numeric trials.
 use crate::trial;
-use athena_core::{EngineError, Role};
+use athena_core::{EngineError, ModelDelta, ModelRequest, Provider, Role, TurnEnd};
 use athena_providers::Ollama;
 use athena_runtime::{run_bot_isolated, BotRunInput, CancellationToken, Limits};
 use athena_storage::{
@@ -476,7 +476,7 @@ async fn model_note(
     store: &DesktopStore,
     project: &str,
     manifest: &Manifest,
-    endpoint: &str,
+    provider: &dyn Provider,
     stage: ModelStage<'_>,
     cancel: &CancellationToken,
 ) -> Result<ModelNote> {
@@ -527,7 +527,6 @@ async fn model_note(
                 }
                 Err(error) => return Err(error),
             }
-            let ollama = Ollama::new(endpoint)?;
             let limits = Limits {
                 max_rounds: 1,
                 max_tokens: Some(4096),
@@ -543,7 +542,7 @@ async fn model_note(
                 cancel,
                 run_bot_isolated(
                     store,
-                    &ollama,
+                    provider,
                     BotRunInput {
                         project,
                         session: &session,
@@ -583,11 +582,56 @@ async fn model_note(
     })
 }
 
+// CLI commands may resume a finished stage with no inference or configured endpoint.
+struct LocalEndpoint<'a> {
+    address: &'a str,
+    client: std::sync::OnceLock<Result<Ollama>>,
+}
+
+impl<'a> LocalEndpoint<'a> {
+    fn new(address: &'a str) -> Self {
+        Self {
+            address,
+            client: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for LocalEndpoint<'_> {
+    fn id(&self) -> &str {
+        "ollama"
+    }
+
+    async fn stream(
+        &self,
+        request: &ModelRequest,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<()> + Send),
+    ) -> Result<TurnEnd> {
+        let client = self
+            .client
+            .get_or_init(|| Ollama::new(self.address))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        client.stream(request, emit).await
+    }
+}
+
 pub async fn propose(
     store: &DesktopStore,
     project: &str,
     id: &str,
     endpoint: &str,
+    cancel: &CancellationToken,
+) -> Result<Status> {
+    propose_with_provider(store, project, id, &LocalEndpoint::new(endpoint), cancel).await
+}
+
+pub async fn propose_with_provider(
+    store: &DesktopStore,
+    project: &str,
+    id: &str,
+    provider: &dyn Provider,
     cancel: &CancellationToken,
 ) -> Result<Status> {
     let lease = Lease::take(store, project, id, "Propose numeric research")?;
@@ -621,7 +665,7 @@ pub async fn propose(
         store,
         project,
         manifest,
-        endpoint,
+        provider,
         ModelStage {
             actor: &manifest.planner,
             number,
@@ -742,6 +786,16 @@ pub async fn advance(
     endpoint: &str,
     cancel: &CancellationToken,
 ) -> Result<Status> {
+    advance_with_provider(store, project, id, &LocalEndpoint::new(endpoint), cancel).await
+}
+
+pub async fn advance_with_provider(
+    store: &DesktopStore,
+    project: &str,
+    id: &str,
+    provider: &dyn Provider,
+    cancel: &CancellationToken,
+) -> Result<Status> {
     let before = status(store, project, id)?;
     if !needs_trial(&before)? {
         return Ok(before);
@@ -776,11 +830,11 @@ pub async fn advance(
                 project,
                 manifest,
                 cancel,
-                trial::reproduce(
+                trial::reproduce_with_provider(
                     store,
                     project,
                     input.version,
-                    endpoint,
+                    provider,
                     cancel.child_token(),
                 ),
             )
@@ -798,7 +852,7 @@ pub async fn advance(
         store,
         project,
         manifest,
-        endpoint,
+        provider,
         ModelStage {
             actor: &manifest.overall,
             number: current.number,
@@ -964,6 +1018,68 @@ mod tests {
             synthesis: None,
             synthesis_error: None,
         }
+    }
+
+    #[tokio::test]
+    async fn approved_trial_shares_one_token_limit_across_worker_and_reviewer() {
+        use crate::budget::WorkflowLimits;
+        use athena_core::{ToolCall, Usage};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Measure(AtomicUsize);
+        #[async_trait::async_trait]
+        impl Provider for Measure {
+            fn id(&self) -> &str {
+                "ollama"
+            }
+
+            async fn stream(
+                &self,
+                request: &ModelRequest,
+                emit: &mut (dyn FnMut(ModelDelta) -> Result<()> + Send),
+            ) -> Result<TurnEnd> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                let tool_calls = if request
+                    .messages
+                    .last()
+                    .is_some_and(|message| message.role == Role::Tool)
+                {
+                    emit(ModelDelta::Text("Mean 4.".into()))?;
+                    vec![]
+                } else {
+                    vec![ToolCall {
+                        id: "measurement".into(),
+                        name: "descriptive_stats".into(),
+                        arguments: json!({"values":[2,4,6]}),
+                    }]
+                };
+                Ok(TurnEnd {
+                    tool_calls,
+                    usage: Usage {
+                        input_tokens: Some(64),
+                        output_tokens: Some(64),
+                    },
+                })
+            }
+        }
+
+        let (_root, store, id) = fixture(1);
+        let approved = approved_round(&store, &id);
+        let fixture = Measure(AtomicUsize::new(0));
+        let bounded = WorkflowLimits::new(30, 256).unwrap().bind(&fixture);
+        let error =
+            advance_with_provider(&store, "study", &id, &bounded, &CancellationToken::new())
+                .await
+                .unwrap_err();
+        assert_eq!(error.code, "token_limit");
+        assert_eq!(fixture.0.load(Ordering::Relaxed), 2);
+        let version = approved.manifest.data.candidates[0].version;
+        let board = trial::board(&store, "study", version).unwrap();
+        assert_eq!(board["tasks"][0]["attempt"]["state"], "run.completed");
+        assert_eq!(board["tasks"][1]["attempt"]["state"], "run.failed");
+        assert!(status(&store, "study", &id).unwrap().iterations[0]
+            .checkpoint
+            .is_none());
     }
 
     #[tokio::test]

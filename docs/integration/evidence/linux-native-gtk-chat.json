@@ -1,0 +1,116 @@
+{
+  "capturedAtUtc": "2026-11-30T13:14:22+00:00",
+  "result": "Passed native desktop send, local inference, journal projection and restart.",
+  "build": {
+    "target": "x86_64-unknown-linux-gnu",
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "kind": "Unoptimized Tauri development binary, custom protocol with embedded native frontend, bundling disabled.",
+    "cargo": "1.99.1",
+    "productVersion": "0.0.1",
+    "sha256": "227eb67ec0d59aab11e0fc9692a9f9f221947dac974b06dda3057c050bacb44b",
+    "bytes": 61557512,
+    "source": "Integration working tree, between commits 4d8250d and e630f0c. Binary digest identifies the executed build.",
+    "command": "cargo +1.99.1 build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol --bin athena-desktop",
+    "tauriConfigOverride": {
+      "bundle": {
+        "active": false,
+        "externalBin": [],
+        "resources": []
+      }
+    }
+  },
+  "display": {
+    "server": "Xvfb 21.1.16, private 1440x960 X11 screen, software rendering",
+    "window": "Athena",
+    "wmClass": [
+      "athena-desktop",
+      "Athena-desktop"
+    ],
+    "windowGeometry": "1340x900",
+    "gtk": "3.24.49-3",
+    "webkit": "2.54.3-1~deb13u1",
+    "hostConfiguration": "ATHENA_DESKTOP_ENGINE=native, ATHENA_NATIVE_PROVIDER=ollama, isolated ATHENA_NATIVE_DATA_DIR and XDG directories, loopback ATHENA_OLLAMA_ENDPOINT.",
+    "libraryRelocation": "In this unprivileged test environment the extracted Debian WebKit shared object had two fixed-length resource-directory strings redirected to the Debian package helpers and injected bundle. Application executable and helper binaries were unchanged.",
+    "debianWebKitSha256": "dc6279e8c4ccfc718c6a243c5a26c0412b1dfa378352d5ef8ae57845c0b170d3",
+    "relocatedWebKitSha256": "f636b3cf70d08ef982b8dd3ed6d575a4d8808942c4d8b825521cec4a7a17e50f",
+    "webProcessSha256": "c39f4bd3efcef47e2b0f19911d44c3cbb97e75ebd237cbb26e6bdf607cc927c1",
+    "networkProcessSha256": "c46b720e9f2c295dd96ae95fbbe299554f444c3d4ebd77d04e8a8349a0570091"
+  },
+  "procedure": [
+    "Started Athena with a new private data directory. Clicked Add project, created Linux, clicked New conversation and created Ollama. Selected the discovered model and This bot only. Sent a user prompt through the composer.",
+    "Restarted the desktop and observed the recovered text. Created Replay from the visible sidebar, selected This bot only and sent the marker through physical X11 pointer and keyboard events with xdotool.",
+    "Waited for the Chief completed state, captured the application window with ImageMagick import and replayed the session using athena-native replay.",
+    "Terminated the desktop process, launched a fresh desktop against the same data, observed Replay already selected and captured the restored window. Repeated the same replay command."
+  ],
+  "provider": {
+    "name": "ollama",
+    "endpoint": "http://127.0.0.1:14321",
+    "apiVersion": "0.12.3",
+    "model": "athena-qwen-toolcheck:latest",
+    "digest": "ded4be69987ee577453f27d15c23ff3d0fb5b16d0a3ce0f90292fa407356920a",
+    "parent_model": "",
+    "format": "gguf",
+    "family": "qwen3",
+    "families": [
+      "qwen3"
+    ],
+    "parameter_size": "596.05M",
+    "quantization_level": "Q4_K_M"
+  },
+  "markerTurn": {
+    "project": "Linux",
+    "projectId": "f5fa6c38-5a93-4de1-9a77-076c25cf097e",
+    "session": "Replay",
+    "sessionId": "209f7a09-0231-4904-9990-92ef2149dd5c",
+    "runId": "e790671e-1a94-4571-ae68-c8643dd7e08c",
+    "botId": "chief",
+    "prompt": "Repeat exactly this marker and nothing else: COBALT-482",
+    "answerVisible": "COBALT-482",
+    "storedAnswer": "\n\nCOBALT-482",
+    "eventCounts": {
+      "run.started": 1,
+      "model.requested": 1,
+      "model.text_delta": 8,
+      "run.completed": 1
+    },
+    "firstSeq": 1,
+    "lastSeq": 11,
+    "terminalPayload": {
+      "round": 1,
+      "tool_calls": 0,
+      "usage": {
+        "input_tokens": 208,
+        "output_tokens": 12
+      }
+    }
+  },
+  "restart": {
+    "initialProcessId": 129300,
+    "restoredProcessId": 131374,
+    "restoredVisibleSession": "Replay",
+    "restoredVisibleAnswer": "COBALT-482",
+    "replayedEvents": 11,
+    "beforeAndAfterJournalBytesIdentical": true,
+    "journalJsonlSha256": "6e1ec42e4a07c970c5635fc026dd2012564f160d69b5703957193736c3c1fa09"
+  },
+  "captures": [
+    {
+      "path": "linux-native-gtk-chat.png",
+      "sha256": "db7f43e81ab82e2db698732105eca70c2e5c52d15bfcbe64b23ee5d6825e9e77",
+      "source": "ImageMagick import of the native Athena X11 window, original dimensions."
+    },
+    {
+      "path": "linux-native-gtk-restored.png",
+      "sha256": "56481b0bedccdcabab03701c0d4e54a6ad3d07b2961bd1a4a3b11e20953adba8",
+      "source": "ImageMagick import of the native Athena X11 window, original dimensions."
+    }
+  ],
+  "modelQualityObservation": {
+    "differentConversation": "Ollama",
+    "question": "Which chemical element has the symbol Co? Reply with one word.",
+    "modelAnswered": "The chemical element with the symbol Co is Carbon.",
+    "correctAnswer": "Cobalt",
+    "interpretation": "Application transport completed. The small model made a factual error."
+  },
+  "coverage": "Development binary on Linux with the extracted WebKit library paths described above. Platform installer and release update behavior require their respective acceptance runs."
+}

@@ -522,3 +522,132 @@ fn approved_complete_text_branch_can_continue_or_undo_without_reviving_side_effe
     );
     assert_eq!(journal.history(fork).unwrap().len(), 4);
 }
+
+#[tokio::test]
+async fn continuation_uses_encoded_history_and_guards_undo_before_run_admission() {
+    use athena_runtime::{CancellationToken, Limits, RunInput};
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("private/native.sqlite");
+    let store = DesktopStore::open(&db, None).unwrap();
+    store.create_project("p", "Study").unwrap();
+    let when = "2026-01-01T00:00:00.000Z";
+    let escaped = format!("Measurement {}", "\t".repeat(30_000));
+    let mut rows =
+        vec![json!({"type":"session","version":3,"id":"s","cwd":"/study","timestamp":when})];
+    for (id, parent, role, text) in [
+        ("u", None, "user", "Control?"),
+        ("short", Some("u"), "assistant", "Cobalt."),
+        ("answer", Some("u"), "assistant", "Long trial."),
+        ("data", Some("answer"), "user", escaped.as_str()),
+        ("long", Some("data"), "assistant", escaped.as_str()),
+    ] {
+        let mut message = json!({"role":role,"content":text});
+        if role == "assistant" {
+            message["stopReason"] = json!("stop");
+        }
+        rows.push(
+            json!({"type":"message","id":id,"parentId":parent,"timestamp":when,"message":message}),
+        );
+    }
+    let source = rows
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let sha = format!("{:x}", Sha256::digest(source.as_bytes()));
+    output(invoke(
+        &db,
+        "p",
+        "import-pi-tree",
+        &["--sha256", &sha],
+        Some(&source),
+    ));
+    let mapping = store.import_pi_archive("p", "s", &sha).unwrap();
+    let long = mapping
+        .continuation_eligibility
+        .iter()
+        .find(|b| !b.supported)
+        .unwrap();
+    assert!(long.complete_dialogue && long.unsupported_entries == 0);
+    assert!(long.encoded_history_bytes > long.max_history_bytes);
+    let before = store.selection().unwrap().sessions.len();
+    denied(
+        invoke(
+            &db,
+            "p",
+            "continue-pi-archive",
+            &[
+                "--session-id",
+                &long.archive_session,
+                "--sha256",
+                &sha,
+                "--approve",
+            ],
+            None,
+        ),
+        "pi_continuation_context_limit",
+    );
+    assert_eq!(store.selection().unwrap().sessions.len(), before);
+    assert_eq!(
+        store
+            .read_pi_archive("p", &long.archive_session, 0, 10)
+            .unwrap()
+            .entries
+            .len(),
+        4
+    );
+
+    let short = mapping
+        .continuation_eligibility
+        .iter()
+        .find(|b| b.supported)
+        .unwrap();
+    let fork = store
+        .continue_pi_archive("p", &short.archive_session, &sha)
+        .unwrap();
+    let journal = store.journal();
+    let expected = serde_json::to_vec(&journal.history(&fork.session).unwrap()).unwrap();
+    assert_eq!(expected.len(), short.encoded_history_bytes);
+    // Model a fork created before the installed runtime's context limit tightened.
+    let limits = Limits {
+        max_context_bytes: short.encoded_history_bytes,
+        ..Limits::default()
+    };
+    let provider = athena_providers::Ollama::new("http://127.0.0.1:1").unwrap();
+    for desktop in [false, true] {
+        let input = RunInput {
+            session: &fork.session,
+            run: "new",
+            model: "fixture",
+            prompt: "Continue.",
+        };
+        let next = if desktop {
+            athena_runtime::run_project(
+                &store,
+                "p",
+                &provider,
+                input,
+                &limits,
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+        } else {
+            athena_runtime::run(
+                journal,
+                &provider,
+                input,
+                &limits,
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+        };
+        assert_eq!(next.unwrap_err().code, "context_limit");
+        assert_eq!(journal.last_seq(&fork.session).unwrap(), 0);
+    }
+    store
+        .undo_pi_continuation("p", &fork.session, &sha)
+        .unwrap();
+}

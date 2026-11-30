@@ -1,6 +1,6 @@
 # Native implementation status
 
-Integration branch `feat/athena-core-native-complete` starts at `de1b59050d3a8501672412e8e049f131a0d9e04e`. Legacy remains the default. Set `ATHENA_DESKTOP_ENGINE=native` before launching the desktop executable. The native workspace opens its own database. `ATHENA_OLLAMA_ENDPOINT` optionally selects a loopback origin. `ATHENA_NATIVE_DATA_DIR` optionally selects a private absolute directory. An existing desktop instance must quit before a different launch configuration takes effect.
+Integration branch `feat/athena-core-native-complete` starts at `de1b59050d3a8501672412e8e049f131a0d9e04e`. Legacy remains the default. Set `ATHENA_DESKTOP_ENGINE=native` before launching the desktop executable. The native workspace opens its own database. The launcher defaults to Ollama. Set `ATHENA_NATIVE_PROVIDER` to select a configured adapter and then choose a model in the project. `ATHENA_OLLAMA_ENDPOINT` optionally selects the Ollama loopback origin. [Provider settings](provider-matrix.md) `ATHENA_NATIVE_DATA_DIR` optionally selects a private absolute directory. An existing desktop instance must quit before a different launch configuration takes effect.
 
 ## Integrated dependencies
 

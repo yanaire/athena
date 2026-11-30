@@ -146,6 +146,34 @@ pub fn grants(hashes: &[String]) -> Result<BTreeMap<String, Pin>, EngineError> {
     Ok(result)
 }
 
+/// Read only an exact edition which the operator explicitly granted to this job.
+pub fn read_granted<T: Serialize>(
+    arguments: &Value,
+    editions: &BTreeMap<String, (T, Vec<u8>)>,
+) -> Result<Value, EngineError> {
+    let denied = || {
+        error(
+            "code_mode_edition_denied",
+            "The operation requires a granted edition and its exact digest.",
+        )
+    };
+    let args = arguments
+        .as_object()
+        .filter(|args| args.len() == 2)
+        .ok_or_else(denied)?;
+    let reference = args
+        .get("edition")
+        .and_then(Value::as_str)
+        .ok_or_else(denied)?;
+    let sha = args
+        .get("sha256")
+        .and_then(Value::as_str)
+        .ok_or_else(denied)?;
+    let (receipt, bytes) = editions.get(reference).ok_or_else(denied)?;
+    let text = super::pinned_text(bytes.clone(), sha).map_err(|_| denied())?;
+    Ok(json!({"receipt":receipt,"text":text}))
+}
+
 pub fn summarize_csv(input: &Value) -> Result<Value, EngineError> {
     let arguments = input.as_object().ok_or_else(invalid)?;
     if arguments

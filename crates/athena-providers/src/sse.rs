@@ -39,13 +39,47 @@ struct Choice {
 #[derive(Default, Deserialize)]
 struct Delta {
     role: Option<String>,
-    content: Option<String>,
+    content: Option<Content>,
     tool_calls: Option<Vec<WireCall>>,
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum Content {
+    Text(String),
+    Blocks(Vec<Value>),
+}
+
+impl Content {
+    fn public_text(self, mistral: bool) -> Result<String, EngineError> {
+        match self {
+            Self::Text(text) => Ok(text),
+            Self::Blocks(blocks) if mistral => {
+                let mut text = String::new();
+                for block in blocks {
+                    match block["type"].as_str() {
+                        Some("text") => text.push_str(block["text"].as_str().ok_or_else(protocol)?),
+                        Some("thinking") => {}
+                        _ => return Err(protocol()),
+                    }
+                }
+                Ok(text)
+            }
+            Self::Blocks(_) => Err(protocol()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Arguments {
+    Fragment(String),
+    Object(serde_json::Map<String, Value>),
+}
+
+#[derive(Deserialize)]
 struct WireCall {
-    index: usize,
+    index: Option<usize>,
     id: Option<String>,
     #[serde(rename = "type")]
     kind: Option<String>,
@@ -55,7 +89,7 @@ struct WireCall {
 #[derive(Deserialize)]
 struct Function {
     name: Option<String>,
-    arguments: Option<String>,
+    arguments: Option<Arguments>,
 }
 
 #[derive(Deserialize)]
@@ -161,33 +195,74 @@ impl Events {
             {
                 return Err(protocol());
             }
-            for delta in choice.delta.tool_calls.unwrap_or_default() {
-                if delta.index >= MAX_CALLS {
-                    return Err(EngineError::new(
-                        "provider_limit",
-                        "Chat Completions exceeded the tool call limit",
-                    ));
-                }
-                if delta.kind.as_deref().is_some_and(|kind| kind != "function") {
-                    return Err(protocol());
-                }
-                let call = self.calls.entry(delta.index).or_default();
-                if let Some(id) = delta.id {
-                    call.id.push_str(&id);
-                }
-                if let Some(function) = delta.function {
-                    if let Some(name) = function.name {
-                        call.name.push_str(&name);
-                    }
-                    if let Some(arguments) = function.arguments {
-                        call.arguments.push_str(&arguments);
-                    }
-                }
+            let mistral = self.preset == Some(ChatCompletionsPreset::Mistral);
+            for call in choice.delta.tool_calls.unwrap_or_default() {
+                self.accept_call(call, mistral)?;
             }
-            if let Some(text) = choice.delta.content.filter(|text| !text.is_empty()) {
-                emit(ModelDelta::Text(text))?;
+            if let Some(content) = choice.delta.content {
+                let text = content.public_text(mistral)?;
+                if !text.is_empty() {
+                    emit(ModelDelta::Text(text))?;
+                }
             }
             self.finish_reason = choice.finish_reason;
+        }
+        Ok(())
+    }
+
+    fn accept_call(&mut self, delta: WireCall, mistral: bool) -> Result<(), EngineError> {
+        if delta.kind.as_deref().is_some_and(|kind| kind != "function") {
+            return Err(protocol());
+        }
+        let id = delta
+            .id
+            .filter(|id| !mistral || (!id.is_empty() && id != "null"));
+        let index = match delta.index {
+            Some(index) => index,
+            None if mistral => {
+                if let Some(id) = &id {
+                    self.calls
+                        .iter()
+                        .find_map(|(index, call)| (&call.id == id).then_some(*index))
+                        .unwrap_or(self.calls.len())
+                } else if self.calls.len() <= 1 {
+                    self.calls.keys().next().copied().unwrap_or(0)
+                } else {
+                    return Err(protocol());
+                }
+            }
+            None => return Err(protocol()),
+        };
+        if index >= MAX_CALLS {
+            return Err(EngineError::new(
+                "provider_limit",
+                "Chat Completions exceeded the tool call limit",
+            ));
+        }
+        let call = self.calls.entry(index).or_default();
+        if let Some(id) = id {
+            if mistral && !call.id.is_empty() {
+                if call.id != id {
+                    return Err(protocol());
+                }
+            } else {
+                call.id.push_str(&id);
+            }
+        }
+        if let Some(function) = delta.function {
+            if let Some(name) = function.name {
+                if !mistral || call.name != name {
+                    call.name.push_str(&name);
+                }
+            }
+            match function.arguments {
+                Some(Arguments::Fragment(fragment)) => call.arguments.push_str(&fragment),
+                Some(Arguments::Object(object)) if mistral && call.arguments.is_empty() => {
+                    call.arguments = Value::Object(object).to_string();
+                }
+                Some(Arguments::Object(_)) => return Err(protocol()),
+                None => {}
+            }
         }
         Ok(())
     }
@@ -199,6 +274,18 @@ impl Events {
         match self.finish_reason.as_deref() {
             Some("stop") if self.calls.is_empty() => {}
             Some("tool_calls") if !self.calls.is_empty() => {}
+            Some("model_length") if self.preset == Some(ChatCompletionsPreset::Mistral) => {
+                return Err(EngineError::new(
+                    "provider_limit",
+                    "Mistral reached the model context limit",
+                ));
+            }
+            Some("error") if self.preset == Some(ChatCompletionsPreset::Mistral) => {
+                return Err(EngineError::new(
+                    "provider_stream_error",
+                    "Mistral interrupted generation",
+                ));
+            }
             Some("length") => {
                 return Err(EngineError::new(
                     "provider_limit",
@@ -229,7 +316,11 @@ impl Events {
         }
         let mut calls = Vec::new();
         let mut ids = HashSet::new();
-        for (index, call) in self.calls {
+        for (index, mut call) in self.calls {
+            if self.preset == Some(ChatCompletionsPreset::Mistral) && call.id.is_empty() {
+                // Mistral can omit its ID while consistently identifying the call by index.
+                call.id = uuid::Uuid::new_v4().simple().to_string()[..9].to_owned();
+            }
             if index != calls.len()
                 || call.id.is_empty()
                 || call.id.len() > 128

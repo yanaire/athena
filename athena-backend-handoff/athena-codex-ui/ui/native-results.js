@@ -21,14 +21,15 @@
       pdfView.dispose?.();
       pdfView = null;
     }
-    function pdfPreview(edition) {
+    function binaryPreview(edition) {
+      const pdf = edition.media_type === 'application/pdf';
       const key = JSON.stringify(editionArgs(edition));
       if (pdfView?.key === key) return pdfView.node;
       clearPdf();
-      const view = { key, node: element('div', 'Loading verified PDF…') };
+      const view = { key, node: element('div', pdf ? 'Loading verified PDF…' : 'Loading verified figure…') };
       pdfView = view;
       (async () => {
-        const payload = await invoke('publication_pdf', editionArgs(edition));
+        const payload = await invoke(pdf ? 'publication_pdf' : 'publication_figure', editionArgs(edition));
         if (view !== pdfView) return;
         // WebView transports may deliver binary IPC as an ArrayBuffer or a byte list.
         const bytes = payload instanceof ArrayBuffer || ArrayBuffer.isView(payload) || Array.isArray(payload)
@@ -38,10 +39,28 @@
         const digest = Array.from(hash, byte => byte.toString(16).padStart(2,'0')).join('');
         if (view !== pdfView) return;
         if (digest !== edition.sha256) throw new Error('Invalid PDF content digest');
+        if (!pdf) {
+          // Image context disables SVG scripting and document navigation. Render
+          // the pinned bytes as an image resource, never as inline SVG markup.
+          const reader = new FileReader();
+          view.dispose = () => { if (reader.readyState === FileReader.LOADING) reader.abort(); };
+          reader.onload = () => {
+            if (view !== pdfView) return;
+            const img = element('img');
+            img.alt = edition.name + ' · edition ' + edition.version;
+            img.style.maxWidth = '100%';
+            img.src = reader.result;
+            img.onerror = () => { view.node.textContent = 'Figure preview unavailable. Save this edition to open the original file.'; };
+            view.node.replaceChildren(img);
+          };
+          reader.onerror = () => { if (view === pdfView) view.node.textContent = 'Figure preview unavailable.'; };
+          reader.readAsDataURL(new Blob([bytes], { type: edition.media_type }));
+          return;
+        }
         const renderer = await import(new URL('./native-assets/pdf-viewer.mjs', document.baseURI).href);
         if (view === pdfView) view.dispose = renderer.mountPdf(view.node, bytes);
       })().catch(() => {
-        if (view === pdfView) view.node.textContent = 'PDF preview unavailable. Save this edition to open the original file.';
+        if (view === pdfView) view.node.textContent = (pdf ? 'PDF' : 'Figure') + ' preview unavailable. Save this edition to open the original file.';
       });
       return view.node;
     }
@@ -263,7 +282,8 @@
         if (scope.actions) preview.append(scope.actions);
         preview.append(element('p', 'Verified SHA-256', 'art-mini-meta'), element('code', receipt.sha256));
         if (typeof text === 'string') preview.append(element('pre', text));
-        else if (receipt.media_type === 'application/pdf' && window.AthenaApp?.getState?.().capabilities?.pdfPreview) preview.append(pdfPreview(receipt));
+        else if (receipt.media_type === 'application/pdf' && getContext().capabilities?.pdfPreview ||
+          ['image/png', 'image/svg+xml'].includes(receipt.media_type) && getContext().capabilities?.figurePreview) preview.append(binaryPreview(receipt));
         else preview.append(element('p', 'Edition verified. Save a copy to open this format.', 'art-empty-note'));
         if (truncated) preview.append(element('p', 'Preview limited to 64 KiB.', 'art-mini-meta'));
         preview.append(control('Save open edition…', 'save-preview', () => void save(receipt), state.saving));

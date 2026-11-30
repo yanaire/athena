@@ -4,6 +4,7 @@ use athena_storage::{
 };
 use rusqlite::{params, Connection};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -25,7 +26,7 @@ const CHILD_SOURCE: &str = "ATHENA_MIGRATION_TEST_SOURCE";
 const CHILD_DESTINATION: &str = "ATHENA_MIGRATION_TEST_DESTINATION";
 const RECEIPT: &str = "SNAPSHOT_RECEIPT=";
 
-const LEGACY: &str = include_str!("fixtures/workspace-de1b590.sql");
+const LEGACY: &str = include_str!("../src/migration/workspace-de1b590.sql");
 
 fn private_fixture() -> (tempfile::TempDir, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
@@ -285,4 +286,111 @@ fn snapshots_known_pre_upgrade_and_indexed_layouts_without_upgrading_the_source(
             .code,
         "unsupported_legacy_schema"
     );
+}
+
+#[test]
+fn refuses_changed_constraints_and_misdirected_indexes_before_copying() {
+    let (_temp, directory) = private_fixture();
+    let variants = [
+        ("duplicate-id", "  UNIQUE(kind,id),\n", ""),
+        (
+            "nullable-body",
+            "run_id TEXT, body TEXT NOT NULL",
+            "run_id TEXT, body TEXT",
+        ),
+        (
+            "swapped-pk",
+            "PRIMARY KEY(session_id,request_id)",
+            "PRIMARY KEY(request_id,session_id)",
+        ),
+        ("scoped-only-id", "UNIQUE(kind,id)", "UNIQUE(id)"),
+        (
+            "missing-fk",
+            "project_id TEXT NOT NULL REFERENCES projects(id)",
+            "project_id TEXT NOT NULL",
+        ),
+        (
+            "wrong-fk-column",
+            "REFERENCES sessions(id,project_id)",
+            "REFERENCES sessions(project_id,id)",
+        ),
+        (
+            "cascading-records",
+            "REFERENCES sessions(id,project_id)",
+            "REFERENCES sessions(id,project_id) ON DELETE CASCADE",
+        ),
+        (
+            "wrong-index-order",
+            "records_scope ON records(session_id,kind,sequence)",
+            "records_scope ON records(kind,session_id,sequence)",
+        ),
+        (
+            "descending-index",
+            "records_scope ON records(session_id,kind,sequence)",
+            "records_scope ON records(session_id,kind,sequence DESC)",
+        ),
+        (
+            "collated-key",
+            "UNIQUE(kind,id)",
+            "UNIQUE(kind,id COLLATE NOCASE)",
+        ),
+        (
+            "changed-sequence",
+            "PRIMARY KEY AUTOINCREMENT",
+            "PRIMARY KEY",
+        ),
+    ];
+    for (name, original, replacement) in variants {
+        assert!(LEGACY.contains(original));
+        let sql = LEGACY.replace(original, replacement);
+        let path = directory.join(format!("{name}.sqlite"));
+        let dest = directory.join(format!("{name}.backup"));
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(&sql).unwrap();
+        if name == "duplicate-id" {
+            db.execute_batch("INSERT INTO projects VALUES('p','{}'); INSERT INTO sessions VALUES('s','p','{}');
+              INSERT INTO records(kind,id,project_id,session_id,body) VALUES('artifact','duplicate','p','s','first'),('artifact','duplicate','p','s','second');").unwrap();
+        }
+        db.execute_batch("PRAGMA journal_mode=DELETE").unwrap();
+        drop(db);
+        let bytes = fs::read(&path).unwrap();
+        let sha = format!("{:x}", Sha256::digest(&bytes));
+        assert_eq!(
+            snapshot(&path, &dest).unwrap_err().code,
+            "unsupported_legacy_schema",
+            "{name}"
+        );
+        assert_eq!(
+            validate(&path, &sha).unwrap_err().code,
+            "unsupported_legacy_schema",
+            "{name}"
+        );
+        assert!(!dest.exists());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn indexes_and_constraints_are_checked_by_sqlite_semantics() {
+    let (_temp, directory) = private_fixture();
+    let original = "id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),\n  body TEXT NOT NULL, UNIQUE(id, project_id)";
+    let rearranged = "id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),\n  body TEXT NOT NULL, CONSTRAINT scope UNIQUE (id, project_id), CONSTRAINT session_pk PRIMARY KEY(id)";
+    assert!(LEGACY.contains(original));
+    let path = directory.join("renumbered.sqlite");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(&LEGACY.replace(original, rearranged))
+        .unwrap();
+    drop(db);
+    snapshot(&path, &directory.join("known.backup")).unwrap();
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE INDEX records_project_kind ON records(project_id,kind,sequence) WHERE kind='artifact'").unwrap();
+    drop(db);
+    let before = fs::read(&path).unwrap();
+    let dest = directory.join("partial.backup");
+    assert_eq!(
+        snapshot(&path, &dest).unwrap_err().code,
+        "unsupported_legacy_schema"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(!dest.exists());
 }

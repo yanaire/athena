@@ -19,7 +19,21 @@ pub(super) enum PaperCommand {
         receipt_edition: String,
         #[arg(long)]
         output_dir: PathBuf,
-        /// Explicitly run the offline Tectonic compiler on the generated source.
+        /// Explicitly run the configured offline compiler on the generated source.
+        #[arg(long)]
+        compile: bool,
+    },
+    /// Publish the verified manuscript file set as immutable project editions.
+    PublishDraft {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        receipt_edition: String,
+        #[arg(long)]
+        sha256: String,
+        /// Run the configured offline PDF compiler.
         #[arg(long)]
         compile: bool,
     },
@@ -97,6 +111,24 @@ pub(super) async fn execute(
                 version,
                 &output_dir,
                 compile,
+            )?)
+        }
+        PaperCommand::PublishDraft {
+            db,
+            project,
+            receipt_edition,
+            sha256,
+            compile,
+        } => {
+            let (name, version) = reference(&receipt_edition)?;
+            let store = DesktopStore::open(&db, None)?;
+            let decision = athena_research::emg::Pin {
+                name: name.into(),
+                version,
+                sha256,
+            };
+            super::write_json(&writing::export::publish_bundle(
+                &store, &project, &decision, compile,
             )?)
         }
         PaperCommand::VerifyCitation {
