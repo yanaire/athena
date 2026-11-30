@@ -4,7 +4,7 @@ use serde_json::json;
 #[test]
 fn knowledge_decisions_are_ordered_immutable_and_project_scoped() {
     let directory = tempfile::tempdir().unwrap();
-    let db = directory.path().join("study.db");
+    let db = directory.path().join("private/study.db");
     let store = DesktopStore::open(&db, None).unwrap();
     for project in ["project", "other"] {
         store.create_project(project, project).unwrap();

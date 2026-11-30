@@ -1,9 +1,12 @@
-use athena_storage::migration::{snapshot, validate};
+use athena_storage::{
+    migration::{snapshot, validate},
+    Store,
+};
 use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::{
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{self, Command},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -13,6 +16,11 @@ use std::{
     time::Duration,
 };
 
+#[cfg(windows)]
+#[path = "support/windows_shm.rs"]
+mod windows_shm;
+
+const SOURCE: &str = "workspace #100%20.sqlite";
 const CHILD_SOURCE: &str = "ATHENA_MIGRATION_TEST_SOURCE";
 const CHILD_DESTINATION: &str = "ATHENA_MIGRATION_TEST_DESTINATION";
 const RECEIPT: &str = "SNAPSHOT_RECEIPT=";
@@ -36,6 +44,29 @@ const LEGACY: &str = r#"
     CREATE TABLE metadata (key TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT;
     INSERT INTO metadata VALUES('revision','0');
 "#;
+
+fn private_fixture() -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("private");
+    // Provision the same user-owned directory required by production capture.
+    Store::open(&directory.join("native.sqlite")).unwrap();
+    (temp, directory)
+}
+
+fn source_bytes(directory: &Path) -> [Vec<u8>; 3] {
+    let shm = directory.join(format!("{SOURCE}-shm"));
+    [
+        fs::read(directory.join(SOURCE)).unwrap(),
+        fs::read(directory.join(format!("{SOURCE}-wal"))).unwrap(),
+        {
+            #[cfg(windows)]
+            let bytes = windows_shm::read(&shm);
+            #[cfg(not(windows))]
+            let bytes = fs::read(shm).unwrap();
+            bytes
+        },
+    ]
+}
 
 fn legacy(path: &Path) -> Connection {
     let db = Connection::open(path).unwrap();
@@ -92,9 +123,9 @@ fn maybe_capture_child() {
 #[test]
 fn online_backup_copies_committed_wal_without_mutating_source_files() {
     maybe_capture_child();
-    let temp = tempfile::tempdir().unwrap();
-    let source = temp.path().join("workspace.sqlite");
-    let destination = temp.path().join("backup.sqlite");
+    let (_temp, directory) = private_fixture();
+    let source = directory.join(SOURCE);
+    let destination = directory.join("backup.sqlite");
     let mut writer = legacy(&source);
     writer
         .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -105,12 +136,7 @@ fn online_backup_copies_committed_wal_without_mutating_source_files() {
 
     let uncommitted = writer.transaction().unwrap();
     insert_scope(&uncommitted, "uncommitted");
-    let originals = [
-        "workspace.sqlite",
-        "workspace.sqlite-wal",
-        "workspace.sqlite-shm",
-    ]
-    .map(|name| fs::read(temp.path().join(name)).unwrap());
+    let originals = source_bytes(&directory);
     let receipt = capture_separate_process(
         "online_backup_copies_committed_wal_without_mutating_source_files",
         &source,
@@ -119,15 +145,7 @@ fn online_backup_copies_committed_wal_without_mutating_source_files() {
     assert_eq!(receipt["counts"]["projects"], 1);
     assert_eq!(receipt["counts"]["sessions"], 1);
     assert_eq!(receipt["counts"]["records"], 1);
-    assert_eq!(
-        originals,
-        [
-            "workspace.sqlite",
-            "workspace.sqlite-wal",
-            "workspace.sqlite-shm"
-        ]
-        .map(|name| fs::read(temp.path().join(name)).unwrap())
-    );
+    assert_eq!(originals, source_bytes(&directory));
     assert_eq!(
         serde_json::to_value(validate(&destination, receipt["sha256"].as_str().unwrap()).unwrap())
             .unwrap(),
@@ -146,9 +164,9 @@ fn online_backup_copies_committed_wal_without_mutating_source_files() {
 #[test]
 fn snapshot_remains_consistent_while_other_process_commits() {
     maybe_capture_child();
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("workspace.sqlite");
-    let archive = temp.path().join("backup.sqlite");
+    let (_temp, directory) = private_fixture();
+    let path = directory.join(SOURCE);
+    let archive = directory.join("backup.sqlite");
     let mut writer = legacy(&path);
     let initial = writer.transaction().unwrap();
     insert_scope(&initial, "initial");
@@ -187,26 +205,25 @@ fn snapshot_remains_consistent_while_other_process_commits() {
 
 #[test]
 fn closed_workspace_is_supported_and_fresh_destination_and_hash_are_enforced() {
-    let temp = tempfile::tempdir().unwrap();
-    let source = temp.path().join("workspace.sqlite");
-    let destination = temp.path().join("backup.sqlite");
+    let (_temp, directory) = private_fixture();
+    let source = directory.join(SOURCE);
+    let destination = directory.join("backup.sqlite");
+    let wal = directory.join(format!("{SOURCE}-wal"));
+    let shm = directory.join(format!("{SOURCE}-shm"));
     let db = legacy(&source);
     insert_scope(&db, "project");
     drop(db);
-    assert!(!temp.path().join("workspace.sqlite-wal").exists());
-    assert!(!temp.path().join("workspace.sqlite-shm").exists());
-    assert_eq!(
-        snapshot(&source, &temp.path().join("workspace.sqlite-wal"))
-            .unwrap_err()
-            .code,
-        "snapshot_path"
-    );
-    assert!(!temp.path().join("workspace.sqlite-wal").exists());
+    let original = fs::read(&source).unwrap();
+    assert!(!wal.exists());
+    assert!(!shm.exists());
+    assert_eq!(snapshot(&source, &wal).unwrap_err().code, "snapshot_path");
+    assert!(!wal.exists());
 
     let receipt = serde_json::to_value(snapshot(&source, &destination).unwrap()).unwrap();
     assert_eq!(receipt["counts"]["projects"], 1);
-    assert!(!temp.path().join("workspace.sqlite-wal").exists());
-    assert!(!temp.path().join("workspace.sqlite-shm").exists());
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert!(!wal.exists());
+    assert!(!shm.exists());
     let bytes = fs::read(&destination).unwrap();
     assert_eq!(
         snapshot(&source, &destination).unwrap_err().code,
@@ -224,12 +241,12 @@ fn closed_workspace_is_supported_and_fresh_destination_and_hash_are_enforced() {
         "snapshot_digest_mismatch"
     );
 
-    let foreign = temp.path().join("unrelated.sqlite");
+    let foreign = directory.join("unrelated.sqlite");
     let db = Connection::open(&foreign).unwrap();
     db.execute("CREATE TABLE unrelated(id TEXT PRIMARY KEY) STRICT", [])
         .unwrap();
     drop(db);
-    let unpublished = temp.path().join("unpublished.sqlite");
+    let unpublished = directory.join("unpublished.sqlite");
     assert_eq!(
         snapshot(&foreign, &unpublished).unwrap_err().code,
         "unsupported_legacy_schema"

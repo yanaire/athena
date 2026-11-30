@@ -2,7 +2,7 @@ use athena_storage::DesktopStore;
 #[test]
 fn publications_bind_bytes_project_and_versions_across_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("native.db");
+    let db = dir.path().join("private/native.db");
     let store = DesktopStore::open(&db, None).unwrap();
     for p in ["p", "q"] {
         store.create_project(p, p).unwrap();
@@ -51,7 +51,7 @@ fn publications_bind_bytes_project_and_versions_across_restart() {
 #[test]
 fn publication_pages_stay_project_scoped_and_do_not_load_oversized_bytes() {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("native.db");
+    let db = dir.path().join("private/native.db");
     let store = DesktopStore::open(&db, None).unwrap();
     for project in ["p", "q"] {
         store.create_project(project, project).unwrap();

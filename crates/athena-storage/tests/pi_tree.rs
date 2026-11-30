@@ -13,7 +13,8 @@ fn digest(text: &str) -> String {
 #[test]
 fn original_pi_branches_round_trip_without_overwriting_or_crossing_projects() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("core.db");
+    let private = dir.path().join("private");
+    let path = private.join("core.db");
     let store = DesktopStore::open(&path, None).unwrap();
     store.create_project("p", "p").unwrap();
     store.create_project("q", "q").unwrap();
@@ -45,7 +46,7 @@ fn original_pi_branches_round_trip_without_overwriting_or_crossing_projects() {
     }
     drop(store);
     let restored = DesktopStore::open(&path, None).unwrap();
-    let out = dir.path().join("restored.jsonl");
+    let out = private.join("restored.jsonl");
     assert!(restored
         .restore_pi_tree("q", "session", &sha, &out)
         .is_err());
@@ -64,7 +65,7 @@ fn original_pi_branches_round_trip_without_overwriting_or_crossing_projects() {
         .unwrap()
         .execute("UPDATE pi_tree_backups SET body=x'ff'", [])
         .unwrap();
-    let alternate = dir.path().join("fail.jsonl");
+    let alternate = private.join("fail.jsonl");
     assert!(restored
         .restore_pi_tree("p", "session", &sha, &alternate)
         .is_err());
