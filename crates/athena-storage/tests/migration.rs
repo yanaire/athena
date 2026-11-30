@@ -291,6 +291,7 @@ fn snapshots_known_pre_upgrade_and_indexed_layouts_without_upgrading_the_source(
 #[test]
 fn refuses_changed_constraints_and_misdirected_indexes_before_copying() {
     let (_temp, directory) = private_fixture();
+    let schema = LEGACY.replace("\r\n", "\n");
     let variants = [
         ("duplicate-id", "  UNIQUE(kind,id),\n", ""),
         (
@@ -341,8 +342,8 @@ fn refuses_changed_constraints_and_misdirected_indexes_before_copying() {
         ),
     ];
     for (name, original, replacement) in variants {
-        assert!(LEGACY.contains(original));
-        let sql = LEGACY.replace(original, replacement);
+        assert!(schema.contains(original));
+        let sql = schema.replace(original, replacement);
         let path = directory.join(format!("{name}.sqlite"));
         let dest = directory.join(format!("{name}.backup"));
         let db = Connection::open(&path).unwrap();
@@ -373,12 +374,13 @@ fn refuses_changed_constraints_and_misdirected_indexes_before_copying() {
 #[test]
 fn indexes_and_constraints_are_checked_by_sqlite_semantics() {
     let (_temp, directory) = private_fixture();
+    let schema = LEGACY.replace("\r\n", "\n");
     let original = "id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),\n  body TEXT NOT NULL, UNIQUE(id, project_id)";
     let rearranged = "id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),\n  body TEXT NOT NULL, CONSTRAINT scope UNIQUE (id, project_id), CONSTRAINT session_pk PRIMARY KEY(id)";
-    assert!(LEGACY.contains(original));
+    assert!(schema.contains(original));
     let path = directory.join("renumbered.sqlite");
     let db = Connection::open(&path).unwrap();
-    db.execute_batch(&LEGACY.replace(original, rearranged))
+    db.execute_batch(&schema.replace(original, rearranged))
         .unwrap();
     drop(db);
     snapshot(&path, &directory.join("known.backup")).unwrap();
