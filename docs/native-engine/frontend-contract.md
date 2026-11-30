@@ -24,6 +24,8 @@ With `citationVerification`, choose **Check DOI metadata with Crossref** on a sa
 
 With `reminderManagement`, Reminders lists repeating schedules for the selected project and lets the user schedule or stop them. The native scheduler records reminders while Athena is open.
 
+With `measurementScheduling`, **Measurement schedules** opens from an experiment plan edition in Results or its Research Board. The dialog shows the frozen observations and units before approval, then lists schedules and pages their committed receipts. The host checks the selected project and exact plan digest for each operation. Athena records due results while open and processes overdue occurrences when it reopens. [Scheduler behavior](reminders.md)
+
 With `team_mode`, choose Team mode in the execution selector and select one to four enabled project bots. The project model must support tools. A member can use the project model or explicitly bind the same model. The desktop sends stable profile IDs and expected revisions with the scoped prompt. Chief can delegate one wave with at most two concurrent members. The Team inspector shows the recorded child outputs and failures attached to that wave. A delegated member without a matching result receipt remains unreported. A new or reopened conversation starts in Single Agent mode.
 
 ## Current desktop interface

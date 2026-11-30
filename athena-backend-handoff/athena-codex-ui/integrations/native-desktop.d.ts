@@ -25,6 +25,7 @@ export type NativeCapabilities = {
   readonly "citationVerification": boolean;
   readonly "descriptiveStats": boolean;
   readonly "extensions": boolean;
+  readonly "measurementScheduling": boolean;
   readonly "mention_routing": boolean;
   readonly "modelSelection": boolean;
   readonly "paperDiscovery": boolean;

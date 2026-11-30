@@ -3948,7 +3948,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const citationStatuses = new Map([['metadata_match', 'Metadata match'], ['partial_metadata_match', 'Partial metadata match'],
     ['metadata_difference', 'Metadata differences'], ['not_found_at_crossref', 'DOI not found at Crossref']]);
   const citationStatus = key => citationStatuses.get(key);
-  function mount(host, { invoke, failure, onBrowse }) {
+  function mount(host, { invoke, failure, onBrowse, onMeasurements }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
     let active = false, state = null;
@@ -4005,6 +4005,21 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (typeof plan.synthetic === 'boolean') line('Synthetic samples', plan.synthetic ? 'Yes' : 'No');
         return box;
       }
+      if (/^scheduled-statistics-[a-z0-9-]+\.json$/i.test(receipt.name)) {
+        const stats = value.statistics;
+        if (value.schema_version !== 1 || value.classification !== 'deterministic_analysis' || value.method !== 'descriptive_stats' ||
+          value.independent_verification !== false || !scopedEdition(value.plan) || value.plan.name !== 'experiment-plan.json' ||
+          typeof value.units !== 'string' || !Number.isSafeInteger(stats?.count) || stats.count < 1 ||
+          ![stats.min, stats.max, stats.mean].every(Number.isFinite)) return null;
+        box.append(element('h3', 'Scheduled descriptive statistics'));
+        line('Plan', editionTitle(value.plan));
+        line('Count', stats.count);
+        line('Minimum', stats.min + ' ' + value.units);
+        line('Maximum', stats.max + ' ' + value.units);
+        line('Mean', stats.mean + ' ' + value.units);
+        line('Scope', 'Deterministic analysis of fixed plan inputs');
+        return box;
+      }
       if (receipt.name === 'verification.json') {
         const producer = value.reviewer;
         if (!receipt.run || !receipt.session || producer?.run !== receipt.run || producer?.session !== receipt.session ||
@@ -4045,6 +4060,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       section.append(element('h3', 'Research board'), element('p', editionTitle(board.plan), 'art-mini-meta'),
         element('p', board.goal), element('p', 'Expected mean · ' + board.expected_mean + ' ' + board.units),
         element('p', 'Tolerance · ' + board.tolerance + ' ' + board.units));
+      if (state.measurementEnabled) section.append(control('Measurement schedules', 'board-measurements', () => onMeasurements(board.plan)));
       const statuses = new Map([['running', 'Running'], ['run.completed', 'Completed'], ['run.failed', 'Failed'],
         ['run.cancelled', 'Cancelled'], ['run.interrupted', 'Interrupted']]);
       const roles = new Map([['worker', 'Worker'], ['reviewer', 'Reviewer'], ['mission', 'Mission'], ['overall', 'Overall']]);
@@ -4112,6 +4128,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             const board = control('Research board', 'board:' + key, () => void read(edition, true), state.reading === key || state.loading);
             board.setAttribute('aria-label', 'Research board for ' + editionTitle(edition));
             actions.append(board);
+          }
+          if (state.measurementEnabled && edition.name === 'experiment-plan.json' && edition.media_type === 'application/json') {
+            const schedules = control('Measurement schedules', 'measurements:' + key, () => onMeasurements(edition), state.loading);
+            schedules.setAttribute('aria-label', 'Measurement schedules for ' + editionTitle(edition));
+            actions.append(schedules);
           }
           if (state.browserEnabled && discoveryEdition(edition)) {
             const browser = control('Browse references', 'browse:' + key, () => onBrowse(edition), state.loading);
@@ -4235,8 +4256,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
 
     return Object.freeze({
-      show(projectId, enabled, boardEnabled, browserEnabled) {
-        const changed = !state || state.projectId !== projectId || state.enabled !== enabled || state.boardEnabled !== boardEnabled || state.browserEnabled !== browserEnabled;
+      show(projectId, enabled, boardEnabled, browserEnabled, measurementEnabled) {
+        const changed = !state || state.projectId !== projectId || state.enabled !== enabled || state.boardEnabled !== boardEnabled || state.browserEnabled !== browserEnabled || state.measurementEnabled !== measurementEnabled;
         const wasActive = active;
         active = true;
         if (host.firstElementChild !== container) {
@@ -4244,7 +4265,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           delete host.dataset.signature;
         }
         if (changed) {
-          state = { projectId, enabled, boardEnabled, browserEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
+          state = { projectId, enabled, boardEnabled, browserEnabled, measurementEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
           if (enabled && projectId) { void list(null, []); return; }
         }
         if (changed || !wasActive || !container.firstElementChild) render();
@@ -4400,6 +4421,171 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
   }
   window.AthenaNativeBrowser = Object.freeze({ mount });
+})();
+
+;
+/* Approval and committed receipts for the selected immutable measurement plan. */
+(() => {
+  'use strict';
+  const maxSeconds = 0xffffffff;
+  const element = (tag, text, className) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  };
+  const action = (label, handle) => {
+    const button = element('button', label, 'ac-text-button cursor-interaction');
+    button.type = 'button';
+    button.addEventListener('click', handle);
+    return button;
+  };
+  const seconds = value => Number.isSafeInteger(value) && value > 0 && value <= maxSeconds;
+  const timestamp = value => Number.isSafeInteger(value) && value >= 0 && Number.isFinite(new Date(value * 1000).getTime());
+  const date = value => new Date(value * 1000).toLocaleString();
+  const id = value => typeof value === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(value);
+
+  function create(edition, { invoke, failure, visible, setReady, onOpenEdition }) {
+    const projectId = edition.project;
+    const args = { projectId, version: edition.version, sha256: edition.sha256 };
+    const validEdition = value => window.AthenaNativeResults.validEdition(value, projectId);
+    const onPlan = value => value?.projectId === projectId && value.planVersion === edition.version && value.planSha256 === edition.sha256;
+    const validSchedule = value => onPlan(value) && id(value.id) && seconds(value.intervalSeconds) && timestamp(value.nextDueAt) && typeof value.enabled === 'boolean';
+    const validReceipt = value => onPlan(value) && id(value.scheduleId) && Number.isSafeInteger(value.seq) && value.seq > 0 &&
+      timestamp(value.dueAt) && timestamp(value.recordedAt) && (value.outcome?.state === 'published'
+        ? validEdition(value.outcome.publication) && value.outcome.publication.media_type === 'application/json' &&
+          value.outcome.publication.name === 'scheduled-statistics-' + value.scheduleId + '-' + value.dueAt + '.json'
+        : value.outcome?.state === 'failed' && typeof value.outcome.code === 'string');
+    let loading = false, mutating = false, ready = false, scheduleAfter = null, receiptAfter = null;
+    const content = element('div', '', 'ac-native-measurements');
+    const plan = element('section');
+    const interval = element('input', '', 'ac-select');
+    interval.id = 'ac-native-measurement-interval';
+    interval.type = 'number';
+    interval.min = '1';
+    interval.max = String(maxSeconds);
+    interval.step = '1';
+    interval.value = '3600';
+    const intervalLabel = element('label', 'Repeat every (seconds)', 'ac-field-label');
+    intervalLabel.htmlFor = interval.id;
+    const status = element('p', '', 'art-mini-meta');
+    status.setAttribute('role', 'status');
+    const refresh = action('Refresh schedules and receipts', () => { if (!mutating) void load(); });
+    const schedules = element('section');
+    const receipts = element('section');
+    content.append(plan, intervalLabel, interval, element('p', 'Athena records due results while the app is open. After reopening, each overdue schedule records one catch-up occurrence.', 'art-mini-meta'),
+      status, refresh, schedules, receipts);
+
+    function render(view) {
+      plan.replaceChildren(element('h3', edition.name + ' · v' + edition.version), element('p', view.goal),
+        element('p', 'Units · ' + view.units), element('p', (view.synthetic ? 'Synthetic inputs · ' : 'Inputs · ') + view.values.join(', '), 'ac-native-measurement-values'),
+        element('p', 'Method · Descriptive statistics of these fixed observations', 'art-mini-meta'), element('code', edition.sha256));
+
+      const scheduleList = element('ul', '', 'ac-native-edition-list');
+      if (!view.schedules.length) scheduleList.append(element('li', 'No measurement schedules on this page.'));
+      for (const entry of view.schedules) {
+        const row = element('li');
+        row.append(element('strong', 'Every ' + entry.intervalSeconds + ' sec'), element('p', entry.enabled ? 'Next due · ' + date(entry.nextDueAt) : 'Stopped', 'art-mini-meta'),
+          element('p', 'Schedule ID · ' + entry.id, 'art-mini-meta'));
+        if (entry.enabled) {
+          const stop = action('Stop measurement', async event => {
+            if (!event.isTrusted || !visible(content) || loading || mutating) return;
+            mutating = true;
+            setReady(false);
+            stop.disabled = true;
+            try {
+              const stopped = await invoke('measurement_stop', { ...args, scheduleId: entry.id });
+              if (!visible(content)) return;
+              if (typeof stopped !== 'boolean') throw new Error('The desktop engine returned an invalid stop receipt.');
+              await load(stopped ? 'Measurement schedule stopped.' : 'Measurement schedule was already stopped.');
+            } catch (error) {
+              if (visible(content)) { status.textContent = failure(error); stop.disabled = false; }
+            } finally {
+              mutating = false;
+              if (visible(content)) setReady(ready);
+            }
+          });
+          row.append(stop);
+        }
+        scheduleList.append(row);
+      }
+      schedules.replaceChildren(element('h3', 'Schedules'), scheduleList);
+      if (scheduleAfter) schedules.append(action('First schedules', () => movePage(null, receiptAfter)));
+      if (view.nextScheduleAfter) schedules.append(action('More schedules', () => movePage(view.nextScheduleAfter, receiptAfter)));
+
+      const receiptList = element('ul', '', 'ac-native-edition-list');
+      if (!view.receipts.length) receiptList.append(element('li', 'No measurement receipts on this page.'));
+      for (const entry of view.receipts) {
+        const row = element('li');
+        row.append(element('p', 'Due · ' + date(entry.dueAt)), element('p', 'Recorded · ' + date(entry.recordedAt), 'art-mini-meta'));
+        if (entry.outcome.state === 'published') {
+          const publication = entry.outcome.publication;
+          row.append(element('strong', publication.name + ' · v' + publication.version), action('Open measurement result', () => {
+            if (visible(content)) onOpenEdition(publication);
+          }));
+        } else row.append(element('strong', 'Measurement failed · ' + entry.outcome.code));
+        receiptList.append(row);
+      }
+      receipts.replaceChildren(element('h3', 'Recorded measurement receipts'), receiptList);
+      if (receiptAfter) receipts.append(action('First receipts', () => movePage(scheduleAfter, null)));
+      if (view.nextReceiptAfter) receipts.append(action('More receipts', () => movePage(scheduleAfter, view.nextReceiptAfter)));
+    }
+
+    function movePage(nextSchedule, nextReceipt) {
+      if (loading || mutating) return;
+      scheduleAfter = nextSchedule;
+      receiptAfter = nextReceipt;
+      void load();
+    }
+
+    async function load(success = '') {
+      if (loading || !visible(content)) return;
+      loading = true;
+      setReady(false);
+      refresh.disabled = true;
+      status.textContent = 'Loading measurement schedules and receipts…';
+      try {
+        const view = await invoke('measurement_snapshot', { ...args, scheduleAfter, receiptAfter });
+        if (!visible(content)) return;
+        if (!validEdition(view?.plan) || view.plan.name !== edition.name || view.plan.version !== edition.version || view.plan.sha256 !== edition.sha256 || view.plan.size !== edition.size ||
+          typeof view.goal !== 'string' || typeof view.units !== 'string' || !view.units || typeof view.synthetic !== 'boolean' ||
+          !Array.isArray(view.values) || view.values.length < 1 || view.values.length > 128 || !view.values.every(Number.isFinite) ||
+          !Array.isArray(view.schedules) || view.schedules.length > 32 || !view.schedules.every(validSchedule) ||
+          !Array.isArray(view.receipts) || view.receipts.length > 128 || !view.receipts.every(validReceipt) ||
+          !(view.nextScheduleAfter === null || id(view.nextScheduleAfter) && view.nextScheduleAfter > (scheduleAfter ?? '')) ||
+          !(view.nextReceiptAfter === null || Number.isSafeInteger(view.nextReceiptAfter) && view.nextReceiptAfter > (receiptAfter ?? 0))) {
+          throw new Error('The desktop engine returned an invalid measurement plan or history.');
+        }
+        render(view);
+        ready = true;
+        status.textContent = success;
+      } catch (error) {
+        if (visible(content)) status.textContent = success ? success + ' ' + failure(error) : failure(error);
+      } finally {
+        loading = false;
+        refresh.disabled = false;
+        if (visible(content)) setReady(ready && !mutating);
+      }
+    }
+
+    async function approve() {
+      if (!ready || !visible(content) || loading || mutating) throw new Error('Wait for the selected plan to load.');
+      const intervalSeconds = Number(interval.value);
+      if (!seconds(intervalSeconds)) throw new Error('Enter a positive whole-number repeat interval in seconds.');
+      mutating = true;
+      interval.disabled = true;
+      try {
+        const admitted = await invoke('measurement_create', { ...args, intervalSeconds });
+        if (!visible(content)) return;
+        if (!validSchedule(admitted) || !admitted.enabled || admitted.intervalSeconds !== intervalSeconds) throw new Error('The desktop engine returned an invalid approval receipt.');
+        scheduleAfter = null;
+        await load('Approved every ' + intervalSeconds + ' sec.');
+      } finally { mutating = false; interval.disabled = false; }
+    }
+    return Object.freeze({ content, load, approve });
+  }
+
+  window.AthenaNativeMeasurements = Object.freeze({ create });
 })();
 
 ;
@@ -4852,7 +5038,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     onSave: (projectId, { name, version, sha256 }) => invoke('publication_save', { projectId, name, version, sha256 }),
     onOpenEdition(edition) { openPanel('results'); results.openEdition(edition); },
   });
-  const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), { invoke, failure, onBrowse: edition => openBrowser(null, edition) });
+  const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), {
+    invoke, failure, onBrowse: edition => openBrowser(null, edition), onMeasurements: openMeasurementSchedules,
+  });
   const extensions = window.AthenaNativeExtensions.mount(root, {
     invoke, icons,
     onUseSkill(skill) {
@@ -5001,7 +5189,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
   }
 
-  function openEditor(title, elements, action, save, closeOnSave = true) {
+  function openEditor(title, elements, action, save, closeOnSave = true, requireOperator = false) {
     const error = node('p', '', 'ac-project-empty');
     error.setAttribute('role', 'alert');
     const primary = q('#ac-dialog-primary');
@@ -5011,7 +5199,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     primary.hidden = false;
     primary.disabled = false;
     const input = q('#ac-dialog-content input');
-    const submit = async () => {
+    const submit = async event => {
+      if (requireOperator && !event.isTrusted) return;
       workspaceError = '';
       error.textContent = '';
       primary.disabled = true;
@@ -5025,10 +5214,34 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
     };
     primary.onclick = submit;
-    input?.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(); } });
+    input?.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(event); } });
     dialog.hidden = false;
     syncOverlay();
     input?.focus();
+  }
+
+  function openMeasurementSchedules(edition) {
+    if (isBlocked() || !project || capabilities().measurementScheduling !== true || edition?.name !== 'experiment-plan.json' ||
+      !window.AthenaNativeResults.validEdition(edition, project.id)) return;
+    dialogOpener = document.activeElement;
+    const primary = q('#ac-dialog-primary');
+    const scheduler = window.AthenaNativeMeasurements.create(edition, {
+      invoke, failure,
+      visible: content => !dialog.hidden && dialog.contains(content) && project?.id === edition.project,
+      setReady(ready) { primary.disabled = !ready; },
+      onOpenEdition(receipt) {
+        if (isBlocked()) return;
+        closeDialog();
+        openPanel('results');
+        results.openEdition(receipt);
+      },
+    });
+    openEditor('Measurement schedules', [scheduler.content], 'Approve recurring measurement', async () => {
+      try { await scheduler.approve(); return true; }
+      catch (error) { workspaceError = failure(error); return false; }
+    }, false, true);
+    primary.disabled = true;
+    void scheduler.load();
   }
 
   function openReminders() {
@@ -5291,7 +5504,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (panel.hidden) return;
     if (panelTab === 'results') {
       const { navigation, citationVerification } = browserCapabilities();
-      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true, navigation || citationVerification);
+      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true,
+        navigation || citationVerification, capabilities().measurementScheduling === true);
       return;
     }
     if (panelTab !== 'flow') return;

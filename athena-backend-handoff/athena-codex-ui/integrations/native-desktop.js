@@ -135,7 +135,9 @@
     onSave: (projectId, { name, version, sha256 }) => invoke('publication_save', { projectId, name, version, sha256 }),
     onOpenEdition(edition) { openPanel('results'); results.openEdition(edition); },
   });
-  const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), { invoke, failure, onBrowse: edition => openBrowser(null, edition) });
+  const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), {
+    invoke, failure, onBrowse: edition => openBrowser(null, edition), onMeasurements: openMeasurementSchedules,
+  });
   const extensions = window.AthenaNativeExtensions.mount(root, {
     invoke, icons,
     onUseSkill(skill) {
@@ -284,7 +286,7 @@
     });
   }
 
-  function openEditor(title, elements, action, save, closeOnSave = true) {
+  function openEditor(title, elements, action, save, closeOnSave = true, requireOperator = false) {
     const error = node('p', '', 'ac-project-empty');
     error.setAttribute('role', 'alert');
     const primary = q('#ac-dialog-primary');
@@ -294,7 +296,8 @@
     primary.hidden = false;
     primary.disabled = false;
     const input = q('#ac-dialog-content input');
-    const submit = async () => {
+    const submit = async event => {
+      if (requireOperator && !event.isTrusted) return;
       workspaceError = '';
       error.textContent = '';
       primary.disabled = true;
@@ -308,10 +311,34 @@
       }
     };
     primary.onclick = submit;
-    input?.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(); } });
+    input?.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(event); } });
     dialog.hidden = false;
     syncOverlay();
     input?.focus();
+  }
+
+  function openMeasurementSchedules(edition) {
+    if (isBlocked() || !project || capabilities().measurementScheduling !== true || edition?.name !== 'experiment-plan.json' ||
+      !window.AthenaNativeResults.validEdition(edition, project.id)) return;
+    dialogOpener = document.activeElement;
+    const primary = q('#ac-dialog-primary');
+    const scheduler = window.AthenaNativeMeasurements.create(edition, {
+      invoke, failure,
+      visible: content => !dialog.hidden && dialog.contains(content) && project?.id === edition.project,
+      setReady(ready) { primary.disabled = !ready; },
+      onOpenEdition(receipt) {
+        if (isBlocked()) return;
+        closeDialog();
+        openPanel('results');
+        results.openEdition(receipt);
+      },
+    });
+    openEditor('Measurement schedules', [scheduler.content], 'Approve recurring measurement', async () => {
+      try { await scheduler.approve(); return true; }
+      catch (error) { workspaceError = failure(error); return false; }
+    }, false, true);
+    primary.disabled = true;
+    void scheduler.load();
   }
 
   function openReminders() {
@@ -574,7 +601,8 @@
     if (panel.hidden) return;
     if (panelTab === 'results') {
       const { navigation, citationVerification } = browserCapabilities();
-      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true, navigation || citationVerification);
+      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true,
+        navigation || citationVerification, capabilities().measurementScheduling === true);
       return;
     }
     if (panelTab !== 'flow') return;

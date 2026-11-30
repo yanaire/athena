@@ -44,6 +44,8 @@ pub struct NativeCapabilities {
     pub scheduled_reminders: bool,
     #[serde(rename = "reminderManagement")]
     pub reminder_management: bool,
+    #[serde(rename = "measurementScheduling")]
+    pub measurement_scheduling: bool,
     pub bot_registry: bool,
     pub bot_direct: bool,
     pub team_mode: bool,

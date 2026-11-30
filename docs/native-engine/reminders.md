@@ -31,4 +31,4 @@ The open native desktop processes due measurements alongside reminders. `schedul
 
 Athena rechecks the frozen plan hash and uses the same native `descriptive_stats` function as ordinary tool execution. The publication records the plan receipt, count, minimum, maximum, mean, units, original due time, and recording time. The publication, occurrence, and next due time commit in one SQLite transaction. Calculation uses no model or network. The report classifies the result as deterministic analysis with `independent_verification` set to `false`.
 
-The CLI manages measurement schedules and reads paginated receipts. Successful receipts link to the exact project publication edition, which is also available in native Results.
+In the native desktop, open **Measurement schedules** beside the exact plan edition in **Results** or from its **Research board**. Review the fixed observations, units, plan digest and repeat interval, then approve the schedule. The same dialog can refresh schedules and receipts, page through history and stop a schedule. A published receipt opens its exact edition in Results.

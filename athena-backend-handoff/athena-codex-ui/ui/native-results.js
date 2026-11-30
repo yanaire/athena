@@ -11,7 +11,7 @@
   const citationStatuses = new Map([['metadata_match', 'Metadata match'], ['partial_metadata_match', 'Partial metadata match'],
     ['metadata_difference', 'Metadata differences'], ['not_found_at_crossref', 'DOI not found at Crossref']]);
   const citationStatus = key => citationStatuses.get(key);
-  function mount(host, { invoke, failure, onBrowse }) {
+  function mount(host, { invoke, failure, onBrowse, onMeasurements }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
     let active = false, state = null;
@@ -68,6 +68,21 @@
         if (typeof plan.synthetic === 'boolean') line('Synthetic samples', plan.synthetic ? 'Yes' : 'No');
         return box;
       }
+      if (/^scheduled-statistics-[a-z0-9-]+\.json$/i.test(receipt.name)) {
+        const stats = value.statistics;
+        if (value.schema_version !== 1 || value.classification !== 'deterministic_analysis' || value.method !== 'descriptive_stats' ||
+          value.independent_verification !== false || !scopedEdition(value.plan) || value.plan.name !== 'experiment-plan.json' ||
+          typeof value.units !== 'string' || !Number.isSafeInteger(stats?.count) || stats.count < 1 ||
+          ![stats.min, stats.max, stats.mean].every(Number.isFinite)) return null;
+        box.append(element('h3', 'Scheduled descriptive statistics'));
+        line('Plan', editionTitle(value.plan));
+        line('Count', stats.count);
+        line('Minimum', stats.min + ' ' + value.units);
+        line('Maximum', stats.max + ' ' + value.units);
+        line('Mean', stats.mean + ' ' + value.units);
+        line('Scope', 'Deterministic analysis of fixed plan inputs');
+        return box;
+      }
       if (receipt.name === 'verification.json') {
         const producer = value.reviewer;
         if (!receipt.run || !receipt.session || producer?.run !== receipt.run || producer?.session !== receipt.session ||
@@ -108,6 +123,7 @@
       section.append(element('h3', 'Research board'), element('p', editionTitle(board.plan), 'art-mini-meta'),
         element('p', board.goal), element('p', 'Expected mean · ' + board.expected_mean + ' ' + board.units),
         element('p', 'Tolerance · ' + board.tolerance + ' ' + board.units));
+      if (state.measurementEnabled) section.append(control('Measurement schedules', 'board-measurements', () => onMeasurements(board.plan)));
       const statuses = new Map([['running', 'Running'], ['run.completed', 'Completed'], ['run.failed', 'Failed'],
         ['run.cancelled', 'Cancelled'], ['run.interrupted', 'Interrupted']]);
       const roles = new Map([['worker', 'Worker'], ['reviewer', 'Reviewer'], ['mission', 'Mission'], ['overall', 'Overall']]);
@@ -175,6 +191,11 @@
             const board = control('Research board', 'board:' + key, () => void read(edition, true), state.reading === key || state.loading);
             board.setAttribute('aria-label', 'Research board for ' + editionTitle(edition));
             actions.append(board);
+          }
+          if (state.measurementEnabled && edition.name === 'experiment-plan.json' && edition.media_type === 'application/json') {
+            const schedules = control('Measurement schedules', 'measurements:' + key, () => onMeasurements(edition), state.loading);
+            schedules.setAttribute('aria-label', 'Measurement schedules for ' + editionTitle(edition));
+            actions.append(schedules);
           }
           if (state.browserEnabled && discoveryEdition(edition)) {
             const browser = control('Browse references', 'browse:' + key, () => onBrowse(edition), state.loading);
@@ -298,8 +319,8 @@
     }
 
     return Object.freeze({
-      show(projectId, enabled, boardEnabled, browserEnabled) {
-        const changed = !state || state.projectId !== projectId || state.enabled !== enabled || state.boardEnabled !== boardEnabled || state.browserEnabled !== browserEnabled;
+      show(projectId, enabled, boardEnabled, browserEnabled, measurementEnabled) {
+        const changed = !state || state.projectId !== projectId || state.enabled !== enabled || state.boardEnabled !== boardEnabled || state.browserEnabled !== browserEnabled || state.measurementEnabled !== measurementEnabled;
         const wasActive = active;
         active = true;
         if (host.firstElementChild !== container) {
@@ -307,7 +328,7 @@
           delete host.dataset.signature;
         }
         if (changed) {
-          state = { projectId, enabled, boardEnabled, browserEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
+          state = { projectId, enabled, boardEnabled, browserEnabled, measurementEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
           if (enabled && projectId) { void list(null, []); return; }
         }
         if (changed || !wasActive || !container.firstElementChild) render();

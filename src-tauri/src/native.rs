@@ -115,6 +115,7 @@ fn native_snapshot(selection: Selection) -> Snapshot {
             descriptive_stats: true,
             scheduled_reminders: true,
             reminder_management: true,
+            measurement_scheduling: true,
             bot_registry: true,
             bot_direct: true,
             team_mode: true,

@@ -25,6 +25,8 @@ try {
   const botProfiles = [];
   const publications = [];
   const reminders = [];
+  const measurements = [], measurementReceipts = [];
+  let rejectMeasurementPin = false;
   const extensionStates = new Map();
   function extensionState(projectId) {
     if (!extensionStates.has(projectId)) extensionStates.set(projectId, {
@@ -55,7 +57,7 @@ try {
   const paperTitle = 'Measurement <method> & reproducibility';
   const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true,
     bot_registry: true, bot_direct: true, mention_routing: true, publications: true, reminderManagement: true, extensions: true, team_mode: true,
-    paperDiscovery: true, researchBoard: true, system_web_links: true, citationVerification: true };
+    paperDiscovery: true, researchBoard: true, system_web_links: true, citationVerification: true, measurementScheduling: true };
   const publishEdition = (project, name, version, text, meta = {}) => {
     const receipt = { project, name, version, media_type: 'text/plain', session: null, run: null,
       sha256: createHash('sha256').update(text).digest('hex'), size: Buffer.byteLength(text), ...meta };
@@ -238,6 +240,30 @@ try {
         assert.equal(args.projectId, selectedProjectId);
         const item = reminders.find(item => item.id === args.scheduleId && item.projectId === args.projectId && item.enabled);
         if (!item) return false;
+        item.enabled = false;
+        return true;
+      }
+      case 'native_measurement_snapshot':
+      case 'native_measurement_create':
+      case 'native_measurement_stop': {
+        assert.equal(args.projectId, selectedProjectId);
+        const edition = publications.find(({ receipt }) => receipt.project === args.projectId && receipt.name === 'experiment-plan.json' && receipt.version === args.version);
+        assert.ok(edition && edition.receipt.sha256 === args.sha256);
+        const scope = { projectId: args.projectId, planVersion: args.version, planSha256: args.sha256 };
+        const scoped = record => Object.entries(scope).every(([key, value]) => record[key] === value);
+        if (command === 'native_measurement_snapshot') {
+          const plan = rejectMeasurementPin ? { ...edition.receipt, sha256: '0'.repeat(64) } : edition.receipt;
+          return { plan, values: [2, 5, 8], units: 'V', goal: 'Measure the stored samples', synthetic: true,
+            schedules: measurements.filter(scoped), receipts: measurementReceipts.filter(scoped), nextScheduleAfter: null, nextReceiptAfter: null };
+        }
+        if (command === 'native_measurement_create') {
+          assert.equal(args.intervalSeconds, 15);
+          const item = { id: 'measurement-' + (measurements.length + 1), ...scope, nextDueAt: 1796027800, intervalSeconds: args.intervalSeconds, enabled: true };
+          measurements.push(item);
+          return item;
+        }
+        const item = measurements.find(record => scoped(record) && record.id === args.scheduleId);
+        assert.ok(item && item.enabled);
         item.enabled = false;
         return true;
       }
@@ -525,6 +551,52 @@ try {
   await results.getByRole('button', { name: 'Read verification.json · v1' }).click();
   await waitText(results, 'Research verification');
   await waitText(results, 'Hypothesis supported · No');
+
+  await results.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await results.getByRole('button', { name: 'Research board for experiment-plan.json · v1' }).click();
+  await results.locator('.ac-native-edition-preview').getByRole('button', { name: 'Measurement schedules', exact: true }).click();
+  const measurementDialog = page.getByRole('dialog', { name: 'Measurement schedules' });
+  const approveMeasurement = measurementDialog.getByRole('button', { name: 'Approve recurring measurement' });
+  const measurementInterval = measurementDialog.getByLabel('Repeat every (seconds)');
+  await waitText(measurementDialog, 'Units · V');
+  await waitText(measurementDialog, 'Synthetic inputs · 2, 5, 8');
+  await waitText(measurementDialog, 'while the app is open');
+  assert.equal(await measurementInterval.inputValue(), '3600');
+  await measurementInterval.fill('15');
+  await approveMeasurement.dispatchEvent('click');
+  assert.equal(measurements.length, 0);
+  await approveMeasurement.click();
+  await waitText(measurementDialog, 'Approved every 15 sec.');
+  await waitText(measurementDialog, 'Every 15 sec');
+  await waitText(measurementDialog, 'No measurement receipts on this page.');
+  const measurement = measurements[0];
+  const measurementArgs = { projectId: selectedProjectId, version: plan.version, sha256: plan.sha256 };
+  assert.deepEqual(commands.filter(([command]) => command === 'native_measurement_create').at(-1), ['native_measurement_create', { ...measurementArgs, intervalSeconds: 15 }]);
+  const publishMeasurement = publishEdition(selectedProjectId, 'scheduled-statistics-' + measurement.id + '-' + measurement.nextDueAt + '.json', 1, JSON.stringify({
+    schema_version: 1, classification: 'deterministic_analysis', independent_verification: false, method: 'descriptive_stats',
+    plan, units: 'V', statistics: { count: 3, min: 2, max: 8, mean: 5 }
+  }), { media_type: 'application/json' });
+  measurementReceipts.push({ seq: 1, projectId: selectedProjectId, scheduleId: measurement.id, dueAt: measurement.nextDueAt, recordedAt: measurement.nextDueAt,
+    planVersion: plan.version, planSha256: plan.sha256, outcome: { state: 'published', publication: publishMeasurement } });
+  measurementReceipts.push({ ...measurementReceipts[0], seq: 2, outcome: { state: 'failed', code: 'measurement_source_mismatch' } });
+  await measurementDialog.getByRole('button', { name: 'Refresh schedules and receipts' }).click();
+  await waitText(measurementDialog, 'Measurement failed · measurement_source_mismatch');
+  assert.equal(await measurementDialog.getByRole('button', { name: 'Open measurement result' }).count(), 1);
+  await measurementDialog.getByRole('button', { name: 'Stop measurement' }).click();
+  await waitText(measurementDialog, 'Measurement schedule stopped.');
+  assert.equal(measurement.enabled, false);
+  assert.deepEqual(commands.filter(([command]) => command === 'native_measurement_stop').at(-1), ['native_measurement_stop', { ...measurementArgs, scheduleId: measurement.id }]);
+  await measurementDialog.getByRole('button', { name: 'Open measurement result' }).click();
+  await waitText(results, 'Scheduled descriptive statistics');
+  await waitText(results, 'Mean · 5 V');
+  assert.deepEqual(commands.filter(([command]) => command === 'native_publication_read').at(-1), ['native_publication_read', {
+    projectId: selectedProjectId, name: publishMeasurement.name, version: publishMeasurement.version, sha256: publishMeasurement.sha256 }]);
+  rejectMeasurementPin = true;
+  await results.getByRole('button', { name: 'Measurement schedules for experiment-plan.json · v1' }).click();
+  await waitText(measurementDialog, 'invalid measurement plan or history');
+  assert.equal(await approveMeasurement.isEnabled(), false);
+  await measurementDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  rejectMeasurementPin = false;
 
   await paperSearch.click();
   const paperDialog = page.getByRole('dialog', { name: 'Paper discovery' });
@@ -816,7 +888,7 @@ try {
   await attachments.locator('canvas').waitFor({ state: 'visible' });
   assert.equal(await attachments.locator('img, .acm-chip-name a').count(), 0);
   assert.equal(await attachments.count(), 2);
-  console.log('Native desktop browser verified Team receipt replay, mentions, publications, Paper discovery, exact citation reports, the research board, project skills, and read-only Pi archives.');
+  console.log('Native desktop browser verified Team receipts, publications, research, measurement schedules, project skills, and read-only Pi archives.');
 } finally {
   await browser.close();
 }

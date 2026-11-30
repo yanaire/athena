@@ -4679,6 +4679,7 @@ html[data-athena-theme="dark"] body {
 #athena-codex .ac-native-edition-preview { margin-top: 14px; }
 #athena-codex .ac-native-edition-preview pre { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #athena-codex .ac-native-edition-outcome { display: grid; gap: 3px; margin: 12px 0; }
+#athena-codex .ac-native-measurements { overflow-wrap: anywhere; }
 #athena-codex .art-native-members { display: grid; gap: 8px; min-width: 0; border: 1px solid var(--ac-line); border-radius: 9px; padding: 10px; }
 #athena-codex .art-native-members legend { padding-inline: 4px; font-weight: 650; }
 #athena-codex .art-native-members label { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }

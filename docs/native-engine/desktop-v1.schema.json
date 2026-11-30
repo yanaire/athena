@@ -106,6 +106,9 @@
         "extensions": {
           "type": "boolean"
         },
+        "measurementScheduling": {
+          "type": "boolean"
+        },
         "mention_routing": {
           "type": "boolean"
         },
@@ -156,6 +159,7 @@
         "descriptiveStats",
         "scheduledReminders",
         "reminderManagement",
+        "measurementScheduling",
         "bot_registry",
         "bot_direct",
         "team_mode",
