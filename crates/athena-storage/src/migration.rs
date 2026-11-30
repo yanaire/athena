@@ -1,5 +1,7 @@
 //! Read-only capture and verification of the legacy workspace SQLite database.
 
+pub mod pi_tree;
+
 use crate::{files, Result};
 use athena_core::EngineError;
 use rusqlite::{

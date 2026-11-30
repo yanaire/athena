@@ -1,5 +1,5 @@
 use athena_core::EngineError;
-use athena_storage::migration;
+use athena_storage::{migration, DesktopStore};
 use clap::Subcommand;
 use std::path::PathBuf;
 
@@ -14,6 +14,28 @@ pub enum MigrationCommand {
         #[arg(long)]
         destination: PathBuf,
     },
+    /// Import an explicitly selected Pi v3 JSONL backup from stdin into the project's private store.
+    ImportPiTree {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        sha256: String,
+    },
+    /// Restore the exact Pi v3 session backup to a fresh file in a private directory.
+    RestorePiTree {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        session_id: String,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long)]
+        destination: PathBuf,
+    },
     /// Verify the backing database against the SHA-256 in its snapshot receipt.
     Validate {
         #[arg(long)]
@@ -25,6 +47,31 @@ pub enum MigrationCommand {
 
 pub fn execute(command: MigrationCommand) -> Result<(), EngineError> {
     let receipt = match command {
+        MigrationCommand::ImportPiTree {
+            db,
+            project,
+            sha256,
+        } => {
+            return super::write_json(&DesktopStore::open(&db, None)?.import_pi_tree(
+                &project,
+                &sha256,
+                std::io::stdin().lock(),
+            )?);
+        }
+        MigrationCommand::RestorePiTree {
+            db,
+            project,
+            session_id,
+            sha256,
+            destination,
+        } => {
+            return super::write_json(&DesktopStore::open(&db, None)?.restore_pi_tree(
+                &project,
+                &session_id,
+                &sha256,
+                &destination,
+            )?);
+        }
         MigrationCommand::Snapshot {
             source,
             destination,

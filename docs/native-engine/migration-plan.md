@@ -35,6 +35,19 @@ athena-native migration validate --snapshot "$staging_dir/workspace.backup.sqlit
 
 The command captures one committed SQLite view, including WAL changes from an active writer. It checks the legacy schema and row counts against the captured view before publishing a standalone database. Validation checks the file digest, integrity and foreign keys. This step covers `workspace.sqlite` only. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
 
+### Recover a pinned Pi session tree
+
+The operator selects a backed-up Pi v3 JSONL file, its recorded SHA-256 and the destination project. The native CLI imports its original bytes in a single transaction and records its entry, message and leaf counts. Invalid digests, duplicate entry IDs, missing parents and unsupported versions fail before publication. Each project has a private recovery table. The raw tree can include model reasoning and extension metadata and has no publication or chat endpoint.
+
+```sh
+athena-native migration import-pi-tree --db "$native_db" --project "$project" \
+  --sha256 "$tree_sha" < "$staging_dir/session.jsonl"
+athena-native migration restore-pi-tree --db "$native_db" --project "$project" \
+  --session-id "$session_id" --sha256 "$tree_sha" --destination "$private_dir/recovered.jsonl"
+```
+
+Recovery verifies the digest and creates a new private file. The pinned Pi SessionManager created a synthetic two-branch tree and reopened the recovered file with identical bytes and tree structure. This covers individual supplied v3 trees up to 32 MiB and 100,000 entries. Bulk project mapping, conversion to live native conversations, credential grants and older Pi format conversion remain open. [Round-trip receipt](evidence/pi-tree-round-trip.json)
+
 ## Regression and release evidence
 
 The pinned catalog is reproducible with `npm ci --ignore-scripts` and `node scripts/check-native-baseline.mjs`. Source-level inventory and controlled regression cases are linked per feature. An installed desktop smoke, live provider call, controlled HTTP stream and pure policy unit test must be identified separately in release notes. Negative cases include unsolicited tool calls, read scope violations, leaked secrets, interrupted streams, post-cancel operations and cursor repair. [Legacy feature evidence](legacy-feature-inventory.md) · [Research and manuscript migration](research-workflows.md)
