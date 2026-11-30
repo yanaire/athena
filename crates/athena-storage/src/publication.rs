@@ -5,7 +5,7 @@ use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS native_publications (
+pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS native_publications (
     project TEXT NOT NULL REFERENCES desktop_projects(id),
     name TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>0),
     media_type TEXT NOT NULL, session TEXT, run TEXT REFERENCES runs(run),
@@ -210,19 +210,14 @@ impl DesktopStore {
             bytes,
         } in editions
         {
-            let sha256 = format!("{:x}", Sha256::digest(bytes));
-            let version:i64 = tx.query_row("INSERT INTO native_publications(project,name,version,media_type,session,run,digest,bytes) SELECT ?1,?2,COALESCE(MAX(version),0)+1,?3,?4,?5,?6,?7 FROM native_publications WHERE project=?1 AND name=?2 RETURNING version",
-                params![project,name,media_type,session,run,sha256,bytes],|r|r.get(0)).map_err(sql_error)?;
-            receipts.push(Receipt {
-                project: project.to_owned(),
-                name: name.to_owned(),
-                version: version as u64,
-                media_type: media_type.to_owned(),
-                session: session.map(str::to_owned),
-                run: run.map(str::to_owned),
-                sha256,
-                size: bytes.len(),
-            });
+            receipts.push(insert_publication(
+                &tx,
+                project,
+                name,
+                media_type,
+                (session, run),
+                bytes,
+            )?);
         }
         tx.commit().map_err(sql_error)?;
         Ok(receipts)
@@ -251,4 +246,28 @@ impl DesktopStore {
         };
         Ok((receipt, bytes))
     }
+}
+
+pub(super) fn insert_publication(
+    db: &rusqlite::Connection,
+    project: &str,
+    name: &str,
+    media_type: &str,
+    producer: (Option<&str>, Option<&str>),
+    bytes: &[u8],
+) -> Result<Receipt> {
+    let (session, run) = producer;
+    let sha256 = format!("{:x}", Sha256::digest(bytes));
+    let version:i64 = db.query_row("INSERT INTO native_publications(project,name,version,media_type,session,run,digest,bytes) SELECT ?1,?2,COALESCE(MAX(version),0)+1,?3,?4,?5,?6,?7 FROM native_publications WHERE project=?1 AND name=?2 RETURNING version",
+        params![project,name,media_type,session,run,sha256,bytes],|r|r.get(0)).map_err(sql_error)?;
+    Ok(Receipt {
+        project: project.to_owned(),
+        name: name.to_owned(),
+        version: version as u64,
+        media_type: media_type.to_owned(),
+        session: session.map(str::to_owned),
+        run: run.map(str::to_owned),
+        sha256,
+        size: bytes.len(),
+    })
 }
