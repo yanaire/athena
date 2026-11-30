@@ -36,3 +36,7 @@ The CLI fixture exercised the bundled stdio worker and reopened its result editi
 ATHENA_TEST_ANALYSIS_RUNTIME="$PWD/.analysis-runtime/staged" \
   cargo test -p athena-cli --test native_tools --locked -- --ignored
 ```
+
+## Running the packaged WASI tools
+
+Use `--runtime-dir .analysis-runtime/staged` after `npm run analysis:prepare`, or select `Contents/Resources/host/analysis-runtime` inside the installed macOS app. The native CLI verifies the Wasm module digest. For the installed layout it also verifies the signed Athena app and its nested executables, then records the actual signed helper digest in the Code Mode receipt. The build-input hash recorded before Apple codesigning is retained in the package manifest. Windows uses `host/analysis-runtime` and checks the installed executable against the build pin. Both Python and QuickJS jobs, including sequential Code Mode callbacks, ran against the signed macOS bundle.

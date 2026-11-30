@@ -139,7 +139,7 @@ fn check_job(job: &AnalysisJob<'_>) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn verify_file(path: &Path, pin: Option<&String>) -> Result<(), EngineError> {
+fn file_hash(path: &Path) -> Result<String, EngineError> {
     const MAX_RUNTIME_FILE: u64 = 128 << 20;
     let metadata = fs::symlink_metadata(path).map_err(|_| unavailable())?;
     if !metadata.is_file() || !(1..=MAX_RUNTIME_FILE).contains(&metadata.len()) {
@@ -152,7 +152,11 @@ fn verify_file(path: &Path, pin: Option<&String>) -> Result<(), EngineError> {
     if std::io::copy(&mut file, &mut hash).map_err(|_| unavailable())? != metadata.len() {
         return Err(unavailable());
     }
-    if pin.is_none_or(|pin| *pin != format!("{:x}", hash.finalize())) {
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn verify_file(path: &Path, pin: &str) -> Result<(), EngineError> {
+    if file_hash(path)? != pin {
         return Err(unavailable());
     }
     Ok(())
@@ -165,7 +169,7 @@ pub(crate) struct InstalledRuntime {
     pub guest_sha256: String,
 }
 
-pub(crate) fn installed(
+pub(crate) async fn installed(
     runtime: &Path,
     language: Language,
 ) -> Result<InstalledRuntime, EngineError> {
@@ -183,25 +187,83 @@ pub(crate) fn installed(
     if provenance.helper.identity != IDENTITY {
         return Err(unavailable());
     }
-    let binary = runtime.join(if cfg!(windows) {
+    let helper_name = if cfg!(windows) {
         "athena-sandbox.exe"
     } else {
         "athena-sandbox"
-    });
-    let helper_sha256 = provenance
+    };
+    let build_hash = provenance
         .files
         .get("athena-sandbox")
         .ok_or_else(unavailable)?;
-    verify_file(&binary, Some(helper_sha256))?;
+    let staged = runtime.join(helper_name);
+    let (binary, helper_sha256) = match staged.try_exists() {
+        Ok(true) => {
+            verify_file(&staged, build_hash)?;
+            (staged, build_hash.clone())
+        }
+        Ok(false) => packaged_helper(&runtime, build_hash).await?,
+        Err(_) => return Err(unavailable()),
+    };
     let wasm = language.wasm_name();
     let guest_sha256 = provenance.files.get(wasm).ok_or_else(unavailable)?;
-    verify_file(&runtime.join(wasm), Some(guest_sha256))?;
+    verify_file(&runtime.join(wasm), guest_sha256)?;
     Ok(InstalledRuntime {
         root: runtime,
         binary,
-        helper_sha256: helper_sha256.clone(),
+        helper_sha256,
         guest_sha256: guest_sha256.clone(),
     })
+}
+
+#[cfg(target_os = "macos")]
+async fn packaged_helper(
+    runtime: &Path,
+    _build_hash: &str,
+) -> Result<(PathBuf, String), EngineError> {
+    let app = runtime.ancestors().nth(4).ok_or_else(unavailable)?;
+    if app.extension().and_then(|e| e.to_str()) != Some("app")
+        || app.join("Contents/Resources/host/analysis-runtime") != runtime
+    {
+        return Err(unavailable());
+    }
+    let binary = app.join("Contents/MacOS/athena-sandbox");
+    // The sealed bundle authenticates the final signed Mach-O. Its build-input
+    // digest predates codesigning, so record the digest of the executed bytes.
+    // Check nested code separately: applying the app identifier to every
+    // subcomponent would incorrectly require the helper to have the main ID.
+    for args in [
+        &["--verify","--deep","--strict"][..],
+        &["--verify","--strict","-R=identifier \"com.athena.desktop\" or identifier \"com.athena.desktop.local-chatgpt\""][..],
+    ] {
+        let mut verifier = Command::new("/usr/bin/codesign");
+        verifier.args(args).arg(app).env_clear().stdin(Stdio::null())
+            .stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+        let status = tokio::time::timeout(Duration::from_secs(10), verifier.status()).await
+            .map_err(|_| timeout())?.map_err(|_| unavailable())?;
+        if !status.success() { return Err(unavailable()); }
+    }
+    let actual_hash = file_hash(&binary)?;
+    Ok((binary, actual_hash))
+}
+
+#[cfg(target_os = "windows")]
+async fn packaged_helper(
+    runtime: &Path,
+    build_hash: &str,
+) -> Result<(PathBuf, String), EngineError> {
+    let install = runtime.ancestors().nth(2).ok_or_else(unavailable)?;
+    if install.join("host/analysis-runtime") != runtime {
+        return Err(unavailable());
+    }
+    let binary = install.join("athena-sandbox.exe");
+    verify_file(&binary, build_hash)?;
+    Ok((binary, build_hash.to_owned()))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+async fn packaged_helper(_: &Path, _: &str) -> Result<(PathBuf, String), EngineError> {
+    Err(unavailable())
 }
 
 pub(crate) async fn bounded_stream(
@@ -237,7 +299,7 @@ pub async fn run_analysis(
         root: runtime,
         binary,
         ..
-    } = installed(job.runtime, job.language)?;
+    } = installed(job.runtime, job.language).await?;
     let work = tempfile::Builder::new()
         .prefix("athena-wasi-")
         .tempdir()

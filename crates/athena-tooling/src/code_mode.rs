@@ -210,7 +210,7 @@ pub async fn execute(
     if cancel.is_cancelled() {
         return Err(cancelled());
     }
-    let runtime = installed(job.runtime, Language::QuickJs)?;
+    let runtime = installed(job.runtime, Language::QuickJs).await?;
     let root = tempfile::Builder::new()
         .prefix("athena-code-mode-")
         .tempdir()
