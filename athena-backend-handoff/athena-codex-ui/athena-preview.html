@@ -4834,7 +4834,11 @@ html[data-athena-theme="dark"] body {
   white-space: pre-wrap;
 }
 
-#athena-codex #ac-research-panel:not([data-side-view="research"]) #ac-flow-nav {
+#athena-codex #ac-research-panel[data-side-view="team"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="tools"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="hyra"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="surface"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="knowledge"] #ac-flow-nav {
   display: none;
 }
 
@@ -5534,24 +5538,36 @@ html[data-athena-theme="dark"] body {
   color: var(--ac-muted);
 }
 
-/* 3-Pane Expanded Manuscript IDE Layout */
-#athena-codex[data-manuscript-studio="true"] .ac-workspace {
+#athena-codex .aps-stage[data-state="running"] {
+  border-color: var(--ac-status-run);
+  background: var(--ac-status-run-bg);
+  color: var(--ac-status-run);
+}
+
+#athena-codex .aps-stage[data-state="failed"] {
+  border-color: var(--ac-status-err);
+  background: var(--ac-status-err-bg);
+  color: var(--ac-status-err);
+}
+
+/* 3-Pane Expanded Manuscript IDE Layout (strictly scoped to open research panel) */
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] .ac-workspace {
   grid-template-columns: minmax(0, 1fr) !important;
 }
 
-#athena-codex[data-manuscript-studio="true"] .ac-conversation {
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] .ac-conversation {
   display: none;
 }
 
-#athena-codex[data-manuscript-studio="true"] .ac-research-panel,
-#athena-codex[data-manuscript-studio="true"] #ac-research-panel {
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] .ac-research-panel,
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] #ac-research-panel {
   flex: 1 1 100%;
   width: 100% !important;
   max-width: none !important;
   border-left: 0;
 }
 
-#athena-codex[data-manuscript-studio="true"] .aps-stages {
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] .aps-stages {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
@@ -16966,6 +16982,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     });
     listen(backdrop, 'keydown', event => {
       if (!opened) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') return;
+      if (root.dataset.commandPaletteOpen === 'true') return;
       // Keep application shortcuts and underlying drawer traps outside the sheet.
       event.stopPropagation();
       if (event.isComposing) return;
@@ -17009,7 +17027,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       }
     });
     listen(document, 'focusin', event => {
-      if (opened && !backdrop.inert && !backdrop.contains(event.target)) q('#ast-tab-' + section).focus({ preventScroll: true });
+      if (opened && !backdrop.inert && root.dataset.commandPaletteOpen !== 'true' && !backdrop.contains(event.target)) q('#ast-tab-' + section).focus({ preventScroll: true });
     });
     listen(window, 'resize', () => { if (opened) q('.ast-nav').setAttribute('aria-orientation', root.clientWidth <= 620 ? 'horizontal' : 'vertical'); });
 
@@ -19332,13 +19350,13 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
     function renderBooks() {
       const knowledgeState = options.getKnowledgeState?.() || {};
-      const items = Array.isArray(knowledgeState.items) ? knowledgeState.items : [];
+      const sources = Array.isArray(knowledgeState.sources) ? knowledgeState.sources : [];
       const q = bookSearch.trim().toLocaleLowerCase();
-      const filtered = items.filter(item => {
+      const filtered = sources.filter(item => {
         const cat = item.bookCategory || (item.kind === 'documents' ? 'evidence' : item.kind === 'datasets' ? 'observation' : 'methods');
         if (bookFilter !== 'all' && cat !== bookFilter) return false;
         if (!q) return true;
-        return [item.title, item.description, item.format, cat].join(' ').toLocaleLowerCase().includes(q);
+        return [item.title, item.description, item.text, item.format, cat].join(' ').toLocaleLowerCase().includes(q);
       });
 
       return '<div class="ahy-section">'
@@ -19353,7 +19371,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         + (filtered.length
           ? '<div class="ahy-book-list">' + filtered.map(item => {
             const cat = item.bookCategory || (item.kind === 'documents' ? 'Evidence' : item.kind === 'datasets' ? 'Observation' : 'Research Methods');
-            return '<article class="ahy-book-item"><div><strong>' + esc(item.title || 'Untitled entry') + '</strong><span class="ahy-tier" data-tier="book">' + esc(cat) + '</span></div><p>' + esc(item.description || 'Project-scoped record') + '</p></article>';
+            const summary = item.description || (typeof item.text === 'string' && item.text.trim() ? item.text.trim().slice(0, 140) : 'Project-scoped record');
+            return '<article class="ahy-book-item"><div><strong>' + esc(item.title || 'Untitled entry') + '</strong><span class="ahy-tier" data-tier="book">' + esc(cat) + '</span></div><p>' + esc(summary) + '</p></article>';
           }).join('') + '</div>'
           : '<p class="ahy-empty">No matching Research Book entries in the active project.</p>')
         + '</div>';
@@ -19463,26 +19482,66 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     function resolveStageStates() {
       const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
       const artifacts = Array.isArray(snapshot?.artifacts) ? snapshot.artifacts : [];
-      const textBlob = tasks.map(t => String(t.title || '') + ' ' + String(t.status || '')).join(' ').toLowerCase();
-      const hasOutline = /outline/.test(textBlob);
-      const hasLit = /literature|crossref|citation/.test(textBlob);
-      const hasPlot = /plot|chart|figure|csv|rc/.test(textBlob) || artifacts.length > 0;
-      const hasDraft = /write|manuscript|draft|section/.test(textBlob);
-      const hasReview = /review|verif/.test(textBlob);
-      const hasPdf = artifacts.some(a => /\.pdf$/i.test(String(a.file?.name || '')));
-      const hasTex = artifacts.some(a => /\.tex$/i.test(String(a.file?.name || '')));
+      const manuscripts = Array.isArray(snapshot?.manuscripts) ? snapshot.manuscripts : [];
+
+      const stageStatus = (matcher) => {
+        const matched = tasks.filter(t => matcher(t));
+        if (!matched.length) return 'ready';
+        if (matched.some(t => t.status === 'succeeded')) return 'done';
+        if (matched.some(t => ['running', 'queued'].includes(t.status))) return 'running';
+        if (matched.some(t => ['failed', 'timed_out'].includes(t.status))) return 'failed';
+        return 'ready';
+      };
+
+      const isRoleOrStage = (t, keys) => {
+        const stage = String(t.stage || t.paperStage || t.workerRole || t.role || '').toLowerCase();
+        return keys.some(k => stage === k || stage.includes(k));
+      };
+
+      // Distinguish actual compiled manuscript PDFs from uploaded input PDFs.
+      const isCompiledManuscriptPdf = (a) => {
+        if (!a || !a.publicationReceipt && a.kind !== 'manuscript_pdf' && a.role !== 'manuscript_pdf' && a.producer !== 'typesetter') return false;
+        const name = String(a.file?.name || a.name || '');
+        const mime = String(a.file?.mimeType || a.mimeType || '');
+        return /\.pdf$/i.test(name) || mime === 'application/pdf';
+      };
+      const isGeneratedLatex = (a) => {
+        if (!a || a.origin === 'upload' || a.kind === 'upload') return false;
+        const name = String(a.file?.name || a.name || '');
+        return /\.tex$/i.test(name) && (a.kind === 'manuscript_tex' || a.role === 'manuscript_tex' || a.producer === 'typesetter' || Boolean(a.publicationReceipt) || Boolean(a.taskId));
+      };
+
+      const publishedArtifacts = artifacts.filter(a => a && a.origin !== 'upload' && (a.id || a.publicationReceipt));
+      const hasPdf = artifacts.some(isCompiledManuscriptPdf) || manuscripts.some(m => Boolean(m?.compiledPdfReceipt));
+      const hasTex = artifacts.some(isGeneratedLatex) || manuscripts.some(m => Boolean(m?.texReceipt));
+
+      const outline = manuscripts.some(m => Array.isArray(m?.outline) && m.outline.length > 0 && m.outlineSaved)
+        ? 'done'
+        : stageStatus(t => isRoleOrStage(t, ['outline', 'plan_manuscript']));
+      const literature = stageStatus(t => isRoleOrStage(t, ['literature', 'bibliography']));
+      const plotting = publishedArtifacts.some(a => a.kind === 'figure' || a.kind === 'plot' || /\.(png|svg|csv|json)$/i.test(String(a.file?.name || '')) && Boolean(a.taskId))
+        ? 'done'
+        : stageStatus(t => isRoleOrStage(t, ['plotting', 'experiment', 'analysis']));
+      const writing = manuscripts.some(m => Array.isArray(m?.versions) && m.versions.length > 0)
+        ? 'done'
+        : stageStatus(t => isRoleOrStage(t, ['section_writing', 'writer', 'draft_sections']));
+      const refinement = stageStatus(t => isRoleOrStage(t, ['refinement', 'editor', 'edit_manuscript']));
+      const citations = stageStatus(t => isRoleOrStage(t, ['citation_verification', 'citations']));
+      const review = manuscripts.some(m => Array.isArray(m?.reviews) && m.reviews.some(r => r?.status === 'approved'))
+        ? 'done'
+        : stageStatus(t => isRoleOrStage(t, ['independent_review', 'reviewer', 'verification']));
 
       return {
-        materials: artifacts.length > 0 || tasks.length > 0 ? 'done' : 'ready',
-        outline: hasOutline ? 'done' : 'ready',
-        literature: hasLit ? 'done' : 'ready',
-        plotting: hasPlot ? 'done' : 'ready',
-        writing: hasDraft ? 'done' : 'ready',
-        refinement: hasDraft && hasReview ? 'done' : 'ready',
-        citations: hasLit && hasReview ? 'done' : 'ready',
-        review: hasReview ? 'done' : 'ready',
-        latex: hasPdf ? 'done' : hasTex ? 'tex-only' : 'ready',
-        final: hasPdf && hasReview ? 'done' : 'ready',
+        materials: publishedArtifacts.length > 0 || tasks.some(t => t.status === 'succeeded') ? 'done' : 'ready',
+        outline,
+        literature,
+        plotting,
+        writing,
+        refinement,
+        citations,
+        review,
+        latex: hasPdf ? 'done' : hasTex ? 'tex-only' : stageStatus(t => isRoleOrStage(t, ['latex', 'typeset'])),
+        final: hasPdf && review === 'done' ? 'done' : 'ready',
         hasPdf,
         hasTex
       };
@@ -19685,13 +19744,13 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const host = slots.memory;
       if (!host) return;
       const knowledgeState = options.getKnowledgeState?.() || {};
-      const knowledgeCount = Array.isArray(knowledgeState.items) ? knowledgeState.items.length : 0;
+      const knowledgeCount = Array.isArray(knowledgeState.sources) ? knowledgeState.sources.length : 0;
       const sessionCount = Array.isArray(snapshot?.sessions) ? snapshot.sessions.length : 0;
       const scopes = [
         { name: 'Bot Memory', status: 'Backend pending (M3)', desc: 'Persistent per-bot learnings isolated by bot identity and project permissions.' },
         { name: 'Project Memory', status: 'Project scoped', desc: 'Shared project decisions and conventions; isolated across projects.' },
         { name: 'Research Books', status: 'Hyra 2.0 structured', desc: 'Observation, Verified Knowledge, Convention, Methods & Evidence records.' },
-        { name: 'Knowledge Library', status: knowledgeCount + ' item(s)', desc: 'Uploaded papers, notes, and datasets scoped to the active project.' },
+        { name: 'Knowledge Library', status: knowledgeCount + (knowledgeCount === 1 ? ' source' : ' sources'), desc: 'Uploaded papers, notes, and datasets scoped to the active project.' },
         { name: 'Conversation History', status: sessionCount ? sessionCount + ' session(s)' : 'Session scoped', desc: 'Durable chat transcripts and execution traces restored on reload.' }
       ];
       host.innerHTML = '<div class="awh-head"><h3>Memory &amp; Knowledge Scopes</h3><span class="awh-pill">Project-isolated</span></div>'
@@ -19701,31 +19760,61 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         + '</div>';
     }
 
+    function renderSchedulerList(host) {
+      const listHost = host.querySelector('[data-awh-sched-list]');
+      if (!listHost) return;
+      const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'; } catch (_) { return 'Local'; } })();
+      listHost.innerHTML = schedules.length
+        ? '<div class="awh-list">' + schedules.map(item => '<div class="awh-row">'
+          + '<div><strong>' + esc(item.title) + '</strong><small>' + esc(item.botName + ' · ' + item.cadence + ' · ' + (item.timezone || tz)) + ' · ' + (item.paused ? 'Paused' : 'Preset active') + '</small></div>'
+          + '<div class="awh-row-actions">'
+          + '<button type="button" class="awh-mini-btn cursor-interaction" data-awh-sched-toggle="' + esc(item.id) + '">' + (item.paused ? 'Resume' : 'Pause') + '</button>'
+          + '<button type="button" class="awh-mini-btn awh-danger cursor-interaction" data-awh-sched-del="' + esc(item.id) + '">Remove</button>'
+          + '</div></div>').join('') + '</div>'
+        : '<p class="awh-empty">No recurring research schedules configured yet.</p>';
+    }
+
     function renderScheduler() {
       const host = slots.scheduler;
       if (!host) return;
       const caps = getCaps();
-      const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'; } catch (_) { return 'Local'; } })();
       const bots = typeof options.getBots === 'function' ? options.getBots() : [{ id: 'chief', name: 'Chief' }];
 
-      host.innerHTML = '<div class="awh-head"><h3>Research Scheduler</h3><span class="awh-badge" data-ok="' + Boolean(caps.scheduler) + '">' + (caps.scheduler ? 'Connected' : 'Local presets · M6 pending') + '</span></div>'
-        + '<p class="awh-note">' + (caps.scheduler ? 'Recurring schedules run via the connected scheduler service.' : 'Local schedule presets only. Running scheduled research while Athena is closed requires a separate headless scheduler service (Native Engine M6).') + '</p>'
-        + '<form class="awh-sched-form" data-awh-sched-form>'
-        + '<input type="text" name="title" class="awh-input" placeholder="e.g. Weekly arXiv literature scan" maxlength="64" required aria-label="Schedule title">'
-        + '<select name="botId" class="awh-select" aria-label="Assigned research bot">'
-        + bots.map(b => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('')
-        + '</select>'
-        + '<select name="cadence" class="awh-select" aria-label="Repeat cadence"><option value="Daily">Daily</option><option value="Weekly" selected>Weekly</option><option value="On new data">On new data</option></select>'
-        + '<button type="submit" class="awh-btn cursor-interaction">' + icon('plus') + '<span>Add schedule</span></button>'
-        + '</form>'
-        + (schedules.length
-          ? '<div class="awh-list">' + schedules.map(item => '<div class="awh-row">'
-            + '<div><strong>' + esc(item.title) + '</strong><small>' + esc(item.botName + ' · ' + item.cadence + ' · ' + (item.timezone || tz)) + ' · ' + (item.paused ? 'Paused' : 'Preset active') + '</small></div>'
-            + '<div class="awh-row-actions">'
-            + '<button type="button" class="awh-mini-btn cursor-interaction" data-awh-sched-toggle="' + esc(item.id) + '">' + (item.paused ? 'Resume' : 'Pause') + '</button>'
-            + '<button type="button" class="awh-mini-btn awh-danger cursor-interaction" data-awh-sched-del="' + esc(item.id) + '">Remove</button>'
-            + '</div></div>').join('') + '</div>'
-          : '<p class="awh-empty">No recurring research schedules configured yet.</p>');
+      // Mount scheduler shell ONCE so incoming workspace snapshots never wipe user draft inputs or focus.
+      if (!host.querySelector('[data-awh-sched-form]')) {
+        host.innerHTML = '<div class="awh-head"><h3>Research Scheduler</h3><span class="awh-badge" data-awh-sched-badge></span></div>'
+          + '<p class="awh-note" data-awh-sched-note></p>'
+          + '<form class="awh-sched-form" data-awh-sched-form>'
+          + '<input type="text" name="title" class="awh-input" placeholder="e.g. Weekly arXiv literature scan" maxlength="64" required aria-label="Schedule title">'
+          + '<select name="botId" class="awh-select" aria-label="Assigned research bot"></select>'
+          + '<select name="cadence" class="awh-select" aria-label="Repeat cadence"><option value="Daily">Daily</option><option value="Weekly" selected>Weekly</option><option value="On new data">On new data</option></select>'
+          + '<button type="submit" class="awh-btn cursor-interaction">' + icon('plus') + '<span>Add schedule</span></button>'
+          + '</form>'
+          + '<div data-awh-sched-list></div>';
+      }
+
+      const badge = host.querySelector('[data-awh-sched-badge]');
+      if (badge) {
+        badge.dataset.ok = String(Boolean(caps.scheduler));
+        badge.textContent = caps.scheduler ? 'Connected' : 'Local presets · M6 pending';
+      }
+      const note = host.querySelector('[data-awh-sched-note]');
+      if (note) {
+        note.textContent = caps.scheduler
+          ? 'Recurring schedules run via the connected scheduler service.'
+          : 'Local schedule presets only. Running scheduled research while Athena is closed requires a separate headless scheduler service (Native Engine M6).';
+      }
+      const botSelect = host.querySelector('[data-awh-sched-form] [name="botId"]');
+      if (botSelect) {
+        const nextSig = bots.map(b => b.id + ':' + b.name).join('|');
+        if (botSelect.dataset.botSig !== nextSig) {
+          const prevVal = botSelect.value;
+          botSelect.innerHTML = bots.map(b => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('');
+          if (prevVal && bots.some(b => b.id === prevVal)) botSelect.value = prevVal;
+          botSelect.dataset.botSig = nextSig;
+        }
+      }
+      renderSchedulerList(host);
     }
 
     function renderAll() {
@@ -19781,15 +19870,17 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       if (!event.target.matches('[data-awh-sched-form]')) return;
       event.preventDefault();
       const form = event.target;
-      const title = form.querySelector('[name="title"]')?.value?.trim();
+      const titleInput = form.querySelector('[name="title"]');
+      const title = titleInput?.value?.trim();
       if (!title) return;
-      const botId = form.querySelector('[name="botId"]')?.value || 'chief';
       const botSelect = form.querySelector('[name="botId"]');
+      const botId = botSelect?.value || 'chief';
       const botName = botSelect?.options?.[botSelect.selectedIndex]?.textContent || botId;
       const cadence = form.querySelector('[name="cadence"]')?.value || 'Weekly';
       const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'; } catch (_) { return 'Local'; } })();
       schedules = [{ id: 'sched-' + Date.now().toString(36), title, botId, botName, cadence, timezone: tz, paused: false }, ...schedules].slice(0, 20);
       saveSchedules(schedules);
+      if (titleInput) titleInput.value = '';
       renderScheduler();
       options.toast?.('Research schedule preset saved.');
     }, { signal });
@@ -19986,7 +20077,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   return workspaceChrome?.openApproval(id);
  }
  function syncPanelToggle(open){const button=q('#ac-panel-toggle'),label=open?'Close side view':'Open side view';button.setAttribute('aria-expanded',String(open));button.setAttribute('aria-pressed',String(open));button.setAttribute('aria-label',label);button.dataset.morphTooltip=label;button.innerHTML='<i data-lucide="'+(open?'panel-right-close':'panel-right-open')+'" aria-hidden="true"></i>';icons();}
- function closePanel(focusBack=true){if(!state.panelOpen)return;const hadFocus=q('#ac-research-panel').contains(document.activeElement);state.panelOpen=false;root.dataset.panelOpen='false';q('#ac-research-panel').hidden=true;researchTeam?.setExpanded(false);syncPanelToggle(false);q('#ac-knowledge-nav').setAttribute('aria-expanded','false');overlay();layout?.refresh();announce('Side view closed. The conversation now has more space.');if(focusBack||hadFocus){const target=opener&&opener.isConnected&&!opener.closest('[hidden]')?opener:q('#ac-panel-toggle');target.focus({preventScroll:true})}}
+ function closePanel(focusBack=true){if(!state.panelOpen)return;const hadFocus=q('#ac-research-panel').contains(document.activeElement);state.panelOpen=false;root.dataset.panelOpen='false';q('#ac-research-panel').hidden=true;paperStudio?.setStudioExpanded(false);delete root.dataset.manuscriptStudio;researchTeam?.setExpanded(false);syncPanelToggle(false);q('#ac-knowledge-nav').setAttribute('aria-expanded','false');overlay();layout?.refresh();announce('Side view closed. The conversation now has more space.');if(focusBack||hadFocus){const target=opener&&opener.isConnected&&!opener.closest('[hidden]')?opener:q('#ac-panel-toggle');target.focus({preventScroll:true})}}
  function setLeftOpen(open,focusBack=false){
   composer.closeMenu?.();state.leftOpen=Boolean(open);
   try{window.localStorage.setItem(LEFT_VISIBILITY_KEY,String(state.leftOpen))}catch(_){}
@@ -20197,6 +20288,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   if(sessionId===workspace.sessionId&&workspace.sessionBound!==false&&pi.connected)return;
   const canBrowseWhileRunning=workspace.capabilities?.backgroundSessions&&workspace.sessionId&&piTaskManagerSessionId===workspace.sessionId;
   if(lifecyclePending||piSubmitting||piSubmittedContext||nativeSessionTransition||(!canBrowseWhileRunning&&(state.busy||pi.session.isStreaming))){toast('Wait for the current operation to finish.');return;}
+  paperStudio?.setStudioExpanded(false);
   lifecyclePending=true;rememberDraft();
   try{activateSession(await workspaceStore.openSession(sessionId));}catch(error){toast(String(error.message||error));}finally{lifecyclePending=false;}
  }

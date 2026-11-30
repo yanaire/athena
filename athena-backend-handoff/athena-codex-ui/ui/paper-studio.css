@@ -152,23 +152,35 @@
   color: var(--ac-muted);
 }
 
-/* 3-Pane Expanded Manuscript IDE Layout */
-#athena-codex[data-manuscript-studio="true"] .ac-workspace {
+#athena-codex .aps-stage[data-state="running"] {
+  border-color: var(--ac-status-run);
+  background: var(--ac-status-run-bg);
+  color: var(--ac-status-run);
+}
+
+#athena-codex .aps-stage[data-state="failed"] {
+  border-color: var(--ac-status-err);
+  background: var(--ac-status-err-bg);
+  color: var(--ac-status-err);
+}
+
+/* 3-Pane Expanded Manuscript IDE Layout (strictly scoped to open research panel) */
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] .ac-workspace {
   grid-template-columns: minmax(0, 1fr) !important;
 }
 
-#athena-codex[data-manuscript-studio="true"] .ac-conversation {
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] .ac-conversation {
   display: none;
 }
 
-#athena-codex[data-manuscript-studio="true"] .ac-research-panel,
-#athena-codex[data-manuscript-studio="true"] #ac-research-panel {
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] .ac-research-panel,
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] #ac-research-panel {
   flex: 1 1 100%;
   width: 100% !important;
   max-width: none !important;
   border-left: 0;
 }
 
-#athena-codex[data-manuscript-studio="true"] .aps-stages {
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] .aps-stages {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }

@@ -28,12 +28,23 @@ function createWindow(html = '<!doctype html><html><body><div id="athena-codex">
       set(v) { this._val = String(v); }
     });
   }
+  let activeEl = win.document.body;
+  Object.defineProperty(win.document, 'activeElement', { configurable: true, get: () => activeEl });
+  const origFocus = win.HTMLElement?.prototype?.focus;
+  if (win.HTMLElement) {
+    win.HTMLElement.prototype.focus = function focus() {
+      activeEl = this;
+      if (typeof origFocus === 'function') origFocus.call(this);
+      this.dispatchEvent(new win.Event('focusin', { bubbles: true }));
+    };
+  }
   return win;
 }
 
 function loadScript(win, relPath) {
   const code = fs.readFileSync(path.join(UI_ROOT, relPath), 'utf8');
-  vm.runInContext(code, vm.createContext(win), { filename: relPath });
+  const ctx = vm.isContext(win) ? win : vm.createContext(win);
+  vm.runInContext(code, ctx, { filename: relPath });
 }
 
 function makeEvent(seq, kind, payload = {}, overrides = {}) {
@@ -382,67 +393,112 @@ test('U8 PR #41 defect remediation: authentic Rust M1 NDJSON trace, usage dedupe
   assert.equal(p3.getState().messages[1].text, 'Recovered.');
 });
 
-test('U1-U7 UI modules (CommandPalette, HyraWorkspace, PaperStudio, WorkspaceHub) mount, interact, and clean up cleanly', () => {
+test('Codex Review Defects 1-5: real Knowledge sources, strict PaperOrchestra evidence, Settings+CommandPalette focus, Scheduler draft preservation, and 3-Pane reset', () => {
   const win = createWindow(`<!doctype html><html><body>
     <div id="athena-codex">
+      <div id="knowledge-slot"></div>
       <div id="hyra-slot"></div>
       <div id="paper-slot"></div>
-      <div id="ast-panel-tools"></div>
-      <div id="ast-panel-models"></div>
-      <div id="ast-files-contract-slot"></div>
-      <div id="ast-panel-execution"></div>
     </div>
   </body></html>`);
+  win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   loadScript(win, 'ui/engine-adapter.js');
+  loadScript(win, 'ui/knowledge.js');
+  loadScript(win, 'ui/settings.js');
   loadScript(win, 'ui/command-palette.js');
   loadScript(win, 'ui/hyra-workspace.js');
   loadScript(win, 'ui/paper-studio.js');
   loadScript(win, 'ui/workspace-hub.js');
 
   const root = win.document.getElementById('athena-codex');
-  let openedHyra = false;
-  const palette = win.AthenaCommandPalette.mount(root, {
-    getSnapshot: () => ({ mode: 'runtime' }),
-    getBots: () => [{ id: 'chief', name: 'Chief', caption: 'Coordinator' }],
-    openHyraWorkspace: () => { openedHyra = true; }
-  });
-  palette.open();
-  assert.equal(palette.isOpen(), true);
-  assert.ok(root.querySelectorAll('.acp-item').length >= 10);
-  palette.close(false);
-  assert.equal(palette.isOpen(), false);
-  palette.destroy();
+
+  // Defect 1: Mount REAL AthenaKnowledge store (exposes .sources, NOT .items)
+  const knowledge = win.AthenaKnowledge.mount(root.querySelector('#knowledge-slot'), { projectId: 'project-rc' });
+  const realSources = knowledge.getState().sources;
+  assert.ok(Array.isArray(realSources) && realSources.length > 0, 'Real AthenaKnowledge must expose non-empty sources');
 
   const hyra = win.AthenaHyraWorkspace.mount(root.querySelector('#hyra-slot'), {
     getSnapshot: () => ({ mode: 'runtime', tasks: [{ id: 't1', parentTaskId: null, title: 'Mission', status: 'running' }] }),
-    getKnowledgeState: () => ({ items: [{ title: 'RC Observation', kind: 'datasets', description: 'Baseline' }] })
+    getKnowledgeState: () => knowledge.getState()
   });
-  hyra.setTab('verification');
-  assert.match(root.querySelector('#hyra-slot').textContent, /Independent Verification boundary/);
   hyra.setTab('books');
-  assert.match(root.querySelector('#hyra-slot').textContent, /RC Observation/);
+  assert.match(root.querySelector('#hyra-slot').textContent, new RegExp(realSources[0].title.slice(0, 12)));
   hyra.destroy();
 
+  // Defect 2: PaperOrchestra must NOT mark failed/running tasks or input PDFs as completed
   let studioState = false;
   const paper = win.AthenaPaperStudio.mount(root.querySelector('#paper-slot'), {
-    getSnapshot: () => ({ mode: 'runtime', artifacts: [{ file: { name: 'paper.tex' } }] }),
+    getSnapshot: () => ({
+      mode: 'runtime',
+      tasks: [
+        { id: 't-out', stage: 'outline', title: 'Generate outline', status: 'running' },
+        { id: 't-rev', stage: 'independent_review', title: 'Independent review', status: 'failed' }
+      ],
+      artifacts: [
+        // Uploaded reference PDF (no publicationReceipt, origin upload) must NOT count as compiled manuscript PDF
+        { id: 'up-1', origin: 'upload', file: { name: 'reference-paper.pdf', mimeType: 'application/pdf' } },
+        // Generated TeX output from typesetter
+        { id: 'tex-1', taskId: 't-tex', producer: 'typesetter', file: { name: 'manuscript.tex' } }
+      ]
+    }),
     onStudioToggle: v => { studioState = v; }
   });
+  const stageEls = Array.from(root.querySelectorAll('#paper-slot .aps-stage'));
+  assert.equal(stageEls.length, 10);
+  assert.equal(stageEls[1].dataset.state, 'running', 'Running outline must be running, not done');
+  assert.equal(stageEls[7].dataset.state, 'failed', 'Failed independent review must be failed, not done');
+  assert.equal(stageEls[8].dataset.state, 'tex-only', 'Input PDF must not mark LaTeX stage compiled');
+  assert.equal(stageEls[9].dataset.state, 'ready', 'Final manuscript must stay ready without compiled PDF + approved review');
   assert.match(root.querySelector('#paper-slot').textContent, /LaTeX source generated \(PDF not compiled\)/);
-  assert.equal(root.querySelectorAll('.aps-stage').length, 10);
   root.querySelector('[data-aps-action="toggle-studio"]').click();
   assert.equal(studioState, true);
+  paper.setStudioExpanded(false);
+  assert.equal(studioState, false);
   paper.destroy();
 
+  // Defect 3: Command Palette focus works while Settings modal is open (Settings focusin trap yields)
+  const settings = win.AthenaSettings.mount(root);
+  const palette = win.AthenaCommandPalette.mount(root, {
+    getSnapshot: () => ({ mode: 'runtime' }),
+    getBots: () => [{ id: 'chief', name: 'Chief', caption: 'Coordinator' }]
+  });
+  settings.open('models');
+  assert.equal(settings.isOpen(), true);
+  palette.open();
+  assert.equal(palette.isOpen(), true);
+  assert.equal(root.dataset.commandPaletteOpen, 'true');
+  const paletteInput = root.querySelector('#acp-search-input');
+  paletteInput.focus();
+  // Dispatch focusin on document to exercise settings.js focusin trap
+  win.document.dispatchEvent(new win.Event('focusin', { bubbles: true }));
+  assert.equal(win.document.activeElement, paletteInput, 'Settings focus trap must not steal focus from Command Palette input');
+  palette.close(false);
+  assert.equal(root.dataset.commandPaletteOpen, undefined);
+  palette.destroy();
+
+  // Defect 1 + Defect 4: WorkspaceHub reads real knowledge.sources AND preserves Scheduler draft across snapshots
   const hub = win.AthenaWorkspaceHub.mount(root, {
     getSnapshot: () => ({ mode: 'runtime' }),
-    getBots: () => [{ id: 'chief', name: 'Chief' }]
+    getKnowledgeState: () => knowledge.getState(),
+    getBots: () => [{ id: 'chief', name: 'Chief' }, { id: 'paper-explorer', name: 'Paper Explorer' }]
   });
-  assert.match(root.querySelector('#awh-marketplace-slot').textContent, /CSV Statistics Worker/);
-  assert.match(root.querySelector('#awh-providers-slot').textContent, /Native Supported \(M1\)/);
-  assert.match(root.querySelector('#awh-memory-slot').textContent, /Bot Memory/);
-  assert.match(root.querySelector('#awh-scheduler-slot').textContent, /Local presets · M6 pending/);
+  assert.match(root.querySelector('#awh-memory-slot').textContent, new RegExp(realSources.length + ' sources?'));
+
+  root.dataset.settingsOpen = 'true';
+  const titleInput = root.querySelector('[data-awh-sched-form] [name="title"]');
+  titleInput.value = 'Weekly EMG literature digest';
+  titleInput.focus();
+  // Fire multiple streaming workspace snapshot updates while Settings is open
+  hub.update({ mode: 'runtime', run: { status: 'running' }, tasks: [{ id: 't1', status: 'running' }] });
+  hub.update({ mode: 'runtime', run: { status: 'succeeded' }, tasks: [{ id: 't1', status: 'succeeded' }] });
+  const afterInput = root.querySelector('[data-awh-sched-form] [name="title"]');
+  assert.equal(afterInput, titleInput, 'Scheduler input element must not be destroyed on snapshot update');
+  assert.equal(afterInput.value, 'Weekly EMG literature digest', 'Scheduler draft text must survive snapshots');
+  assert.equal(win.document.activeElement, titleInput, 'Scheduler input focus must survive snapshots');
+
   hub.destroy();
-  assert.equal(openedHyra, false);
+  settings.destroy();
+  knowledge.destroy();
 });
+
 

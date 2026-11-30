@@ -171,7 +171,7 @@
   return workspaceChrome?.openApproval(id);
  }
  function syncPanelToggle(open){const button=q('#ac-panel-toggle'),label=open?'Close side view':'Open side view';button.setAttribute('aria-expanded',String(open));button.setAttribute('aria-pressed',String(open));button.setAttribute('aria-label',label);button.dataset.morphTooltip=label;button.innerHTML='<i data-lucide="'+(open?'panel-right-close':'panel-right-open')+'" aria-hidden="true"></i>';icons();}
- function closePanel(focusBack=true){if(!state.panelOpen)return;const hadFocus=q('#ac-research-panel').contains(document.activeElement);state.panelOpen=false;root.dataset.panelOpen='false';q('#ac-research-panel').hidden=true;researchTeam?.setExpanded(false);syncPanelToggle(false);q('#ac-knowledge-nav').setAttribute('aria-expanded','false');overlay();layout?.refresh();announce('Side view closed. The conversation now has more space.');if(focusBack||hadFocus){const target=opener&&opener.isConnected&&!opener.closest('[hidden]')?opener:q('#ac-panel-toggle');target.focus({preventScroll:true})}}
+ function closePanel(focusBack=true){if(!state.panelOpen)return;const hadFocus=q('#ac-research-panel').contains(document.activeElement);state.panelOpen=false;root.dataset.panelOpen='false';q('#ac-research-panel').hidden=true;paperStudio?.setStudioExpanded(false);delete root.dataset.manuscriptStudio;researchTeam?.setExpanded(false);syncPanelToggle(false);q('#ac-knowledge-nav').setAttribute('aria-expanded','false');overlay();layout?.refresh();announce('Side view closed. The conversation now has more space.');if(focusBack||hadFocus){const target=opener&&opener.isConnected&&!opener.closest('[hidden]')?opener:q('#ac-panel-toggle');target.focus({preventScroll:true})}}
  function setLeftOpen(open,focusBack=false){
   composer.closeMenu?.();state.leftOpen=Boolean(open);
   try{window.localStorage.setItem(LEFT_VISIBILITY_KEY,String(state.leftOpen))}catch(_){}
@@ -382,6 +382,7 @@
   if(sessionId===workspace.sessionId&&workspace.sessionBound!==false&&pi.connected)return;
   const canBrowseWhileRunning=workspace.capabilities?.backgroundSessions&&workspace.sessionId&&piTaskManagerSessionId===workspace.sessionId;
   if(lifecyclePending||piSubmitting||piSubmittedContext||nativeSessionTransition||(!canBrowseWhileRunning&&(state.busy||pi.session.isStreaming))){toast('Wait for the current operation to finish.');return;}
+  paperStudio?.setStudioExpanded(false);
   lifecyclePending=true;rememberDraft();
   try{activateSession(await workspaceStore.openSession(sessionId));}catch(error){toast(String(error.message||error));}finally{lifecyclePending=false;}
  }

@@ -369,6 +369,8 @@
     });
     listen(backdrop, 'keydown', event => {
       if (!opened) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') return;
+      if (root.dataset.commandPaletteOpen === 'true') return;
       // Keep application shortcuts and underlying drawer traps outside the sheet.
       event.stopPropagation();
       if (event.isComposing) return;
@@ -412,7 +414,7 @@
       }
     });
     listen(document, 'focusin', event => {
-      if (opened && !backdrop.inert && !backdrop.contains(event.target)) q('#ast-tab-' + section).focus({ preventScroll: true });
+      if (opened && !backdrop.inert && root.dataset.commandPaletteOpen !== 'true' && !backdrop.contains(event.target)) q('#ast-tab-' + section).focus({ preventScroll: true });
     });
     listen(window, 'resize', () => { if (opened) q('.ast-nav').setAttribute('aria-orientation', root.clientWidth <= 620 ? 'horizontal' : 'vertical'); });
 

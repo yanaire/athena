@@ -682,7 +682,11 @@
   white-space: pre-wrap;
 }
 
-#athena-codex #ac-research-panel:not([data-side-view="research"]) #ac-flow-nav {
+#athena-codex #ac-research-panel[data-side-view="team"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="tools"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="hyra"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="surface"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="knowledge"] #ac-flow-nav {
   display: none;
 }
 

@@ -136,13 +136,13 @@
       const host = slots.memory;
       if (!host) return;
       const knowledgeState = options.getKnowledgeState?.() || {};
-      const knowledgeCount = Array.isArray(knowledgeState.items) ? knowledgeState.items.length : 0;
+      const knowledgeCount = Array.isArray(knowledgeState.sources) ? knowledgeState.sources.length : 0;
       const sessionCount = Array.isArray(snapshot?.sessions) ? snapshot.sessions.length : 0;
       const scopes = [
         { name: 'Bot Memory', status: 'Backend pending (M3)', desc: 'Persistent per-bot learnings isolated by bot identity and project permissions.' },
         { name: 'Project Memory', status: 'Project scoped', desc: 'Shared project decisions and conventions; isolated across projects.' },
         { name: 'Research Books', status: 'Hyra 2.0 structured', desc: 'Observation, Verified Knowledge, Convention, Methods & Evidence records.' },
-        { name: 'Knowledge Library', status: knowledgeCount + ' item(s)', desc: 'Uploaded papers, notes, and datasets scoped to the active project.' },
+        { name: 'Knowledge Library', status: knowledgeCount + (knowledgeCount === 1 ? ' source' : ' sources'), desc: 'Uploaded papers, notes, and datasets scoped to the active project.' },
         { name: 'Conversation History', status: sessionCount ? sessionCount + ' session(s)' : 'Session scoped', desc: 'Durable chat transcripts and execution traces restored on reload.' }
       ];
       host.innerHTML = '<div class="awh-head"><h3>Memory &amp; Knowledge Scopes</h3><span class="awh-pill">Project-isolated</span></div>'
@@ -152,31 +152,61 @@
         + '</div>';
     }
 
+    function renderSchedulerList(host) {
+      const listHost = host.querySelector('[data-awh-sched-list]');
+      if (!listHost) return;
+      const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'; } catch (_) { return 'Local'; } })();
+      listHost.innerHTML = schedules.length
+        ? '<div class="awh-list">' + schedules.map(item => '<div class="awh-row">'
+          + '<div><strong>' + esc(item.title) + '</strong><small>' + esc(item.botName + ' · ' + item.cadence + ' · ' + (item.timezone || tz)) + ' · ' + (item.paused ? 'Paused' : 'Preset active') + '</small></div>'
+          + '<div class="awh-row-actions">'
+          + '<button type="button" class="awh-mini-btn cursor-interaction" data-awh-sched-toggle="' + esc(item.id) + '">' + (item.paused ? 'Resume' : 'Pause') + '</button>'
+          + '<button type="button" class="awh-mini-btn awh-danger cursor-interaction" data-awh-sched-del="' + esc(item.id) + '">Remove</button>'
+          + '</div></div>').join('') + '</div>'
+        : '<p class="awh-empty">No recurring research schedules configured yet.</p>';
+    }
+
     function renderScheduler() {
       const host = slots.scheduler;
       if (!host) return;
       const caps = getCaps();
-      const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'; } catch (_) { return 'Local'; } })();
       const bots = typeof options.getBots === 'function' ? options.getBots() : [{ id: 'chief', name: 'Chief' }];
 
-      host.innerHTML = '<div class="awh-head"><h3>Research Scheduler</h3><span class="awh-badge" data-ok="' + Boolean(caps.scheduler) + '">' + (caps.scheduler ? 'Connected' : 'Local presets · M6 pending') + '</span></div>'
-        + '<p class="awh-note">' + (caps.scheduler ? 'Recurring schedules run via the connected scheduler service.' : 'Local schedule presets only. Running scheduled research while Athena is closed requires a separate headless scheduler service (Native Engine M6).') + '</p>'
-        + '<form class="awh-sched-form" data-awh-sched-form>'
-        + '<input type="text" name="title" class="awh-input" placeholder="e.g. Weekly arXiv literature scan" maxlength="64" required aria-label="Schedule title">'
-        + '<select name="botId" class="awh-select" aria-label="Assigned research bot">'
-        + bots.map(b => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('')
-        + '</select>'
-        + '<select name="cadence" class="awh-select" aria-label="Repeat cadence"><option value="Daily">Daily</option><option value="Weekly" selected>Weekly</option><option value="On new data">On new data</option></select>'
-        + '<button type="submit" class="awh-btn cursor-interaction">' + icon('plus') + '<span>Add schedule</span></button>'
-        + '</form>'
-        + (schedules.length
-          ? '<div class="awh-list">' + schedules.map(item => '<div class="awh-row">'
-            + '<div><strong>' + esc(item.title) + '</strong><small>' + esc(item.botName + ' · ' + item.cadence + ' · ' + (item.timezone || tz)) + ' · ' + (item.paused ? 'Paused' : 'Preset active') + '</small></div>'
-            + '<div class="awh-row-actions">'
-            + '<button type="button" class="awh-mini-btn cursor-interaction" data-awh-sched-toggle="' + esc(item.id) + '">' + (item.paused ? 'Resume' : 'Pause') + '</button>'
-            + '<button type="button" class="awh-mini-btn awh-danger cursor-interaction" data-awh-sched-del="' + esc(item.id) + '">Remove</button>'
-            + '</div></div>').join('') + '</div>'
-          : '<p class="awh-empty">No recurring research schedules configured yet.</p>');
+      // Mount scheduler shell ONCE so incoming workspace snapshots never wipe user draft inputs or focus.
+      if (!host.querySelector('[data-awh-sched-form]')) {
+        host.innerHTML = '<div class="awh-head"><h3>Research Scheduler</h3><span class="awh-badge" data-awh-sched-badge></span></div>'
+          + '<p class="awh-note" data-awh-sched-note></p>'
+          + '<form class="awh-sched-form" data-awh-sched-form>'
+          + '<input type="text" name="title" class="awh-input" placeholder="e.g. Weekly arXiv literature scan" maxlength="64" required aria-label="Schedule title">'
+          + '<select name="botId" class="awh-select" aria-label="Assigned research bot"></select>'
+          + '<select name="cadence" class="awh-select" aria-label="Repeat cadence"><option value="Daily">Daily</option><option value="Weekly" selected>Weekly</option><option value="On new data">On new data</option></select>'
+          + '<button type="submit" class="awh-btn cursor-interaction">' + icon('plus') + '<span>Add schedule</span></button>'
+          + '</form>'
+          + '<div data-awh-sched-list></div>';
+      }
+
+      const badge = host.querySelector('[data-awh-sched-badge]');
+      if (badge) {
+        badge.dataset.ok = String(Boolean(caps.scheduler));
+        badge.textContent = caps.scheduler ? 'Connected' : 'Local presets · M6 pending';
+      }
+      const note = host.querySelector('[data-awh-sched-note]');
+      if (note) {
+        note.textContent = caps.scheduler
+          ? 'Recurring schedules run via the connected scheduler service.'
+          : 'Local schedule presets only. Running scheduled research while Athena is closed requires a separate headless scheduler service (Native Engine M6).';
+      }
+      const botSelect = host.querySelector('[data-awh-sched-form] [name="botId"]');
+      if (botSelect) {
+        const nextSig = bots.map(b => b.id + ':' + b.name).join('|');
+        if (botSelect.dataset.botSig !== nextSig) {
+          const prevVal = botSelect.value;
+          botSelect.innerHTML = bots.map(b => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('');
+          if (prevVal && bots.some(b => b.id === prevVal)) botSelect.value = prevVal;
+          botSelect.dataset.botSig = nextSig;
+        }
+      }
+      renderSchedulerList(host);
     }
 
     function renderAll() {
@@ -232,15 +262,17 @@
       if (!event.target.matches('[data-awh-sched-form]')) return;
       event.preventDefault();
       const form = event.target;
-      const title = form.querySelector('[name="title"]')?.value?.trim();
+      const titleInput = form.querySelector('[name="title"]');
+      const title = titleInput?.value?.trim();
       if (!title) return;
-      const botId = form.querySelector('[name="botId"]')?.value || 'chief';
       const botSelect = form.querySelector('[name="botId"]');
+      const botId = botSelect?.value || 'chief';
       const botName = botSelect?.options?.[botSelect.selectedIndex]?.textContent || botId;
       const cadence = form.querySelector('[name="cadence"]')?.value || 'Weekly';
       const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'; } catch (_) { return 'Local'; } })();
       schedules = [{ id: 'sched-' + Date.now().toString(36), title, botId, botName, cadence, timezone: tz, paused: false }, ...schedules].slice(0, 20);
       saveSchedules(schedules);
+      if (titleInput) titleInput.value = '';
       renderScheduler();
       options.toast?.('Research schedule preset saved.');
     }, { signal });

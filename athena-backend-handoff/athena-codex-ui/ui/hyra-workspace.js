@@ -134,13 +134,13 @@
 
     function renderBooks() {
       const knowledgeState = options.getKnowledgeState?.() || {};
-      const items = Array.isArray(knowledgeState.items) ? knowledgeState.items : [];
+      const sources = Array.isArray(knowledgeState.sources) ? knowledgeState.sources : [];
       const q = bookSearch.trim().toLocaleLowerCase();
-      const filtered = items.filter(item => {
+      const filtered = sources.filter(item => {
         const cat = item.bookCategory || (item.kind === 'documents' ? 'evidence' : item.kind === 'datasets' ? 'observation' : 'methods');
         if (bookFilter !== 'all' && cat !== bookFilter) return false;
         if (!q) return true;
-        return [item.title, item.description, item.format, cat].join(' ').toLocaleLowerCase().includes(q);
+        return [item.title, item.description, item.text, item.format, cat].join(' ').toLocaleLowerCase().includes(q);
       });
 
       return '<div class="ahy-section">'
@@ -155,7 +155,8 @@
         + (filtered.length
           ? '<div class="ahy-book-list">' + filtered.map(item => {
             const cat = item.bookCategory || (item.kind === 'documents' ? 'Evidence' : item.kind === 'datasets' ? 'Observation' : 'Research Methods');
-            return '<article class="ahy-book-item"><div><strong>' + esc(item.title || 'Untitled entry') + '</strong><span class="ahy-tier" data-tier="book">' + esc(cat) + '</span></div><p>' + esc(item.description || 'Project-scoped record') + '</p></article>';
+            const summary = item.description || (typeof item.text === 'string' && item.text.trim() ? item.text.trim().slice(0, 140) : 'Project-scoped record');
+            return '<article class="ahy-book-item"><div><strong>' + esc(item.title || 'Untitled entry') + '</strong><span class="ahy-tier" data-tier="book">' + esc(cat) + '</span></div><p>' + esc(summary) + '</p></article>';
           }).join('') + '</div>'
           : '<p class="ahy-empty">No matching Research Book entries in the active project.</p>')
         + '</div>';
