@@ -3500,6 +3500,60 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const editionArgs = edition => ({ projectId: edition.project, name: edition.name, version: edition.version, sha256: edition.sha256 });
     const editionTitle = edition => edition.name + ' · v' + edition.version;
 
+    function researchSummary(preview) {
+      const { receipt, text, truncated } = preview;
+      if (receipt.media_type !== 'application/json' || truncated || typeof text !== 'string') return null;
+      let value;
+      try { value = JSON.parse(text); } catch (_) { return null; }
+      if (!value || typeof value !== 'object') return null;
+      const scopedEdition = pin => validEdition(pin, receipt.project);
+      const box = element('section', null, 'ac-native-edition-outcome');
+      const line = (label, result) => box.append(element('p', label + ' · ' + result));
+      if (receipt.name === 'experiment-plan.json') {
+        const plan = value.input;
+        if (typeof plan?.goal !== 'string' || typeof plan.units !== 'string' ||
+          !Number.isFinite(plan.expected_mean) || !Number.isFinite(plan.tolerance)) return null;
+        box.append(element('h3', 'Registered experiment'), element('p', plan.goal));
+        line('Expected mean', plan.expected_mean + ' ' + plan.units);
+        line('Tolerance', plan.tolerance + ' ' + plan.units);
+        if (typeof plan.synthetic === 'boolean') line('Synthetic samples', plan.synthetic ? 'Yes' : 'No');
+        return box;
+      }
+      if (receipt.name === 'verification.json') {
+        const producer = value.reviewer;
+        if (!receipt.run || !receipt.session || producer?.run !== receipt.run || producer?.session !== receipt.session ||
+          !scopedEdition(value.input) || value.input.name !== 'experiment-plan.json' ||
+          typeof value.reproduced !== 'boolean' || typeof value.hypothesis_supported !== 'boolean' ||
+          !Number.isFinite(value.worker?.result?.mean) || !Number.isFinite(producer?.result?.mean)) return null;
+        box.append(element('h3', 'Research verification'));
+        line('Registered plan', editionTitle(value.input));
+        line('Reproduced', value.reproduced ? 'Yes' : 'No');
+        line('Hypothesis supported', value.hypothesis_supported ? 'Yes' : 'No');
+        line('Worker mean', value.worker.result.mean);
+        line('Reviewer mean', producer.result.mean);
+        return box;
+      }
+      const paperName = /^paper-[a-f0-9-]{36}-receipt\.json$/;
+      const outcomes = new Map([['human_review_required', 'Human review required'], ['rejected', 'Rejected'], ['incomplete', 'Incomplete']]);
+      if (!paperName.test(receipt.name) || receipt.name !== value.id + '-receipt.json' || !outcomes.has(value.status) ||
+        !scopedEdition(value.frozen_inputs) || !scopedEdition(value.evidence) || !Array.isArray(value.stages) || value.stages.length > 5) return null;
+      box.append(element('h3', 'PaperOrchestra outcome'));
+      line('Status', outcomes.get(value.status));
+      if (typeof value.reason === 'string' && /^[a-z0-9_]+$/.test(value.reason)) line('Reason', value.reason.replaceAll('_', ' '));
+      if (value.draft_claims_verified === false) box.append(element('p', 'Draft claims are unverified.'));
+      line('Frozen inputs', editionTitle(value.frozen_inputs));
+      line('Evidence', editionTitle(value.evidence));
+      const stages = new Map([['outline', 'Outline'], ['literature', 'Literature'], ['draft', 'Draft'], ['refine', 'Refinement'], ['review', 'Review']]);
+      for (const stage of value.stages) {
+        if (!stages.has(stage?.stage)) continue;
+        if (scopedEdition(stage.artifact) && stage.run && stage.artifact.run === stage.run && stage.artifact.session === stage.session)
+          line(stages.get(stage.stage), editionTitle(stage.artifact));
+        else if (typeof stage.error === 'string' && /^[a-z0-9_]+$/.test(stage.error))
+          line(stages.get(stage.stage), stage.error.replaceAll('_', ' '));
+      }
+      return box;
+    }
+
     function render() {
       if (!active || !state) return;
       const focused = document.activeElement?.dataset.editionAction;
@@ -3536,7 +3590,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (state.preview) {
         const { receipt, text, truncated } = state.preview;
         const preview = element('section', null, 'ac-native-edition-preview');
-        preview.append(element('h3', editionTitle(receipt)), element('p', 'Verified SHA-256', 'art-mini-meta'), element('code', receipt.sha256));
+        preview.append(element('h3', editionTitle(receipt)));
+        const summary = researchSummary(state.preview);
+        if (summary) preview.append(summary);
+        preview.append(element('p', 'Verified SHA-256', 'art-mini-meta'), element('code', receipt.sha256));
         if (typeof text === 'string') preview.append(element('pre', text));
         else preview.append(element('p', 'Edition verified. Save a copy to open this format.', 'art-empty-note'));
         if (truncated) preview.append(element('p', 'Preview limited to 64 KiB.', 'art-mini-meta'));
@@ -3707,6 +3764,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const issueText = node('span');
   issue.append(issueText, retry);
   scroller.append(emptyMessage);
+  const remindersButton = button('', 'ac-nav-button cursor-interaction');
+  remindersButton.dataset.action = 'reminders';
+  remindersButton.setAttribute('aria-haspopup', 'dialog');
+  remindersButton.innerHTML = '<i data-lucide="bell" aria-hidden="true"></i>Reminders';
+  remindersButton.hidden = true;
+  q('.ac-primary-nav').append(remindersButton);
 
   const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), {
     hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop,
@@ -3837,7 +3900,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
   }
 
-  function openEditor(title, elements, action, save) {
+  function openEditor(title, elements, action, save, closeOnSave = true) {
     const error = node('p', '', 'ac-project-empty');
     error.setAttribute('role', 'alert');
     const primary = q('#ac-dialog-primary');
@@ -3850,9 +3913,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const submit = async () => {
       workspaceError = '';
       primary.disabled = true;
-      if (await save()) { closeDialog(); composer.focus(); }
+      const saved = await save();
+      if (dialog.hidden || !q('#ac-dialog-content').contains(error)) return;
+      if (saved && closeOnSave) { closeDialog(); composer.focus(); }
       else {
-        error.textContent = workspaceError || 'Enter a name.';
+        error.textContent = saved ? '' : workspaceError || 'Enter a name.';
         primary.disabled = false;
         input?.focus();
       }
@@ -3862,6 +3927,85 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     dialog.hidden = false;
     syncOverlay();
     input?.focus();
+  }
+
+  function openReminders() {
+    if (isBlocked() || !project || capabilities().reminderManagement !== true) return;
+    const projectId = project.id;
+    dialogOpener = document.activeElement;
+    if (root.clientWidth <= 600) toggleSidebar(false);
+    const intro = node('p', 'Reminders are recorded while Athena is open.', 'art-mini-meta');
+    const list = node('ul', '', 'ac-native-edition-list');
+    list.setAttribute('aria-label', 'Project reminder schedules');
+    const status = node('p', '', 'art-mini-meta');
+    status.setAttribute('role', 'status');
+    const message = node('input', '', 'ac-select');
+    message.id = 'ac-native-reminder-message';
+    message.maxLength = 4096;
+    const messageLabel = node('label', 'Reminder message', 'ac-field-label');
+    messageLabel.htmlFor = message.id;
+    const minutes = node('input', '', 'ac-select');
+    minutes.id = 'ac-native-reminder-interval';
+    minutes.type = 'number';
+    minutes.min = '1';
+    minutes.step = '1';
+    minutes.max = String(Math.floor(0xffffffff / 60));
+    minutes.value = '60';
+    const minutesLabel = node('label', 'Repeat every (minutes)', 'ac-field-label');
+    minutesLabel.htmlFor = minutes.id;
+    const visible = () => !dialog.hidden && q('#ac-dialog-content').contains(list) && project?.id === projectId;
+    const read = async () => {
+      try {
+        const records = await invoke('reminder_schedules', { projectId });
+        if (!visible()) return;
+        if (!Array.isArray(records) || !records.every(record => record?.projectId === projectId && id(record.id)
+          && typeof record.message === 'string' && Number.isSafeInteger(record.nextDueAt) && Number.isSafeInteger(record.intervalSeconds)
+          && record.intervalSeconds > 0 && typeof record.enabled === 'boolean')) throw new Error('The desktop engine returned an invalid reminder list.');
+        list.replaceChildren();
+        if (!records.length) list.append(node('li', 'No reminders scheduled.'));
+        for (const record of records) {
+          const row = node('li');
+          const interval = record.intervalSeconds % 60 === 0 ? record.intervalSeconds / 60 + ' min' : record.intervalSeconds + ' sec';
+          const detail = record.enabled ? 'Every ' + interval + ' · Next ' + new Date(record.nextDueAt * 1000).toLocaleString() : 'Stopped';
+          row.append(node('strong', record.message), node('p', detail, 'art-mini-meta'));
+          if (record.enabled) {
+            const stop = button('Stop', 'ac-text-button cursor-interaction');
+            stop.setAttribute('aria-label', 'Stop ' + record.message);
+            stop.addEventListener('click', async () => {
+              stop.disabled = true;
+              try {
+                const stopped = await invoke('reminder_stop', { projectId, scheduleId: record.id });
+                if (!visible()) return;
+                status.textContent = stopped ? 'Reminder stopped.' : 'The reminder was already stopped or unavailable.';
+                await read();
+              } catch (error) {
+                if (visible()) { status.textContent = failure(error); stop.disabled = false; }
+              }
+            });
+            row.append(stop);
+          }
+          list.append(row);
+        }
+      } catch (error) {
+        if (visible()) status.textContent = failure(error);
+      }
+    };
+    openEditor('Project reminders', [intro, list, status, messageLabel, message, minutesLabel, minutes], 'Schedule reminder', async () => {
+      const value = Number(minutes.value);
+      if (!message.value.trim() || !Number.isSafeInteger(value) || value < 1 || value > Number(minutes.max)) {
+        workspaceError = 'Enter a message and a positive repeat interval in minutes.';
+        return false;
+      }
+      try {
+        await invoke('reminder_create', { projectId, message: message.value.trim(), intervalSeconds: value * 60 });
+        if (visible()) { message.value = ''; status.textContent = 'Reminder scheduled.'; await read(); }
+        return true;
+      } catch (error) {
+        workspaceError = failure(error);
+        return false;
+      }
+    }, false);
+    void read();
   }
 
   function showBotEditor(bot = null) {
@@ -3913,6 +4057,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const signature = JSON.stringify([snapshot?.projects, snapshot?.sessions, project?.id, binding?.sessionId, busy]);
     q('[data-action="new-project"]').disabled = busy || !capabilities().projects;
     q('[data-action="new-research"]').disabled = busy || !project || !capabilities().sessions;
+    remindersButton.hidden = capabilities().reminderManagement !== true;
+    remindersButton.disabled = busy || !project;
     if (signature === navSignature) return;
     navSignature = signature;
     const focused = document.activeElement?.dataset;
@@ -4362,6 +4508,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (panel.hidden) openPanel(panelTab, control); else closePanel();
     } else if (action === 'new-project' || action === 'new-research') {
       showDialog(action === 'new-project' ? 'project' : 'session');
+    } else if (action === 'reminders') {
+      openReminders();
     } else if (action === 'close-dialog') {
       closeDialog();
     } else if (control === scrim) {

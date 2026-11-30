@@ -24,15 +24,18 @@ try {
   const sessions = [];
   const botProfiles = [];
   const publications = [];
+  const reminders = [];
   const journals = new Map();
   let selectedProjectId = null, selectedSessionId = null, active = null, runCount = 0, denyCancelOnce = false;
   let eventCallbackCount = 0;
   const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true,
-    bot_registry: true, bot_direct: true, mention_routing: true, publications: true };
-  const publishEdition = (project, name, version, text) => publications.push({ text, receipt: {
-    project, name, version, media_type: 'text/plain', session: null, run: null,
-    sha256: createHash('sha256').update(text).digest('hex'), size: Buffer.byteLength(text)
-  } });
+    bot_registry: true, bot_direct: true, mention_routing: true, publications: true, reminderManagement: true };
+  const publishEdition = (project, name, version, text, meta = {}) => {
+    const receipt = { project, name, version, media_type: 'text/plain', session: null, run: null,
+      sha256: createHash('sha256').update(text).digest('hex'), size: Buffer.byteLength(text), ...meta };
+    publications.push({ text, receipt });
+    return receipt;
+  };
   const snapshot = () => ({
     engineKind: 'native', capabilities: caps, projects, sessions: sessions.filter(item => item.projectId === selectedProjectId),
     selectedProjectId, selectedSessionId
@@ -101,7 +104,8 @@ try {
       }
       case 'native_publication_list': {
         assert.equal(args.projectId, selectedProjectId);
-        const entries = publications.map(item => item.receipt).filter(item => item.project === args.projectId);
+        const entries = publications.map(item => item.receipt).filter(item => item.project === args.projectId)
+          .sort((a, b) => a.name.localeCompare(b.name) || a.version - b.version);
         const start = args.after ? entries.findIndex(item => item.name === args.after.name && item.version === args.after.version) + 1 : 0;
         const editions = entries.slice(start, start + 1);
         const nextAfter = start + 1 < entries.length ? { name: editions[0].name, version: editions[0].version } : null;
@@ -114,6 +118,22 @@ try {
         assert.ok(edition && edition.receipt.sha256 === args.sha256);
         if (command === 'native_publication_save') return true;
         return { receipt: edition.receipt, text: edition.text, truncated: false };
+      }
+      case 'native_reminder_schedules':
+        assert.equal(args.projectId, selectedProjectId);
+        return reminders.filter(item => item.projectId === args.projectId);
+      case 'native_reminder_create': {
+        assert.equal(args.projectId, selectedProjectId);
+        const item = { id: 'reminder-' + (reminders.length + 1), ...args, nextDueAt: 1796027800, enabled: true };
+        reminders.push(item);
+        return item;
+      }
+      case 'native_reminder_stop': {
+        assert.equal(args.projectId, selectedProjectId);
+        const item = reminders.find(item => item.id === args.scheduleId && item.projectId === args.projectId && item.enabled);
+        if (!item) return false;
+        item.enabled = false;
+        return true;
       }
       case 'native_bot_list':
         return botProfiles.filter(bot => bot.project === args.projectId);
@@ -195,6 +215,18 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Mention a research bot' }).isVisible(), false);
   await create('Project', 'Signal lab');
   await page.getByRole('button', { name: 'Create or configure research bot' }).waitFor({ state: 'visible' });
+  await page.getByRole('button', { name: 'Reminders', exact: true }).click();
+  const remindersDialog = page.getByRole('dialog', { name: 'Project reminders' });
+  await waitText(remindersDialog, 'No reminders scheduled.');
+  await remindersDialog.getByLabel('Reminder message').fill('Recheck calibration');
+  await remindersDialog.getByLabel('Repeat every (minutes)').fill('15');
+  await remindersDialog.getByRole('button', { name: 'Schedule reminder' }).click();
+  await waitText(remindersDialog, 'Every 15 min');
+  assert.equal(reminders[0].intervalSeconds, 900);
+  await remindersDialog.getByRole('button', { name: 'Stop Recheck calibration' }).click();
+  await waitText(remindersDialog, 'Stopped');
+  assert.equal(reminders[0].enabled, false);
+  await remindersDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await create('Conversation', 'Baseline');
   const model = page.getByLabel('Project model');
   await model.selectOption('Athena Stats');
@@ -285,6 +317,9 @@ try {
   assert.equal(await prompt.inputValue(), 'draft in follow-up');
 
   await create('Project', 'Control lab');
+  await page.getByRole('button', { name: 'Reminders', exact: true }).click();
+  await waitText(remindersDialog, 'No reminders scheduled.');
+  await remindersDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await create('Conversation', 'Controls');
   await model.selectOption('Athena Text');
   await waitFor(() => document.querySelector('#ac-pi-session-status').textContent === 'Local desktop engine');
@@ -295,6 +330,32 @@ try {
   await publish('wrong-project', { version: 1, session_id: selectedSessionId, run_id: 'fake', task_id: 'fake', bot_id: 'chief', seq: 1, kind: 'run.started', payload: { message: 'Wrong scope' } });
   await waitText(page.locator('.ac-native-empty'), 'No messages yet.');
   assert.doesNotMatch(await transcript.textContent(), /Wrong scope/);
+  const plan = publishEdition(selectedProjectId, 'experiment-plan.json', 1,
+    JSON.stringify({ input: { goal: 'Does the control mean match the registered target?', units: 'V', expected_mean: 5, tolerance: 0.1, synthetic: true } }),
+    { media_type: 'application/json' });
+  const paperId = 'paper-8c97a6ce-557d-4fac-857a-22dca7c9f61e';
+  publishEdition(selectedProjectId, paperId + '-receipt.json', 1, JSON.stringify({
+    id: paperId, status: 'rejected', reason: 'reviewer_rejected', draft_claims_verified: false,
+    frozen_inputs: { ...plan, name: paperId + '-inputs.json' }, evidence: { ...plan, name: paperId + '-evidence.json' },
+    stages: [{ stage: 'outline', error: 'stage_incomplete' }]
+  }), { media_type: 'application/json' });
+  publishEdition(selectedProjectId, 'verification.json', 1, JSON.stringify({
+    input: plan, reproduced: true, hypothesis_supported: false,
+    worker: { result: { mean: 6 } }, reviewer: { run: 'verified-run', session: 'verified-session', result: { mean: 6 } }
+  }), { media_type: 'application/json', run: 'verified-run', session: 'verified-session' });
+  await inspector.getByRole('button', { name: 'Results', exact: true }).click();
+  await results.getByRole('button', { name: 'Read experiment-plan.json · v1' }).click();
+  await waitText(results, 'Registered experiment');
+  await waitText(results, 'Expected mean · 5 V');
+  await results.getByRole('button', { name: 'Next page' }).click();
+  await results.getByRole('button', { name: 'Read ' + paperId + '-receipt.json · v1' }).click();
+  await waitText(results, 'PaperOrchestra outcome');
+  await waitText(results, 'Status · Rejected');
+  await waitText(results, 'Draft claims are unverified.');
+  await results.getByRole('button', { name: 'Next page' }).click();
+  await results.getByRole('button', { name: 'Read verification.json · v1' }).click();
+  await waitText(results, 'Research verification');
+  await waitText(results, 'Hypothesis supported · No');
 
   const bot = { projectId: selectedProjectId, sessionId: selectedSessionId, botId: 'native.reviewer',
     taskId: '3c8961c1-8a37-4189-80d2-4fd30a2ae164', runId: '2446aa95-1525-4566-8e10-6d12638838e6' };

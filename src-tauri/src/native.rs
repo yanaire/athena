@@ -102,6 +102,7 @@ impl From<Selection> for Snapshot {
                 "cancellation": true,
                 "descriptiveStats": true,
                 "scheduledReminders": true,
+                "reminderManagement": true,
                 "bot_registry": true,
                 "bot_direct": true,
                 "extensions": true,

@@ -14,6 +14,10 @@ When the host advertises `bot_registry` and `bot_direct`, the Team inspector lis
 
 With `mention_routing`, the composer can attach one bot chip from the current project's enabled profiles. The picker pins the project, bot ID, and profile revision. Text typed into the prompt is passed as text. A chip whose profile changed must be removed or selected again before sending.
 
+Results reads registered experiment plans, published verification, and PaperOrchestra writing receipts from their verified project editions. Verification shows the recorded reproduction and hypothesis decisions separately. Writing shows the recorded outcome, including rejection or incomplete stages, and identifies published stage editions. The CLI research board is a live projection.
+
+With `reminderManagement`, Reminders lists repeating schedules for the selected project and lets the user schedule or stop them. The native scheduler records reminders while Athena is open.
+
 ## Current desktop interface
 
 `src-tauri/src/{main,sidecar}.rs` starts the packaged host, exchanges the desktop bootstrap token and opens its loopback origin. The current web bridge is `athena-backend-handoff/athena-codex-ui/integrations/athena-host.js`; method and snapshot types live in `task-manager.d.ts` in the same directory. Preserve desktop token, origin and request-body validation in any replacement.

@@ -19,4 +19,5 @@
 #athena-codex .ac-native-edition-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 #athena-codex .ac-native-edition-preview { margin-top: 14px; }
 #athena-codex .ac-native-edition-preview pre { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#athena-codex .ac-native-edition-outcome { display: grid; gap: 3px; margin: 12px 0; }
 #athena-codex[data-native-desktop] #ac-pi-statuses > :last-child { margin-inline-start: 10px; }

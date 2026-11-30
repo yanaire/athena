@@ -1,8 +1,9 @@
 use super::{host, NativeHost, Result, WINDOW};
-use athena_storage::reminder::{self, Reminder, ReminderPage};
+use athena_storage::reminder::{self, Reminder, ReminderPage, Schedule};
 use std::{sync::Arc, time::Duration};
 use tauri::{AppHandle, Emitter as _, EventTarget};
 use tokio::time::{self, MissedTickBehavior};
+use uuid::Uuid;
 
 const EVENT: &str = "athena-native-reminder";
 
@@ -55,4 +56,39 @@ pub async fn native_list_reminders(
     after: Option<i64>,
 ) -> Result<ReminderPage> {
     host(&app)?.store.reminders(&project_id, after.unwrap_or(0))
+}
+
+#[tauri::command]
+pub async fn native_reminder_schedules(
+    app: AppHandle,
+    project_id: String,
+) -> Result<Vec<Schedule>> {
+    host(&app)?.store.reminder_schedules(&project_id)
+}
+
+#[tauri::command]
+pub async fn native_reminder_create(
+    app: AppHandle,
+    project_id: String,
+    message: String,
+    interval_seconds: u32,
+) -> Result<Schedule> {
+    host(&app)?.store.create_reminder(
+        &project_id,
+        &Uuid::new_v4().to_string(),
+        &message,
+        interval_seconds,
+        reminder::now()?,
+    )
+}
+
+#[tauri::command]
+pub async fn native_reminder_stop(
+    app: AppHandle,
+    project_id: String,
+    schedule_id: String,
+) -> Result<bool> {
+    host(&app)?
+        .store
+        .disable_reminder(&project_id, &schedule_id)
 }

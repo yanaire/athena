@@ -66,6 +66,12 @@
   const issueText = node('span');
   issue.append(issueText, retry);
   scroller.append(emptyMessage);
+  const remindersButton = button('', 'ac-nav-button cursor-interaction');
+  remindersButton.dataset.action = 'reminders';
+  remindersButton.setAttribute('aria-haspopup', 'dialog');
+  remindersButton.innerHTML = '<i data-lucide="bell" aria-hidden="true"></i>Reminders';
+  remindersButton.hidden = true;
+  q('.ac-primary-nav').append(remindersButton);
 
   const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), {
     hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop,
@@ -196,7 +202,7 @@
     });
   }
 
-  function openEditor(title, elements, action, save) {
+  function openEditor(title, elements, action, save, closeOnSave = true) {
     const error = node('p', '', 'ac-project-empty');
     error.setAttribute('role', 'alert');
     const primary = q('#ac-dialog-primary');
@@ -209,9 +215,11 @@
     const submit = async () => {
       workspaceError = '';
       primary.disabled = true;
-      if (await save()) { closeDialog(); composer.focus(); }
+      const saved = await save();
+      if (dialog.hidden || !q('#ac-dialog-content').contains(error)) return;
+      if (saved && closeOnSave) { closeDialog(); composer.focus(); }
       else {
-        error.textContent = workspaceError || 'Enter a name.';
+        error.textContent = saved ? '' : workspaceError || 'Enter a name.';
         primary.disabled = false;
         input?.focus();
       }
@@ -221,6 +229,85 @@
     dialog.hidden = false;
     syncOverlay();
     input?.focus();
+  }
+
+  function openReminders() {
+    if (isBlocked() || !project || capabilities().reminderManagement !== true) return;
+    const projectId = project.id;
+    dialogOpener = document.activeElement;
+    if (root.clientWidth <= 600) toggleSidebar(false);
+    const intro = node('p', 'Reminders are recorded while Athena is open.', 'art-mini-meta');
+    const list = node('ul', '', 'ac-native-edition-list');
+    list.setAttribute('aria-label', 'Project reminder schedules');
+    const status = node('p', '', 'art-mini-meta');
+    status.setAttribute('role', 'status');
+    const message = node('input', '', 'ac-select');
+    message.id = 'ac-native-reminder-message';
+    message.maxLength = 4096;
+    const messageLabel = node('label', 'Reminder message', 'ac-field-label');
+    messageLabel.htmlFor = message.id;
+    const minutes = node('input', '', 'ac-select');
+    minutes.id = 'ac-native-reminder-interval';
+    minutes.type = 'number';
+    minutes.min = '1';
+    minutes.step = '1';
+    minutes.max = String(Math.floor(0xffffffff / 60));
+    minutes.value = '60';
+    const minutesLabel = node('label', 'Repeat every (minutes)', 'ac-field-label');
+    minutesLabel.htmlFor = minutes.id;
+    const visible = () => !dialog.hidden && q('#ac-dialog-content').contains(list) && project?.id === projectId;
+    const read = async () => {
+      try {
+        const records = await invoke('reminder_schedules', { projectId });
+        if (!visible()) return;
+        if (!Array.isArray(records) || !records.every(record => record?.projectId === projectId && id(record.id)
+          && typeof record.message === 'string' && Number.isSafeInteger(record.nextDueAt) && Number.isSafeInteger(record.intervalSeconds)
+          && record.intervalSeconds > 0 && typeof record.enabled === 'boolean')) throw new Error('The desktop engine returned an invalid reminder list.');
+        list.replaceChildren();
+        if (!records.length) list.append(node('li', 'No reminders scheduled.'));
+        for (const record of records) {
+          const row = node('li');
+          const interval = record.intervalSeconds % 60 === 0 ? record.intervalSeconds / 60 + ' min' : record.intervalSeconds + ' sec';
+          const detail = record.enabled ? 'Every ' + interval + ' · Next ' + new Date(record.nextDueAt * 1000).toLocaleString() : 'Stopped';
+          row.append(node('strong', record.message), node('p', detail, 'art-mini-meta'));
+          if (record.enabled) {
+            const stop = button('Stop', 'ac-text-button cursor-interaction');
+            stop.setAttribute('aria-label', 'Stop ' + record.message);
+            stop.addEventListener('click', async () => {
+              stop.disabled = true;
+              try {
+                const stopped = await invoke('reminder_stop', { projectId, scheduleId: record.id });
+                if (!visible()) return;
+                status.textContent = stopped ? 'Reminder stopped.' : 'The reminder was already stopped or unavailable.';
+                await read();
+              } catch (error) {
+                if (visible()) { status.textContent = failure(error); stop.disabled = false; }
+              }
+            });
+            row.append(stop);
+          }
+          list.append(row);
+        }
+      } catch (error) {
+        if (visible()) status.textContent = failure(error);
+      }
+    };
+    openEditor('Project reminders', [intro, list, status, messageLabel, message, minutesLabel, minutes], 'Schedule reminder', async () => {
+      const value = Number(minutes.value);
+      if (!message.value.trim() || !Number.isSafeInteger(value) || value < 1 || value > Number(minutes.max)) {
+        workspaceError = 'Enter a message and a positive repeat interval in minutes.';
+        return false;
+      }
+      try {
+        await invoke('reminder_create', { projectId, message: message.value.trim(), intervalSeconds: value * 60 });
+        if (visible()) { message.value = ''; status.textContent = 'Reminder scheduled.'; await read(); }
+        return true;
+      } catch (error) {
+        workspaceError = failure(error);
+        return false;
+      }
+    }, false);
+    void read();
   }
 
   function showBotEditor(bot = null) {
@@ -272,6 +359,8 @@
     const signature = JSON.stringify([snapshot?.projects, snapshot?.sessions, project?.id, binding?.sessionId, busy]);
     q('[data-action="new-project"]').disabled = busy || !capabilities().projects;
     q('[data-action="new-research"]').disabled = busy || !project || !capabilities().sessions;
+    remindersButton.hidden = capabilities().reminderManagement !== true;
+    remindersButton.disabled = busy || !project;
     if (signature === navSignature) return;
     navSignature = signature;
     const focused = document.activeElement?.dataset;
@@ -721,6 +810,8 @@
       if (panel.hidden) openPanel(panelTab, control); else closePanel();
     } else if (action === 'new-project' || action === 'new-research') {
       showDialog(action === 'new-project' ? 'project' : 'session');
+    } else if (action === 'reminders') {
+      openReminders();
     } else if (action === 'close-dialog') {
       closeDialog();
     } else if (control === scrim) {

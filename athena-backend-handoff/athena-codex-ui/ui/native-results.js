@@ -28,6 +28,60 @@
     const editionArgs = edition => ({ projectId: edition.project, name: edition.name, version: edition.version, sha256: edition.sha256 });
     const editionTitle = edition => edition.name + ' · v' + edition.version;
 
+    function researchSummary(preview) {
+      const { receipt, text, truncated } = preview;
+      if (receipt.media_type !== 'application/json' || truncated || typeof text !== 'string') return null;
+      let value;
+      try { value = JSON.parse(text); } catch (_) { return null; }
+      if (!value || typeof value !== 'object') return null;
+      const scopedEdition = pin => validEdition(pin, receipt.project);
+      const box = element('section', null, 'ac-native-edition-outcome');
+      const line = (label, result) => box.append(element('p', label + ' · ' + result));
+      if (receipt.name === 'experiment-plan.json') {
+        const plan = value.input;
+        if (typeof plan?.goal !== 'string' || typeof plan.units !== 'string' ||
+          !Number.isFinite(plan.expected_mean) || !Number.isFinite(plan.tolerance)) return null;
+        box.append(element('h3', 'Registered experiment'), element('p', plan.goal));
+        line('Expected mean', plan.expected_mean + ' ' + plan.units);
+        line('Tolerance', plan.tolerance + ' ' + plan.units);
+        if (typeof plan.synthetic === 'boolean') line('Synthetic samples', plan.synthetic ? 'Yes' : 'No');
+        return box;
+      }
+      if (receipt.name === 'verification.json') {
+        const producer = value.reviewer;
+        if (!receipt.run || !receipt.session || producer?.run !== receipt.run || producer?.session !== receipt.session ||
+          !scopedEdition(value.input) || value.input.name !== 'experiment-plan.json' ||
+          typeof value.reproduced !== 'boolean' || typeof value.hypothesis_supported !== 'boolean' ||
+          !Number.isFinite(value.worker?.result?.mean) || !Number.isFinite(producer?.result?.mean)) return null;
+        box.append(element('h3', 'Research verification'));
+        line('Registered plan', editionTitle(value.input));
+        line('Reproduced', value.reproduced ? 'Yes' : 'No');
+        line('Hypothesis supported', value.hypothesis_supported ? 'Yes' : 'No');
+        line('Worker mean', value.worker.result.mean);
+        line('Reviewer mean', producer.result.mean);
+        return box;
+      }
+      const paperName = /^paper-[a-f0-9-]{36}-receipt\.json$/;
+      const outcomes = new Map([['human_review_required', 'Human review required'], ['rejected', 'Rejected'], ['incomplete', 'Incomplete']]);
+      if (!paperName.test(receipt.name) || receipt.name !== value.id + '-receipt.json' || !outcomes.has(value.status) ||
+        !scopedEdition(value.frozen_inputs) || !scopedEdition(value.evidence) || !Array.isArray(value.stages) || value.stages.length > 5) return null;
+      box.append(element('h3', 'PaperOrchestra outcome'));
+      line('Status', outcomes.get(value.status));
+      if (typeof value.reason === 'string' && /^[a-z0-9_]+$/.test(value.reason)) line('Reason', value.reason.replaceAll('_', ' '));
+      if (value.draft_claims_verified === false) box.append(element('p', 'Draft claims are unverified.'));
+      line('Frozen inputs', editionTitle(value.frozen_inputs));
+      line('Evidence', editionTitle(value.evidence));
+      const stages = new Map([['outline', 'Outline'], ['literature', 'Literature'], ['draft', 'Draft'], ['refine', 'Refinement'], ['review', 'Review']]);
+      for (const stage of value.stages) {
+        if (!stages.has(stage?.stage)) continue;
+        if (scopedEdition(stage.artifact) && stage.run && stage.artifact.run === stage.run && stage.artifact.session === stage.session)
+          line(stages.get(stage.stage), editionTitle(stage.artifact));
+        else if (typeof stage.error === 'string' && /^[a-z0-9_]+$/.test(stage.error))
+          line(stages.get(stage.stage), stage.error.replaceAll('_', ' '));
+      }
+      return box;
+    }
+
     function render() {
       if (!active || !state) return;
       const focused = document.activeElement?.dataset.editionAction;
@@ -64,7 +118,10 @@
       if (state.preview) {
         const { receipt, text, truncated } = state.preview;
         const preview = element('section', null, 'ac-native-edition-preview');
-        preview.append(element('h3', editionTitle(receipt)), element('p', 'Verified SHA-256', 'art-mini-meta'), element('code', receipt.sha256));
+        preview.append(element('h3', editionTitle(receipt)));
+        const summary = researchSummary(state.preview);
+        if (summary) preview.append(summary);
+        preview.append(element('p', 'Verified SHA-256', 'art-mini-meta'), element('code', receipt.sha256));
         if (typeof text === 'string') preview.append(element('pre', text));
         else preview.append(element('p', 'Edition verified. Save a copy to open this format.', 'art-empty-note'));
         if (truncated) preview.append(element('p', 'Preview limited to 64 KiB.', 'art-mini-meta'));
