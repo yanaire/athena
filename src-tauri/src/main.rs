@@ -194,7 +194,11 @@ fn startup_native(app: &tauri::App) -> Result<()> {
     );
     #[cfg(not(target_os = "windows"))]
     let helper = None;
-    let host = native::NativeHost::with_provider(&data.join("athena-core.sqlite"), helper, athena_providers::desktop_provider()?)?;
+    let host = native::NativeHost::with_provider(
+        &data.join("athena-core.sqlite"),
+        helper,
+        athena_providers::desktop_provider()?,
+    )?;
     app.manage(Arc::clone(&host));
     WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
         .title("Athena")
@@ -337,6 +341,9 @@ fn main() -> Result<()> {
             native::extensions::native_extension_snapshot,
             native::extensions::native_extension_change,
             native::engineering::native_engineering_run,
+            native::analysis::native_analysis_run,
+            native::knowledge::native_knowledge_read,
+            native::knowledge::native_knowledge_write,
             native::research_api::native_paper_search,
             native::research_api::native_research_board,
             native::research_api::workflow::native_emg_analyze,
@@ -346,9 +353,11 @@ fn main() -> Result<()> {
             native::research_api::native_verify_citation,
             native::browser::native_browser_references,
             native::browser::native_browser_open,
+            native::browser::native_browser_acquire_pdf,
             native::publications::native_publication_list,
             native::publications::native_publication_read,
             native::publications::native_publication_pdf,
+            native::publications::native_publication_figure,
             native::publications::native_attachment_import,
             native::publications::native_publication_save
         ])

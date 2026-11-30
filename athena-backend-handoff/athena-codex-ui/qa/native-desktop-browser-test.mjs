@@ -35,6 +35,7 @@ try {
   const botProfiles = [];
   const publications = [];
   const reminders = [];
+  const notebooks = new Map();
   const measurements = [], measurementReceipts = [];
   let rejectMeasurementPin = false;
   const extensionStates = new Map();
@@ -102,6 +103,22 @@ try {
   await page.exposeFunction('testNativeCommand', async (command, args) => {
     commands.push([command, args]);
     switch (command) {
+      case 'native_knowledge_read':
+      case 'native_knowledge_write': {
+        assert.equal(args.projectId,selectedProjectId); assert.equal(args.sessionId,selectedSessionId);
+        const key = JSON.stringify([args.projectId,args.botId]);
+        if (!notebooks.has(key)) notebooks.set(key,{projectId:args.projectId,botId:args.botId,memory:'',notes:[]});
+        const notebook = notebooks.get(key);
+        const op = args.change;
+        if (op?.kind === 'memory') {assert.equal(op.expected,notebook.memory);notebook.memory=op.body;}
+        if (op?.kind === 'add') notebook.notes.push({id:7,requestId:op.requestId,title:op.title,body:op.body,source:op.source,pinned:false,
+          revision:1,createdAt:1796027800,sessionId:args.sessionId,sessionName:sessionFor(args.projectId,args.sessionId).name});
+        if (op?.kind === 'pin') {
+          const note = notebook.notes.find(item=>item.id===op.id);assert.equal(op.revision,note.revision);
+          note.revision++;note.pinned=op.pinned;
+        }
+        return notebook;
+      }
       case 'native_bootstrap': return snapshot();
       case 'native_list_models': return ['Athena Stats', 'Athena Text'];
       case 'native_create_project': {
@@ -750,7 +767,7 @@ try {
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   const reviewer = page.locator('#ac-sidebar-team').getByRole('button', { name: /Stats reviewer/ });
   await reviewer.click();
-  await waitText(page.locator('#ac-bot-direct-banner'), 'Send this message to Stats reviewer · Athena Stats');
+  await waitText(page.locator('#ac-bot-direct-banner'), 'Messages go to Stats reviewer · Athena Stats');
   await page.getByRole('button', { name: 'Configure role' }).click();
   await page.getByRole('textbox', { name: 'Bot name' }).fill('Measurement <reviewer> & readings');
   await capture(page, 'bot-studio');
@@ -884,7 +901,7 @@ try {
   await page.locator('[data-art-tool-nav="extensions"]').click();
   await page.locator('.ac-native-extensions').getByRole('heading', { name: '데이터 품질 검사' }).waitFor();
   await page.keyboard.press('Escape');
-  assert.equal(await page.getByRole('button', { name: 'Open side view' }).isVisible(), true);
+  await page.getByRole('button', { name: 'Open side view' }).waitFor({state:'visible'});
   await page.setViewportSize({ width: 1280, height: 900 });
   const digest = value => createHash('sha256').update(value).digest('hex');
   const archiveRecord = (role, text, stopReason = null) => ({ role, text, stopReason, timestamp: '2026-01-01T00:00:00.000Z' });
@@ -925,6 +942,7 @@ try {
   // The upgraded host supplies its own versioned roster. A direct lead persists
   // through scope changes; only other members may appear as delegates.
   caps.scopedRouting = true;
+  caps.researchKnowledge = true;
   for (const [id, name] of [['paper-explorer','Paper Explorer'],['data-analyst','Data Analyst'],
     ['engineering-bot','Engineering Bot'],['research-verifier','Research Verifier']]) {
     botProfiles.push({id,name,project:selectedProjectId,role:'worker',model:null,modelTools:false,enabled:true,revision:3});
@@ -959,6 +977,36 @@ try {
   await page.reload();
   await waitText(transcript,'Direct answer for team');
   assert.match(await page.locator('#ac-bot-direct-banner').textContent(),/Data Analyst/);
+  await openInspector();
+  await inspector.getByRole('button',{name:'Tools',exact:true}).click();
+  const knowledgeButton = page.locator('[data-art-tool-nav="knowledge"]');
+  await knowledgeButton.click();
+  const knowledge = page.getByRole('dialog',{name:'Research Knowledge'});
+  const notebook = knowledge.getByLabel('Notebook',{exact:true});
+  assert.equal(await notebook.inputValue(),'data-analyst');
+  await knowledge.getByLabel('Operator memory').fill('Calibrate in millivolts.');
+  await knowledge.getByRole('button',{name:'Save memory'}).click();
+  await waitText(knowledge,'Saved.');
+  await notebook.selectOption('');
+  await knowledge.getByLabel('Note title').fill('Baseline units');
+  await knowledge.getByLabel('Note text').fill('Confirmed against the instrument.');
+  await knowledge.getByRole('button',{name:'Load project editions'}).click();
+  await knowledge.getByLabel('Source edition').selectOption({label:'measurement.txt · v1'});
+  await knowledge.getByRole('button',{name:'Save note'}).click();
+  await knowledge.getByRole('button',{name:'Pin note',exact:true}).click();
+  await knowledge.getByRole('button',{name:'Pinned · Baseline units'}).waitFor();
+  await capture(page,'research-knowledge');
+  await notebook.selectOption('data-analyst');
+  await knowledge.getByText('No notes in this notebook.').waitFor();
+  assert.equal(await knowledge.getByLabel('Operator memory').inputValue(),'Calibrate in millivolts.');
+  await knowledge.getByRole('button',{name:'Done',exact:true}).click();
+  await knowledgeButton.click();
+  await notebook.selectOption('');
+  await knowledge.getByLabel('Search notes').fill('instrument');
+  await knowledge.getByRole('button',{name:'Pinned · Baseline units'}).click();
+  await knowledge.getByRole('button',{name:'Open measurement.txt · v1'}).click();
+  await waitText(results,'Saved measurement 5.0');
+
   assert.deepEqual(failures, []);
   const legacy = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   const preview = await readFile(new URL('../athena-preview.html', import.meta.url));

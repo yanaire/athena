@@ -35,6 +35,7 @@ impl NativeHost {
                 "Select one to four current Team members.",
             ));
         }
+        self.store.require_session_lead(&project, &session, None)?;
         let (model, advertised_tools) = self.session_model(&project, &session)?;
         if !advertised_tools || !self.model_tools(&model).await? {
             return Err(EngineError::new(
@@ -82,11 +83,30 @@ pub(crate) async fn native_team_send(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Scope {
     attachment: Option<Attachment>,
+    #[serde(default)]
+    cost_limit: CostLimit,
     lead: Option<MemberInput>,
     members: Vec<MemberInput>,
     allow_delegation: bool,
     max_tokens: u64,
     timeout_seconds: u64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CostLimit {
+    #[default]
+    LocalOnly,
+    Unlimited,
+}
+
+impl CostLimit {
+    fn authorize(&self, provider: &str) -> Result<()> {
+        if matches!(self, Self::LocalOnly) && provider != "ollama" {
+            return Err(EngineError::new("cost_limit","This run permits local, unmetered Ollama inference only. Change the run cost limit to use this provider."));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -139,6 +159,7 @@ impl NativeHost {
         scope: Scope,
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
+        scope.cost_limit.authorize(self.provider.adapter().id())?;
         if prompt.trim().is_empty() || prompt.len() > 16 * 1024 || prompt.contains('\0') {
             return Err(EngineError::new(
                 "invalid_input",
@@ -159,7 +180,11 @@ impl NativeHost {
                 "Select at most four delegates within the approved collaboration scope.",
             ));
         }
-        self.store.require_writable_session(&project, &session)?;
+        self.store.require_session_lead(
+            &project,
+            &session,
+            scope.lead.as_ref().map(|pin| pin.bot_id.as_str()),
+        )?;
         let prompt = attach_prompt(&self.store, &project, prompt, scope.attachment.as_ref())?;
         let lead = scope
             .lead
@@ -181,8 +206,12 @@ impl NativeHost {
                 Ok(bot)
             })
             .transpose()?;
-        let (model, grant) = self.bot_model(&project,&session,
-            lead.as_ref().and_then(|bot|bot.model.clone()),lead.as_ref().is_some_and(|bot|bot.model_tools))?;
+        let (model, grant) = self.bot_model(
+            &project,
+            &session,
+            lead.as_ref().and_then(|bot| bot.model.clone()),
+            lead.as_ref().is_some_and(|bot| bot.model_tools),
+        )?;
         let tools = self.model_tools(&model).await? && grant;
         let team = scope.allow_delegation && !scope.members.is_empty();
         if team && !tools {
@@ -261,4 +290,26 @@ pub(crate) async fn native_conversation_send(
     host(&app)?
         .send_scoped(project_id, session_id, prompt, scope, emit_to_native(app))
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metered_and_unpriced_routes_require_explicit_permission() {
+        let data = serde_json::json!({"lead":null,"members":[],"allowDelegation":false,"maxTokens":1024,"timeoutSeconds":30});
+        let default: Scope = serde_json::from_value(data.clone()).unwrap();
+        assert!(default.cost_limit.authorize("ollama").is_ok());
+        for provider in ["openai-responses", "openai-compatible", "custom", "azure"] {
+            assert_eq!(
+                default.cost_limit.authorize(provider).unwrap_err().code,
+                "cost_limit"
+            );
+        }
+        let mut unlimited = data;
+        unlimited["costLimit"] = serde_json::json!("unlimited");
+        let paid: Scope = serde_json::from_value(unlimited).unwrap();
+        assert!(paid.cost_limit.authorize("openai-responses").is_ok());
+    }
 }

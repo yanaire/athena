@@ -218,7 +218,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       rememberDiagnostics(host);
       host.dataset.workspaceView = state.view;
       host.innerHTML = headerHTML() + ({ workflow: workflowShell, artifacts: artifactShell, timeline: timelineShell }[state.view])();
-      if (state.view === 'workflow' && window.AthenaResearchBoard) researchBoard = window.AthenaResearchBoard.mount(q('[data-awv-research-board]'), { service: researchService, getWorkspace: () => snapshot, icons: refreshIcons, onNavigate: navigate });
+      if (state.view === 'workflow' && window.AthenaResearchBoard) researchBoard = window.AthenaResearchBoard.mount(q('[data-awv-research-board]'), { service: researchService, getWorkspace: () => snapshot, icons: refreshIcons, onNavigate: navigate, onRecords: options.onResearchRecords });
       update(true);
     }
 

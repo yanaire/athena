@@ -10,6 +10,7 @@
   function create(options = {}) {
     let projectId = text(options.projectId) || 'project-rc', adapter = null, unsubscribe = null, epoch = 0, subscriptionToken = 0, serial = 0, destroyed = false;
     const documents = new Map(), listeners = new Set(), pending = new Map();
+    const explicitSelections = new WeakSet();
     const keyFor = (id, project = projectId) => project + '\u241f' + id;
     const available = method => Boolean(adapter && typeof adapter[method] === 'function' && (!Array.isArray(adapter.capabilities) || adapter.capabilities.includes(method)));
     const getDocument = (id, project = projectId) => copy(documents.get(keyFor(id, project)) || null);
@@ -58,6 +59,7 @@
     function selectVersion(id, value) {
       const doc = record(id), version = String(value);
       if (!doc.versions.some(item => item.version === version)) throw new Error('That document revision is not available.');
+      explicitSelections.add(doc);
       doc.selectedVersion = version; publish(); return copy(doc.versions.find(item => item.version === version));
     }
     function acceptDocument(input, project = projectId, expected = null) {
@@ -71,7 +73,8 @@
       if (existing) { existing.persistence = 'host'; existing.originalLocation = revision.originalLocation; existing.review = revision.review; }
       else doc.versions.push(revision);
       if ((!input.currentVersion || input.currentVersion === revision.version) && !doc.draft.dirty && (!expected || doc.currentVersion === expected.version)) {
-        doc.currentVersion = revision.version; doc.selectedVersion = revision.version; doc.title = revision.title;
+        if (!explicitSelections.has(doc) || expected && doc.selectedVersion === expected.version) doc.selectedVersion = revision.version;
+        doc.currentVersion = revision.version; doc.title = revision.title;
         doc.draft = { text: revision.text, baseVersion: revision.version, dirty: false };
       }
       doc.error = null; publish(); return copy(revision);

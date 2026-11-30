@@ -1,0 +1,396 @@
+{
+  "scenario": "native Linux x86_64 CLI, synthetic EMG; direct public Crossref access unavailable",
+  "model": "athena-qwen-toolcheck:latest (local Ollama, Qwen3-0.6B Q4_K_M)",
+  "synthetic": true,
+  "selected_condition": "active",
+  "acquisition": {
+    "conditions": [
+      "rest",
+      "active"
+    ],
+    "sample_hz": 1000,
+    "samples_per_condition": 96,
+    "complete_windows_per_condition": 3,
+    "unit": "mV"
+  },
+  "dataset": {
+    "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+    "name": "emg-input.csv",
+    "version": 1,
+    "media_type": "text/csv",
+    "session": null,
+    "run": null,
+    "sha256": "ac3f3a413e480370b3c539c944f12dc49272e470a5aa0485e61fbba72f046d64",
+    "size": 3390
+  },
+  "analysis_receipts": {
+    "input": {
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "name": "emg-input.csv",
+      "version": 1,
+      "media_type": "text/csv",
+      "session": null,
+      "run": null,
+      "sha256": "ac3f3a413e480370b3c539c944f12dc49272e470a5aa0485e61fbba72f046d64",
+      "size": 3390
+    },
+    "metrics": {
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "name": "emg-metrics.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "81d7b4b5b8037c9cfb2fba6ae7112e1c294208e9139e30112ecab05f46e41617",
+      "size": 608
+    },
+    "figure": {
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "name": "emg-condition-rms.svg",
+      "version": 1,
+      "media_type": "image/svg+xml",
+      "session": null,
+      "run": null,
+      "sha256": "c9cce74f7ef596feeafa47f4fa9acc307498f52576b48f6bc67cbc7d9460f5b6",
+      "size": 468
+    },
+    "verification": {
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "name": "emg-computation-check.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "e3e6784227eacdb5da4c0102f58113acd2e742fa71578e4dc9d9fdd877c731a3",
+      "size": 514
+    },
+    "summary": {
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "name": "emg-summary.txt",
+      "version": 1,
+      "media_type": "text/plain",
+      "session": null,
+      "run": null,
+      "sha256": "417e8a969cf20e26bf22bcf37f37e7d96b630acd7182aa557ef4042f0cfde88b",
+      "size": 475
+    },
+    "windows": {
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "name": "emg-windows.csv",
+      "version": 1,
+      "media_type": "text/csv",
+      "session": null,
+      "run": null,
+      "sha256": "119c7d273a883e57eafdb1e89afcf4fe9d9c9837cd30c5040efa2eba3cc2f25f",
+      "size": 141
+    }
+  },
+  "trial_control": {
+    "mission": "5214198e-71f3-4067-80e2-e02e1e8b3b97",
+    "phase": "goal_met",
+    "checkpoint": {
+      "approval": {
+        "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+        "name": "mission-5214198e-71f3-4067-80e2-e02e1e8b3b97-1-approval.json",
+        "version": 1,
+        "media_type": "application/json",
+        "session": null,
+        "run": null,
+        "sha256": "22253157d3ca05259907d35c8f2026eeaa4ae6689e2c002ce813bd34a3d08197",
+        "size": 362
+      },
+      "assessed": {
+        "input": {
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "name": "experiment-plan.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": null,
+          "run": null,
+          "sha256": "e704048355ef7f29c459be30ad7c60af527f25ef26afba2b0ec3c5d6ea9a064b",
+          "size": 903
+        },
+        "worker": {
+          "bot": "analyst",
+          "revision": 1,
+          "session": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure",
+          "run": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-run",
+          "task": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-measure-task",
+          "call": "ollama-call-0-0",
+          "result": {
+            "count": 3,
+            "max": 0.75,
+            "mean": 0.75,
+            "min": 0.75
+          }
+        },
+        "reviewer": {
+          "bot": "reviewer",
+          "revision": 1,
+          "session": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review",
+          "run": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review-run",
+          "task": "b4eb697d-c8e8-4487-b894-45ec5c2f95af-review-task",
+          "call": "ollama-call-0-0",
+          "result": {
+            "count": 3,
+            "max": 0.75,
+            "mean": 0.75,
+            "min": 0.75
+          }
+        },
+        "reproduced": true,
+        "hypothesis_supported": true
+      },
+      "books": [],
+      "synthesis": {
+        "bot": {
+          "id": "study-lead",
+          "revision": 1
+        },
+        "session": "5214198e-71f3-4067-80e2-e02e1e8b3b97-1-synthesize",
+        "run": "5214198e-71f3-4067-80e2-e02e1e8b3b97-1-synthesize-run",
+        "text": "\n\nThe numeric result is 0.75 mV RMS per 32-sample window, satisfying the criterion. The next check involves verifying consistency across multiple windows or analyzing data anomalies."
+      },
+      "synthesis_error": null
+    },
+    "book_levels": [
+      "observation",
+      "verified"
+    ]
+  },
+  "literature": {
+    "source": "Crossref",
+    "query": "surface electromyography RMS amplitude",
+    "attempt": {
+      "returncode": 1,
+      "diagnostic": "{\"code\":\"discovery_transport\",\"message\":\"Literature service was unreachable.\"}"
+    },
+    "coverage": "No paper metadata was admitted. The bibliography is empty."
+  },
+  "writing": {
+    "receipt": {
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-receipt.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "27f0a1b08e7d41ca18eccb023f215d1ee0113477326055a0bdc990cc786f4173",
+      "size": 10994
+    },
+    "stages": [
+      {
+        "stage": "outline",
+        "bot": "planner",
+        "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-outline",
+        "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-outline-run",
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-outline.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-outline-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-outline",
+          "sha256": "d7d1282b2eb6c8cdc1951dc90adb7a9a2db64771f2010a942e974d09d91033cd",
+          "size": 1177,
+          "version": 1
+        },
+        "error": null
+      },
+      {
+        "stage": "literature",
+        "bot": "planner",
+        "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-literature",
+        "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-literature-run",
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-literature.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-literature-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-literature",
+          "sha256": "29870b7f286879bc045cb8055a78316feaa6828da2ba4253658786a26c3727ee",
+          "size": 988,
+          "version": 1
+        },
+        "error": null
+      },
+      {
+        "stage": "draft",
+        "bot": "writer",
+        "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-draft",
+        "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-draft-run",
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-draft.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-draft-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-draft",
+          "sha256": "73e68575859dc90cbb77ecc0e98318672bde13b01825d771055fd50e3b574433",
+          "size": 1556,
+          "version": 1
+        },
+        "error": null
+      },
+      {
+        "stage": "refine",
+        "bot": "writer",
+        "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-refine",
+        "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-refine-run",
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-refine.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-refine-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-refine",
+          "sha256": "e4507e9375abc37572b5261954cd82c653aa43472396b3abd5e4405635a72674",
+          "size": 1516,
+          "version": 1
+        },
+        "error": null
+      },
+      {
+        "stage": "review",
+        "bot": "reviewer",
+        "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review",
+        "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review-run",
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review",
+          "sha256": "b46bd80b773976fc162c8f963679c07868d3ac12385aa0ff6f7b7ea22be0f8e6",
+          "size": 254,
+          "version": 1
+        },
+        "error": null
+      },
+      {
+        "stage": "revision",
+        "bot": "writer",
+        "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-revision",
+        "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-revision-run",
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-revision.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-revision-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-revision",
+          "sha256": "9a61fb1a6646145abb1792f58ef2f13334669dd872fad3129bf25af55c290406",
+          "size": 635,
+          "version": 1
+        },
+        "error": null
+      },
+      {
+        "stage": "review_revision",
+        "bot": "reviewer",
+        "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review_revision",
+        "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review_revision-run",
+        "artifact": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review_revision.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review_revision-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review_revision",
+          "sha256": "ff73097ddcc4f2a0e08e99c50f2539abcb6a875073c067c9dc899e045a3407ce",
+          "size": 206,
+          "version": 1
+        },
+        "error": null
+      }
+    ],
+    "decisions": [
+      {
+        "draft": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-refine.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-refine-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-refine",
+          "sha256": "e4507e9375abc37572b5261954cd82c653aa43472396b3abd5e4405635a72674",
+          "size": 1516,
+          "version": 1
+        },
+        "reason": "reviewer_rejected",
+        "review": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review",
+          "sha256": "b46bd80b773976fc162c8f963679c07868d3ac12385aa0ff6f7b7ea22be0f8e6",
+          "size": 254,
+          "version": 1
+        },
+        "status": "rejected"
+      },
+      {
+        "draft": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-revision.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-revision-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-revision",
+          "sha256": "9a61fb1a6646145abb1792f58ef2f13334669dd872fad3129bf25af55c290406",
+          "size": 635,
+          "version": 1
+        },
+        "reason": "reviewer_rejected",
+        "review": {
+          "media_type": "text/plain",
+          "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review_revision.txt",
+          "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+          "run": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review_revision-run",
+          "session": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-review_revision",
+          "sha256": "ff73097ddcc4f2a0e08e99c50f2539abcb6a875073c067c9dc899e045a3407ce",
+          "size": 206,
+          "version": 1
+        },
+        "status": "rejected"
+      }
+    ],
+    "disposition": "rejected"
+  },
+  "export": {
+    "tectonic": {
+      "returncode": 1,
+      "diagnostic": "{\"code\":\"compile_failed\",\"message\":\"The local compiler failed. Check its installed packages or cached bundle.\"}"
+    },
+    "compiler": "pdflatex",
+    "compiled": true,
+    "pages": 3,
+    "manuscript_sha256": "1480c31f7e5aab038ace4be53023e4c6b532cb35b75b00dffdf2a23572aae021",
+    "provenance_sha256": "f261b942c49f96a898060c52f0c6f469a83b7566b65558892374ad73f3d0fbcf",
+    "rendered_pages_all_marked_rejected": true
+  },
+  "reopen": {
+    "sqlite_quick_check": "ok",
+    "event_count": 1680,
+    "all_exported_file_digests_verified": true
+  },
+  "results_publication": {
+    "command": "paper publish-draft --compile",
+    "receipt": {
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-receipt.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "27f0a1b08e7d41ca18eccb023f215d1ee0113477326055a0bdc990cc786f4173",
+      "size": 10994
+    },
+    "count": 15,
+    "all_reopened_project_digests_match": true,
+    "compiled_pdf": {
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "name": "paper-700ada69-4dbf-4ff0-9638-984c89d9298d-manuscript.pdf",
+      "version": 1,
+      "media_type": "application/pdf",
+      "session": null,
+      "run": null,
+      "sha256": "b45b8638f188941198072fadd86afe1727b66d3e25dcd6a740c2a349f586136e",
+      "size": 76565
+    }
+  }
+}

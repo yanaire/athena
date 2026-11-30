@@ -1,0 +1,15 @@
+
+
+```json
+{
+  "verdict": "reject",
+  "checked": [
+    "E1",
+    "E2"
+  ],
+  "issues": [
+    "E1 evidence does not fully validate E2 findings",
+    "E2 data may not represent real-world conditions"
+  ]
+}
+```

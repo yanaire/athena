@@ -10,6 +10,9 @@ pub struct Project {
     pub name: String,
     pub model: Option<String>,
     pub model_tools: bool,
+    /// Server-side routing state read in the same snapshot as the project model.
+    #[serde(skip)]
+    pub model_binding: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -49,6 +52,13 @@ pub struct NativeCapabilities {
     pub paper_export: bool,
     #[serde(rename = "pdfPreview")]
     pub pdf_preview: bool,
+    #[serde(rename = "figurePreview")]
+    pub figure_preview: bool,
+    #[serde(rename = "publicPdfAcquisition")]
+    pub public_pdf_acquisition: bool,
+    pub code_mode: bool,
+    #[serde(rename = "researchKnowledge")]
+    pub research_knowledge: bool,
     pub projects: bool,
     pub sessions: bool,
     #[serde(rename = "modelSelection")]

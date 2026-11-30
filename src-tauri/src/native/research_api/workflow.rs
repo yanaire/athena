@@ -79,6 +79,12 @@ pub(in crate::native) fn finish<T: Serialize>(
 ) -> Result<T> {
     let journal = task.host.store.journal();
     let result = result.and_then(|output| {
+        if task.cancel.is_cancelled() {
+            return Err(EngineError::new(
+                "cancelled",
+                "The action was cancelled. Committed editions are available in Results.",
+            ));
+        }
         // Stage receipts may contain a full manuscript or detailed study.
         // The terminal event points to its immutable identity when available.
         let value = serde_json::to_value(&output)
@@ -95,6 +101,26 @@ pub(in crate::native) fn finish<T: Serialize>(
                     .filter_map(|key| value.get(key)),
             );
             pins.extend(value.pointer("/literature/receipt"));
+        } else if let Some(iterations) = value["iterations"].as_array() {
+            pins.push(candidate);
+            for iteration in iterations {
+                pins.extend(iteration.pointer("/proposal/receipt"));
+                pins.extend(iteration.pointer("/approval/receipt"));
+                pins.extend(iteration.pointer("/checkpoint/receipt"));
+                pins.extend(iteration.pointer("/checkpoint/data/assessed/input"));
+            }
+        } else if value.get("frozen_inputs").is_some() {
+            pins.extend(
+                [
+                    "receipt",
+                    "latest_draft",
+                    "frozen_inputs",
+                    "evidence",
+                    "figure",
+                ]
+                .into_iter()
+                .filter_map(|key| value.get(key)),
+            );
         } else if let Some(files) = value["files"].as_array() {
             pins.extend(files);
         } else {
@@ -110,7 +136,9 @@ pub(in crate::native) fn finish<T: Serialize>(
                         "A completed workflow receipt differed from its publication.",
                     ));
                 }
-                editions.push(current);
+                if !editions.contains(&current) {
+                    editions.push(current);
+                }
             }
         }
         let summary = if let Some(status) = value["status"].as_str() {
@@ -168,7 +196,12 @@ pub(crate) async fn native_emg_analyze(
 ) -> Result<EmgResult> {
     let owner = host(&app)?;
     require_selection(&owner.store, &project_id, &session_id)?;
-    source.open(&owner.store, &project_id)?;
+    if source.open(&owner.store, &project_id)?.0.media_type != "text/csv" {
+        return Err(EngineError::new(
+            "invalid_emg",
+            "Select a registered text/csv edition.",
+        ));
+    }
     if let Some(query) = &literature_query {
         if query.trim().is_empty() || query.len() > 250 || query.chars().any(char::is_control) {
             return Err(EngineError::new(
@@ -311,6 +344,7 @@ pub(crate) async fn native_numeric_mission(
         }
         _ => {}
     }
+    let endpoint = owner.local_research()?.endpoint();
     let task = start(
         &app,
         &owner,
@@ -320,7 +354,6 @@ pub(crate) async fn native_numeric_mission(
     )?;
     let result = async {
         let store = &owner.store;
-        let endpoint = owner.local_research()?.endpoint();
         match action {
             MissionAction::PlanEmg(data) => {
                 let (model, _) = owner.session_model(project, &session_id)?;
@@ -399,6 +432,7 @@ pub(crate) async fn native_paper_write(
     planner: String,
     writer: String,
     reviewer: String,
+    plotter: Option<String>,
     title: String,
     sources: Vec<Pin>,
     revise_on_rejection: bool,
@@ -438,7 +472,7 @@ pub(crate) async fn native_paper_write(
             planner: &planner,
             writer: &writer,
             reviewer: &reviewer,
-            plotter: None,
+            plotter: plotter.as_deref(),
             sources: &pins,
             timeout: Duration::from_secs(300),
             revise_on_rejection,

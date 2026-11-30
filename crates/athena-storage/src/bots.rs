@@ -393,9 +393,17 @@ impl DesktopStore {
     pub fn ensure_default_team(&self, project: &str) -> Result<()> {
         self.require_project(project)?;
         self.bot_transaction(|tx| {
+            // Older projects reserved this identifier for the implicit project coordinator.
+            // Materialize that same identity so it can participate in frozen research plans.
+            if tx.execute("INSERT INTO bots(project,id) VALUES (?1,'chief') ON CONFLICT DO NOTHING", [project]).map_err(sql_error)? != 0 {
+                write_profile(tx,project,"chief",1,BotDraft {
+                    name:"Chief",role:BotRole::Overall,enabled:true,
+                    instructions:"Coordinate the research objective and report conclusions supported by the recorded evidence.",
+                },None)?;
+            }
             let inserted = tx.execute("INSERT INTO bot_roster_initialized(project) VALUES (?1) ON CONFLICT DO NOTHING", [project]).map_err(sql_error)?;
             if inserted == 0 { return Ok(()); }
-            let mut count: i64 = tx.query_row("SELECT COUNT(*) FROM bots WHERE project=?1", [project],|row|row.get(0)).map_err(sql_error)?;
+            let mut count: i64 = tx.query_row("SELECT COUNT(*) FROM bots WHERE project=?1 AND id<>'chief'", [project],|row|row.get(0)).map_err(sql_error)?;
             for (id,name,role,instructions) in [
                 ("paper-explorer","Paper Explorer",BotRole::Worker,"Check literature and source evidence. Cite only records that were actually supplied or retrieved."),
                 ("data-analyst","Data Analyst",BotRole::Worker,"Analyze the supplied data and report measured results, methods and uncertainty."),
@@ -415,6 +423,12 @@ impl DesktopStore {
 
     /// Preserve historical run identities and receipts when removing a profile.
     pub fn retire_bot(&self, project: &str, bot: &str, revision: i64) -> Result<()> {
+        if bot == "chief" {
+            return Err(EngineError::new(
+                "reserved_bot",
+                "The project coordinator cannot be removed.",
+            ));
+        }
         self.bot_transaction(|tx| {
             let current = profile(tx, project, bot)?;
             if revision != current.revision {
@@ -472,7 +486,7 @@ impl DesktopStore {
         self.bot_transaction(|tx| {
             let count: i64 = tx
                 .query_row(
-                    "SELECT COUNT(*) FROM bots WHERE project=?1",
+                    "SELECT COUNT(*) FROM bots WHERE project=?1 AND id<>'chief'",
                     [project],
                     |row| row.get(0),
                 )
@@ -517,6 +531,12 @@ impl DesktopStore {
         draft: BotDraft<'_>,
         model: Option<(&str, bool)>,
     ) -> Result<BotProfile> {
+        if bot == "chief" {
+            return Err(EngineError::new(
+                "reserved_bot",
+                "The project coordinator uses the project model and built-in role.",
+            ));
+        }
         self.bot_transaction(|tx| {
             let retired: bool = tx
                 .query_row(

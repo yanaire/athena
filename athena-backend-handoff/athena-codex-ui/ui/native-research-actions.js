@@ -77,8 +77,8 @@
       }
       return field(label,node);
     }
-    function people(label, roles) {
-      const node = select(label,[],'Select bot');
+    function people(label, roles, placeholder = 'Select bot') {
+      const node = select(label,[],placeholder);
       function refresh() {
         const ctx = getContext(), prior = node.value;
         const bots = (ctx.bots || []).filter(b => b.project === projectId && b.enabled === true &&
@@ -87,7 +87,7 @@
         if (signature === node.dataset.bots) return;
         node.dataset.bots = signature;
         node.replaceChildren();
-        const empty = make('option','Select bot'); empty.value = ''; node.append(empty);
+        const empty = make('option',placeholder); empty.value = ''; node.append(empty);
         for (const bot of bots) {
           const option = make('option',bot.name + ' · ' + bot.role); option.value = bot.id; node.append(option);
         }
@@ -216,11 +216,13 @@
         Number.isFinite(check.worker.result?.mean) && Number.isFinite(check.reviewer.result?.mean)) {
       card.append(make('h3','Manuscript Progress'),make('p','Verified plan · ' + title(check.input)));
       const name = input('Manuscript title'), planner = people('Planner',['overall','mission']), writer = people('Writer',['worker']), reviewer = people('Reviewer',['reviewer']);
+      const plotter = people('Figure author',['worker'],'No additional figure');
       const sources = picker('Source editions (up to eight)', e => e.media_type === 'application/json' && e.name.startsWith('discovery-') ||
         ['text/plain','text/markdown'].includes(e.media_type),8);
       const revise = input('Revise once after a rejected review','checkbox');
       button('Write and review manuscript',async () => {
-        const result = await command('paper_write',{plan:pin(check.input),planner:required(planner),writer:required(writer),reviewer:required(reviewer),
+        if (plotter.value && plotter.value === writer.value) throw new Error('Choose a distinct worker for the figure.');
+        const result = await command('paper_write',{plan:pin(check.input),plotter:plotter.value || null,planner:required(planner),writer:required(writer),reviewer:required(reviewer),
           title:required(name),sources:sources(),reviseOnRejection:revise.checked});
         results([result.receipt]);
       });

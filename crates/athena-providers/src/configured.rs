@@ -124,7 +124,7 @@ impl ConfiguredProvider {
                 Some(read_key(api_key_env.ok_or_else(|| {
                     EngineError::new(
                         "invalid_credentials",
-                        "Choose the provider API key explicitly with --api-key-env",
+                        "Specify the name of the host environment variable holding this provider’s API key",
                     )
                 })?)?)
             } else {
@@ -153,15 +153,12 @@ impl ConfiguredProvider {
             }
             ProviderKind::OpenAiCompatible => {
                 let endpoint = endpoint.ok_or_else(|| {
-                    EngineError::new(
-                        "invalid_endpoint",
-                        "Specify the Chat Completions API base with --endpoint",
-                    )
+                    EngineError::new("invalid_endpoint", "Specify the Chat Completions API base")
                 })?;
                 if api_key_env.is_some() != api_key_origin.is_some() {
                     return Err(EngineError::new(
                         "invalid_credentials",
-                        "Provide both --api-key-env and --api-key-origin to authorize a compatible bearer token.",
+                        "Specify both the key variable name and its authorized HTTPS origin.",
                     ));
                 }
                 let token = api_key_env.map(read_key).transpose()?;
@@ -177,13 +174,13 @@ impl ConfiguredProvider {
                 let endpoint = endpoint.ok_or_else(|| {
                     EngineError::new(
                         "invalid_endpoint",
-                        "Specify the Azure resource origin or /openai/v1 base with --endpoint",
+                        "Specify the Azure resource origin or /openai/v1 base",
                     )
                 })?;
                 let Some((key_env, origin)) = api_key_env.zip(api_key_origin) else {
                     return Err(EngineError::new(
                         "invalid_credentials",
-                        "Provide --api-key-env and --api-key-origin for the Azure resource API key",
+                        "Specify the Azure resource key variable and its authorized HTTPS origin",
                     ));
                 };
                 OpenAiCompatible::for_azure(endpoint, origin, &read_key(key_env)?)
@@ -206,7 +203,7 @@ impl ConfiguredProvider {
                 let key = read_key(api_key_env.ok_or_else(|| {
                     EngineError::new(
                         "invalid_credentials",
-                        "Choose the provider API key explicitly with --api-key-env.",
+                        "Specify the name of the host environment variable holding this provider’s API key.",
                     )
                 })?)?;
                 match kind {

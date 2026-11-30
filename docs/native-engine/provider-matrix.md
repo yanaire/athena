@@ -1,5 +1,21 @@
 # Native provider compatibility
 
+The native CLI and desktop use the same Rust adapter resolver. On desktop the trusted launcher chooses the provider and credential binding before Athena starts. The model picker lists that provider's catalog; a selected model is bound to its provider and endpoint for the project. Changing the provider or a compatible server endpoint requires selecting a model again. Bootstrap returns the provider ID. IPC accepts model IDs, and keeps endpoints, environment-variable names and credential values outside the renderer.
+
+| Desktop launcher setting | Purpose |
+| --- | --- |
+| `ATHENA_DESKTOP_ENGINE=native` | Launch the native workspace. Quit other running instances before switching configuration. |
+| `ATHENA_NATIVE_PROVIDER` | Adapter ID from the table below. Defaults to `ollama`. |
+| `ATHENA_NATIVE_PROVIDER_ENDPOINT` | API base for Ollama, a local server, a custom compatible server or an Azure resource. Official provider presets use their fixed origins. `ATHENA_OLLAMA_ENDPOINT` remains the fallback for Ollama. |
+| `ATHENA_NATIVE_API_KEY_ENV` | Name of the host environment variable holding the chosen API key. Supply it only for a provider that accepts credentials. |
+| `ATHENA_NATIVE_API_KEY_ORIGIN` | Separately authorized HTTPS origin for a generic compatible bearer or Azure key. The adapter verifies it against the target before sending requests. |
+
+For example, a desktop using a local OpenAI-compatible server can launch with `ATHENA_NATIVE_PROVIDER=openai-compatible` and `ATHENA_NATIVE_PROVIDER_ENDPOINT=http://127.0.0.1:11434/v1`. For an official OpenAI Responses account, choose `ATHENA_NATIVE_PROVIDER=openai-responses` and `ATHENA_NATIVE_API_KEY_ENV=OPENAI_API_KEY` in a launcher that already holds that API credential. The resolver does not import legacy subscriptions or login tokens.
+
+Native desktop chat streams text through the selected adapter. Tool-enabled desktop turns and delegated teams require model-specific tool attestation. Current hosted and compatible catalogs describe adapter-level capabilities, so those profiles offer text turns. Numeric missions and model-driven manuscript writing currently require native Ollama. Existing bot model overrides under a different provider require an explicitly matching project model. Verified project data, local analysis, existing results and exports retain their own access controls.
+
+The desktop launcher resolver discovered and streamed a response from `athena-qwen-toolcheck:latest` through both Ollama 0.12.3 at `/api/chat` and its `/v1/chat/completions` endpoint on Linux. Repeat the opt-in `live_desktop_model_discovery_and_stream` test with `ATHENA_NATIVE_LIVE_MODEL` and the relevant launcher settings. CI also exercises an in-process desktop host against a local scripted HTTP server. Hosted account access remains unverified.
+
 | Provider selection | Native support | Verification boundary |
 | --- | --- | --- |
 | `ollama` | Loopback native Ollama API. Lists installed local models, reads advertised capabilities, streams text and tools, and reports usage when present. | Local HTTP contract fixtures and a real Ollama inference run. [M1 verification](m1-validation.md) |

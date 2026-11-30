@@ -9,7 +9,7 @@
     return node;
   };
 
-  function mount(host, { invoke, failure, icons, currentProject, onClose, onSave, onOpenEdition }) {
+  function mount(host, { invoke, failure, icons, currentProject, currentSession, onClose, onSave, onOpenEdition }) {
     let scope = null, dispatching = false;
     const surfaces = window.AthenaSurfaces.mount(host, { researchBrowser: true, icons, onClose });
     const slot = () => host.querySelector('[data-acs-references]');
@@ -66,6 +66,39 @@
       return controls;
     }
 
+    function pdfAction(edition, requested, record) {
+      const controls = element('div');
+      const acquire = element('button', 'Save public PDF to project…', 'acs-text-button cursor-interaction');
+      acquire.type = 'button';
+      acquire.setAttribute('aria-label', 'Save public PDF for ' + record.title);
+      const status = element('p', '', 'art-mini-meta');
+      status.setAttribute('role', 'status');
+      acquire.addEventListener('click', async event => {
+        const sessionId = currentSession();
+        if (!event.isTrusted || !sessionId || !current(requested) || acquire.disabled) return;
+        acquire.disabled = true;
+        status.textContent = 'Waiting for approval to retrieve the public PDF…';
+        try {
+          const { files } = await invoke('browser_acquire_pdf', {
+            projectId: requested.projectId, sessionId, ...editionArgs(edition), index: record.index,
+          });
+          if (!current(requested) || currentSession() !== sessionId) return;
+          if (!Array.isArray(files) || files.length !== 2 || !files.every(file => window.AthenaNativeResults.validEdition(file, requested.projectId)) ||
+              files[0].media_type !== 'application/pdf' || files[1].media_type !== 'application/json') throw new Error('Invalid PDF acquisition receipts.');
+          status.textContent = 'PDF and source saved to this project.';
+          const open = element('button', 'Open saved PDF', 'acs-text-button cursor-interaction');
+          open.type = 'button';
+          open.addEventListener('click', () => { if (current(requested)) onOpenEdition(files[0]); });
+          controls.append(open);
+        } catch (error) {
+          if (current(requested)) status.textContent = failure(error);
+          acquire.disabled = false;
+        }
+      });
+      controls.append(acquire, status);
+      return controls;
+    }
+
     async function load(edition, requested) {
       const controls = element('section');
       const title = element('h3', edition.name + ' · v' + edition.version);
@@ -113,14 +146,15 @@
             row.append(open);
           } else if (requested.navigation) row.append(element('p', 'No supported public reference address.', 'art-mini-meta'));
           if (record.doi && requested.citationVerification) row.append(citationAction(edition, requested, record));
+          if (record.pdf_available === true && requested.pdfAcquisition && currentSession?.()) row.append(pdfAction(edition, requested, record));
           list.append(row);
         }
       } catch (error) { if (current(requested)) status.textContent = failure(error); }
     }
 
     return Object.freeze({
-      show(projectId, edition, { navigation, citationVerification }) {
-        scope = { projectId, navigation, citationVerification };
+      show(projectId, edition, { navigation, citationVerification, pdfAcquisition }) {
+        scope = { projectId, navigation, citationVerification, pdfAcquisition };
         surfaces.open('browser');
         host.querySelector('[data-acs-address-form]').hidden = !navigation;
         host.querySelector('#acs-browser-scope').hidden = !navigation;

@@ -109,7 +109,6 @@ impl Ollama {
         self.base.as_str()
     }
 
-
     pub fn new(base_url: &str) -> Result<Self, EngineError> {
         let invalid = || {
             EngineError::new(

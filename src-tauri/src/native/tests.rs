@@ -482,7 +482,7 @@ fn native_team_delivers_real_children_and_emits_terminal_replay() {
                     .unwrap();
             }
             let snapshot =
-                serde_json::to_value(host.snapshot(host.store.selection().unwrap()).unwrap()).unwrap();
+                serde_json::to_value(host.snapshot(host.store.selection().unwrap())).unwrap();
             assert_eq!(snapshot["capabilities"]["team_mode"], true);
             let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
             let started = host
@@ -562,4 +562,75 @@ fn team_reservation_accounts_for_both_inference_slots() {
     assert_eq!(host.reserve("three").err().unwrap().code, "run_limit");
     drop(team);
     assert!(host.reserve("three").is_ok());
+}
+
+#[test]
+fn configured_desktop_chat_requires_a_bound_selection_and_uses_the_selected_transport() {
+    use athena_providers::ProviderKind;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let fixture = thread::spawn(move || {
+        let catalog = r#"{"data":[{"id":"fixture-chat"}]}"#;
+        reply(request(&listener, "/v1/models").0, catalog);
+        reply(request(&listener, "/v1/models").0, catalog);
+        let (mut socket, body) = request(&listener, "/v1/chat/completions");
+        let request: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(request["model"], "fixture-chat");
+        assert!(request.get("tools").is_none());
+        let data="data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Transport confirmed.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("private/native.db");
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(12), async {
+            let provider = ConfiguredProvider::new(
+                ProviderKind::OpenAiCompatible,
+                Some(&endpoint),
+                None,
+                None,
+            )
+            .unwrap();
+            let owner = NativeHost::with_provider(&path, None, provider).unwrap();
+            owner.store.create_project("p", "Project").unwrap();
+            owner.store.create_session("p", "s", "Session").unwrap();
+            owner.store.select_model("p", "fixture-chat", true).unwrap();
+            let boot = owner.snapshot(owner.store.selection().unwrap());
+            assert_eq!(boot.provider_id, "openai-compatible");
+            assert!(boot.selection.projects[0].model.is_none());
+            assert!(!boot.capabilities.numeric_mission && !boot.capabilities.team_mode);
+            assert_eq!(
+                owner.session_model("p", "s").unwrap_err().code,
+                "model_binding_changed"
+            );
+            assert_eq!(owner.models().await.unwrap(), ["fixture-chat"]);
+            owner.select_model("p", "fixture-chat").await.unwrap();
+            let (tx, done) = tokio::sync::oneshot::channel();
+            let mut tx = Some(tx);
+            let started = owner
+                .send(
+                    "p".into(),
+                    "s".into(),
+                    "Check the configured transport.".into(),
+                    move |_, e| {
+                        if matches!(e.kind.as_str(), "run.completed" | "run.failed") {
+                            if let Some(chan) = tx.take() {
+                                let _ = chan.send(e.kind.clone());
+                            }
+                        }
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(done.await.unwrap(), "run.completed");
+            assert!(!started.run_id.is_empty());
+            let page = owner.replay("p", "s", 0, None).unwrap();
+            assert!(page.events.iter().any(
+                |e| e.kind == "model.text_delta" && e.payload["text"] == "Transport confirmed."
+            ));
+        })
+        .await
+        .unwrap();
+    });
+    fixture.join().unwrap();
 }

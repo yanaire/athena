@@ -113,7 +113,7 @@
         const next = await service.getResearch(project, session);
         if (destroyed || owner !== generation || token !== request || project !== projectId || session !== sessionId) return;
         if (!next || next.schemaVersion !== 1 || next.projectId !== project || !['missions', 'evidence', 'reviews', 'books'].every(key => Array.isArray(next[key]))) throw new Error('The host returned invalid research records.');
-        snapshot = next; failure = ''; render();
+        snapshot = next; failure = ''; render(); options.onRecords?.();
       } catch (error) {
         if (destroyed || owner !== generation || token !== request || project !== projectId || session !== sessionId) return;
         failure = String(error?.message || error); render();

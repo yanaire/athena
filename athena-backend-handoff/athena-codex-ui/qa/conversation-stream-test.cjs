@@ -11,7 +11,7 @@ function environment(options = {}) {
   const { window, document } = parseHTML('<html><body><main id="root"><section id="transcript"></section><section id="aw-activity"></section></main></body></html>');
   Object.defineProperty(window.HTMLElement.prototype, 'open', { configurable: true, get() { return this.hasAttribute('open'); }, set(value) { this.toggleAttribute('open', Boolean(value)); } });
   const copied = [], context = vm.createContext({ window, document, AbortController, URL, Blob, Date, setTimeout, clearTimeout, navigator: { clipboard: { writeText: async value => copied.push(value) } } });
-  for (const name of ['activity-labels', 'pi-activity', 'pi-session-view', 'conversation-stream', 'result-files', 'workspace-chrome']) vm.runInContext(fs.readFileSync(path.join(base, 'ui', name + '.js'), 'utf8'), context, { filename: name });
+  for (const name of ['activity-labels', 'pi-activity', 'pi-session-view', 'conversation-stream', 'native-results', 'result-files', 'workspace-chrome']) vm.runInContext(fs.readFileSync(path.join(base, 'ui', name + '.js'), 'utf8'), context, { filename: name });
   window.AthenaAvatars = { html: () => '<span></span>' };
   let state = { mode: 'runtime', revision: 1, sessionId: 'session-one', run: { id: 'run-one', status: 'running' }, tasks: [], agents: [], attempts: [], tools: [], processes: [], artifacts: [], approvals: [], events: [], capabilities: { retryTask: true } };
   const host = document.querySelector('#transcript'), fallback = document.querySelector('#aw-activity');
@@ -296,4 +296,27 @@ test('stream render and history failures always close layout hooks before a late
     fail = false; e.view.history([message('assistant', 'Rendering recovered.', owner(), 200)]);
     assert.equal(depth, 0); assert.equal(before, after); assert.match(e.host.textContent, /Rendering recovered/);
   } finally { e.close(); }
+});
+
+
+test('native chat opens only exact project publications and replays public child messages once', () => {
+  const opened = [];
+  const e = environment({onOpenEdition: receipt => opened.push(receipt)});
+  const receipt = {project:'p',name:'analysis.json',version:1,sha256:'f'.repeat(64),size:2,media_type:'application/json'};
+  const child = {runId:'r',taskId:'child',botId:'analyst',seq:4,status:'completed',text:'Passed the check.'};
+  const artifact = {runId:'r',taskId:'worker',seq:8,receipt};
+  const snapshot = {projectId:'p',messages:[],bots:[{id:'analyst',name:'Data Analyst'}],
+    teamResults:[child,child,{...child,taskId:'failed',status:'failed',text:'Incomplete work.'}],
+    artifacts:[artifact,artifact,{...artifact,receipt:{...receipt,project:'foreign'}}]};
+  e.view.native(snapshot);
+  e.view.native(snapshot);
+  const buttons = e.host.querySelectorAll('[data-stream-edition]');
+  assert.equal(buttons.length,1);
+  assert.equal(opened.length,0);
+  assert.equal(e.host.querySelectorAll('[data-bot-id="analyst"]').length,1);
+  assert.match(e.host.textContent,/Data AnalystPassed the check/);
+  assert.doesNotMatch(e.host.textContent,/Incomplete work/);
+  e.click(buttons[0]);
+  assert.deepEqual(opened,[receipt]);
+  e.close();
 });

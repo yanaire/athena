@@ -9,6 +9,7 @@ import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { captureInstalledWindow } from './capture-installed-window.mjs';
+import { controlledOllama, prepareRestartFixture, runWindowsNativeUi, verifyClosedDebugPort, webViewTestEnvironment } from './windows-native-ui-smoke.mjs';
 import { isolatedRuntimeEnvironment, resolveDesktopPlatform } from './desktop-platform.mjs';
 
 const exec = promisify(execFile);
@@ -104,15 +105,10 @@ async function closeWindow(pid) {
 // invokes list_models before it can ask Ollama for this catalog. A new
 // ephemeral listener per launch also distinguishes the restart from a retry.
 async function verifyNativeLaunch(home, database, launch) {
-  let catalogRead = false;
-  const catalog = createServer((request, response) => {
-    if (request.method !== 'GET' || request.url !== '/api/tags') {
-      response.writeHead(404).end();
-      return;
-    }
-    response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ models: [{ name: 'installed-smoke:synthetic' }] }), () => { catalogRead = true; });
-  });
+  const provider = controlledOllama();
+  const catalog = createServer(provider.handle);
+  const profile = join(home, 'windows-native-webview-' + launch);
+  let debugPort;
   await new Promise((ready, reject) => catalog.once('error', reject).listen(0, '127.0.0.1', ready));
   let child;
   let stopped;
@@ -120,7 +116,7 @@ async function verifyNativeLaunch(home, database, launch) {
   try {
     child = spawn(application, [], {
       cwd: home, stdio: ['ignore', 'ignore', 'inherit'],
-      env: { ...isolatedRuntimeEnvironment(home), ATHENA_DESKTOP_ENGINE: 'native',
+      env: { ...isolatedRuntimeEnvironment(home), ...(!macOS && webViewTestEnvironment(profile)), ATHENA_DESKTOP_ENGINE: 'native',
         ATHENA_NATIVE_DATA_DIR: database, ATHENA_OLLAMA_ENDPOINT: `http://127.0.0.1:${catalog.address().port}` },
     });
     child.once('error', error => { launchError = error; });
@@ -128,14 +124,21 @@ async function verifyNativeLaunch(home, database, launch) {
     await waitFor(() => {
       if (launchError) throw launchError;
       assert.ok(!stopped, 'Installed native host exited before model discovery.');
-      return catalogRead;
+      return provider.witness.models > 0;
     }, 45000, 'installed native WebView bootstrap and model catalog request');
+    if (!macOS) {
+      await runWindowsNativeUi({
+        launch, profile, pid: child.pid, powershell, waitFor, provider: provider.witness,
+        evidence: process.env.ATHENA_RELEASE_EVIDENCE, onPort: port => { debugPort = port; },
+      });
+    }
     if (launch === 2 && process.env.ATHENA_RELEASE_EVIDENCE) {
       await captureInstalledWindow(child.pid, process.env.ATHENA_RELEASE_EVIDENCE);
     }
     await recordIdle('native', launch, child.pid);
     await closeWindow(child.pid);
     assert.deepEqual(await waitFor(() => stopped, 18000, 'native host shutdown'), { code: 0, signal: null });
+    if (!macOS && launch === 1) await prepareRestartFixture(database);
     const store = new DatabaseSync(join(database, 'athena-core.sqlite'), { readOnly: true });
     try {
       assert.equal(store.prepare('PRAGMA quick_check').get().quick_check, 'ok');
@@ -143,11 +146,15 @@ async function verifyNativeLaunch(home, database, launch) {
     } finally { store.close(); }
   } finally {
     if (child?.pid && !stopped) {
-      child.kill('SIGKILL');
+      if (macOS) child.kill('SIGKILL');
+      else await exec('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { timeout: 8000 }).catch(error => {
+        if (!stopped) throw error;
+      });
       await waitFor(() => stopped, 10000, 'isolated native host termination');
     }
     catalog.closeAllConnections();
     await new Promise(resolve => catalog.close(resolve));
+    if (debugPort) await verifyClosedDebugPort(debugPort);
   }
 }
 

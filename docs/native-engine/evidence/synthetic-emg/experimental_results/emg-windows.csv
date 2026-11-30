@@ -1,0 +1,7 @@
+condition,window_index,window_samples,rms_mv
+active,0,32,0.75
+active,1,32,0.75
+active,2,32,0.75
+rest,0,32,0.25
+rest,1,32,0.25
+rest,2,32,0.25

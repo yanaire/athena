@@ -71,7 +71,11 @@
         'cmd:settings-appearance': 'openSettings', 'cmd:toggle-theme': 'toggleTheme',
         'cmd:toggle-left': 'toggleLeft', 'cmd:toggle-expand': 'toggleExpand'
       };
-      const available = list.filter(item => typeof options[handlers[item.id]] === 'function');
+      const available = list.filter(item => typeof options[handlers[item.id]] === 'function' &&
+        (item.id !== 'cmd:knowledge' || caps.engineKind !== 'native-m1' || snap.capabilities?.researchKnowledge && (snap.sessionId || snap.selectedSessionId)));
+      if (snap.capabilities?.code_mode && (snap.sessionId || snap.selectedSessionId) && options.openCodeMode) {
+        available.push({id:'cmd:code-mode',group:'Tools',label:'Code Mode',hint:'Run a project analysis',keywords:'analysis python',icon:'code-2',run:options.openCodeMode});
+      }
       if (snap.capabilities?.engineeringRuns && (snap.projectId || snap.selectedProjectId) && options.openEngineering) {
         available.push({ id: 'cmd:engineering', group: 'Tools', label: 'Engineering workspace',
           hint: 'Run a project analysis', keywords: 'circuit simulation measurement', icon: 'cpu', run: options.openEngineering });

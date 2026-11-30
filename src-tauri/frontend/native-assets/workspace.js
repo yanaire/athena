@@ -3141,6 +3141,458 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 })();
 
 ;
+/* Settings navigation. Local preferences and host/session controls have distinct save scopes. */
+(() => {
+  'use strict';
+
+  const instances = new WeakMap();
+  const STORAGE_KEY = 'athena.ui.settings.v1';
+  const DEFAULTS = Object.freeze({ language: 'en', theme: 'light', textSize: 'default', reducedMotion: false, defaultSideView: 'home', sendKey: 'enter' });
+  const THEMES = ['light', 'dark', 'system'];
+  const SECTIONS = [
+    ['models', 'Models & connections', 'cpu'],
+    ['execution', 'Agents & execution', 'workflow'],
+    ['tools', 'Tools & plugins', 'plug'],
+    ['files', 'Files & history', 'folder-clock'],
+    ['appearance', 'Appearance & notifications', 'sun'],
+    ['about', 'About & diagnostics', 'info']
+  ];
+  const ALIASES = { general: 'appearance', workspace: 'appearance', connections: 'models', pi: 'execution' };
+  const RUNTIME_CATEGORY = { model: 'models', queue: 'execution', context: 'execution', tools: 'tools', resources: 'tools', extensions: 'tools', session: 'files', usage: 'about' };
+  const DEFAULT_RUNTIME = { models: 'model', execution: 'queue', tools: 'tools', files: 'session', about: 'usage' };
+  const TEXT_SIZES = { compact: ['13px', '0.928571'], default: ['14px', '1'], large: ['16px', '1.142857'] };
+  const SIDE_VIEWS = ['home', 'browser', 'files', 'workflow', 'artifacts', 'timeline', 'knowledge', 'research'];
+  const icon = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
+
+  function mount(root, options = {}) {
+    if (!root) throw new TypeError('AthenaSettings.mount requires an application root.');
+    instances.get(root)?.destroy();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const listen = (element, type, callback, settings = {}) => element.addEventListener(type, callback, { ...settings, signal });
+    const previousAttributes = Object.fromEntries(['data-theme', 'data-theme-preference', 'data-text-size', 'data-reduced-motion', 'data-settings-open'].map(name => [name, root.getAttribute(name)]));
+    const previousVariables = Object.fromEntries(['--ac-font-size', '--ac-font-scale'].map(name => [name, root.style.getPropertyValue(name)]));
+    const colorSchemeMedia = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    let preferences = { ...DEFAULTS, theme: THEMES.includes(options.defaultTheme) ? options.defaultTheme : DEFAULTS.theme };
+    let section = 'models';
+    let runtimeSection = 'model';
+    let opened = false;
+    let destroyed = false;
+    let opener = null;
+    let openerWasAgent = false;
+    let sessionOnly = false;
+
+    try {
+      const text = window.localStorage.getItem(STORAGE_KEY);
+      let saved = null;
+      try { saved = text ? JSON.parse(text) : null; } catch (_) { /* Ignore malformed saved preferences. */ }
+      if (saved && typeof saved === 'object') {
+        if (THEMES.includes(saved.theme)) preferences.theme = saved.theme;
+        if (Object.hasOwn(TEXT_SIZES, saved.textSize)) preferences.textSize = saved.textSize;
+        if (typeof saved.reducedMotion === 'boolean') preferences.reducedMotion = saved.reducedMotion;
+        // Tool activity is inline now; stale panel preferences return to the picker.
+        if (['execution', 'terminal'].includes(saved.defaultSideView)) preferences.defaultSideView = 'home';
+        else if (saved.defaultSideView === 'agents') preferences.defaultSideView = 'timeline';
+        else if (SIDE_VIEWS.includes(saved.defaultSideView)) preferences.defaultSideView = saved.defaultSideView;
+        if (['enter', 'mod-enter'].includes(saved.sendKey)) preferences.sendKey = saved.sendKey;
+      }
+    } catch (_) { sessionOnly = true; }
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'ast-backdrop';
+    backdrop.id = 'ac-settings-backdrop';
+    backdrop.hidden = true;
+    backdrop.innerHTML = `
+      <section class="ast-sheet" role="dialog" aria-modal="true" aria-labelledby="ast-title" tabindex="-1">
+        <header class="ast-header">
+          <div class="ast-title-wrap">${icon('settings-2')}<h1 id="ast-title">Settings</h1></div>
+          <button type="button" class="ast-close" data-ast-action="close" aria-label="Close settings">${icon('x')}</button>
+        </header>
+        <div class="ast-body">
+          <nav class="ast-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+            ${SECTIONS.map(([id, label, glyph]) => `<button type="button" class="ast-nav-item" id="ast-tab-${id}" data-ast-section="${id}" role="tab" aria-controls="ast-panel-${id}" aria-selected="${id === 'models'}" tabindex="${id === 'models' ? 0 : -1}">${icon(glyph)}<span>${label}</span></button>`).join('')}
+          </nav>
+          <div class="ast-content">
+            <section class="ast-panel" tabindex="0" id="ast-panel-general" role="tabpanel" aria-labelledby="ast-tab-general">
+              <div class="ast-section-heading"><h2>General</h2><p>Make Athena work the way you do.</p></div>
+              <div class="ast-setting-row">
+                <div class="ast-setting-copy"><h3>Language</h3><p>The interface language for this preview.</p></div>
+                <div class="ast-static-value">English <span class="ast-badge">Default</span></div>
+              </div>
+              <div class="ast-setting-row">
+                <div class="ast-setting-copy"><label for="ast-send-key">Send messages with</label><p id="ast-send-key-help">Shift + Enter always adds a new line.</p></div>
+                <select class="ast-select" id="ast-send-key" data-ast-setting="sendKey" aria-describedby="ast-send-key-help"><option value="enter">Enter</option><option value="mod-enter">Ctrl / ⌘ + Enter</option></select>
+              </div>
+              <div class="ast-setting-row">
+                <div class="ast-setting-copy"><label for="ast-default-view">Default side view</label><p id="ast-default-view-help">The view opened by the side-view button.</p></div>
+                <select class="ast-select" id="ast-default-view" data-ast-setting="defaultSideView" aria-describedby="ast-default-view-help"><option value="home">View picker</option><option value="browser">Browser</option><option value="files">Files</option><option value="workflow">Workflow</option><option value="artifacts">Artifacts</option><option value="timeline">Agent timeline</option><option value="knowledge">Knowledge</option><option value="research">Research</option></select>
+              </div>
+              <div class="ast-inline-tip">${icon('keyboard')}<p>Use the side view to keep files and research notes beside your conversation.</p></div>
+            </section>
+            <section class="ast-panel" tabindex="0" id="ast-panel-appearance" role="tabpanel" aria-labelledby="ast-tab-appearance" hidden>
+              <div class="ast-section-heading"><h2>Appearance</h2><p>A comfortable space for focused work.</p></div>
+              <div class="ast-setting-row ast-stacked-row">
+                <div class="ast-setting-copy"><h3 id="ast-theme-label">Theme</h3><p>Choose a light or dark workspace, or follow your system setting.</p></div>
+                <div class="ast-theme-options" role="radiogroup" aria-labelledby="ast-theme-label">
+                  <button type="button" class="ast-theme-option" data-ast-theme="light" role="radio" aria-checked="true" tabindex="0">${icon('sun')}<span>Light</span></button>
+                  <button type="button" class="ast-theme-option" data-ast-theme="dark" role="radio" aria-checked="false" tabindex="-1">${icon('moon')}<span>Dark</span></button>
+                  <button type="button" class="ast-theme-option" data-ast-theme="system" role="radio" aria-checked="false" tabindex="-1">${icon('monitor')}<span>System</span></button>
+                </div>
+              </div>
+              <div class="ast-setting-row ast-stacked-row">
+                <div class="ast-setting-copy"><h3 id="ast-text-size-label">Text size</h3><p>Adjust conversation, input, and document text.</p></div>
+                <div class="ast-size-options" role="radiogroup" aria-labelledby="ast-text-size-label">
+                  <button type="button" class="ast-size-option" data-ast-size="compact" role="radio" aria-checked="false" tabindex="-1"><span class="ast-size-symbol ast-size-compact" aria-hidden="true">Aa</span><span>Compact</span></button>
+                  <button type="button" class="ast-size-option" data-ast-size="default" role="radio" aria-checked="true" tabindex="0"><span class="ast-size-symbol ast-size-default" aria-hidden="true">Aa</span><span>Default</span></button>
+                  <button type="button" class="ast-size-option" data-ast-size="large" role="radio" aria-checked="false" tabindex="-1"><span class="ast-size-symbol ast-size-large" aria-hidden="true">Aa</span><span>Large</span></button>
+                </div>
+                <div class="ast-text-preview" aria-label="Text size preview"><span class="ast-preview-label">PREVIEW</span><p>Follow your research, one question at a time.</p><span class="ast-preview-caption">Compare findings, keep the evidence, and decide what comes next.</span></div>
+              </div>
+              <div class="ast-setting-row">
+                <div class="ast-setting-copy"><label for="ast-reduced-motion">Reduce motion</label><p id="ast-reduced-motion-help">Minimize interface animation. Your system preference also applies.</p></div>
+                <label class="ast-switch"><input id="ast-reduced-motion" type="checkbox" role="switch" data-ast-setting="reducedMotion" aria-describedby="ast-reduced-motion-help"><span class="ast-switch-track" aria-hidden="true"></span></label>
+              </div>
+            </section>
+            <section class="ast-panel" tabindex="0" id="ast-panel-workspace" role="tabpanel" aria-labelledby="ast-tab-workspace" hidden>
+              <div class="ast-section-heading"><h2>Workspace</h2><p>Keep the parts you need within reach.</p></div>
+              <div class="ast-setting-row">
+                <div class="ast-setting-copy"><label for="ast-project-sidebar">Show project sidebar</label><p id="ast-project-sidebar-help">Keep your projects and conversations visible on the left.</p></div>
+                <label class="ast-switch"><input id="ast-project-sidebar" type="checkbox" role="switch" aria-describedby="ast-project-sidebar-help"><span class="ast-switch-track" aria-hidden="true"></span></label>
+              </div>
+              <div class="ast-setting-row">
+                <div class="ast-setting-copy"><h3>Panel widths</h3><p>Restore the project and side panels to their default widths.</p></div>
+                <button type="button" class="ast-button" data-ast-action="reset-widths">${icon('rotate-ccw')}<span>Reset widths</span></button>
+              </div>
+              <div class="ast-workspace-illustration" aria-hidden="true"><span class="ast-mini-sidebar"></span><span class="ast-mini-chat"><i></i><i></i><i></i><b></b></span><span class="ast-mini-panel"></span></div>
+              <p class="ast-workspace-caption">Drag a panel edge to adjust its width. Double-click the edge to reset it.</p>
+            </section>
+            <section class="ast-panel" tabindex="0" id="ast-panel-models" role="tabpanel" aria-labelledby="ast-tab-models" hidden><div id="ast-worker-models-slot"></div><div id="ast-model-settings-slot"></div><div id="ast-provider-profiles-slot"></div></section>
+            <section class="ast-panel" tabindex="0" id="ast-panel-pi" role="tabpanel" aria-labelledby="ast-tab-pi" hidden><div id="ast-pi-workbench-slot"></div></section>
+            <section class="ast-panel" tabindex="0" id="ast-panel-connections" role="tabpanel" aria-labelledby="ast-tab-connections" hidden>
+              <div class="ast-section-heading"><h2>Connections</h2><p>Tools and skills available in the composer.</p></div>
+              <div class="ast-connection-notice">${icon('unplug')}<p>This preview is not connected to an execution engine.</p></div>
+              <button type="button" class="ast-button" data-action="pi-resources">${icon('orbit')}<span>Manage tools &amp; skills</span></button>
+              <div id="ast-extensions-slot"></div>
+              <p class="ast-connection-footnote">Installed packages, available skills and connection checks come from the connected host.</p>
+            </section>
+            <section class="ast-panel" tabindex="0" id="ast-panel-about" role="tabpanel" aria-labelledby="ast-tab-about" hidden>
+              <div class="ast-section-heading"><h2>About</h2><p>Your research workspace.</p></div>
+              <div class="ast-about-brand"><img src="data:image/png;base64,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" width="64" height="64" alt=""><div><h3>Athena</h3><p>Desktop UI preview</p></div></div>
+              <p class="ast-about-description">A focused workspace for research conversations, evidence, and connected tools.</p>
+              <dl class="ast-about-details"><div><dt>Interface</dt><dd>Local prototype</dd></div><div><dt>Default language</dt><dd>English</dd></div><div><dt>Preferences</dt><dd data-ast-storage>Saved on this device</dd></div></dl>
+              <p class="ast-about-note">This preview demonstrates the interface. Research answers, execution logs, and connection states use example data.</p>
+            </section>
+          </div>
+        </div>
+        <footer class="ast-footer"><span>${icon('check')}<span data-ast-save-status>Changes save automatically on this device.</span></span><kbd>Esc to close</kbd></footer>
+        <span class="ac-sr-only" data-ast-live role="status" aria-live="polite"></span>
+      </section>`;
+    root.appendChild(backdrop);
+    // Reuse every existing section and mount; only their grouping changes.
+    const content = backdrop.querySelector('.ast-content');
+    const oldSections = new Map();
+    for (const panel of Array.from(content.children)) {
+      const key = panel.id.replace('ast-panel-', '');
+      panel.id = 'ast-section-' + key; panel.className = 'ast-subsection';
+      panel.removeAttribute('role'); panel.removeAttribute('aria-labelledby'); panel.removeAttribute('tabindex'); panel.hidden = false;
+      oldSections.set(key, panel); panel.remove();
+    }
+    const categoryPanels = new Map();
+    for (const [id] of SECTIONS) {
+      const panel = document.createElement('section'); panel.className = 'ast-panel'; panel.id = 'ast-panel-' + id;
+      panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', 'ast-tab-' + id); panel.tabIndex = 0; panel.hidden = id !== 'models';
+      content.appendChild(panel); categoryPanels.set(id, panel);
+    }
+    categoryPanels.get('models').appendChild(oldSections.get('models'));
+    categoryPanels.get('execution').innerHTML = '<div class="ast-section-heading"><h2>Agents &amp; execution</h2><p>Execution settings and controls for the current session.</p></div><div class="ast-connection-notice">' + icon('workflow') + '<p>Athena TaskManager owns scheduling. This interface subscribes to task state and sends explicit supported commands.</p></div><div id="ast-agent-model-settings-slot"></div>';
+    categoryPanels.get('tools').appendChild(oldSections.get('connections'));
+    oldSections.get('connections').querySelector('h2').textContent = 'Tools & plugins';
+    oldSections.get('connections').querySelector('.ast-connection-footnote').textContent = 'Installed packages, available skills and connection checks come from the connected host.';
+    categoryPanels.get('files').innerHTML = '<div class="ast-section-heading"><h2>Files &amp; history</h2><p>Project sources, document versions and conversation history.</p></div><div class="ast-connection-notice">' + icon('database') + '<p>Durable file storage, extraction and version history require the project host. A PDF preview does not mean its content has been extracted or understood.</p></div><div id="ast-files-contract-slot"></div>';
+    for (const id of ['general', 'appearance', 'workspace']) categoryPanels.get('appearance').appendChild(oldSections.get(id));
+    oldSections.get('general').querySelector('h2').textContent = 'Conversation';
+    oldSections.get('appearance').querySelector('h2').textContent = 'Appearance & notifications';
+    const notificationNote = document.createElement('p'); notificationNote.className = 'ast-connection-footnote'; notificationNote.textContent = 'Extension notifications follow the connected session. Operating-system notification permissions are managed by the host.'; oldSections.get('appearance').appendChild(notificationNote);
+    categoryPanels.get('about').appendChild(oldSections.get('about'));
+    oldSections.get('about').querySelector('h2').textContent = 'About & diagnostics';
+    oldSections.get('about').querySelector('.ast-about-note').textContent = 'The preview remains disconnected until an execution host is attached. Live state and development examples are kept separate.';
+    const demoControl = document.createElement('div'); demoControl.className = 'ast-setting-row';
+    demoControl.innerHTML = '<div class="ast-setting-copy"><label for="ast-demo-mode">Development examples</label><p>Show authored demonstration tasks. Available only without a connected runtime.</p></div><label class="ast-switch"><input id="ast-demo-mode" type="checkbox" role="switch"><span class="ast-switch-track" aria-hidden="true"></span></label>';
+    categoryPanels.get('about').appendChild(demoControl);
+    for (const id of Object.keys(DEFAULT_RUNTIME)) { const target = document.createElement('div'); target.className = 'ast-runtime-host'; target.dataset.astRuntimeHost = id; categoryPanels.get(id).appendChild(target); }
+    const runtimeSlot = oldSections.get('pi').querySelector('#ast-pi-workbench-slot');
+    categoryPanels.get('models').querySelector('[data-ast-runtime-host]').appendChild(runtimeSlot);
+    const q = selector => backdrop.querySelector(selector);
+    const qa = selector => Array.from(backdrop.querySelectorAll(selector));
+    qa('button,select,.ast-switch,.ast-setting-copy > label').forEach(element => element.classList.add('cursor-interaction'));
+    const sheet = q('.ast-sheet');
+    const getState = () => ({ ...preferences });
+
+    function resolveTheme(choice) {
+      if (choice === 'dark') return 'dark';
+      if (choice === 'system') return colorSchemeMedia?.matches ? 'dark' : 'light';
+      return 'light';
+    }
+
+    function applyPreferences() {
+      const [size, scale] = TEXT_SIZES[preferences.textSize];
+      root.style.setProperty('--ac-font-size', size);
+      root.style.setProperty('--ac-font-scale', scale);
+      root.dataset.textSize = preferences.textSize;
+      root.dataset.reducedMotion = String(preferences.reducedMotion);
+      const resolvedTheme = resolveTheme(preferences.theme);
+      root.dataset.theme = resolvedTheme;
+      root.dataset.themePreference = preferences.theme;
+      if (document.documentElement) {
+        document.documentElement.dataset.athenaTheme = resolvedTheme;
+        document.documentElement.style.colorScheme = resolvedTheme;
+      }
+    }
+
+    const onColorSchemeChange = () => {
+      if (!destroyed && preferences.theme === 'system') applyPreferences();
+    };
+    if (colorSchemeMedia?.addEventListener) {
+      colorSchemeMedia.addEventListener('change', onColorSchemeChange);
+    }
+
+    function syncControls() {
+      q('#ast-send-key').value = preferences.sendKey;
+      q('#ast-default-view').value = preferences.defaultSideView;
+      q('#ast-reduced-motion').checked = preferences.reducedMotion;
+      for (const button of qa('[data-ast-theme]')) {
+        const active = button.dataset.astTheme === preferences.theme;
+        button.setAttribute('aria-checked', String(active));
+        button.tabIndex = active ? 0 : -1;
+      }
+      for (const button of qa('[data-ast-size]')) {
+        const active = button.dataset.astSize === preferences.textSize;
+        button.setAttribute('aria-checked', String(active));
+        button.tabIndex = active ? 0 : -1;
+      }
+      q('#ast-project-sidebar').checked = options.getSidebarOpen ? !!options.getSidebarOpen() : root.dataset.leftOpen !== 'false';
+      q('#ast-project-sidebar').disabled = typeof options.onSidebarChange !== 'function';
+      q('[data-ast-action="reset-widths"]').disabled = typeof options.onResetLayout !== 'function';
+      syncSaveScope();
+      q('#ast-demo-mode').checked = Boolean(options.getDemoMode?.());
+      q('#ast-demo-mode').disabled = typeof options.onDemoModeChange !== 'function' || Boolean(options.isRuntimeConnected?.());
+      q('[data-ast-storage]').textContent = sessionOnly ? 'Current session only' : 'Saved on this device';
+      q('.ast-nav').setAttribute('aria-orientation', root.clientWidth <= 620 ? 'horizontal' : 'vertical');
+    }
+
+    function changePreference(key, value) {
+      if (destroyed || preferences[key] === value) return;
+      const allowed = key === 'theme' ? THEMES.includes(value)
+        : key === 'textSize' ? Object.hasOwn(TEXT_SIZES, value)
+        : key === 'reducedMotion' ? typeof value === 'boolean'
+        : key === 'defaultSideView' ? SIDE_VIEWS.includes(value)
+        : key === 'sendKey' ? ['enter', 'mod-enter'].includes(value) : false;
+      if (!allowed) return;
+      preferences[key] = value;
+      applyPreferences();
+      try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences)); sessionOnly = false; } catch (_) { sessionOnly = true; }
+      syncControls();
+      q('[data-ast-live]').textContent = 'Setting updated' + (sessionOnly ? ' for this session.' : '.');
+      options.onChange?.(getState(), key);
+      root.dispatchEvent(new CustomEvent('ac:settings-change', { bubbles: true, detail: { settings: getState(), key } }));
+    }
+
+    function syncSaveScope() {
+      const mode = section === 'appearance' ? (sessionOnly ? 'session' : 'automatic') : (section === 'models' || section === 'execution' && !window.AthenaHosted) ? 'explicit' : 'host';
+      q('.ast-footer').dataset.saveMode = mode;
+      const messages = {
+        models: window.AthenaHosted ? 'Worker assignments save when selected and apply to the next run.' : 'Model changes require Save settings. Connection checks are separate.',
+        execution: window.AthenaHosted ? 'The host controls execution policy for this project.' : 'Role preferences require Save settings. Runtime controls apply to the current session.',
+        tools: 'Package changes apply to new runs. Tool controls reflect the current runtime.',
+        files: 'Files and history are stored only when the project host confirms the write.',
+        appearance: sessionOnly ? 'UI changes apply to this session. Device storage is unavailable.' : 'UI changes save automatically on this device.',
+        about: 'Connection status and diagnostics are reported by the attached host.'
+      };
+      q('[data-ast-save-status]').textContent = messages[section];
+    }
+    function selectSection(next, focus = false, notify = true) {
+      next = ALIASES[next] || next;
+      if (!SECTIONS.some(([id]) => id === next)) next = 'models';
+      section = next;
+      if (DEFAULT_RUNTIME[section]) {
+        if (RUNTIME_CATEGORY[runtimeSection] !== section) runtimeSection = DEFAULT_RUNTIME[section];
+        q('[data-ast-runtime-host="' + section + '"]').appendChild(runtimeSlot);
+        if (notify) options.onRuntimeSection?.(runtimeSection);
+      }
+      for (const button of qa('[data-ast-section]')) {
+        const active = button.dataset.astSection === section;
+        button.setAttribute('aria-selected', String(active));
+        button.tabIndex = active ? 0 : -1;
+      }
+      for (const panel of qa('.ast-panel')) panel.hidden = panel.id !== 'ast-panel-' + section;
+      q('.ast-content').scrollTop = 0;
+      syncSaveScope();
+      if (focus) {
+        const activeTab = q('#ast-tab-' + section);
+        activeTab.focus({ preventScroll: true });
+        activeTab.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      }
+    }
+
+    function canFocus(element) {
+      if (!element?.isConnected || element.closest('[hidden]') || element.disabled) return false;
+      for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
+        if (ancestor.inert) return false;
+        if (ancestor.matches?.('details:not([open])') && !ancestor.querySelector('summary')?.contains(element)) return false;
+      }
+      return true;
+    }
+
+    function resolveOpener() {
+      if (canFocus(opener)) return opener;
+      // Agent progress can replace a control while Settings is open.
+      for (const attribute of ['id', 'data-aw-thinking-summary', 'data-ap-tool-summary', 'data-aw-summary', 'data-aw-action', 'data-awv-focus', 'data-awv-action', 'data-workspace-view', 'data-ams-action', 'data-akn-action']) {
+        const value = opener?.getAttribute?.(attribute);
+        if (value == null) continue;
+        const replacement = Array.from(root.querySelectorAll('[' + attribute + ']')).find(element => element.getAttribute(attribute) === value && canFocus(element));
+        if (replacement) return replacement;
+      }
+      return openerWasAgent ? root.querySelector('#aw-activity [data-aw-thinking-summary]') : null;
+    }
+
+    function open(nextSection = 'models') {
+      if (destroyed) return;
+      const wasOpen = opened;
+      if (!wasOpen) {
+        opener = document.activeElement;
+        openerWasAgent = Boolean(opener?.closest?.('#aw-activity'));
+      }
+      opened = true;
+      backdrop.hidden = false;
+      root.dataset.settingsOpen = 'true';
+      syncControls();
+      selectSection(nextSection);
+      if (!wasOpen) options.onOpen?.();
+      const activeTab = q('#ast-tab-' + section);
+      activeTab.focus({ preventScroll: true });
+      activeTab.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    }
+
+    function close(restoreFocus = true) {
+      if (!opened) return;
+      opened = false;
+      backdrop.hidden = true;
+      root.dataset.settingsOpen = 'false';
+      options.onClose?.();
+      if (restoreFocus) {
+        const candidates = [resolveOpener(), root.querySelector('#ac-sidebar-collapse'), root.querySelector('#ac-left-toggle'), root.querySelector('#ac-panel-toggle'), root.querySelector('#ac-prompt-input')];
+        candidates.find(canFocus)?.focus({ preventScroll: true });
+      }
+    }
+
+    listen(backdrop, 'click', event => {
+      if (event.target === backdrop) { close(); return; }
+      const button = event.target.closest('button');
+      if (!button || !backdrop.contains(button) || button.disabled) return;
+      if (button.dataset.astSection) selectSection(button.dataset.astSection);
+      if (button.dataset.astTheme) changePreference('theme', button.dataset.astTheme);
+      if (button.dataset.astSize) changePreference('textSize', button.dataset.astSize);
+      if (button.dataset.astAction === 'close') close();
+      if (button.dataset.astAction === 'reset-widths' && options.onResetLayout) {
+        options.onResetLayout();
+        q('[data-ast-live]').textContent = 'Panel widths reset to their defaults.';
+        options.toast?.('Panel widths reset.');
+      }
+    });
+    listen(backdrop, 'change', event => {
+      const input = event.target;
+      if (input.dataset.astSetting) changePreference(input.dataset.astSetting, input.type === 'checkbox' ? input.checked : input.value);
+      if (input.id === 'ast-demo-mode' && options.onDemoModeChange) { options.onDemoModeChange(input.checked); syncControls(); }
+      if (input.id === 'ast-project-sidebar' && options.onSidebarChange) {
+        options.onSidebarChange(input.checked);
+        syncControls();
+        input.focus({ preventScroll: true });
+        q('[data-ast-live]').textContent = input.checked ? 'Project sidebar shown.' : 'Project sidebar hidden.';
+      }
+    });
+    listen(backdrop, 'keydown', event => {
+      if (!opened) return;
+      if (root.dataset.commandPaletteOpen === 'true') return;
+      // Keep application shortcuts and underlying drawer traps outside the sheet.
+      event.stopPropagation();
+      if (event.isComposing) return;
+      if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+      if (event.key === 'Tab') {
+        const items = qa('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]').filter(element => !element.closest('[hidden]') && element.getAttribute('tabindex') !== '-1');
+        const first = items[0], last = items[items.length - 1];
+        if (!first) { event.preventDefault(); sheet.focus(); }
+        else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+        return;
+      }
+      const tab = event.target.closest('[data-ast-section]');
+      if (tab && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        const index = SECTIONS.findIndex(([id]) => id === section);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? SECTIONS.length - 1
+          : (index + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + SECTIONS.length) % SECTIONS.length;
+        selectSection(SECTIONS[next][0], true);
+        return;
+      }
+      const themeButton = event.target.closest('[data-ast-theme]');
+      if (themeButton && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        const index = THEMES.indexOf(preferences.theme);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? THEMES.length - 1
+          : (index + (event.key === 'ArrowRight' ? 1 : -1) + THEMES.length) % THEMES.length;
+        changePreference('theme', THEMES[next]);
+        q('[data-ast-theme="' + THEMES[next] + '"]').focus({ preventScroll: true });
+        return;
+      }
+      const sizeButton = event.target.closest('[data-ast-size]');
+      if (sizeButton && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        const sizes = Object.keys(TEXT_SIZES);
+        const index = sizes.indexOf(preferences.textSize);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? sizes.length - 1
+          : (index + (event.key === 'ArrowRight' ? 1 : -1) + sizes.length) % sizes.length;
+        changePreference('textSize', sizes[next]);
+        q('[data-ast-size="' + sizes[next] + '"]').focus({ preventScroll: true });
+      }
+    });
+    listen(document, 'focusin', event => {
+      if (opened && !backdrop.inert && root.dataset.commandPaletteOpen !== 'true' && !backdrop.contains(event.target)) q('#ast-tab-' + section).focus({ preventScroll: true });
+    });
+    listen(window, 'resize', () => { if (opened) q('.ast-nav').setAttribute('aria-orientation', root.clientWidth <= 620 ? 'horizontal' : 'vertical'); });
+
+    const api = {
+      open, close, getState, isOpen: () => opened,
+      routeRuntime(next) { runtimeSection = Object.hasOwn(RUNTIME_CATEGORY, next) ? next : 'session'; selectSection(RUNTIME_CATEGORY[runtimeSection], false, false); },
+      refresh: syncControls,
+      getSection: () => section,
+      destroy() {
+        if (destroyed) return;
+        close(false);
+        destroyed = true;
+        if (colorSchemeMedia?.removeEventListener) colorSchemeMedia.removeEventListener('change', onColorSchemeChange);
+        controller.abort();
+        backdrop.remove();
+        for (const [name, value] of Object.entries(previousVariables)) {
+          if (value) root.style.setProperty(name, value); else root.style.removeProperty(name);
+        }
+        for (const [name, value] of Object.entries(previousAttributes)) {
+          if (value === null) root.removeAttribute(name); else root.setAttribute(name, value);
+        }
+        if (instances.get(root) === api) instances.delete(root);
+      }
+    };
+    instances.set(root, api);
+    applyPreferences();
+    syncControls();
+    if (options.icons) options.icons();
+    else window.lucide?.createIcons({ attrs: { 'aria-hidden': 'true' } });
+    return api;
+  }
+
+  window.AthenaSettings = Object.freeze({ mount });
+})();
+
+;
 /* Phase 2: Collaborative Research Team sidebar, Direct Bot Focus,
  * Header Execution Mode switcher, and 4-tab Research Inspector (Team / Flow / Results / Tools).
  * All execution states come strictly from real workspaceStore snapshots; unimplemented
@@ -3371,11 +3823,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       : !caps.connected || caps.multiBotDelegation);
     const effectiveMode = () => modeAvailable(mode) ? mode : 'single';
     const allBots = () => {
-      if (managedBots()) return [BUILTIN_BOTS[0], ...(lastSnapshot.bots || []).map(bot => ({
-        ...bot, nativeProfile: true,
-        role: ({ reviewer: 'reviewer', worker: 'analyst', mission: 'researcher', overall: 'researcher' })[bot.role],
-        profileRole: bot.role
-      }))];
+      if (managedBots()) {
+        const profiles = lastSnapshot.bots || [];
+        const chief = profiles.find(bot => bot.id === 'chief');
+        const roster = [{...BUILTIN_BOTS[0], ...chief, role:'researcher', profileRole:'overall', builtIn:true, nativeProfile:!!chief}];
+        for (const bot of profiles.filter(profile => profile.id !== 'chief')) {
+          roster.push({...bot, nativeProfile:true, profileRole:bot.role,
+            role:({reviewer:'reviewer',worker:'analyst',mission:'researcher',overall:'researcher'})[bot.role]});
+        }
+        return roster;
+      }
       return currentCaps().engineKind === 'native-m1' ? [BUILTIN_BOTS[0]] : [...BUILTIN_BOTS, ...customBots];
     };
 
@@ -3627,6 +4084,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const caps = currentCaps();
       const isNativeM1 = caps.engineKind === 'native-m1';
       const tools = [
+        ...(options.openKnowledge && lastSnapshot.capabilities?.researchKnowledge && lastSnapshot.sessionId ? [{id:'knowledge', label:'Research Knowledge', icon:'library', available:true, detail:'Project notes, pinned sources and bot memory.',action:'knowledge'}] : []),
         ...(lastSnapshot.capabilities?.engineeringRuns && options.openEngineering && lastSnapshot.projectId ? [{
           id: 'engineering', label: 'Engineering workspace', icon: 'cpu', available: true,
           detail: 'Run engineering analyses with project inputs.', action: 'engineering'
@@ -3637,7 +4095,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         { id: 'terminal', label: 'Terminal', icon: 'terminal', available: false, detail: 'Interactive command execution.' },
         { id: 'device', label: 'Device', icon: 'smartphone', available: caps.device, detail: 'Connect a workspace device.', action: 'surface:device' },
         { id: 'computer-use', label: 'Computer Use', icon: 'mouse-pointer-click', available: caps.computerUse, detail: 'Observe and control an approved application.' },
-        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', available: caps.codeMode, detail: 'Compose verified tool calls in an isolated runtime.' },
+        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', available: caps.codeMode, detail: 'Run project analysis in an isolated runtime.', action: options.openCodeMode ? 'code-mode' : 'none' },
         { id: 'mcp', label: 'MCP Servers', icon: 'plug', available: caps.mcp, detail: 'Inspect server registrations and project grants.', action: 'settings:tools' },
         { id: 'plugins', label: 'Plugins', icon: 'package', available: caps.plugins, detail: 'Inspect installed packages and permissions.', action: 'settings:tools' },
         { id: 'skills', label: 'Skills', icon: 'sparkles', available: caps.skills || Boolean(lastSnapshot.capabilities?.extensions), detail: 'Inspect the skills enabled for this project.', action: options.openExtensions ? 'extensions' : 'settings:tools' }
@@ -3831,7 +4289,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const toolBtn = event.target.closest('[data-art-tool-nav]');
       if (toolBtn && !toolBtn.disabled && root.contains(toolBtn)) {
         const target = toolBtn.dataset.artToolNav;
-        if (target === 'engineering') options.openEngineering?.(toolBtn);
+        if (target === 'knowledge') options.openKnowledge?.();
+        else if (target === 'code-mode') options.openCodeMode?.();
+        else if (target === 'engineering') options.openEngineering?.(toolBtn);
         else if (target === 'extensions') options.openExtensions?.(toolBtn);
         else if (target.startsWith('surface:')) options.openSurface?.(target.slice(8), toolBtn);
         else if (target.startsWith('settings:')) options.openSettings?.(target.slice(9));
@@ -3998,7 +4458,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         'cmd:settings-appearance': 'openSettings', 'cmd:toggle-theme': 'toggleTheme',
         'cmd:toggle-left': 'toggleLeft', 'cmd:toggle-expand': 'toggleExpand'
       };
-      const available = list.filter(item => typeof options[handlers[item.id]] === 'function');
+      const available = list.filter(item => typeof options[handlers[item.id]] === 'function' &&
+        (item.id !== 'cmd:knowledge' || caps.engineKind !== 'native-m1' || snap.capabilities?.researchKnowledge && (snap.sessionId || snap.selectedSessionId)));
+      if (snap.capabilities?.code_mode && (snap.sessionId || snap.selectedSessionId) && options.openCodeMode) {
+        available.push({id:'cmd:code-mode',group:'Tools',label:'Code Mode',hint:'Run a project analysis',keywords:'analysis python',icon:'code-2',run:options.openCodeMode});
+      }
       if (snap.capabilities?.engineeringRuns && (snap.projectId || snap.selectedProjectId) && options.openEngineering) {
         available.push({ id: 'cmd:engineering', group: 'Tools', label: 'Engineering workspace',
           hint: 'Run a project analysis', keywords: 'circuit simulation measurement', icon: 'cpu', run: options.openEngineering });
@@ -4459,6 +4923,84 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 ;
 (() => {
   'use strict';
+  const examples = {
+    code_mode: [
+      'const input = await call({ ...tools["athena.artifacts.read_file"], args: inputs[0] });',
+      'return await call({ ...tools["athena.analysis.csv_statistics"], args: { csv: input.text } });'
+    ].join('\n'),
+    python: [
+      'import csv, json', 'from pathlib import Path', '',
+      'with open("input.csv", newline="") as data:',
+      '    reader = csv.DictReader(data)',
+      '    result = {"columns": reader.fieldnames, "rows": sum(1 for _ in reader)}',
+      'Path("/outputs/result.json").write_text(json.dumps(result))'
+    ].join('\n')
+  };
+  function open({ invoke, getContext, openEditor, node, failure, onCommitted }) {
+    const scope = getContext();
+    if (!scope.capabilities?.code_mode || !scope.projectId || !scope.sessionId) return;
+    const mode = node('select'), input = node('select'), source = node('textarea'), status = node('p');
+    mode.setAttribute('aria-label', 'Analysis language');
+    mode.append(new Option('Code Mode · QuickJS', 'code_mode'), new Option('Python', 'python'));
+    input.setAttribute('aria-label', 'Input CSV edition');
+    source.setAttribute('aria-label', 'Analysis script');
+    source.rows = 9;
+    source.maxLength = 16384;
+    const drafts = { ...examples };
+    let current = mode.value;
+    source.value = drafts[current];
+    mode.addEventListener('change', () => {
+      drafts[current] = source.value;
+      current = mode.value;
+      source.value = drafts[current];
+    });
+    const choices = new Map();
+    const note = node('p', 'The offline runner can read one selected CSV (up to 128 KiB). Each run has a ten-second limit.');
+    status.setAttribute('role', 'status');
+    const more = node('button', 'More editions');
+    more.type = 'button';
+    let cursor = null;
+    async function load() {
+      more.disabled = true;
+      try {
+        const page = await invoke('publication_list', { projectId: scope.projectId, after: cursor });
+        if (!Array.isArray(page?.editions) || page.editions.length > 32) throw new Error('Invalid publication page');
+        for (const entry of page.editions) {
+          if (!window.AthenaNativeResults.validEdition(entry, scope.projectId) || entry.media_type !== 'text/csv' || entry.size > 131072) continue;
+          const key = entry.name + '@' + entry.version;
+          if (!choices.has(key)) input.append(new Option(key, key));
+          choices.set(key, entry);
+        }
+        cursor = page.nextAfter;
+        more.hidden = !cursor;
+        status.textContent = choices.size ? '' : 'Attach a CSV in this project or browse more editions.';
+      } catch (error) { status.textContent = failure(error); }
+      finally { more.disabled = false; }
+    }
+    more.addEventListener('click', () => void load());
+    openEditor('Code Mode and Python analysis', [note, input, more, mode, source, status], 'Review and run', async () => {
+      const entry = choices.get(input.value);
+      if (!entry || !source.value.trim()) { status.textContent = 'Select a CSV and enter a script.'; return false; }
+      try {
+        const files = await invoke('analysis_run', {
+          projectId: scope.projectId, sessionId: scope.sessionId, input: { name: entry.name, version: entry.version, sha256: entry.sha256 },
+          mode: mode.value, source: source.value
+        });
+        if (!Array.isArray(files?.files) || files.files.length !== 3 ||
+            !files.files.every(f => window.AthenaNativeResults.validEdition(f, scope.projectId))) throw new Error('Invalid analysis result');
+        status.textContent = 'Published ' + files.files[1].name + ' · v' + files.files[1].version;
+        onCommitted?.();
+        return true;
+      } catch (error) { status.textContent = failure(error); return false; }
+    }, false, true);
+    void load();
+  }
+  window.AthenaNativeAnalysis = Object.freeze({ open });
+})();
+
+;
+(() => {
+  'use strict';
   function open({ invoke, getContext, openEditor, node, failure, onCommitted }) {
     const scope = getContext();
     if (!scope.capabilities?.engineeringRuns || !scope.projectId || !scope.sessionId) return;
@@ -4506,6 +5048,182 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }, false, true);
   }
   window.AthenaNativeEngineering = Object.freeze({ open });
+})();
+
+;
+/* Project and bot notebooks are read from the selected desktop database. */
+(() => {
+  'use strict';
+  function open({invoke, getContext, openEditor, openEdition, failure}) {
+    const initial = getContext();
+    if (!initial.projectId || !initial.sessionId) return;
+    const element = (tag, text = '') => {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      return node;
+    };
+    const input = (tag, label, parent) => {
+      const container = element('label', label);
+      const field = element(tag);
+      field.className = 'ac-select'; field.setAttribute('aria-label',label);
+      container.append(field); parent.append(container);
+      return field;
+    };
+    const button = (label, parent, action) => {
+      const b = element('button', label); b.type = 'button'; b.className = 'art-chip-btn';
+      b.addEventListener('click', action); parent.append(b); return b;
+    };
+    const host = element('section');
+    host.className = 'ac-native-knowledge';
+    const scope = input('select', 'Notebook', host);
+    const addOption = (select, value, label) => {
+      const option = element('option', label); option.value = value; select.append(option);
+    };
+    addOption(scope, '', 'Project');
+    for (const bot of initial.bots || []) addOption(scope, bot.id, bot.name);
+    scope.value = initial.botId || '';
+
+    const memoryBox = element('fieldset');
+    memoryBox.append(element('legend', 'Model context'));
+    const memory = input('textarea', 'Operator memory', memoryBox);
+    memory.maxLength = 16384; memory.rows = 3;
+    const guidance = element('small');
+    memoryBox.append(guidance);
+    const saveMemory = button('Save memory', memoryBox, () => write({kind:'memory', expected:state.memory, body:memory.value}));
+    host.append(memoryBox);
+
+    const search = input('input', 'Search notes', host); search.type = 'search';
+    const list = element('div'); list.className = 'ac-native-notes-list'; host.append(list);
+    const detail = element('article'); detail.className = 'ac-native-note-detail'; host.append(detail);
+
+    const compose = element('fieldset');
+    const composeTitle = element('legend','Add a note'); compose.append(composeTitle);
+    const title = input('input', 'Note title', compose); title.maxLength = 192;
+    const body = input('textarea', 'Note text', compose); body.maxLength = 8192;
+    const source = input('select', 'Source edition', compose);
+    addOption(source,'','Operator note');
+    const more = button('Load project editions',compose,loadSources);
+    let edit = null, requestKey = null;
+    const add = button('Save note',compose,() => {
+      if (!title.value.trim() || !body.value.trim()) { status.textContent='Enter a title and note.'; return; }
+      if (edit) {void write({kind:'edit',id:edit.id,revision:edit.revision,title:title.value,body:body.value});return;}
+      const fields = {kind:'add',title:title.value,body:body.value,source:editions.get(source.value)||null};
+      const signature = JSON.stringify([notebook,fields]);
+      if (requestKey?.signature !== signature) requestKey = {signature,id:crypto.randomUUID()};
+      void write({...fields,requestId:requestKey.id});
+    });
+    host.append(compose);
+    const status = element('p'); status.setAttribute('role','status'); host.append(status);
+    const drafts = new Map(), selections = new Map(), editions = new Map();
+    let cursor = null, recordsRequest = 0, sourceRequest = 0, busy = false, state = null, notebook = scope.value;
+    const context = () => ({projectId:initial.projectId,sessionId:initial.sessionId,botId:notebook || null});
+    const current = () => {
+      const live = getContext();
+      return host.isConnected && live.projectId === initial.projectId && live.sessionId === initial.sessionId;
+    };
+
+    function renderNotes() {
+      list.replaceChildren(); detail.replaceChildren();
+      if (!state) return;
+      const query = search.value.trim().toLocaleLowerCase();
+      const matches = state.notes.filter(note => [note.title,note.body,note.sessionName,note.source?.name].join(' ').toLocaleLowerCase().includes(query));
+      for (const item of matches) {
+        const b = button((item.pinned ? 'Pinned · ' : '') + item.title,list,() => {selections.set(notebook,item.id); renderNotes();});
+        b.setAttribute('aria-pressed', String(selections.get(notebook) === item.id));
+      }
+      if (!matches.length) list.append(element('p', query ? 'No matching notes.' : 'No notes in this notebook.'));
+      const note = state.notes.find(item => item.id === selections.get(notebook));
+      if (!note) return;
+      const recorded = new Date(note.createdAt * 1000).toLocaleString();
+      detail.append(element('h3',note.title),element('p',note.body),element('small','Operator · ' + note.sessionName + ' · ' + recorded));
+      if (note.source) button('Open ' + note.source.name + ' · v' + note.source.version,detail,() => {
+        if (current() && window.AthenaNativeResults.validEdition(note.source,initial.projectId)) openEdition(note.source);
+      });
+      const pin = button(note.pinned ? 'Unpin note' : 'Pin note',detail,() => write({kind:'pin',id:note.id,revision:note.revision,pinned:!note.pinned}));
+      pin.disabled = busy || initial.readOnly;
+      const editButton = button('Edit note',detail,() => {
+        edit = note; composeTitle.textContent='Edit note'; title.value=note.title;body.value=note.body;
+        controls(); title.focus();
+      });
+      editButton.disabled = busy || initial.readOnly;
+    }
+    function controls() {
+      scope.disabled = busy;
+      memory.readOnly = initial.readOnly || busy || !state;
+      saveMemory.disabled = memory.readOnly || memory.value === state?.memory;
+      compose.disabled = initial.readOnly || busy || !state;
+      source.disabled=!!edit;more.disabled=!!edit;
+      add.disabled = !title.value.trim() || !body.value.trim();
+    }
+    function valid(value) {
+      return value?.projectId === initial.projectId && value.botId === (notebook || null) &&
+        typeof value.memory === 'string' && Array.isArray(value.notes);
+    }
+    async function read() {
+      const token = ++recordsRequest;
+      state = null; status.textContent = 'Loading notebook…';
+      renderNotes(); controls();
+      try {
+        const value = await invoke('knowledge_read',context());
+        if (token !== recordsRequest || !current()) return;
+        if (!valid(value)) throw Error('The host returned a different notebook.');
+        state = value;
+        const draft = drafts.get(notebook);
+        edit=draft?.edit||null;composeTitle.textContent=edit?'Edit note':'Add a note';
+        memory.value = draft?.memory ?? state.memory;
+        title.value = draft?.title || ''; body.value = draft?.body || ''; source.value = draft?.source || '';
+        guidance.textContent = notebook === 'chief' ? 'Used by Chief in this project.' : notebook ? 'Used by this bot in directed conversations.' : 'Used by Chief in this project.';
+        status.textContent = ''; renderNotes();
+      } catch(error) { if(current()&&token===recordsRequest) status.textContent=failure(error); }
+      if(current()&&token===recordsRequest) controls();
+    }
+    async function write(change) {
+      if (!state || busy || !current() || getContext().readOnly) return;
+      const token = ++recordsRequest;
+      busy = true; controls(); renderNotes();
+      try {
+        const value = await invoke('knowledge_write',{...context(),change});
+        if (!current() || token !== recordsRequest) return;
+        if (!valid(value)) throw Error('The host returned a different notebook.');
+        state = value;
+        if (change.kind === 'add' || change.kind === 'edit') {
+          selections.set(notebook, change.kind==='add'?state.notes.find(n=>n.requestId===change.requestId)?.id:change.id);
+          edit=null;requestKey=null;composeTitle.textContent='Add a note';
+          title.value='';body.value='';source.value='';
+        }
+        if (change.kind === 'memory') memory.value = state.memory;
+        status.textContent = 'Saved.';
+      } catch(error) { if(current()) status.textContent=failure(error); }
+      finally {busy=false; if(current()){ controls();renderNotes(); }}
+    }
+    async function loadSources() {
+      if (!current() || busy) return;
+      const request = ++sourceRequest;
+      more.disabled = true;
+      try {
+        const page = await invoke('publication_list',{projectId:initial.projectId,after:cursor});
+        if (!current() || sourceRequest !== request) return;
+        for (const edition of page.editions) {
+          if (!window.AthenaNativeResults.validEdition(edition, initial.projectId)) continue;
+          const key = JSON.stringify([edition.name,edition.version,edition.sha256]);
+          if (!editions.has(key)) {editions.set(key,edition);addOption(source,key,edition.name+' · v'+edition.version);}
+        }
+        cursor = page.nextAfter; more.hidden = !cursor;
+        more.textContent = 'Load more editions';
+      } catch(error) { if(current()) status.textContent=failure(error); }
+      finally {more.disabled=false;}
+    }
+    scope.addEventListener('change',() => {
+      if (state) drafts.set(notebook,{edit,memory:memory.value===state.memory?null:memory.value,title:title.value,body:body.value,source:source.value});
+      edit=null;notebook=scope.value; search.value=''; memory.value=''; title.value=''; body.value=''; source.value='';
+      void read();
+    });
+    search.addEventListener('input',renderNotes);
+    host.addEventListener('input',controls);
+    openEditor('Research Knowledge',[host],'Done',async()=>true);
+    void read();
+  }
+  window.AthenaNativeKnowledge = Object.freeze({open});
 })();
 
 ;
@@ -4588,8 +5306,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       return field(label,node);
     }
-    function people(label, roles) {
-      const node = select(label,[],'Select bot');
+    function people(label, roles, placeholder = 'Select bot') {
+      const node = select(label,[],placeholder);
       function refresh() {
         const ctx = getContext(), prior = node.value;
         const bots = (ctx.bots || []).filter(b => b.project === projectId && b.enabled === true &&
@@ -4598,7 +5316,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (signature === node.dataset.bots) return;
         node.dataset.bots = signature;
         node.replaceChildren();
-        const empty = make('option','Select bot'); empty.value = ''; node.append(empty);
+        const empty = make('option',placeholder); empty.value = ''; node.append(empty);
         for (const bot of bots) {
           const option = make('option',bot.name + ' · ' + bot.role); option.value = bot.id; node.append(option);
         }
@@ -4727,11 +5445,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         Number.isFinite(check.worker.result?.mean) && Number.isFinite(check.reviewer.result?.mean)) {
       card.append(make('h3','Manuscript Progress'),make('p','Verified plan · ' + title(check.input)));
       const name = input('Manuscript title'), planner = people('Planner',['overall','mission']), writer = people('Writer',['worker']), reviewer = people('Reviewer',['reviewer']);
+      const plotter = people('Figure author',['worker'],'No additional figure');
       const sources = picker('Source editions (up to eight)', e => e.media_type === 'application/json' && e.name.startsWith('discovery-') ||
         ['text/plain','text/markdown'].includes(e.media_type),8);
       const revise = input('Revise once after a rejected review','checkbox');
       button('Write and review manuscript',async () => {
-        const result = await command('paper_write',{plan:pin(check.input),planner:required(planner),writer:required(writer),reviewer:required(reviewer),
+        if (plotter.value && plotter.value === writer.value) throw new Error('Choose a distinct worker for the figure.');
+        const result = await command('paper_write',{plan:pin(check.input),plotter:plotter.value || null,planner:required(planner),writer:required(writer),reviewer:required(reviewer),
           title:required(name),sources:sources(),reviseOnRejection:revise.checked});
         results([result.receipt]);
       });
@@ -4791,14 +5511,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       pdfView.dispose?.();
       pdfView = null;
     }
-    function pdfPreview(edition) {
+    function binaryPreview(edition) {
+      const pdf = edition.media_type === 'application/pdf';
       const key = JSON.stringify(editionArgs(edition));
       if (pdfView?.key === key) return pdfView.node;
       clearPdf();
-      const view = { key, node: element('div', 'Loading verified PDF…') };
+      const view = { key, node: element('div', pdf ? 'Loading verified PDF…' : 'Loading verified figure…') };
       pdfView = view;
       (async () => {
-        const payload = await invoke('publication_pdf', editionArgs(edition));
+        const payload = await invoke(pdf ? 'publication_pdf' : 'publication_figure', editionArgs(edition));
         if (view !== pdfView) return;
         // WebView transports may deliver binary IPC as an ArrayBuffer or a byte list.
         const bytes = payload instanceof ArrayBuffer || ArrayBuffer.isView(payload) || Array.isArray(payload)
@@ -4808,10 +5529,28 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const digest = Array.from(hash, byte => byte.toString(16).padStart(2,'0')).join('');
         if (view !== pdfView) return;
         if (digest !== edition.sha256) throw new Error('Invalid PDF content digest');
+        if (!pdf) {
+          // Image context disables SVG scripting and document navigation. Render
+          // the pinned bytes as an image resource, never as inline SVG markup.
+          const reader = new FileReader();
+          view.dispose = () => { if (reader.readyState === FileReader.LOADING) reader.abort(); };
+          reader.onload = () => {
+            if (view !== pdfView) return;
+            const img = element('img');
+            img.alt = edition.name + ' · edition ' + edition.version;
+            img.style.maxWidth = '100%';
+            img.src = reader.result;
+            img.onerror = () => { view.node.textContent = 'Figure preview unavailable. Save this edition to open the original file.'; };
+            view.node.replaceChildren(img);
+          };
+          reader.onerror = () => { if (view === pdfView) view.node.textContent = 'Figure preview unavailable.'; };
+          reader.readAsDataURL(new Blob([bytes], { type: edition.media_type }));
+          return;
+        }
         const renderer = await import(new URL('./native-assets/pdf-viewer.mjs', document.baseURI).href);
         if (view === pdfView) view.dispose = renderer.mountPdf(view.node, bytes);
       })().catch(() => {
-        if (view === pdfView) view.node.textContent = 'PDF preview unavailable. Save this edition to open the original file.';
+        if (view === pdfView) view.node.textContent = (pdf ? 'PDF' : 'Figure') + ' preview unavailable. Save this edition to open the original file.';
       });
       return view.node;
     }
@@ -5033,7 +5772,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (scope.actions) preview.append(scope.actions);
         preview.append(element('p', 'Verified SHA-256', 'art-mini-meta'), element('code', receipt.sha256));
         if (typeof text === 'string') preview.append(element('pre', text));
-        else if (receipt.media_type === 'application/pdf' && window.AthenaApp?.getState?.().capabilities?.pdfPreview) preview.append(pdfPreview(receipt));
+        else if (receipt.media_type === 'application/pdf' && getContext().capabilities?.pdfPreview ||
+          ['image/png', 'image/svg+xml'].includes(receipt.media_type) && getContext().capabilities?.figurePreview) preview.append(binaryPreview(receipt));
         else preview.append(element('p', 'Edition verified. Save a copy to open this format.', 'art-empty-note'));
         if (truncated) preview.append(element('p', 'Preview limited to 64 KiB.', 'art-mini-meta'));
         preview.append(control('Save open edition…', 'save-preview', () => void save(receipt), state.saving));
@@ -5173,7 +5913,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return node;
   };
 
-  function mount(host, { invoke, failure, icons, currentProject, onClose, onSave, onOpenEdition }) {
+  function mount(host, { invoke, failure, icons, currentProject, currentSession, onClose, onSave, onOpenEdition }) {
     let scope = null, dispatching = false;
     const surfaces = window.AthenaSurfaces.mount(host, { researchBrowser: true, icons, onClose });
     const slot = () => host.querySelector('[data-acs-references]');
@@ -5230,6 +5970,39 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       return controls;
     }
 
+    function pdfAction(edition, requested, record) {
+      const controls = element('div');
+      const acquire = element('button', 'Save public PDF to project…', 'acs-text-button cursor-interaction');
+      acquire.type = 'button';
+      acquire.setAttribute('aria-label', 'Save public PDF for ' + record.title);
+      const status = element('p', '', 'art-mini-meta');
+      status.setAttribute('role', 'status');
+      acquire.addEventListener('click', async event => {
+        const sessionId = currentSession();
+        if (!event.isTrusted || !sessionId || !current(requested) || acquire.disabled) return;
+        acquire.disabled = true;
+        status.textContent = 'Waiting for approval to retrieve the public PDF…';
+        try {
+          const { files } = await invoke('browser_acquire_pdf', {
+            projectId: requested.projectId, sessionId, ...editionArgs(edition), index: record.index,
+          });
+          if (!current(requested) || currentSession() !== sessionId) return;
+          if (!Array.isArray(files) || files.length !== 2 || !files.every(file => window.AthenaNativeResults.validEdition(file, requested.projectId)) ||
+              files[0].media_type !== 'application/pdf' || files[1].media_type !== 'application/json') throw new Error('Invalid PDF acquisition receipts.');
+          status.textContent = 'PDF and source saved to this project.';
+          const open = element('button', 'Open saved PDF', 'acs-text-button cursor-interaction');
+          open.type = 'button';
+          open.addEventListener('click', () => { if (current(requested)) onOpenEdition(files[0]); });
+          controls.append(open);
+        } catch (error) {
+          if (current(requested)) status.textContent = failure(error);
+          acquire.disabled = false;
+        }
+      });
+      controls.append(acquire, status);
+      return controls;
+    }
+
     async function load(edition, requested) {
       const controls = element('section');
       const title = element('h3', edition.name + ' · v' + edition.version);
@@ -5277,14 +6050,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             row.append(open);
           } else if (requested.navigation) row.append(element('p', 'No supported public reference address.', 'art-mini-meta'));
           if (record.doi && requested.citationVerification) row.append(citationAction(edition, requested, record));
+          if (record.pdf_available === true && requested.pdfAcquisition && currentSession?.()) row.append(pdfAction(edition, requested, record));
           list.append(row);
         }
       } catch (error) { if (current(requested)) status.textContent = failure(error); }
     }
 
     return Object.freeze({
-      show(projectId, edition, { navigation, citationVerification }) {
-        scope = { projectId, navigation, citationVerification };
+      show(projectId, edition, { navigation, citationVerification, pdfAcquisition }) {
+        scope = { projectId, navigation, citationVerification, pdfAcquisition };
         surfaces.open('browser');
         host.querySelector('[data-acs-address-form]').hidden = !navigation;
         host.querySelector('#acs-browser-scope').hidden = !navigation;
@@ -5788,7 +6562,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   let bots = [], botsError = '', botRequest = 0, focusedBotId = null, chosenMention = null, mentionSignature = '';
   let teamMode = 'single', teamMembers = [];
   const defaultBotIds = ['paper-explorer','data-analyst','engineering-bot','research-verifier'];
-  let maxTokens = 16384, timeoutSeconds = 120;
+  let maxTokens = 16384, timeoutSeconds = 120, costLimit = 'local_only';
   const attachments = new Map();
   let connecting = false, changing = false, listing = false, listening = false;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
@@ -5800,6 +6574,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const browserCapabilities = () => ({
     navigation: capabilities().system_web_links === true,
     citationVerification: capabilities().citationVerification === true,
+    pdfAcquisition: capabilities().publicPdfAcquisition === true,
   });
   const latest = () => binding?.projector.getState() || empty;
   const botProfile = botId => bots.find(bot => bot.id === botId);
@@ -5807,7 +6582,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const scopedRouting = () => capabilities().scopedRouting === true;
   const modelFor = bot => bot?.model || (scopedRouting() || !bot ? project?.model : null);
   const teamEligible = bot => Boolean(bot?.enabled && (scopedRouting() ? models.includes(modelFor(bot)) : project?.model && (!bot.model || bot.model === project.model)));
-  const delegates = () => teamMembers.filter(pin => pin.botId !== routeBot()?.id);
+  const delegates = () => teamMembers.filter(pin => pin.botId !== (routeBot()?.id || 'chief'));
   const leadTools = () => routeBot()?.model ? routeBot().modelTools : project?.modelTools;
   const teamIssue = () => !teamAvailable() ? 'Team execution is unavailable.'
     : leadTools() !== true || !models.includes(modelFor(routeBot())) ? 'Choose a lead model with tool support for delegation.'
@@ -5825,8 +6600,23 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   };
   const runActor = run => run?.mode === 'team' ? 'Team' : run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
+  function isEmgRequest(value) {
+    return /^\/emg(?:\s|$)/i.test(value) ||
+      (/(?:\bEMG\b|electromyogra|근전도)/i.test(value) && /analy|research|compar|verif|paper|compute|분석|비교|검증|논문|연구/i.test(value));
+  }
+  function isManuscriptFollowup(value) {
+    const wantsDraft = /초안|작성|써\s*줘|draft|writ(?:e|ing)|prepare|generate/i.test(value);
+    const paper = /논문|원고|manuscript|paper/i.test(value);
+    const earlier = /검증|결과|앞서|이전|verified|results?|findings|our study|previous/i.test(value);
+    const asksForFreshMeasurements = /첨부|재분석|분석해|분석하|분석하고|\bCSV\b|dataset|analy[sz]e|new measurement/i.test(value);
+    return wantsDraft && paper && earlier && !asksForFreshMeasurements;
+  }
   const canSend = () => {
     if (!capabilities().streaming || !binding || binding.loading || binding.archive || binding.error || changing) return false;
+    const prompt = q('#ac-prompt-input')?.value || '';
+    if (capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
+    if (isManuscriptFollowup(prompt) && scopedRouting()) return true;
+    if (routeBot()?.enabled === false || (binding.directBot && routeBot()?.id !== binding.directBot)) return false;
     if (chosenMention && !routeBot()) return false;
     if (teamMode === 'team' && (!scopedRouting() || delegates().length)) return !teamIssue();
     const target = routeBot();
@@ -5895,13 +6685,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   removeAttachment.addEventListener('click',()=>{attachments.delete(binding?.sessionId);scheduleRender();});
   runLimits.addEventListener('click',()=> {
     const tokens=node('input','','ac-select'), seconds=node('input','','ac-select');
-    tokens.type=seconds.type='number'; tokens.min='256';tokens.max='32768';tokens.value=maxTokens;
+    tokens.type=seconds.type='number';tokens.required=seconds.required=true; tokens.min='256';tokens.max='32768';tokens.value=maxTokens;
     seconds.min='1';seconds.max='600';seconds.value=timeoutSeconds;
     const tokenLabel=node('label','Reported token budget'),timeLabel=node('label','Time limit (seconds)');
+    const cost=node('select','','ac-select'),costLabel=node('label','API spend limit');
+    cost.append(new Option('No metered API calls (local Ollama only)','local_only'),new Option('No currency limit (provider charges may apply)','unlimited'));
+    cost.value=costLimit;costLabel.append(cost);
     tokenLabel.append(tokens);timeLabel.append(seconds);
-    openEditor('Run limits',[tokenLabel,timeLabel,node('p','Token usage is checked at each completed model turn. Currency estimates are unavailable.')],'Apply',async()=>{
+    openEditor('Run limits',[tokenLabel,timeLabel,costLabel,node('p','Token usage is checked at each completed model turn. Currency estimates are unavailable.')],'Apply',async()=>{
       if (![tokens,seconds].every(field=>field.checkValidity()&&Number.isSafeInteger(Number(field.value)))) return false;
-      maxTokens=Number(tokens.value);timeoutSeconds=Number(seconds.value);return true;
+      maxTokens=Number(tokens.value);timeoutSeconds=Number(seconds.value);costLimit=cost.value;return true;
     });
   });
   const modelSlot = q('#ac-model-picker-slot');
@@ -5913,7 +6706,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const refreshModels = button('Refresh models', 'ac-icon-button cursor-interaction');
   refreshModels.innerHTML = '<i data-lucide="refresh-cw" aria-hidden="true"></i>';
   refreshModels.setAttribute('aria-label', 'Refresh models');
-  refreshModels.dataset.morphTooltip = 'Refresh local models';
+  refreshModels.dataset.morphTooltip = 'Refresh provider models';
   modelSlot.append(modelLabel, modelSelect, refreshModels);
 
   let scrollAnchor = null;
@@ -5929,7 +6722,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const panel = q('#ac-research-panel');
   const surfaceSlot = q('#ac-surface-slot');
   const browser = window.AthenaNativeBrowser.mount(surfaceSlot, {
-    invoke, failure, icons, currentProject: () => project?.id,
+    invoke, failure, icons, currentProject: () => project?.id, currentSession:()=>binding?.sessionId,
     onClose: () => openPanel(browserReturnTab),
     onSave: (projectId, { name, version, sha256 }) => invoke('publication_save', { projectId, name, version, sha256 }),
     onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
@@ -5962,7 +6755,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const leftToggle = q('#ac-left-toggle');
   const layout = window.AthenaResize.mount(root, { onResize: syncOverlay });
   const team = window.AthenaResearchTeam.mount(root, {
-    icons, nativeDesktop: true, getSnapshot: () => nativeEngine, onInspectorTab: openPanel, openExtensions:()=>openPanel('skills'), openEngineering,
+    icons, nativeDesktop: true, getSnapshot: () => nativeEngine, onInspectorTab: openPanel, openExtensions:()=>openPanel('skills'), openEngineering, openCodeMode, openKnowledge,
     openSurface: (surface, from) => { if (surface === 'browser') openBrowser(from); },
     canChangeMode: () => !runActive(latest()) && !changing,
     onModeChange(mode, from) {
@@ -5996,16 +6789,45 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   });
   const palette = window.AthenaCommandPalette?.mount(root,{
     getSnapshot:()=>({...snapshot,...latest(),sessionId:binding?.sessionId}),
-    getBots:()=>team.getBots(),selectBot:id=>team.selectBot(id),openEngineering,
-    openInspectorTab:tab=>openPanel(tab),newProject:()=>showDialog('project'),newResearch:()=>showDialog('session'),
+    getBots:()=>team.getBots(),selectBot:id=>team.selectBot(id),openEngineering,openCodeMode,openKnowledge,
+    openSettings:section=>openSettings(section),openInspectorTab:tab=>openPanel(tab),newProject:()=>showDialog('project'),newResearch:()=>showDialog('session'),
     openSession:id=>project && changeSelection('select_session',{projectId:project.id,sessionId:id}),
     toggleLeft:()=>toggleSidebar(!leftOpen),toggleExpand:()=>{openPanel(panelTab);team.setExpanded(!team.isExpanded());},icons
   });
   window.AthenaControls.tooltip(root);
-  const theme = window.matchMedia('(prefers-color-scheme: dark)');
-  function updateTheme() { root.dataset.theme = theme.matches ? 'dark' : 'light'; }
-  updateTheme();
-  theme.addEventListener('change', updateTheme);
+  const settings = window.AthenaSettings.mount(root, {
+    icons,defaultTheme:'system', getSidebarOpen:()=>leftOpen,onSidebarChange:toggleSidebar,
+    onResetLayout:()=>layout.reset(), isRuntimeConnected:()=>!!snapshot,
+    onChange(preferences){ composer.setSendKey?.(preferences.sendKey); },
+  });
+  const settingsButton=button('Settings','ac-nav-button cursor-interaction');
+  settingsButton.dataset.action='settings';
+  settingsButton.setAttribute('aria-haspopup','dialog');
+  sidebar.append(settingsButton);
+  const currentProvider=node('p');
+  function settingsAction(container,label,action) {
+    const trigger=button(label,'ast-button cursor-interaction');
+    trigger.addEventListener('click',()=>{settings.close(false);action();});
+    q(container).append(trigger);
+  }
+  q('#ast-model-settings-slot').append(currentProvider);
+  settingsAction('#ast-model-settings-slot','Select project model',()=>modelSelect.focus());
+  settingsAction('#ast-agent-model-settings-slot','Run limits',()=>runLimits.click());
+  settingsAction('#ast-files-contract-slot','Research publications',()=>openPanel('results'));
+  const res=q('[data-action="pi-resources"]');
+  if (res) res.addEventListener('click',()=>{settings.close(false);openPanel('skills');});
+  const about=q('.ast-about-brand');
+  if (about) {
+    about.querySelector('img')?.remove();
+    about.querySelector('p').textContent='Native desktop';
+    q('.ast-about-details dd').textContent='Rust desktop host';
+    q('.ast-about-note').textContent='Projects, runs and publication receipts are saved by the native host.';
+  }
+  function openSettings(section='appearance'){
+    if (!dialog.hidden || isBlocked()) return;
+    palette?.close(false);
+    settings.open(section);
+  }
 
   function syncOverlay() {
     const drawer = leftOpen && root.clientWidth <= 600;
@@ -6028,7 +6850,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     syncOverlay();
   }
 
-  function openPanel(tab = panelTab, from = null) {
+  function openPanel(tab = panelTab, from = document.activeElement) {
     if (from && !panel.contains(from) && root.clientWidth <= 600) toggleSidebar(false);
     panelTab = tab;
     panel.hidden = false;
@@ -6047,10 +6869,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     renderWorkbench(latest());
     layout.refresh();
     syncOverlay();
-    if (from && !panel.contains(from) && root.dataset.panelLayout === 'overlay') q('#ac-inspector-nav [aria-pressed="true"]')?.focus();
+    if ((from && panel.contains(from) && !from.getClientRects().length) || root.dataset.panelLayout === 'overlay') {
+      q('#ac-inspector-nav [aria-pressed="true"]')?.focus({preventScroll:true});
+    }
   }
 
   function closePanel() {
+    results.hide();
+    papersButton.hidden = true;
     if (panelTab === 'browser') { browser.hide(); panelTab = browserReturnTab; }
     panel.hidden = true;
     root.dataset.panelOpen = 'false';
@@ -6232,7 +7058,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const projectId = project.id;
     dialogOpener = document.activeElement;
     if (root.clientWidth <= 600) toggleSidebar(false);
-    const providers = new Map([['crossref', 'Crossref'], ['pubmed', 'PubMed'], ['europe-pmc', 'Europe PMC']]);
+    const providers = new Map([['crossref', 'Crossref'], ['pubmed', 'PubMed'], ['europe-pmc', 'Europe PMC'], ['arxiv','arXiv']]);
     const source = node('select', '', 'ac-select');
     source.id = 'ac-native-paper-index';
     for (const [key, name] of providers) source.append(new Option(name, key));
@@ -6320,7 +7146,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     enabled.type = 'checkbox';
     enabled.checked = bot?.enabled ?? true;
     const more=[];
-    if(bot && scopedRouting()){
+    if(bot && bot.id !== 'chief' && scopedRouting()){
       const direct=button('Open direct conversation'), remove=button('Remove bot');
       direct.addEventListener('click',async()=>{if(await changeSelection('bot_open_session',{projectId:project.id,botId:bot.id,revision:bot.revision})) closeDialog();});
       remove.addEventListener('click',()=>openEditor('Remove '+bot.name,[node('p','Existing conversations and receipts stay in the project.')],'Remove',async()=>{
@@ -6399,7 +7225,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const options = models.map(model => new Option(model, model));
     const selected = project?.model || '';
     if (selected && !models.includes(selected)) options.unshift(new Option(selected + ' (unavailable)', selected, false, true));
-    const label = listing ? 'Loading local models…' : modelsError ? 'Local models unavailable' : models.length ? 'Choose a local model' : 'No local models installed';
+    const provider = snapshot?.providerId || 'ollama';
+    const local = provider === 'ollama';
+    modelSelect.title = 'Project model · ' + provider;
+    modelLabel.textContent = modelSelect.title;
+    refreshModels.dataset.morphTooltip = 'Refresh ' + provider + ' models';
+    const label = local
+      ? (listing ? 'Loading local models…' : modelsError ? 'Local models unavailable' : models.length ? 'Choose a local model' : 'No local models installed')
+      : (listing ? 'Loading ' + provider + ' models…' : modelsError ? provider + ' models unavailable' : models.length ? 'Choose a ' + provider + ' model' : 'No models returned by ' + provider);
     options.unshift(new Option(label, ''));
     options[0].disabled = true;
     const signature = JSON.stringify([label, selected, models]);
@@ -6413,12 +7246,25 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
 
   function getContext() {
-    return {projectId:project?.id,sessionId:binding?.sessionId,model:modelFor(routeBot()),bots,capabilities:capabilities()};
+    return {projectId:project?.id,sessionId:binding?.sessionId,model:modelFor(routeBot()),bots,
+      capabilities:capabilities(),timeoutSeconds,maxTokens,costLimit};
   }
   function refreshWorkflow() { if(binding) return replay(binding); }
   function openEngineering() {
     if(!binding || binding.archive || !capabilities().engineeringRuns || isBlocked()) return;
     window.AthenaNativeEngineering?.open({invoke,getContext,openEditor,node,failure,onCommitted:refreshWorkflow});
+  }
+  function openCodeMode() {
+    if (!binding || binding.archive || !capabilities().code_mode || isBlocked()) return;
+    window.AthenaNativeAnalysis?.open({invoke,getContext,openEditor,node,failure,onCommitted:refreshWorkflow});
+  }
+  function openKnowledge() {
+    if (!project || !capabilities().researchKnowledge || isBlocked()) return;
+    window.AthenaNativeKnowledge?.open({
+      invoke, failure, openEditor,
+      getContext:()=>({...getContext(), readOnly:!!binding?.archive, botId:routeBot()?.id || null}),
+      openEdition(edition) { closeDialog(); openPanel('results'); results.openEdition(edition); }
+    });
   }
   function renderWorkbench(state) {
     papersButton.hidden = capabilities().paperDiscovery !== true || panel.hidden || panelTab !== 'results';
@@ -6484,9 +7330,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
                 : state.run?.status === 'cancelled' ? 'Run cancelled'
                   : state.run?.status === 'interrupted' ? 'Run interrupted'
                     : teamMode === 'team' ? teamIssue() || 'Team · ' + teamMembers.length + (teamMembers.length === 1 ? ' member selected' : ' members selected')
-                    : target ? !target.enabled ? 'This bot is disabled.' : !modelFor(target) ? 'Choose a local model for ' + target.name
+                    : target ? !target.enabled ? 'This bot is disabled.' : !modelFor(target) ? 'Choose a model for ' + target.name
                       : !models.includes(modelFor(target)) ? 'The bot model is unavailable.' : 'Direct to ' + target.name + ' · ' + modelFor(target)
-                    : !project.model ? 'Choose a local model to send a message.'
+                    : !project.model ? 'Choose a model to send a message.'
                       : !models.includes(project.model) ? 'The project model is unavailable.'
                         : 'Local desktop engine';
     const set = (element, content) => { if (element.textContent !== content) element.textContent = content; };
@@ -6504,6 +7350,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
+    currentProvider.textContent = snapshot ? 'Provider · '+(snapshot.providerId || 'Ollama')+' · '+(project?.model || 'No project model selected') : 'Connecting to the desktop host…';
     const canMention = !!binding && !binding.archive && (scopedRouting() || teamMode !== 'team') && mentionsAvailable();
     const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(modelFor(bot))) : [];
     const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
@@ -6522,14 +7369,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const modelScope = target ? {model:modelFor(target), modelTools:leadTools()} : project;
     const teamLocked = active || changing;
     const teamOptions = bots.map(bot => {
-      const pin = teamMembers.find(member => member.botId === bot.id);
+      const pin = teamMembers.find(member => member.botId === bot.id && bot.id !== routeBot()?.id);
       const selected = !!pin;
       const eligible = teamEligible(bot);
       const note = selected && pin.revision !== bot.revision ? 'Profile changed'
         : !bot.enabled ? 'Disabled' : !project?.model ? 'Choose a project model'
           : !eligible ? 'Uses a different model' : '';
       return { id: bot.id, name: bot.name, selected, note,
-        disabled: teamLocked || (!selected && (!eligible || teamMembers.length >= 4)) };
+        disabled: teamLocked || bot.id === (routeBot()?.id || 'chief') || (!selected && (!eligible || teamMembers.length >= 4)) };
     });
     for (const pin of teamMembers) if (!botProfile(pin.botId)) {
       teamOptions.push({ id: pin.botId, name: 'Unavailable profile', selected: true, disabled: teamLocked });
@@ -6744,7 +7591,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const request = ++botRequest;
     try {
       const records = await invoke('bot_list', { projectId });
-      if (!Array.isArray(records) || !records.every(bot => bot?.project === projectId && id(bot.id) && bot.id !== 'chief'
+      if (!Array.isArray(records) || !records.every(bot => bot?.project === projectId && id(bot.id) && (bot.id !== 'chief' || (scopedRouting() && bot.role === 'overall'))
         && id(bot.name) && Number.isSafeInteger(bot.revision) && bot.revision > 0 && typeof bot.enabled === 'boolean'
         && ['overall', 'mission', 'worker', 'reviewer'].includes(bot.role))) throw new Error('The desktop engine returned an invalid bot list.');
       if (request !== botRequest) return;
@@ -6819,8 +7666,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   async function send(value) {
     const scope = binding;
     if (!scope || !canSend() || runActive(latest()) || !value.trim()) return;
-    if (capabilities().emgAnalysis === true && (/^\/emg(?:\s|$)/i.test(value) || (/(?:\bEMG\b|electromyogra|근전도)/i.test(value) && /analy|research|compar|verif|paper|compute|분석|비교|검증|논문|연구/i.test(value)))) {
+    if (capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
       await openEmg(value,scope); return;
+    }
+    if (scopedRouting() && isManuscriptFollowup(value)) {
+      await openManuscriptFollowup(scope,value);
+      return;
     }
     scope.admitting = true;
     scope.operationError = '';
@@ -6832,7 +7683,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     try {
       const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
       const scoped = {lead:target ? {botId:target.id,revision:target.revision}:null,
-        members:members ? delegates():[],allowDelegation:!!members,maxTokens,timeoutSeconds,
+        members:members ? delegates():[],allowDelegation:!!members,maxTokens,timeoutSeconds,costLimit,
         attachment:attachments.get(scope.sessionId) || null};
       const reply = scopedRouting() ? await invoke('conversation_send',{...args,scope:scoped}) : members ? await invoke('team_send', { ...args, members })
         : target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision })
@@ -6855,6 +7706,59 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         void replay(scope);
       }
     }
+  }
+
+  async function openManuscriptFollowup(scope, prompt) {
+    if (!capabilities().paperWriting) {
+      scope.operationError = 'This provider does not support the independent manuscript workflow.';
+      scheduleRender();
+      return;
+    }
+    await replay(scope);
+    if (scope !== binding || scope.error) return;
+    const artifacts = scope.projector.getState().artifacts || [];
+    const candidates = new Map();
+    for (const item of artifacts) {
+      const receipt = item.receipt;
+      if (window.AthenaNativeResults.validEdition(receipt, scope.projectId) &&
+          (receipt.name === 'verification.json' || /^mission-[a-f0-9-]{36}-[0-9]+-checkpoint\.json$/.test(receipt.name))) {
+        candidates.set(receipt.name + '@' + receipt.version, receipt);
+      }
+    }
+    if (!candidates.size) {
+      scope.operationError = 'This conversation has no recorded independent experiment verification. Register a hypothesis from a measured edition and approve a reproduction first.';
+      scheduleRender();
+      return;
+    }
+    const source = node('select', '', 'ac-select');
+    source.append(new Option('Choose a verification or checkpoint', ''));
+    for (const [key, receipt] of candidates) source.append(new Option(receipt.name + ' · edition ' + receipt.version,key));
+    if (candidates.size === 1) source.selectedIndex = 1;
+    const label = node('label','Recorded evidence from this conversation');
+    label.append(source);
+    openEditor('Draft from verified research', [label], 'Use evidence', async () => {
+      const selected = candidates.get(source.value);
+      if (!selected || binding !== scope) { workspaceError='Choose the evidence to use.'; return false; }
+      try {
+        const { name,version,sha256 } = selected;
+        const preview = await invoke('publication_read',{projectId:scope.projectId,name,version,sha256});
+        if (binding !== scope || preview.receipt.sha256 !== sha256 || preview.receipt.version !== version || preview.receipt.name !== name) {
+          throw Error('The selected evidence has changed.');
+        }
+        const card = window.AthenaNativeResearchActions.create({
+          preview, projectId:scope.projectId, sessionId:scope.sessionId, getContext, isCurrent:()=>binding === scope,
+          invoke, failure, validEdition:window.AthenaNativeResults.validEdition, onCommitted:refreshWorkflow,
+          open(edition){ closeDialog(); openPanel('results'); results.openEdition(edition); },
+        });
+        if (!card) throw Error('This edition does not contain a reproduced result from an independent reviewer.');
+        openEditor('Draft from verified research',[card],'Close',async()=>true);
+        if (composer.getValue() === prompt) composer.setValue('');
+        return true;
+      } catch(error) {
+        workspaceError=failure(error);
+        return false;
+      }
+    },false);
   }
 
   async function pickAttachment(scope) {
@@ -6887,7 +7791,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (binding!==scope) return true;
         if (composer.getValue()===value) composer.setValue('');
         attachments.delete(scope.sessionId);await replay(scope);
-        if (outcome?.metrics) {openPanel('results');results.openEdition(outcome.metrics);}
+        if (!outcome?.metrics) throw Error('The analysis did not return a measured edition.');
         return true;
       } catch(e) {workspaceError=failure(e);return false;} finally {changing=false;scheduleRender();}
     },true,true);
@@ -6934,6 +7838,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const control = event.target.closest('button');
     if (!control || control.disabled) return;
     const action = control.dataset.action;
+    if (action === 'settings') {openSettings();return;}
     if (action === 'command-palette' && dialog.hidden) {palette?.open(control);return;}
     if (control.dataset.selectProject && control.dataset.selectProject !== project?.id) {
       if (await changeSelection('select_project', { projectId: control.dataset.selectProject }) && root.clientWidth <= 600) toggleSidebar(false);
@@ -6965,6 +7870,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   });
 
   root.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key===',') {event.preventDefault();openSettings();return;}
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k' && dialog.hidden && palette) {event.preventDefault();palette.open(document.activeElement);return;}
     if (event.key === 'Escape' && !event.defaultPrevented) {
       if (!dialog.hidden) closeDialog();

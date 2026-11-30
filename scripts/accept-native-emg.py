@@ -4,7 +4,9 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import os
 import subprocess
+import sqlite3
 from pathlib import Path
 
 
@@ -14,8 +16,12 @@ def main():
     args.add_argument("--output", required=True, type=Path, help="New private directory")
     args.add_argument("--endpoint", default="http://127.0.0.1:11434")
     args.add_argument("--model", required=True)
-    args.add_argument("--compile", action="store_true", help="Run Tectonic offline")
+    args.add_argument("--compile", action="store_true", help="Run the configured local TeX compiler")
+    args.add_argument("--compiler", choices=("tectonic", "pdflatex"), help="Override the host compiler selection")
     opts = args.parse_args()
+    env = os.environ.copy()
+    if opts.compiler:
+        env["ATHENA_PDF_ENGINE"] = opts.compiler
     root = opts.output.resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     db = str(root / "database" / "study.sqlite")
@@ -28,7 +34,7 @@ def main():
 
     def run(key, words, extra=(), stdin=None, required=True):
         p = subprocess.run([*cli, *words.split(), "--db", db, *extra], input=stdin,
-                           text=True, capture_output=True, timeout=630)
+                           text=True, capture_output=True, timeout=630, env=env)
         doc = {"returncode": p.returncode}
         if p.stdout.strip():
             doc["result"] = json.loads(p.stdout)
@@ -105,7 +111,21 @@ def main():
     provenance = json.loads((path/"provenance.json").read_bytes())
     for name,info in provenance["files"].items():
         assert hashlib.sha256((path/name).read_bytes()).hexdigest() == info["sha256"]
-    log.update(compiled=bundle["compiled"], files=provenance["files"], report_directory=str(path.relative_to(root)))
+    publish = [*scope, "--receipt-edition", f'{decision["name"]}@{decision["version"]}', "--sha256", decision["sha256"]]
+    if bundle["compiled"]:
+        publish.append("--compile")
+    editions = run("published-results", "paper publish-draft", publish)["result"]
+    with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as reader:
+        for edition in editions:
+            row = reader.execute("SELECT bytes FROM native_publications WHERE project=? AND name=? AND version=?",
+                                 (project, edition["name"], edition["version"])).fetchone()
+            if row is None or hashlib.sha256(row[0]).hexdigest() != edition["sha256"]:
+                raise ValueError("An exported Results edition failed its persisted digest check.")
+    log["published_results_count"] = len(editions)
+    log.update(compiled=bundle["compiled"], compiler=provenance.get("compiler"),
+               scope="local_synthetic_experiment", literature_state="retrieved" if registered else "unavailable",
+               acceptance="partial" if not registered or (opts.compile and not bundle["compiled"]) else "executed",
+               files=provenance["files"], report_directory=str(path.relative_to(root)))
     save("outcome", log)
     print(json.dumps(log, indent=2))
 

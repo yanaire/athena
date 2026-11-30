@@ -24,10 +24,12 @@ export type NativeCapabilities = {
   readonly "bot_registry": boolean;
   readonly "cancellation": boolean;
   readonly "citationVerification": boolean;
+  readonly "code_mode": boolean;
   readonly "descriptiveStats": boolean;
   readonly "emgAnalysis": boolean;
   readonly "engineeringRuns": boolean;
   readonly "extensions": boolean;
+  readonly "figurePreview": boolean;
   readonly "measurementScheduling": boolean;
   readonly "mention_routing": boolean;
   readonly "modelSelection": boolean;
@@ -37,10 +39,12 @@ export type NativeCapabilities = {
   readonly "paperWriting": boolean;
   readonly "pdfPreview": boolean;
   readonly "projects": boolean;
+  readonly "publicPdfAcquisition": boolean;
   readonly "publications": boolean;
   readonly "reminderManagement": boolean;
   readonly "replay": boolean;
   readonly "researchBoard": boolean;
+  readonly "researchKnowledge": boolean;
   readonly "scheduledReminders": boolean;
   readonly "scopedRouting": boolean;
   readonly "sessions": boolean;

@@ -28,7 +28,7 @@ pub struct TeamMember<'a> {
 
 pub(crate) struct Plan<'a> {
     store: &'a DesktopStore,
-    project: &'a str,
+    pub(super) project: &'a str,
     model: &'a str,
     pub(super) lead: Option<BotTask>,
     selected: Vec<BotProfile>,
@@ -86,14 +86,15 @@ pub async fn run_actor_team(
         .lead_task
         .map(|task| store.bot_task(project, input.session, task))
         .transpose()?;
-    if let Some(lead) = &lead {
-        if limits
-            .members
-            .iter()
-            .any(|member| member.bot_id == lead.profile.id)
-        {
-            return Err(invalid("A team leader cannot delegate to itself."));
-        }
+    let leader_id = lead
+        .as_ref()
+        .map_or("chief", |task| task.profile.id.as_str());
+    if limits
+        .members
+        .iter()
+        .any(|member| member.bot_id == leader_id)
+    {
+        return Err(invalid("A team leader cannot delegate to itself."));
     }
     let ids: HashSet<_> = limits.members.iter().map(|member| member.bot_id).collect();
     if limits.members.is_empty()

@@ -11492,6 +11492,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   function create(options = {}) {
     let projectId = text(options.projectId) || 'project-rc', adapter = null, unsubscribe = null, epoch = 0, subscriptionToken = 0, serial = 0, destroyed = false;
     const documents = new Map(), listeners = new Set(), pending = new Map();
+    const explicitSelections = new WeakSet();
     const keyFor = (id, project = projectId) => project + '\u241f' + id;
     const available = method => Boolean(adapter && typeof adapter[method] === 'function' && (!Array.isArray(adapter.capabilities) || adapter.capabilities.includes(method)));
     const getDocument = (id, project = projectId) => copy(documents.get(keyFor(id, project)) || null);
@@ -11540,6 +11541,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function selectVersion(id, value) {
       const doc = record(id), version = String(value);
       if (!doc.versions.some(item => item.version === version)) throw new Error('That document revision is not available.');
+      explicitSelections.add(doc);
       doc.selectedVersion = version; publish(); return copy(doc.versions.find(item => item.version === version));
     }
     function acceptDocument(input, project = projectId, expected = null) {
@@ -11553,7 +11555,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (existing) { existing.persistence = 'host'; existing.originalLocation = revision.originalLocation; existing.review = revision.review; }
       else doc.versions.push(revision);
       if ((!input.currentVersion || input.currentVersion === revision.version) && !doc.draft.dirty && (!expected || doc.currentVersion === expected.version)) {
-        doc.currentVersion = revision.version; doc.selectedVersion = revision.version; doc.title = revision.title;
+        if (!explicitSelections.has(doc) || expected && doc.selectedVersion === expected.version) doc.selectedVersion = revision.version;
+        doc.currentVersion = revision.version; doc.title = revision.title;
         doc.draft = { text: revision.text, baseVersion: revision.version, dirty: false };
       }
       doc.error = null; publish(); return copy(revision);
@@ -11784,7 +11787,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const next = await service.getResearch(project, session);
         if (destroyed || owner !== generation || token !== request || project !== projectId || session !== sessionId) return;
         if (!next || next.schemaVersion !== 1 || next.projectId !== project || !['missions', 'evidence', 'reviews', 'books'].every(key => Array.isArray(next[key]))) throw new Error('The host returned invalid research records.');
-        snapshot = next; failure = ''; render();
+        snapshot = next; failure = ''; render(); options.onRecords?.();
       } catch (error) {
         if (destroyed || owner !== generation || token !== request || project !== projectId || session !== sessionId) return;
         failure = String(error?.message || error); render();
@@ -12971,7 +12974,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       rememberDiagnostics(host);
       host.dataset.workspaceView = state.view;
       host.innerHTML = headerHTML() + ({ workflow: workflowShell, artifacts: artifactShell, timeline: timelineShell }[state.view])();
-      if (state.view === 'workflow' && window.AthenaResearchBoard) researchBoard = window.AthenaResearchBoard.mount(q('[data-awv-research-board]'), { service: researchService, getWorkspace: () => snapshot, icons: refreshIcons, onNavigate: navigate });
+      if (state.view === 'workflow' && window.AthenaResearchBoard) researchBoard = window.AthenaResearchBoard.mount(q('[data-awv-research-board]'), { service: researchService, getWorkspace: () => snapshot, icons: refreshIcons, onNavigate: navigate, onRecords: options.onResearchRecords });
       update(true);
     }
 
@@ -17732,7 +17735,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const previousAttributes = Object.fromEntries(['data-theme', 'data-theme-preference', 'data-text-size', 'data-reduced-motion', 'data-settings-open'].map(name => [name, root.getAttribute(name)]));
     const previousVariables = Object.fromEntries(['--ac-font-size', '--ac-font-scale'].map(name => [name, root.style.getPropertyValue(name)]));
     const colorSchemeMedia = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-    let preferences = { ...DEFAULTS };
+    let preferences = { ...DEFAULTS, theme: THEMES.includes(options.defaultTheme) ? options.defaultTheme : DEFAULTS.theme };
     let section = 'models';
     let runtimeSection = 'model';
     let opened = false;
@@ -19653,11 +19656,16 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       : !caps.connected || caps.multiBotDelegation);
     const effectiveMode = () => modeAvailable(mode) ? mode : 'single';
     const allBots = () => {
-      if (managedBots()) return [BUILTIN_BOTS[0], ...(lastSnapshot.bots || []).map(bot => ({
-        ...bot, nativeProfile: true,
-        role: ({ reviewer: 'reviewer', worker: 'analyst', mission: 'researcher', overall: 'researcher' })[bot.role],
-        profileRole: bot.role
-      }))];
+      if (managedBots()) {
+        const profiles = lastSnapshot.bots || [];
+        const chief = profiles.find(bot => bot.id === 'chief');
+        const roster = [{...BUILTIN_BOTS[0], ...chief, role:'researcher', profileRole:'overall', builtIn:true, nativeProfile:!!chief}];
+        for (const bot of profiles.filter(profile => profile.id !== 'chief')) {
+          roster.push({...bot, nativeProfile:true, profileRole:bot.role,
+            role:({reviewer:'reviewer',worker:'analyst',mission:'researcher',overall:'researcher'})[bot.role]});
+        }
+        return roster;
+      }
       return currentCaps().engineKind === 'native-m1' ? [BUILTIN_BOTS[0]] : [...BUILTIN_BOTS, ...customBots];
     };
 
@@ -19909,6 +19917,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const caps = currentCaps();
       const isNativeM1 = caps.engineKind === 'native-m1';
       const tools = [
+        ...(options.openKnowledge && lastSnapshot.capabilities?.researchKnowledge && lastSnapshot.sessionId ? [{id:'knowledge', label:'Research Knowledge', icon:'library', available:true, detail:'Project notes, pinned sources and bot memory.',action:'knowledge'}] : []),
         ...(lastSnapshot.capabilities?.engineeringRuns && options.openEngineering && lastSnapshot.projectId ? [{
           id: 'engineering', label: 'Engineering workspace', icon: 'cpu', available: true,
           detail: 'Run engineering analyses with project inputs.', action: 'engineering'
@@ -19919,7 +19928,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         { id: 'terminal', label: 'Terminal', icon: 'terminal', available: false, detail: 'Interactive command execution.' },
         { id: 'device', label: 'Device', icon: 'smartphone', available: caps.device, detail: 'Connect a workspace device.', action: 'surface:device' },
         { id: 'computer-use', label: 'Computer Use', icon: 'mouse-pointer-click', available: caps.computerUse, detail: 'Observe and control an approved application.' },
-        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', available: caps.codeMode, detail: 'Compose verified tool calls in an isolated runtime.' },
+        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', available: caps.codeMode, detail: 'Run project analysis in an isolated runtime.', action: options.openCodeMode ? 'code-mode' : 'none' },
         { id: 'mcp', label: 'MCP Servers', icon: 'plug', available: caps.mcp, detail: 'Inspect server registrations and project grants.', action: 'settings:tools' },
         { id: 'plugins', label: 'Plugins', icon: 'package', available: caps.plugins, detail: 'Inspect installed packages and permissions.', action: 'settings:tools' },
         { id: 'skills', label: 'Skills', icon: 'sparkles', available: caps.skills || Boolean(lastSnapshot.capabilities?.extensions), detail: 'Inspect the skills enabled for this project.', action: options.openExtensions ? 'extensions' : 'settings:tools' }
@@ -20113,7 +20122,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const toolBtn = event.target.closest('[data-art-tool-nav]');
       if (toolBtn && !toolBtn.disabled && root.contains(toolBtn)) {
         const target = toolBtn.dataset.artToolNav;
-        if (target === 'engineering') options.openEngineering?.(toolBtn);
+        if (target === 'knowledge') options.openKnowledge?.();
+        else if (target === 'code-mode') options.openCodeMode?.();
+        else if (target === 'engineering') options.openEngineering?.(toolBtn);
         else if (target === 'extensions') options.openExtensions?.(toolBtn);
         else if (target.startsWith('surface:')) options.openSurface?.(target.slice(8), toolBtn);
         else if (target.startsWith('settings:')) options.openSettings?.(target.slice(9));
@@ -20281,7 +20292,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         'cmd:settings-appearance': 'openSettings', 'cmd:toggle-theme': 'toggleTheme',
         'cmd:toggle-left': 'toggleLeft', 'cmd:toggle-expand': 'toggleExpand'
       };
-      const available = list.filter(item => typeof options[handlers[item.id]] === 'function');
+      const available = list.filter(item => typeof options[handlers[item.id]] === 'function' &&
+        (item.id !== 'cmd:knowledge' || caps.engineKind !== 'native-m1' || snap.capabilities?.researchKnowledge && (snap.sessionId || snap.selectedSessionId)));
+      if (snap.capabilities?.code_mode && (snap.sessionId || snap.selectedSessionId) && options.openCodeMode) {
+        available.push({id:'cmd:code-mode',group:'Tools',label:'Code Mode',hint:'Run a project analysis',keywords:'analysis python',icon:'code-2',run:options.openCodeMode});
+      }
       if (snap.capabilities?.engineeringRuns && (snap.projectId || snap.selectedProjectId) && options.openEngineering) {
         available.push({ id: 'cmd:engineering', group: 'Tools', label: 'Engineering workspace',
           hint: 'Run a project analysis', keywords: 'circuit simulation measurement', icon: 'cpu', run: options.openEngineering });
@@ -21000,7 +21015,14 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
  function drawChart(){const el=q('#ac-response-chart');if(!el||q('#ac-research-panel').hidden||q('#ac-research-slot').hidden||q('#ac-view-results').hidden||q('#ac-result-response').hidden)return;const W=Math.max(230,Math.round(el.clientWidth||360)),H=220,L=42,R=22,T=25,B=42,pw=W-L-R,ph=H-T-B;const X=f=>L+(Math.log10(f)-1)/4*pw,Y=g=>T-g/40*ph;let line='',theory='';const fc=1/(2*Math.PI*1000*100e-9);for(let i=0;i<=120;i++){const f=10**(1+i/30),prefix=i?'L':'M';line+=prefix+X(f).toFixed(2)+' '+Y(-10*Math.log10(1+(f/1592)**2)).toFixed(2)+' ';theory+=prefix+X(f).toFixed(2)+' '+Y(-10*Math.log10(1+(f/fc)**2)).toFixed(2)+' ';}let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Example RC frequency response: approximately minus 3 decibels at 1.592 kilohertz"><title>RC frequency response · example</title>';for(const g of [0,-10,-20,-30,-40])svg+='<line x1="'+L+'" y1="'+Y(g)+'" x2="'+(W-R)+'" y2="'+Y(g)+'" stroke="#e8e6dc" stroke-width=".7"/><text x="'+(L-9)+'" y="'+(Y(g)+4)+'" text-anchor="end" font-size="11" fill="#8d806c" font-family="Arial">'+g+'</text>';for(const [f,l] of (W<330?[[10,'10'],[1000,'1k'],[100000,'100k']]:[[10,'10'],[100,'100'],[1000,'1k'],[10000,'10k'],[100000,'100k']]))svg+='<text x="'+X(f)+'" y="'+(H-B+19)+'" text-anchor="middle" font-size="11" fill="#8d806c" font-family="Arial">'+l+'</text>';svg+='<text x="8" y="12" font-size="11" fill="#8d806c" font-family="Arial">Gain (dB)</text><text x="'+(W-R)+'" y="'+(H-3)+'" font-size="11" fill="#8d806c" text-anchor="end" font-family="Arial">Frequency (Hz)</text><path d="'+theory+'" fill="none" stroke="#a3a18f" stroke-width="4" opacity=".4"/><path d="'+line+'" fill="none" stroke="#c96442" stroke-width="2"/><line x1="'+X(1592)+'" x2="'+X(1592)+'" y1="'+T+'" y2="'+(H-B)+'" stroke="#c8bfaa" stroke-dasharray="3 4"/><circle cx="'+X(1592)+'" cy="'+Y(-3.0103)+'" r="3.7" fill="#c96442" stroke="#fff" stroke-width="1.5"/>';const ax=Math.min(X(1592)+7,W-94);svg+='<rect x="'+ax+'" y="'+(Y(-3.0103)+12)+'" width="76" height="29" rx="4" fill="#f3e9dd"/><text x="'+(ax+8)+'" y="'+(Y(-3.0103)+31)+'" font-size="11" fill="#8e624a" font-family="Arial">1.592 kHz</text></svg>';el.innerHTML=svg;}
  function mountDocumentToolbar(){
   recordToolbar?.destroy();
-  recordToolbar=window.AthenaResearchRecords.mountToolbar(q('#ac-document-revisions'),{store:records,documentId:activeDocumentId,icons,toast,onVersion(revision){requestedDocumentVersion=null;renderDocumentRecord();paperPanel?.reload(revision.version);},onExport:downloadDocumentExport});
+  recordToolbar=window.AthenaResearchRecords.mountToolbar(q('#ac-document-revisions'),{store:records,documentId:activeDocumentId,icons,toast,onVersion(revision,doc){requestedDocumentVersion=revision.version;showManuscriptEdition(doc,revision);renderDocumentRecord();paperPanel?.reload(revision.version);},onExport:downloadDocumentExport});
+ }
+ function showManuscriptEdition(doc,edition){
+  const scope=workspaceStore.getState();
+  paperStudio?.selectEdition?.(edition.persistence==='host'?{
+   projectId:doc.projectId,sessionId:scope.sessionId,documentId:doc.documentId,version:edition.version,
+   title:edition.title||doc.title,text:edition.text,evidence:edition.evidence,review:edition.review
+  }:null);
  }
  async function openDocument(selection={}){
   state.documentEditing=false;q('#ac-document-editor').hidden=true;q('#ac-editor-label').hidden=true;q('#ac-document').hidden=false;q('#ac-edit-manuscript').innerHTML='<i data-lucide="pencil" aria-hidden="true"></i>Edit';
@@ -21012,11 +21034,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
    if(!doc && !selection.documentId)return;
    if(!doc||requestedDocumentVersion&&!doc.versions.some(item=>item.version===requestedDocumentVersion))await records.loadDocument(activeDocumentId,requestedDocumentVersion||undefined);
    if(id!==activeDocumentId||version!==requestedDocumentVersion||project!==activeProjectId||session!==workspaceStore.getState().sessionId)return;
-   if(requestedDocumentVersion)records.selectVersion(activeDocumentId,requestedDocumentVersion);
-   const loaded=records.getDocument(id),edition=loaded?.versions.find(item=>item.version===loaded.selectedVersion);
+   const loaded=records.getDocument(id),edition=loaded?.versions.find(item=>item.version===(requestedDocumentVersion||loaded.selectedVersion));
    if(selection.documentId&&edition?.persistence==='host'){
-    paperStudio?.selectEdition?.({projectId:project,sessionId:session,documentId:id,version:edition.version,
-     title:loaded.title||id,text:edition.text,evidence:edition.evidence,review:edition.review});
+    requestedDocumentVersion=edition.version;
+    records.selectVersion(id,edition.version);
+    showManuscriptEdition(loaded,edition);
    }
   }catch(error){toast(String(error.message||error));}
   renderDocumentRecord();
@@ -21649,7 +21671,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
  records=window.AthenaResearchRecords.create({projectId:'project-rc',onError:error=>toast(String(error.message||error))});
  if(!hosted)records.ensureDocument({documentId:'research-note',title:'RC low-pass filter: frequency response validation',text:note,version:'1',originalSample:true,evidence:[{sourceId:'baseline.cir',version:'1'}]});
  surfaces=window.AthenaSurfaces.mount(q('#ac-surface-slot'),{files,icons,toast,onResearch:tab=>openPanel(tab||'results'),onWorkspace:(view,selection)=>openWorkspace(view,selection),onAgents:()=>openWorkspace('timeline'),onClose:()=>closePanel()});
- workspaceViews=window.AthenaWorkspaceViews.mount(q('#ac-workbench-slot'),{store:workspaceStore,records,icons,toast,onNavigate:(view,selection)=>openWorkspace(view,selection),onApproval:openApproval});
+ workspaceViews=window.AthenaWorkspaceViews.mount(q('#ac-workbench-slot'),{store:workspaceStore,records,icons,toast,onNavigate:(view,selection)=>openWorkspace(view,selection),onApproval:openApproval,onResearchRecords:()=>{const snapshot=workspaceStore.getState();updateResearchLinks(snapshot);hyraWorkspace?.update(snapshot);}});
  knowledge=window.AthenaKnowledge.mount(q('#ac-knowledge-slot'),{icons,toast,hosted,onUseSource(item){
   const snippet='['+item.title+']'+(item.metadata?.persistence==='host'?' · sourceId '+item.id+' · version '+item.metadata.sourceVersion:'')+'\n'+String(item.excerpt||'');
   composer.setValue((composer.getValue().trim()?composer.getValue()+'\n\n':'')+snippet);

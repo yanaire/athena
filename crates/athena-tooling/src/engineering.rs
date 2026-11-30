@@ -55,7 +55,16 @@ pub async fn measure_rc_low_pass(
         return Err(cancelled());
     }
     let program = installed().ok_or_else(unavailable)?;
-    let program_sha256 = program_hash(&program)?;
+    simulate(&program, input, netlist, cancel).await
+}
+
+async fn simulate(
+    program: &Path,
+    input: RcInput,
+    netlist: String,
+    cancel: CancellationToken,
+) -> Result<RcMeasurement, EngineError> {
+    let program_sha256 = program_hash(program)?;
     let workspace = tempfile::Builder::new()
         .prefix("athena-ngspice-")
         .tempdir()
@@ -219,6 +228,31 @@ fn failed() -> EngineError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires an installed ngspice or a verified test package binary"]
+    async fn real_cutoff_frequency() {
+        let program = std::env::var_os("ATHENA_TEST_NGSPICE")
+            .map(PathBuf::from)
+            .or_else(installed)
+            .expect("ngspice test binary");
+        let input = RcInput {
+            resistance_ohms: 1000.0,
+            capacitance_farads: 1e-6,
+            frequency_hz: 1.0 / (2.0 * std::f64::consts::PI * 0.001),
+        };
+        let result = simulate(
+            &program,
+            input,
+            netlist(input).unwrap(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!((result.gain_volts_per_volt - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-8);
+        assert!((result.phase_degrees + 45.0).abs() < 1e-8);
+        println!("{}", serde_json::to_string(&result).unwrap());
+    }
 
     #[test]
     fn rejects_invalid_inputs_and_missing_or_duplicate_measurements() {

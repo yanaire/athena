@@ -129,16 +129,72 @@ fn provisioning_is_idempotent_and_direct_sessions_survive_profile_removal() {
         .open_bot_session("first", "paper-explorer", 1, "unused")
         .unwrap();
     assert_eq!(again.sessions.len(), 1);
+    assert!(store
+        .require_session_lead("first", "direct-a", None)
+        .is_err());
+    assert!(store
+        .require_session_lead("first", "direct-a", Some("research-verifier"))
+        .is_err());
+    store
+        .require_session_lead("first", "direct-a", Some("paper-explorer"))
+        .unwrap();
     store.retire_bot("first", "paper-explorer", 1).unwrap();
     drop(store);
     let store = DesktopStore::open_existing(&path).unwrap();
     store.ensure_default_team("first").unwrap();
-    assert_eq!(store.bots("first").unwrap().len(), 3);
+    assert_eq!(store.bots("first").unwrap().len(), 4);
+    assert_eq!(store.bot("first", "chief").unwrap().role, BotRole::Overall);
+    assert_eq!(
+        store.retire_bot("first", "chief", 1).unwrap_err().code,
+        "reserved_bot"
+    );
     assert!(store
         .open_bot_session("first", "paper-explorer", 2, "unused")
         .is_err());
     store.require_session("first", "direct-a").unwrap();
     store.ensure_default_team("second").unwrap();
-    assert_eq!(store.bots("second").unwrap().len(), 4);
+    assert_eq!(store.bots("second").unwrap().len(), 5);
     assert!(store.require_session("second", "direct-a").is_err());
+}
+
+#[test]
+fn project_model_selection_is_bound_to_the_approved_provider_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("private/native.db");
+    let db = athena_storage::DesktopStore::open(&path, None).unwrap();
+    db.create_project("project", "Project").unwrap();
+    db.create_session("project", "session", "Session").unwrap();
+    db.select_model("project", "shared-name", true).unwrap();
+    assert_eq!(
+        db.bound_session_model("project", "session", "ollama-local", true)
+            .unwrap(),
+        ("shared-name".into(), true)
+    );
+    assert_eq!(
+        db.bound_session_model("project", "session", "hosted", false)
+            .unwrap_err()
+            .code,
+        "model_binding_changed"
+    );
+    db.select_bound_model("project", "shared-name", false, Some("hosted"))
+        .unwrap();
+    drop(db);
+    let db = athena_storage::DesktopStore::open_existing(&path).unwrap();
+    assert_eq!(
+        db.bound_session_model("project", "session", "other-origin", false)
+            .unwrap_err()
+            .code,
+        "model_binding_changed"
+    );
+    assert_eq!(
+        db.bound_session_model("project", "session", "ollama-local", true)
+            .unwrap_err()
+            .code,
+        "model_binding_changed"
+    );
+    assert_eq!(
+        db.bound_session_model("project", "session", "hosted", false)
+            .unwrap(),
+        ("shared-name".into(), false)
+    );
 }

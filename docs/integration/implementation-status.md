@@ -23,11 +23,20 @@ The operator stages a condition-labelled EMG CSV through the native file picker,
 
 | Area | Current boundary |
 | --- | --- |
-| Providers | Local Ollama has live inference evidence. The native catalog baseline has 43 legacy provider IDs and 1,698 static entries. Hosted protocol fixtures and authenticated account acceptance are tracked separately in the [provider matrix](../native-engine/provider-matrix.md). |
-| Tool execution | Scoped MCP, bounded WASI Python and QuickJS, local engineering procedures and pinned declarative skills exist. Arbitrary external extensions, general Jupyter and application-wide desktop control still require implementation and host acceptance. |
-| Browser | The Rust desktop opens approved public references in the system browser. Unattended DOM navigation, document acquisition and cross-app user takeover are outstanding. |
-| Memory and scheduling | Research Books, reminders and recurring numeric measurements are durable. The native scheduler works while Athena runs. General autonomous scheduling and a background service are outstanding. |
+| Providers | Local Ollama has live inference evidence. The native catalog baseline has 43 legacy provider IDs and 1,698 static entries. A trusted startup configuration selects one of 14 adapters or adapter aliases for desktop chat. Model selections are bound to the provider endpoint. Local-only limits disallow metered API calls. Hosted protocol fixtures and authenticated account acceptance are tracked separately in the [provider matrix](../native-engine/provider-matrix.md). |
+| Tool execution | The desktop can run a reviewed Python script or QuickJS Code Mode body over a single pinned CSV in the bundled WASI runtime. It publishes source, output and grant provenance. Scoped MCP and pinned declarative skills also have native implementations. Arbitrary external extensions, general Jupyter and application-wide desktop control still require implementation and host acceptance. |
+| Browser | The desktop opens approved public references and can acquire a bounded PDF from a recognized public literature host after confirmation. It publishes the file and acquisition record together. Unattended DOM navigation, general harvesting and cross-app user takeover remain outstanding. |
+| Memory and scheduling | Research Books, searchable project and bot notes, pinned sources, reminders and recurring numeric measurements are durable. The native scheduler works while Athena runs. General autonomous scheduling and a background service are outstanding. |
 | Data migration | WAL-aware backup, read-only Pi archives, selected complete text branches, recovery and guarded undo have separate coverage. Whole-project migration of private credentials, MCP grants, plugins, assets and all branched histories remains open. [Migration instructions](../native-engine/migration-plan.md) |
 | Distribution | A dual-engine package is eligible for candidate testing. Changing the default and removing the legacy sidecar depend on supported-OS acceptance, real accounts, release signing and recovery evidence. |
 
 See the [acceptance report](acceptance-report.md) for measurements, test scope, artifacts and the release decision.
+
+## Upstream review regression coverage
+
+| Review | Verification on the integration branch |
+| --- | --- |
+| #42 knowledge and manuscript status | The knowledge view reads the store’s sources. The manuscript stage requires actual completed evidence. |
+| #42 focus and editing | The palette and Settings coordinate keyboard focus, scheduler drafts survive updates and closing the expanded manuscript restores the conversation. |
+| #43 nested Markdown | Blockquotes have a recursion limit and escaped overflow. The same renderer handles streamed and restored text. |
+| #43 SQLite backup | The original records schema is accepted with or without the later optional index. WAL, source immutability and unsupported schemas have regression tests. |

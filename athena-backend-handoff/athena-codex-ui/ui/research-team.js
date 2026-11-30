@@ -228,11 +228,16 @@
       : !caps.connected || caps.multiBotDelegation);
     const effectiveMode = () => modeAvailable(mode) ? mode : 'single';
     const allBots = () => {
-      if (managedBots()) return [BUILTIN_BOTS[0], ...(lastSnapshot.bots || []).map(bot => ({
-        ...bot, nativeProfile: true,
-        role: ({ reviewer: 'reviewer', worker: 'analyst', mission: 'researcher', overall: 'researcher' })[bot.role],
-        profileRole: bot.role
-      }))];
+      if (managedBots()) {
+        const profiles = lastSnapshot.bots || [];
+        const chief = profiles.find(bot => bot.id === 'chief');
+        const roster = [{...BUILTIN_BOTS[0], ...chief, role:'researcher', profileRole:'overall', builtIn:true, nativeProfile:!!chief}];
+        for (const bot of profiles.filter(profile => profile.id !== 'chief')) {
+          roster.push({...bot, nativeProfile:true, profileRole:bot.role,
+            role:({reviewer:'reviewer',worker:'analyst',mission:'researcher',overall:'researcher'})[bot.role]});
+        }
+        return roster;
+      }
       return currentCaps().engineKind === 'native-m1' ? [BUILTIN_BOTS[0]] : [...BUILTIN_BOTS, ...customBots];
     };
 
@@ -484,6 +489,7 @@
       const caps = currentCaps();
       const isNativeM1 = caps.engineKind === 'native-m1';
       const tools = [
+        ...(options.openKnowledge && lastSnapshot.capabilities?.researchKnowledge && lastSnapshot.sessionId ? [{id:'knowledge', label:'Research Knowledge', icon:'library', available:true, detail:'Project notes, pinned sources and bot memory.',action:'knowledge'}] : []),
         ...(lastSnapshot.capabilities?.engineeringRuns && options.openEngineering && lastSnapshot.projectId ? [{
           id: 'engineering', label: 'Engineering workspace', icon: 'cpu', available: true,
           detail: 'Run engineering analyses with project inputs.', action: 'engineering'
@@ -494,7 +500,7 @@
         { id: 'terminal', label: 'Terminal', icon: 'terminal', available: false, detail: 'Interactive command execution.' },
         { id: 'device', label: 'Device', icon: 'smartphone', available: caps.device, detail: 'Connect a workspace device.', action: 'surface:device' },
         { id: 'computer-use', label: 'Computer Use', icon: 'mouse-pointer-click', available: caps.computerUse, detail: 'Observe and control an approved application.' },
-        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', available: caps.codeMode, detail: 'Compose verified tool calls in an isolated runtime.' },
+        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', available: caps.codeMode, detail: 'Run project analysis in an isolated runtime.', action: options.openCodeMode ? 'code-mode' : 'none' },
         { id: 'mcp', label: 'MCP Servers', icon: 'plug', available: caps.mcp, detail: 'Inspect server registrations and project grants.', action: 'settings:tools' },
         { id: 'plugins', label: 'Plugins', icon: 'package', available: caps.plugins, detail: 'Inspect installed packages and permissions.', action: 'settings:tools' },
         { id: 'skills', label: 'Skills', icon: 'sparkles', available: caps.skills || Boolean(lastSnapshot.capabilities?.extensions), detail: 'Inspect the skills enabled for this project.', action: options.openExtensions ? 'extensions' : 'settings:tools' }
@@ -688,7 +694,9 @@
       const toolBtn = event.target.closest('[data-art-tool-nav]');
       if (toolBtn && !toolBtn.disabled && root.contains(toolBtn)) {
         const target = toolBtn.dataset.artToolNav;
-        if (target === 'engineering') options.openEngineering?.(toolBtn);
+        if (target === 'knowledge') options.openKnowledge?.();
+        else if (target === 'code-mode') options.openCodeMode?.();
+        else if (target === 'engineering') options.openEngineering?.(toolBtn);
         else if (target === 'extensions') options.openExtensions?.(toolBtn);
         else if (target.startsWith('surface:')) options.openSurface?.(target.slice(8), toolBtn);
         else if (target.startsWith('settings:')) options.openSettings?.(target.slice(9));

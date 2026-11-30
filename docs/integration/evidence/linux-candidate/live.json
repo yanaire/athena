@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "captured_at_utc": "2026-11-30T13:00:29+00:00",
+  "revision_both_engines": "4d8250d7c2a5851d43aeb57d022d179322333af4",
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "node": "v24.22.3",
+  "pi_coding_agent": "1.6.0",
+  "native_build": "cargo build --release --offline --locked -p athena-cli",
+  "native_binary_sha256": "094808e329f5e51b89e5252b06977a26b9513fd4ba16b5bbda07c3baea1de9fb",
+  "ollama": {
+    "version": "0.12.3",
+    "host": "127.0.0.1:14321",
+    "model": "qwen3:0.6b",
+    "model_digest": "3859d8a44958ad680f3e736811143dc28946a9e2741f2bb25146309fba6b988e",
+    "quantization": "Q4_K_M",
+    "resident_after_warmup": true
+  },
+  "canonical_upstream_request": {
+    "model": "qwen3:0.6b",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Respond with exactly this plain-text sentence and nothing else: Athena benchmark marker 47291."
+      }
+    ],
+    "stream": true,
+    "think": false,
+    "keep_alive": "10m",
+    "truncate": false,
+    "shift": false,
+    "options": {
+      "temperature": 0,
+      "seed": 47291,
+      "num_predict": 48,
+      "num_ctx": 2048
+    }
+  },
+  "method": [
+    "One discarded live warmup and exact restore per engine, then alternating sequential fresh-process pairs.",
+    "Both engines use the same loopback relay and identical Ollama /api/chat request bytes. The relay removes client-specific system prompts and tool definitions, passes upstream NDJSON to native, and converts real chunks to compatible SSE for Pi.",
+    "Launch latency starts immediately before spawning the CLI or existing Pi session driver and ends when its first non-whitespace text event is read on stdout.",
+    "Warm first content starts before the relay dispatches the real upstream HTTP request and ends when it reads the first nonempty assistant content line. It includes loopback HTTP and server handling. The wire exposes content chunks, so the measurement does not isolate single-token generation.",
+    "Both fresh replay processes returned exact answer bytes with no inference request. Native also reproduced its full live NDJSON byte-for-byte.",
+    "One machine and text-only prompt, resident Ollama with prompt-cache reuse permitted, and warm OS caches. The harness runs turns sequentially; background system activity is uncontrolled. Relay timings do not represent full desktop startup, cold model load, or general provider performance."
+  ],
+  "warmups_excluded": [
+    {
+      "engine": "native",
+      "launch_to_visible_ms": 1286.226,
+      "launch_to_ollama_dispatch_ms": 94.523,
+      "warm_ollama_to_first_content_ms": 1188.068,
+      "relay_first_visible_to_stdout_ms": 3.636,
+      "ollama_load_ms": 755.576,
+      "prompt_tokens_reported": 33,
+      "output_tokens_reported": 13,
+      "text_sha256": "dec525bec759760a95623689625d9288fa57badcd8213e0d88badfc017969320",
+      "original_system_messages": 1,
+      "original_tools": 0,
+      "replay_exact": true
+    },
+    {
+      "engine": "legacy",
+      "launch_to_visible_ms": 2129.9,
+      "launch_to_ollama_dispatch_ms": 1928.132,
+      "warm_ollama_to_first_content_ms": 188.24,
+      "relay_first_visible_to_stdout_ms": 13.528,
+      "ollama_load_ms": 120.331,
+      "prompt_tokens_reported": 33,
+      "output_tokens_reported": 13,
+      "text_sha256": "dec525bec759760a95623689625d9288fa57badcd8213e0d88badfc017969320",
+      "original_system_messages": 1,
+      "original_tools": 1,
+      "replay_exact": true
+    }
+  ],
+  "paired_trials": 3,
+  "medians_ms": {
+    "native": {
+      "launch_to_visible_ms": 236.857,
+      "launch_to_ollama_dispatch_ms": 105.265,
+      "warm_ollama_to_first_content_ms": 115.308,
+      "relay_first_visible_to_stdout_ms": 12.496,
+      "ollama_load_ms": 70.84
+    },
+    "legacy": {
+      "launch_to_visible_ms": 1778.642,
+      "launch_to_ollama_dispatch_ms": 1673.628,
+      "warm_ollama_to_first_content_ms": 128.056,
+      "relay_first_visible_to_stdout_ms": 17.475,
+      "ollama_load_ms": 82.756
+    }
+  },
+  "observed_answers": [
+    "Athena benchmark marker 47291."
+  ],
+  "samples": [
+    {
+      "pair": 1,
+      "engine": "native",
+      "launch_to_visible_ms": 177.682,
+      "launch_to_ollama_dispatch_ms": 63.933,
+      "warm_ollama_to_first_content_ms": 110.973,
+      "relay_first_visible_to_stdout_ms": 2.777,
+      "ollama_load_ms": 70.84,
+      "prompt_tokens_reported": 33,
+      "output_tokens_reported": 13,
+      "text_sha256": "dec525bec759760a95623689625d9288fa57badcd8213e0d88badfc017969320",
+      "original_system_messages": 1,
+      "original_tools": 0,
+      "replay_exact": true
+    },
+    {
+      "pair": 1,
+      "engine": "legacy",
+      "launch_to_visible_ms": 1778.642,
+      "launch_to_ollama_dispatch_ms": 1673.628,
+      "warm_ollama_to_first_content_ms": 96.508,
+      "relay_first_visible_to_stdout_ms": 8.507,
+      "ollama_load_ms": 60.971,
+      "prompt_tokens_reported": 33,
+      "output_tokens_reported": 13,
+      "text_sha256": "dec525bec759760a95623689625d9288fa57badcd8213e0d88badfc017969320",
+      "original_system_messages": 1,
+      "original_tools": 1,
+      "replay_exact": true
+    },
+    {
+      "pair": 2,
+      "engine": "legacy",
+      "launch_to_visible_ms": 2011.345,
+      "launch_to_ollama_dispatch_ms": 1865.814,
+      "warm_ollama_to_first_content_ms": 128.056,
+      "relay_first_visible_to_stdout_ms": 17.475,
+      "ollama_load_ms": 82.756,
+      "prompt_tokens_reported": 33,
+      "output_tokens_reported": 13,
+      "text_sha256": "dec525bec759760a95623689625d9288fa57badcd8213e0d88badfc017969320",
+      "original_system_messages": 1,
+      "original_tools": 1,
+      "replay_exact": true
+    },
+    {
+      "pair": 2,
+      "engine": "native",
+      "launch_to_visible_ms": 288.706,
+      "launch_to_ollama_dispatch_ms": 105.265,
+      "warm_ollama_to_first_content_ms": 159.361,
+      "relay_first_visible_to_stdout_ms": 24.08,
+      "ollama_load_ms": 93.067,
+      "prompt_tokens_reported": 33,
+      "output_tokens_reported": 13,
+      "text_sha256": "dec525bec759760a95623689625d9288fa57badcd8213e0d88badfc017969320",
+      "original_system_messages": 1,
+      "original_tools": 0,
+      "replay_exact": true
+    },
+    {
+      "pair": 3,
+      "engine": "native",
+      "launch_to_visible_ms": 236.857,
+      "launch_to_ollama_dispatch_ms": 109.053,
+      "warm_ollama_to_first_content_ms": 115.308,
+      "relay_first_visible_to_stdout_ms": 12.496,
+      "ollama_load_ms": 68.039,
+      "prompt_tokens_reported": 33,
+      "output_tokens_reported": 13,
+      "text_sha256": "dec525bec759760a95623689625d9288fa57badcd8213e0d88badfc017969320",
+      "original_system_messages": 1,
+      "original_tools": 0,
+      "replay_exact": true
+    },
+    {
+      "pair": 3,
+      "engine": "legacy",
+      "launch_to_visible_ms": 1776.179,
+      "launch_to_ollama_dispatch_ms": 1511.829,
+      "warm_ollama_to_first_content_ms": 223.113,
+      "relay_first_visible_to_stdout_ms": 41.237,
+      "ollama_load_ms": 106.42,
+      "prompt_tokens_reported": 33,
+      "output_tokens_reported": 13,
+      "text_sha256": "dec525bec759760a95623689625d9288fa57badcd8213e0d88badfc017969320",
+      "original_system_messages": 1,
+      "original_tools": 1,
+      "replay_exact": true
+    }
+  ]
+}

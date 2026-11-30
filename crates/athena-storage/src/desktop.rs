@@ -31,6 +31,8 @@ impl DesktopStore {
                 .map_err(sql_error)?;
             tx.execute_batch(include_str!("bots.sql"))
                 .map_err(sql_error)?;
+            tx.execute_batch(include_str!("knowledge.sql"))
+                .map_err(sql_error)?;
             tx.execute_batch(include_str!("extensions.sql"))
                 .map_err(sql_error)?;
             tx.commit().map_err(sql_error)?;
@@ -163,6 +165,34 @@ impl DesktopStore {
         Ok(())
     }
 
+    /// A dedicated bot conversation is bound to its registered lead on every admission.
+    pub fn require_session_lead(
+        &self,
+        project: &str,
+        session: &str,
+        lead: Option<&str>,
+    ) -> Result<()> {
+        self.require_writable_session(project, session)?;
+        let expected: Option<String> = self
+            .0
+            .state()?
+            .db
+            .query_row(
+                "SELECT bot FROM bot_sessions WHERE project=?1 AND session=?2",
+                params![project, session],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql_error)?;
+        if expected.as_deref().is_some_and(|owner| Some(owner) != lead) {
+            return Err(EngineError::new(
+                "wrong_session_actor",
+                "This direct conversation belongs to another bot.",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn require_writable_session(&self, project: &str, session: &str) -> Result<()> {
         self.require_session(project, session)?;
         let state = self.0.state()?;
@@ -218,19 +248,6 @@ impl DesktopStore {
         accept_legacy: bool,
     ) -> Result<(String, bool)> {
         self.read_model(project, session, Some((binding, accept_legacy)))
-    }
-
-    pub fn project_model_binding(&self, project: &str) -> Result<Option<String>> {
-        self.0
-            .state()?
-            .db
-            .query_row(
-                "SELECT binding FROM desktop_model_bindings WHERE project=?1",
-                [project],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(sql_error)
     }
 
     fn read_model(
@@ -374,7 +391,10 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
         )
         .map_err(sql_error)?;
     let mut projects = tx
-        .prepare("SELECT id,name,model,model_tools FROM desktop_projects ORDER BY seq")
+        .prepare(
+            "SELECT p.id,p.name,p.model,p.model_tools,b.binding FROM desktop_projects p
+                  LEFT JOIN desktop_model_bindings b ON b.project=p.id ORDER BY p.seq",
+        )
         .map_err(sql_error)?;
     let projects = projects
         .query_map([], |row| {
@@ -383,6 +403,7 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
                 name: row.get(1)?,
                 model: row.get(2)?,
                 model_tools: row.get(3)?,
+                model_binding: row.get(4)?,
             })
         })
         .map_err(sql_error)?
