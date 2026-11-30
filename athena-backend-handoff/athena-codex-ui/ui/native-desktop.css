@@ -1,0 +1,15 @@
+/* Native mode mounts only the live research workspace. */
+#athena-codex[data-native-desktop] .ac-research-panel { grid-template-rows: auto minmax(0, 1fr); }
+#athena-codex[data-native-desktop] .ac-panel-heading { flex-wrap: wrap; }
+#athena-codex[data-native-desktop] .ac-project-label.ac-selected { color: var(--ac-text); font-weight: 650; }
+#athena-codex .ac-native-model {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+#athena-codex .ac-native-model .ac-select { width: min(220px, 100%); min-width: 0; margin: 0; }
+#athena-codex .ac-native-empty { margin: 24px auto; color: var(--ac-muted); text-align: center; }
+#athena-codex .ac-native-rounds { padding-inline-start: 22px; margin: 12px 0; }
+#athena-codex .ac-native-rounds li + li { margin-top: 12px; }
+#athena-codex .ap-native-receipt { margin-block: 8px; white-space: normal; }
+#athena-codex[data-native-desktop] #ac-pi-statuses > :last-child { margin-inline-start: 10px; }

@@ -1,0 +1,263 @@
+// Opens the packaged Tauri entry with a controlled invoke/listen boundary.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+
+const frontend = new URL('../../../src-tauri/frontend/', import.meta.url);
+const { app } = JSON.parse(await readFile(new URL('../tauri.conf.json', frontend), 'utf8'));
+const assets = new Map(await Promise.all([
+  ['native.html', 'text/html'], ['native-assets/workspace.js', 'text/javascript'], ['native-assets/workspace.css', 'text/css']
+].map(async ([name, type]) => ['/' + name, { type, bytes: await readFile(new URL(name, frontend)) }])));
+const entry = 'https://athena-native.test/native.html';
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  await page.route('https://athena-native.test/**', async route => {
+    const asset = assets.get(new URL(route.request().url()).pathname);
+    if (!asset) await route.fulfill({ status: 404 });
+    else await route.fulfill({ contentType: asset.type, headers: { 'Content-Security-Policy': app.security.csp }, body: asset.bytes });
+  });
+  const failures = [];
+  const commands = [];
+  const projects = [];
+  const sessions = [];
+  const journals = new Map();
+  let selectedProjectId = null, selectedSessionId = null, active = null, runCount = 0, denyCancelOnce = false;
+  let eventCallbackCount = 0;
+  const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true };
+  const snapshot = () => ({
+    engineKind: 'native', capabilities: caps, projects, sessions: sessions.filter(item => item.projectId === selectedProjectId),
+    selectedProjectId, selectedSessionId
+  });
+  function sessionFor(projectId, sessionId) {
+    const session = sessions.find(item => item.id === sessionId && item.projectId === projectId);
+    assert.ok(session, 'Source invoked an out-of-scope operation');
+    return session;
+  }
+  const publish = (projectId, event) => page.evaluate(({ projectId, event }) => window.testNativeEvent({ projectId, event }), { projectId, event });
+  const append = (kind, payload, scope = active) => {
+    const events = journals.get(scope.sessionId);
+    const event = { version: 1, run_id: scope.runId, task_id: scope.taskId ?? scope.runId, bot_id: scope.botId ?? 'chief', session_id: scope.sessionId, seq: events.length + 1, kind, payload };
+    events.push(event);
+    return event;
+  };
+  const emit = (kind, payload, scope = active) => publish(scope.projectId, append(kind, payload, scope));
+  await page.exposeFunction('testNativeListen', (event, options) => {
+    assert.equal(event, 'athena-native-event');
+    assert.deepEqual(options, { target: { kind: 'WebviewWindow', label: 'native' } });
+    eventCallbackCount++;
+  });
+  await page.exposeFunction('testNativeCommand', async (command, args) => {
+    commands.push([command, args]);
+    switch (command) {
+      case 'native_bootstrap': return snapshot();
+      case 'native_list_models': return ['Athena Stats', 'Athena Text'];
+      case 'native_create_project': {
+        const item = { id: 'project-' + (projects.length + 1), name: args.name, model: null, modelTools: false };
+        projects.push(item);
+        selectedProjectId = item.id;
+        selectedSessionId = null;
+        return snapshot();
+      }
+      case 'native_select_project':
+        assert.ok(projects.some(item => item.id === args.projectId));
+        selectedProjectId = args.projectId;
+        selectedSessionId = sessions.filter(item => item.projectId === selectedProjectId).at(-1)?.id ?? null;
+        return snapshot();
+      case 'native_create_session': {
+        assert.equal(args.projectId, selectedProjectId);
+        const item = { id: 'session-' + (sessions.length + 1), projectId: args.projectId, name: args.name };
+        sessions.push(item);
+        journals.set(item.id, []);
+        selectedSessionId = item.id;
+        return snapshot();
+      }
+      case 'native_select_session':
+        assert.equal(args.projectId, selectedProjectId);
+        sessionFor(args.projectId, args.sessionId);
+        selectedSessionId = args.sessionId;
+        return snapshot();
+      case 'native_select_model': {
+        assert.equal(args.projectId, selectedProjectId);
+        const project = projects.find(item => item.id === args.projectId);
+        project.model = args.model;
+        project.modelTools = args.model === 'Athena Stats';
+        return snapshot();
+      }
+      case 'native_replay': {
+        sessionFor(args.projectId, args.sessionId);
+        const events = journals.get(args.sessionId);
+        const highWater = args.through ?? events.length;
+        assert.ok(args.after <= highWater && highWater <= events.length);
+        return { highWater, events: events.slice(args.after, Math.min(highWater, args.after + 128)) };
+      }
+      case 'native_send': {
+        sessionFor(args.projectId, args.sessionId);
+        assert.equal(args.projectId, selectedProjectId);
+        assert.equal(args.sessionId, selectedSessionId);
+        if (args.prompt === 'Retain this unsent draft') throw new Error('Controlled admission failure');
+        active = { ...args, runId: 'run-' + ++runCount };
+        const project = projects.find(item => item.id === selectedProjectId);
+        await emit('run.started', { message: { role: 'user', content: args.prompt } });
+        await emit('model.requested', { round: 1, provider: 'ollama', model: project.model });
+        return { runId: active.runId };
+      }
+      case 'native_cancel':
+        assert.deepEqual(args, { projectId: active.projectId, sessionId: active.sessionId, runId: active.runId });
+        if (denyCancelOnce) { denyCancelOnce = false; return false; }
+        await emit('run.cancelled', { code: 'cancelled' });
+        return true;
+      default: throw new Error('Unexpected command ' + command);
+    }
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__TAURI__', { value: {
+      core: { invoke: window.testNativeCommand },
+      event: {
+        async listen(name, callback, options) {
+          await window.testNativeListen(name, options);
+          window.testNativeEvent = payload => callback({ payload });
+          return () => { delete window.testNativeEvent; };
+        }
+      }
+    } });
+  });
+  page.on('pageerror', error => failures.push(error.message));
+  page.on('console', message => { if (message.type() === 'error' && /Content Security Policy/.test(message.text())) failures.push(message.text()); });
+  page.on('request', request => { if (!request.url().startsWith(new URL(entry).origin + '/')) failures.push('External request: ' + request.url()); });
+  const prompt = page.getByRole('textbox', { name: 'Research question or task' });
+  const send = page.getByRole('button', { name: 'Send message' });
+  const cancel = page.getByRole('button', { name: 'Stop response' });
+  const inspector = page.getByRole('navigation', { name: 'Research inspector tabs' });
+  const transcript = page.locator('#ac-pi-transcript');
+  const status = page.locator('#ac-pi-session-status');
+  const openInspector = () => page.getByRole('button', { name: 'Open side view' }).click();
+  const waitFor = async (check, expected) => { await page.waitForFunction(check, expected, { timeout: 6500 }); };
+  const runStatus = value => waitFor(value => document.querySelector('#athena-codex').dataset.runStatus === value, value);
+  const waitText = (locator, text) => locator.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 6500 });
+  const create = async (kind, name) => {
+    await page.getByRole('button', { name: kind === 'Project' ? 'Add project' : 'New research' }).click();
+    await page.getByRole('textbox', { name: kind + ' name' }).fill(name);
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  };
+  const doSend = async value => { await prompt.fill(value); await send.click(); };
+
+  await page.goto(entry);
+  await waitText(page.locator('#ac-live-projects'), 'No projects yet.');
+  assert.equal(await page.locator('#ac-example-projects').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Mention a research bot' }).isVisible(), false);
+  await create('Project', 'Signal lab');
+  await create('Conversation', 'Baseline');
+  const model = page.getByLabel('Project model');
+  await model.selectOption('Athena Stats');
+  await waitFor(() => document.querySelector('#ac-pi-session-status').textContent === 'Local desktop engine');
+
+  await openInspector();
+  assert.equal(await page.getByRole('navigation', { name: 'Research workspace views' }).count(), 0);
+  await inspector.getByRole('button', { name: 'Tools', exact: true }).click();
+  await waitText(page.locator('#ac-inspector-tools-slot'), 'Active model: Athena Stats.');
+  assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Numeric Statistics ToolEnabled/);
+  assert.equal(await page.locator('#ac-inspector-tools-slot [data-art-tool-nav]:not([disabled])').count(), 0);
+  assert.equal(await page.locator('#ac-mode-select option[value="team"]').isDisabled(), true);
+  await inspector.getByRole('button', { name: 'Team', exact: true }).click();
+  await waitText(page.locator('#ac-inspector-team-slot'), 'Single-agent mode (M1)');
+
+  await doSend('Retain this unsent draft');
+  await waitText(page.locator('#ac-pi-statuses'), 'Controlled admission failure');
+  assert.equal(await prompt.inputValue(), 'Retain this unsent draft');
+  await doSend('Calculate the example statistics');
+  await runStatus('running');
+  await waitFor(() => document.querySelector('#ac-prompt-input').value === '');
+  await emit('model.text_delta', { round: 1, text: 'Public <ThI' });
+  await waitText(transcript, 'Public');
+  append('model.text_delta', { round: 1, text: 'nK style=">">hidden clue' });
+  await emit('model.text_delta', { round: 1, text: '</think >**interim**.' });
+  await waitText(transcript, 'interim');
+  assert.doesNotMatch(await transcript.textContent(), /hidden clue|<ThI/);
+
+  await emit('tool.started', { round: 1, id: 'call-a', name: 'descriptive_stats' });
+  append('tool.completed', { round: 1, id: 'call-a', name: 'descriptive_stats', result: { count: 3, min: 10, max: 14, mean: 12 } });
+  await emit('model.turn_completed', { round: 1, tool_calls: 1, usage: { input_tokens: 40, output_tokens: 10 } });
+  await inspector.getByRole('button', { name: 'Flow', exact: true }).click();
+  await waitText(page.locator('#ac-workbench-slot'), 'Descriptive statistics · Completed');
+  await page.getByRole('button', { name: 'Descriptive statistics · Completed' }).click();
+  await waitText(transcript, 'Count 3 · Minimum 10 · Maximum 14 · Mean 12');
+
+  append('model.requested', { round: 2, provider: 'ollama', model: 'Athena Stats' });
+  append('model.text_delta', { round: 2, text: 'Final' });
+  for (let i = 0; i < 130; i++) append('model.text_delta', { round: 2, text: ' ' });
+  await emit('model.text_delta', { round: 2, text: 'answer. [External](https://example.invalid/) ![Remote image](https://example.invalid/image.png)' });
+  await waitText(transcript, 'answer.');
+  assert.equal(await transcript.locator('a, img').count(), 0);
+  const terminal = append('run.completed', { round: 2, tool_calls: 0, usage: { input_tokens: 80, output_tokens: 22 } });
+  await runStatus('succeeded');
+  await publish(active.projectId, terminal);
+  await waitText(page.locator('#ac-workbench-slot'), 'Input tokens 120 · Output tokens 32');
+  assert.ok(commands.some(([name, args]) => name === 'native_replay' && args.through !== undefined));
+  assert.equal(await transcript.locator('[data-role="user"]').count(), 1);
+  await inspector.getByRole('button', { name: 'Results', exact: true }).click();
+  await waitText(page.locator('#ac-workbench-slot'), 'No published artifacts in this conversation.');
+
+  await create('Conversation', 'Follow-up');
+  await doSend('Cancel this partial answer');
+  await emit('model.text_delta', { round: 1, text: 'Partial answer remains visible.' });
+  await emit('tool.started', { round: 1, id: 'call-a', name: 'descriptive_stats' });
+  await waitText(transcript, 'Partial answer remains visible.');
+  denyCancelOnce = true;
+  await cancel.click();
+  await waitText(page.locator('#ac-pi-statuses'), 'no active worker');
+  await cancel.click();
+  await runStatus('cancelled');
+  assert.equal((await transcript.locator('[data-role="assistant"]').first().getAttribute('data-partial')), 'true');
+  await inspector.getByRole('button', { name: 'Flow', exact: true }).click();
+  await page.getByRole('button', { name: 'Descriptive statistics · Stopped' }).click();
+  await waitText(transcript, 'No completion receipt was recorded.');
+
+  await prompt.fill('draft in follow-up');
+  await page.getByRole('button', { name: 'Baseline', exact: true }).click();
+  await waitText(transcript, 'Calculate the example statistics');
+  assert.doesNotMatch(await transcript.textContent(), /Partial answer/);
+  await page.getByRole('button', { name: 'Follow-up', exact: true }).click();
+  await waitText(transcript, 'Partial answer remains visible.');
+  assert.equal(await prompt.inputValue(), 'draft in follow-up');
+
+  await create('Project', 'Control lab');
+  await create('Conversation', 'Controls');
+  await model.selectOption('Athena Text');
+  await waitFor(() => document.querySelector('#ac-pi-session-status').textContent === 'Local desktop engine');
+  await inspector.getByRole('button', { name: 'Tools', exact: true }).click();
+  await waitText(page.locator('#ac-inspector-tools-slot'), 'Active model: Athena Text.');
+  assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Numeric Statistics ToolDisabled/);
+  assert.doesNotMatch(await transcript.textContent(), /Partial answer|Final answer/);
+  await publish('wrong-project', { version: 1, session_id: selectedSessionId, run_id: 'fake', task_id: 'fake', bot_id: 'chief', seq: 1, kind: 'run.started', payload: { message: 'Wrong scope' } });
+  await waitText(page.locator('.ac-native-empty'), 'No messages yet.');
+  assert.doesNotMatch(await transcript.textContent(), /Wrong scope/);
+
+  const bot = { projectId: selectedProjectId, sessionId: selectedSessionId, botId: 'native.reviewer',
+    taskId: '3c8961c1-8a37-4189-80d2-4fd30a2ae164', runId: '2446aa95-1525-4566-8e10-6d12638838e6' };
+  append('run.started', { message: { role: 'user', content: 'Stored bot delivery' } }, bot);
+  append('model.requested', { round: 1, provider: 'ollama', model: 'Athena Text' }, bot);
+  append('model.text_delta', { round: 1, text: 'Stored bot response' }, bot);
+  await emit('run.completed', { round: 1, tool_calls: 0 }, bot);
+  await waitText(transcript, 'Stored bot response');
+  await waitText(transcript, 'Research bot');
+  assert.doesNotMatch(await transcript.textContent(), /native\.reviewer/);
+
+  await page.getByRole('button', { name: 'Signal lab', exact: true }).click();
+  await waitText(transcript, 'Partial answer remains visible.');
+  await page.setViewportSize({ width: 430, height: 820 });
+  await page.reload();
+  await waitText(transcript, 'Partial answer remains visible.');
+  assert.match(await status.textContent(), /Run cancelled/);
+  assert.equal(eventCallbackCount, 2);
+  await openInspector();
+  await inspector.getByRole('button', { name: 'Flow', exact: true }).click();
+  await waitText(page.locator('#ac-workbench-slot'), 'Latest Chief run · Cancelled');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('button', { name: 'Open side view' }).isVisible(), true);
+  assert.deepEqual(failures, []);
+  console.log('Native desktop browser verified project, session and model controls, stream and replay, tool receipts, cancellation, and reload.');
+} finally {
+  await browser.close();
+}

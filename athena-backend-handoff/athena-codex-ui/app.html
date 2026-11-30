@@ -3,14 +3,14 @@
     <div class="ac-brand"><img class="ac-brand-icon" src="assets/athena-icon-128.png" width="28" height="28" alt="" aria-hidden="true"><strong>Athena</strong><button type="button" class="ac-icon-button ac-sidebar-collapse cursor-interaction" id="ac-sidebar-collapse" data-action="toggle-left" aria-label="Collapse projects" aria-expanded="true" aria-controls="ac-sidebar" data-morph-tooltip="Collapse projects"><i data-lucide="panel-left-close" aria-hidden="true"></i></button><span class="ac-brand-caption">Research workspace</span></div>
     <nav class="ac-primary-nav" aria-label="Workspace">
       <button class="ac-nav-button cursor-interaction" data-action="new-research"><i data-lucide="square-pen" aria-hidden="true"></i>New research</button>
-      <button class="ac-nav-button cursor-interaction" data-action="search"><i data-lucide="search" aria-hidden="true"></i>Search research</button>
+<!-- legacy-only -->      <button class="ac-nav-button cursor-interaction" data-action="search"><i data-lucide="search" aria-hidden="true"></i>Search research</button>
       <button class="ac-nav-button cursor-interaction" data-action="notes"><i data-lucide="book-open" aria-hidden="true"></i>Research notes</button>
       <button class="ac-nav-button cursor-interaction" id="ac-knowledge-nav" data-workspace-view="knowledge" aria-controls="ac-knowledge-slot" aria-expanded="false"><i data-lucide="library" aria-hidden="true"></i>Knowledge</button>
-    </nav>
+<!-- /legacy-only -->    </nav>
     <div class="ac-sidebar-content">
     <section class="ac-sidebar-team" id="ac-sidebar-team" aria-label="Research team"></section>
     <div class="ac-sidebar-label"><span>Projects</span><button class="ac-icon-button cursor-interaction" aria-label="Add project" data-action="new-project" data-morph-tooltip="New project"><i data-lucide="plus" aria-hidden="true"></i></button></div>
-    <div id="ac-example-projects">
+<!-- legacy-only -->    <div id="ac-example-projects">
     <div class="ac-project-label"><i data-lucide="chevron-down" aria-hidden="true"></i><i data-lucide="folder" aria-hidden="true"></i><span>Biosignal circuits</span></div>
     <div class="ac-threads">
       <button class="ac-thread-item ac-selected cursor-interaction" aria-current="page" data-action="current-thread"><span class="ac-thread-dot"></span><span>RC filter validation</span><small>Now</small></button>
@@ -19,15 +19,15 @@
     </div>
     <button class="ac-project-label cursor-interaction" data-action="sample-thread"><i data-lucide="chevron-right" aria-hidden="true"></i><i data-lucide="folder" aria-hidden="true"></i><span>EMG signal analysis</span></button>
     <button class="ac-project-label cursor-interaction" data-action="sample-thread"><i data-lucide="chevron-right" aria-hidden="true"></i><i data-lucide="folder" aria-hidden="true"></i><span>System modeling</span></button>
-    </div><div id="ac-live-projects" hidden></div>
+    </div><!-- /legacy-only --><div id="ac-live-projects" hidden></div>
     </div>
-    <div class="ac-sidebar-bottom">
+<!-- legacy-only -->    <div class="ac-sidebar-bottom">
       <button class="ac-nav-button cursor-interaction" data-action="marketplace"><i data-lucide="sparkles" aria-hidden="true"></i>Marketplace</button>
       <button class="ac-nav-button cursor-interaction" data-action="programs"><i data-lucide="plug" aria-hidden="true"></i>Connections<span class="ac-nav-count">2</span></button>
       <button class="ac-nav-button cursor-interaction" data-action="settings" aria-haspopup="dialog"><i data-lucide="settings-2" aria-hidden="true"></i>Settings</button>
       <div class="ac-profile"><span class="ac-avatar">D</span><span>Dongmin<small>Personal workspace</small></span><i data-lucide="chevrons-up-down" aria-hidden="true"></i></div>
     </div>
-  </aside>
+<!-- /legacy-only -->  </aside>
   <main class="ac-stage">
     <header class="ac-header">
       <button class="ac-icon-button cursor-interaction" id="ac-left-toggle" data-action="toggle-left" aria-label="Expand projects" aria-expanded="false" aria-controls="ac-sidebar" data-morph-tooltip="Expand projects" hidden><i data-lucide="panel-left-open" aria-hidden="true"></i></button>
@@ -39,7 +39,7 @@
       <section class="ac-conversation" aria-label="Research conversation" id="ac-conversation">
         <div id="ac-bot-direct-banner" class="ac-bot-direct-banner" hidden></div>
         <div class="ac-conversation-inner">
-          <div class="ac-conversation-date">Today · RC low-pass filter</div>
+<!-- legacy-only -->          <div class="ac-conversation-date">Today · RC low-pass filter</div>
           <div class="ac-user-message">Check the frequency response of an RC filter with R = 1 kΩ and C = 100 nF, and compare it with theory. I also want to see how changing the component values affects it.</div>
           <div class="ac-response">
             <div class="aw-response-label"><img src="assets/athena-icon-32.png" alt="" aria-hidden="true" width="19" height="19"><strong>Athena</strong><span>Research assistant</span></div>
@@ -64,7 +64,7 @@
             <div class="ac-response-actions"><button class="ac-icon-button cursor-interaction" data-action="copy-response" aria-label="Copy response" data-morph-tooltip="Copy response"><i data-lucide="copy" aria-hidden="true"></i></button><span>ngspice · Baseline v1</span></div>
           
           </div>
-          <div id="ac-pi-transcript" class="ac-pi-transcript" aria-label="Session conversation" hidden></div>
+<!-- /legacy-only -->          <div id="ac-pi-transcript" class="ac-pi-transcript" aria-label="Session conversation" hidden></div>
           <section id="ac-research-question" aria-label="Research decision" hidden></section>
           <div id="ac-live-user" class="ac-user-message ac-live-user" hidden></div>
           <div id="ac-live-reply" aria-label="Follow-up response"></div>
@@ -89,8 +89,8 @@
       </section>
       <aside class="ac-research-panel" id="ac-research-panel" aria-label="Research inspector" hidden>
         <div class="ac-panel-heading">
-          <button type="button" class="ac-side-picker cursor-interaction" id="ac-side-picker" data-action="surface-home" aria-label="Choose a surface"><i data-lucide="panels-top-left" aria-hidden="true"></i><span id="ac-side-title">Surfaces</span><i data-lucide="chevron-down" aria-hidden="true"></i></button>
-          <nav class="ac-inspector-tabs" id="ac-inspector-nav" aria-label="Research inspector tabs">
+<!-- legacy-only -->          <button type="button" class="ac-side-picker cursor-interaction" id="ac-side-picker" data-action="surface-home" aria-label="Choose a surface"><i data-lucide="panels-top-left" aria-hidden="true"></i><span id="ac-side-title">Surfaces</span><i data-lucide="chevron-down" aria-hidden="true"></i></button>
+<!-- /legacy-only -->          <nav class="ac-inspector-tabs" id="ac-inspector-nav" aria-label="Research inspector tabs">
             <button type="button" class="cursor-interaction" data-inspector-tab="team" aria-pressed="false">Team</button>
             <button type="button" class="cursor-interaction" data-inspector-tab="flow" aria-pressed="false">Flow</button>
             <button type="button" class="cursor-interaction" data-inspector-tab="results" aria-pressed="false">Results</button>
@@ -98,7 +98,7 @@
           </nav>
           <button type="button" class="ac-icon-button ac-panel-expand cursor-interaction" id="ac-panel-expand" data-action="toggle-panel-expand" aria-label="Expand inspector" aria-pressed="false" title="Expand inspector"><i data-lucide="maximize-2" aria-hidden="true"></i></button>
         </div>
-        <nav id="ac-flow-nav" aria-label="Research views" hidden>
+<!-- legacy-only -->        <nav id="ac-flow-nav" aria-label="Research views" hidden>
           <button type="button" data-flow-tab="progress" aria-pressed="true">Workflow</button>
           <button type="button" data-flow-tab="results" aria-pressed="false">Experiment results</button>
           <button type="button" data-flow-tab="preview" aria-pressed="false">Paper</button>
@@ -109,11 +109,11 @@
           <button type="button" class="ac-icon-button cursor-interaction" data-workspace-view="timeline" aria-label="Agent timeline" data-morph-tooltip="Agent timeline"><i data-lucide="history" aria-hidden="true"></i></button>
           <button type="button" class="ac-icon-button cursor-interaction" data-workspace-view="knowledge" aria-label="Knowledge" data-morph-tooltip="Knowledge"><i data-lucide="library" aria-hidden="true"></i></button>
         </nav>
-        <div id="ac-inspector-team-slot" class="ac-inspector-slot" hidden></div>
+<!-- /legacy-only -->        <div id="ac-inspector-team-slot" class="ac-inspector-slot" hidden></div>
         <div id="ac-inspector-tools-slot" class="ac-inspector-slot" hidden></div>
         <div id="ac-surface-slot" class="ac-surface-slot"></div>
         <div id="ac-workbench-slot" class="ac-workbench-slot" hidden></div>
-        <div id="ac-knowledge-slot" class="ac-knowledge-slot" hidden></div>
+<!-- legacy-only -->        <div id="ac-knowledge-slot" class="ac-knowledge-slot" hidden></div>
         <div id="ac-research-slot" class="ac-research-slot" hidden>
         <div class="ac-panel-tabs" role="tablist" aria-label="Research panel content">
           <button class="ac-panel-tab cursor-interaction" type="button" role="tab" id="ac-tab-workflow" aria-controls="ac-view-workflow" aria-selected="false" data-panel-tab="workflow">Workflow</button>
@@ -168,7 +168,7 @@
           <button class="ac-button cursor-interaction" data-action="export-manuscript"><i data-lucide="download" aria-hidden="true"></i>Download manuscript</button>
         </section>
         </div>
-      </aside>
+<!-- /legacy-only -->      </aside>
     </div>
   </main>
   <button class="ac-overlay-scrim" id="ac-overlay-scrim" aria-label="Close open panel" hidden></button>

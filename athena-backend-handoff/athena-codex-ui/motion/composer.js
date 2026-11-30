@@ -84,6 +84,13 @@
     const trigger = q('.acm-add-trigger'), fileInput = q('.acm-file-input');
     const menuSearch = q('.acm-picker-search input'), searchBar = q('.acm-picker-search');
     const menuScroll = q('.acm-picker-scroll'), menuContent = q('.acm-picker-content'), menuEmpty = q('.acm-picker-empty'), menuFooter = q('.acm-picker-footer');
+    if (callbacks.textOnly) {
+      q('.acm-tools-left').hidden = true;
+      input.removeAttribute('aria-controls');
+      input.removeAttribute('aria-autocomplete');
+      input.removeAttribute('aria-haspopup');
+      input.removeAttribute('aria-expanded');
+    }
     // A sibling portal escapes the independently scrolling conversation and dock.
     // Coordinates are clamped to both this app's bounds and the visible viewport.
     const portal = slot.closest('#athena-codex') || slot;
@@ -234,7 +241,7 @@
       input.style.height = previous || height.x + 'px';
       input.style.overflowY = content > lineHeight * 6 ? 'auto' : 'hidden';
       send.classList.toggle('is-ready', busy || !!input.value.trim() || attachments.length > 0);
-      send.disabled = busy ? stopRequested || !canStop : !input.value.trim() && !attachments.length;
+      send.disabled = busy ? stopRequested || !canStop : callbacks.canSubmit?.() === false || !input.value.trim() && !attachments.length;
       wake();
     }
     function caretRect() {
@@ -286,7 +293,7 @@
       picker.setAttribute('aria-hidden', String(!open));
       picker.inert = !open;
       trigger.setAttribute('aria-expanded', String(open && menuMode === 'add'));
-      input.setAttribute('aria-expanded', String(open && menuMode === 'mention'));
+      if (!callbacks.textOnly) input.setAttribute('aria-expanded', String(open && menuMode === 'mention'));
       menuSearch.disabled = !open;
       rows.forEach(row => { row.button.disabled = !open || !row.on; if (open && row.on) row.button.style.visibility = 'visible'; });
       menuOpacity.t = open ? 1 : 0;
@@ -318,7 +325,7 @@
       wake();
     }
     function readQuery() {
-      if (composing || input.selectionStart !== input.selectionEnd) return null;
+      if (callbacks.textOnly || composing || input.selectionStart !== input.selectionEnd) return null;
       const before = input.value.slice(0, input.selectionStart);
       const match = /(?:^|[\s(])([@$])([^\s@$]{0,129})$/u.exec(before);
       if (match?.[1] === '$' && /^\d/u.test(match[2])) return null;
@@ -356,6 +363,7 @@
       if (pickerOpen) { setPickerOpen(true); activate(activeIndex); }
     }
     function openAddMenu() {
+      if (callbacks.textOnly) return;
       if (pickerOpen && menuMode === 'add') { closePicker(true); return; }
       endGhostAcceptance(); resetGhost(); query = null; menuMode = 'add';
       activeIndex = 0; menuSearch.value = ''; searchBar.hidden = false;
@@ -458,6 +466,7 @@
       return (bytes / (1024 * 1024 * 1024)).toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' GB';
     }
     function addFiles(files) {
+      if (callbacks.textOnly) return 0;
       let added = 0;
       for (const file of Array.from(files || [])) {
         if (!file || typeof file.name !== 'string') continue;
@@ -681,7 +690,7 @@
       refreshGhost(); fit();
     }
     function submit() {
-      if (busy || composing || !input.value.trim() && !attachments.length) return;
+      if (busy || composing || callbacks.canSubmit?.() === false || !input.value.trim() && !attachments.length) return;
       endGhostAcceptance(); setPickerOpen(false);
       const value = input.value;
       const detail = { value, mentions: getSelections(), attachments: getAttachments() };
@@ -706,7 +715,7 @@
       if (busy) send.removeAttribute('aria-keyshortcuts');
       else send.setAttribute('aria-keyshortcuts', sendKey === 'mod-enter' ? 'Control+Enter Meta+Enter' : 'Enter');
       q('.acm-hint').textContent = shortcut + ' to send · ' + (sendKey === 'mod-enter' ? 'Enter for a new line' : 'Shift+Enter for a new line');
-      q('#ac-composer-help').textContent = 'Press ' + shortcut + ' to send or ' + (sendKey === 'mod-enter' ? 'Enter' : 'Shift+Enter') + ' for a new line. ' + (runtimeConnected ? 'Type @ to mention a bot, $ to choose a project skill, or use the add button for files and commands.' : 'Use the add button to choose files, plugins, and skills, or type @ to find a project item.');
+      q('#ac-composer-help').textContent = 'Press ' + shortcut + ' to send or ' + (sendKey === 'mod-enter' ? 'Enter' : 'Shift+Enter') + ' for a new line.' + (callbacks.textOnly ? '' : runtimeConnected ? ' Type @ to mention a bot, $ to choose a project skill, or use the add button for files and commands.' : ' Use the add button to choose files, plugins, and skills, or type @ to find a project item.');
     }
     function setSendKey(mode) {
       if (destroyed) return;
@@ -717,7 +726,7 @@
       canStop = options.canStop !== false;
       if (destroyed) return;
       const wasBusy = busy; busy = !!value; cancelTimer(statusTimer); statusTimer = null;
-      if (!busy || !wasBusy) stopRequested = false;
+      if (!busy || !wasBusy || options.retryStop) stopRequested = false;
       sendMorph.t = busy ? 1 : 0; input.setAttribute('aria-busy', String(busy));
       updateSendHints();
       status.classList.toggle('is-thinking', busy); status.classList.toggle('is-done', !busy);

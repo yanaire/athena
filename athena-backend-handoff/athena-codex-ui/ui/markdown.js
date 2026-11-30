@@ -46,7 +46,7 @@
     return out;
   }
 
-  function formatInline(raw) {
+  function formatInline(raw, { externalMedia = true } = {}) {
     const tokens = [];
     const stash = html => {
       const id = '\u0000' + tokens.length + '\u0000';
@@ -69,12 +69,14 @@
 
     // Images: ![alt](url)
     text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, url) => {
+      if (!externalMedia) return stash(esc(alt || url));
       if (!SAFE_IMAGE.test(url)) return esc(alt || url);
       return stash('<img class="ac-md-image" src="' + esc(url) + '" alt="' + esc(alt) + '" loading="lazy">');
     });
 
     // Links: [label](url)
     text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
+      if (!externalMedia) return stash(esc(label + ' (' + url + ')'));
       if (!SAFE_LINK.test(url)) return esc(label);
       return stash('<a class="ac-md-link" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(label) + '</a>');
     });
@@ -111,7 +113,8 @@
       + '<pre class="ac-md-pre"><code>' + esc(code) + '</code></pre></div>';
   }
 
-  function render(markdown) {
+  function render(markdown, options) {
+    const inline = text => formatInline(text, options);
     const source = String(markdown ?? '').replace(/\r\n?/g, '\n');
     if (!source.trim()) return '';
 
@@ -164,7 +167,7 @@
       const heading = line.match(/^(#{1,4})\s+(.+)$/);
       if (heading) {
         const level = heading[1].length;
-        blocks.push('<h' + level + ' class="ac-md-h' + level + '">' + formatInline(heading[2].trim()) + '</h' + level + '>');
+        blocks.push('<h' + level + ' class="ac-md-h' + level + '">' + inline(heading[2].trim()) + '</h' + level + '>');
         i++;
         continue;
       }
@@ -185,8 +188,8 @@
           rows.push(splitTableRow(lines[i]));
           i++;
         }
-        const thead = '<thead><tr>' + headers.map(cell => '<th>' + formatInline(cell) + '</th>').join('') + '</tr></thead>';
-        const tbody = '<tbody>' + rows.map(row => '<tr>' + headers.map((_, idx) => '<td>' + formatInline(row[idx] ?? '') + '</td>').join('') + '</tr>').join('') + '</tbody>';
+        const thead = '<thead><tr>' + headers.map(cell => '<th>' + inline(cell) + '</th>').join('') + '</tr></thead>';
+        const tbody = '<tbody>' + rows.map(row => '<tr>' + headers.map((_, idx) => '<td>' + inline(row[idx] ?? '') + '</td>').join('') + '</tr>').join('') + '</tbody>';
         blocks.push('<div class="ac-md-table-wrap"><table class="ac-md-table">' + thead + tbody + '</table></div>');
         continue;
       }
@@ -209,7 +212,7 @@
           items.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
           i++;
         }
-        blocks.push('<ul class="ac-md-list">' + items.map(item => '<li>' + formatInline(item) + '</li>').join('') + '</ul>');
+        blocks.push('<ul class="ac-md-list">' + items.map(item => '<li>' + inline(item) + '</li>').join('') + '</ul>');
         continue;
       }
 
@@ -220,7 +223,7 @@
           items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
           i++;
         }
-        blocks.push('<ol class="ac-md-list ac-md-olist">' + items.map(item => '<li>' + formatInline(item) + '</li>').join('') + '</ol>');
+        blocks.push('<ol class="ac-md-list ac-md-olist">' + items.map(item => '<li>' + inline(item) + '</li>').join('') + '</ol>');
         continue;
       }
 
@@ -241,7 +244,9 @@
         paraLines.push(lines[i]);
         i++;
       }
-      blocks.push('<p class="ac-md-p">' + paraLines.map(formatInline).join('<br>') + '</p>');
+      // A streamed line may have the opening marker of a block without its contents yet.
+      if (!paraLines.length) paraLines.push(lines[i++]);
+      blocks.push('<p class="ac-md-p">' + paraLines.map(inline).join('<br>') + '</p>');
     }
 
     return blocks.join('');

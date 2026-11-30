@@ -73,7 +73,12 @@
       } else if (entry.kind !== 'tool') {
         article.dataset.role = entry.role;
         const label = document.createElement('strong');
-        if (entry.role === 'assistant' && typeof window.AthenaResearchTeam?.botMarkHTML === 'function') {
+        if (entry.botRequest) {
+          label.textContent = 'Bot request';
+        } else if (entry.speakerBotId && entry.speakerBotId !== 'chief') {
+          label.className = 'ac-speaker-heading';
+          label.textContent = 'Research bot';
+        } else if (entry.role === 'assistant' && typeof window.AthenaResearchTeam?.botMarkHTML === 'function') {
           label.className = 'ac-speaker-heading';
           label.innerHTML = '<span class="ac-speaker-avatar" aria-hidden="true">' + window.AthenaResearchTeam.botMarkHTML({ id: 'chief', role: 'researcher' }, 'done', 20) + '</span><span>Athena</span><small class="ac-speaker-role">Chief</small>';
         } else {
@@ -107,6 +112,7 @@
     function currentTools() {
       const workspace = options.getWorkspace?.();
       return [...tools.values()].map(tool => {
+        if (tool.nativeReceipt) return tool;
         // Saved host tool outcomes remain authoritative across retries and
         // restarts, even if the parent task's latest status has changed.
         const recorded = workspace?.tools?.find(item => item.id === tool.id || item.toolCallId === tool.id);
@@ -221,7 +227,7 @@
           if (prevRaw !== entry.text) {
             rawTextCache.set(node, entry.text);
             if (entry.role === 'assistant' && typeof window.AthenaMarkdown?.render === 'function' && body.classList.contains('ac-md-body')) {
-              body.innerHTML = entry.text ? window.AthenaMarkdown.render(entry.text) : '';
+              body.innerHTML = entry.text ? window.AthenaMarkdown.render(entry.text, { externalMedia: !options.localOnly }) : '';
               if (window.lucide && body.querySelector('i[data-lucide]')) {
                 window.lucide.createIcons({ root: body, attrs: { 'aria-hidden': 'true' } });
               }
@@ -231,6 +237,7 @@
           }
           const actions = node.querySelector('.ac-stream-actions');
           if (actions) actions.hidden = !entry.text;
+          if (entry.partial != null) node.dataset.partial = String(entry.partial);
           node.hidden = !entry.text && !entry.attachments?.length;
           let attachmentList = node.querySelector('.ac-message-attachments');
           if (entry.attachments?.length) {
@@ -365,8 +372,26 @@
       error = snapshot.error || null;
       render();
     }
+    function native(snapshot) {
+      const owner = item => ({ runId: item.runId, taskId: item.taskId, attemptId: item.runId });
+      tools.clear();
+      entries = (snapshot.messages || []).map(message => ({
+        key: message.id, kind: 'message', role: message.role, text: message.text,
+        speakerBotId: message.speakerBotId, botRequest: message.role === 'user' && message.botId !== 'chief',
+        partial: message.partial, order: message.seq, athena: owner(message)
+      }));
+      for (const tool of snapshot.tools || []) {
+        tools.set(tool.key, {
+          id: tool.key, toolName: tool.name, status: tool.status, active: tool.status === 'running',
+          args: {}, nativeReceipt: tool, athena: owner(tool)
+        });
+        entries.push({ key: 'tool:' + tool.key, kind: 'tool', toolId: tool.key, order: tool.seq, athena: owner(tool) });
+      }
+      entries.sort((a, b) => a.order - b.order);
+      render();
+    }
     return Object.freeze({
-      history, beginUser, observe, render: live, reset: finish, clear, refresh: render,
+      history, beginUser, observe, render: live, native, reset: finish, clear, refresh: render,
       revealTool: view.revealTool, hasTool: id => tools.has(id),
       removeActivity(id) { return withLayout(() => { const item = activities.get(id); item?.node.remove(); activities.delete(id); }); },
       placeActivity(node, details) { return withLayout(() => { const key = details.attemptId || details.key, previous = activities.get(key); if (previous && previous.node !== node) previous.node.remove(); const item = { node, ...details, at: timestamp(details.at) }; activities.set(key, item); layout(); return entries.some(entry => entry.athena?.runId === details.runId); }); },

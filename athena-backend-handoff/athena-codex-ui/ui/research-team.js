@@ -188,12 +188,13 @@
     let lastSnapshot = options.getSnapshot?.() || {};
     let destroyed = false;
 
-    const allBots = () => [...BUILTIN_BOTS, ...customBots];
     const currentCaps = () => getCapabilities(lastSnapshot);
+    const canManageBots = () => currentCaps().engineKind !== 'native-m1' || currentCaps().botRegistry;
+    const allBots = () => canManageBots() ? [...BUILTIN_BOTS, ...customBots] : BUILTIN_BOTS;
 
     function syncRootDataset() {
       const caps = currentCaps();
-      root.dataset.researchMode = mode;
+      root.dataset.researchMode = caps.connected && !caps.multiBotDelegation ? 'single' : mode;
       root.dataset.engineKind = caps.engineKind;
       root.dataset.panelExpanded = String(expanded);
       if (activeBotId) root.dataset.activeBot = activeBotId;
@@ -220,7 +221,7 @@
       const bots = allBots();
       const caps = currentCaps();
       sidebarHost.innerHTML = '<div class="ac-sidebar-label art-team-heading"><span>Research Team</span>'
-        + '<button type="button" class="ac-icon-button cursor-interaction" data-art-action="create-bot" aria-label="Create or configure research bot" title="Create or configure bot">' + icon('plus') + '</button></div>'
+        + (canManageBots() ? '<button type="button" class="ac-icon-button cursor-interaction" data-art-action="create-bot" aria-label="Create or configure research bot" title="Create or configure bot">' + icon('plus') + '</button>' : '') + '</div>'
         + '<div class="art-bot-list" role="list" aria-label="Research bots">'
         + bots.map(bot => {
           const st = computeBotState(bot, lastSnapshot, caps);
@@ -257,7 +258,7 @@
         + '<div class="art-direct-copy"><strong>Direct focus · ' + esc(bot.name) + '</strong>'
         + '<small>' + esc(st.label + ' · ' + routingNote) + '</small></div>'
         + '<div class="art-direct-actions">'
-        + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="bot-settings">' + icon('sliders-horizontal') + '<span>Configure role</span></button>'
+        + (canManageBots() ? '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="bot-settings">' + icon('sliders-horizontal') + '<span>Configure role</span></button>' : '')
         + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="exit-direct">' + icon('users') + '<span>Team chat</span></button>'
         + '</div></div>';
       options.icons?.();
@@ -267,6 +268,7 @@
       if (!teamSlot) return;
       const snapshot = lastSnapshot || {};
       const caps = currentCaps();
+      const isNative = caps.engineKind === 'native-m1';
       const bots = allBots();
       const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
       const artifacts = Array.isArray(snapshot.artifacts) ? snapshot.artifacts : [];
@@ -291,17 +293,17 @@
       teamSlot.innerHTML = '<div class="art-inspector-scroll">'
         + '<section class="art-inspector-section">'
         + '<header class="art-inspector-head"><div><h2>Research team</h2><p>' + esc(caps.engineLabel) + ' · ' + bots.length + ' roles · ' + runningCount + ' active</p></div>'
-        + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="create-bot">' + icon('plus') + '<span>Add bot</span></button></header>'
+        + (canManageBots() ? '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="create-bot">' + icon('plus') + '<span>Add bot</span></button>' : '') + '</header>'
         + '<div class="art-team-cards">'
         + botStates.map(({ bot, state }) => '<button type="button" class="art-team-card cursor-interaction' + (activeBotId === bot.id ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '">'
           + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 26) + '</span>'
           + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small>' + esc(state.label) + '</small></span>'
-          + '<span class="art-status-pill" data-state="' + state.status + '">' + (state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
+          + '<span class="art-status-pill" data-state="' + state.status + '">' + (isNative && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
           + '</button>').join('')
         + '</div></section>'
 
         + '<section class="art-inspector-section">'
-        + '<header class="art-inspector-subhead"><h3>Workflow overview</h3><button type="button" class="art-link-btn cursor-interaction" data-inspector-tab="flow">Open DAG' + icon('arrow-up-right') + '</button></header>'
+        + '<header class="art-inspector-subhead"><h3>' + (isNative ? 'Chief activity' : 'Workflow overview') + '</h3><button type="button" class="art-link-btn cursor-interaction" data-inspector-tab="flow">' + (isNative ? 'Open run history' : 'Open DAG') + icon('arrow-up-right') + '</button></header>'
         + (collabRows.length
           ? '<div class="art-collab-list">' + collabRows.slice(0, 6).map(({ task, owner, title, taskArtifacts }) =>
             '<div class="art-collab-item">'
@@ -310,7 +312,7 @@
             + (taskArtifacts.length ? '<div class="art-inline-files">' + taskArtifacts.map(a => '<button type="button" class="art-file-pill cursor-interaction" data-art-artifact="' + esc(a.id) + '" data-art-version="' + esc(a.version || '') + '">' + icon('file-text') + '<span>' + esc(a.file?.name || a.title || 'Result') + '</span></button>').join('') + '</div>' : '')
             + '</div><span class="art-status-pill" data-state="' + (task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting') + '">' + esc(task.status || 'recorded') + '</span></div>'
           ).join('') + '</div>'
-          : '<p class="art-empty-note">No delegated tasks in this session yet. Send a research prompt to see live execution status.</p>')
+          : '<p class="art-empty-note">' + (isNative ? 'No Chief runs recorded in this conversation.' : 'No delegated tasks in this session yet. Send a research prompt to see live execution status.') + '</p>')
         + (tasks.length ? '<p class="art-mini-meta">' + doneCount + ' / ' + tasks.length + ' recorded tasks complete</p>' : '')
         + '</section>'
 

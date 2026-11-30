@@ -46,7 +46,7 @@
     const src = source && typeof source === 'object' ? source : {};
     const mode = src.mode === 'runtime' ? 'runtime' : src.mode === 'demo' ? 'demo' : 'disconnected';
     const rawCaps = toCapSet(src.capabilities);
-    const engineKind = src.engineKind === 'native-m1' || rawCaps.has('native_v1')
+    const engineKind = ['native', 'native-m1'].includes(src.engineKind) || rawCaps.has('native_v1')
       ? 'native-m1'
       : mode === 'runtime'
         ? 'legacy-pi'
@@ -72,7 +72,7 @@
       scheduler: has('scheduler'),
       persistentBotMemory: has('bot_memory'),
       approvals,
-      numericTool: isNativeM1 ? has('numeric_tool') : isLegacy,
+      numericTool: isNativeM1 ? has('numeric_tool') || has('descriptiveStats') && src.modelTools === true : isLegacy,
       mcp: isLegacy ? true : has('mcp'),
       plugins: isLegacy ? true : has('plugins'),
       skills: isLegacy ? true : has('skills'),
@@ -86,268 +86,243 @@
     });
   }
 
-  /**
-   * Stateful projector for Rust Native Engine M1 v1 NDJSON events.
-   * Deduplicates by (dbId, session_id, seq), enforces contiguous sequence discipline,
-   * and projects committed user text, Chief streaming deltas, tool receipts, and terminal states.
-   */
+  const hasId = value => typeof value === 'string' && value.trim().length > 0;
+  const botIdPattern = /^[a-zA-Z0-9._-]{1,128}$/;
+  const isRound = value => Number.isSafeInteger(value) && value > 0;
+  const terminalStates = {
+    'run.completed': 'succeeded', 'run.failed': 'failed',
+    'run.cancelled': 'cancelled', 'run.interrupted': 'interrupted'
+  };
+  const thinkingTags = ['think', 'thinking', 'analysis', 'reasoning'];
+
+  // Hold tag prefixes and quoted attributes across deltas before publishing any text.
+  function appendPublicText(draft, text) {
+    const flush = () => {
+      if (!draft.hidden.length) draft.message.text += draft.pending;
+      draft.pending = '';
+    };
+    for (const ch of text) {
+      if (draft.tail) {
+        const tail = draft.tail;
+        if (tail.quote) {
+          if (ch === tail.quote) tail.quote = '';
+        } else if (ch === '>') {
+          if (tail.closing && draft.hidden.at(-1) === tail.tag) draft.hidden.pop();
+          if (!tail.closing && !tail.selfClosing) draft.hidden.push(tail.tag);
+          draft.tail = null;
+        } else if (ch.trim()) {
+          tail.selfClosing = ch === '/';
+          if (ch === '"' || ch === "'") tail.quote = ch;
+        }
+        continue;
+      }
+      if (ch === '<') {
+        flush();
+        draft.pending = ch;
+      } else if (!draft.pending) {
+        if (!draft.hidden.length) draft.message.text += ch;
+      } else {
+        draft.pending += ch;
+        const closing = draft.pending.startsWith('</');
+        const name = draft.pending.slice(closing ? 2 : 1).toLowerCase();
+        const tag = thinkingTags.find(candidate => candidate === name.slice(0, -1));
+        if (tag && (ch === '>' || ch === '/' || !ch.trim())) {
+          draft.pending = '';
+          if (ch === '>') {
+            if (closing && draft.hidden.at(-1) === tag) draft.hidden.pop();
+            if (!closing) draft.hidden.push(tag);
+          } else {
+            draft.tail = { tag, closing, selfClosing: ch === '/', quote: '' };
+          }
+        } else if (!thinkingTags.some(candidate => candidate.startsWith(name))) {
+          flush();
+        }
+      }
+    }
+  }
+
   function createNativeV1Projector(options = {}) {
     const dbId = String(options.dbId || 'default');
-    const sessionId = typeof options.sessionId === 'string' ? options.sessionId : null;
-    const projectId = typeof options.projectId === 'string' ? options.projectId : null;
-
-    let lastAppliedSeq = Number.isInteger(options.afterSeq) && options.afterSeq >= 0 ? options.afterSeq : 0;
+    const projectId = hasId(options.projectId) ? options.projectId : null;
+    let sessionId = hasId(options.sessionId) ? options.sessionId : null;
+    let lastAppliedSeq = Number.isSafeInteger(options.afterSeq) && options.afterSeq >= 0 ? options.afterSeq : 0;
     let needsReplayFrom = null;
-    const seenKeys = new Set();
     const messages = [];
     const runs = new Map();
-    const tools = [];
-    const toolIndex = new Map();
+    const tools = new Map();
     const diagnostics = [];
 
-    function ensureRun(event) {
-      let run = runs.get(event.run_id);
-      if (!run) {
-        run = {
-          runId: event.run_id,
-          taskId: event.task_id || event.run_id,
-          botId: event.bot_id || 'chief',
-          status: 'running',
-          botStatus: 'running',
-          rounds: [],
-          draftByRound: new Map(),
-          usage: { inputTokens: null, outputTokens: null },
-          errorCode: null,
-          interruptedReason: null
-        };
-        runs.set(event.run_id, run);
-      }
-      return run;
-    }
-
-    function addUsage(target, usage) {
-      if (!usage || typeof usage !== 'object') return;
-      const inp = Number.isFinite(usage.input_tokens) ? usage.input_tokens : Number.isFinite(usage.input) ? usage.input : null;
-      const out = Number.isFinite(usage.output_tokens) ? usage.output_tokens : Number.isFinite(usage.output) ? usage.output : null;
-      if (inp != null) target.inputTokens = (target.inputTokens ?? 0) + inp;
-      if (out != null) target.outputTokens = (target.outputTokens ?? 0) + out;
+    function reject(event, code, details = {}) {
+      diagnostics.push({ level: 'warn', code, seq: event?.seq, ...details });
+      return { applied: false, reason: code };
     }
 
     function apply(event) {
-      if (!event || typeof event !== 'object') {
-        diagnostics.push({ level: 'error', code: 'malformed_event', message: 'Ignored non-object native event.' });
-        return { applied: false, reason: 'malformed' };
+      if (!event || typeof event !== 'object') return reject(event, 'malformed_event');
+      if (!hasId(event.session_id) || !hasId(event.run_id) || !hasId(event.task_id) ||
+        !hasId(event.bot_id) || !botIdPattern.test(event.bot_id) || (event.bot_id === 'chief' && event.task_id !== event.run_id)) {
+        return reject(event, 'invalid_identity');
       }
-
-      if (event.version !== 1) {
-        diagnostics.push({ level: 'warn', code: 'unknown_version', version: event.version, seq: event.seq });
-        return { applied: false, reason: 'unknown_version' };
-      }
-
-      if (sessionId && event.session_id && event.session_id !== sessionId) {
-        return { applied: false, reason: 'wrong_session' };
-      }
-
-      if (!Number.isInteger(event.seq) || event.seq < 1) {
-        diagnostics.push({ level: 'error', code: 'invalid_sequence', seq: event.seq });
-        return { applied: false, reason: 'invalid_sequence' };
-      }
-
-      const dedupeKey = dbId + ':' + String(event.session_id || sessionId || '') + ':' + event.seq;
-      if (seenKeys.has(dedupeKey) || event.seq <= lastAppliedSeq) {
-        return { applied: false, reason: 'duplicate' };
-      }
-
+      if (sessionId && event.session_id !== sessionId) return { applied: false, reason: 'wrong_session' };
+      if (!isRound(event.seq)) return reject(event, 'invalid_sequence');
+      if (event.seq <= lastAppliedSeq) return { applied: false, reason: 'duplicate' };
+      if (event.version !== 1) return reject(event, 'unknown_version', { version: event.version });
       if (event.seq > lastAppliedSeq + 1) {
         needsReplayFrom = lastAppliedSeq;
-        diagnostics.push({ level: 'warn', code: 'sequence_gap', expected: lastAppliedSeq + 1, received: event.seq });
+        reject(event, 'sequence_gap', { expected: lastAppliedSeq + 1, received: event.seq });
         return { applied: false, reason: 'gap', needsReplayFrom };
       }
 
-      if (!NATIVE_V1_KINDS.includes(event.kind)) {
-        seenKeys.add(dedupeKey);
-        lastAppliedSeq = event.seq;
-        diagnostics.push({ level: 'warn', code: 'unknown_kind', kind: String(event.kind || ''), seq: event.seq });
-        return { applied: false, reason: 'unknown_kind' };
+      sessionId ||= event.session_id;
+      lastAppliedSeq = event.seq;
+      needsReplayFrom = null;
+      if (!NATIVE_V1_KINDS.includes(event.kind)) return reject(event, 'unknown_kind', { kind: event.kind });
+      const payload = event.payload;
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return reject(event, 'invalid_payload');
+
+      const runId = event.run_id;
+      const taskId = event.task_id;
+      const round = payload.round;
+      const run = runs.get(runId);
+      if (event.kind === 'run.started') {
+        const message = payload.message;
+        const prompt = typeof message === 'string' ? message : message?.role === 'user' ? message.content : null;
+        if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
+        runs.set(runId, {
+          runId, taskId, botId: event.bot_id, status: 'running',
+          rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
+          errorCode: null, interruptedReason: null
+        });
+        messages.push({
+          id: 'native-user-' + runId + '-' + event.seq, role: 'user', speakerBotId: null,
+          runId, taskId, botId: event.bot_id, seq: event.seq, text: prompt, partial: false
+        });
+        return { applied: true, seq: event.seq };
       }
 
-      const payload = event.payload && typeof event.payload === 'object' ? event.payload : {};
-      const run = ensureRun(event);
+      if (!run || run.status !== 'running') return reject(event, 'inactive_run');
+      if (run.botId !== event.bot_id || run.taskId !== taskId) return reject(event, 'run_identity_changed');
+      if (!event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
+      if (event.kind.startsWith('tool.') && (!hasId(payload.id) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
+
+      function finishRound(roundNumber) {
+        const draft = run.drafts.get(roundNumber);
+        if (draft) {
+          draft.message.partial = false;
+        }
+        const entry = run.rounds.get(roundNumber);
+        if (entry) {
+          entry.completed = true;
+          if (Number.isSafeInteger(payload.tool_calls) && payload.tool_calls >= 0) entry.toolCalls = payload.tool_calls;
+        }
+        const usage = run.usageByRound.get(roundNumber) || {};
+        const counts = payload.usage;
+        for (const [key, field] of [['input', 'inputTokens'], ['output', 'outputTokens']]) {
+          const count = counts?.[key + '_tokens'] ?? counts?.[key];
+          if (usage[field] == null && Number.isSafeInteger(count) && count >= 0) usage[field] = count;
+        }
+        run.usageByRound.set(roundNumber, usage);
+      }
 
       switch (event.kind) {
-        case 'run.started': {
-          run.status = 'running';
-          run.botStatus = 'running';
-          messages.push({
-            id: 'native-user-' + event.run_id + '-' + event.seq,
-            role: 'user',
-            speakerBotId: null,
-            runId: event.run_id,
-            taskId: run.taskId,
-            text: String(payload.message ?? ''),
-            partial: false
-          });
+        case 'model.requested':
+          if (!hasId(payload.provider) || !hasId(payload.model)) return reject(event, 'invalid_model');
+          if (!run.rounds.has(round)) run.rounds.set(round, { round, provider: payload.provider, model: payload.model, toolCalls: 0, completed: false });
           break;
-        }
-        case 'model.requested': {
-          const round = Number.isInteger(payload.round) ? payload.round : run.rounds.length + 1;
-          run.rounds.push({ round, provider: String(payload.provider || ''), model: String(payload.model || ''), toolCalls: 0, completed: false });
-          break;
-        }
         case 'model.text_delta': {
-          const round = Number.isInteger(payload.round) ? payload.round : 1;
-          const chunk = String(payload.text ?? '');
-          let msg = run.draftByRound.get(round);
-          if (!msg) {
-            msg = {
-              id: 'native-assistant-' + event.run_id + '-r' + round,
-              role: 'assistant',
-              speakerBotId: run.botId || 'chief',
-              runId: event.run_id,
-              taskId: run.taskId,
-              round,
-              text: '',
-              partial: true
+          if (typeof payload.text !== 'string') return reject(event, 'invalid_text');
+          let draft = run.drafts.get(round);
+          if (!draft) {
+            const message = {
+              id: 'native-assistant-' + runId + '-r' + round, role: 'assistant', speakerBotId: run.botId,
+              runId, taskId, round, seq: event.seq, text: '', partial: true
             };
-            run.draftByRound.set(round, msg);
-            messages.push(msg);
+            draft = { message, pending: '', hidden: [], tail: null };
+            run.drafts.set(round, draft);
+            messages.push(message);
           }
-          msg.text += chunk;
+          appendPublicText(draft, payload.text);
           break;
         }
-        case 'tool.started': {
-          const round = Number.isInteger(payload.round) ? payload.round : 1;
-          const key = event.run_id + ':' + round + ':' + String(payload.id || event.seq);
-          const rec = {
-            key,
-            id: String(payload.id || key),
-            runId: event.run_id,
-            taskId: run.taskId,
-            round,
-            name: String(payload.name || 'tool'),
-            status: 'running',
-            result: null,
-            errorCode: null,
-            // Per PR #40: tool receipts are NEVER downloadable artifacts without a separate publication receipt.
-            artifactHandle: null
-          };
-          toolIndex.set(key, rec);
-          tools.push(rec);
-          break;
-        }
-        case 'tool.completed': {
-          const round = Number.isInteger(payload.round) ? payload.round : 1;
-          const key = event.run_id + ':' + round + ':' + String(payload.id || '');
-          const rec = toolIndex.get(key);
-          if (rec) {
-            rec.status = 'succeeded';
-            rec.result = payload.result ?? null;
-          }
-          break;
-        }
+        case 'tool.started':
+        case 'tool.completed':
         case 'tool.failed': {
-          const round = Number.isInteger(payload.round) ? payload.round : 1;
-          const key = event.run_id + ':' + round + ':' + String(payload.id || '');
-          const rec = toolIndex.get(key);
-          if (rec) {
-            rec.status = 'failed';
-            rec.errorCode = String(payload.code || 'tool_failed');
+          const key = runId + ':' + round + ':' + payload.id;
+          const current = tools.get(key);
+          if (event.kind === 'tool.started') {
+            if (current) return reject(event, 'duplicate_tool_start');
+            tools.set(key, {
+              key, id: payload.id, runId, taskId, round, seq: event.seq, name: payload.name,
+              status: 'running', result: null, errorCode: null, artifactHandle: null
+            });
+            run.tools.add(key);
           } else {
-            const failed = {
-              key,
-              id: String(payload.id || key),
-              runId: event.run_id,
-              taskId: run.taskId,
-              round,
-              name: String(payload.name || 'tool'),
-              status: 'failed',
-              result: null,
-              errorCode: String(payload.code || 'tool_failed'),
-              artifactHandle: null
-            };
-            toolIndex.set(key, failed);
-            tools.push(failed);
+            if (!current || current.status !== 'running' || current.name !== payload.name) return reject(event, 'unmatched_tool_receipt');
+            if (event.kind === 'tool.completed') {
+              if (payload.result == null) return reject(event, 'missing_tool_result');
+              current.status = 'succeeded';
+              current.result = payload.result;
+            } else {
+              current.status = 'failed';
+              current.errorCode = hasId(payload.code) ? payload.code : 'tool_failed';
+            }
           }
           break;
         }
-        case 'model.turn_completed': {
-          const round = Number.isInteger(payload.round) ? payload.round : run.rounds.length || 1;
-          const entry = run.rounds.find(r => r.round === round);
-          if (entry) {
-            entry.toolCalls = Number.isInteger(payload.tool_calls) ? payload.tool_calls : 0;
-            entry.completed = true;
-          }
-          addUsage(run.usage, payload.usage);
-          const draft = run.draftByRound.get(round);
-          if (draft) draft.partial = false;
+        case 'model.turn_completed':
+          finishRound(round);
           break;
-        }
-        case 'run.completed': {
-          run.status = 'succeeded';
-          run.botStatus = 'completed';
-          addUsage(run.usage, payload.usage);
-          for (const draft of run.draftByRound.values()) draft.partial = false;
-          break;
-        }
-        case 'run.failed': {
-          run.status = 'failed';
-          run.botStatus = 'failed';
-          run.errorCode = String(payload.code || 'run_failed');
-          break;
-        }
-        case 'run.cancelled': {
-          run.status = 'cancelled';
-          run.botStatus = 'cancelled';
-          run.errorCode = String(payload.code || 'cancelled');
-          break;
-        }
+        case 'run.completed':
+        case 'run.failed':
+        case 'run.cancelled':
         case 'run.interrupted': {
-          run.status = 'interrupted';
-          run.botStatus = 'interrupted';
-          run.interruptedReason = String(payload.reason || 'writer_lost');
+          run.status = terminalStates[event.kind];
+          if (run.status === 'succeeded') {
+            finishRound(isRound(round) ? round : Math.max(1, ...run.rounds.keys(), ...run.drafts.keys(), ...run.usageByRound.keys()));
+            for (const draft of run.drafts.values()) draft.message.partial = false;
+          } else {
+            if (run.status === 'interrupted') run.interruptedReason = hasId(payload.reason) ? payload.reason : 'writer_lost';
+            else run.errorCode = hasId(payload.code) ? payload.code : run.status;
+          }
+          for (const key of run.tools) {
+            const tool = tools.get(key);
+            if (tool.status === 'running') tool.status = 'stopped';
+          }
           break;
         }
       }
-
-      seenKeys.add(dedupeKey);
-      lastAppliedSeq = event.seq;
-      if (needsReplayFrom != null && event.seq > needsReplayFrom) needsReplayFrom = null;
       return { applied: true, seq: event.seq };
+    }
+
+    function summarizeRun(run) {
+      const usage = { inputTokens: null, outputTokens: null };
+      for (const counts of run.usageByRound.values()) {
+        for (const field of Object.keys(usage)) {
+          if (counts[field] != null) usage[field] = (usage[field] ?? 0) + counts[field];
+        }
+      }
+      return {
+        id: run.runId, botId: run.botId, taskId: run.taskId,
+        status: run.status, botStatus: run.status === 'succeeded' ? 'completed' : run.status,
+        errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage,
+        rounds: [...run.rounds.values()].map(round => ({ ...round }))
+      };
     }
 
     function getState() {
       const runList = [...runs.values()];
-      const activeRun = runList.at(-1) || null;
       return {
-        engineKind: 'native-m1',
-        dbId,
-        projectId,
-        sessionId,
-        lastAppliedSeq,
-        needsReplayFrom,
-        run: activeRun ? {
-          id: activeRun.runId,
-          status: activeRun.status,
-          botStatus: activeRun.botStatus,
-          errorCode: activeRun.errorCode,
-          interruptedReason: activeRun.interruptedReason,
-          usage: { ...activeRun.usage },
-          rounds: activeRun.rounds.map(r => ({ ...r }))
-        } : null,
-        tasks: runList.map(r => ({
-          id: r.taskId,
-          parentTaskId: null,
-          botId: r.botId,
-          title: 'Chief run',
-          status: r.status,
-          dependencies: []
+        engineKind: 'native-m1', dbId, projectId, sessionId, lastAppliedSeq, needsReplayFrom,
+        run: runList.length ? summarizeRun(runList.at(-1)) : null,
+        tasks: runList.map(run => ({
+          id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
+          title: run.botId === 'chief' ? 'Chief run' : 'Research bot run', status: run.status, dependencies: []
         })),
-        messages: messages.map(m => ({ ...m })),
-        tools: tools.map(t => ({ ...t })),
-        // Per PR #40: M1 produces tool receipts, never published downloadable artifacts.
+        messages: messages.filter(message => message.text.trim()).map(message => ({ ...message })),
+        tools: [...tools.values()].map(tool => ({ ...tool })),
         artifacts: [],
         approvals: [],
-        diagnostics: diagnostics.map(d => ({ ...d }))
+        diagnostics: diagnostics.map(diagnostic => ({ ...diagnostic }))
       };
     }
 

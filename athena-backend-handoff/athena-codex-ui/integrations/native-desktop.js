@@ -1,0 +1,620 @@
+/* Native desktop bindings for the shared Antigravity workspace. */
+(() => {
+  'use strict';
+  const root = document.getElementById('athena-codex');
+  const q = selector => root.querySelector(selector);
+  const qa = selector => [...root.querySelectorAll(selector)];
+  const tauri = window.__TAURI__;
+  const invoke = (command, args = {}) => tauri.core.invoke('native_' + command, args);
+  const id = value => typeof value === 'string' && value.trim().length > 0;
+  const statusLabel = { running: 'Running', succeeded: 'Completed', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted', stopped: 'Stopped' };
+  const failure = error => typeof error?.message === 'string' ? error.message : typeof error === 'string' ? error : 'The desktop engine returned an error.';
+  const nativeEngine = { engineKind: 'native', capabilities: {} };
+  const projector = (projectId, sessionId) => window.AthenaEngineAdapter.createNativeV1Projector({ projectId, sessionId });
+  const empty = projector().getState();
+  const drafts = new Map();
+  let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
+  let connecting = false, changing = false, listing = false, listening = false;
+  let panelTab = 'team', dialogSubmit = null, dialogOpener = null, leftOpen = root.clientWidth > 600;
+  let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
+  const pendingIcons = { querySelectorAll: selector => qa(selector + ':not(svg)') };
+  const icons = () => window.lucide.createIcons({ root: pendingIcons, attrs: { 'aria-hidden': 'true' } });
+  const capabilities = () => snapshot?.capabilities || {};
+  const latest = () => binding?.projector.getState() || empty;
+  const runActor = run => run?.botId && run.botId !== 'chief' ? 'Research bot' : 'Chief';
+  const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
+  const canSend = () => !!(capabilities().streaming && binding && !binding.loading && !binding.error && !changing && project?.model && models.includes(project.model));
+  const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
+  const button = (label, cls = 'ac-button cursor-interaction') => {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.className = cls;
+    element.textContent = label;
+    return element;
+  };
+  const node = (tag, value, cls) => {
+    const element = document.createElement(tag);
+    if (cls) element.className = cls;
+    if (value) element.textContent = value;
+    return element;
+  };
+
+  root.dataset.workspaceMode = 'runtime';
+  q('#ac-live-projects').hidden = false;
+  const sessionStatus = q('#ac-pi-session-status');
+  sessionStatus.setAttribute('role', 'status');
+  const projectCaption = document.createTextNode('');
+  q('.ac-composer-caption > span:first-child').append(projectCaption);
+  const scroller = q('.ac-conversation-inner');
+  const emptyMessage = node('p', '', 'ac-project-empty ac-native-empty');
+  const issue = q('#ac-pi-statuses');
+  const retry = button('Retry', 'ac-text-button cursor-interaction');
+  const issueText = node('span');
+  issue.append(issueText, retry);
+  scroller.append(emptyMessage);
+
+  const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), { hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop });
+  const modelSlot = q('#ac-model-picker-slot');
+  modelSlot.classList.add('ac-native-model');
+  const modelSelect = node('select', '', 'ac-select');
+  modelSelect.id = 'ac-native-model';
+  const modelLabel = node('label', 'Project model', 'ac-sr-only');
+  modelLabel.htmlFor = modelSelect.id;
+  const refreshModels = button('Refresh models', 'ac-icon-button cursor-interaction');
+  refreshModels.innerHTML = '<i data-lucide="refresh-cw" aria-hidden="true"></i>';
+  refreshModels.setAttribute('aria-label', 'Refresh models');
+  refreshModels.dataset.morphTooltip = 'Refresh local models';
+  modelSlot.append(modelLabel, modelSelect, refreshModels);
+
+  let scrollAnchor = null;
+  const transcript = window.AthenaConversationStream.mount(q('#ac-pi-transcript'), {
+    icons, localOnly: true,
+    onBeforeLayout() { scrollAnchor = { top: scroller.scrollTop, atEnd: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 90 }; },
+    onAfterLayout() {
+      if (scrollAnchor) scroller.scrollTop = scrollAnchor.atEnd ? scroller.scrollHeight : scrollAnchor.top;
+    }
+  });
+
+  const panel = q('#ac-research-panel');
+  const dialog = q('#ac-dialog-backdrop');
+  const scrim = q('#ac-overlay-scrim');
+  const sidebar = q('#ac-sidebar');
+  const panelToggle = q('#ac-panel-toggle');
+  const leftToggle = q('#ac-left-toggle');
+  const layout = window.AthenaResize.mount(root, { onResize: syncOverlay });
+  const team = window.AthenaResearchTeam.mount(root, {
+    icons, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
+    onLayoutChange() { layout.refresh(); syncOverlay(); },
+    onSelectBot() { q('#ac-prompt-input')?.focus({ preventScroll: true }); }
+  });
+  window.AthenaControls.tooltip(root);
+  const theme = window.matchMedia('(prefers-color-scheme: dark)');
+  function updateTheme() { root.dataset.theme = theme.matches ? 'dark' : 'light'; }
+  updateTheme();
+  theme.addEventListener('change', updateTheme);
+
+  function syncOverlay() {
+    const drawer = leftOpen && root.clientWidth <= 600;
+    const inspectorOverlay = !panel.hidden && root.dataset.panelLayout === 'overlay';
+    root.dataset.leftDrawer = String(drawer);
+    sidebar.inert = !dialog.hidden || inspectorOverlay && !drawer;
+    panel.inert = !dialog.hidden || drawer;
+    q('#ac-conversation').inert = !dialog.hidden || drawer || inspectorOverlay;
+    q('.ac-header').inert = !dialog.hidden;
+    scrim.hidden = !drawer && !inspectorOverlay;
+  }
+
+  function toggleSidebar(next = !leftOpen) {
+    leftOpen = next;
+    root.dataset.leftOpen = String(next);
+    sidebar.hidden = !next;
+    leftToggle.hidden = next;
+    leftToggle.setAttribute('aria-expanded', String(next));
+    layout.refresh();
+    syncOverlay();
+  }
+
+  function openPanel(tab = panelTab, from = null) {
+    if (from && !panel.contains(from) && root.clientWidth <= 600) toggleSidebar(false);
+    panelTab = tab;
+    panel.hidden = false;
+    root.dataset.panelOpen = 'true';
+    panelToggle.setAttribute('aria-expanded', 'true');
+    panelToggle.setAttribute('aria-pressed', 'true');
+    panelToggle.setAttribute('aria-label', 'Close side view');
+    panelToggle.dataset.morphTooltip = 'Close side view';
+    const workbench = tab === 'flow' || tab === 'results';
+    q('#ac-surface-slot').hidden = true;
+    q('#ac-inspector-team-slot').hidden = tab !== 'team';
+    q('#ac-inspector-tools-slot').hidden = tab !== 'tools';
+    q('#ac-workbench-slot').hidden = !workbench;
+    team.syncInspectorTabs(workbench ? 'workbench' : tab, tab === 'results' ? 'artifacts' : 'workflow');
+    renderWorkbench(latest());
+    layout.refresh();
+    syncOverlay();
+    if (from && !panel.contains(from) && root.dataset.panelLayout === 'overlay') q('#ac-inspector-nav [aria-pressed="true"]')?.focus();
+  }
+
+  function closePanel() {
+    panel.hidden = true;
+    root.dataset.panelOpen = 'false';
+    panelToggle.setAttribute('aria-expanded', 'false');
+    panelToggle.setAttribute('aria-pressed', 'false');
+    panelToggle.setAttribute('aria-label', 'Open side view');
+    panelToggle.dataset.morphTooltip = 'Open side view';
+    team.setExpanded(false);
+    layout.refresh();
+    syncOverlay();
+    panelToggle.focus({ preventScroll: true });
+  }
+
+  function showDialog(kind) {
+    const creatingProject = kind === 'project';
+    if (isBlocked() || (creatingProject ? !capabilities().projects : !project || !capabilities().sessions)) return;
+    dialogOpener = document.activeElement;
+    dialogSubmit = creatingProject ? 'create_project' : 'create_session';
+    if (root.clientWidth <= 600) toggleSidebar(false);
+    const input = node('input', '', 'ac-select');
+    input.id = 'ac-native-name';
+    input.required = true;
+    input.maxLength = 120;
+    const label = node('label', creatingProject ? 'Project name' : 'Conversation name', 'ac-field-label');
+    label.htmlFor = input.id;
+    const error = node('p', '', 'ac-project-empty');
+    error.setAttribute('role', 'alert');
+    q('#ac-dialog-content').replaceChildren(label, input, error);
+    q('#ac-dialog-title').textContent = creatingProject ? 'New project' : 'New conversation';
+    const primary = q('#ac-dialog-primary');
+    primary.hidden = false;
+    primary.disabled = false;
+    primary.textContent = 'Create';
+    const submit = async () => {
+      const name = input.value.trim();
+      if (!name) { input.focus(); return; }
+      primary.disabled = true;
+      const success = await changeSelection(dialogSubmit, creatingProject ? { name } : { projectId: project.id, name });
+      if (success) { closeDialog(); composer.focus(); }
+      else {
+        error.textContent = workspaceError;
+        primary.disabled = false;
+        input.focus();
+      }
+    };
+    primary.onclick = submit;
+    input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(); } });
+    dialog.hidden = false;
+    syncOverlay();
+    input.focus();
+  }
+
+  function closeDialog() {
+    if (changing) return;
+    dialog.hidden = true;
+    dialogSubmit = null;
+    syncOverlay();
+    if (dialogOpener?.isConnected && dialogOpener.getClientRects().length) dialogOpener.focus();
+    else composer.focus();
+  }
+
+  function renderNavigation() {
+    const list = q('#ac-live-projects');
+    const busy = isBlocked();
+    const signature = JSON.stringify([snapshot?.projects, snapshot?.sessions, project?.id, binding?.sessionId, busy]);
+    q('[data-action="new-project"]').disabled = busy || !capabilities().projects;
+    q('[data-action="new-research"]').disabled = busy || !project || !capabilities().sessions;
+    if (signature === navSignature) return;
+    navSignature = signature;
+    const focused = document.activeElement?.dataset;
+    list.replaceChildren();
+    if (!snapshot?.projects.length) list.append(node('p', snapshot ? 'No projects yet.' : 'Loading projects…', 'ac-project-empty'));
+    for (const item of snapshot?.projects || []) {
+      const group = node('div', '', 'ac-live-project');
+      const current = item.id === project?.id;
+      const pick = button('', 'ac-project-label cursor-interaction' + (current ? ' ac-selected' : ''));
+      pick.dataset.selectProject = item.id;
+      if (current) pick.setAttribute('aria-current', 'true');
+      pick.title = item.name;
+      pick.disabled = busy || !capabilities().projects;
+      pick.innerHTML = '<i data-lucide="' + (current ? 'chevron-down' : 'chevron-right') + '" aria-hidden="true"></i><i data-lucide="folder" aria-hidden="true"></i><span></span>';
+      pick.querySelector('span').textContent = item.name;
+      group.append(pick);
+      if (current) {
+        const threads = node('div', '', 'ac-threads');
+        for (const session of snapshot.sessions) {
+          const selected = session.id === binding?.sessionId;
+          const select = button(session.name, 'ac-thread-item cursor-interaction' + (selected ? ' ac-selected' : ''));
+          select.dataset.selectSession = session.id;
+          select.title = session.name;
+          if (selected) select.setAttribute('aria-current', 'page');
+          select.disabled = busy || !capabilities().sessions;
+          threads.append(select);
+        }
+        group.append(threads);
+      }
+      list.append(group);
+    }
+    if (!busy && focused?.selectProject) list.querySelector('[data-select-project="' + CSS.escape(focused.selectProject) + '"]')?.focus({ preventScroll: true });
+    if (!busy && focused?.selectSession) list.querySelector('[data-select-session="' + CSS.escape(focused.selectSession) + '"]')?.focus({ preventScroll: true });
+  }
+
+  function renderModels(state) {
+    const busy = runActive(state) || isBlocked();
+    const options = models.map(model => new Option(model, model));
+    const selected = project?.model || '';
+    if (selected && !models.includes(selected)) options.unshift(new Option(selected + ' (unavailable)', selected, false, true));
+    const label = listing ? 'Loading local models…' : modelsError ? 'Local models unavailable' : models.length ? 'Choose a local model' : 'No local models installed';
+    options.unshift(new Option(label, ''));
+    options[0].disabled = true;
+    const signature = JSON.stringify([label, selected, models]);
+    if (modelSelect.dataset.signature !== signature) {
+      modelSelect.replaceChildren(...options);
+      modelSelect.dataset.signature = signature;
+    }
+    modelSelect.value = selected;
+    modelSelect.disabled = busy || !project || !models.length || !capabilities().modelSelection;
+    refreshModels.disabled = listing || !capabilities().modelSelection;
+  }
+
+  function renderWorkbench(state) {
+    if (panelTab !== 'flow' && panelTab !== 'results') return;
+    const host = q('#ac-workbench-slot');
+    const signature = JSON.stringify([panelTab, state.run, state.tasks, state.tools.map(tool => [tool.key, tool.status])]);
+    if (host.dataset.signature === signature) return;
+    host.dataset.signature = signature;
+    const area = node('div', '', 'art-inspector-scroll');
+    area.append(node('h2', panelTab === 'flow' ? 'Run history' : 'Published artifacts'));
+    if (panelTab === 'results') {
+      area.append(node('p', 'No published artifacts in this conversation.', 'art-empty-note'));
+    } else if (!state.run) {
+      area.append(node('p', 'No runs recorded in this conversation.', 'art-empty-note'));
+    } else {
+      const runStatus = statusLabel[state.run.status];
+      area.append(node('p', 'Latest ' + runActor(state.run) + ' run · ' + runStatus, 'art-mini-meta'));
+      const rounds = node('ol', '', 'ac-native-rounds');
+      for (const round of state.run.rounds) {
+        const row = node('li');
+        row.append(node('strong', 'Round ' + round.round), node('p', [round.model, round.completed ? 'Completed' : 'Requested'].join(' · '), 'art-mini-meta'));
+        for (const tool of state.tools.filter(tool => tool.runId === state.run.id && tool.round === round.round)) {
+          const detail = button((tool.name === 'descriptive_stats' ? 'Descriptive statistics' : 'Tool receipt') + ' · ' + statusLabel[tool.status], 'ac-text-button cursor-interaction');
+          detail.dataset.nativeTool = tool.key;
+          row.append(detail);
+        }
+        rounds.append(row);
+      }
+      area.append(rounds);
+      const usage = state.run.usage;
+      area.append(node('p', 'Input tokens ' + (usage.inputTokens ?? 'unknown') + ' · Output tokens ' + (usage.outputTokens ?? 'unknown'), 'art-mini-meta'));
+      if (state.tasks.length > 1) area.append(node('p', state.tasks.length + ' recorded runs', 'art-mini-meta'));
+    }
+    host.replaceChildren(area);
+  }
+
+  function scheduleRender() {
+    if (!renderFrame) renderFrame = requestAnimationFrame(() => { renderFrame = 0; render(); });
+  }
+
+  function render() {
+    const state = latest();
+    const active = runActive(state);
+    const session = snapshot?.sessions.find(item => item.id === binding?.sessionId);
+    const error = workspaceError || binding?.error || binding?.operationError || modelsError;
+    const base = !snapshot ? (connecting ? 'Connecting to the desktop engine…' : 'Desktop engine unavailable')
+      : !project ? 'Create a project to get started.'
+        : !session ? 'Start a conversation in this project.'
+          : binding.loading ? 'Restoring conversation…'
+            : active ? runActor(state.run) + ' is running'
+              : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
+                : state.run?.status === 'cancelled' ? 'Run cancelled'
+                  : state.run?.status === 'interrupted' ? 'Run interrupted'
+                    : !project.model ? 'Choose a local model to send a message.'
+                      : !models.includes(project.model) ? 'The project model is unavailable.'
+                        : 'Local desktop engine';
+    const set = (element, content) => { if (element.textContent !== content) element.textContent = content; };
+    set(q('#ac-thread-title'), session?.name || 'Research workspace');
+    set(q('.ac-header-title > span'), project?.name || 'Athena Native Engine');
+    set(projectCaption, project?.name || 'No project selected');
+    set(sessionStatus, base);
+    emptyMessage.hidden = !!(state.messages.length || active || binding?.loading);
+    set(emptyMessage, session ? binding.error ? 'Conversation history unavailable.' : 'No messages yet.' : !snapshot ? base : project ? 'Start a conversation to begin.' : 'Create your first project.');
+    set(issueText, error || '');
+    retry.hidden = !!snapshot && !binding?.error && !modelsError;
+    issue.hidden = !error;
+    root.dataset.projectId = project?.id || '';
+    root.dataset.sessionId = session?.id || '';
+    root.dataset.runStatus = state.run?.status || '';
+    renderNavigation();
+    renderModels(state);
+    const canStop = capabilities().cancellation === true && state.run?.botId === 'chief' && state.run.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
+    const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : runActor(state.run) + ' is working';
+    const nextBusy = JSON.stringify([active, canStop, busyLabel, canSend(), binding?.retryStop]);
+    if (nextBusy !== busySignature) {
+      busySignature = nextBusy;
+      composer.setBusy(active, active ? busyLabel : undefined, { canStop, retryStop: binding?.retryStop });
+      if (binding) binding.retryStop = false;
+    }
+    const view = { ...nativeEngine, ...snapshot, ...state, activeModel: project?.model, modelTools: project?.modelTools,
+      run: state.run?.botId === 'chief' ? state.run : null, tasks: state.tasks.filter(task => task.botId === 'chief') };
+    const signature = JSON.stringify([view.capabilities, view.activeModel, view.modelTools, view.run?.id, view.run?.status, view.tasks]);
+    if (signature !== teamSignature) { teamSignature = signature; team.update(view); }
+    transcript.native(state);
+    renderWorkbench(state);
+    icons();
+    if (active && !pollTimer && binding && !binding.loading) {
+      pollTimer = setTimeout(() => {
+        pollTimer = 0;
+        if (binding && runActive(latest())) void replay(binding);
+      }, 1200);
+    }
+  }
+
+  function applySnapshot(value) {
+    if (value?.engineKind !== 'native' || !Array.isArray(value.projects) || !Array.isArray(value.sessions)) throw new Error('The desktop engine returned an invalid workspace.');
+    const nextProject = value.projects.find(item => id(item?.id) && id(item.name) && item.id === value.selectedProjectId) || null;
+    const nextSession = value.sessions.find(item => id(item?.id) && id(item.name) && item.id === value.selectedSessionId && nextProject && item.projectId === nextProject.id) || null;
+    if (value.selectedProjectId != null && !nextProject || value.selectedSessionId != null && !nextSession) throw new Error('The desktop engine returned an invalid workspace selection.');
+    const previous = binding;
+    if (nextProject?.id !== project?.id || nextSession?.id !== previous?.sessionId) {
+      if (previous) drafts.set(previous.sessionId, composer.getValue());
+      clearTimeout(pollTimer);
+      pollTimer = 0;
+      binding = nextSession ? {
+        projectId: nextProject.id, sessionId: nextSession.id, projector: projector(nextProject.id, nextSession.id),
+        pending: new Map(), loading: true, error: '', operationError: ''
+      } : null;
+      transcript.clear();
+      team.clearBotSelection();
+      composer.setValue(nextSession ? drafts.get(nextSession.id) || '' : '');
+    }
+    snapshot = {
+      ...value,
+      projects: value.projects.filter(item => id(item?.id) && id(item.name)),
+      sessions: value.sessions.filter(item => id(item?.id) && id(item.name) && nextProject && item.projectId === nextProject.id)
+    };
+    project = nextProject;
+    if (binding?.loading && binding !== previous) void replay(binding);
+    scheduleRender();
+  }
+
+  function reconcilePending(scope) {
+    const { run, tasks } = scope.projector.getState();
+    if (scope.pendingRunId && tasks.some(task => task.runId === scope.pendingRunId)) scope.pendingRunId = null;
+    if (run?.id !== scope.stopAccepted || run?.status !== 'running') scope.stopAccepted = null;
+  }
+
+  function drain(scope) {
+    const current = scope.projector;
+    for (const seq of scope.pending.keys()) if (seq <= current.getCursor()) scope.pending.delete(seq);
+    while (scope.pending.has(current.getCursor() + 1)) {
+      const seq = current.getCursor() + 1;
+      const candidate = scope.pending.get(seq);
+      if (!current.apply(candidate).applied && current.getCursor() < seq) return false;
+      scope.pending.delete(seq);
+    }
+    return scope.pending.size === 0;
+  }
+
+  function onLive({ payload } = {}) {
+    const scope = binding;
+    const event = payload?.event;
+    if (!scope || payload?.projectId !== scope.projectId || event?.session_id !== scope.sessionId
+      || !Number.isSafeInteger(event.seq) || event.seq <= scope.projector.getCursor()) return;
+    scope.pending.set(event.seq, event);
+    if (!scope.replaying && !drain(scope)) void replay(scope);
+    reconcilePending(scope);
+    scheduleRender();
+  }
+
+  function replay(scope) {
+    if (binding !== scope || !capabilities().replay) {
+      if (binding === scope) { scope.loading = false; scope.error = 'Conversation history is unavailable.'; scheduleRender(); }
+      return;
+    }
+    if (scope.replaying) return scope.replaying;
+    const current = scope.projector;
+    const admittedRunId = scope.pendingRunId;
+    scope.replaying = (async () => {
+      try {
+        for (;;) {
+          const start = current.getCursor();
+          let through;
+          do {
+            const after = current.getCursor();
+            const response = await invoke('replay', { projectId: scope.projectId, sessionId: scope.sessionId, after, ...(through === undefined ? {} : { through }) });
+            if (binding !== scope) return;
+            if (!Number.isSafeInteger(response?.highWater) || response.highWater < after ||
+              (through !== undefined && through !== response.highWater) || !Array.isArray(response.events)) throw new Error('The desktop engine returned an invalid history cursor.');
+            through = response.highWater;
+            for (const event of response.events) {
+              const expected = current.getCursor() + 1;
+              if (event?.seq !== expected || event.seq > through) throw new Error('Conversation history has a sequence gap.');
+              current.apply(event);
+              if (current.getCursor() !== expected) throw new Error('Conversation history contains an unrecognized event.');
+            }
+            if (current.getCursor() < through && current.getCursor() === after) throw new Error('Conversation history is incomplete.');
+          } while (current.getCursor() < through);
+          if (drain(scope)) break;
+          if (current.getCursor() === start) throw new Error('Waiting for missing conversation history.');
+        }
+        scope.error = '';
+        reconcilePending(scope);
+        if (admittedRunId && scope.pendingRunId === admittedRunId) {
+          scope.pendingRunId = null;
+          scope.operationError = 'The admitted run could not be restored from conversation history.';
+        }
+      } catch (error) {
+        if (binding === scope) scope.error = failure(error);
+      } finally {
+        scope.replaying = null;
+        if (binding === scope) {
+          scope.loading = false;
+          reconcilePending(scope);
+          scheduleRender();
+        }
+      }
+    })();
+    return scope.replaying;
+  }
+
+  async function loadModels() {
+    if (listing || !capabilities().modelSelection) return;
+    listing = true;
+    modelsError = '';
+    scheduleRender();
+    try {
+      const values = await invoke('list_models');
+      if (!Array.isArray(values) || !values.every(id)) throw new Error('The desktop engine returned an invalid model list.');
+      models = [...new Set(values)];
+    } catch (error) {
+      models = [];
+      modelsError = failure(error);
+    } finally {
+      listing = false;
+      scheduleRender();
+    }
+  }
+
+  async function bootstrap() {
+    if (connecting) return;
+    connecting = true;
+    workspaceError = '';
+    scheduleRender();
+    try {
+      if (!tauri?.core?.invoke || !tauri?.event?.listen) throw new Error('The desktop engine bridge is unavailable.');
+      if (!listening) {
+        await tauri.event.listen('athena-native-event', onLive, { target: { kind: 'WebviewWindow', label: 'native' } });
+        listening = true;
+      }
+      applySnapshot(await invoke('bootstrap'));
+      void loadModels();
+    } catch (error) {
+      workspaceError = failure(error);
+    } finally {
+      connecting = false;
+      scheduleRender();
+    }
+  }
+
+  async function changeSelection(command, args) {
+    if (isBlocked()) return false;
+    changing = true;
+    workspaceError = '';
+    scheduleRender();
+    try {
+      applySnapshot(await invoke(command, args));
+      return true;
+    } catch (error) {
+      workspaceError = failure(error);
+      return false;
+    } finally {
+      changing = false;
+      scheduleRender();
+    }
+  }
+
+  async function send(value) {
+    const scope = binding;
+    if (!scope || !canSend() || runActive(latest()) || !value.trim()) return;
+    scope.admitting = true;
+    scope.operationError = '';
+    workspaceError = '';
+    scheduleRender();
+    try {
+      const reply = await invoke('send', { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() });
+      if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
+      scope.pendingRunId = reply.runId;
+      reconcilePending(scope);
+      if (binding === scope && composer.getValue() === value) composer.setValue('');
+    } catch (error) {
+      if (binding === scope) scope.operationError = failure(error);
+    } finally {
+      scope.admitting = false;
+      if (binding === scope) {
+        scheduleRender();
+        void replay(scope);
+      }
+    }
+  }
+
+  async function stop() {
+    const scope = binding;
+    const run = latest().run;
+    if (run?.status !== 'running' || run.botId !== 'chief' || scope.cancelling || scope.stopAccepted) return;
+    scope.cancelling = true;
+    scope.operationError = '';
+    scheduleRender();
+    try {
+      if (await invoke('cancel', { projectId: scope.projectId, sessionId: scope.sessionId, runId: run.id }) === true) {
+        scope.stopAccepted = run.id;
+        reconcilePending(scope);
+      } else {
+        scope.retryStop = true;
+        await replay(scope);
+        if (scope.projector.getState().run?.status === 'running') scope.operationError = 'The desktop engine has no active worker for this run.';
+      }
+    } catch (error) {
+      scope.retryStop = true;
+      scope.operationError = failure(error);
+    } finally {
+      scope.cancelling = false;
+      if (binding === scope) scheduleRender();
+    }
+  }
+
+  modelSelect.addEventListener('change', () => {
+    if (project && models.includes(modelSelect.value) && !runActive(latest()))
+      void changeSelection('select_model', { projectId: project.id, model: modelSelect.value });
+  });
+  refreshModels.addEventListener('click', loadModels);
+  retry.addEventListener('click', () => {
+    if (!snapshot) void bootstrap();
+    else if (binding?.error) void replay(binding);
+    else if (modelsError) void loadModels();
+  });
+
+  root.addEventListener('click', async event => {
+    const control = event.target.closest('button');
+    if (!control || control.disabled) return;
+    const action = control.dataset.action;
+    if (control.dataset.selectProject && control.dataset.selectProject !== project?.id) {
+      if (await changeSelection('select_project', { projectId: control.dataset.selectProject }) && root.clientWidth <= 600) toggleSidebar(false);
+    } else if (control.dataset.selectSession && control.dataset.selectSession !== binding?.sessionId && project) {
+      if (await changeSelection('select_session', { projectId: project.id, sessionId: control.dataset.selectSession }) && root.clientWidth <= 600) toggleSidebar(false);
+    } else if (action === 'toggle-left') {
+      if (!leftOpen && root.clientWidth <= 600 && !panel.hidden) closePanel();
+      toggleSidebar();
+      q(leftOpen ? '#ac-sidebar-collapse' : '#ac-left-toggle').focus();
+    } else if (action === 'toggle-panel') {
+      if (panel.hidden) openPanel(panelTab, control); else closePanel();
+    } else if (action === 'new-project' || action === 'new-research') {
+      showDialog(action === 'new-project' ? 'project' : 'session');
+    } else if (action === 'close-dialog') {
+      closeDialog();
+    } else if (control === scrim) {
+      if (root.dataset.leftDrawer === 'true') { toggleSidebar(false); leftToggle.focus(); }
+      else if (!panel.hidden) closePanel();
+    } else if (control.dataset.nativeTool) {
+      if (root.dataset.panelLayout === 'overlay') closePanel();
+      transcript.revealTool(control.dataset.nativeTool);
+    }
+  });
+
+  root.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      if (!dialog.hidden) closeDialog();
+      else if (root.dataset.leftDrawer === 'true') { toggleSidebar(false); leftToggle.focus(); }
+      else if (!panel.hidden) closePanel();
+    }
+    if (event.key === 'Tab' && !dialog.hidden) {
+      const controls = [...dialog.querySelectorAll('button:not([disabled]),input')].filter(item => item.getClientRects().length);
+      const end = event.shiftKey ? controls.at(0) : controls.at(-1);
+      if (document.activeElement === end) { event.preventDefault(); controls.at(event.shiftKey ? -1 : 0)?.focus(); }
+    }
+  });
+  window.addEventListener('resize', syncOverlay);
+  window.addEventListener('focus', () => { if (binding) void replay(binding); });
+  toggleSidebar(leftOpen);
+  icons();
+  render();
+  window.AthenaApp = Object.freeze({ getState: () => ({ ...latest(), projectId: project?.id || null, sessionId: binding?.sessionId || null, capabilities: capabilities() }) });
+  void bootstrap();
+})();

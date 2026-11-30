@@ -1,6 +1,14 @@
 # Desktop and native host contract
 
-Antigravity can continue to use the desktop bridge on the inspected main. The M1 CLI and Rust library expose a v1 native stream for integration. The default Tauri application still opens the existing host. No native HTTP endpoint is assumed in the client.
+The default Tauri application opens the existing Node/Pi host. Setting `ATHENA_DESKTOP_ENGINE=native` when launching the desktop executable opens Antigravity's shared shell with the M1 Tauri bridge.
+
+## Native desktop bridge
+
+The local `native.html` entry uses the same shell, composer, transcript, and Team inspector as Antigravity. Regenerate its checked-in assets with `python3 athena-backend-handoff/athena-codex-ui/build.py --native` and verify them with `--check-native`. The webview uses only bundled assets and Tauri IPC.
+
+The bridge lists installed Ollama models and persists project, conversation, and project model selections. It accepts a scoped prompt, returns the admitted run ID, and streams `{projectId,event}` on `athena-native-event` to the native window. The UI subscribes before bootstrap, repairs sequence gaps with bounded `native_replay` pages, and reconciles active runs if a terminal callback is missed. It restores the selected conversation from the journal when reopened. Cancellation binds the project, session, and run IDs.
+
+The host advertises the descriptive statistics capability and the selected model's tool support separately. The inspector displays a tool result only when its completion receipt matches the original run, round, and call ID. Results remains empty until there is a published artifact available to the desktop bridge.
 
 ## Current desktop interface
 
@@ -17,11 +25,11 @@ Antigravity can continue to use the desktop bridge on the inspected main. The M1
 
 The executable is `athena-native` in package `athena-cli`. `models` returns the provider's installed local model names. `capabilities --model MODEL` reports the intersection of adapter and model support. `run --db FILE --session ID --model MODEL` reads a UTF-8 prompt on stdin or from `--prompt`, emits NDJSON on stdout and supplies a fresh run UUID. `--no-tools` selects text-only operation. `replay --db FILE --session ID --after N` reads committed events after the exclusive cursor. A normal completion exits zero. Runtime failures exit nonzero with a sanitized JSON error on stderr; any admitted run persists its terminal disposition where the database is writable. Command-line usage errors come from the argument parser.
 
-Each event has `version` (1), `session_id`, `bot_id`, `run_id`, `task_id`, `seq`, `kind` and `payload`. For the M1 single-agent run, `bot_id` is `chief` and `task_id` equals the run ID. The per-session sequence starts at 1 and survives process restarts. The database is the scope of these identities. A future multiproject host must authorize the project/session association before serving events. Users who choose a session ID in the CLI also choose its conversation history.
+Each event has `version` (1), `session_id`, `bot_id`, `run_id`, `task_id`, `seq`, `kind` and `payload`. For the M1 single-agent run, `bot_id` is `chief` and `task_id` equals the run ID. Durable bot deliveries use their recorded profile and delivery IDs in the same envelope. The M1 desktop can replay these entries without enabling bot dispatch. The per-session sequence starts at 1 and survives process restarts. The database is the scope of these identities. The desktop host authorizes the project/session association before serving events. Users who choose a session ID in the CLI also choose its conversation history.
 
 | Kind | Payload and consumer behavior |
 | --- | --- |
-| `run.started` | `message` is the committed user message. Start the Chief's task. |
+| `run.started` | `message` is the committed user message object with `role: "user"` and text `content`. Start the recorded actor's task. |
 | `model.requested` | `provider`, `model`, one-based `round`. Record the attempted provider request. |
 | `model.text_delta` | `round`, `text`. Append once to the draft for that run and round. Partial text remains attributable on failure. |
 | `tool.started`, `tool.completed` | `round`, `id`, `name`, and `result` on completion. Identify a call by run, round and ID. A tool start can be followed by run failure. |

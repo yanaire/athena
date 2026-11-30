@@ -208,6 +208,93 @@ test('Native Engine M1 projector enforces deduplication, gap replay detection, a
   assert.deepEqual(codes, ['unknown_version', 'sequence_gap', 'unknown_kind']);
 });
 
+test('Native desktop validates scoped event identities and never displays fragmented hidden analysis', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const projector = win.AthenaEngineAdapter.createNativeV1Projector({ sessionId: 'sess-m1-001' });
+  for (const identity of [{ session_id: undefined }, { run_id: '' }, { task_id: 'other' }, { bot_id: 'invalid bot ID' }]) {
+    assert.equal(projector.apply(makeEvent(1, 'run.started', { message: 'Invalid' }, identity)).reason, 'invalid_identity');
+    assert.equal(projector.getCursor(), 0);
+  }
+  projector.apply(makeEvent(1, 'run.started', { message: 'Prompt' }));
+  let seq = 1;
+  const secret = 'private clue';
+  for (const text of 'Start<THINK style=">">' + secret + '<analysis>hidden</analysis></think > end. <thinking/>literal < 4.<thi') {
+    projector.apply(makeEvent(++seq, 'model.text_delta', { round: 1, text }));
+    assert.doesNotMatch(projector.getState().messages.map(message => message.text).join(' '), /private|hidden|<thi/i);
+  }
+  projector.apply(makeEvent(++seq, 'run.failed', { code: 'provider_timeout' }));
+  const assistant = projector.getState().messages[1];
+  assert.equal(assistant.text, 'Start end. literal < 4.');
+  assert.equal(assistant.partial, true);
+});
+
+test('Native desktop restores the captured desktop journal and exact tool result', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const { events } = require('./native-journal-fixture.json');
+  const projector = win.AthenaEngineAdapter.createNativeV1Projector({ sessionId: events[0].session_id });
+  for (const event of events) assert.equal(projector.apply(event).applied, true, event.kind);
+  const state = projector.getState();
+  assert.equal(state.lastAppliedSeq, events.length);
+  assert.equal(state.run.status, 'succeeded');
+  assert.equal(state.messages[0].text, events[0].payload.message.content);
+  assert.equal(state.messages.length, 2);
+  assert.match(state.messages[1].text, /5\.0/);
+  assert.deepEqual(state.tools[0].result, { count: 3, min: 2, max: 10, mean: 5 });
+  assert.equal(state.artifacts.length, 0);
+  assert.deepEqual({ ...state.run.usage }, { inputTokens: 473, outputTokens: 179 });
+});
+
+test('Native desktop restores a persisted non-Chief actor and rejects changes to the run identity', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const projector = win.AthenaEngineAdapter.createNativeV1Projector({ sessionId: 'sess-m1-001' });
+  const actor = { bot_id: 'statistics.bot', task_id: '90fb15fd-eca7-4581-8224-e1c66520f5bd', run_id: 'bca113ea-343d-4435-a516-c450005643af' };
+  assert.equal(projector.apply(makeEvent(1, 'run.started', { message: { role: 'user', content: 'Bot request' } }, actor)).applied, true);
+  assert.equal(projector.apply(makeEvent(2, 'model.text_delta', { round: 1, text: 'Wrong task' }, { ...actor, task_id: 'another-task' })).reason, 'run_identity_changed');
+  assert.equal(projector.apply(makeEvent(3, 'model.text_delta', { round: 1, text: 'Recorded reply' }, actor)).applied, true);
+  projector.apply(makeEvent(4, 'run.completed', { round: 1 }, actor));
+  assert.equal(projector.getState().messages[1].speakerBotId, actor.bot_id);
+  assert.equal(projector.getState().messages[1].text, 'Recorded reply');
+  assert.equal(projector.getState().run.taskId, actor.task_id);
+  assert.equal(projector.getCursor(), 4);
+});
+
+test('Native desktop deduplicates usage by round and closes unconfirmed tools without creating receipts', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const projector = win.AthenaEngineAdapter.createNativeV1Projector({ sessionId: 'sess-m1-001' });
+  projector.apply(makeEvent(1, 'run.started', { message: 'Prompt' }));
+  projector.apply(makeEvent(2, 'model.requested', { round: 1, provider: 'ollama', model: 'local-model' }));
+  const usage = { input_tokens: 12, output_tokens: 0 };
+  projector.apply(makeEvent(3, 'model.turn_completed', { round: 1, usage, tool_calls: 0 }));
+  projector.apply(makeEvent(4, 'model.turn_completed', { round: 1, usage, tool_calls: 0 }));
+  const tool = { round: 1, name: 'descriptive_stats', id: 'stats' };
+  assert.equal(projector.apply(makeEvent(5, 'tool.completed', { ...tool, result: { mean: 2 } })).reason, 'unmatched_tool_receipt');
+  projector.apply(makeEvent(6, 'tool.started', tool));
+  assert.equal(projector.apply(makeEvent(7, 'tool.completed', tool)).reason, 'missing_tool_result');
+  projector.apply(makeEvent(8, 'run.completed', { round: 1, usage, tool_calls: 0 }));
+  const state = projector.getState();
+  assert.equal(state.run.usage.inputTokens, 12);
+  assert.equal(state.run.usage.outputTokens, 0);
+  assert.equal(state.tools.length, 1);
+  assert.equal(state.tools[0].status, 'stopped');
+  assert.equal(state.tools[0].result, null);
+  assert.equal(state.tools[0].artifactHandle, null);
+  assert.equal(state.artifacts.length, 0);
+});
+
+test('Native streamed Markdown renders unfinished math and excludes external media', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/markdown.js');
+  const { render } = win.AthenaMarkdown;
+  assert.match(render('$$ x'), /\$\$ x/);
+  const output = render('[Source](https://example.invalid/) ![Figure](https://example.invalid/chart.png)', { externalMedia: false });
+  assert.match(output, /Source.*Figure/);
+  assert.doesNotMatch(output, /<a |<img /);
+});
+
 test('AthenaEngineAdapter resolves legacy-pi vs native-m1 capabilities and approval aliases', () => {
   const win = createWindow();
   loadScript(win, 'ui/engine-adapter.js');
@@ -240,6 +327,9 @@ test('AthenaEngineAdapter resolves legacy-pi vs native-m1 capabilities and appro
   assert.equal(nativeM1.browserLinks, false);
   assert.equal(nativeM1.files, false);
   assert.equal(nativeM1.activeModel, 'openai/gpt-5-mini');
+  const desktop = { engineKind: 'native', capabilities: { descriptiveStats: true }, activeModel: 'local-model' };
+  assert.equal(resolveCapabilities({ ...desktop, modelTools: true }).numericTool, true);
+  assert.equal(resolveCapabilities({ ...desktop, modelTools: false }).numericTool, false);
 });
 
 test('AthenaResearchTeam gates modes, tools, specialist attribution, and Direct Bot Focus honestly by capability', () => {

@@ -1,0 +1,298 @@
+{
+  "provenance": "Synthetic Ollama statistics turn recorded by the native Tauri desktop. Session, run, and task IDs were replaced consistently.",
+  "events": [
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 1,
+      "kind": "run.started",
+      "payload": {
+        "message": {
+          "content": "Use descriptive_stats for the synthetic values [2, 3, 10]. Report the mean returned by the tool. /no_think",
+          "role": "user"
+        }
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 2,
+      "kind": "model.requested",
+      "payload": {
+        "model": "qwen3:0.6b",
+        "provider": "ollama",
+        "round": 1
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 3,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 1,
+        "text": "\n\n"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 4,
+      "kind": "tool.started",
+      "payload": {
+        "id": "ollama-call-0-0",
+        "name": "descriptive_stats",
+        "round": 1
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 5,
+      "kind": "tool.completed",
+      "payload": {
+        "id": "ollama-call-0-0",
+        "name": "descriptive_stats",
+        "result": {
+          "count": 3,
+          "max": 10.0,
+          "mean": 5.0,
+          "min": 2.0
+        },
+        "round": 1
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 6,
+      "kind": "model.turn_completed",
+      "payload": {
+        "round": 1,
+        "tool_calls": 1,
+        "usage": {
+          "input_tokens": 218,
+          "output_tokens": 33
+        }
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 7,
+      "kind": "model.requested",
+      "payload": {
+        "model": "qwen3:0.6b",
+        "provider": "ollama",
+        "round": 2
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 8,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "\n\n"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 9,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "The"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 10,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " mean"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 11,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " returned"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 12,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " by"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 13,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " the"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 14,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " tool"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 15,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " is"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 16,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " "
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 17,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "5"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 18,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "."
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 19,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "0"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 20,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "."
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "recorded-session",
+      "run_id": "recorded-run",
+      "bot_id": "chief",
+      "task_id": "recorded-run",
+      "seq": 21,
+      "kind": "run.completed",
+      "payload": {
+        "round": 2,
+        "tool_calls": 0,
+        "usage": {
+          "input_tokens": 255,
+          "output_tokens": 146
+        }
+      }
+    }
+  ]
+}
