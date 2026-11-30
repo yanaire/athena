@@ -384,14 +384,44 @@
       }
       return false;
     }
+    const previewUrls = new Map();
+    function revokePreview(id) {
+      const url = previewUrls.get(id);
+      if (url && typeof URL?.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+      previewUrls.delete(id);
+    }
+    function fileGlyph(file) {
+      const type = String(file?.type || ''), name = String(file?.name || '');
+      if (type.startsWith('image/')) return 'image';
+      if (/\.csv$/i.test(name)) return 'file-spreadsheet';
+      if (/\.(json|py|js|ts|mjs|cjs|cir|rs|yaml|yml|toml)$/i.test(name)) return 'file-code-2';
+      if (/\.(pdf|md|txt|tex)$/i.test(name)) return 'file-text';
+      return 'file';
+    }
     function syncChips(popId) {
       const wanted = [...ITEMS.filter(item => selectedItems.has(item.id) || hasMention(item)), ...attachments];
-      chips.filter(chip => !wanted.some(item => item.id === chip.item.id)).forEach(chip => chip.el.remove());
+      chips.filter(chip => !wanted.some(item => item.id === chip.item.id)).forEach(chip => { revokePreview(chip.item.id); chip.el.remove(); });
       chips = chips.filter(chip => wanted.some(item => item.id === chip.item.id));
       wanted.forEach(item => {
         if (chips.some(chip => chip.item.id === item.id)) return;
-        const chip = document.createElement('span'); chip.className = 'acm-context-chip' + (item.file ? ' acm-attachment-chip' : '');
-        chip.appendChild(makeIcon(item.icon));
+        const isImage = Boolean(item.file && String(item.file.type || '').startsWith('image/') && typeof URL?.createObjectURL === 'function');
+        const chip = document.createElement('span'); chip.className = 'acm-context-chip' + (item.file ? ' acm-attachment-chip' : '') + (isImage ? ' acm-attachment-image' : '');
+        if (isImage) {
+          try {
+            const url = URL.createObjectURL(item.file);
+            previewUrls.set(item.id, url);
+            const img = document.createElement('img');
+            img.className = 'acm-attachment-thumb';
+            img.src = url;
+            img.alt = '';
+            img.setAttribute('aria-hidden', 'true');
+            chip.appendChild(img);
+          } catch (_) {
+            chip.appendChild(makeIcon(item.icon));
+          }
+        } else {
+          chip.appendChild(makeIcon(item.icon));
+        }
         const copy = document.createElement('span'); copy.className = 'acm-chip-copy';
         const label = document.createElement('span'); label.className = 'acm-chip-name'; label.textContent = item.label; label.title = item.label; copy.appendChild(label);
         if (item.file) { const size = document.createElement('small'); size.textContent = formatBytes(item.file.size); copy.appendChild(size); }
@@ -400,7 +430,7 @@
         remove.setAttribute('aria-label', (item.file ? 'Remove attachment ' : 'Remove ') + item.label); remove.appendChild(makeIcon('x'));
         // The chip owns this listener; removing the chip also removes its only reference.
         remove.addEventListener('click', () => {
-          if (item.file) attachments = attachments.filter(attachment => attachment.id !== item.id);
+          if (item.file) { revokePreview(item.id); attachments = attachments.filter(attachment => attachment.id !== item.id); }
           else { selectedItems.delete(item.id); input.value = input.value.split('@' + item.label).join('').replace(/ {2,}/g, ' '); }
           queryDismissed = null; changed(); input.focus();
           live.textContent = item.label + ' removed.';
@@ -430,7 +460,7 @@
       for (const file of Array.from(files || [])) {
         if (!file || typeof file.name !== 'string') continue;
         if (attachments.some(item => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified && item.file.type === file.type)) continue;
-        attachments.push({ id: 'attachment-' + (++attachmentSequence), label: file.name, kind: 'File', icon: String(file.type || '').startsWith('image/') ? 'image' : 'file', file });
+        attachments.push({ id: 'attachment-' + (++attachmentSequence), label: file.name, kind: 'File', icon: fileGlyph(file), file });
         added++;
       }
       syncChips(); refreshGhost(); fit();
@@ -440,6 +470,7 @@
     }
     function getAttachments() { return attachments.map(item => item.file); }
     function clearContext() {
+      for (const id of [...previewUrls.keys()]) revokePreview(id);
       selectedItems.clear(); attachments = []; syncChips(); refreshGhost(); fit();
       if (typeof callbacks.onAttachmentsChange === 'function') callbacks.onAttachmentsChange([]);
     }
@@ -801,6 +832,7 @@
       setBusy,
       destroy() {
         if (destroyed) return; destroyed = true;
+        for (const id of [...previewUrls.keys()]) revokePreview(id);
         if (raf) cancelAnimationFrame(raf); raf = 0; timers = []; letters = []; chips = [];
         listeners.splice(0).forEach(remove => remove()); rows.forEach(row => row.destroy()); runtimeRows.clear(); if (resizeObserver) resizeObserver.disconnect();
         picker.remove(); frame.remove(); attachments = []; selectedItems.clear(); if (slot.__athenaComposer === api) delete slot.__athenaComposer;

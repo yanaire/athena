@@ -94,7 +94,7 @@
  function selectSideView(view,title){
   const slots=['research','surface','workbench','knowledge'];
   const focusWillHide=slots.some(slot=>slot!==view&&q('#ac-'+slot+'-slot').contains(document.activeElement));
-  state.sideView=view;root.dataset.sideView=view;
+  state.sideView=view;root.dataset.sideView=view;q('#ac-research-panel').dataset.sideView=view;
   for(const slot of slots)q('#ac-'+slot+'-slot').hidden=view!==slot;
   q('#ac-side-title').textContent=title;
   q('#ac-knowledge-nav').setAttribute('aria-expanded',String(state.panelOpen&&view==='knowledge'));
@@ -271,14 +271,34 @@
    if(live&&!snapshot.projects.length){const info=document.createElement('p');info.className='ac-project-empty';info.textContent=snapshot.taskManagerConnected?'No projects yet.':snapshot.taskManagerStatus==='connecting'?'Loading projects…':'Project storage is not connected.';list.appendChild(info);}
    for(const project of snapshot.projects||[]){
     const group=document.createElement('details');group.open=project.id===snapshot.projectId;group.className='ac-live-project';
-    const summary=document.createElement('summary');summary.className='ac-project-label cursor-interaction';summary.textContent=window.AthenaActivityLabels.text(project.name,'Untitled project',[project.id]);group.appendChild(summary);
-    if(project.folder){const info=document.createElement('small');info.textContent=[project.folder.path,project.folder.branch].filter(Boolean).join(' · ');info.className='ac-project-empty';group.append(info);}
+    const summary=document.createElement('summary');summary.className='ac-project-label cursor-interaction';
+    const projectName=window.AthenaActivityLabels.text(project.name,'Untitled project',[project.id]);
+    summary.title=projectName;
+    summary.innerHTML='<i data-lucide="chevron-right" class="ac-project-chevron" aria-hidden="true"></i><i data-lucide="folder" aria-hidden="true"></i><span></span>';
+    summary.querySelector('span').textContent=projectName;
+    group.appendChild(summary);
+    if(project.folder){const info=document.createElement('small');const folderText=[project.folder.path,project.folder.branch].filter(Boolean).join(' · ');info.textContent=folderText;info.title=folderText;info.className='ac-project-empty';group.append(info);}
     if(project.id===snapshot.projectId){const stage=document.createElement('small');stage.id='ac-flow-stage';stage.textContent=currentResearchStage;stage.className='ac-project-empty';group.append(stage);}
-    for(const session of (snapshot.sessions||[]).filter(item=>item.projectId===project.id)){const button=document.createElement('button');button.type='button';button.className='ac-thread-item cursor-interaction';button.dataset.openSession=session.id;button.textContent=window.AthenaActivityLabels.text(session.title,'New conversation',[session.id]);if(session.id===snapshot.sessionId)button.setAttribute('aria-current','page');button.disabled=!snapshot.capabilities?.openSession;group.appendChild(button);}
-    if(project.researchWorkflow&&!snapshot.sessions.some(s=>s.projectId===project.id)){
-      const first=document.createElement('button');first.type='button';first.className='ac-thread-item';first.textContent='Open first conversation';
-      first.onclick=async()=>{try{await createResearch('Research',project.id,true);}catch(e){first.textContent='Retry · '+e.message;}};group.append(first);
+    const threads=document.createElement('div');threads.className='ac-threads';
+    for(const session of (snapshot.sessions||[]).filter(item=>item.projectId===project.id)){
+     const button=document.createElement('button');button.type='button';
+     const isCurrent=session.id===snapshot.sessionId;
+     button.className='ac-thread-item cursor-interaction'+(isCurrent?' ac-selected':'');
+     button.dataset.openSession=session.id;
+     const sessionTitle=window.AthenaActivityLabels.text(session.title,'New conversation',[session.id]);
+     button.title=sessionTitle;
+     if(isCurrent){
+      button.setAttribute('aria-current','page');
+      const dot=document.createElement('span');dot.className='ac-thread-dot';dot.setAttribute('aria-hidden','true');button.appendChild(dot);
+     }
+     const label=document.createElement('span');label.textContent=sessionTitle;button.appendChild(label);
+     button.disabled=!snapshot.capabilities?.openSession;threads.appendChild(button);
     }
+    if(project.researchWorkflow&&!snapshot.sessions.some(s=>s.projectId===project.id)){
+      const first=document.createElement('button');first.type='button';first.className='ac-thread-item cursor-interaction';first.textContent='Open first conversation';
+      first.onclick=async()=>{try{await createResearch('Research',project.id,true);}catch(e){first.textContent='Retry · '+e.message;}};threads.append(first);
+    }
+    if(threads.childElementCount)group.appendChild(threads);
     list.appendChild(group);
    }
   }

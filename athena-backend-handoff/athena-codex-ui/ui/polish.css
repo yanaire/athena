@@ -1,0 +1,1164 @@
+/* Athena Desktop UI/UX Polish & Unified Light/Dark Design System
+ * Preserves Athena's warm editorial identity in light mode and introduces a
+ * cohesive, high-contrast warm-charcoal dark mode with zero neon/purple clichés.
+ */
+
+/* --------------------------------------------------------------------------
+ * 1. Semantic Design Tokens (Light default + Dark override)
+ * -------------------------------------------------------------------------- */
+#athena-codex {
+  --ac-focus-ring: #7a8370;
+  --ac-surface-subtle: #faf9f5;
+  --ac-surface-hover: #eeece3;
+  --ac-surface-active: #e4e2d8;
+  --ac-user-bubble: #eae8dd;
+  --ac-user-text: #272622;
+  --ac-code-bg: #f3f1e9;
+  --ac-code-head: #eae7dd;
+  --ac-code-border: #dfddd2;
+  --ac-code-text: #2c2b26;
+  --ac-status-ok: #4d7850;
+  --ac-status-ok-bg: #e7f0e6;
+  --ac-status-run: #5d7f46;
+  --ac-status-run-bg: #e8f0e1;
+  --ac-status-warn: #9c7232;
+  --ac-status-warn-bg: #f6eedb;
+  --ac-status-err: #b2523a;
+  --ac-status-err-bg: #f8e7e2;
+  --ac-status-idle: #76746b;
+  --ac-status-idle-bg: #eceae1;
+  --ac-input-bg: #ffffff;
+  --ac-input-border: #d4d2c7;
+  --ac-button-bg: #ffffff;
+  --ac-button-hover: #f2f0e8;
+  --ac-button-primary-bg: #262624;
+  --ac-button-primary-hover: #3c3b37;
+  --ac-button-primary-text: #faf9f5;
+}
+
+#athena-codex[data-theme="dark"] {
+  --ac-canvas: #171715;
+  --ac-surface: #1e1e1b;
+  --ac-sidebar: #131311;
+  --ac-text: #ecebe4;
+  --ac-muted: #9c9a90;
+  --ac-accent: #d97757;
+  --ac-line: #2a2a26;
+  --ac-border: #383832;
+  --ac-sand: #272723;
+  --ac-focus-ring: #9aa88c;
+  --ac-surface-subtle: #22221f;
+  --ac-surface-hover: #292925;
+  --ac-surface-active: #32322d;
+  --ac-user-bubble: #252521;
+  --ac-user-text: #f0efe8;
+  --ac-code-bg: #141412;
+  --ac-code-head: #1c1c19;
+  --ac-code-border: #2e2e29;
+  --ac-code-text: #e6e4dc;
+  --ac-status-ok: #7eb282;
+  --ac-status-ok-bg: #1e2d20;
+  --ac-status-run: #97bd76;
+  --ac-status-run-bg: #222f1c;
+  --ac-status-warn: #d4a657;
+  --ac-status-warn-bg: #2e2718;
+  --ac-status-err: #e07b62;
+  --ac-status-err-bg: #321f1a;
+  --ac-status-idle: #9c9a90;
+  --ac-status-idle-bg: #262622;
+  --ac-input-bg: #181815;
+  --ac-input-border: #3a3a33;
+  --ac-button-bg: #232320;
+  --ac-button-hover: #2d2d28;
+  --ac-button-primary-bg: #e7e5dc;
+  --ac-button-primary-hover: #ffffff;
+  --ac-button-primary-text: #171715;
+  color-scheme: dark;
+}
+
+html[data-athena-theme="dark"],
+html[data-athena-theme="dark"] body {
+  background: #171715;
+  color: #ecebe4;
+}
+
+/* Crisp accessible focus only on keyboard navigation */
+#athena-codex :focus:not(:focus-visible) {
+  outline: none;
+}
+#athena-codex :focus-visible {
+  outline: 2px solid var(--ac-focus-ring);
+  outline-offset: 2px;
+}
+#athena-codex .acm-input:focus-visible,
+#athena-codex .acm-picker-search input:focus-visible {
+  outline: none;
+}
+
+/* --------------------------------------------------------------------------
+ * 2. P0: Chat Interface, Markdown, Code, Math, Tables, Images & Actions
+ * -------------------------------------------------------------------------- */
+#athena-codex .ac-pi-transcript {
+  gap: 22px;
+}
+
+#athena-codex .ac-stream-message[data-role="user"] {
+  align-self: flex-end;
+  max-width: min(86%, 640px);
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: var(--ac-user-bubble);
+  color: var(--ac-user-text);
+  border: 1px solid var(--ac-line);
+}
+
+#athena-codex .ac-stream-message[data-role="user"] > strong {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ac-muted);
+  margin-bottom: 3px;
+}
+
+#athena-codex .ac-stream-message[data-role="assistant"] {
+  position: relative;
+  color: var(--ac-text);
+  max-width: 100%;
+}
+
+#athena-codex .ac-stream-message[data-role="assistant"] > strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ac-muted);
+  margin-bottom: 5px;
+}
+
+#athena-codex .ac-stream-text {
+  font-size: var(--ac-font-size, 14px);
+  line-height: 1.72;
+  color: var(--ac-text);
+}
+
+/* Markdown Body Typography */
+#athena-codex .ac-md-body {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+#athena-codex .ac-md-body > :first-child { margin-top: 0; }
+#athena-codex .ac-md-body > :last-child { margin-bottom: 0; }
+
+#athena-codex .ac-md-p {
+  margin: 0 0 11px;
+  line-height: 1.72;
+}
+#athena-codex .ac-md-h1 {
+  font-size: 1.25em;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.38;
+  margin: 18px 0 8px;
+  color: var(--ac-text);
+}
+#athena-codex .ac-md-h2 {
+  font-size: 1.12em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.42;
+  margin: 16px 0 7px;
+  color: var(--ac-text);
+}
+#athena-codex .ac-md-h3,
+#athena-codex .ac-md-h4 {
+  font-size: 1.02em;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 13px 0 6px;
+  color: var(--ac-text);
+}
+#athena-codex .ac-md-list {
+  margin: 6px 0 12px;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+#athena-codex .ac-md-list li {
+  line-height: 1.68;
+}
+#athena-codex .ac-md-quote {
+  margin: 10px 0 12px;
+  padding: 6px 14px;
+  border-left: 2.5px solid var(--ac-border);
+  color: var(--ac-muted);
+  background: var(--ac-surface-subtle);
+  border-radius: 0 6px 6px 0;
+}
+#athena-codex .ac-md-hr {
+  border: 0;
+  border-top: 1px solid var(--ac-line);
+  margin: 14px 0;
+}
+#athena-codex .ac-md-link {
+  color: var(--ac-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+#athena-codex .ac-md-link:hover {
+  opacity: 0.85;
+}
+#athena-codex .ac-md-image {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  height: auto;
+  margin: 10px 0;
+  border-radius: 8px;
+  border: 1px solid var(--ac-line);
+}
+
+/* Inline & Fenced Code Blocks */
+#athena-codex .ac-md-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  background: var(--ac-code-bg);
+  border: 1px solid var(--ac-code-border);
+  color: var(--ac-code-text);
+}
+#athena-codex .ac-md-code-block {
+  margin: 10px 0 14px;
+  border: 1px solid var(--ac-code-border);
+  border-radius: 8px;
+  background: var(--ac-code-bg);
+  overflow: hidden;
+}
+#athena-codex .ac-md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px 5px 12px;
+  background: var(--ac-code-head);
+  border-bottom: 1px solid var(--ac-code-border);
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+#athena-codex .ac-md-code-lang {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  text-transform: lowercase;
+}
+#athena-codex .ac-md-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+#athena-codex .ac-md-code-copy:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+#athena-codex .ac-md-code-copy svg {
+  width: 12px;
+  height: 12px;
+}
+#athena-codex .ac-md-code-copy[data-copied="true"] {
+  color: var(--ac-status-ok);
+}
+#athena-codex .ac-md-pre {
+  margin: 0;
+  padding: 11px 13px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.62;
+  color: var(--ac-code-text);
+  tab-size: 2;
+}
+
+/* Markdown Tables */
+#athena-codex .ac-md-table-wrap {
+  margin: 10px 0 14px;
+  overflow-x: auto;
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  background: var(--ac-surface);
+}
+#athena-codex .ac-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+#athena-codex .ac-md-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--ac-muted);
+  background: var(--ac-surface-subtle);
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--ac-line);
+  white-space: nowrap;
+}
+#athena-codex .ac-md-table td {
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--ac-line);
+  color: var(--ac-text);
+  vertical-align: top;
+}
+#athena-codex .ac-md-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* Math Formatting */
+#athena-codex .ac-md-math {
+  font-family: 'STIX Two Math', 'Cambria Math', Georgia, serif;
+  font-size: 1.03em;
+  padding: 0 2px;
+}
+#athena-codex .ac-md-math-block {
+  margin: 10px 0 14px;
+  padding: 11px 14px;
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  background: var(--ac-surface-subtle);
+  font-family: 'STIX Two Math', 'Cambria Math', Georgia, serif;
+  font-size: 1.08em;
+  line-height: 1.7;
+  text-align: center;
+  overflow-x: auto;
+}
+#athena-codex .ac-md-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 3px;
+  font-size: 0.9em;
+  line-height: 1.15;
+}
+#athena-codex .ac-md-num {
+  padding: 0 3px 1px;
+  border-bottom: 1px solid currentColor;
+}
+#athena-codex .ac-md-den {
+  padding: 1px 3px 0;
+}
+#athena-codex .ac-md-math-text {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  font-style: normal;
+  font-size: 0.92em;
+}
+
+/* Assistant Message Action Bar (Copy) */
+#athena-codex .ac-stream-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+#athena-codex .ac-stream-message:hover .ac-stream-actions,
+#athena-codex .ac-stream-message:focus-within .ac-stream-actions,
+#athena-codex .ac-stream-actions:has([data-copied="true"]) {
+  opacity: 1;
+}
+@media (hover: none) {
+  #athena-codex .ac-stream-actions { opacity: 0.85; }
+}
+#athena-codex .ac-stream-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+#athena-codex .ac-stream-action-btn:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+#athena-codex .ac-stream-action-btn svg {
+  width: 12px;
+  height: 12px;
+}
+#athena-codex .ac-stream-action-btn[data-copied="true"] {
+  color: var(--ac-status-ok);
+}
+
+/* Composer & Attachment Previews */
+#athena-codex .acm-box {
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(20, 20, 19, 0.04);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+#athena-codex .acm-box:focus-within {
+  border-color: var(--ac-focus-ring);
+  box-shadow: 0 2px 8px rgba(20, 20, 19, 0.06);
+}
+#athena-codex .acm-attachment-thumb {
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 5px;
+  flex: none;
+  border: 1px solid var(--ac-line);
+}
+#athena-codex .acm-attachment-image {
+  padding: 4px 8px 4px 5px;
+}
+
+/* --------------------------------------------------------------------------
+ * 3. P0: Agent Work Progress UI (Structured Summary + Geometric Icons)
+ * -------------------------------------------------------------------------- */
+#athena-codex .ac-stream-activity {
+  margin: 2px 0;
+  border: 1px solid var(--ac-line);
+  border-radius: 9px;
+  background: var(--ac-surface-subtle);
+  overflow: hidden;
+}
+#athena-codex .ac-stream-activity > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ac-text);
+  user-select: none;
+}
+#athena-codex .ac-stream-activity > summary::-webkit-details-marker {
+  display: none;
+}
+#athena-codex .ac-stream-activity > summary:hover {
+  background: var(--ac-surface-hover);
+}
+#athena-codex .ac-activity-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ac-status-ok);
+}
+#athena-codex .ac-activity-dot[data-state="running"] {
+  background: var(--ac-status-run);
+  animation: ac-dot-pulse 1.3s ease-in-out infinite;
+}
+#athena-codex .ac-activity-dot[data-state="failed"] {
+  background: var(--ac-status-err);
+}
+#athena-codex .ac-activity-dot[data-state="blocked"] {
+  background: var(--ac-status-warn);
+}
+#athena-codex .ac-activity-dot[data-state="stopped"] {
+  background: var(--ac-status-idle);
+}
+@keyframes ac-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #athena-codex .ac-activity-dot[data-state="running"] { animation: none; }
+}
+#athena-codex .ac-activity-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#athena-codex .ac-activity-avatars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  flex: none;
+}
+#athena-codex .ac-activity-chevron {
+  font-size: 14px;
+  line-height: 1;
+  color: var(--ac-muted);
+  transition: transform 0.14s ease;
+  margin-left: 4px;
+  flex: none;
+}
+#athena-codex .ac-activity-label + .ac-activity-chevron {
+  margin-left: auto;
+}
+#athena-codex .ac-stream-activity[open] > summary .ac-activity-chevron {
+  transform: rotate(90deg);
+}
+#athena-codex .ac-stream-steps {
+  padding: 6px 12px 10px 14px;
+  border-top: 1px solid var(--ac-line);
+  border-left: 0;
+  display: grid;
+  gap: 4px;
+}
+
+/* --------------------------------------------------------------------------
+ * 4. P1: Sidebar (Live Projects, Active Session, Ellipsis) & Right Panel Nav
+ * -------------------------------------------------------------------------- */
+#athena-codex .ac-live-project {
+  margin-bottom: 4px;
+}
+#athena-codex .ac-live-project > summary {
+  list-style: none;
+}
+#athena-codex .ac-live-project > summary::-webkit-details-marker {
+  display: none;
+}
+#athena-codex .ac-live-project > summary:hover {
+  background: var(--ac-surface-hover);
+  border-radius: 6px;
+}
+#athena-codex .ac-live-project > summary .ac-project-chevron {
+  transition: transform 0.14s ease;
+}
+#athena-codex .ac-live-project[open] > summary .ac-project-chevron {
+  transform: rotate(90deg);
+}
+#athena-codex .ac-live-project > .ac-threads {
+  padding: 2px 0 6px 14px;
+}
+#athena-codex .ac-live-project .ac-project-empty {
+  padding: 2px 10px 4px 26px;
+  font-size: 11px;
+  color: var(--ac-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#athena-codex .ac-thread-item[aria-current="page"],
+#athena-codex .ac-thread-item.ac-selected {
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+  font-weight: 500;
+}
+
+/* Mute Workflow/Results/Paper active underline when viewing a separate Surface or Knowledge */
+#athena-codex #ac-research-panel[data-side-view="surface"] #ac-flow-nav button[aria-pressed="true"],
+#athena-codex #ac-research-panel[data-side-view="knowledge"] #ac-flow-nav button[aria-pressed="true"] {
+  box-shadow: none;
+  font-weight: 400;
+  color: var(--ac-muted);
+}
+
+/* --------------------------------------------------------------------------
+ * 5. P1: Research Flow & Paper/Manuscript Panel Styling (Fixes unstyled raw HTML)
+ * -------------------------------------------------------------------------- */
+#athena-codex #ac-research-flow {
+  font-size: 12.5px;
+  color: var(--ac-text);
+}
+#athena-codex #ac-research-flow ol {
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+#athena-codex #ac-research-flow ol > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  background: var(--ac-surface-subtle);
+  text-align: left;
+  line-height: 1.5;
+}
+#athena-codex #ac-research-flow ol > li > button {
+  text-align: left;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ac-text);
+}
+#athena-codex #ac-research-flow button:not(ol > li > button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 11px;
+  margin: 4px 6px 4px 0;
+  border: 1px solid var(--ac-border);
+  border-radius: 7px;
+  background: var(--ac-button-bg);
+  color: var(--ac-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#athena-codex #ac-research-flow button:not(ol > li > button):hover {
+  background: var(--ac-button-hover);
+}
+#athena-codex #ac-research-flow h2,
+#athena-codex #ac-research-flow h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 14px 0 8px;
+  color: var(--ac-text);
+}
+#athena-codex #ac-research-flow h2:first-child,
+#athena-codex #ac-research-flow h3:first-child {
+  margin-top: 0;
+}
+
+/* Paper / Manuscript Workspace (#ac-paper-project) */
+#athena-codex #ac-paper-project {
+  display: grid;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ac-text);
+}
+#athena-codex #ac-paper-project h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 2px;
+  color: var(--ac-text);
+}
+#athena-codex #ac-paper-project details {
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  padding: 9px 11px;
+  background: var(--ac-surface-subtle);
+}
+#athena-codex #ac-paper-project details > summary {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ac-text);
+  cursor: pointer;
+}
+#athena-codex #ac-paper-project details[open] > summary {
+  margin-bottom: 10px;
+}
+#athena-codex #ac-paper-project label {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ac-muted);
+}
+#athena-codex #ac-paper-project input[type="text"],
+#athena-codex #ac-paper-project input:not([type]),
+#athena-codex #ac-paper-project input[type="file"],
+#athena-codex #ac-paper-project select,
+#athena-codex #ac-paper-project textarea {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--ac-input-border);
+  border-radius: 6px;
+  background: var(--ac-input-bg);
+  color: var(--ac-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+#athena-codex #ac-paper-project textarea {
+  min-height: 68px;
+  resize: vertical;
+}
+#athena-codex #ac-paper-project button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 10px;
+  margin: 4px 6px 4px 0;
+  border: 1px solid var(--ac-border);
+  border-radius: 6px;
+  background: var(--ac-button-bg);
+  color: var(--ac-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#athena-codex #ac-paper-project button:hover:not(:disabled) {
+  background: var(--ac-button-hover);
+}
+#athena-codex #ac-paper-project button[data-paper-action="create"],
+#athena-codex #ac-paper-project button[data-paper-action="write"] {
+  background: var(--ac-button-primary-bg);
+  border-color: var(--ac-button-primary-bg);
+  color: var(--ac-button-primary-text);
+}
+#athena-codex #ac-paper-project button[data-paper-action="create"]:hover:not(:disabled),
+#athena-codex #ac-paper-project button[data-paper-action="write"]:hover:not(:disabled) {
+  background: var(--ac-button-primary-hover);
+}
+#athena-codex #ac-paper-project [data-paper="progress"] {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-code-bg);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ac-muted);
+}
+#athena-codex #ac-paper-project [data-paper="progress"]:empty,
+#athena-codex #ac-paper-project [data-paper="notice"]:empty,
+#athena-codex #ac-paper-project [data-paper="assessment"]:empty,
+#athena-codex #ac-paper-project [data-paper="search-status"]:empty {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
+ * 6. P1: Artifact Table Readability (Prevent mid-word header/column splitting)
+ * -------------------------------------------------------------------------- */
+#athena-codex .awv-result-table {
+  display: block;
+  overflow-x: auto;
+  font-variant-numeric: tabular-nums;
+}
+#athena-codex .awv-result-table th {
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+  padding: 7px 10px;
+}
+#athena-codex .awv-result-table td {
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+  padding: 7px 10px;
+}
+
+/* --------------------------------------------------------------------------
+ * 7. P2: Settings Theme Selector (Light / Dark / System)
+ * -------------------------------------------------------------------------- */
+#athena-codex .ast-theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+#athena-codex .ast-theme-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--ac-border);
+  border-radius: 8px;
+  background: var(--ac-surface-subtle);
+  color: var(--ac-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+#athena-codex .ast-theme-option svg {
+  width: 15px;
+  height: 15px;
+}
+#athena-codex .ast-theme-option:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+#athena-codex .ast-theme-option[aria-checked="true"] {
+  border-color: var(--ac-accent);
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+  box-shadow: inset 0 0 0 1px var(--ac-accent);
+}
+
+/* --------------------------------------------------------------------------
+ * 8. Full Dark Mode Overrides across All Panels & Components
+ * -------------------------------------------------------------------------- */
+#athena-codex[data-theme="dark"] .ac-sidebar {
+  background: var(--ac-sidebar);
+  border-right-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] .ac-nav-button:hover,
+#athena-codex[data-theme="dark"] .ac-thread-item:hover,
+#athena-codex[data-theme="dark"] .ac-icon-button:hover,
+#athena-codex[data-theme="dark"] .ac-panel-toggle:hover,
+#athena-codex[data-theme="dark"] .ac-side-picker:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .ac-nav-button svg,
+#athena-codex[data-theme="dark"] .ac-project-label,
+#athena-codex[data-theme="dark"] .ac-project-label svg,
+#athena-codex[data-theme="dark"] .ac-sidebar-label,
+#athena-codex[data-theme="dark"] .ac-sidebar-collapse,
+#athena-codex[data-theme="dark"] .ac-panel-toggle,
+#athena-codex[data-theme="dark"] .ac-side-picker,
+#athena-codex[data-theme="dark"] .ac-header-title > span,
+#athena-codex[data-theme="dark"] .ac-composer-caption {
+  color: var(--ac-muted);
+}
+#athena-codex[data-theme="dark"] .ac-panel-toggle[aria-expanded="true"] {
+  background: var(--ac-surface-active);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .ac-profile {
+  border-top-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] .ac-avatar {
+  background: #2f2f29;
+  color: #d6d3c7;
+}
+#athena-codex[data-theme="dark"] .ac-header {
+  border-bottom-color: var(--ac-line);
+  background: var(--ac-canvas);
+}
+#athena-codex[data-theme="dark"] .ac-user-message {
+  background: var(--ac-user-bubble);
+  color: var(--ac-user-text);
+}
+#athena-codex[data-theme="dark"] .ac-message-attachment {
+  background: var(--ac-surface);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .ac-response {
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .ac-artifact-list {
+  background: var(--ac-surface);
+  border-color: var(--ac-border);
+}
+#athena-codex[data-theme="dark"] .ac-artifact + .ac-artifact {
+  border-top-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] .ac-artifact:hover {
+  background: var(--ac-surface-hover);
+}
+#athena-codex[data-theme="dark"] .ac-research-panel {
+  background: var(--ac-surface);
+  border-left-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] .ac-panel-heading,
+#athena-codex[data-theme="dark"] .aw-side-nav {
+  background: var(--ac-surface);
+  border-bottom-color: var(--ac-line);
+  color: var(--ac-muted);
+}
+#athena-codex[data-theme="dark"] .aw-side-nav button {
+  color: var(--ac-muted);
+}
+#athena-codex[data-theme="dark"] .aw-side-nav button:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .aw-side-nav button[aria-pressed="true"] {
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] #ac-flow-nav {
+  border-bottom-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] #ac-flow-nav button {
+  color: var(--ac-muted);
+}
+#athena-codex[data-theme="dark"] #ac-flow-nav button[aria-pressed="true"] {
+  color: var(--ac-text);
+  box-shadow: inset 0 -2px var(--ac-accent);
+}
+#athena-codex[data-theme="dark"] .ac-button,
+#athena-codex[data-theme="dark"] .aw-button,
+#athena-codex[data-theme="dark"] .ast-button {
+  background: var(--ac-button-bg);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .ac-button:hover,
+#athena-codex[data-theme="dark"] .aw-button:hover,
+#athena-codex[data-theme="dark"] .ast-button:hover {
+  background: var(--ac-button-hover);
+}
+#athena-codex[data-theme="dark"] .ac-button-primary,
+#athena-codex[data-theme="dark"] .aw-button.aw-primary {
+  background: var(--ac-button-primary-bg);
+  border-color: var(--ac-button-primary-bg);
+  color: var(--ac-button-primary-text);
+}
+#athena-codex[data-theme="dark"] .ac-select,
+#athena-codex[data-theme="dark"] .ast-select,
+#athena-codex[data-theme="dark"] .awv-select {
+  background: var(--ac-input-bg);
+  border-color: var(--ac-input-border);
+  color: var(--ac-text);
+}
+
+/* Dark Mode: Activity & Tool Rows */
+#athena-codex[data-theme="dark"] .aw-activity {
+  --aw-activity-text: rgba(236, 235, 228, 0.85);
+  --aw-activity-muted: rgba(156, 154, 144, 0.9);
+}
+#athena-codex[data-theme="dark"] .aw-diagnostics > dl {
+  background: var(--ac-code-bg);
+  border-color: var(--ac-code-border);
+}
+#athena-codex[data-theme="dark"] .aw-diagnostics dd,
+#athena-codex[data-theme="dark"] .aw-tool-command {
+  color: var(--ac-code-text);
+}
+#athena-codex[data-theme="dark"] .aw-copy-fallback {
+  background: var(--ac-code-bg);
+  border-color: var(--ac-code-border);
+  color: var(--ac-code-text);
+}
+
+/* Dark Mode: Workflow DAG Graph */
+#athena-codex[data-theme="dark"] .awg {
+  background: #151513;
+  border-color: var(--ac-border);
+}
+#athena-codex[data-theme="dark"] .awg-controls {
+  background: #1b1b18;
+  border-bottom-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] .awg-summary,
+#athena-codex[data-theme="dark"] .awg-controls output,
+#athena-codex[data-theme="dark"] .awg-legend,
+#athena-codex[data-theme="dark"] .awg-note,
+#athena-codex[data-theme="dark"] .awg-node-kicker,
+#athena-codex[data-theme="dark"] .awg-node-meta {
+  color: var(--ac-muted);
+}
+#athena-codex[data-theme="dark"] .awg-controls button {
+  background: #232320;
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .awg-controls button:hover {
+  background: #2e2e29;
+}
+#athena-codex[data-theme="dark"] .awg-viewport {
+  background-image: radial-gradient(#2d2d28 0.8px, transparent 0.8px);
+}
+#athena-codex[data-theme="dark"] .awg-node {
+  background: #1f1f1c;
+  border-color: #363630;
+  color: var(--ac-text);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+#athena-codex[data-theme="dark"] .awg-node-selected {
+  border-color: var(--ac-accent);
+  box-shadow: 0 0 0 2px rgba(217, 119, 87, 0.28);
+}
+#athena-codex[data-theme="dark"] .awg-task:hover,
+#athena-codex[data-theme="dark"] .awg-processes button:hover {
+  background: #282824;
+}
+#athena-codex[data-theme="dark"] .awg-processes,
+#athena-codex[data-theme="dark"] .awg-attempt-history,
+#athena-codex[data-theme="dark"] .awg-legend {
+  border-top-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] .awg-attempt-history {
+  background: #23221d;
+  color: #c8b28e;
+}
+#athena-codex[data-theme="dark"] .awg-processes button {
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .awg-more {
+  background: #1c1c19;
+  color: var(--ac-accent);
+}
+#athena-codex[data-theme="dark"] .awg-empty {
+  border-color: var(--ac-border);
+  color: var(--ac-muted);
+}
+
+/* Dark Mode: Workspace Views (Workflow, Artifacts, Timeline, Research Board) */
+#athena-codex[data-theme="dark"] .awv-host {
+  --awv-line: #2a2a26;
+  --awv-surface: #1e1e1b;
+  --awv-subtle: #232320;
+  --awv-text: #ecebe4;
+  --awv-muted: #9c9a90;
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .awv-head,
+#athena-codex[data-theme="dark"] .awv-section,
+#athena-codex[data-theme="dark"] .awv-card,
+#athena-codex[data-theme="dark"] .awv-detail,
+#athena-codex[data-theme="dark"] .awv-artifact-banner,
+#athena-codex[data-theme="dark"] .awv-toggle {
+  background: var(--ac-surface-subtle);
+  border-color: var(--ac-line);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .awv-toggle button[aria-pressed="true"] {
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .awv-result-table th {
+  background: var(--ac-surface-subtle);
+  color: var(--ac-muted);
+  border-bottom-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] .awv-result-table td {
+  border-bottom-color: var(--ac-line);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .awv-status {
+  background: var(--ac-status-idle-bg);
+  color: var(--ac-status-idle);
+}
+#athena-codex[data-theme="dark"] .awv-status[data-status="succeeded"] {
+  background: var(--ac-status-ok-bg);
+  color: var(--ac-status-ok);
+}
+#athena-codex[data-theme="dark"] .awv-status[data-status="running"] {
+  background: var(--ac-status-run-bg);
+  color: var(--ac-status-run);
+}
+#athena-codex[data-theme="dark"] .awv-status[data-status="failed"] {
+  background: var(--ac-status-err-bg);
+  color: var(--ac-status-err);
+}
+
+/* Dark Mode: Surfaces (Browser, Device, Files, Diff) & Knowledge */
+#athena-codex[data-theme="dark"] .acs-host,
+#athena-codex[data-theme="dark"] .akn-host {
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .acs-toolbar,
+#athena-codex[data-theme="dark"] .acs-address-bar,
+#athena-codex[data-theme="dark"] .acs-surface-option,
+#athena-codex[data-theme="dark"] .acs-empty-state,
+#athena-codex[data-theme="dark"] .acs-device-details,
+#athena-codex[data-theme="dark"] .acs-document-preview {
+  background: var(--ac-surface-subtle);
+  border-color: var(--ac-line);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .acs-surface-option:hover:not(:disabled),
+#athena-codex[data-theme="dark"] .acs-icon-button:hover:not(:disabled) {
+  background: var(--ac-surface-hover);
+}
+#athena-codex[data-theme="dark"] .acs-surface-option kbd {
+  background: var(--ac-surface);
+  border-color: var(--ac-border);
+  color: var(--ac-muted);
+}
+
+/* Dark Mode: Dialogs, Settings Modal, Model Picker, Composer Picker */
+#athena-codex[data-theme="dark"] .ac-dialog,
+#athena-codex[data-theme="dark"] .ast-sheet,
+#athena-codex[data-theme="dark"] .aw-approval-sheet,
+#athena-codex[data-theme="dark"] .acmp-menu {
+  background: var(--ac-surface);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+}
+#athena-codex[data-theme="dark"] .ac-dialog input,
+#athena-codex[data-theme="dark"] .ac-dialog select {
+  background: var(--ac-input-bg);
+  border-color: var(--ac-input-border);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .ast-header,
+#athena-codex[data-theme="dark"] .ast-setting-row,
+#athena-codex[data-theme="dark"] .ast-subsection + .ast-subsection,
+#athena-codex[data-theme="dark"] .ast-runtime-host,
+#athena-codex[data-theme="dark"] .ast-about-details > div,
+#athena-codex[data-theme="dark"] .ast-connection-row {
+  border-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] .ast-nav {
+  background: var(--ac-sidebar);
+  border-right-color: var(--ac-line);
+  border-bottom-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] .ast-nav-item {
+  color: var(--ac-muted);
+}
+#athena-codex[data-theme="dark"] .ast-nav-item:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .ast-nav-item[aria-selected="true"] {
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .ast-section-heading p,
+#athena-codex[data-theme="dark"] .ast-setting-copy p,
+#athena-codex[data-theme="dark"] .ast-inline-tip,
+#athena-codex[data-theme="dark"] .ast-preview-label,
+#athena-codex[data-theme="dark"] .ast-preview-caption,
+#athena-codex[data-theme="dark"] .ast-workspace-caption,
+#athena-codex[data-theme="dark"] .ast-connection-footnote,
+#athena-codex[data-theme="dark"] .ast-about-brand p,
+#athena-codex[data-theme="dark"] .ast-about-description,
+#athena-codex[data-theme="dark"] .ast-about-details dt,
+#athena-codex[data-theme="dark"] .ast-about-note,
+#athena-codex[data-theme="dark"] .ast-footer,
+#athena-codex[data-theme="dark"] .ast-footer kbd,
+#athena-codex[data-theme="dark"] .ast-close,
+#athena-codex[data-theme="dark"] .ast-title-wrap > svg {
+  color: var(--ac-muted);
+}
+#athena-codex[data-theme="dark"] .ast-setting-copy h3,
+#athena-codex[data-theme="dark"] .ast-setting-copy > label,
+#athena-codex[data-theme="dark"] .ast-text-preview p,
+#athena-codex[data-theme="dark"] .ast-about-brand h3,
+#athena-codex[data-theme="dark"] .ast-about-details dd,
+#athena-codex[data-theme="dark"] .ast-connection-row strong {
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .ast-size-option,
+#athena-codex[data-theme="dark"] .ast-text-preview,
+#athena-codex[data-theme="dark"] .ast-connection-notice,
+#athena-codex[data-theme="dark"] .ast-badge,
+#athena-codex[data-theme="dark"] .ast-footer,
+#athena-codex[data-theme="dark"] .ast-workspace-illustration {
+  background: var(--ac-surface-subtle);
+  border-color: var(--ac-line);
+  color: var(--ac-muted);
+}
+#athena-codex[data-theme="dark"] .ast-size-option[aria-checked="true"] {
+  border-color: var(--ac-accent);
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+  box-shadow: inset 0 0 0 1px var(--ac-accent);
+}
+#athena-codex[data-theme="dark"] .ast-switch-track {
+  background: #33332d;
+  border-color: #46463e;
+}
+#athena-codex[data-theme="dark"] .ast-switch input:checked + .ast-switch-track {
+  background: var(--ac-accent);
+  border-color: var(--ac-accent);
+}
+#athena-codex[data-theme="dark"] .ast-mini-sidebar { background: #2c2c27; }
+#athena-codex[data-theme="dark"] .ast-mini-panel { background: #1e1e1b; border-color: var(--ac-line); }
+#athena-codex[data-theme="dark"] .ast-mini-chat i { background: #383832; }
+#athena-codex[data-theme="dark"] .ast-mini-chat b { background: #181815; border-color: var(--ac-border); }
+#athena-codex[data-theme="dark"] .ac-toast {
+  background: #e7e5dc;
+  color: #171715;
+}
+#athena-codex[data-theme="dark"] * {
+  scrollbar-color: #3f3f38 transparent;
+}
+#athena-codex[data-theme="dark"] .acmp-trigger:hover,
+#athena-codex[data-theme="dark"] .acmp-option:hover {
+  background: var(--ac-surface-hover);
+}
+#athena-codex[data-theme="dark"] .acmp-option[aria-selected="true"],
+#athena-codex[data-theme="dark"] .acmp-option[aria-checked="true"] {
+  background: var(--ac-surface-active);
+}

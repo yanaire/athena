@@ -22,6 +22,45 @@
         if (owner?.[key]) node.dataset[key] = owner[key]; else delete node.dataset[key];
       }
     }
+    const rawTextCache = new WeakMap();
+    const copyFeedbackTimers = new WeakMap();
+
+    async function copyText(value, button) {
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error('clipboard-unavailable');
+        await navigator.clipboard.writeText(String(value ?? ''));
+        if (button) {
+          button.dataset.copied = 'true';
+          const label = button.querySelector('span');
+          const prev = label?.textContent;
+          if (label && prev && prev !== 'Copied') {
+            label.textContent = 'Copied';
+            clearTimeout(copyFeedbackTimers.get(button));
+            copyFeedbackTimers.set(button, setTimeout(() => {
+              delete button.dataset.copied;
+              if (label.isConnected) label.textContent = prev;
+            }, 1600));
+          }
+        }
+      } catch (_) { /* Clipboard unavailable in headless/restricted context */ }
+    }
+
+    const onHostClick = event => {
+      const copyCode = event.target?.closest?.('[data-ac-copy-code]');
+      if (copyCode) {
+        const code = copyCode.closest('.ac-md-code-block')?.querySelector('pre code')?.textContent ?? '';
+        copyText(code, copyCode);
+        return;
+      }
+      const copyMsg = event.target?.closest?.('[data-ac-copy-message]');
+      if (copyMsg) {
+        const article = copyMsg.closest('.ac-stream-message');
+        const raw = rawTextCache.get(article) ?? article?.querySelector('.ac-stream-text')?.textContent ?? '';
+        copyText(raw, copyMsg);
+      }
+    };
+    host.addEventListener('click', onHostClick);
+
     function makeNode(entry) {
       const article = document.createElement(entry.kind === 'handoff' ? 'details' : entry.kind === 'tool' ? 'div' : 'article');
       article.className = entry.kind === 'tool' ? 'ac-stream-tool' : 'ac-pi-history-message ac-stream-message';
@@ -34,8 +73,22 @@
       } else if (entry.kind !== 'tool') {
         article.dataset.role = entry.role;
         const label = document.createElement('strong'); label.textContent = entry.role === 'user' ? 'You' : 'Athena';
-        const body = document.createElement('p'); body.className = 'ac-stream-text';
+        const isAssistantMd = entry.role === 'assistant' && typeof window.AthenaMarkdown?.render === 'function';
+        const body = document.createElement(isAssistantMd ? 'div' : 'p');
+        body.className = isAssistantMd ? 'ac-stream-text ac-md-body' : 'ac-stream-text';
         article.append(label, body);
+        if (entry.role === 'assistant') {
+          const actions = document.createElement('div');
+          actions.className = 'ac-stream-actions';
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'ac-stream-action-btn cursor-interaction';
+          copyBtn.dataset.acCopyMessage = '';
+          copyBtn.setAttribute('aria-label', 'Copy response');
+          copyBtn.innerHTML = '<i data-lucide="copy" aria-hidden="true"></i><span>Copy</span>';
+          actions.appendChild(copyBtn);
+          article.appendChild(actions);
+        }
       }
       nodes.set(entry.key, article);
       return article;
@@ -84,19 +137,38 @@
             groups.set(key, block);
           }
           kept.add(key); visible.push(block.node);
-          block.children = []; block.statuses = [];
+          block.children = []; block.statuses = []; block.agents = [];
         }
         block.children.push(item.node);
-        block.statuses.push(item.activity ? item.node.querySelector('.aw-attempt-heading [data-status]')?.dataset.status : item.node.querySelector('[data-pi-status]')?.dataset.piStatus);
+        const st = item.activity ? item.node.querySelector('.aw-attempt-heading [data-status]')?.dataset.status : item.node.querySelector('[data-pi-status]')?.dataset.piStatus;
+        block.statuses.push(st);
+        if (item.activity?.taskId) block.agents.push({ id: item.activity.taskId, status: st || 'waiting' });
       }
+      const workspace = options.getWorkspace?.();
       for (const [key, group] of groups) {
         if (!kept.has(key)) { group.node.remove(); groups.delete(key); continue; }
         arrange(group.body, group.children);
-        const state = group.statuses.includes('failed') ? 'Needs attention' : group.statuses.includes('blocked') ? 'Waiting for input'
-          : group.statuses.includes('running') ? 'Working' : group.statuses.some(s => ['stopped','cancelled'].includes(s)) ? 'Stopped' : '';
+        const stateKey = group.statuses.includes('failed') ? 'failed' : group.statuses.includes('blocked') ? 'blocked'
+          : group.statuses.includes('running') ? 'running' : group.statuses.some(s => ['stopped','cancelled'].includes(s)) ? 'stopped' : 'complete';
+        const state = stateKey === 'failed' ? 'Needs attention' : stateKey === 'blocked' ? 'Waiting for input'
+          : stateKey === 'running' ? 'Working' : stateKey === 'stopped' ? 'Stopped' : '';
         const count = group.children.length;
         const label = ['Research activity', count + (count === 1 ? ' step' : ' steps'), state].filter(Boolean).join(' · ');
-        if (group.summary.textContent !== label) group.summary.textContent = label;
+        const avatarHtml = typeof window.AthenaAvatars?.html === 'function' && group.agents.length
+          ? '<span class="ac-activity-avatars" aria-hidden="true">' + group.agents.slice(0, 4).map(a => {
+              const agentRec = workspace?.agents?.find(item => item.taskId === a.id);
+              return window.AthenaAvatars.html({ agentId: agentRec?.id || a.id, role: agentRec?.role || 'analyst', status: a.status, size: 16 });
+            }).join('') + '</span>'
+          : '';
+        const sig = stateKey + '|' + label + '|' + avatarHtml;
+        if (group.summary.dataset.sig !== sig) {
+          group.summary.dataset.sig = sig;
+          group.node.dataset.activityState = stateKey;
+          group.summary.innerHTML = '<span class="ac-activity-dot" data-state="' + stateKey + '" aria-hidden="true"></span>'
+            + '<span class="ac-activity-label"></span>' + avatarHtml
+            + '<span class="ac-activity-chevron" aria-hidden="true">›</span>';
+          group.summary.querySelector('.ac-activity-label').textContent = label;
+        }
       }
       return visible;
     }
@@ -139,7 +211,20 @@
           if (row && row.parentElement !== node) node.appendChild(row);
         } else {
           const body = node.querySelector('.ac-stream-text');
-          if (body.textContent !== entry.text) body.textContent = entry.text;
+          const prevRaw = rawTextCache.get(node);
+          if (prevRaw !== entry.text) {
+            rawTextCache.set(node, entry.text);
+            if (entry.role === 'assistant' && typeof window.AthenaMarkdown?.render === 'function' && body.classList.contains('ac-md-body')) {
+              body.innerHTML = entry.text ? window.AthenaMarkdown.render(entry.text) : '';
+              if (window.lucide && body.querySelector('i[data-lucide]')) {
+                window.lucide.createIcons({ root: body, attrs: { 'aria-hidden': 'true' } });
+              }
+            } else if (body.textContent !== entry.text) {
+              body.textContent = entry.text;
+            }
+          }
+          const actions = node.querySelector('.ac-stream-actions');
+          if (actions) actions.hidden = !entry.text;
           node.hidden = !entry.text && !entry.attachments?.length;
           let attachmentList = node.querySelector('.ac-message-attachments');
           if (entry.attachments?.length) {
@@ -279,7 +364,7 @@
       revealTool: view.revealTool, hasTool: id => tools.has(id),
       removeActivity(id) { return withLayout(() => { const item = activities.get(id); item?.node.remove(); activities.delete(id); }); },
       placeActivity(node, details) { return withLayout(() => { const key = details.attemptId || details.key, previous = activities.get(key); if (previous && previous.node !== node) previous.node.remove(); const item = { node, ...details, at: timestamp(details.at) }; activities.set(key, item); layout(); return entries.some(entry => entry.athena?.runId === details.runId); }); },
-      destroy() { if (destroyed) return; clear(); view.destroy(); destroyed = true; }
+      destroy() { if (destroyed) return; host.removeEventListener('click', onHostClick); clear(); view.destroy(); destroyed = true; }
     });
   }
   window.AthenaConversationStream = Object.freeze({ mount });

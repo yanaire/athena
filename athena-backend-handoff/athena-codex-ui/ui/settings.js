@@ -4,7 +4,8 @@
 
   const instances = new WeakMap();
   const STORAGE_KEY = 'athena.ui.settings.v1';
-  const DEFAULTS = Object.freeze({ language: 'en', textSize: 'default', reducedMotion: false, defaultSideView: 'home', sendKey: 'enter' });
+  const DEFAULTS = Object.freeze({ language: 'en', theme: 'light', textSize: 'default', reducedMotion: false, defaultSideView: 'home', sendKey: 'enter' });
+  const THEMES = ['light', 'dark', 'system'];
   const SECTIONS = [
     ['models', 'Models & connections', 'cpu'],
     ['execution', 'Agents & execution', 'workflow'],
@@ -26,8 +27,9 @@
     const controller = new AbortController();
     const { signal } = controller;
     const listen = (element, type, callback, settings = {}) => element.addEventListener(type, callback, { ...settings, signal });
-    const previousAttributes = Object.fromEntries(['data-text-size', 'data-reduced-motion', 'data-settings-open'].map(name => [name, root.getAttribute(name)]));
+    const previousAttributes = Object.fromEntries(['data-theme', 'data-theme-preference', 'data-text-size', 'data-reduced-motion', 'data-settings-open'].map(name => [name, root.getAttribute(name)]));
     const previousVariables = Object.fromEntries(['--ac-font-size', '--ac-font-scale'].map(name => [name, root.style.getPropertyValue(name)]));
+    const colorSchemeMedia = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
     let preferences = { ...DEFAULTS };
     let section = 'models';
     let runtimeSection = 'model';
@@ -42,6 +44,7 @@
       let saved = null;
       try { saved = text ? JSON.parse(text) : null; } catch (_) { /* Ignore malformed saved preferences. */ }
       if (saved && typeof saved === 'object') {
+        if (THEMES.includes(saved.theme)) preferences.theme = saved.theme;
         if (Object.hasOwn(TEXT_SIZES, saved.textSize)) preferences.textSize = saved.textSize;
         if (typeof saved.reducedMotion === 'boolean') preferences.reducedMotion = saved.reducedMotion;
         // Tool activity is inline now; stale panel preferences return to the picker.
@@ -86,6 +89,14 @@
             <section class="ast-panel" tabindex="0" id="ast-panel-appearance" role="tabpanel" aria-labelledby="ast-tab-appearance" hidden>
               <div class="ast-section-heading"><h2>Appearance</h2><p>A comfortable space for focused work.</p></div>
               <div class="ast-setting-row ast-stacked-row">
+                <div class="ast-setting-copy"><h3 id="ast-theme-label">Theme</h3><p>Choose a light or dark workspace, or follow your system setting.</p></div>
+                <div class="ast-theme-options" role="radiogroup" aria-labelledby="ast-theme-label">
+                  <button type="button" class="ast-theme-option" data-ast-theme="light" role="radio" aria-checked="true" tabindex="0">${icon('sun')}<span>Light</span></button>
+                  <button type="button" class="ast-theme-option" data-ast-theme="dark" role="radio" aria-checked="false" tabindex="-1">${icon('moon')}<span>Dark</span></button>
+                  <button type="button" class="ast-theme-option" data-ast-theme="system" role="radio" aria-checked="false" tabindex="-1">${icon('monitor')}<span>System</span></button>
+                </div>
+              </div>
+              <div class="ast-setting-row ast-stacked-row">
                 <div class="ast-setting-copy"><h3 id="ast-text-size-label">Text size</h3><p>Adjust conversation, input, and document text.</p></div>
                 <div class="ast-size-options" role="radiogroup" aria-labelledby="ast-text-size-label">
                   <button type="button" class="ast-size-option" data-ast-size="compact" role="radio" aria-checked="false" tabindex="-1"><span class="ast-size-symbol ast-size-compact" aria-hidden="true">Aa</span><span>Compact</span></button>
@@ -98,7 +109,6 @@
                 <div class="ast-setting-copy"><label for="ast-reduced-motion">Reduce motion</label><p id="ast-reduced-motion-help">Minimize interface animation. Your system preference also applies.</p></div>
                 <label class="ast-switch"><input id="ast-reduced-motion" type="checkbox" role="switch" data-ast-setting="reducedMotion" aria-describedby="ast-reduced-motion-help"><span class="ast-switch-track" aria-hidden="true"></span></label>
               </div>
-              <div class="ast-theme-note"><span class="ast-theme-swatch" aria-hidden="true"></span><span>Warm light appearance</span></div>
             </section>
             <section class="ast-panel" tabindex="0" id="ast-panel-workspace" role="tabpanel" aria-labelledby="ast-tab-workspace" hidden>
               <div class="ast-section-heading"><h2>Workspace</h2><p>Keep the parts you need within reach.</p></div>
@@ -175,18 +185,43 @@
     const sheet = q('.ast-sheet');
     const getState = () => ({ ...preferences });
 
+    function resolveTheme(choice) {
+      if (choice === 'dark') return 'dark';
+      if (choice === 'system') return colorSchemeMedia?.matches ? 'dark' : 'light';
+      return 'light';
+    }
+
     function applyPreferences() {
       const [size, scale] = TEXT_SIZES[preferences.textSize];
       root.style.setProperty('--ac-font-size', size);
       root.style.setProperty('--ac-font-scale', scale);
       root.dataset.textSize = preferences.textSize;
       root.dataset.reducedMotion = String(preferences.reducedMotion);
+      const resolvedTheme = resolveTheme(preferences.theme);
+      root.dataset.theme = resolvedTheme;
+      root.dataset.themePreference = preferences.theme;
+      if (document.documentElement) {
+        document.documentElement.dataset.athenaTheme = resolvedTheme;
+        document.documentElement.style.colorScheme = resolvedTheme;
+      }
+    }
+
+    const onColorSchemeChange = () => {
+      if (!destroyed && preferences.theme === 'system') applyPreferences();
+    };
+    if (colorSchemeMedia?.addEventListener) {
+      colorSchemeMedia.addEventListener('change', onColorSchemeChange);
     }
 
     function syncControls() {
       q('#ast-send-key').value = preferences.sendKey;
       q('#ast-default-view').value = preferences.defaultSideView;
       q('#ast-reduced-motion').checked = preferences.reducedMotion;
+      for (const button of qa('[data-ast-theme]')) {
+        const active = button.dataset.astTheme === preferences.theme;
+        button.setAttribute('aria-checked', String(active));
+        button.tabIndex = active ? 0 : -1;
+      }
       for (const button of qa('[data-ast-size]')) {
         const active = button.dataset.astSize === preferences.textSize;
         button.setAttribute('aria-checked', String(active));
@@ -204,7 +239,8 @@
 
     function changePreference(key, value) {
       if (destroyed || preferences[key] === value) return;
-      const allowed = key === 'textSize' ? Object.hasOwn(TEXT_SIZES, value)
+      const allowed = key === 'theme' ? THEMES.includes(value)
+        : key === 'textSize' ? Object.hasOwn(TEXT_SIZES, value)
         : key === 'reducedMotion' ? typeof value === 'boolean'
         : key === 'defaultSideView' ? SIDE_VIEWS.includes(value)
         : key === 'sendKey' ? ['enter', 'mod-enter'].includes(value) : false;
@@ -311,6 +347,7 @@
       const button = event.target.closest('button');
       if (!button || !backdrop.contains(button) || button.disabled) return;
       if (button.dataset.astSection) selectSection(button.dataset.astSection);
+      if (button.dataset.astTheme) changePreference('theme', button.dataset.astTheme);
       if (button.dataset.astSize) changePreference('textSize', button.dataset.astSize);
       if (button.dataset.astAction === 'close') close();
       if (button.dataset.astAction === 'reset-widths' && options.onResetLayout) {
@@ -353,6 +390,16 @@
         selectSection(SECTIONS[next][0], true);
         return;
       }
+      const themeButton = event.target.closest('[data-ast-theme]');
+      if (themeButton && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        const index = THEMES.indexOf(preferences.theme);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? THEMES.length - 1
+          : (index + (event.key === 'ArrowRight' ? 1 : -1) + THEMES.length) % THEMES.length;
+        changePreference('theme', THEMES[next]);
+        q('[data-ast-theme="' + THEMES[next] + '"]').focus({ preventScroll: true });
+        return;
+      }
       const sizeButton = event.target.closest('[data-ast-size]');
       if (sizeButton && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
         event.preventDefault();
@@ -378,6 +425,7 @@
         if (destroyed) return;
         close(false);
         destroyed = true;
+        if (colorSchemeMedia?.removeEventListener) colorSchemeMedia.removeEventListener('change', onColorSchemeChange);
         controller.abort();
         backdrop.remove();
         for (const [name, value] of Object.entries(previousVariables)) {
