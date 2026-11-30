@@ -368,18 +368,30 @@ pub async fn execute(
         return Ok(*recorded);
     }
     let started = Instant::now();
-    let action = adapter.execute(Execution {
-        tool,
-        parameters: &result.request.invocation.parameters,
-        input: input.as_deref(),
-        timeout,
-        cancel,
-    });
-    let output = tokio::select! {
-        biased;
-        outcome = action => outcome,
-        _ = cancel.cancelled() => Err(error("cancelled", "Engineering execution was cancelled.")),
-        _ = tokio::time::sleep(timeout) => Err(error("tool_timeout", "Engineering execution exceeded its deadline.")),
+    let output = {
+        let execution_cancel = cancel.child_token();
+        let action = adapter.execute(Execution {
+            tool,
+            parameters: &result.request.invocation.parameters,
+            input: input.as_deref(),
+            timeout,
+            cancel: &execution_cancel,
+        });
+        tokio::pin!(action);
+        tokio::select! {
+            biased;
+            outcome = &mut action => outcome,
+            _ = cancel.cancelled() => {
+                execution_cancel.cancel();
+                let _ = action.await;
+                Err(error("cancelled", "Engineering execution was cancelled."))
+            }
+            _ = tokio::time::sleep(timeout) => {
+                execution_cancel.cancel();
+                let _ = action.await;
+                Err(error("tool_timeout", "Engineering execution exceeded its deadline."))
+            }
+        }
     };
     result.duration_ms = Some(started.elapsed().as_millis() as u64);
     match output {

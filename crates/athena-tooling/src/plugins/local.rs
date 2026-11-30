@@ -258,11 +258,11 @@ impl Installed {
             &self.profile.program,
             &self.profile.environment.executable_sha256,
         );
-        managed::verify_executable(program, expected).await?;
+        managed::verify_executable(program, expected, request.cancel).await?;
         let mut command = command(program, workspace);
         command.args(args);
         let output = process::run(&mut command, request.timeout, 128 << 10, request.cancel).await?;
-        managed::verify_executable(program, expected).await?;
+        managed::verify_executable(program, expected, request.cancel).await?;
         Ok(output)
     }
 }

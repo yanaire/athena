@@ -112,17 +112,24 @@ pub(super) fn digest_file(path: &Path) -> Result<String, EngineError> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-pub(super) async fn verify_executable(path: &Path, expected: &str) -> Result<(), EngineError> {
+pub(super) async fn verify_executable(
+    path: &Path,
+    expected: &str,
+    cancel: &CancellationToken,
+) -> Result<(), EngineError> {
     let path = path.to_owned();
     let expected = expected.to_owned();
-    tokio::task::spawn_blocking(move || {
+    let verify = tokio::task::spawn_blocking(move || {
         if digest_file(&path)? != expected {
             return Err(environment_error());
         }
         Ok(())
-    })
-    .await
-    .map_err(|_| environment_error())?
+    });
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(crate::cancelled()),
+        result = verify => result.map_err(|_| environment_error())?,
+    }
 }
 
 pub(super) fn private_directory(path: &Path, create: bool) -> Result<(), EngineError> {
@@ -506,7 +513,12 @@ pub(super) async fn execute(
     deadline: Duration,
     cancel: &CancellationToken,
 ) -> Result<Outcome, EngineError> {
-    verify_executable(&installed.python, &installed.profile.executable_sha256).await?;
+    verify_executable(
+        &installed.python,
+        &installed.profile.executable_sha256,
+        cancel,
+    )
+    .await?;
     let work = worker_workspace()?;
     let root = work.path();
     fs::write(root.join("recipe.py"), package.worker).map_err(io_error)?;
@@ -532,7 +544,12 @@ pub(super) async fn execute(
     if result.environment != installed.profile.environment {
         return Err(environment_error());
     }
-    verify_executable(&installed.python, &installed.profile.executable_sha256).await?;
+    verify_executable(
+        &installed.python,
+        &installed.profile.executable_sha256,
+        cancel,
+    )
+    .await?;
     if !schema::matches(&tool.output_schema, &result.data)?
         || result.checks.is_empty()
         || result.checks.len() > 32
