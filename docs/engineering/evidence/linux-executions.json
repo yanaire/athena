@@ -1,0 +1,4327 @@
+{
+  "executions": {
+    "scientific-benchmark": {
+      "executionId": "2d56002d-c012-4da2-ab66-116926b9eff9",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "8446f364-232c-446a-b10e-575abe4feb96",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "scientific-python",
+            "version": "1.0.0",
+            "sha256": "2dd5b58580d1603858de6bd594eb353c5d53df5f350eb66454f79b92abc8bd4e"
+          },
+          "toolId": "benchmark",
+          "parameters": {},
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-scientific-benchmark"
+        }
+      },
+      "approvalSha256": "4fb0224ba216e4d1b16ebc0a486697560396f2b518d1074468b7f04762c828b1",
+      "status": "completed",
+      "durationMs": 4819,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "fonttools": "4.69.1",
+          "kiwisolver": "1.5.1",
+          "matplotlib": "3.10.8",
+          "mpmath": "1.3.0",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "polars": "1.37.1",
+          "polars-runtime-32": "1.37.1",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "scipy": "1.17.0",
+          "sympy": "1.14.0",
+          "tzdata": "2026.6"
+        }
+      },
+      "structuredContent": {
+        "derivative": "3*x**2 + 2",
+        "derivativeLatex": "3 x^{2} + 2",
+        "fftPeakHz": 32.0,
+        "integral": "x**4/4 + x**2",
+        "integralLatex": "\\frac{x^{4}}{4} + x^{2}",
+        "matrix": [
+          [
+            58.0,
+            64.0
+          ],
+          [
+            139.0,
+            154.0
+          ]
+        ],
+        "mean": 5.0,
+        "odeFinal": 0.13533528324251726,
+        "sampleStd": 2.581988897471611
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-2d56002d-c012-4da2-ab66-116926b9eff9-series.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "8446f364-232c-446a-b10e-575abe4feb96",
+          "sha256": "54ed25df47a2b666129149fd8a62f3e5f6b623defd23bcd56f9baffa8c0d6434",
+          "size": 3712
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-2d56002d-c012-4da2-ab66-116926b9eff9-figure.png",
+          "version": 1,
+          "media_type": "image/png",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "8446f364-232c-446a-b10e-575abe4feb96",
+          "sha256": "96c16f37552b8939ff8b01b2faa8be76a2b03e2bff6da8c440f606e0b8bc250c",
+          "size": 42041
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-2d56002d-c012-4da2-ab66-116926b9eff9-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "8446f364-232c-446a-b10e-575abe4feb96",
+          "sha256": "37f7587ca7eb9b7d9da066eee8fce166368867633f3beb2617ff00c2b9e246c8",
+          "size": 4035
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "data_table",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-2d56002d-c012-4da2-ab66-116926b9eff9-series.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "8446f364-232c-446a-b10e-575abe4feb96",
+            "sha256": "54ed25df47a2b666129149fd8a62f3e5f6b623defd23bcd56f9baffa8c0d6434",
+            "size": 3712
+          }
+        },
+        {
+          "kind": "chart",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-2d56002d-c012-4da2-ab66-116926b9eff9-figure.png",
+            "version": 1,
+            "media_type": "image/png",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "8446f364-232c-446a-b10e-575abe4feb96",
+            "sha256": "96c16f37552b8939ff8b01b2faa8be76a2b03e2bff6da8c440f606e0b8bc250c",
+            "size": 42041
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-2d56002d-c012-4da2-ab66-116926b9eff9-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "8446f364-232c-446a-b10e-575abe4feb96",
+            "sha256": "37f7587ca7eb9b7d9da066eee8fce166368867633f3beb2617ff00c2b9e246c8",
+            "size": 4035
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "matrix maximum absolute error",
+          "actual": 0.0,
+          "expected": 0.0,
+          "absoluteTolerance": 2.16e-12,
+          "passed": true
+        },
+        {
+          "metric": "ODE maximum absolute error",
+          "actual": 2.3340662735904516e-11,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-08,
+          "passed": true
+        },
+        {
+          "metric": "Parseval signal energy",
+          "actual": 127.99999999999994,
+          "expected": 127.99999999999991,
+          "absoluteTolerance": 1.2799999999999992e-08,
+          "passed": true
+        },
+        {
+          "metric": "symbolic coefficient identity",
+          "actual": 1.0,
+          "expected": 1.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        },
+        {
+          "metric": "FFT peak in Hz",
+          "actual": 32.0,
+          "expected": 32.0,
+          "absoluteTolerance": 1e-12,
+          "passed": true
+        },
+        {
+          "metric": "sample mean",
+          "actual": 5.0,
+          "expected": 5.0,
+          "absoluteTolerance": 1e-12,
+          "passed": true
+        },
+        {
+          "metric": "sample standard deviation",
+          "actual": 2.581988897471611,
+          "expected": 2.581988897471611,
+          "absoluteTolerance": 1e-12,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "557bd4d9ce7c63861e4f235b7fe66f2e6b43345b9edda5ddd7e256e9ed191ffd",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "csv": {
+      "executionId": "d3a9c0fe-4047-40e5-9021-7e541e605274",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "1a4e761b-17dc-463d-9a1f-248ab8d2d05e",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "scientific-python",
+            "version": "1.0.0",
+            "sha256": "2dd5b58580d1603858de6bd594eb353c5d53df5f350eb66454f79b92abc8bd4e"
+          },
+          "toolId": "summarize_csv",
+          "parameters": {
+            "column": "value"
+          },
+          "inputs": [
+            {
+              "name": "observations.csv",
+              "version": 11,
+              "sha256": "cd04748e4730cb5248bf1e68ba97544f7d0903ec1faf2e2bb50d86c2116b2f41"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-csv"
+        }
+      },
+      "approvalSha256": "34175f13d02bd8582f3b32ec82c671eadcb1cfe2b946cafd4aff1d0d1adfe540",
+      "status": "completed",
+      "durationMs": 3168,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "fonttools": "4.69.1",
+          "kiwisolver": "1.5.1",
+          "matplotlib": "3.10.8",
+          "mpmath": "1.3.0",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "polars": "1.37.1",
+          "polars-runtime-32": "1.37.1",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "scipy": "1.17.0",
+          "sympy": "1.14.0",
+          "tzdata": "2026.6"
+        }
+      },
+      "structuredContent": {
+        "finiteCount": 4,
+        "max": 8.0,
+        "mean": 5.0,
+        "min": 2.0,
+        "missingCount": 1,
+        "rows": 5,
+        "sampleStd": 2.581988897471611
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "observations.csv",
+          "version": 11,
+          "media_type": "text/csv",
+          "session": null,
+          "run": null,
+          "sha256": "cd04748e4730cb5248bf1e68ba97544f7d0903ec1faf2e2bb50d86c2116b2f41",
+          "size": 32
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-d3a9c0fe-4047-40e5-9021-7e541e605274-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "1a4e761b-17dc-463d-9a1f-248ab8d2d05e",
+          "sha256": "6b4f2ca0866c8b3d334f6a6b35d1041ceef8dc73c100b5be4fd266db77df8863",
+          "size": 2226
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-d3a9c0fe-4047-40e5-9021-7e541e605274-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "1a4e761b-17dc-463d-9a1f-248ab8d2d05e",
+            "sha256": "6b4f2ca0866c8b3d334f6a6b35d1041ceef8dc73c100b5be4fd266db77df8863",
+            "size": 2226
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "mean",
+          "actual": 5.0,
+          "expected": 5.0,
+          "absoluteTolerance": 5e-10,
+          "passed": true
+        },
+        {
+          "metric": "sample standard deviation",
+          "actual": 2.581988897471611,
+          "expected": 2.581988897471611,
+          "absoluteTolerance": 2.5819888974716115e-10,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "279dacb8d9272db43a44fab657a7fbabb7b47429bcc5a761254e28230ec78e99",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "deadline": {
+      "executionId": "324ec8e6-182c-433a-bd96-9728db15df5a",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "b6ffa7d6-5def-496a-b081-91acf5094549",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "scientific-python",
+            "version": "1.0.0",
+            "sha256": "2dd5b58580d1603858de6bd594eb353c5d53df5f350eb66454f79b92abc8bd4e"
+          },
+          "toolId": "benchmark",
+          "parameters": {},
+          "inputs": [],
+          "timeoutMs": 1,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-deadline"
+        }
+      },
+      "approvalSha256": "e2196df35680ac2a82a1adb4da624e4006ab15b1a8d323aefd5774ed7b8bc784",
+      "status": "timed_out",
+      "durationMs": 2,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "fonttools": "4.69.1",
+          "kiwisolver": "1.5.1",
+          "matplotlib": "3.10.8",
+          "mpmath": "1.3.0",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "polars": "1.37.1",
+          "polars-runtime-32": "1.37.1",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "scipy": "1.17.0",
+          "sympy": "1.14.0",
+          "tzdata": "2026.6"
+        }
+      },
+      "structuredContent": null,
+      "inputs": [],
+      "files": [],
+      "surfaces": [],
+      "verification": [],
+      "log": null,
+      "errorCode": "tool_timeout"
+    },
+    "cancel": {
+      "executionId": "7dcdd01f-4237-4be5-9ce0-8e54cc00726c",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "8b92990e-d24c-49c3-a09c-dc612a04a927",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "scientific-python",
+            "version": "1.0.0",
+            "sha256": "2dd5b58580d1603858de6bd594eb353c5d53df5f350eb66454f79b92abc8bd4e"
+          },
+          "toolId": "benchmark",
+          "parameters": {},
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-cancel"
+        }
+      },
+      "approvalSha256": "823a639d9d4fb7d32cdcd5ebd3d64629eaf357fe1e884f69703ad435827a2351",
+      "status": "cancelled",
+      "durationMs": 1069,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "fonttools": "4.69.1",
+          "kiwisolver": "1.5.1",
+          "matplotlib": "3.10.8",
+          "mpmath": "1.3.0",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "polars": "1.37.1",
+          "polars-runtime-32": "1.37.1",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "scipy": "1.17.0",
+          "sympy": "1.14.0",
+          "tzdata": "2026.6"
+        }
+      },
+      "structuredContent": null,
+      "inputs": [],
+      "files": [],
+      "surfaces": [],
+      "verification": [],
+      "log": null,
+      "errorCode": "cancelled"
+    },
+    "ecg": {
+      "executionId": "0e6c4aef-88c4-47ed-b3b5-53be92e1e8aa",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "7546e1e1-3628-4746-8f5e-9d184c4cedf3",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "biomedical-python",
+            "version": "1.0.0",
+            "sha256": "392a08cd1a4d2d1ea796adc553cbeabcdfd2b5fd35cd52f52e0ea0337f66b870"
+          },
+          "toolId": "ecg_benchmark",
+          "parameters": {
+            "bpm": 72
+          },
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-ecg"
+        }
+      },
+      "approvalSha256": "ca1f8da7d9f64140ef9d7f383443534eff7ceab4696e47afccda5c1eeef47fcb",
+      "status": "completed",
+      "durationMs": 7518,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "aiohappyeyeballs": "2.7.1",
+          "aiohttp": "3.14.5",
+          "aiosignal": "1.4.0",
+          "attrs": "26.1.0",
+          "certifi": "2026.11.20",
+          "cffi": "2.1.1",
+          "charset-normalizer": "3.5.3",
+          "cloudpickle": "3.1.3",
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "decorator": "5.3.2",
+          "fonttools": "4.69.1",
+          "frozenlist": "1.8.0",
+          "fsspec": "2026.9.0",
+          "idna": "3.20",
+          "jinja2": "3.1.6",
+          "joblib": "1.6.0",
+          "kiwisolver": "1.5.1",
+          "lazy-loader": "0.6",
+          "markupsafe": "3.0.4",
+          "matplotlib": "3.11.2",
+          "mne": "1.11.0",
+          "multidict": "7.2.1",
+          "narwhals": "2.29.0",
+          "neurokit2": "0.2.12",
+          "nibabel": "5.3.3",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "platformdirs": "4.14.9",
+          "pooch": "1.9.0",
+          "propcache": "0.5.4",
+          "pycparser": "3.12",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "pywavelets": "1.10.0",
+          "requests": "2.34.2",
+          "scikit-learn": "1.9.1",
+          "scipy": "1.17.0",
+          "soundfile": "0.14.0",
+          "threadpoolctl": "3.8.0",
+          "tqdm": "4.70.1",
+          "typing_extensions": "4.16.0",
+          "tzdata": "2026.6",
+          "urllib3": "2.8.0",
+          "wfdb": "4.3.0",
+          "yarl": "1.25.1"
+        }
+      },
+      "structuredContent": {
+        "estimatedBpm": 72.11538461538461,
+        "peaks": 14,
+        "samplingHz": 250
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-0e6c4aef-88c4-47ed-b3b5-53be92e1e8aa-signal.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "7546e1e1-3628-4746-8f5e-9d184c4cedf3",
+          "sha256": "77e46c7cc978d07da904478e58dbf8c0bff8968ddc9761c3f28e57a79f227fe2",
+          "size": 142840
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-0e6c4aef-88c4-47ed-b3b5-53be92e1e8aa-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "7546e1e1-3628-4746-8f5e-9d184c4cedf3",
+          "sha256": "788c7af963b3975fb84da06d03da24d4687b0a5358c5ca4e87e787fcef37f786",
+          "size": 3054
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "scientific_signal",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-0e6c4aef-88c4-47ed-b3b5-53be92e1e8aa-signal.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "7546e1e1-3628-4746-8f5e-9d184c4cedf3",
+            "sha256": "77e46c7cc978d07da904478e58dbf8c0bff8968ddc9761c3f28e57a79f227fe2",
+            "size": 142840
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-0e6c4aef-88c4-47ed-b3b5-53be92e1e8aa-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "7546e1e1-3628-4746-8f5e-9d184c4cedf3",
+            "sha256": "788c7af963b3975fb84da06d03da24d4687b0a5358c5ca4e87e787fcef37f786",
+            "size": 3054
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "synthetic heart rate (bpm)",
+          "actual": 72.11538461538461,
+          "expected": 72.0,
+          "absoluteTolerance": 4.0,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "28a8199e282f5f22018f87ad7af9fb61380045396ecde7f44f4f190283f2e331",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "wfdb": {
+      "executionId": "168adabd-292b-476f-8aa1-b50498605407",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "6366a474-3356-4647-b121-e59e7e96b0cf",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "biomedical-python",
+            "version": "1.0.0",
+            "sha256": "392a08cd1a4d2d1ea796adc553cbeabcdfd2b5fd35cd52f52e0ea0337f66b870"
+          },
+          "toolId": "wfdb_benchmark",
+          "parameters": {},
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-wfdb"
+        }
+      },
+      "approvalSha256": "bb4c0def359d5813581123cc61cc037aac36f235b00dc1dbe2dfd1164efa3f60",
+      "status": "completed",
+      "durationMs": 2590,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "aiohappyeyeballs": "2.7.1",
+          "aiohttp": "3.14.5",
+          "aiosignal": "1.4.0",
+          "attrs": "26.1.0",
+          "certifi": "2026.11.20",
+          "cffi": "2.1.1",
+          "charset-normalizer": "3.5.3",
+          "cloudpickle": "3.1.3",
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "decorator": "5.3.2",
+          "fonttools": "4.69.1",
+          "frozenlist": "1.8.0",
+          "fsspec": "2026.9.0",
+          "idna": "3.20",
+          "jinja2": "3.1.6",
+          "joblib": "1.6.0",
+          "kiwisolver": "1.5.1",
+          "lazy-loader": "0.6",
+          "markupsafe": "3.0.4",
+          "matplotlib": "3.11.2",
+          "mne": "1.11.0",
+          "multidict": "7.2.1",
+          "narwhals": "2.29.0",
+          "neurokit2": "0.2.12",
+          "nibabel": "5.3.3",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "platformdirs": "4.14.9",
+          "pooch": "1.9.0",
+          "propcache": "0.5.4",
+          "pycparser": "3.12",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "pywavelets": "1.10.0",
+          "requests": "2.34.2",
+          "scikit-learn": "1.9.1",
+          "scipy": "1.17.0",
+          "soundfile": "0.14.0",
+          "threadpoolctl": "3.8.0",
+          "tqdm": "4.70.1",
+          "typing_extensions": "4.16.0",
+          "tzdata": "2026.6",
+          "urllib3": "2.8.0",
+          "wfdb": "4.3.0",
+          "yarl": "1.25.1"
+        }
+      },
+      "structuredContent": {
+        "annotations": 2,
+        "channels": [
+          "Lead_I",
+          "Lead_II"
+        ],
+        "samples": 250,
+        "samplingHz": 250
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-168adabd-292b-476f-8aa1-b50498605407-signal.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "6366a474-3356-4647-b121-e59e7e96b0cf",
+          "sha256": "19dbfd715c035dd0cc5b7d46b909dc3fffd779b8292db99aeeb25b41d834d37e",
+          "size": 11482
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-168adabd-292b-476f-8aa1-b50498605407-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "6366a474-3356-4647-b121-e59e7e96b0cf",
+          "sha256": "e318cc78d013bb478d4202535c0e0fb57bd1f58108a504ef22846d3b4bc979a0",
+          "size": 3300
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "scientific_signal",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-168adabd-292b-476f-8aa1-b50498605407-signal.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "6366a474-3356-4647-b121-e59e7e96b0cf",
+            "sha256": "19dbfd715c035dd0cc5b7d46b909dc3fffd779b8292db99aeeb25b41d834d37e",
+            "size": 11482
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-168adabd-292b-476f-8aa1-b50498605407-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "6366a474-3356-4647-b121-e59e7e96b0cf",
+            "sha256": "e318cc78d013bb478d4202535c0e0fb57bd1f58108a504ef22846d3b4bc979a0",
+            "size": 3300
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "WFDB sampling frequency",
+          "actual": 250.0,
+          "expected": 250.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        },
+        {
+          "metric": "WFDB quantization maximum error (mV)",
+          "actual": 1.5198687244644127e-05,
+          "expected": 0.0,
+          "absoluteTolerance": 4e-05,
+          "passed": true
+        },
+        {
+          "metric": "WFDB annotation index equality",
+          "actual": 1.0,
+          "expected": 1.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "8469b7464864962134fed94d51d8a42602a1b763f4992139f813ac3643833b28",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "eeg": {
+      "executionId": "23b5a906-1cd6-4c4c-b571-4ba9028d622d",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "dd9194c8-15cd-4b78-8eac-f56589ebdebe",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "biomedical-python",
+            "version": "1.0.0",
+            "sha256": "392a08cd1a4d2d1ea796adc553cbeabcdfd2b5fd35cd52f52e0ea0337f66b870"
+          },
+          "toolId": "eeg_psd",
+          "parameters": {
+            "column": "signal",
+            "endSample": 1024,
+            "samplingHz": 256,
+            "startSample": 0,
+            "timeOriginSeconds": 0,
+            "unit": "uV"
+          },
+          "inputs": [
+            {
+              "name": "eeg-reference.csv",
+              "version": 8,
+              "sha256": "ecc20f89dc022378bb8ea965c685a2d5fc58bd7d0dda4a3fc0a9bc1d1c4995d1"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-eeg"
+        }
+      },
+      "approvalSha256": "7e36ecd036ac207d71d46f760debbb3fb37f3705922ee2e64b35567d12b7c928",
+      "status": "completed",
+      "durationMs": 3161,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "aiohappyeyeballs": "2.7.1",
+          "aiohttp": "3.14.5",
+          "aiosignal": "1.4.0",
+          "attrs": "26.1.0",
+          "certifi": "2026.11.20",
+          "cffi": "2.1.1",
+          "charset-normalizer": "3.5.3",
+          "cloudpickle": "3.1.3",
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "decorator": "5.3.2",
+          "fonttools": "4.69.1",
+          "frozenlist": "1.8.0",
+          "fsspec": "2026.9.0",
+          "idna": "3.20",
+          "jinja2": "3.1.6",
+          "joblib": "1.6.0",
+          "kiwisolver": "1.5.1",
+          "lazy-loader": "0.6",
+          "markupsafe": "3.0.4",
+          "matplotlib": "3.11.2",
+          "mne": "1.11.0",
+          "multidict": "7.2.1",
+          "narwhals": "2.29.0",
+          "neurokit2": "0.2.12",
+          "nibabel": "5.3.3",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "platformdirs": "4.14.9",
+          "pooch": "1.9.0",
+          "propcache": "0.5.4",
+          "pycparser": "3.12",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "pywavelets": "1.10.0",
+          "requests": "2.34.2",
+          "scikit-learn": "1.9.1",
+          "scipy": "1.17.0",
+          "soundfile": "0.14.0",
+          "threadpoolctl": "3.8.0",
+          "tqdm": "4.70.1",
+          "typing_extensions": "4.16.0",
+          "tzdata": "2026.6",
+          "urllib3": "2.8.0",
+          "wfdb": "4.3.0",
+          "yarl": "1.25.1"
+        }
+      },
+      "structuredContent": {
+        "peakHz": 16.0,
+        "samples": 1024,
+        "samplingHz": 256,
+        "unit": "uV"
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "eeg-reference.csv",
+          "version": 8,
+          "media_type": "text/csv",
+          "session": null,
+          "run": null,
+          "sha256": "ecc20f89dc022378bb8ea965c685a2d5fc58bd7d0dda4a3fc0a9bc1d1c4995d1",
+          "size": 23559
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-23b5a906-1cd6-4c4c-b571-4ba9028d622d-signal.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "dd9194c8-15cd-4b78-8eac-f56589ebdebe",
+          "sha256": "9575e72ba487af108ebd056de8564cdd2a8265d049e7dce360910b938e4d3542",
+          "size": 14889
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-23b5a906-1cd6-4c4c-b571-4ba9028d622d-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "dd9194c8-15cd-4b78-8eac-f56589ebdebe",
+          "sha256": "d51b35bd2abec36e4cb4e7bd622c5ba2de972d10502d868220d980f247f8255c",
+          "size": 3475
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "scientific_signal",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-23b5a906-1cd6-4c4c-b571-4ba9028d622d-signal.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "dd9194c8-15cd-4b78-8eac-f56589ebdebe",
+            "sha256": "9575e72ba487af108ebd056de8564cdd2a8265d049e7dce360910b938e4d3542",
+            "size": 14889
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-23b5a906-1cd6-4c4c-b571-4ba9028d622d-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "dd9194c8-15cd-4b78-8eac-f56589ebdebe",
+            "sha256": "d51b35bd2abec36e4cb4e7bd622c5ba2de972d10502d868220d980f247f8255c",
+            "size": 3475
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "dominant frequency (Hz)",
+          "actual": 16.0,
+          "expected": 16.0,
+          "absoluteTolerance": 0.250000000001,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "6b4871bfd9f81cf0ff3e5d3207d971b153479c48e528450270e4a883a2509a56",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "nifti": {
+      "executionId": "8049d3c8-d17e-40e6-b0e4-b16e2564ac11",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "0f67447e-9028-4d74-8ed6-0d73c27891ab",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "biomedical-python",
+            "version": "1.0.0",
+            "sha256": "392a08cd1a4d2d1ea796adc553cbeabcdfd2b5fd35cd52f52e0ea0337f66b870"
+          },
+          "toolId": "nifti_slice",
+          "parameters": {
+            "index": 1
+          },
+          "inputs": [
+            {
+              "name": "reference.nii",
+              "version": 8,
+              "sha256": "37535adff3230edf0fb047f4ed9b1469c4dc9aab97e57b8eb00ed6b0c62be6d8"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-nifti"
+        }
+      },
+      "approvalSha256": "3e935d26a4eb5ca659952a7fa3222cc19b3cab9a054d487bfe89346957218555",
+      "status": "completed",
+      "durationMs": 2113,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "aiohappyeyeballs": "2.7.1",
+          "aiohttp": "3.14.5",
+          "aiosignal": "1.4.0",
+          "attrs": "26.1.0",
+          "certifi": "2026.11.20",
+          "cffi": "2.1.1",
+          "charset-normalizer": "3.5.3",
+          "cloudpickle": "3.1.3",
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "decorator": "5.3.2",
+          "fonttools": "4.69.1",
+          "frozenlist": "1.8.0",
+          "fsspec": "2026.9.0",
+          "idna": "3.20",
+          "jinja2": "3.1.6",
+          "joblib": "1.6.0",
+          "kiwisolver": "1.5.1",
+          "lazy-loader": "0.6",
+          "markupsafe": "3.0.4",
+          "matplotlib": "3.11.2",
+          "mne": "1.11.0",
+          "multidict": "7.2.1",
+          "narwhals": "2.29.0",
+          "neurokit2": "0.2.12",
+          "nibabel": "5.3.3",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "platformdirs": "4.14.9",
+          "pooch": "1.9.0",
+          "propcache": "0.5.4",
+          "pycparser": "3.12",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "pywavelets": "1.10.0",
+          "requests": "2.34.2",
+          "scikit-learn": "1.9.1",
+          "scipy": "1.17.0",
+          "soundfile": "0.14.0",
+          "threadpoolctl": "3.8.0",
+          "tqdm": "4.70.1",
+          "typing_extensions": "4.16.0",
+          "tzdata": "2026.6",
+          "urllib3": "2.8.0",
+          "wfdb": "4.3.0",
+          "yarl": "1.25.1"
+        }
+      },
+      "structuredContent": {
+        "index": 1,
+        "shape": [
+          4,
+          3,
+          2
+        ],
+        "sliceMean": 17.5,
+        "spaceUnit": "mm",
+        "timeUnit": "sec",
+        "voxelSize": [
+          2.0,
+          3.0,
+          4.0
+        ]
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "reference.nii",
+          "version": 8,
+          "media_type": "application/x-nifti",
+          "session": null,
+          "run": null,
+          "sha256": "37535adff3230edf0fb047f4ed9b1469c4dc9aab97e57b8eb00ed6b0c62be6d8",
+          "size": 400
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-8049d3c8-d17e-40e6-b0e4-b16e2564ac11-slice.png",
+          "version": 1,
+          "media_type": "image/png",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "0f67447e-9028-4d74-8ed6-0d73c27891ab",
+          "sha256": "5c9b73773ca66671217744b551f62cf72c9c841d774fd35d3292cfd3dc888986",
+          "size": 80
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-8049d3c8-d17e-40e6-b0e4-b16e2564ac11-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "0f67447e-9028-4d74-8ed6-0d73c27891ab",
+          "sha256": "297a8e20d15331890e6340a41de95718209a0652ac73b2917e015ae52489668a",
+          "size": 3421
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "medical_imaging",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-8049d3c8-d17e-40e6-b0e4-b16e2564ac11-slice.png",
+            "version": 1,
+            "media_type": "image/png",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "0f67447e-9028-4d74-8ed6-0d73c27891ab",
+            "sha256": "5c9b73773ca66671217744b551f62cf72c9c841d774fd35d3292cfd3dc888986",
+            "size": 80
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-8049d3c8-d17e-40e6-b0e4-b16e2564ac11-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "0f67447e-9028-4d74-8ed6-0d73c27891ab",
+            "sha256": "297a8e20d15331890e6340a41de95718209a0652ac73b2917e015ae52489668a",
+            "size": 3421
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "slice mean",
+          "actual": 17.5,
+          "expected": 17.5,
+          "absoluteTolerance": 1.7500000000000002e-09,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "3f998ac7a7cdba7bfe557bd4426715d2960a3198242fe820a0edc7b0361f0dbc",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "public-emg": {
+      "executionId": "e57e5054-794d-40a1-83a0-8c826caf7d66",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "ac91e432-a0ab-44b4-a659-22b08fc976b0",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "biomedical-python",
+            "version": "1.0.0",
+            "sha256": "392a08cd1a4d2d1ea796adc553cbeabcdfd2b5fd35cd52f52e0ea0337f66b870"
+          },
+          "toolId": "emg_features",
+          "parameters": {
+            "column": "signal",
+            "endSample": 2048,
+            "samplingHz": 4000,
+            "startSample": 0,
+            "timeOriginSeconds": 0.25625,
+            "unit": "mV"
+          },
+          "inputs": [
+            {
+              "name": "physionet-emg.csv",
+              "version": 6,
+              "sha256": "1a3c3889ef8e4852a9c02b378d7bb9af78efd36697106bf6fda958cddd32b249"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-public-emg"
+        }
+      },
+      "approvalSha256": "203cd5e9411f8c0ddd203838c6682a0171417eca2199307924f13acd3ced3e4c",
+      "status": "completed",
+      "durationMs": 4766,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "aiohappyeyeballs": "2.7.1",
+          "aiohttp": "3.14.5",
+          "aiosignal": "1.4.0",
+          "attrs": "26.1.0",
+          "certifi": "2026.11.20",
+          "cffi": "2.1.1",
+          "charset-normalizer": "3.5.3",
+          "cloudpickle": "3.1.3",
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "decorator": "5.3.2",
+          "fonttools": "4.69.1",
+          "frozenlist": "1.8.0",
+          "fsspec": "2026.9.0",
+          "idna": "3.20",
+          "jinja2": "3.1.6",
+          "joblib": "1.6.0",
+          "kiwisolver": "1.5.1",
+          "lazy-loader": "0.6",
+          "markupsafe": "3.0.4",
+          "matplotlib": "3.11.2",
+          "mne": "1.11.0",
+          "multidict": "7.2.1",
+          "narwhals": "2.29.0",
+          "neurokit2": "0.2.12",
+          "nibabel": "5.3.3",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "platformdirs": "4.14.9",
+          "pooch": "1.9.0",
+          "propcache": "0.5.4",
+          "pycparser": "3.12",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "pywavelets": "1.10.0",
+          "requests": "2.34.2",
+          "scikit-learn": "1.9.1",
+          "scipy": "1.17.0",
+          "soundfile": "0.14.0",
+          "threadpoolctl": "3.8.0",
+          "tqdm": "4.70.1",
+          "typing_extensions": "4.16.0",
+          "tzdata": "2026.6",
+          "urllib3": "2.8.0",
+          "wfdb": "4.3.0",
+          "yarl": "1.25.1"
+        }
+      },
+      "structuredContent": {
+        "filter": {
+          "detrendOrder": 0,
+          "family": "Butterworth",
+          "forwardBackward": true,
+          "highPassHz": 100,
+          "order": 4
+        },
+        "peakHz": 238.28125,
+        "rms": 0.038282587560838945,
+        "samples": 2048,
+        "samplingHz": 4000,
+        "unit": "mV"
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "physionet-emg.csv",
+          "version": 6,
+          "media_type": "text/csv",
+          "session": null,
+          "run": null,
+          "sha256": "1a3c3889ef8e4852a9c02b378d7bb9af78efd36697106bf6fda958cddd32b249",
+          "size": 58405
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-e57e5054-794d-40a1-83a0-8c826caf7d66-signal.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "ac91e432-a0ab-44b4-a659-22b08fc976b0",
+          "sha256": "8867e7a03cfeb7c5f5b0bde6e53cc5dc031d7ffe7517a643dece63b94308f332",
+          "size": 83261
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-e57e5054-794d-40a1-83a0-8c826caf7d66-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "ac91e432-a0ab-44b4-a659-22b08fc976b0",
+          "sha256": "0cc946463bb1459af3a54fb9519af91afea433975dc22499bf5c3a6dd6ec27b1",
+          "size": 3802
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "scientific_signal",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-e57e5054-794d-40a1-83a0-8c826caf7d66-signal.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "ac91e432-a0ab-44b4-a659-22b08fc976b0",
+            "sha256": "8867e7a03cfeb7c5f5b0bde6e53cc5dc031d7ffe7517a643dece63b94308f332",
+            "size": 83261
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-e57e5054-794d-40a1-83a0-8c826caf7d66-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "ac91e432-a0ab-44b4-a659-22b08fc976b0",
+            "sha256": "0cc946463bb1459af3a54fb9519af91afea433975dc22499bf5c3a6dd6ec27b1",
+            "size": 3802
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "EMG RMS",
+          "actual": 0.038282587560838945,
+          "expected": 0.038282587560838945,
+          "absoluteTolerance": 3.828258756083895e-12,
+          "passed": true
+        },
+        {
+          "metric": "Parseval signal energy",
+          "actual": 3.0014597332035597,
+          "expected": 3.0014597332035593,
+          "absoluteTolerance": 3.0014597332035595e-10,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "be9f5db51138de7b7c5296dad660ef13a7606ac7fe4031828261a25c93ba772b",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "public-emg-selection": {
+      "executionId": "249797d1-39c6-4f86-b02e-b4290a3571a1",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "42696182-9101-4b60-ad7d-bb5df1453e2f",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "biomedical-python",
+            "version": "1.0.0",
+            "sha256": "392a08cd1a4d2d1ea796adc553cbeabcdfd2b5fd35cd52f52e0ea0337f66b870"
+          },
+          "toolId": "emg_features",
+          "parameters": {
+            "column": "signal",
+            "endSample": 4096,
+            "samplingHz": 4000,
+            "startSample": 2048,
+            "timeOriginSeconds": 0.25625,
+            "unit": "mV"
+          },
+          "inputs": [
+            {
+              "name": "physionet-emg.csv",
+              "version": 6,
+              "sha256": "1a3c3889ef8e4852a9c02b378d7bb9af78efd36697106bf6fda958cddd32b249"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-public-emg-selection"
+        }
+      },
+      "approvalSha256": "0b2f0aed7da9ace3a4bb717ee736e868ac77879d39c029ce79b2c169cbf8586c",
+      "status": "completed",
+      "durationMs": 5009,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "aiohappyeyeballs": "2.7.1",
+          "aiohttp": "3.14.5",
+          "aiosignal": "1.4.0",
+          "attrs": "26.1.0",
+          "certifi": "2026.11.20",
+          "cffi": "2.1.1",
+          "charset-normalizer": "3.5.3",
+          "cloudpickle": "3.1.3",
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "decorator": "5.3.2",
+          "fonttools": "4.69.1",
+          "frozenlist": "1.8.0",
+          "fsspec": "2026.9.0",
+          "idna": "3.20",
+          "jinja2": "3.1.6",
+          "joblib": "1.6.0",
+          "kiwisolver": "1.5.1",
+          "lazy-loader": "0.6",
+          "markupsafe": "3.0.4",
+          "matplotlib": "3.11.2",
+          "mne": "1.11.0",
+          "multidict": "7.2.1",
+          "narwhals": "2.29.0",
+          "neurokit2": "0.2.12",
+          "nibabel": "5.3.3",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "platformdirs": "4.14.9",
+          "pooch": "1.9.0",
+          "propcache": "0.5.4",
+          "pycparser": "3.12",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "pywavelets": "1.10.0",
+          "requests": "2.34.2",
+          "scikit-learn": "1.9.1",
+          "scipy": "1.17.0",
+          "soundfile": "0.14.0",
+          "threadpoolctl": "3.8.0",
+          "tqdm": "4.70.1",
+          "typing_extensions": "4.16.0",
+          "tzdata": "2026.6",
+          "urllib3": "2.8.0",
+          "wfdb": "4.3.0",
+          "yarl": "1.25.1"
+        }
+      },
+      "structuredContent": {
+        "filter": {
+          "detrendOrder": 0,
+          "family": "Butterworth",
+          "forwardBackward": true,
+          "highPassHz": 100,
+          "order": 4
+        },
+        "peakHz": 158.203125,
+        "rms": 0.04083467157390966,
+        "samples": 2048,
+        "samplingHz": 4000,
+        "unit": "mV"
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "physionet-emg.csv",
+          "version": 6,
+          "media_type": "text/csv",
+          "session": null,
+          "run": null,
+          "sha256": "1a3c3889ef8e4852a9c02b378d7bb9af78efd36697106bf6fda958cddd32b249",
+          "size": 58405
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-249797d1-39c6-4f86-b02e-b4290a3571a1-signal.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "42696182-9101-4b60-ad7d-bb5df1453e2f",
+          "sha256": "4e21452a4686d1afd7faa204517fc70183552561f653fd39e049ad9424119977",
+          "size": 80839
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-249797d1-39c6-4f86-b02e-b4290a3571a1-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "42696182-9101-4b60-ad7d-bb5df1453e2f",
+          "sha256": "7c493d7a051542412efb9913b0a4e0368a14ce73d4fed5c87e1f1a6d4dcb1906",
+          "size": 3812
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "scientific_signal",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-249797d1-39c6-4f86-b02e-b4290a3571a1-signal.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "42696182-9101-4b60-ad7d-bb5df1453e2f",
+            "sha256": "4e21452a4686d1afd7faa204517fc70183552561f653fd39e049ad9424119977",
+            "size": 80839
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-249797d1-39c6-4f86-b02e-b4290a3571a1-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "42696182-9101-4b60-ad7d-bb5df1453e2f",
+            "sha256": "7c493d7a051542412efb9913b0a4e0368a14ce73d4fed5c87e1f1a6d4dcb1906",
+            "size": 3812
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "EMG RMS",
+          "actual": 0.04083467157390966,
+          "expected": 0.04083467157390966,
+          "absoluteTolerance": 4.083467157390966e-12,
+          "passed": true
+        },
+        {
+          "metric": "Parseval signal energy",
+          "actual": 3.4149793844204863,
+          "expected": 3.4149793844204863,
+          "absoluteTolerance": 3.414979384420486e-10,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "3565c526b14d006d5bfc6f303f262be8acc0a2d65351582684ad64428dc8be23",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "rc-low-pass": {
+      "executionId": "672ee872-edb1-4c71-9ff3-d4e23b93ddc8",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "ngspice",
+            "version": "1.0.0",
+            "sha256": "f6c961f41f70073541d3286d4acb10496daccbf81e61c7643e6abef82d96bdfe"
+          },
+          "toolId": "rc_analysis",
+          "parameters": {
+            "capacitanceFarads": 1e-06,
+            "resistanceOhms": 1000
+          },
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-rc-low-pass"
+        }
+      },
+      "approvalSha256": "01e8c7f03f142a0e2f7ed86c55aa8812e110806f0adeff467d23426c36c77bcd",
+      "status": "completed",
+      "durationMs": 602,
+      "environment": {
+        "runtime": "local_process",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "fixed_arguments_process_group_prlimit",
+        "executableVersion": "ngspice-44.2",
+        "executableSha256": "5854f6506e3e54e0553b687401a5d82aec82229c2c28a93b7eb37b6e079dda84",
+        "packages": {}
+      },
+      "structuredContent": {
+        "acPoints": 129,
+        "cutoffHz": 159.15494309189532,
+        "dcPoints": 11,
+        "operatingPointVolts": 0.0,
+        "timeConstantSeconds": 0.001,
+        "transientPoints": 824
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-bode.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+          "sha256": "8ae8d495652e917176d33d7d61870a6e6f1d74166d0fec67472462c3d6c33d75",
+          "size": 10823
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-transient.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+          "sha256": "347fd62f25f6ce17083a3121b46504c02273155da57667ce1640fc73e74c4f0c",
+          "size": 34629
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-dc.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+          "sha256": "7513305f33e8a61ae5f90d7f15964e15a2d17f0018a0a6df2994c128ca07975d",
+          "size": 477
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-circuit.cir",
+          "version": 1,
+          "media_type": "text/plain",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+          "sha256": "163a44244e55e596aaf2a883b78d6f59e5a50e3eeb7e506f3b1def51b259d5b4",
+          "size": 544
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+          "sha256": "2ffbdc8408e4a897d7baf3df73ff1191b0abd9ee897192b44dd635a54daf02f4",
+          "size": 4812
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "circuit",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-bode.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+            "sha256": "8ae8d495652e917176d33d7d61870a6e6f1d74166d0fec67472462c3d6c33d75",
+            "size": 10823
+          }
+        },
+        {
+          "kind": "scientific_signal",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-transient.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+            "sha256": "347fd62f25f6ce17083a3121b46504c02273155da57667ce1640fc73e74c4f0c",
+            "size": 34629
+          }
+        },
+        {
+          "kind": "data_table",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-dc.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+            "sha256": "7513305f33e8a61ae5f90d7f15964e15a2d17f0018a0a6df2994c128ca07975d",
+            "size": 477
+          }
+        },
+        {
+          "kind": "circuit",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-circuit.cir",
+            "version": 1,
+            "media_type": "text/plain",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+            "sha256": "163a44244e55e596aaf2a883b78d6f59e5a50e3eeb7e506f3b1def51b259d5b4",
+            "size": 544
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+            "sha256": "2ffbdc8408e4a897d7baf3df73ff1191b0abd9ee897192b44dd635a54daf02f4",
+            "size": 4812
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "AC gain maximum error",
+          "actual": 2.220446049250313e-16,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-08,
+          "passed": true
+        },
+        {
+          "metric": "AC phase maximum error (degrees)",
+          "actual": 1.4210854715202004e-14,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-07,
+          "passed": true
+        },
+        {
+          "metric": "transient maximum error (V)",
+          "actual": 4.9994280858507794e-06,
+          "expected": 0.0,
+          "absoluteTolerance": 0.0002,
+          "passed": true
+        },
+        {
+          "metric": "DC sweep maximum error (V)",
+          "actual": 1.1102230246251565e-16,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-08,
+          "passed": true
+        },
+        {
+          "metric": "DC operating point (V)",
+          "actual": 0.0,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-08,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "b3345b41ea319afdfdc770dd7526b3428ab49cd89d49fbbe69839b8098478e4a",
+        "stderrSha256": "6b9417e54d22787e22d0296a3607cf87d0271499f80d92a1b6dfef1a7b88ef5c",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "rc-variant": {
+      "executionId": "d28c131e-d1e3-4a49-80bb-c5633457274b",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "ngspice",
+            "version": "1.0.0",
+            "sha256": "f6c961f41f70073541d3286d4acb10496daccbf81e61c7643e6abef82d96bdfe"
+          },
+          "toolId": "rc_analysis",
+          "parameters": {
+            "capacitanceFarads": 1e-06,
+            "resistanceOhms": 2000
+          },
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-rc-variant"
+        }
+      },
+      "approvalSha256": "eac6e259c9745f891731e06ec404a6ef3b46ba3f157eab3579f4bd8f04dae685",
+      "status": "completed",
+      "durationMs": 545,
+      "environment": {
+        "runtime": "local_process",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "fixed_arguments_process_group_prlimit",
+        "executableVersion": "ngspice-44.2",
+        "executableSha256": "5854f6506e3e54e0553b687401a5d82aec82229c2c28a93b7eb37b6e079dda84",
+        "packages": {}
+      },
+      "structuredContent": {
+        "acPoints": 129,
+        "cutoffHz": 79.57747154594766,
+        "dcPoints": 11,
+        "operatingPointVolts": 0.0,
+        "timeConstantSeconds": 0.002,
+        "transientPoints": 824
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-d28c131e-d1e3-4a49-80bb-c5633457274b-bode.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+          "sha256": "87f974839c96902f232f4531cb250986d7e71a03121723e67b42faa64828aa31",
+          "size": 10827
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-d28c131e-d1e3-4a49-80bb-c5633457274b-transient.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+          "sha256": "e88c4147481120a6a3dcdceffbdb863876f3b73861c0172976b9d7fcdff718a0",
+          "size": 34627
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-d28c131e-d1e3-4a49-80bb-c5633457274b-dc.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+          "sha256": "7513305f33e8a61ae5f90d7f15964e15a2d17f0018a0a6df2994c128ca07975d",
+          "size": 477
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-d28c131e-d1e3-4a49-80bb-c5633457274b-circuit.cir",
+          "version": 1,
+          "media_type": "text/plain",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+          "sha256": "e2f948bbeccce61b007c8cef612fd46a9d0959122e8f23a3660202bad36f209f",
+          "size": 545
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-d28c131e-d1e3-4a49-80bb-c5633457274b-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+          "sha256": "c3c7ae30f2327462ea1c38a695d0a355b464a12c0bd85c6be7e256f74dfd180b",
+          "size": 4811
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "circuit",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-d28c131e-d1e3-4a49-80bb-c5633457274b-bode.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+            "sha256": "87f974839c96902f232f4531cb250986d7e71a03121723e67b42faa64828aa31",
+            "size": 10827
+          }
+        },
+        {
+          "kind": "scientific_signal",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-d28c131e-d1e3-4a49-80bb-c5633457274b-transient.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+            "sha256": "e88c4147481120a6a3dcdceffbdb863876f3b73861c0172976b9d7fcdff718a0",
+            "size": 34627
+          }
+        },
+        {
+          "kind": "data_table",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-d28c131e-d1e3-4a49-80bb-c5633457274b-dc.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+            "sha256": "7513305f33e8a61ae5f90d7f15964e15a2d17f0018a0a6df2994c128ca07975d",
+            "size": 477
+          }
+        },
+        {
+          "kind": "circuit",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-d28c131e-d1e3-4a49-80bb-c5633457274b-circuit.cir",
+            "version": 1,
+            "media_type": "text/plain",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+            "sha256": "e2f948bbeccce61b007c8cef612fd46a9d0959122e8f23a3660202bad36f209f",
+            "size": 545
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-d28c131e-d1e3-4a49-80bb-c5633457274b-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "c88faad2-e6bd-4389-9dce-b850a6b5e1db",
+            "sha256": "c3c7ae30f2327462ea1c38a695d0a355b464a12c0bd85c6be7e256f74dfd180b",
+            "size": 4811
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "AC gain maximum error",
+          "actual": 3.3306690738754696e-16,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-08,
+          "passed": true
+        },
+        {
+          "metric": "AC phase maximum error (degrees)",
+          "actual": 2.1316282072803006e-14,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-07,
+          "passed": true
+        },
+        {
+          "metric": "transient maximum error (V)",
+          "actual": 4.9994280858507794e-06,
+          "expected": 0.0,
+          "absoluteTolerance": 0.0002,
+          "passed": true
+        },
+        {
+          "metric": "DC sweep maximum error (V)",
+          "actual": 1.1102230246251565e-16,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-08,
+          "passed": true
+        },
+        {
+          "metric": "DC operating point (V)",
+          "actual": 0.0,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-08,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "b3345b41ea319afdfdc770dd7526b3428ab49cd89d49fbbe69839b8098478e4a",
+        "stderrSha256": "6b9417e54d22787e22d0296a3607cf87d0271499f80d92a1b6dfef1a7b88ef5c",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "bode-magnitude": {
+      "executionId": "73f1c816-1714-47e1-8393-37d82e74fdbd",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "bfeb56c6-9485-41d6-98fb-89c7016a65a2",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "scientific-python",
+            "version": "1.0.0",
+            "sha256": "2dd5b58580d1603858de6bd594eb353c5d53df5f350eb66454f79b92abc8bd4e"
+          },
+          "toolId": "plot_csv",
+          "parameters": {
+            "xColumn": "frequency_hz",
+            "xScale": "log",
+            "xUnit": "Hz",
+            "yColumn": "magnitude_db",
+            "yUnit": "dB"
+          },
+          "inputs": [
+            {
+              "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-bode.csv",
+              "version": 1,
+              "sha256": "8ae8d495652e917176d33d7d61870a6e6f1d74166d0fec67472462c3d6c33d75"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-bode-magnitude"
+        }
+      },
+      "approvalSha256": "bcfe293b255cccf5d152dfff1d426414bf557c190b739aa59206bd966ccb7afb",
+      "status": "completed",
+      "durationMs": 3799,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "fonttools": "4.69.1",
+          "kiwisolver": "1.5.1",
+          "matplotlib": "3.10.8",
+          "mpmath": "1.3.0",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "polars": "1.37.1",
+          "polars-runtime-32": "1.37.1",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "scipy": "1.17.0",
+          "sympy": "1.14.0",
+          "tzdata": "2026.6"
+        }
+      },
+      "structuredContent": {
+        "points": 129,
+        "xMaximum": 15915.49430918936,
+        "xMinimum": 1.591549430918953
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-bode.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+          "sha256": "8ae8d495652e917176d33d7d61870a6e6f1d74166d0fec67472462c3d6c33d75",
+          "size": 10823
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-73f1c816-1714-47e1-8393-37d82e74fdbd-figure.png",
+          "version": 1,
+          "media_type": "image/png",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "bfeb56c6-9485-41d6-98fb-89c7016a65a2",
+          "sha256": "843283113eac2aa3ca95f2bcce6838614d6b7d4edf92fbab5dd7fb46d60d2032",
+          "size": 54144
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-73f1c816-1714-47e1-8393-37d82e74fdbd-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "bfeb56c6-9485-41d6-98fb-89c7016a65a2",
+          "sha256": "6bb7c727e56b24580ea608a069fe37c05fdd0fdbd5ec285066796f7341a5a688",
+          "size": 2997
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "chart",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-73f1c816-1714-47e1-8393-37d82e74fdbd-figure.png",
+            "version": 1,
+            "media_type": "image/png",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "bfeb56c6-9485-41d6-98fb-89c7016a65a2",
+            "sha256": "843283113eac2aa3ca95f2bcce6838614d6b7d4edf92fbab5dd7fb46d60d2032",
+            "size": 54144
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-73f1c816-1714-47e1-8393-37d82e74fdbd-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "bfeb56c6-9485-41d6-98fb-89c7016a65a2",
+            "sha256": "6bb7c727e56b24580ea608a069fe37c05fdd0fdbd5ec285066796f7341a5a688",
+            "size": 2997
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "plotted observations",
+          "actual": 129.0,
+          "expected": 129.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "8a43a9e7f36ec3bbf803680f4fc318439bc36974136368694b11cbf82c50154e",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "bode-phase": {
+      "executionId": "0a4bb4c2-e2f5-40a6-9ea7-a4dca4111e52",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "1c3efe67-7e2c-4c5c-b73c-640454e97c13",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "scientific-python",
+            "version": "1.0.0",
+            "sha256": "2dd5b58580d1603858de6bd594eb353c5d53df5f350eb66454f79b92abc8bd4e"
+          },
+          "toolId": "plot_csv",
+          "parameters": {
+            "xColumn": "frequency_hz",
+            "xScale": "log",
+            "xUnit": "Hz",
+            "yColumn": "phase_degrees",
+            "yUnit": "degrees"
+          },
+          "inputs": [
+            {
+              "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-bode.csv",
+              "version": 1,
+              "sha256": "8ae8d495652e917176d33d7d61870a6e6f1d74166d0fec67472462c3d6c33d75"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-bode-phase"
+        }
+      },
+      "approvalSha256": "776fce99c254a6a8e8c9f99325e3f1cdef401e2800db86d67391774f803603ae",
+      "status": "completed",
+      "durationMs": 4354,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "fonttools": "4.69.1",
+          "kiwisolver": "1.5.1",
+          "matplotlib": "3.10.8",
+          "mpmath": "1.3.0",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "polars": "1.37.1",
+          "polars-runtime-32": "1.37.1",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "scipy": "1.17.0",
+          "sympy": "1.14.0",
+          "tzdata": "2026.6"
+        }
+      },
+      "structuredContent": {
+        "points": 129,
+        "xMaximum": 15915.49430918936,
+        "xMinimum": 1.591549430918953
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-672ee872-edb1-4c71-9ff3-d4e23b93ddc8-bode.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "f70bfba3-22dd-45c8-bc31-f66b8972bd9e",
+          "sha256": "8ae8d495652e917176d33d7d61870a6e6f1d74166d0fec67472462c3d6c33d75",
+          "size": 10823
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-0a4bb4c2-e2f5-40a6-9ea7-a4dca4111e52-figure.png",
+          "version": 1,
+          "media_type": "image/png",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "1c3efe67-7e2c-4c5c-b73c-640454e97c13",
+          "sha256": "676c227978952321b8a7ea18dc8793e94955e422dbdfd2e3da88a749611db68f",
+          "size": 56768
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-0a4bb4c2-e2f5-40a6-9ea7-a4dca4111e52-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "1c3efe67-7e2c-4c5c-b73c-640454e97c13",
+          "sha256": "3ce9accc58643aa1d4f3ef3bf9cd73a3a3d94718432babd0cd0b287ca7425ddf",
+          "size": 2999
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "chart",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-0a4bb4c2-e2f5-40a6-9ea7-a4dca4111e52-figure.png",
+            "version": 1,
+            "media_type": "image/png",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "1c3efe67-7e2c-4c5c-b73c-640454e97c13",
+            "sha256": "676c227978952321b8a7ea18dc8793e94955e422dbdfd2e3da88a749611db68f",
+            "size": 56768
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-0a4bb4c2-e2f5-40a6-9ea7-a4dca4111e52-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "1c3efe67-7e2c-4c5c-b73c-640454e97c13",
+            "sha256": "3ce9accc58643aa1d4f3ef3bf9cd73a3a3d94718432babd0cd0b287ca7425ddf",
+            "size": 2999
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "plotted observations",
+          "actual": 129.0,
+          "expected": 129.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "8a43a9e7f36ec3bbf803680f4fc318439bc36974136368694b11cbf82c50154e",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "kicad-drc": {
+      "executionId": "04891ecf-4b1f-44fe-afda-afc558b6598b",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "3084e056-4498-4b24-9b37-05ed7e82f3ba",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "kicad",
+            "version": "1.0.0",
+            "sha256": "1fbd631c47d89b4e70a7498c4e0b9e353732e0376f3148db4abd81424b9d1add"
+          },
+          "toolId": "pcb_drc",
+          "parameters": {},
+          "inputs": [
+            {
+              "name": "reference.kicad_pcb",
+              "version": 5,
+              "sha256": "ed6597b7c5a7cef92673875e6882daec9222363804350f9eacb69dbda57d2298"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-kicad-drc"
+        }
+      },
+      "approvalSha256": "a1221ffdf57fa366eb3798c92a021fd88caa843e6a9af4398ef7b806caec4434",
+      "status": "completed",
+      "durationMs": 487,
+      "environment": {
+        "runtime": "local_process",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "fixed_arguments_process_group_prlimit",
+        "executableVersion": "9.0.2",
+        "executableSha256": "d5daf01b170249572de1065faa0870b6006d8463fe4f075c018bf6ba85ca34d8",
+        "packages": {}
+      },
+      "structuredContent": {
+        "rulesPassed": true,
+        "violations": 0
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "reference.kicad_pcb",
+          "version": 5,
+          "media_type": "application/x-kicad-pcb",
+          "session": null,
+          "run": null,
+          "sha256": "ed6597b7c5a7cef92673875e6882daec9222363804350f9eacb69dbda57d2298",
+          "size": 348
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-04891ecf-4b1f-44fe-afda-afc558b6598b-rules.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "3084e056-4498-4b24-9b37-05ed7e82f3ba",
+          "sha256": "70e953cb6cbbf59d05aa2360c938e88c1118aa643108132c814544bed13eb485",
+          "size": 271
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-04891ecf-4b1f-44fe-afda-afc558b6598b-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "3084e056-4498-4b24-9b37-05ed7e82f3ba",
+          "sha256": "91c1392526671be7a6ecc5a6d712186e9cb3377c86bec9bea7b650f6ee57225d",
+          "size": 2391
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "circuit",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-04891ecf-4b1f-44fe-afda-afc558b6598b-rules.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "3084e056-4498-4b24-9b37-05ed7e82f3ba",
+            "sha256": "70e953cb6cbbf59d05aa2360c938e88c1118aa643108132c814544bed13eb485",
+            "size": 271
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-04891ecf-4b1f-44fe-afda-afc558b6598b-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "3084e056-4498-4b24-9b37-05ed7e82f3ba",
+            "sha256": "91c1392526671be7a6ecc5a6d712186e9cb3377c86bec9bea7b650f6ee57225d",
+            "size": 2391
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "KiCad CLI exit consistency",
+          "actual": 0.0,
+          "expected": 0.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "ab55d1f474a459305d354150c10373176ed1eed8b7d57a55c7d77f4bf07814e3",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "kicad-erc": {
+      "executionId": "11ca21c0-53cd-4e8c-9fdd-27e80e30d353",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "9ed4c3c6-2ec9-413f-98ab-00ac7469c374",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "kicad",
+            "version": "1.0.0",
+            "sha256": "1fbd631c47d89b4e70a7498c4e0b9e353732e0376f3148db4abd81424b9d1add"
+          },
+          "toolId": "schematic_erc",
+          "parameters": {},
+          "inputs": [
+            {
+              "name": "reference.kicad_sch",
+              "version": 5,
+              "sha256": "fc5bf3d03216cd71d77f585a6ec4f3e38f53ac5e7fe263f801e5d21124792191"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-kicad-erc"
+        }
+      },
+      "approvalSha256": "b5275b42e39e0c5904b8e0a902266fa45f171be7dadfa915f3da91aee3eeaf46",
+      "status": "completed",
+      "durationMs": 533,
+      "environment": {
+        "runtime": "local_process",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "fixed_arguments_process_group_prlimit",
+        "executableVersion": "9.0.2",
+        "executableSha256": "d5daf01b170249572de1065faa0870b6006d8463fe4f075c018bf6ba85ca34d8",
+        "packages": {}
+      },
+      "structuredContent": {
+        "rulesPassed": true,
+        "violations": 0
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "reference.kicad_sch",
+          "version": 5,
+          "media_type": "application/x-kicad-schematic",
+          "session": null,
+          "run": null,
+          "sha256": "fc5bf3d03216cd71d77f585a6ec4f3e38f53ac5e7fe263f801e5d21124792191",
+          "size": 270
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-11ca21c0-53cd-4e8c-9fdd-27e80e30d353-rules.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "9ed4c3c6-2ec9-413f-98ab-00ac7469c374",
+          "sha256": "0131b914c67774d5270b3bc19b399fc854fe8c6d4976da517bb9432562cd8064",
+          "size": 355
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-11ca21c0-53cd-4e8c-9fdd-27e80e30d353-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "9ed4c3c6-2ec9-413f-98ab-00ac7469c374",
+          "sha256": "21605b1f92e4f9c222c49762a85fe3b20944b7f819678cd6938941360b7419b8",
+          "size": 2403
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "circuit",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-11ca21c0-53cd-4e8c-9fdd-27e80e30d353-rules.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "9ed4c3c6-2ec9-413f-98ab-00ac7469c374",
+            "sha256": "0131b914c67774d5270b3bc19b399fc854fe8c6d4976da517bb9432562cd8064",
+            "size": 355
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-11ca21c0-53cd-4e8c-9fdd-27e80e30d353-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "9ed4c3c6-2ec9-413f-98ab-00ac7469c374",
+            "sha256": "21605b1f92e4f9c222c49762a85fe3b20944b7f819678cd6938941360b7419b8",
+            "size": 2403
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "KiCad CLI exit consistency",
+          "actual": 0.0,
+          "expected": 0.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "3f9ce6ed3c56da8241b175389b9adc879c0eb3bdc6d92b308e610640fd4bb5c0",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "drilled-block": {
+      "executionId": "499cadf8-e89a-46a1-a24f-588e02fa265c",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "6e5ba37a-3521-48d3-852d-4591defa5f62",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "cadquery",
+            "version": "1.0.0",
+            "sha256": "926dd38541da6d074d05457520dc97620b3d04795f0866955325090c6033961e"
+          },
+          "toolId": "drilled_block",
+          "parameters": {
+            "diameterMm": 6,
+            "heightMm": 10,
+            "lengthMm": 40,
+            "widthMm": 25
+          },
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-drilled-block"
+        }
+      },
+      "approvalSha256": "33515dbb19dcd1d60b38966329f2e0fdc2e358a0b849dea09181c0eb7b342314",
+      "status": "completed",
+      "durationMs": 5570,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "aiohappyeyeballs": "2.7.1",
+          "aiohttp": "3.14.5",
+          "aiosignal": "1.4.0",
+          "attrs": "26.1.0",
+          "cadquery": "2.7.0",
+          "cadquery-ocp": "7.8.1.1.post1",
+          "casadi": "3.8.2",
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "ezdxf": "1.4.5",
+          "fonttools": "4.69.1",
+          "frozenlist": "1.8.0",
+          "idna": "3.20",
+          "kiwisolver": "1.5.1",
+          "matplotlib": "3.11.2",
+          "more-itertools": "11.2.1",
+          "msgpack": "1.2.4",
+          "multidict": "7.2.1",
+          "multimethod": "1.12",
+          "nlopt": "2.11.0",
+          "numpy": "2.5.5",
+          "packaging": "26.4",
+          "path": "17.1.1",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "propcache": "0.5.4",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pyyaml": "6.0.4",
+          "runtype": "0.5.3",
+          "trame": "4.0.0",
+          "trame-client": "4.1.4",
+          "trame-common": "1.3.0",
+          "trame-components": "2.5.0",
+          "trame-server": "4.1.3",
+          "trame-vtk": "2.11.17",
+          "trame-vuetify": "3.3.0",
+          "typing_extensions": "4.16.0",
+          "tzdata": "2026.6",
+          "vtk": "9.3.1",
+          "wslink": "2.6.0",
+          "yarl": "1.25.1"
+        }
+      },
+      "structuredContent": {
+        "dimensionsMm": [
+          40.0,
+          25.0,
+          10.0
+        ],
+        "reopenedVolumeMm3": 9717.256661176909,
+        "surfaceAreaMm2": 3431.9468914507706,
+        "volumeMm3": 9717.25666117692
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-499cadf8-e89a-46a1-a24f-588e02fa265c-part.step",
+          "version": 1,
+          "media_type": "model/step",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "6e5ba37a-3521-48d3-852d-4591defa5f62",
+          "sha256": "c7003b9df09205d1c14bc54048503253dd753f046a1c6a6a9636c2e76d6b71c5",
+          "size": 20256
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-499cadf8-e89a-46a1-a24f-588e02fa265c-part.stl",
+          "version": 1,
+          "media_type": "model/stl",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "6e5ba37a-3521-48d3-852d-4591defa5f62",
+          "sha256": "6e3f968fca40db7e2fd02e98bef7fd443e74307103af5505d716763e0145edef",
+          "size": 26084
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-499cadf8-e89a-46a1-a24f-588e02fa265c-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "6e5ba37a-3521-48d3-852d-4591defa5f62",
+          "sha256": "a5eff37509cd6a98ed4c38fbe33e25446b619df016c1a52b7cc8ba47f20a7c88",
+          "size": 3907
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "cad3d",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-499cadf8-e89a-46a1-a24f-588e02fa265c-part.step",
+            "version": 1,
+            "media_type": "model/step",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "6e5ba37a-3521-48d3-852d-4591defa5f62",
+            "sha256": "c7003b9df09205d1c14bc54048503253dd753f046a1c6a6a9636c2e76d6b71c5",
+            "size": 20256
+          }
+        },
+        {
+          "kind": "cad3d",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-499cadf8-e89a-46a1-a24f-588e02fa265c-part.stl",
+            "version": 1,
+            "media_type": "model/stl",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "6e5ba37a-3521-48d3-852d-4591defa5f62",
+            "sha256": "6e3f968fca40db7e2fd02e98bef7fd443e74307103af5505d716763e0145edef",
+            "size": 26084
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-499cadf8-e89a-46a1-a24f-588e02fa265c-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "6e5ba37a-3521-48d3-852d-4591defa5f62",
+            "sha256": "a5eff37509cd6a98ed4c38fbe33e25446b619df016c1a52b7cc8ba47f20a7c88",
+            "size": 3907
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "analytic volume (mm\u00b3)",
+          "actual": 9717.25666117692,
+          "expected": 9717.256661176918,
+          "absoluteTolerance": 9.717256661176918e-05,
+          "passed": true
+        },
+        {
+          "metric": "reopened STEP volume (mm\u00b3)",
+          "actual": 9717.256661176909,
+          "expected": 9717.25666117692,
+          "absoluteTolerance": 9.717256661176918e-05,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "f0b147edab6dc1d218cb88407627fbb0a514c0edf324629ea3560046394778b9",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "drilled-variant": {
+      "executionId": "ee8a4b92-ad4f-4a38-ace2-5a9ec5701beb",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "817f34fd-e3f4-4630-aab0-c43a3cc28e67",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "cadquery",
+            "version": "1.0.0",
+            "sha256": "926dd38541da6d074d05457520dc97620b3d04795f0866955325090c6033961e"
+          },
+          "toolId": "drilled_block",
+          "parameters": {
+            "diameterMm": 8,
+            "heightMm": 10,
+            "lengthMm": 40,
+            "widthMm": 25
+          },
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-drilled-variant"
+        }
+      },
+      "approvalSha256": "3e2fd991ac9745bed6c671ec153862629c28927568a2ec0ed4dc21936f5260af",
+      "status": "completed",
+      "durationMs": 4469,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "aiohappyeyeballs": "2.7.1",
+          "aiohttp": "3.14.5",
+          "aiosignal": "1.4.0",
+          "attrs": "26.1.0",
+          "cadquery": "2.7.0",
+          "cadquery-ocp": "7.8.1.1.post1",
+          "casadi": "3.8.2",
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "ezdxf": "1.4.5",
+          "fonttools": "4.69.1",
+          "frozenlist": "1.8.0",
+          "idna": "3.20",
+          "kiwisolver": "1.5.1",
+          "matplotlib": "3.11.2",
+          "more-itertools": "11.2.1",
+          "msgpack": "1.2.4",
+          "multidict": "7.2.1",
+          "multimethod": "1.12",
+          "nlopt": "2.11.0",
+          "numpy": "2.5.5",
+          "packaging": "26.4",
+          "path": "17.1.1",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "propcache": "0.5.4",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pyyaml": "6.0.4",
+          "runtype": "0.5.3",
+          "trame": "4.0.0",
+          "trame-client": "4.1.4",
+          "trame-common": "1.3.0",
+          "trame-components": "2.5.0",
+          "trame-server": "4.1.3",
+          "trame-vtk": "2.11.17",
+          "trame-vuetify": "3.3.0",
+          "typing_extensions": "4.16.0",
+          "tzdata": "2026.6",
+          "vtk": "9.3.1",
+          "wslink": "2.6.0",
+          "yarl": "1.25.1"
+        }
+      },
+      "structuredContent": {
+        "dimensionsMm": [
+          40.0,
+          25.0,
+          10.0
+        ],
+        "reopenedVolumeMm3": 9497.345175425615,
+        "surfaceAreaMm2": 3450.7964473723096,
+        "volumeMm3": 9497.345175425633
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-ee8a4b92-ad4f-4a38-ace2-5a9ec5701beb-part.step",
+          "version": 1,
+          "media_type": "model/step",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "817f34fd-e3f4-4630-aab0-c43a3cc28e67",
+          "sha256": "ed4c054628d5ac18c72f3c9626d297695365e2f63cbc2d322e2e0a62a586ba0e",
+          "size": 20252
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-ee8a4b92-ad4f-4a38-ace2-5a9ec5701beb-part.stl",
+          "version": 1,
+          "media_type": "model/stl",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "817f34fd-e3f4-4630-aab0-c43a3cc28e67",
+          "sha256": "4f59b2af1047869486d9d0d969dbb1264600deb63ccec87cbf067003358b48b5",
+          "size": 26084
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-ee8a4b92-ad4f-4a38-ace2-5a9ec5701beb-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "817f34fd-e3f4-4630-aab0-c43a3cc28e67",
+          "sha256": "06b23318f6334c3f69ba79f48c5b95c0283678a484e83fbe40a9c039d7e1b01d",
+          "size": 3912
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "cad3d",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-ee8a4b92-ad4f-4a38-ace2-5a9ec5701beb-part.step",
+            "version": 1,
+            "media_type": "model/step",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "817f34fd-e3f4-4630-aab0-c43a3cc28e67",
+            "sha256": "ed4c054628d5ac18c72f3c9626d297695365e2f63cbc2d322e2e0a62a586ba0e",
+            "size": 20252
+          }
+        },
+        {
+          "kind": "cad3d",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-ee8a4b92-ad4f-4a38-ace2-5a9ec5701beb-part.stl",
+            "version": 1,
+            "media_type": "model/stl",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "817f34fd-e3f4-4630-aab0-c43a3cc28e67",
+            "sha256": "4f59b2af1047869486d9d0d969dbb1264600deb63ccec87cbf067003358b48b5",
+            "size": 26084
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-ee8a4b92-ad4f-4a38-ace2-5a9ec5701beb-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "817f34fd-e3f4-4630-aab0-c43a3cc28e67",
+            "sha256": "06b23318f6334c3f69ba79f48c5b95c0283678a484e83fbe40a9c039d7e1b01d",
+            "size": 3912
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "analytic volume (mm\u00b3)",
+          "actual": 9497.345175425633,
+          "expected": 9497.345175425633,
+          "absoluteTolerance": 9.497345175425633e-05,
+          "passed": true
+        },
+        {
+          "metric": "reopened STEP volume (mm\u00b3)",
+          "actual": 9497.345175425615,
+          "expected": 9497.345175425633,
+          "absoluteTolerance": 9.497345175425633e-05,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "77d16eba27d5ac314b2db5d5d97a49572d4a4916d26ee9f99b654a06166bf1d8",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "mesh": {
+      "executionId": "2c80044e-b0f0-407f-973d-8c39be087508",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "645389e7-36d9-4b00-8ec4-f7e7f8467433",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "gmsh-scipy",
+            "version": "1.0.0",
+            "sha256": "1e80a6709d4d5771d52530e2bec559243bbd1bc44d2f2ff5c5d5f6b2781689bb"
+          },
+          "toolId": "mesh_step",
+          "parameters": {
+            "sizeMm": 5
+          },
+          "inputs": [
+            {
+              "name": "engineering-499cadf8-e89a-46a1-a24f-588e02fa265c-part.step",
+              "version": 1,
+              "sha256": "c7003b9df09205d1c14bc54048503253dd753f046a1c6a6a9636c2e76d6b71c5"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-mesh"
+        }
+      },
+      "approvalSha256": "abc378948b39479010d783a73164bdd1807f99d276c298659104c62cd4789dc7",
+      "status": "completed",
+      "durationMs": 2353,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "gmsh": "4.15.0",
+          "markdown-it-py": "4.3.0",
+          "mdurl": "0.1.2",
+          "meshio": "5.3.5",
+          "numpy": "2.3.5",
+          "pip": "25.0.1",
+          "pygments": "2.21.0",
+          "rich": "15.0.0",
+          "scikit-fem": "12.0.1",
+          "scipy": "1.17.0"
+        }
+      },
+      "structuredContent": {
+        "elements": 1118,
+        "minimumQuality": 0.3261897011747929,
+        "nodes": 364
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-499cadf8-e89a-46a1-a24f-588e02fa265c-part.step",
+          "version": 1,
+          "media_type": "model/step",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "6e5ba37a-3521-48d3-852d-4591defa5f62",
+          "sha256": "c7003b9df09205d1c14bc54048503253dd753f046a1c6a6a9636c2e76d6b71c5",
+          "size": 20256
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-2c80044e-b0f0-407f-973d-8c39be087508-mesh.msh",
+          "version": 1,
+          "media_type": "application/x-gmsh",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "645389e7-36d9-4b00-8ec4-f7e7f8467433",
+          "sha256": "53f336cad3ee8f007b4e9a1bb049756caae468c648ab2b76377e786be2e40358",
+          "size": 53490
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-2c80044e-b0f0-407f-973d-8c39be087508-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "645389e7-36d9-4b00-8ec4-f7e7f8467433",
+          "sha256": "27e0c15114352928ee92d1654ce1df6f58e150c11b15a04074adb07b17e8f032",
+          "size": 2742
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "mesh",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-2c80044e-b0f0-407f-973d-8c39be087508-mesh.msh",
+            "version": 1,
+            "media_type": "application/x-gmsh",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "645389e7-36d9-4b00-8ec4-f7e7f8467433",
+            "sha256": "53f336cad3ee8f007b4e9a1bb049756caae468c648ab2b76377e786be2e40358",
+            "size": 53490
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-2c80044e-b0f0-407f-973d-8c39be087508-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "645389e7-36d9-4b00-8ec4-f7e7f8467433",
+            "sha256": "27e0c15114352928ee92d1654ce1df6f58e150c11b15a04074adb07b17e8f032",
+            "size": 2742
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "positive signed inverse condition number",
+          "actual": 1.0,
+          "expected": 1.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "8a250c745329e72c17ca40dbdd9b4dd245255403f04a9bb46c4e6afcf2d26002",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "mesh-elasticity": {
+      "executionId": "0b7250ce-a006-4d4b-9d73-7f816bdd773b",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "0faef165-d993-416b-9eb1-51a2384fb20d",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "gmsh-scipy",
+            "version": "1.0.0",
+            "sha256": "1e80a6709d4d5771d52530e2bec559243bbd1bc44d2f2ff5c5d5f6b2781689bb"
+          },
+          "toolId": "uniaxial_elasticity",
+          "parameters": {
+            "poissonRatio": 0.3,
+            "strain": 0.001,
+            "youngModulusMpa": 70000
+          },
+          "inputs": [
+            {
+              "name": "engineering-2c80044e-b0f0-407f-973d-8c39be087508-mesh.msh",
+              "version": 1,
+              "sha256": "53f336cad3ee8f007b4e9a1bb049756caae468c648ab2b76377e786be2e40358"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-mesh-elasticity"
+        }
+      },
+      "approvalSha256": "d0cd8ed7b0cb352dbeac8b40e4a93d2cfc80aefe470da3f4663cd3ab26caf764",
+      "status": "completed",
+      "durationMs": 2409,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "gmsh": "4.15.0",
+          "markdown-it-py": "4.3.0",
+          "mdurl": "0.1.2",
+          "meshio": "5.3.5",
+          "numpy": "2.3.5",
+          "pip": "25.0.1",
+          "pygments": "2.21.0",
+          "rich": "15.0.0",
+          "scikit-fem": "12.0.1",
+          "scipy": "1.17.0"
+        }
+      },
+      "structuredContent": {
+        "elements": 1118,
+        "maximumAxialStressErrorMpa": 4.405364961712621e-13,
+        "meanAxialStressMpa": 70.0,
+        "nodes": 364,
+        "peakDisplacementMm": 0.020403737402740704
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-2c80044e-b0f0-407f-973d-8c39be087508-mesh.msh",
+          "version": 1,
+          "media_type": "application/x-gmsh",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "645389e7-36d9-4b00-8ec4-f7e7f8467433",
+          "sha256": "53f336cad3ee8f007b4e9a1bb049756caae468c648ab2b76377e786be2e40358",
+          "size": 53490
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-0b7250ce-a006-4d4b-9d73-7f816bdd773b-field.vtu",
+          "version": 1,
+          "media_type": "application/vnd.vtk",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "0faef165-d993-416b-9eb1-51a2384fb20d",
+          "sha256": "8049a2ce15c129c19c6a4d8041debbb01337c48606cea132bc742602e86d4122",
+          "size": 23705
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-0b7250ce-a006-4d4b-9d73-7f816bdd773b-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "0faef165-d993-416b-9eb1-51a2384fb20d",
+          "sha256": "17468561c104c5ab566fb7459701a08c201663bb2b26d5319827f4e31ee37845",
+          "size": 3219
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "scientific_field",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-0b7250ce-a006-4d4b-9d73-7f816bdd773b-field.vtu",
+            "version": 1,
+            "media_type": "application/vnd.vtk",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "0faef165-d993-416b-9eb1-51a2384fb20d",
+            "sha256": "8049a2ce15c129c19c6a4d8041debbb01337c48606cea132bc742602e86d4122",
+            "size": 23705
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-0b7250ce-a006-4d4b-9d73-7f816bdd773b-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "0faef165-d993-416b-9eb1-51a2384fb20d",
+            "sha256": "17468561c104c5ab566fb7459701a08c201663bb2b26d5319827f4e31ee37845",
+            "size": 3219
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "maximum affine displacement error (mm)",
+          "actual": 1.0408340855860843e-17,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-10,
+          "passed": true
+        },
+        {
+          "metric": "maximum axial stress error (MPa)",
+          "actual": 4.405364961712621e-13,
+          "expected": 0.0,
+          "absoluteTolerance": 7e-07,
+          "passed": true
+        },
+        {
+          "metric": "free degrees of freedom residual (N)",
+          "actual": 9.615225282644246e-12,
+          "expected": 0.0,
+          "absoluteTolerance": 1.1089587420161257e-05,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "3a52afa0ad6f954965c77b579b4088bcc39e24c7211dfd83283cfecdfe41ea7c",
+        "stderrSha256": "59f04cf9af94bd5256f6df4d88f273d66953e54d74faf628949672cd3f1dc7ae",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "mesh-refined": {
+      "executionId": "faa54637-a3ea-48d2-9791-f52288eace6c",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "b0a12c3c-4f10-4b53-bb1f-cf0fe4592c6a",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "gmsh-scipy",
+            "version": "1.0.0",
+            "sha256": "1e80a6709d4d5771d52530e2bec559243bbd1bc44d2f2ff5c5d5f6b2781689bb"
+          },
+          "toolId": "mesh_step",
+          "parameters": {
+            "sizeMm": 3
+          },
+          "inputs": [
+            {
+              "name": "engineering-499cadf8-e89a-46a1-a24f-588e02fa265c-part.step",
+              "version": 1,
+              "sha256": "c7003b9df09205d1c14bc54048503253dd753f046a1c6a6a9636c2e76d6b71c5"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-mesh-refined"
+        }
+      },
+      "approvalSha256": "d934d86e5bd7cf901882bd6454819f83334495c681959a87404d20f39423386b",
+      "status": "completed",
+      "durationMs": 2022,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "gmsh": "4.15.0",
+          "markdown-it-py": "4.3.0",
+          "mdurl": "0.1.2",
+          "meshio": "5.3.5",
+          "numpy": "2.3.5",
+          "pip": "25.0.1",
+          "pygments": "2.21.0",
+          "rich": "15.0.0",
+          "scikit-fem": "12.0.1",
+          "scipy": "1.17.0"
+        }
+      },
+      "structuredContent": {
+        "elements": 2386,
+        "minimumQuality": 0.29958770569789367,
+        "nodes": 693
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-499cadf8-e89a-46a1-a24f-588e02fa265c-part.step",
+          "version": 1,
+          "media_type": "model/step",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "6e5ba37a-3521-48d3-852d-4591defa5f62",
+          "sha256": "c7003b9df09205d1c14bc54048503253dd753f046a1c6a6a9636c2e76d6b71c5",
+          "size": 20256
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-faa54637-a3ea-48d2-9791-f52288eace6c-mesh.msh",
+          "version": 1,
+          "media_type": "application/x-gmsh",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "b0a12c3c-4f10-4b53-bb1f-cf0fe4592c6a",
+          "sha256": "980ec15a91fd5dcc01bb2d7f2dc81dd427a5b6dfd72ce1744e109953ef6024dd",
+          "size": 106084
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-faa54637-a3ea-48d2-9791-f52288eace6c-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "b0a12c3c-4f10-4b53-bb1f-cf0fe4592c6a",
+          "sha256": "502e708283ef5dd4c48d5c8ee6734fe1228433d961e4e39425d7424bee54b8d8",
+          "size": 2753
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "mesh",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-faa54637-a3ea-48d2-9791-f52288eace6c-mesh.msh",
+            "version": 1,
+            "media_type": "application/x-gmsh",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "b0a12c3c-4f10-4b53-bb1f-cf0fe4592c6a",
+            "sha256": "980ec15a91fd5dcc01bb2d7f2dc81dd427a5b6dfd72ce1744e109953ef6024dd",
+            "size": 106084
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-faa54637-a3ea-48d2-9791-f52288eace6c-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "b0a12c3c-4f10-4b53-bb1f-cf0fe4592c6a",
+            "sha256": "502e708283ef5dd4c48d5c8ee6734fe1228433d961e4e39425d7424bee54b8d8",
+            "size": 2753
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "positive signed inverse condition number",
+          "actual": 1.0,
+          "expected": 1.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "1c10ee5724c591e670b86a8cefbd5d92693012523979839dd3a82706451ba967",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "mesh-refined-elasticity": {
+      "executionId": "b956496c-4b06-46da-92c8-0a8ba4930af8",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "c32dce40-962c-4055-9f38-e90a21e387df",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "gmsh-scipy",
+            "version": "1.0.0",
+            "sha256": "1e80a6709d4d5771d52530e2bec559243bbd1bc44d2f2ff5c5d5f6b2781689bb"
+          },
+          "toolId": "uniaxial_elasticity",
+          "parameters": {
+            "poissonRatio": 0.3,
+            "strain": 0.001,
+            "youngModulusMpa": 70000
+          },
+          "inputs": [
+            {
+              "name": "engineering-faa54637-a3ea-48d2-9791-f52288eace6c-mesh.msh",
+              "version": 1,
+              "sha256": "980ec15a91fd5dcc01bb2d7f2dc81dd427a5b6dfd72ce1744e109953ef6024dd"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-mesh-refined-elasticity"
+        }
+      },
+      "approvalSha256": "e649dd3200ba7fa8514bea57768343d217b1dad448986a883b83a7402a757e06",
+      "status": "completed",
+      "durationMs": 2929,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "gmsh": "4.15.0",
+          "markdown-it-py": "4.3.0",
+          "mdurl": "0.1.2",
+          "meshio": "5.3.5",
+          "numpy": "2.3.5",
+          "pip": "25.0.1",
+          "pygments": "2.21.0",
+          "rich": "15.0.0",
+          "scikit-fem": "12.0.1",
+          "scipy": "1.17.0"
+        }
+      },
+      "structuredContent": {
+        "elements": 2386,
+        "maximumAxialStressErrorMpa": 8.242295734817162e-13,
+        "meanAxialStressMpa": 70.0,
+        "nodes": 693,
+        "peakDisplacementMm": 0.020403737402740704
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-faa54637-a3ea-48d2-9791-f52288eace6c-mesh.msh",
+          "version": 1,
+          "media_type": "application/x-gmsh",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "b0a12c3c-4f10-4b53-bb1f-cf0fe4592c6a",
+          "sha256": "980ec15a91fd5dcc01bb2d7f2dc81dd427a5b6dfd72ce1744e109953ef6024dd",
+          "size": 106084
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-b956496c-4b06-46da-92c8-0a8ba4930af8-field.vtu",
+          "version": 1,
+          "media_type": "application/vnd.vtk",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "c32dce40-962c-4055-9f38-e90a21e387df",
+          "sha256": "07d83edd68a2034203733426c92420e30aed7aead8c60b017b59fc1f6cf6ff01",
+          "size": 51489
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-b956496c-4b06-46da-92c8-0a8ba4930af8-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "c32dce40-962c-4055-9f38-e90a21e387df",
+          "sha256": "5487650509751b0d44e7a5c0e7546fc7a1da1bad582b25bb4998ee06086c601b",
+          "size": 3225
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "scientific_field",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-b956496c-4b06-46da-92c8-0a8ba4930af8-field.vtu",
+            "version": 1,
+            "media_type": "application/vnd.vtk",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "c32dce40-962c-4055-9f38-e90a21e387df",
+            "sha256": "07d83edd68a2034203733426c92420e30aed7aead8c60b017b59fc1f6cf6ff01",
+            "size": 51489
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-b956496c-4b06-46da-92c8-0a8ba4930af8-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "c32dce40-962c-4055-9f38-e90a21e387df",
+            "sha256": "5487650509751b0d44e7a5c0e7546fc7a1da1bad582b25bb4998ee06086c601b",
+            "size": 3225
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "maximum affine displacement error (mm)",
+          "actual": 2.42861286636753e-17,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-10,
+          "passed": true
+        },
+        {
+          "metric": "maximum axial stress error (MPa)",
+          "actual": 8.242295734817162e-13,
+          "expected": 0.0,
+          "absoluteTolerance": 7e-07,
+          "passed": true
+        },
+        {
+          "metric": "free degrees of freedom residual (N)",
+          "actual": 1.8064660878280847e-11,
+          "expected": 0.0,
+          "absoluteTolerance": 5.0503731208806575e-06,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "bad9b46a34884deb57cb6f32e659b20e3a7a3cc92e39a9e8d5c5f362605fee27",
+        "stderrSha256": "59f04cf9af94bd5256f6df4d88f273d66953e54d74faf628949672cd3f1dc7ae",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "mesh-variant": {
+      "executionId": "785c6fc6-2ae3-4f97-a693-459b76ce1831",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "3c7fcacd-2099-486b-944d-561820845649",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "gmsh-scipy",
+            "version": "1.0.0",
+            "sha256": "1e80a6709d4d5771d52530e2bec559243bbd1bc44d2f2ff5c5d5f6b2781689bb"
+          },
+          "toolId": "mesh_step",
+          "parameters": {
+            "sizeMm": 5
+          },
+          "inputs": [
+            {
+              "name": "engineering-ee8a4b92-ad4f-4a38-ace2-5a9ec5701beb-part.step",
+              "version": 1,
+              "sha256": "ed4c054628d5ac18c72f3c9626d297695365e2f63cbc2d322e2e0a62a586ba0e"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-mesh-variant"
+        }
+      },
+      "approvalSha256": "f284d74f72eba4b99a96fdceb3d800385b6ff25f150930624ed0fb03600e5a67",
+      "status": "completed",
+      "durationMs": 2210,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "gmsh": "4.15.0",
+          "markdown-it-py": "4.3.0",
+          "mdurl": "0.1.2",
+          "meshio": "5.3.5",
+          "numpy": "2.3.5",
+          "pip": "25.0.1",
+          "pygments": "2.21.0",
+          "rich": "15.0.0",
+          "scikit-fem": "12.0.1",
+          "scipy": "1.17.0"
+        }
+      },
+      "structuredContent": {
+        "elements": 908,
+        "minimumQuality": 0.3149614258770595,
+        "nodes": 315
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-ee8a4b92-ad4f-4a38-ace2-5a9ec5701beb-part.step",
+          "version": 1,
+          "media_type": "model/step",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "817f34fd-e3f4-4630-aab0-c43a3cc28e67",
+          "sha256": "ed4c054628d5ac18c72f3c9626d297695365e2f63cbc2d322e2e0a62a586ba0e",
+          "size": 20252
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-785c6fc6-2ae3-4f97-a693-459b76ce1831-mesh.msh",
+          "version": 1,
+          "media_type": "application/x-gmsh",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "3c7fcacd-2099-486b-944d-561820845649",
+          "sha256": "5b26ee9793cc475c10a2d459508cb397dc7470037abccd1ad01becb670e63aa7",
+          "size": 45355
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-785c6fc6-2ae3-4f97-a693-459b76ce1831-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "3c7fcacd-2099-486b-944d-561820845649",
+          "sha256": "75236841402dfa140ffdcaaaf58df7463e7d63f96a6663557a737a7b47bcd1e1",
+          "size": 2749
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "mesh",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-785c6fc6-2ae3-4f97-a693-459b76ce1831-mesh.msh",
+            "version": 1,
+            "media_type": "application/x-gmsh",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "3c7fcacd-2099-486b-944d-561820845649",
+            "sha256": "5b26ee9793cc475c10a2d459508cb397dc7470037abccd1ad01becb670e63aa7",
+            "size": 45355
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-785c6fc6-2ae3-4f97-a693-459b76ce1831-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "3c7fcacd-2099-486b-944d-561820845649",
+            "sha256": "75236841402dfa140ffdcaaaf58df7463e7d63f96a6663557a737a7b47bcd1e1",
+            "size": 2749
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "positive signed inverse condition number",
+          "actual": 1.0,
+          "expected": 1.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "cc08abf3c4a941d52f43a0c4c6725a971d6c43b368ad56f1b0bf88f58d45a93e",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "mesh-variant-elasticity": {
+      "executionId": "c6de1075-52fd-46e4-96b3-841a64867678",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "22ef03ee-71eb-44a7-81fa-5eb02ccc4dcc",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "gmsh-scipy",
+            "version": "1.0.0",
+            "sha256": "1e80a6709d4d5771d52530e2bec559243bbd1bc44d2f2ff5c5d5f6b2781689bb"
+          },
+          "toolId": "uniaxial_elasticity",
+          "parameters": {
+            "poissonRatio": 0.3,
+            "strain": 0.001,
+            "youngModulusMpa": 70000
+          },
+          "inputs": [
+            {
+              "name": "engineering-785c6fc6-2ae3-4f97-a693-459b76ce1831-mesh.msh",
+              "version": 1,
+              "sha256": "5b26ee9793cc475c10a2d459508cb397dc7470037abccd1ad01becb670e63aa7"
+            }
+          ],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-mesh-variant-elasticity"
+        }
+      },
+      "approvalSha256": "c97852c03dbbc76f5a2a626c89dc7fb5f0a4306f0f5a2eecd1cde7c89781dc5c",
+      "status": "completed",
+      "durationMs": 2371,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "gmsh": "4.15.0",
+          "markdown-it-py": "4.3.0",
+          "mdurl": "0.1.2",
+          "meshio": "5.3.5",
+          "numpy": "2.3.5",
+          "pip": "25.0.1",
+          "pygments": "2.21.0",
+          "rich": "15.0.0",
+          "scikit-fem": "12.0.1",
+          "scipy": "1.17.0"
+        }
+      },
+      "structuredContent": {
+        "elements": 908,
+        "maximumAxialStressErrorMpa": 4.121147867408581e-13,
+        "meanAxialStressMpa": 70.0,
+        "nodes": 315,
+        "peakDisplacementMm": 0.020403737402740704
+      },
+      "inputs": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-785c6fc6-2ae3-4f97-a693-459b76ce1831-mesh.msh",
+          "version": 1,
+          "media_type": "application/x-gmsh",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "3c7fcacd-2099-486b-944d-561820845649",
+          "sha256": "5b26ee9793cc475c10a2d459508cb397dc7470037abccd1ad01becb670e63aa7",
+          "size": 45355
+        }
+      ],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-c6de1075-52fd-46e4-96b3-841a64867678-field.vtu",
+          "version": 1,
+          "media_type": "application/vnd.vtk",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "22ef03ee-71eb-44a7-81fa-5eb02ccc4dcc",
+          "sha256": "462b0cfdf83f2132207087e9858b1b6245c4f735697ef4586a1328c91f6eda06",
+          "size": 19180
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-c6de1075-52fd-46e4-96b3-841a64867678-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "22ef03ee-71eb-44a7-81fa-5eb02ccc4dcc",
+          "sha256": "00dec2a6989124139350241e75f0adc32bb06ae26d5f7414772c087cfbca07d2",
+          "size": 3225
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "scientific_field",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-c6de1075-52fd-46e4-96b3-841a64867678-field.vtu",
+            "version": 1,
+            "media_type": "application/vnd.vtk",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "22ef03ee-71eb-44a7-81fa-5eb02ccc4dcc",
+            "sha256": "462b0cfdf83f2132207087e9858b1b6245c4f735697ef4586a1328c91f6eda06",
+            "size": 19180
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-c6de1075-52fd-46e4-96b3-841a64867678-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "22ef03ee-71eb-44a7-81fa-5eb02ccc4dcc",
+            "sha256": "00dec2a6989124139350241e75f0adc32bb06ae26d5f7414772c087cfbca07d2",
+            "size": 3225
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "maximum affine displacement error (mm)",
+          "actual": 5.204170427930421e-18,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-10,
+          "passed": true
+        },
+        {
+          "metric": "maximum axial stress error (MPa)",
+          "actual": 4.121147867408581e-13,
+          "expected": 0.0,
+          "absoluteTolerance": 7e-07,
+          "passed": true
+        },
+        {
+          "metric": "free degrees of freedom residual (N)",
+          "actual": 5.419664717010164e-12,
+          "expected": 0.0,
+          "absoluteTolerance": 1.1089587420161274e-05,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "4db7a40eeef1bc1e6bb9912c3871585bae0438980e1934a7b140ba23dcc87384",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "heat": {
+      "executionId": "ca9b114e-515f-4553-9459-1274999bfe17",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "48630f32-cb64-4dee-819e-520fa39f4ff2",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "gmsh-scipy",
+            "version": "1.0.0",
+            "sha256": "1e80a6709d4d5771d52530e2bec559243bbd1bc44d2f2ff5c5d5f6b2781689bb"
+          },
+          "toolId": "steady_heat_rod",
+          "parameters": {
+            "leftCelsius": 20,
+            "nodes": 101,
+            "rightCelsius": 100
+          },
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-heat"
+        }
+      },
+      "approvalSha256": "88fb1ca591434ee118dbfdbfdc3f467d0180b512cc8b568d253cb506c8a6b5d5",
+      "status": "completed",
+      "durationMs": 2231,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "gmsh": "4.15.0",
+          "markdown-it-py": "4.3.0",
+          "mdurl": "0.1.2",
+          "meshio": "5.3.5",
+          "numpy": "2.3.5",
+          "pip": "25.0.1",
+          "pygments": "2.21.0",
+          "rich": "15.0.0",
+          "scikit-fem": "12.0.1",
+          "scipy": "1.17.0"
+        }
+      },
+      "structuredContent": {
+        "maximumAbsoluteError": 5.186961971048731e-13,
+        "nodes": 101
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-ca9b114e-515f-4553-9459-1274999bfe17-temperature.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "48630f32-cb64-4dee-819e-520fa39f4ff2",
+          "sha256": "b869429740dc907031fb9fdb64d4a8657a07f8a3f324d90699ea52b3c1e02bf1",
+          "size": 3291
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-ca9b114e-515f-4553-9459-1274999bfe17-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "48630f32-cb64-4dee-819e-520fa39f4ff2",
+          "sha256": "1990f424fa7e0d1045d28e7dab7ffdb12abf26c75615549843395c587fdd3f58",
+          "size": 2296
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "scientific_field",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-ca9b114e-515f-4553-9459-1274999bfe17-temperature.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "48630f32-cb64-4dee-819e-520fa39f4ff2",
+            "sha256": "b869429740dc907031fb9fdb64d4a8657a07f8a3f324d90699ea52b3c1e02bf1",
+            "size": 3291
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-ca9b114e-515f-4553-9459-1274999bfe17-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "48630f32-cb64-4dee-819e-520fa39f4ff2",
+            "sha256": "1990f424fa7e0d1045d28e7dab7ffdb12abf26c75615549843395c587fdd3f58",
+            "size": 2296
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "maximum temperature error (\u00b0C)",
+          "actual": 5.186961971048731e-13,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-07,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "7c266c9f09956135bd6958aee5377ced94620315a09b06495e4e2c6e91483dd4",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "iris": {
+      "executionId": "eb047e08-1708-4419-bd4c-51fba8eac60f",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "39d61f6f-c4c3-46d5-a322-a47b277ea34b",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "scikit-learn",
+            "version": "1.0.0",
+            "sha256": "22700782fcbd3fb71d909a3d72b7c0a94183176935c50134becdca1cfbe24eae"
+          },
+          "toolId": "iris_baseline",
+          "parameters": {
+            "seed": 42
+          },
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-iris"
+        }
+      },
+      "approvalSha256": "325fb6ca326931c536aed1ccbf562d39c35cdf578d1fc06136ac3b6cd2cac890",
+      "status": "completed",
+      "durationMs": 3373,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "cloudpickle": "3.1.3",
+          "joblib": "1.6.0",
+          "numpy": "2.3.5",
+          "pip": "25.0.1",
+          "scikit-learn": "1.8.0",
+          "scipy": "1.18.1",
+          "threadpoolctl": "3.8.0"
+        }
+      },
+      "structuredContent": {
+        "datasetSha256": "aa06b8008ceba42efc654be0f83fdafc786239c9e8f13146044d078f5aab8f23",
+        "seed": 42,
+        "testAccuracy": 0.9333333333333333,
+        "testSamples": 30,
+        "trainSamples": 90,
+        "validationAccuracy": 0.9333333333333333,
+        "validationSamples": 30
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-eb047e08-1708-4419-bd4c-51fba8eac60f-confusion.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "39d61f6f-c4c3-46d5-a322-a47b277ea34b",
+          "sha256": "88568166bb87c43f80fea397e7f5cae0eb396ca73554b4e4f71be31ebb61334f",
+          "size": 96
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-eb047e08-1708-4419-bd4c-51fba8eac60f-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "39d61f6f-c4c3-46d5-a322-a47b277ea34b",
+          "sha256": "ac1f8195c1191e6e9f3b5de22bd926a8d0f5bd5c6db892a7cdcc62d819983d69",
+          "size": 2493
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "training_dashboard",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-eb047e08-1708-4419-bd4c-51fba8eac60f-confusion.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "39d61f6f-c4c3-46d5-a322-a47b277ea34b",
+            "sha256": "88568166bb87c43f80fea397e7f5cae0eb396ca73554b4e4f71be31ebb61334f",
+            "size": 96
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-eb047e08-1708-4419-bd4c-51fba8eac60f-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "39d61f6f-c4c3-46d5-a322-a47b277ea34b",
+            "sha256": "ac1f8195c1191e6e9f3b5de22bd926a8d0f5bd5c6db892a7cdcc62d819983d69",
+            "size": 2493
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "distinct split rows",
+          "actual": 150.0,
+          "expected": 150.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        },
+        {
+          "metric": "held-out confusion matrix accuracy",
+          "actual": 0.9333333333333333,
+          "expected": 0.9333333333333333,
+          "absoluteTolerance": 1e-12,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "60217803d24d0fab1585bedd52af11610e59ea321760cd6b51221eba41b4e43c",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "iris-pytorch": {
+      "executionId": "08adb01c-ff4c-4f6a-b236-654dd6565c54",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "975b7b1e-3a05-4338-b0c3-e9a6d08dc44d",
+        "botId": null,
+        "invocation": {
+          "plugin": {
+            "id": "pytorch-cpu",
+            "version": "1.0.0",
+            "sha256": "6b0954c0a0e07a5fcb604139a6d3af9b6010723814229ea2c26e8f04658102a5"
+          },
+          "toolId": "iris_neural_network",
+          "parameters": {
+            "epochs": 50,
+            "seed": 42
+          },
+          "inputs": [],
+          "timeoutMs": null,
+          "idempotencyKey": "a56a66822693444ca01cd3db2959aa95-iris-pytorch"
+        }
+      },
+      "approvalSha256": "a7b8595dee1a62bd45e7dda68ad04de6414c0922aa53eee5dd1232391c8d3589",
+      "status": "completed",
+      "durationMs": 7137,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "cloudpickle": "3.1.3",
+          "filelock": "4.3.2",
+          "fsspec": "2026.9.0",
+          "jinja2": "3.1.6",
+          "joblib": "1.6.0",
+          "markupsafe": "3.0.4",
+          "mpmath": "1.3.0",
+          "networkx": "3.7",
+          "numpy": "2.3.5",
+          "pip": "25.0.1",
+          "scikit-learn": "1.8.0",
+          "scipy": "1.18.1",
+          "setuptools": "84.2.1",
+          "sympy": "1.14.0",
+          "threadpoolctl": "3.8.0",
+          "torch": "2.9.1+cpu",
+          "typing_extensions": "4.16.0"
+        }
+      },
+      "structuredContent": {
+        "datasetSha256": "aa06b8008ceba42efc654be0f83fdafc786239c9e8f13146044d078f5aab8f23",
+        "epochs": 50,
+        "seed": 42,
+        "testAccuracy": 0.9,
+        "testSamples": 30,
+        "trainSamples": 90,
+        "validationAccuracy": 0.9333333373069763,
+        "validationSamples": 30
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-08adb01c-ff4c-4f6a-b236-654dd6565c54-training.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "975b7b1e-3a05-4338-b0c3-e9a6d08dc44d",
+          "sha256": "5acfb0cb8b99cdb6724fb2111f7e945f1802dd44367b5c851e0209d16509ef09",
+          "size": 2164
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-08adb01c-ff4c-4f6a-b236-654dd6565c54-confusion.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "975b7b1e-3a05-4338-b0c3-e9a6d08dc44d",
+          "sha256": "7faeacfeb7dd85e369e535c595774fbabecc863829a4412dd0dc4f503e6edb89",
+          "size": 96
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-08adb01c-ff4c-4f6a-b236-654dd6565c54-model.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "975b7b1e-3a05-4338-b0c3-e9a6d08dc44d",
+          "sha256": "e050f5b25290156671d8d3ab56dec04ee880b9c1e68f5800e9b355c130fad518",
+          "size": 3116
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-08adb01c-ff4c-4f6a-b236-654dd6565c54-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "975b7b1e-3a05-4338-b0c3-e9a6d08dc44d",
+          "sha256": "c76bfd5cf3228a14dd929ad55442041f0a020e3eeccc9cc5916c7f31544afe7b",
+          "size": 4124
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "training_dashboard",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-08adb01c-ff4c-4f6a-b236-654dd6565c54-training.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "975b7b1e-3a05-4338-b0c3-e9a6d08dc44d",
+            "sha256": "5acfb0cb8b99cdb6724fb2111f7e945f1802dd44367b5c851e0209d16509ef09",
+            "size": 2164
+          }
+        },
+        {
+          "kind": "training_dashboard",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-08adb01c-ff4c-4f6a-b236-654dd6565c54-confusion.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "975b7b1e-3a05-4338-b0c3-e9a6d08dc44d",
+            "sha256": "7faeacfeb7dd85e369e535c595774fbabecc863829a4412dd0dc4f503e6edb89",
+            "size": 96
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-08adb01c-ff4c-4f6a-b236-654dd6565c54-model.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "975b7b1e-3a05-4338-b0c3-e9a6d08dc44d",
+            "sha256": "e050f5b25290156671d8d3ab56dec04ee880b9c1e68f5800e9b355c130fad518",
+            "size": 3116
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-08adb01c-ff4c-4f6a-b236-654dd6565c54-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "975b7b1e-3a05-4338-b0c3-e9a6d08dc44d",
+            "sha256": "c76bfd5cf3228a14dd929ad55442041f0a020e3eeccc9cc5916c7f31544afe7b",
+            "size": 4124
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "distinct split rows",
+          "actual": 150.0,
+          "expected": 150.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        },
+        {
+          "metric": "held-out confusion matrix accuracy",
+          "actual": 0.9,
+          "expected": 0.9,
+          "absoluteTolerance": 1e-12,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "a78086f1ff63611d6483e6d0ad425611f0e89a26922c19aebd8e96c505e5b749",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    },
+    "bot-contract": {
+      "executionId": "9c9a470c-e167-4d56-a4eb-bdaf34ead787",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+        "runId": "dee9c6d8-71f0-4d25-ac7e-74feb3b32a59",
+        "botId": "9840e419-feee-46c6-9e11-42c2f0aae20f",
+        "invocation": {
+          "plugin": {
+            "id": "scientific-python",
+            "version": "1.0.0",
+            "sha256": "2dd5b58580d1603858de6bd594eb353c5d53df5f350eb66454f79b92abc8bd4e"
+          },
+          "toolId": "matrix_multiply",
+          "parameters": {
+            "left": [
+              [
+                1,
+                2
+              ]
+            ],
+            "right": [
+              [
+                3,
+                4
+              ],
+              [
+                5,
+                6
+              ]
+            ]
+          },
+          "inputs": [],
+          "timeoutMs": 45000,
+          "idempotencyKey": "c25e141e9a25547016f00e1ced018d00afe8b0e2e1fc177d1b95dd322a7fef27"
+        }
+      },
+      "approvalSha256": "86c8a8d0dc1549f1990f3dfd730b60e767147d8c689c0257855fc284f7424c79",
+      "status": "completed",
+      "durationMs": 2373,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "fonttools": "4.69.1",
+          "kiwisolver": "1.5.1",
+          "matplotlib": "3.10.8",
+          "mpmath": "1.3.0",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "polars": "1.37.1",
+          "polars-runtime-32": "1.37.1",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "scipy": "1.17.0",
+          "sympy": "1.14.0",
+          "tzdata": "2026.6"
+        }
+      },
+      "structuredContent": {
+        "product": [
+          [
+            13.0,
+            16.0
+          ]
+        ]
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-9c9a470c-e167-4d56-a4eb-bdaf34ead787-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+          "run": "dee9c6d8-71f0-4d25-ac7e-74feb3b32a59",
+          "sha256": "fb289dd68d97a6c659bb1963e7654ece95e854cb13154f5ae015b7b22430d5ac",
+          "size": 1764
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-9c9a470c-e167-4d56-a4eb-bdaf34ead787-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "77df9984-5d73-4dc2-9bf9-b467ef151de8",
+            "run": "dee9c6d8-71f0-4d25-ac7e-74feb3b32a59",
+            "sha256": "fb289dd68d97a6c659bb1963e7654ece95e854cb13154f5ae015b7b22430d5ac",
+            "size": 1764
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "matrix maximum absolute error",
+          "actual": 0.0,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-12,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "e0f39da2981408f61d7d21eded17ba6412156fa5d4f9bacff2ccee408c138d2c",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    }
+  },
+  "datasets": {
+    "emg": {
+      "sourceSha256": "ee2f71899b0a7100c6eff95162d567864fb4f6c21a94700df17f5e70e469db0d",
+      "firstSourceSample": 1024,
+      "endSourceSample": 5120,
+      "samplingHz": 4000,
+      "unit": "mV"
+    }
+  },
+  "measurements": {
+    "scientific-python discovery ms": 1083.3,
+    "cancel CLI latency ms": 12.4,
+    "biomedical-python discovery ms": 1022.7,
+    "ngspice discovery ms": 303.0,
+    "kicad discovery ms": 57.9,
+    "cadquery discovery ms": 942.9,
+    "gmsh-scipy discovery ms": 982.7,
+    "scikit-learn discovery ms": 940.9,
+    "pytorch-cpu discovery ms": 986.2
+  },
+  "restored": true,
+  "checkout": "fa9629f981020d9ca74fa59f066e0992ab30762c",
+  "environment": {
+    "os": "Debian 13 Linux x86_64",
+    "rust": "1.99.1",
+    "node": "24.22.3",
+    "note": "Actual installed software driven through the native CLI. Bot protocol fixture is recorded separately from the real Qwen3 trace."
+  }
+}

@@ -13,6 +13,8 @@ Audit date 2026-11-30 (Asia/Seoul). The supplied `athena-1` checkout points at a
 | [#30](https://github.com/yanaire/athena/pull/30) | Open, GUI procedure branch is outside #44 history | `206f634973` |
 | [#31](https://github.com/yanaire/athena/pull/31) | Open, native QuickJS support exists in #44 independently of this branch | `342de79ec8` |
 
+The engineering branch subsequently integrated #44 at `fa4807c731dd5d4a387ba32e53ca5462ed4c9900`. This fast-moving upstream revision adds scoped native analysis, figure viewing, research knowledge, legacy artifact migration and live research acceptance. The engineering bridge uses its figure viewer.
+
 The #44 candidate contains the Antigravity Team, Flow, Results and Tools layout, the native Tauri bridge, the scoped provider loop, the run journal, SQLite publications with SHA-256, local research workflows, declarative skills, a managed MCP registry and bounded WASI and QuickJS. It exposes fixed local FreeCAD and ngspice actions. The MATLAB batch procedure is available in the native CLI. Its [integration ledger](../integration/implementation-status.md) identifies the upstream responsibilities. GitHub showed no later PR replacing this integration or an independent merged Surface Engine.
 
 ## Local baseline

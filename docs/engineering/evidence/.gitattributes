@@ -1,0 +1,2 @@
+# Keep published CSV bytes verifiable against the execution receipts.
+*.csv -text whitespace=cr-at-eol
