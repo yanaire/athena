@@ -1,6 +1,6 @@
 # Research workflow migration
 
-M4 owns the research loop and M5 owns literature and manuscripts. This document records the TypeScript baseline, the upstream designs examined on 2026-11-30, and the evidence the Rust replacements must produce. These workflows still use the legacy engine.
+M4 owns the research loop and M5 owns literature and manuscripts. This document records the TypeScript baseline, the upstream designs examined on 2026-11-30, and the evidence the Rust replacements must produce. The default desktop continues to use the legacy engine. The opt-in native paths and their later acceptance results are recorded in the [implementation ledger](implementation-status.md).
 
 ## Research and independent verification
 
