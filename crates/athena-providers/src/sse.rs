@@ -4,7 +4,7 @@ use athena_core::{EngineError, ModelDelta, ToolCall, TurnEnd, Usage};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::event_stream::EventStream;
+use crate::{event_stream::EventStream, ChatCompletionsPreset};
 const MAX_CALLS: usize = 64;
 
 fn protocol() -> EngineError {
@@ -19,6 +19,12 @@ struct Frame {
     #[serde(default)]
     choices: Vec<Choice>,
     error: Option<Value>,
+    usage: Option<WireUsage>,
+    x_groq: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct GroqMetadata {
     usage: Option<WireUsage>,
 }
 
@@ -73,6 +79,7 @@ pub(crate) struct ChatStream {
 
 #[derive(Default)]
 struct Events {
+    preset: Option<ChatCompletionsPreset>,
     calls: BTreeMap<usize, PartialCall>,
     usage: Option<Usage>,
     finish_reason: Option<String>,
@@ -80,6 +87,16 @@ struct Events {
 }
 
 impl ChatStream {
+    pub(crate) fn new(preset: Option<ChatCompletionsPreset>) -> Self {
+        Self {
+            events: Events {
+                preset,
+                ..Events::default()
+            },
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn push(
         &mut self,
         bytes: &[u8],
@@ -113,7 +130,15 @@ impl Events {
                 "Chat Completions reported an inference error",
             ));
         }
-        if let Some(usage) = frame.usage {
+        let usage = match (frame.usage, frame.x_groq) {
+            (None, Some(metadata)) if self.preset == Some(ChatCompletionsPreset::Groq) => {
+                serde_json::from_value::<GroqMetadata>(metadata)
+                    .map_err(|_| protocol())?
+                    .usage
+            }
+            (usage, _) => usage,
+        };
+        if let Some(usage) = usage {
             if self.usage.is_some() {
                 return Err(protocol());
             }
@@ -186,6 +211,20 @@ impl Events {
                     "Chat Completions filtered the response",
                 ));
             }
+            Some("insufficient_system_resource")
+                if self.preset == Some(ChatCompletionsPreset::DeepSeek) =>
+            {
+                return Err(EngineError::new(
+                    "provider_unavailable",
+                    "DeepSeek lacked inference resources",
+                ));
+            }
+            Some("aborted") if self.preset == Some(ChatCompletionsPreset::DeepSeek) => {
+                return Err(EngineError::new(
+                    "provider_stream_error",
+                    "DeepSeek interrupted generation",
+                ));
+            }
             _ => return Err(protocol()),
         }
         let mut calls = Vec::new();
@@ -219,7 +258,7 @@ impl Events {
 
 #[cfg(test)]
 mod tests {
-    use super::ChatStream;
+    use super::{ChatCompletionsPreset, ChatStream};
     use athena_core::ModelDelta;
 
     #[test]
@@ -247,5 +286,25 @@ mod tests {
         }
         assert!(stream.finish().is_ok());
         assert_eq!(text, "안녕");
+    }
+
+    #[test]
+    fn deepseek_terminal_failures_never_complete_a_turn() {
+        for (reason, expected) in [
+            ("insufficient_system_resource", "provider_unavailable"),
+            ("aborted", "provider_stream_error"),
+        ] {
+            let input = format!(
+                "data: {{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"{reason}\"}}]}}\n\ndata: [DONE]\n\n"
+            );
+            for (preset, expected) in [
+                (Some(ChatCompletionsPreset::DeepSeek), expected),
+                (None, "provider_protocol"),
+            ] {
+                let mut stream = ChatStream::new(preset);
+                assert!(stream.push(input.as_bytes(), &mut |_| Ok(())).unwrap());
+                assert_eq!(stream.finish().unwrap_err().code, expected);
+            }
+        }
     }
 }

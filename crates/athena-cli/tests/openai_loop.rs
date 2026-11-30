@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-fn cli(base: &str, directory: &Path) -> Command {
+fn cli(provider: &str, base: &str, directory: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_athena-native"));
     command
         .current_dir(directory)
-        .args(["--provider", "openai-compatible", "--endpoint", base]);
+        .args(["--provider", provider, "--endpoint", base]);
     command
 }
 
@@ -65,6 +65,12 @@ fn delta(socket: &mut TcpStream, delta: Value, finish_reason: Option<&str>) {
 
 #[test]
 fn selected_compatible_provider_discovers_models_roundtrips_tools_and_replays_public_text() {
+    for provider in ["openai-compatible", "llama-cpp", "lm-studio", "mlx-lm"] {
+        compatible_roundtrip(provider);
+    }
+}
+
+fn compatible_roundtrip(provider: &str) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let db = root.join("native").join("sessions.sqlite");
@@ -149,11 +155,11 @@ fn selected_compatible_provider_discovers_models_roundtrips_tools_and_replays_pu
         }
     });
     assert_eq!(
-        stdout(cli(&base, root).arg("models").output().unwrap()).trim(),
+        stdout(cli(provider, &base, root).arg("models").output().unwrap()).trim(),
         r#"["fixture/model"]"#
     );
     let caps = stdout(
-        cli(&base, root)
+        cli(provider, &base, root)
             .args(["capabilities", "--model", "fixture/model"])
             .output()
             .unwrap(),
@@ -163,7 +169,7 @@ fn selected_compatible_provider_discovers_models_roundtrips_tools_and_replays_pu
     assert_eq!(caps["tools"], true);
 
     let output = stdout(
-        cli(&base, root)
+        cli(provider, &base, root)
             .args(["run", "--db"])
             .arg(&db)
             .args([
@@ -193,7 +199,7 @@ fn selected_compatible_provider_discovers_models_roundtrips_tools_and_replays_pu
     assert_eq!(public_text, "Checking. The mean is 4.");
     assert!(events
         .iter()
-        .any(|event| event["payload"]["provider"] == "openai-compatible"));
+        .any(|event| event["payload"]["provider"] == provider));
     assert_eq!(events.last().unwrap()["kind"], "run.completed");
     assert_eq!(
         events.last().unwrap()["payload"]["usage"],
@@ -202,7 +208,7 @@ fn selected_compatible_provider_discovers_models_roundtrips_tools_and_replays_pu
     assert_eq!(
         output,
         stdout(
-            cli(&base, root)
+            cli(provider, &base, root)
                 .args(["replay", "--db"])
                 .arg(&db)
                 .args(["--session", "sample"])
@@ -217,11 +223,17 @@ fn selected_compatible_provider_discovers_models_roundtrips_tools_and_replays_pu
 fn cli_rejects_misdirected_credentials_before_contacting_a_provider() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    for (provider, expected) in [
-        ("anthropic", "invalid_endpoint"),
-        ("gemini", "invalid_endpoint"),
-        ("openai-compatible", "credential_origin_mismatch"),
-    ] {
+    let hosted = [
+        "anthropic",
+        "gemini",
+        "openai-chat-completions",
+        "openai",
+        "openrouter",
+        "deepseek",
+        "xai",
+        "groq",
+    ];
+    for provider in hosted.into_iter().chain(["openai-compatible"]) {
         let mut cli = Command::new(env!("CARGO_BIN_EXE_athena-native"));
         cli.current_dir(root)
             .env("ATHENA_LOCAL_FIXTURE_TEST_TOKEN", "synthetic-fixture");
@@ -239,10 +251,17 @@ fn cli_rejects_misdirected_credentials_before_contacting_a_provider() {
         let output = cli.arg("models").output().unwrap();
         assert!(!output.status.success());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-        assert_eq!(error["code"], expected);
+        assert_eq!(
+            error["code"],
+            if provider == "openai-compatible" {
+                "credential_origin_mismatch"
+            } else {
+                "invalid_endpoint"
+            }
+        );
         assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic-fixture"));
     }
-    for provider in ["anthropic", "gemini"] {
+    for provider in hosted {
         let output = Command::new(env!("CARGO_BIN_EXE_athena-native"))
             .current_dir(root)
             .env("ATHENA_LOCAL_FIXTURE_TEST_TOKEN", "synthetic-fixture")
@@ -260,5 +279,42 @@ fn cli_rejects_misdirected_credentials_before_contacting_a_provider() {
         let caps: Value = serde_json::from_str(&stdout(output)).unwrap();
         assert_eq!(caps["model_capabilities_verified"], false);
         assert_eq!(caps["streaming"], true);
+    }
+}
+
+#[test]
+fn local_named_presets_require_explicit_loopback_bases_and_refuse_keys() {
+    let directory = tempfile::tempdir().unwrap();
+    for provider in ["llama-cpp", "lm-studio", "mlx-lm", "mlx"] {
+        for (args, expected) in [
+            (&[][..], "invalid_endpoint"),
+            (
+                &["--endpoint", "https://remote.invalid/v1"][..],
+                "invalid_endpoint",
+            ),
+            (
+                &["--endpoint", "http://localhost.example/v1"][..],
+                "invalid_endpoint",
+            ),
+            (
+                &[
+                    "--endpoint",
+                    "http://localhost:1234/v1",
+                    "--api-key-env",
+                    "NO_ENV_READ",
+                ][..],
+                "invalid_credentials",
+            ),
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_athena-native"))
+                .current_dir(directory.path())
+                .args(["--provider", provider, "capabilities", "--model", "fixture"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "{provider} {args:?}");
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], expected);
+        }
     }
 }

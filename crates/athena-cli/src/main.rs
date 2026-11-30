@@ -12,7 +12,9 @@ mod team_cmd;
 mod tool_cmd;
 
 use athena_core::{EngineError, Event, Provider};
-use athena_providers::{Anthropic, BoundBearer, Gemini, Ollama, OpenAiCompatible};
+use athena_providers::{
+    Anthropic, BoundBearer, ChatCompletionsPreset, Gemini, Ollama, OpenAiCompatible,
+};
 use athena_runtime::{run, run_project, CancellationToken, Limits, RunInput};
 use athena_storage::{DesktopStore, Store};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -30,7 +32,7 @@ struct Cli {
     /// Provider protocol for model discovery and runs.
     #[arg(long, global = true, value_enum, default_value = "ollama")]
     provider: ProviderKind,
-    /// Loopback Ollama origin or explicit Chat Completions API base, including its path prefix.
+    /// Loopback Ollama origin or explicit API base for a local or generic Chat Completions provider.
     #[arg(long, global = true)]
     endpoint: Option<String>,
     /// Explicit environment variable containing the selected provider's API key.
@@ -48,6 +50,18 @@ enum ProviderKind {
     Ollama,
     #[value(name = "openai-compatible")]
     OpenAiCompatible,
+    #[value(name = "openai-chat-completions", alias = "openai")]
+    OpenAiChatCompletions,
+    #[value(name = "openrouter")]
+    OpenRouter,
+    #[value(name = "deepseek")]
+    DeepSeek,
+    Xai,
+    Groq,
+    LlamaCpp,
+    LmStudio,
+    #[value(alias = "mlx")]
+    MlxLm,
     Anthropic,
     Gemini,
 }
@@ -66,6 +80,32 @@ impl ConfiguredProvider {
         api_key_env: Option<&str>,
         api_key_origin: Option<&str>,
     ) -> Result<Self, EngineError> {
+        let compatible = |preset: ChatCompletionsPreset| {
+            let key = if preset.official_base().is_some() {
+                if endpoint.is_some() || api_key_origin.is_some() {
+                    return Err(EngineError::new(
+                        "invalid_endpoint",
+                        "This provider uses its fixed official HTTPS API base",
+                    ));
+                }
+                Some(read_key(api_key_env.ok_or_else(|| {
+                    EngineError::new(
+                        "invalid_credentials",
+                        "Choose the provider API key explicitly with --api-key-env",
+                    )
+                })?)?)
+            } else {
+                if api_key_env.is_some() || api_key_origin.is_some() {
+                    return Err(EngineError::new(
+                        "invalid_credentials",
+                        "Local Chat Completions providers use unauthenticated loopback HTTP",
+                    ));
+                }
+                None
+            };
+            OpenAiCompatible::for_preset(preset, endpoint, key.as_deref())
+                .map(Self::OpenAiCompatible)
+        };
         match kind {
             ProviderKind::Ollama => {
                 if api_key_env.is_some() || api_key_origin.is_some() {
@@ -99,6 +139,14 @@ impl ConfiguredProvider {
                     endpoint, bearer,
                 )?))
             }
+            ProviderKind::OpenAiChatCompletions => compatible(ChatCompletionsPreset::OpenAi),
+            ProviderKind::OpenRouter => compatible(ChatCompletionsPreset::OpenRouter),
+            ProviderKind::DeepSeek => compatible(ChatCompletionsPreset::DeepSeek),
+            ProviderKind::Xai => compatible(ChatCompletionsPreset::Xai),
+            ProviderKind::Groq => compatible(ChatCompletionsPreset::Groq),
+            ProviderKind::LlamaCpp => compatible(ChatCompletionsPreset::LlamaCpp),
+            ProviderKind::LmStudio => compatible(ChatCompletionsPreset::LmStudio),
+            ProviderKind::MlxLm => compatible(ChatCompletionsPreset::MlxLm),
             ProviderKind::Anthropic | ProviderKind::Gemini => {
                 if endpoint.is_some() || api_key_origin.is_some() {
                     return Err(EngineError::new(

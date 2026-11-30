@@ -15,4 +15,6 @@ mod vendor_fixture;
 pub use anthropic::Anthropic;
 pub use gemini::Gemini;
 pub use ollama::{ModelCapabilities, Ollama};
-pub use openai_compatible::{BoundBearer, CompatibleCapabilities, OpenAiCompatible};
+pub use openai_compatible::{
+    BoundBearer, ChatCompletionsPreset, CompatibleCapabilities, OpenAiCompatible,
+};

@@ -27,6 +27,8 @@ target/release/athena-native --provider openai-compatible \
 
 Use the exact API base and an ID from the server or service configuration. Use both `--api-key-env VAR` and `--api-key-origin HTTPS_ORIGIN` for bearer authorization. A loopback fixture verifies model discovery, text emitted before the terminal event, fragmented function calls, the correlated result sent back in a second request, usage, cancellation, timeout, and replay of the projected public text.
 
+The named hosted selections `openai-chat-completions`, `openrouter`, `deepseek`, `xai` and `groq` bind credentials to official HTTPS origins. For example, `--provider openrouter --api-key-env OPENROUTER_API_KEY models` lists live service IDs when the named key is available. To discover a locally running LM Studio server, use `--provider lm-studio --endpoint http://127.0.0.1:1234/v1 models`. The `llama-cpp` and `mlx-lm` selections take their own explicit loopback API bases. Loopback fixtures verify the hosted request shapes and a full generic and named-local CLI tool exchange through journal replay. [Provider compatibility](provider-matrix.md)
+
 The native CLI also supports direct Claude Messages and Gemini Developer API connections. Keys go to each adapter's fixed official HTTPS endpoint. The CLI selects a provider key only when named.
 
 ```sh
