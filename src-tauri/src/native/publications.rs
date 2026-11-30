@@ -1,4 +1,6 @@
-use super::{host, unavailable, Result, WINDOW};
+use super::{host, Result};
+#[cfg(not(target_os = "macos"))]
+use super::{unavailable, WINDOW};
 use athena_core::EngineError;
 use athena_storage::{
     publication::{PublicationCursor, PublicationPage, Receipt},
@@ -6,7 +8,9 @@ use athena_storage::{
 };
 use serde::Serialize;
 use std::{io::Write, path::Path};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(not(target_os = "macos"))]
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 
@@ -110,16 +114,18 @@ pub(crate) async fn native_publication_save(
 ) -> Result<bool> {
     let (receipt, bytes) =
         verified_edition(&host(&app)?.store, &project_id, &name, version, &sha256)?;
-    let window = app.get_webview_window(WINDOW).ok_or_else(unavailable)?;
     let (sender, receiver) = oneshot::channel();
-    app.dialog()
+    let dialog = app
+        .dialog()
         .file()
-        .set_parent(&window)
         .set_title("Save published edition")
-        .set_file_name(&receipt.name)
-        .save_file(move |selection| {
-            let _ = sender.send(selection);
-        });
+        .set_file_name(&receipt.name);
+    // The macOS save sheet attached to the native webview leaves Save disabled.
+    #[cfg(not(target_os = "macos"))]
+    let dialog = dialog.set_parent(&app.get_webview_window(WINDOW).ok_or_else(unavailable)?);
+    dialog.save_file(move |selection| {
+        let _ = sender.send(selection);
+    });
     let Some(destination) = receiver.await.map_err(|_| export_error())? else {
         return Ok(false);
     };

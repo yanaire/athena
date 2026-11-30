@@ -1,0 +1,46 @@
+{
+  "capturedOn": "2026-11-30",
+  "surface": "Signed isolated Athena.app native Tauri WKWebView and default system browser",
+  "platform": { "os": "macOS 27.2", "build": "26B123", "architecture": "arm64" },
+  "sourceCommit": "ddd2393",
+  "desktopBinarySha256": "0318d63bef6f68bb34af1df3abc2afa9c30ee245542783565c173fe44765aa14",
+  "workspace": "Synthetic numerical reproducibility",
+  "edition": { "name": "discovery-crossref.json", "version": 2, "sha256": "81bc11088daeaa2b12f5f99c0570ea33979a18a001428c861d8158fd3acefcca" },
+  "savedCitation": {
+    "title": "Computational workflows for research students: towards a reproducible research",
+    "year": 2016,
+    "doi": "10.7490/f1000research.1113332.1",
+    "authorsDisplayed": true
+  },
+  "operatorNavigation": {
+    "confirmedAddress": "https://doi.org/10.7490/f1000research.1113332.1",
+    "firstPromptCancelled": true,
+    "applicationReportedCancellation": true,
+    "secondPromptApproved": true,
+    "publicBrowserTabsOpened": 1,
+    "browser": "Google Chrome",
+    "resolvedPage": "https://f1000research.com/posters/5-2580",
+    "publisherAbstractRead": true,
+    "publisherPdfControlVisible": true,
+    "publisherPdfDownloadInitiated": false
+  },
+  "metadataExport": {
+    "initialWebviewParentedPanel": "Save remained disabled with a valid destination and filename",
+    "retest": "Use an unparented save panel on macOS",
+    "retestDesktopBinarySha256": "58673b6f411581e798d5670a40f6a08da4aef538f6067c16d5169e23185e96ec",
+    "isolatedDestinationSelected": true,
+    "fileWritten": true,
+    "appConfirmation": "Metadata edition saved.",
+    "exportedBytes": 61805,
+    "exportedSha256": "81bc11088daeaa2b12f5f99c0570ea33979a18a001428c861d8158fd3acefcca",
+    "matchesPublishedEdition": true
+  },
+  "otherChecks": {
+    "rustNativeTestsPassed": 9,
+    "browserFixtureVerifiedScopedReferencesPermissionAndMetadataSave": true,
+    "windowsDispatchTypeCheckedInIsolation": true,
+    "windowsDesktopRuntimeVerified": false,
+    "paidApiUsed": false,
+    "testAppExitedNormally": true
+  }
+}
