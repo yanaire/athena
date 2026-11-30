@@ -42,6 +42,8 @@ test('registrations distinguish issued clients and subjects even with the same e
   assert.equal(new Set([first.authRef, second.authRef, third.authRef]).size, 3);
   assert.notEqual(first.label, second.label);
   assert.equal(first.authRef, accountRef(credential()));
+  assert.equal(first.authRef, 'chatgpt:dd10b94a838702fe91cd13fad8c880b77c58975eeb410a024d7e1ed7a33f8d14');
+  assert.equal(first.authRef, accountRef(credential({ access: 'rotated-access', refresh: 'rotated-refresh', idToken: 'rotated-id' })));
   assert.deepEqual((await registrations.list()).map(item => item.authRef).sort(),
     [first.authRef, second.authRef, third.authRef].sort());
   assert.equal(await vault.read('openai'), undefined);
