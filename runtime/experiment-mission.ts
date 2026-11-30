@@ -9,7 +9,7 @@ export type ExperimentContract = {
   metricPath: string[];
   direction: 'at_most' | 'at_least';
   target: number;
-  maxTrials: number;
+  maxTrials?: number;
   fileIds: string[];
 };
 export type MissionDecision =
@@ -25,10 +25,13 @@ export type MissionTrial = {
   priorWorkers?: ChildReceipt[];
   reconnectWorker?: string;
   workerNote?: string;
+  verification?: { reviewId: string; verdict: string; findings: readonly string[] };
   outcome?: { value: number; artifact: ResearchTarget; evidenceId:string } | { error: string; candidate?:ResearchTarget };
 };
 export type ExperimentMission = {
   missionId: string;
+  version?: string;
+  userDecisionId?: string;
   contract: ExperimentContract;
   status: 'running' | 'reached' | 'exhausted' | 'stopped' | 'blocked';
   trials: MissionTrial[];
@@ -40,7 +43,7 @@ function invalid(message: string): never {
   throw new ManagerError('MISSION_INPUT', message);
 }
 
-export function experimentContract(input: unknown, grants: readonly string[]): ExperimentContract {
+export function experimentContract(input: unknown, grants: readonly string[], continuous = false): ExperimentContract {
   if (!object(input)) invalid('Supply the measurement contract on the first mission call.');
   const {protocol, resultFile, metricPath, direction, target, maxTrials, fileIds = []} = input;
   if (typeof protocol !== 'string' || !protocol.trim() || protocol.length > 2500)
@@ -52,7 +55,7 @@ export function experimentContract(input: unknown, grants: readonly string[]): E
     invalid('Use at most ten JSON keys or array indices as strings.');
   if (direction !== 'at_most' && direction !== 'at_least') invalid('Choose at_most or at_least.');
   if (typeof target !== 'number' || !Number.isFinite(target)) invalid('Choose a finite numeric target.');
-  if (typeof maxTrials !== 'number' || !Number.isSafeInteger(maxTrials) || maxTrials < 1 || maxTrials > maxMissionTrials)
+  if (!continuous && (typeof maxTrials !== 'number' || !Number.isSafeInteger(maxTrials) || maxTrials < 1 || maxTrials > maxMissionTrials))
     invalid('Choose between one and eight experiment trials.');
   if (!Array.isArray(fileIds) || fileIds.length > 32 || new Set(fileIds).size !== fileIds.length ||
     !fileIds.every(id => typeof id === 'string' && grants.includes(id)))
@@ -65,22 +68,23 @@ export function experimentContract(input: unknown, grants: readonly string[]): E
       invalid('Identify the enabled measurement server and tool.');
     measurementTool={serverId:binding.serverId,tool:binding.tool};
   }
-  return { protocol:protocol.trim(), resultFile, metricPath, direction, target, maxTrials,
+  return { protocol:protocol.trim(), resultFile, metricPath, direction, target, ...(!continuous ? {maxTrials:maxTrials as number} : {}),
     fileIds:[...fileIds].sort(), ...(measurementTool ? {measurementTool} : {}) };
 }
 
 export function missionPlannerPrompt(mission:ResearchMission, contract:ExperimentContract, previous:readonly MissionTrial[]) {
-  const history=previous.map(t=>({
+  const history=(contract.maxTrials === undefined ? previous.slice(-12) : previous).map(t=>({
     number:t.number, parentTrial:t.decision?.action==='experiment'?t.decision.parentTrial:null,
-    workerNote:t.workerNote, instruction:t.decision?.action==='experiment'?t.decision.instruction.slice(0,950):undefined,
+    workerNote:t.workerNote, verification:t.verification, instruction:t.decision?.action==='experiment'?t.decision.instruction.slice(0,950):undefined,
     outcome:t.outcome && 'artifact' in t.outcome?
       {value:t.outcome.value,artifactId:t.outcome.artifact.id,version:t.outcome.artifact.version}:t.outcome && {error:t.outcome.error}
   }));
-  return 'Select the next experiment under this fixed contract. Use host-measured values for comparisons. Treat worker notes as unverified observations, including any challenge to the method. '+
+  const best=missionProgress({missionId:mission.id,contract,status:'running',trials:[...previous]}).best;
+  return 'Select the next experiment under this fixed contract. Choose a materially different method. Only use independently supported values for comparisons when review is required. Address unresolved review findings. Treat worker notes as unverified observations. '+
     'Return only JSON: {"action":"experiment","instruction":"concrete settings and method","reason":"why this test","parentTrial":null or an earlier trial number} '+
     'or {"action":"stop","reason":"why further trials cannot answer the question"}. Choose a different experiment when a prior one missed.\n'+
     'Objective: '+mission.objective.slice(0,3500)+'\nAcceptance criteria: '+JSON.stringify(mission.acceptanceCriteria).slice(0,3500)+
-    '\nContract: '+JSON.stringify(contract)+'\nTrial history: '+JSON.stringify(history);
+    '\nContract: '+JSON.stringify(contract)+'\nBest result: '+JSON.stringify(best)+'\nTrial history: '+JSON.stringify(history);
 }
 
 export function plannerDecision(reply: string, previous: readonly MissionTrial[]): MissionDecision {
@@ -118,7 +122,7 @@ export function missionProgress(mission: ExperimentMission) {
   const {direction, target} = mission.contract;
   let best: {trial:number;value:number;artifact:ResearchTarget;evidenceId:string} | null = null;
   for (const t of mission.trials) {
-    if (!t.outcome || !('value' in t.outcome)) continue;
+    if (!t.outcome || !('value' in t.outcome) || (mission.contract.maxTrials === undefined && t.verification?.verdict !== 'supported')) continue;
     if (!best || (direction === 'at_most' ? t.outcome.value < best.value : t.outcome.value > best.value))
       best = {trial:t.number, ...t.outcome};
   }

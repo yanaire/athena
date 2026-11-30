@@ -63,7 +63,7 @@ export const rcRegistration: Registration = {
 export function registerBuiltins(entries: readonly Registration[]) {
   const aliases = new Map<string,Registration>();
   const servers = new Set<string>();
-  const reserved = new Set(['read','read_file','write_file','run_command','spawn_agent','send_to_agent','wait_for_agents','get_task','list_tasks','cancel_task']);
+  const reserved = new Set(['read','read_file','write_file','run_command','spawn_agent','send_to_agent','wait_for_agents','get_task','list_tasks','cancel_task','request_verification']);
   for (const entry of entries) {
     const {alias,server} = entry.binding.identity;
     if (reserved.has(alias) || aliases.has(alias) || servers.has(server)) throw new Error('Duplicate built-in MCP registration: ' + alias);

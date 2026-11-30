@@ -2707,6 +2707,11 @@ html[data-athena-hosted="true"] #athena-codex:not([data-workspace-mode]) #ac-pi-
 #athena-codex .ac-graph-branch button{border:1px solid #d8ddd4;border-radius:7px;padding:4px 8px;text-align:left;background:#f7f8f3;overflow-wrap:anywhere}
 #athena-codex .ac-graph-branch button:hover{background:#ecf0e7}
 
+#ac-research-question{margin:18px 0;padding:14px 16px;border:1px solid var(--ac-line,#ddd8ca);border-radius:10px;overflow-wrap:anywhere}
+#ac-research-question p{margin:6px 0;white-space:pre-wrap}
+#ac-research-question button{margin:6px 12px 0 0;text-decoration:underline}
+#ac-research-question button:disabled{opacity:.6;cursor:default}
+
 #athena-codex .ac-knowledge-map{
   --ac-map-gap:clamp(30px,12%,64px);
   --ac-map-column:calc((100% - var(--ac-map-gap)) / 2);
@@ -2808,6 +2813,7 @@ html[data-athena-hosted="true"] #athena-codex:not([data-workspace-mode]) #ac-pi-
           
           </div>
           <div id="ac-pi-transcript" class="ac-pi-transcript" aria-label="Session conversation" hidden></div>
+          <section id="ac-research-question" aria-label="Research decision" hidden></section>
           <div id="ac-live-user" class="ac-user-message ac-live-user" hidden></div>
           <div id="ac-live-reply" aria-label="Follow-up response"></div>
           <div id="ac-connected-activity" aria-label="Workspace task and agent activity"></div>
@@ -7219,7 +7225,8 @@ window.AthenaResearchFlow={mount(root,options){
     waiting:'Waiting to resume research',
     recovering:'Continuing research from saved work',
     blocked:'Research needs attention',
-    stopped:'Research stopped'
+    stopped:'Research stopped',
+    completed:'Research complete'
   };
   const hostContinuing=r=>['active','waiting','recovering'].includes(r.autonomy?.state);
   function appendRecovery(group,r){
@@ -7349,8 +7356,8 @@ window.AthenaResearchFlow={mount(root,options){
           const mission=r.experimentMission, c=mission.contract, trials=el('ol');
           const metric=c.metricPath.at(-1) || c.resultFile;
           const showValue=value=>String(Number(value.toPrecision(7)));
-          details.append(el('p',metric+' '+(c.direction==='at_most'?'≤':'≥')+' '+c.target+' · '+c.maxTrials+' trials allowed'));
-          if(mission.best)details.append(el('p','Best measured value: '+showValue(mission.best.value)+' (trial '+mission.best.trial+')'));
+          details.append(el('p',metric+' '+(c.direction==='at_most'?'≤':'≥')+' '+c.target+(Number.isInteger(c.maxTrials)?' · '+c.maxTrials+' trials allowed':'')));
+          if(mission.best)details.append(el('p',(Number.isInteger(c.maxTrials)?'Best measured value: ':'Best verified value: ')+showValue(mission.best.value)+' (trial '+mission.best.trial+')'));
           for(const t of mission.trials){
             const row=el('li'), decision=t.decision;
             row.append(el('strong',decision?.parentTrial?'Based on trial '+decision.parentTrial:'Trial '+t.number));
@@ -7366,6 +7373,7 @@ window.AthenaResearchFlow={mount(root,options){
             if(planner)row.append(button('Planner',()=>options.open('workflow',{taskId:planner.taskId})));
             if(t.outcome?.artifact){
               const {artifact,value}=t.outcome;
+              if(t.verification)row.append(el('p','Verification · '+t.verification.verdict.replaceAll('_',' ')));
               row.append(button(metric+' = '+showValue(value),()=>options.open('artifacts',{artifactId:artifact.id,version:artifact.version})));
             }else if(t.outcome?.error){
               row.append(el('p',t.outcome.error));
@@ -7384,6 +7392,32 @@ window.AthenaResearchFlow={mount(root,options){
         li.append(details);list.append(li);
       }
       frag.append(list,button('Workflow graph',()=>options.open('workflow',{taskId:r.stages[0].taskId})));
+      if(r.previousExperiments?.length){
+        const previous=el('details');previous.append(el('summary','Measurements under earlier conditions'));
+        for(const trial of r.previousExperiments){
+          const contract=trial.contract;
+          const goal=contract?' · Target '+(contract.direction==='at_most'?'≤ ':'≥ ')+contract.target:'';
+          const label='Trial '+trial.number+goal+' · '+(trial.verification?.verdict?.replaceAll('_',' ')||'Recorded');
+          const ref=trial.outcome?.artifact??trial.outcome?.candidate;
+          if(ref)previous.append(button(label,()=>options.open('artifacts',{artifactId:ref.id,version:ref.version})));
+          else previous.append(el('p',label+(trial.outcome?.error?' · '+trial.outcome.error:'')));
+        }
+        frag.append(previous);
+      }
+      if(r.verifications?.length){
+        const requests=el('details');requests.append(el('summary','Experiment verification history'));
+        for(const item of r.verifications){
+          const entry=el('section');
+          entry.append(el('strong',item.verdict?.replaceAll('_',' ') || (['failed','stopped','interrupted','cancelled'].includes(item.status)?'Verification '+item.status:item.reviewerTaskId?'Verification in progress':'Verification requested')));
+          if(item.findings?.length)entry.append(el('p',item.findings.join('\n')));
+          for(const ref of item.artifacts)entry.append(button(r.artifacts.find(a=>a.id===ref.id)?.name||'Open result version',
+            ()=>options.open('artifacts',{artifactId:ref.id,version:ref.version})));
+          if(item.reviewerTaskId)entry.append(button('Verification task',()=>options.open('workflow',{taskId:item.reviewerTaskId})));
+          if(item.correction)entry.append(button('Correction task',()=>options.open('workflow',{taskId:item.correction.taskId})));
+          requests.append(entry);
+        }
+        frag.append(requests);
+      }
       if(r.canResume && !hostContinuing(r)){
         const ids=r.autonomy?.uncertainProcessIds;
         for(const [index,id] of (ids||[]).entries()){
@@ -7474,6 +7508,7 @@ window.AthenaResearchFlow={mount(root,options){
     try{
       const r=await call('researchFlow',selectedRun?{runId:selectedRun}:{});if(g!==generation)return;
       report=r;
+      options.question?.(r?.researchQuestion);
       if(tab==='preview')void graph.refresh(true);
       const fresh=lastStream && r?.runId===lastStream.runId && performance.now()-lastStream.received<1900;
       const ahead=fresh && (!r.liveDraft||lastStream.draft.updatedAt>r.liveDraft.updatedAt);
@@ -7504,13 +7539,21 @@ window.AthenaResearchFlow={mount(root,options){
     if(changed){render();if(tab==='preview')graph.refresh();}
   }
   if(!options.nav)root.addEventListener('click',e=>{const b=e.target.closest('[data-flow-tab]');if(b)select(b.dataset.flowTab);},{signal:listeners.signal});
-  return {select,receiveDraft(event){
+  return {select,async answer(question,decision,answer){
+    const result=await call('answerResearch',{runId:question.runId,questionId:question.id,decision,...(answer?{answer}:{})});
+    if(report?.researchQuestion?.id===question.id){
+      report={...report,researchQuestion:{...question,decision,answer:answer||'Finish with verified results.',canAnswer:false}};
+      options.question?.(report.researchQuestion);render();
+    }
+    void update();
+    return result;
+  },receiveDraft(event){
     if(event.sessionId!==scope || (selectedRun||report?.runId)!==event.runId || !event.draft?.active)return;
     lastStream={...event,received:performance.now()};displayDraft(event.draft);
   },attach(fn){service=fn;if(scope)update();},scope(s){snapshot=s;const next=s.projectId && s.sessionId && (s.mode==='runtime'||s.projects?.find(p=>p.id===s.projectId)?.researchWorkflow)?s.sessionId:'';
     const run=(s.run?.id||'')+' '+(s.run?.status||'');
     if(scope===next){if(scope&&hostRun!==run){hostRun=run;if(!report)render();if(!requesting)update();}else if(scope && !report && signature!==viewSignature())render();return;}
-    hostRun=run;scope=next;graph.reset();expanded.clear();selectedRun='';generation++;revisionRequest='';revisionError='';stopping='';stopError='';lastStream=null;displayDraft(null);report=null;version=null;signature='';versionState='';root.hidden=!scope;clearTimeout(timer);notice.textContent='';options.stage('');render();if(scope)update();},
+    hostRun=run;scope=next;graph.reset();expanded.clear();selectedRun='';generation++;revisionRequest='';revisionError='';stopping='';stopError='';lastStream=null;displayDraft(null);report=null;version=null;signature='';versionState='';root.hidden=!scope;clearTimeout(timer);notice.textContent='';options.stage('');options.question?.();render();if(scope)update();},
     destroy(){listeners.abort();generation++;scope='';graph.reset();clearTimeout(timer);}};
 }};
 
@@ -14098,6 +14141,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
  let piTaskManagerSessionId=null;
  const failedDrafts=[];
  let paperPanel, researchFlow, shownResearchSession=null,currentResearchStage='';
+ let researchQuestion, researchReplyId, researchReplyPending=false;
  let projectSignature='', activeProjectId='project-rc', activeDocumentId='research-note', requestedDocumentVersion=null, lifecyclePending=false, nativeSessionTransition=null;
  const activityHome=q('#aw-activity').parentElement,activityBefore=q('#aw-activity').nextElementSibling;
  const piPreviewTimers=new Set();
@@ -14514,6 +14558,44 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   if(submitted.session===piSession&&submitted.epoch===piSessionEpoch&&submitted.turn===piTurnEpoch&&composer.getValue()===''&&sameDraftContext(submitted.attachments,submitted.mentions))composer.clearContext();
   piSubmittedContext=null;
  }
+ function showResearchQuestion(question){
+  researchQuestion=question;
+  if(researchReplyId!==question?.id || question?.answer)researchReplyId=null;
+  const card=q('#ac-research-question');
+  if(!card)return;
+  const signature=JSON.stringify([question,researchReplyId,researchReplyPending]);
+  if(card.dataset.signature===signature)return;
+  card.dataset.signature=signature;card.hidden=!question;
+  card.replaceChildren();
+  if(!question)return;
+  const add=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;card.append(node);return node;};
+  add('strong',question.answer?'Research decision saved':'Athena needs a research decision');
+  add('p',question.reason);
+  if(question.best){
+   add('p','Best verified result · '+question.best.value);
+   const artifact=question.best.artifact;
+   if(artifact){
+    const open=add('button','Open verified result version');open.type='button';
+    open.onclick=()=>openWorkspace('artifacts',{artifactId:artifact.id,version:artifact.version},open);
+   }
+  }
+  if(question.answer){add('p',question.answer);return;}
+  if(question.methods?.length)add('p','Methods tried: '+question.methods.join(' · '));
+  const button=add('button',researchReplyId?'Reply selected':'Reply with a change');
+  button.type='button';button.disabled=!question.canAnswer || researchReplyPending;
+  button.onclick=()=>{researchReplyId=question.id;showResearchQuestion(question);composer.focus();};
+  const finish=add('button','Finish with verified results');
+  finish.type='button';finish.disabled=button.disabled;
+  finish.onclick=()=>sendResearchDecision('finish');
+ }
+ async function sendResearchDecision(decision,annotation){
+  const question=researchQuestion;
+  if(!question?.canAnswer || researchReplyPending)return false;
+  researchReplyPending=true;showResearchQuestion(question);
+  try{await researchFlow.answer(question,decision,annotation);return true;}
+  catch(error){toast(String(error.message||error));return false;}
+  finally{researchReplyPending=false;showResearchQuestion(researchQuestion);}
+ }
  async function submit(text,metadata={}){
   if(state.busy||piSubmitting)return;
   if(lifecyclePending||nativeSessionTransition){toast('Wait for the new conversation to be confirmed. Your draft is preserved.');return;}
@@ -14522,6 +14604,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   if(piSession&&piRuntime?.getState().session.isCompacting){toast('Context compaction is still running. Your draft is ready to send when it finishes.');return;}
   const value=String(text||''),attachments=Array.isArray(metadata.attachments)?metadata.attachments:[],mentions=Array.isArray(metadata.mentions)?metadata.mentions:[];
   if(!value.trim()&&!attachments.length&&!mentions.length)return;
+  if(researchReplyId && researchReplyId===researchQuestion?.id){
+   if(!value.trim() || attachments.length || mentions.length){toast('Send a text decision. Your draft is preserved.');return;}
+   if(await sendResearchDecision('continue',value) && composer.getValue()===value)composer.setValue('');
+   return;
+  }
   if(!piSession&&workspaceStore?.getState().mode!=='demo'){toast('Connect a model to send this message, or enable Development demo in Settings. Your draft and files are preserved.');return;}
   if(workspaceStore?.getState().mode==='runtime'&&!piSession){toast('Connect a model session before sending. Your draft and files are unchanged.');return;}
   let prepared={message:value};
@@ -14866,7 +14953,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
  chatModelPicker=window.AthenaChatModelPicker.mount(q('#ac-model-picker-slot'),{runtime:piRuntime,preferences:modelConfig,icons,announce,isBusy:()=>state.busy||piSubmitting||lifecyclePending||Boolean(nativeSessionTransition),isSessionBound:()=>workspaceStore.getState().sessionBound!==false,isUnavailable:()=>q('#ac-conversation').inert,beforeOpen(){composer.closeMenu?.();command?.close?.(false)},onOpenSettings(){piSession?openPi('model'):openSettings('models')}});
  workspaceStore.configure?.({parallelLimit:modelConfig.parallelLimit});
  piWorkbench=window.AthenaPiWorkbench.mount(q('#ast-pi-workbench-slot'),{runtime:piRuntime,icons,toast,onDraft:usePiDraft,onSectionChange:section=>settings?.routeRuntime(section),onModalChange(){overlay()}});
- researchFlow=window.AthenaResearchFlow?.mount(q('#ac-research-flow'),{nav:q('#ac-flow-nav'),open:openWorkspace,editor:async id=>{q('#ac-view-manuscript').dataset.editorOpen='true';await paperPanel?.select(id);q('#ac-paper-project').scrollIntoView({block:'start'});},stage:text=>{currentResearchStage=text;const e=q('#ac-flow-stage');if(e)e.textContent=text;}});
+ researchFlow=window.AthenaResearchFlow?.mount(q('#ac-research-flow'),{nav:q('#ac-flow-nav'),open:openWorkspace,question:showResearchQuestion,editor:async id=>{q('#ac-view-manuscript').dataset.editorOpen='true';await paperPanel?.select(id);q('#ac-paper-project').scrollIntoView({block:'start'});},stage:text=>{currentResearchStage=text;const e=q('#ac-flow-stage');if(e)e.textContent=text;}});
  paperPanel=window.AthenaManuscripts?.mount(q('#ac-paper-project'),{open:(documentId,version)=>openDocument({documentId,version}),cancel:id=>workspaceStore.cancel(id)});
  mountDocumentToolbar();
  recordsOff=records.subscribe(renderDocumentRecord);

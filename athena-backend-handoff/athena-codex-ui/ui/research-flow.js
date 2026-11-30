@@ -34,7 +34,8 @@ window.AthenaResearchFlow={mount(root,options){
     waiting:'Waiting to resume research',
     recovering:'Continuing research from saved work',
     blocked:'Research needs attention',
-    stopped:'Research stopped'
+    stopped:'Research stopped',
+    completed:'Research complete'
   };
   const hostContinuing=r=>['active','waiting','recovering'].includes(r.autonomy?.state);
   function appendRecovery(group,r){
@@ -164,8 +165,8 @@ window.AthenaResearchFlow={mount(root,options){
           const mission=r.experimentMission, c=mission.contract, trials=el('ol');
           const metric=c.metricPath.at(-1) || c.resultFile;
           const showValue=value=>String(Number(value.toPrecision(7)));
-          details.append(el('p',metric+' '+(c.direction==='at_most'?'≤':'≥')+' '+c.target+' · '+c.maxTrials+' trials allowed'));
-          if(mission.best)details.append(el('p','Best measured value: '+showValue(mission.best.value)+' (trial '+mission.best.trial+')'));
+          details.append(el('p',metric+' '+(c.direction==='at_most'?'≤':'≥')+' '+c.target+(Number.isInteger(c.maxTrials)?' · '+c.maxTrials+' trials allowed':'')));
+          if(mission.best)details.append(el('p',(Number.isInteger(c.maxTrials)?'Best measured value: ':'Best verified value: ')+showValue(mission.best.value)+' (trial '+mission.best.trial+')'));
           for(const t of mission.trials){
             const row=el('li'), decision=t.decision;
             row.append(el('strong',decision?.parentTrial?'Based on trial '+decision.parentTrial:'Trial '+t.number));
@@ -181,6 +182,7 @@ window.AthenaResearchFlow={mount(root,options){
             if(planner)row.append(button('Planner',()=>options.open('workflow',{taskId:planner.taskId})));
             if(t.outcome?.artifact){
               const {artifact,value}=t.outcome;
+              if(t.verification)row.append(el('p','Verification · '+t.verification.verdict.replaceAll('_',' ')));
               row.append(button(metric+' = '+showValue(value),()=>options.open('artifacts',{artifactId:artifact.id,version:artifact.version})));
             }else if(t.outcome?.error){
               row.append(el('p',t.outcome.error));
@@ -199,6 +201,32 @@ window.AthenaResearchFlow={mount(root,options){
         li.append(details);list.append(li);
       }
       frag.append(list,button('Workflow graph',()=>options.open('workflow',{taskId:r.stages[0].taskId})));
+      if(r.previousExperiments?.length){
+        const previous=el('details');previous.append(el('summary','Measurements under earlier conditions'));
+        for(const trial of r.previousExperiments){
+          const contract=trial.contract;
+          const goal=contract?' · Target '+(contract.direction==='at_most'?'≤ ':'≥ ')+contract.target:'';
+          const label='Trial '+trial.number+goal+' · '+(trial.verification?.verdict?.replaceAll('_',' ')||'Recorded');
+          const ref=trial.outcome?.artifact??trial.outcome?.candidate;
+          if(ref)previous.append(button(label,()=>options.open('artifacts',{artifactId:ref.id,version:ref.version})));
+          else previous.append(el('p',label+(trial.outcome?.error?' · '+trial.outcome.error:'')));
+        }
+        frag.append(previous);
+      }
+      if(r.verifications?.length){
+        const requests=el('details');requests.append(el('summary','Experiment verification history'));
+        for(const item of r.verifications){
+          const entry=el('section');
+          entry.append(el('strong',item.verdict?.replaceAll('_',' ') || (['failed','stopped','interrupted','cancelled'].includes(item.status)?'Verification '+item.status:item.reviewerTaskId?'Verification in progress':'Verification requested')));
+          if(item.findings?.length)entry.append(el('p',item.findings.join('\n')));
+          for(const ref of item.artifacts)entry.append(button(r.artifacts.find(a=>a.id===ref.id)?.name||'Open result version',
+            ()=>options.open('artifacts',{artifactId:ref.id,version:ref.version})));
+          if(item.reviewerTaskId)entry.append(button('Verification task',()=>options.open('workflow',{taskId:item.reviewerTaskId})));
+          if(item.correction)entry.append(button('Correction task',()=>options.open('workflow',{taskId:item.correction.taskId})));
+          requests.append(entry);
+        }
+        frag.append(requests);
+      }
       if(r.canResume && !hostContinuing(r)){
         const ids=r.autonomy?.uncertainProcessIds;
         for(const [index,id] of (ids||[]).entries()){
@@ -289,6 +317,7 @@ window.AthenaResearchFlow={mount(root,options){
     try{
       const r=await call('researchFlow',selectedRun?{runId:selectedRun}:{});if(g!==generation)return;
       report=r;
+      options.question?.(r?.researchQuestion);
       if(tab==='preview')void graph.refresh(true);
       const fresh=lastStream && r?.runId===lastStream.runId && performance.now()-lastStream.received<1900;
       const ahead=fresh && (!r.liveDraft||lastStream.draft.updatedAt>r.liveDraft.updatedAt);
@@ -319,12 +348,20 @@ window.AthenaResearchFlow={mount(root,options){
     if(changed){render();if(tab==='preview')graph.refresh();}
   }
   if(!options.nav)root.addEventListener('click',e=>{const b=e.target.closest('[data-flow-tab]');if(b)select(b.dataset.flowTab);},{signal:listeners.signal});
-  return {select,receiveDraft(event){
+  return {select,async answer(question,decision,answer){
+    const result=await call('answerResearch',{runId:question.runId,questionId:question.id,decision,...(answer?{answer}:{})});
+    if(report?.researchQuestion?.id===question.id){
+      report={...report,researchQuestion:{...question,decision,answer:answer||'Finish with verified results.',canAnswer:false}};
+      options.question?.(report.researchQuestion);render();
+    }
+    void update();
+    return result;
+  },receiveDraft(event){
     if(event.sessionId!==scope || (selectedRun||report?.runId)!==event.runId || !event.draft?.active)return;
     lastStream={...event,received:performance.now()};displayDraft(event.draft);
   },attach(fn){service=fn;if(scope)update();},scope(s){snapshot=s;const next=s.projectId && s.sessionId && (s.mode==='runtime'||s.projects?.find(p=>p.id===s.projectId)?.researchWorkflow)?s.sessionId:'';
     const run=(s.run?.id||'')+' '+(s.run?.status||'');
     if(scope===next){if(scope&&hostRun!==run){hostRun=run;if(!report)render();if(!requesting)update();}else if(scope && !report && signature!==viewSignature())render();return;}
-    hostRun=run;scope=next;graph.reset();expanded.clear();selectedRun='';generation++;revisionRequest='';revisionError='';stopping='';stopError='';lastStream=null;displayDraft(null);report=null;version=null;signature='';versionState='';root.hidden=!scope;clearTimeout(timer);notice.textContent='';options.stage('');render();if(scope)update();},
+    hostRun=run;scope=next;graph.reset();expanded.clear();selectedRun='';generation++;revisionRequest='';revisionError='';stopping='';stopError='';lastStream=null;displayDraft(null);report=null;version=null;signature='';versionState='';root.hidden=!scope;clearTimeout(timer);notice.textContent='';options.stage('');options.question?.();render();if(scope)update();},
     destroy(){listeners.abort();generation++;scope='';graph.reset();clearTimeout(timer);}};
 }};

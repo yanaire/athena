@@ -70,3 +70,8 @@
 #athena-codex .ac-graph-branch li::before{content:'';flex:0 0 12px;border-bottom:1px solid #afb9aa}
 #athena-codex .ac-graph-branch button{border:1px solid #d8ddd4;border-radius:7px;padding:4px 8px;text-align:left;background:#f7f8f3;overflow-wrap:anywhere}
 #athena-codex .ac-graph-branch button:hover{background:#ecf0e7}
+
+#ac-research-question{margin:18px 0;padding:14px 16px;border:1px solid var(--ac-line,#ddd8ca);border-radius:10px;overflow-wrap:anywhere}
+#ac-research-question p{margin:6px 0;white-space:pre-wrap}
+#ac-research-question button{margin:6px 12px 0 0;text-decoration:underline}
+#ac-research-question button:disabled{opacity:.6;cursor:default}
