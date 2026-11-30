@@ -5,6 +5,7 @@ mod bot_cmd;
 mod migration_cmd;
 mod research_cmd;
 mod schedule_cmd;
+mod tool_cmd;
 
 use athena_core::{EngineError, Event, Provider};
 use athena_providers::{Ollama, OpenAiCompatible};
@@ -159,6 +160,13 @@ enum Command {
         #[command(subcommand)]
         command: bot_cmd::BotCommand,
     },
+    /// Read exact evidence editions and run bundled research tools.
+    Tool {
+        #[command(subcommand)]
+        command: tool_cmd::ToolCommand,
+    },
+    #[command(hide = true)]
+    InternalCsvMcp,
 }
 
 fn output_failed() -> EngineError {
@@ -208,6 +216,10 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
         Command::Schedule { command } => schedule_cmd::execute(command),
         Command::Research { command } => research_cmd::execute(command).await,
         Command::Bot { command } => bot_cmd::execute(command, configure).await,
+        Command::Tool { command } => tool_cmd::execute(command).await,
+        Command::InternalCsvMcp => {
+            athena_tooling::serve_csv_worker(io::stdin().lock(), io::stdout().lock())
+        }
         Command::Models => match configure()? {
             ConfiguredProvider::Ollama(provider) => write_json(&provider.models().await?),
             ConfiguredProvider::OpenAiCompatible(provider) => write_json(&provider.models().await?),

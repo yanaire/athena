@@ -13,6 +13,7 @@ athena-core = { path = "../athena-core" }
 athena-providers = { path = "../athena-providers" }
 athena-runtime = { path = "../athena-runtime" }
 athena-storage = { path = "../athena-storage" }
+athena-tooling = { path = "../athena-tooling" }
 clap = { version = "4", features = ["derive"] }
 serde = "1"
 schemars = "1"
