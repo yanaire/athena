@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-fn request(listener: &TcpListener, target: &str) -> (TcpStream, Vec<u8>) {
+pub(super) fn request(listener: &TcpListener, target: &str) -> (TcpStream, Vec<u8>) {
     let (stream, route, body) = request_any(listener);
     assert_eq!(route, target);
     (stream, body)
@@ -37,7 +37,7 @@ fn request_any(listener: &TcpListener) -> (TcpStream, String, Vec<u8>) {
     (stream, route, body)
 }
 
-fn reply(mut stream: TcpStream, body: &str) {
+pub(super) fn reply(mut stream: TcpStream, body: &str) {
     write!(
         stream,
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

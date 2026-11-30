@@ -77,7 +77,8 @@ pub fn compiler_name() -> Result<&'static str> {
     }
 }
 
-fn compile_tex(dir: &Path, engine: &str) -> Result<Vec<u8>> {
+fn compile_tex(dir: &Path, engine: &str, check: &dyn Fn() -> Result<()>) -> Result<Vec<u8>> {
+    check()?;
     let mut command = Command::new(engine);
     if engine == "tectonic" {
         command.args([
@@ -129,6 +130,11 @@ fn compile_tex(dir: &Path, engine: &str) -> Result<Vec<u8>> {
         })?;
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
+        if let Err(error) = check() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,
             Ok(Some(_)) => {
@@ -177,7 +183,23 @@ pub fn render(
     parent: &Path,
     compile: bool,
 ) -> Result<Rendered> {
-    render_with_draft(store, project, plan_version, sources, parent, compile, None)
+    render_with_draft(
+        store,
+        project,
+        plan_version,
+        sources,
+        parent,
+        RenderOptions {
+            compile,
+            check: &|| Ok(()),
+        },
+        None,
+    )
+}
+
+pub(crate) struct RenderOptions<'a> {
+    pub compile: bool,
+    pub check: &'a dyn Fn() -> Result<()>,
 }
 
 pub(crate) fn render_with_draft(
@@ -186,9 +208,11 @@ pub(crate) fn render_with_draft(
     plan_version: u64,
     sources: &[(&str, u64)],
     parent: &Path,
-    compile: bool,
+    options: RenderOptions<'_>,
     draft: Option<&Draft>,
 ) -> Result<Rendered> {
+    (options.check)()?;
+    let compile = options.compile;
     if sources.len() > 16 {
         return Err(invalid());
     }
@@ -421,7 +445,7 @@ This reproduces execution of the same numerical method on identical inputs. It d
     put(dir, &mut files, "verification_report.md", report.as_bytes())?;
     let compiler = compile.then(compiler_name).transpose()?;
     if let Some(engine) = compiler {
-        let pdf = compile_tex(dir, engine)?;
+        let pdf = compile_tex(dir, engine, options.check)?;
         files.insert(
             "manuscript.pdf".into(),
             json!({"sha256":format!("{:x}",Sha256::digest(&pdf)),"bytes":pdf.len()}),
@@ -437,6 +461,7 @@ This reproduces execution of the same numerical method on identical inputs. It d
     }
     let manifest = enc(&manifest)?;
     fs::write(dir.join("provenance.json"), &manifest).map_err(io)?;
+    (options.check)()?;
     Ok(Rendered {
         directory: out.keep(),
         compiled: compile,
@@ -447,6 +472,38 @@ This reproduces execution of the same numerical method on identical inputs. It d
 #[cfg(test)]
 mod tests {
     use super::draft_tex;
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_a_running_compiler_reaps_the_process() {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let compiler = dir.path().join("test-compiler");
+        let pid_file = dir.path().join("started");
+        fs::write(
+            &compiler,
+            b"#!/bin/sh\nprintf '%s' \"$$\" > started\nexec /bin/sleep 10\n",
+        )
+        .unwrap();
+        fs::set_permissions(&compiler, fs::Permissions::from_mode(0o700)).unwrap();
+        let error = compile_tex(dir.path(), compiler.to_str().unwrap(), &|| {
+            if pid_file.exists() {
+                return Err(EngineError::new("cancelled", "Stopped by operator."));
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error.code, "cancelled");
+        let pid = fs::read_to_string(pid_file).unwrap();
+        assert!(!Command::new("kill")
+            .args(["-0", &pid])
+            .output()
+            .unwrap()
+            .status
+            .success());
+        assert!(!dir.path().join("manuscript.pdf").exists());
+    }
 
     #[test]
     fn draft_markup_never_becomes_a_tex_instruction() {

@@ -24,3 +24,9 @@ CREATE TABLE IF NOT EXISTS desktop_model_bindings (
     project TEXT PRIMARY KEY REFERENCES desktop_projects(id),
     binding TEXT NOT NULL
 ) STRICT;
+
+-- Internal worker journals retain their runtime receipts outside the user's conversation list.
+CREATE TABLE IF NOT EXISTS desktop_internal_sessions (
+    session TEXT PRIMARY KEY REFERENCES desktop_sessions(session),
+    parent_run TEXT REFERENCES runs(run)
+) STRICT;

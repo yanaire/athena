@@ -512,6 +512,7 @@ impl NativeHost {
         after: u64,
         through: Option<u64>,
     ) -> Result<ReplayPage> {
+        self.store.require_visible_session(project, session)?;
         if let Some(archive) =
             self.store
                 .replay_pi_archive(project, session, after, through, REPLAY_PAGE_SIZE)?
@@ -524,8 +525,6 @@ impl NativeHost {
         }
         if through.is_none() {
             self.store.recover_session(project, session)?;
-        } else {
-            self.store.require_session(project, session)?;
         }
         let journal = self.store.journal();
         let latest = journal.last_seq(session)?;

@@ -634,6 +634,17 @@ pub async fn propose_with_provider(
     provider: &dyn Provider,
     cancel: &CancellationToken,
 ) -> Result<Status> {
+    propose_authorized(store, project, id, provider, cancel, |_, _| Ok(())).await
+}
+
+pub async fn propose_authorized(
+    store: &DesktopStore,
+    project: &str,
+    id: &str,
+    provider: &dyn Provider,
+    cancel: &CancellationToken,
+    authorize: impl Fn(&str, i64) -> Result<()>,
+) -> Result<Status> {
     let lease = Lease::take(store, project, id, "Propose numeric research")?;
     let state = status(store, project, id)?;
     if !matches!(state.phase, Phase::ProposalDue | Phase::NextAvailable) {
@@ -648,6 +659,7 @@ pub async fn propose_with_provider(
     }
     let number = state.iterations.len() + 1;
     let manifest = &state.manifest.data;
+    authorize(&manifest.planner.id, manifest.planner.revision)?;
     let pinned = &manifest.candidates[number - 1];
     let (candidate, plan) = trial::load_plan(store, project, pinned.version)?;
     if &candidate != pinned {
@@ -796,6 +808,17 @@ pub async fn advance_with_provider(
     provider: &dyn Provider,
     cancel: &CancellationToken,
 ) -> Result<Status> {
+    advance_authorized(store, project, id, provider, cancel, |_, _| Ok(())).await
+}
+
+pub async fn advance_authorized(
+    store: &DesktopStore,
+    project: &str,
+    id: &str,
+    provider: &dyn Provider,
+    cancel: &CancellationToken,
+    authorize: impl Fn(&str, i64) -> Result<()>,
+) -> Result<Status> {
     let before = status(store, project, id)?;
     if !needs_trial(&before)? {
         return Ok(before);
@@ -817,10 +840,14 @@ pub async fn advance_with_provider(
         .as_ref()
         .ok_or_else(|| invalid("Approval missing."))?;
     let input = &current.proposal.data.input;
-    let (candidate, _) = trial::load_plan(store, project, input.version)?;
+    let (candidate, plan) = trial::load_plan(store, project, input.version)?;
     if &candidate != input {
         return Err(invalid("The approved trial changed."));
     }
+    // The mission lease fixes the approved plan while checking its pinned participants.
+    authorize(&manifest.overall.id, manifest.overall.revision)?;
+    authorize(&plan.input.worker, plan.worker_revision)?;
+    authorize(&plan.input.reviewer, plan.reviewer_revision)?;
     // A crash after numeric completion must skip the provider and preserve the original receipts.
     let (plan, assessed) = match trial::assess(store, project, input.version) {
         Ok(completed) => completed,
@@ -1018,6 +1045,53 @@ mod tests {
             synthesis: None,
             synthesis_error: None,
         }
+    }
+
+    #[tokio::test]
+    async fn scoped_mission_checks_frozen_participants_before_contacting_the_provider() {
+        struct NoCalls;
+        #[async_trait::async_trait]
+        impl Provider for NoCalls {
+            fn id(&self) -> &str {
+                "ollama"
+            }
+            async fn stream(
+                &self,
+                _: &ModelRequest,
+                _: &mut (dyn FnMut(ModelDelta) -> Result<()> + Send),
+            ) -> Result<TurnEnd> {
+                panic!("Unapproved mission actor reached inference")
+            }
+        }
+        let (_root, store, id) = fixture(1);
+        let deny = |who: &str, revision: i64| {
+            assert_eq!(revision, 1);
+            if who == "planner" || who == "reviewer" {
+                return Err(error("research_scope", "Outside selected scope."));
+            }
+            Ok(())
+        };
+        let cancel = CancellationToken::new();
+        assert_eq!(
+            propose_authorized(&store, "study", &id, &NoCalls, &cancel, deny)
+                .await
+                .unwrap_err()
+                .code,
+            "research_scope"
+        );
+        assert_eq!(
+            status(&store, "study", &id).unwrap().phase,
+            Phase::ProposalDue
+        );
+        approved_round(&store, &id);
+        assert_eq!(
+            advance_authorized(&store, "study", &id, &NoCalls, &cancel, deny)
+                .await
+                .unwrap_err()
+                .code,
+            "research_scope"
+        );
+        assert_eq!(status(&store, "study", &id).unwrap().phase, Phase::Approved);
     }
 
     #[tokio::test]

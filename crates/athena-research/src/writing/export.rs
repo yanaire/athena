@@ -122,6 +122,28 @@ pub fn render(
     parent: &Path,
     compile: bool,
 ) -> Result<manuscript::Rendered, EngineError> {
+    render_checked(
+        store,
+        project,
+        name,
+        version,
+        parent,
+        manuscript::RenderOptions {
+            compile,
+            check: &|| Ok(()),
+        },
+    )
+}
+
+fn render_checked(
+    store: &DesktopStore,
+    project: &str,
+    name: &str,
+    version: u64,
+    parent: &Path,
+    options: manuscript::RenderOptions<'_>,
+) -> Result<manuscript::Rendered, EngineError> {
+    (options.check)()?;
     let (receipt, bytes) = store.publication(project, name, version)?;
     let record: FinalRecord = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     let id = &record.id;
@@ -260,7 +282,7 @@ pub fn render(
         plan.version,
         &bibliography,
         parent,
-        compile,
+        options,
         Some(&draft),
     )
 }
@@ -274,17 +296,27 @@ pub fn publish_bundle(
     decision: &crate::emg::Pin,
     compile: bool,
 ) -> Result<Vec<Receipt>, EngineError> {
+    publish_bundle_checked(store, project, decision, compile, &|| Ok(()))
+}
+
+pub fn publish_bundle_checked(
+    store: &DesktopStore,
+    project: &str,
+    decision: &crate::emg::Pin,
+    compile: bool,
+    check: &dyn Fn() -> Result<(), EngineError>,
+) -> Result<Vec<Receipt>, EngineError> {
     use athena_storage::publication::{Publication, MAX_PUBLICATION_BYTES};
     use sha2::{Digest, Sha256};
     let (decision, _) = decision.open(store, project)?;
     let tmp = tempfile::tempdir().map_err(|_| invalid())?;
-    let out = render(
+    let out = render_checked(
         store,
         project,
         &decision.name,
         decision.version,
         tmp.path(),
-        compile,
+        manuscript::RenderOptions { compile, check },
     )?;
     let stem = decision
         .name
@@ -298,6 +330,7 @@ pub fn publish_bundle(
     let entries = record["files"].as_object().ok_or_else(invalid)?;
     let mut owned = Vec::new();
     for (name, expected) in entries {
+        check()?;
         let path = std::path::Path::new(name);
         if path
             .components()
@@ -342,7 +375,7 @@ pub fn publish_bundle(
             bytes,
         })
         .collect::<Vec<_>>();
-    store.publish_bundle(project, None, &publications)
+    store.publish_bundle_checked(project, None, &publications, check)
 }
 
 #[cfg(test)]

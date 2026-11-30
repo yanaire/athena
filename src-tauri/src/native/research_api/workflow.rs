@@ -1,9 +1,8 @@
 //! Operator-initiated workflows scoped to the selected native conversation.
 use super::super::{emit_to_native, host, NativeHost, Reservation, Result, WINDOW};
+use crate::native::team::{ResearchScope, Scope};
 use athena_core::EngineError;
 use athena_research::{
-    budget::WorkflowLimits,
-    discovery,
     emg::{self, Hypothesis, Pin},
     mission, trial, writing,
 };
@@ -66,6 +65,23 @@ pub(in crate::native) fn start(
     require_selection(&owner.store, project, session)?;
     let task = owner.reserve(session)?;
     let event = owner.store.journal().begin_run(session, &task.run, label)?;
+    emit_to_native(app.clone())(project, &event);
+    Ok(task)
+}
+
+fn start_scoped(
+    app: &AppHandle,
+    owner: &std::sync::Arc<NativeHost>,
+    project: &str,
+    session: &str,
+    label: &str,
+    scope: &ResearchScope,
+    slots: usize,
+) -> Result<Reservation> {
+    require_selection(&owner.store, project, session)?;
+    scope.recheck(owner, project, session)?;
+    let task = owner.reserve_with_slots(session, slots)?;
+    let event = scope.begin_run(&owner.store, project, session, &task.run, label)?;
     emit_to_native(app.clone())(project, &event);
     Ok(task)
 }
@@ -323,6 +339,13 @@ fn research_prompt<'a>(goal: Option<&'a str>, fallback: &'a str) -> Result<&'a s
     Ok(prompt)
 }
 
+#[path = "emg_tasks.rs"]
+mod emg_tasks;
+#[path = "paper_tasks.rs"]
+mod paper_tasks;
+
+// Keep the existing named IPC parameters so earlier clients can omit the collaboration scope.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn native_emg_analyze(
     app: AppHandle,
@@ -332,6 +355,7 @@ pub(crate) async fn native_emg_analyze(
     synthetic: bool,
     literature_query: Option<String>,
     user_goal: Option<String>,
+    scope: Option<super::super::team::Scope>,
 ) -> Result<EmgResult> {
     let goal = research_prompt(
         user_goal.as_deref(),
@@ -339,6 +363,7 @@ pub(crate) async fn native_emg_analyze(
     )?;
     let owner = host(&app)?;
     require_selection(&owner.store, &project_id, &session_id)?;
+    owner.research_scope(&project_id, &session_id, scope.as_ref())?;
     if source.open(&owner.store, &project_id)?.0.media_type != "text/csv" {
         return Err(EngineError::new(
             "invalid_emg",
@@ -358,7 +383,37 @@ pub(crate) async fn native_emg_analyze(
         )
         .await?;
     }
-    let task = start(&app, &owner, &project_id, &session_id, goal)?;
+    if scope.is_none() {
+        // Previous IPC clients could start an operator study before opening the team registry.
+        require_selection(&owner.store, &project_id, &session_id)?;
+        owner.store.ensure_default_team(&project_id)?;
+    }
+    let scope = owner.research_scope(&project_id, &session_id, scope.as_ref())?;
+    let chief;
+    let lead = match &scope.lead {
+        Some(profile) => profile,
+        None => {
+            chief = owner.store.bot(&project_id, "chief")?;
+            &chief
+        }
+    };
+    if !lead.enabled {
+        return Err(EngineError::new(
+            "bot_disabled",
+            "The research lead is disabled.",
+        ));
+    }
+    let concurrent_tools = 1 + usize::from(literature_query.is_some());
+    let task = start_scoped(
+        &app,
+        &owner,
+        &project_id,
+        &session_id,
+        goal,
+        &scope,
+        concurrent_tools,
+    )?;
+    let deadline = tokio::time::Instant::now() + scope.timeout;
     let result = async {
         let stage = owner.store.journal().record_event(
             &session_id,
@@ -367,38 +422,37 @@ pub(crate) async fn native_emg_analyze(
             &json!({"stage":"emg_analysis","source":source}),
         )?;
         emit_to_native(app.clone())(&project_id, &stage);
-        let reader = owner.clone();
-        let project = project_id.clone();
-        let compute = tauri::async_runtime::spawn_blocking(move || {
-            emg::analyze(&reader.store, &project, &source, synthetic)
-        });
-        let search = async {
-            let query = literature_query?;
-            let creds = discovery::Credentials {
-                contact: None,
-                openalex_key: None,
-                semantic_key: None,
-            };
-            let lookup = discovery::search_and_publish(
-                &owner.store,
-                &project_id,
-                "crossref",
-                &query,
-                5,
-                creds,
-            );
-            Some(tokio::select! {
-                result=lookup=>match result{
-                    Ok((receipt,records))=>json!({"receipt":receipt,"count":records.papers.len()}),
-                    Err(error)=>json!({"error":error}),
-                },
-                ()=task.cancel.cancelled()=>json!({"error":{"code":"cancelled"}}),
-            })
+        let emit = |event: &athena_core::Event| emit_to_native(app.clone())(&project_id, event);
+        let parent = emg_tasks::Parent {
+            store: &owner.store,
+            project: &project_id,
+            session: &session_id,
+            run: &task.run,
+            emit: &emit,
         };
-        let (data, literature) = tokio::join!(compute, search);
-        let analysis = data.map_err(|_| {
-            EngineError::new("analysis_failed", "The EMG analysis worker stopped.")
-        })??;
+        let analysis_job = emg_tasks::Task::start(
+            &parent,
+            lead,
+            scope.delegate("data-analyst"),
+            emg_tasks::Operation::EmgAnalysis,
+        )?;
+        let literature_job = if let Some(query) = literature_query {
+            let job = emg_tasks::Task::start(
+                &parent,
+                lead,
+                scope.delegate("paper-explorer"),
+                emg_tasks::Operation::LiteratureSearch,
+            )?;
+            Some((query, job))
+        } else {
+            None
+        };
+        let (analysis, literature) = tokio::join!(
+            analysis_job.measure(&task, source, synthetic, deadline),
+            emg_tasks::search_literature(literature_job, &task, deadline)
+        );
+        let analysis = analysis?;
+        let literature = literature?;
         Ok(EmgResult {
             analysis,
             literature,
@@ -471,11 +525,12 @@ pub(crate) async fn native_numeric_mission(
     action: MissionAction,
     timeout_seconds: Option<u64>,
     max_tokens: Option<u64>,
+    scope: Option<Scope>,
 ) -> Result<Value> {
-    let limits = WorkflowLimits::new(timeout_seconds.unwrap_or(600), max_tokens.unwrap_or(16_384))?;
     let owner = host(&app)?;
     let project = project_id.as_str();
     require_selection(&owner.store, project, &session_id)?;
+    owner.require_research_session_actor(project, &session_id, scope.as_ref())?;
     match &action {
         MissionAction::Status { mission: id } => {
             return encode(&mission::status(&owner.store, project, id)?)
@@ -492,13 +547,17 @@ pub(crate) async fn native_numeric_mission(
         }
         _ => {}
     }
+    let approved = owner.research_scope(project, &session_id, scope.as_ref())?;
+    let limits = approved.for_inference(&owner, timeout_seconds, max_tokens, 600)?;
     let provider = limits.bind(owner.local_research()?);
-    let task = start(
+    let task = start_scoped(
         &app,
         &owner,
         project,
         &session_id,
         "Research mission action",
+        &approved,
+        1,
     )?;
     let stage = if matches!(&action, MissionAction::PlanEmg(_)) {
         WorkflowStage::Plan
@@ -509,6 +568,8 @@ pub(crate) async fn native_numeric_mission(
         let store = &owner.store;
         match action {
             MissionAction::PlanEmg(data) => {
+                approved.require_actor(&data.worker, None)?;
+                approved.require_actor(&data.reviewer, None)?;
                 let (model, _) = owner.session_model(project, &session_id)?;
                 encode(&emg::make_plan(store, project, &model, data)?)
             }
@@ -530,6 +591,13 @@ pub(crate) async fn native_numeric_mission(
                     .iter()
                     .map(|p| plan_version(store, project, p))
                     .collect::<Result<Vec<_>>>()?;
+                approved.require_actor(&overall, None)?;
+                approved.require_actor(&planner, None)?;
+                for version in &versions {
+                    let (_, plan) = trial::load_plan(store, project, *version)?;
+                    approved.require_actor(&plan.input.worker, Some(plan.worker_revision))?;
+                    approved.require_actor(&plan.input.reviewer, Some(plan.reviewer_revision))?;
+                }
                 let id = mission::create(
                     store,
                     project,
@@ -550,8 +618,15 @@ pub(crate) async fn native_numeric_mission(
                 )?;
                 emit_to_native(app.clone())(project, &event);
                 encode(
-                    &mission::propose_with_provider(store, project, &id, &provider, &task.cancel)
-                        .await?,
+                    &mission::propose_authorized(
+                        store,
+                        project,
+                        &id,
+                        &provider,
+                        &task.cancel,
+                        |id, revision| approved.require_actor(id, Some(revision)),
+                    )
+                    .await?,
                 )
             }
             MissionAction::Approve {
@@ -566,12 +641,26 @@ pub(crate) async fn native_numeric_mission(
                 &note,
             )?),
             MissionAction::Run { mission: id } => encode(
-                &mission::advance_with_provider(store, project, &id, &provider, &task.cancel)
-                    .await?,
+                &mission::advance_authorized(
+                    store,
+                    project,
+                    &id,
+                    &provider,
+                    &task.cancel,
+                    |id, revision| approved.require_actor(id, Some(revision)),
+                )
+                .await?,
             ),
             MissionAction::Next { mission: id } => encode(
-                &mission::propose_with_provider(store, project, &id, &provider, &task.cancel)
-                    .await?,
+                &mission::propose_authorized(
+                    store,
+                    project,
+                    &id,
+                    &provider,
+                    &task.cancel,
+                    |id, revision| approved.require_actor(id, Some(revision)),
+                )
+                .await?,
             ),
             MissionAction::Status { .. } | MissionAction::Stop { .. } => unreachable!(),
         }
@@ -604,15 +693,23 @@ pub(crate) async fn native_paper_write(
     timeout_seconds: Option<u64>,
     max_tokens: Option<u64>,
     user_goal: Option<String>,
+    scope: Option<Scope>,
 ) -> Result<writing::Output> {
     let goal = research_prompt(
         user_goal.as_deref(),
         "Write and independently review the selected research plan",
     )?;
-    let limits = WorkflowLimits::new(timeout_seconds.unwrap_or(300), max_tokens.unwrap_or(16_384))?;
     let owner = host(&app)?;
     let project = &project_id;
     require_selection(&owner.store, project, &session_id)?;
+    let approved = owner.research_scope(project, &session_id, scope.as_ref())?;
+    let limits = approved.for_inference(&owner, timeout_seconds, max_tokens, 300)?;
+    for actor in [&planner, &writer, &reviewer]
+        .into_iter()
+        .chain(plotter.as_ref())
+    {
+        approved.require_actor(actor, None)?;
+    }
     let version = plan_version(&owner.store, project, &plan)?;
     if sources.len() > 8 {
         return Err(EngineError::new(
@@ -627,8 +724,16 @@ pub(crate) async fn native_paper_write(
     }
     let provider = limits.bind(owner.local_research()?);
     let (model, _) = owner.session_model(project, &session_id)?;
-    let task = start(&app, &owner, project, &session_id, goal)?;
-    let result = writing::orchestrate(
+    let task = start_scoped(&app, &owner, project, &session_id, goal, &approved, 1)?;
+    let emit = |event: &athena_core::Event| emit_to_native(app.clone())(project, event);
+    let parent = emg_tasks::Parent {
+        store: &owner.store,
+        project,
+        session: &session_id,
+        run: &task.run,
+        emit: &emit,
+    };
+    let result = writing::orchestrate_observed(
         &owner.store,
         &provider,
         writing::Input {
@@ -645,6 +750,8 @@ pub(crate) async fn native_paper_write(
             revise_on_rejection,
         },
         task.cancel.clone(),
+        |id, revision| approved.require_actor(id, Some(revision)),
+        &|stage, update| paper_tasks::record(&parent, &plan, approved.lead_id(), stage, update),
     )
     .await;
     finish_stage(
@@ -669,23 +776,49 @@ pub(crate) async fn native_paper_export(
     session_id: String,
     receipt: Pin,
     compile: bool,
+    scope: Option<Scope>,
 ) -> Result<Exported> {
     let owner = host(&app)?;
     require_selection(&owner.store, &project_id, &session_id)?;
+    let approved = owner.research_scope(&project_id, &session_id, scope.as_ref())?;
     receipt.open(&owner.store, &project_id)?;
     if compile {
         confirm(&app,format!("Compile the reviewed edition {}@{} with the configured local {} executable?\nSHA-256: {}",receipt.name,receipt.version,athena_research::manuscript::compiler_name()?,receipt.sha256)).await?;
     }
-    let task = start(
+    let task = start_scoped(
         &app,
         &owner,
         &project_id,
         &session_id,
         "Export the selected reviewed manuscript edition",
+        &approved,
+        1,
     )?;
     let project = project_id.clone();
+    let cancel = task.cancel.clone();
+    let deadline = std::time::Instant::now() + approved.timeout;
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let files = writing::export::publish_bundle(&owner.store, &project, &receipt, compile)?;
+        let files = writing::export::publish_bundle_checked(
+            &owner.store,
+            &project,
+            &receipt,
+            compile,
+            &|| {
+                if cancel.is_cancelled() {
+                    return Err(EngineError::new(
+                        "cancelled",
+                        "Manuscript export was cancelled.",
+                    ));
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(EngineError::new(
+                        "timeout",
+                        "The manuscript export reached its time limit.",
+                    ));
+                }
+                Ok(())
+            },
+        )?;
         Ok(Exported { files })
     })
     .await

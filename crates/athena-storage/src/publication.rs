@@ -187,6 +187,18 @@ impl DesktopStore {
         producer: Option<(&str, &str)>,
         editions: &[Publication<'_>],
     ) -> Result<Vec<Receipt>> {
+        self.publish_bundle_checked(project, producer, editions, || Ok(()))
+    }
+
+    /// Check the caller's cancellation/deadline inside the write transaction.
+    /// This callback must not access the store.
+    pub fn publish_bundle_checked(
+        &self,
+        project: &str,
+        producer: Option<(&str, &str)>,
+        editions: &[Publication<'_>],
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<Vec<Receipt>> {
         if !(1..=32).contains(&editions.len()) {
             return Err(invalid());
         }
@@ -226,6 +238,7 @@ impl DesktopStore {
                 bytes,
             )?);
         }
+        before_commit()?;
         tx.commit().map_err(sql_error)?;
         Ok(receipts)
     }

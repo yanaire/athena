@@ -221,11 +221,24 @@ pub fn analyze(
     input: &Pin,
     synthetic: bool,
 ) -> Result<Output> {
+    analyze_while(store, project, input, synthetic, || Ok(()))
+}
+
+/// Check the owning host's deadline and cancellation before committing any measured editions.
+pub fn analyze_while(
+    store: &DesktopStore,
+    project: &str,
+    input: &Pin,
+    synthetic: bool,
+    active: impl Fn() -> Result<()>,
+) -> Result<Output> {
+    active()?;
     let (input, bytes) = input.open(store, project)?;
     if input.media_type != "text/csv" {
         return Err(invalid("Select a registered text/csv edition."));
     }
     let measurement = measure(input.clone(), &bytes, synthetic)?;
+    active()?;
     let mut summary = format!("EMG time-domain measurements ({} data). RMS in mV, per condition. No filtering or baseline subtraction.\n", kind(synthetic));
     let mut csv = String::from("condition,window_index,window_samples,rms_mv\n");
     let max = measurement
@@ -286,8 +299,9 @@ pub fn analyze(
             bytes: csv.as_bytes(),
         },
     ];
+    active()?;
     let [metrics, figure, verification, summary, windows] = store
-        .publish_bundle(project, None, &editions)?
+        .publish_bundle_checked(project, None, &editions, active)?
         .try_into()
         .map_err(|_| invalid("Missing EMG publication."))?;
     Ok(Output {

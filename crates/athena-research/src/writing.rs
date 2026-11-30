@@ -1,10 +1,12 @@
 //! Staged writing over frozen trial receipts and project literature editions.
 pub mod export;
 pub(crate) mod plot;
+pub mod progress;
 use crate::{discovery::Search, trial};
 use athena_core::{EngineError, Provider, Role};
 use athena_runtime::{run_bot_isolated, BotRunInput, CancellationToken, Limits};
 use athena_storage::{publication::Receipt, BotDispatch, BotProfile, BotRole, DesktopStore};
+use progress::{Observer, Progress};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, time::Duration};
@@ -64,6 +66,19 @@ enum Stage {
 }
 
 impl Stage {
+    fn operation(self) -> &'static str {
+        match self {
+            Self::Outline => "paper_outline",
+            Self::Plot => "paper_plot",
+            Self::Literature => "paper_literature",
+            Self::Draft => "paper_draft",
+            Self::Refine => "paper_refine",
+            Self::Review => "paper_review",
+            Self::Revision => "paper_revision",
+            Self::ReviewRevision => "paper_review_revision",
+        }
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Outline => "outline",
@@ -286,6 +301,7 @@ impl Workflow<'_> {
         stage: Stage,
         bot: &BotProfile,
         prior: &[(Receipt, String)],
+        progress: &mut Progress<'_>,
     ) -> Result<(StageReceipt, Option<String>)> {
         let mut receipt = StageReceipt {
             stage,
@@ -356,7 +372,9 @@ impl Workflow<'_> {
             max_context_bytes: 64 * 1024,
             timeout: remaining.min(Duration::from_secs(90)),
         };
-        if let Err(error) = run_bot_isolated(
+        let child = self.cancel.child_token();
+        let mut admission_error = None;
+        let outcome = run_bot_isolated(
             self.store,
             self.provider,
             BotRunInput {
@@ -367,11 +385,21 @@ impl Workflow<'_> {
                 model: self.input.model,
             },
             &limits,
-            self.cancel.child_token(),
-            |_| {},
+            child.clone(),
+            |event| {
+                if event.kind == "run.started" {
+                    if let Err(error) = progress.admit(&receipt, event) {
+                        admission_error = Some(error);
+                        child.cancel();
+                    }
+                }
+            },
         )
-        .await
-        {
+        .await;
+        if let Some(error) = admission_error {
+            return Err(error);
+        }
+        if let Err(error) = outcome {
             receipt.error = Some(error.code);
             return Ok((receipt, None));
         }
@@ -475,6 +503,27 @@ pub async fn orchestrate(
     input: Input<'_>,
     cancel: CancellationToken,
 ) -> Result<Output> {
+    orchestrate_authorized(store, provider, input, cancel, |_, _| Ok(())).await
+}
+
+pub async fn orchestrate_authorized(
+    store: &DesktopStore,
+    provider: &dyn Provider,
+    input: Input<'_>,
+    cancel: CancellationToken,
+    authorize: impl Fn(&str, i64) -> Result<()>,
+) -> Result<Output> {
+    orchestrate_observed(store, provider, input, cancel, authorize, &|_, _| Ok(())).await
+}
+
+pub async fn orchestrate_observed(
+    store: &DesktopStore,
+    provider: &dyn Provider,
+    input: Input<'_>,
+    cancel: CancellationToken,
+    authorize: impl Fn(&str, i64) -> Result<()>,
+    observer: &Observer<'_>,
+) -> Result<Output> {
     if provider.id() != "ollama" {
         return Err(invalid("Paper stages use the local Ollama adapter."));
     }
@@ -499,6 +548,12 @@ pub async fn orchestrate(
         .plotter
         .map(|id| store.bot(input.project, id))
         .transpose()?;
+    for bot in [&planner, &writer, &reviewer]
+        .into_iter()
+        .chain(plotter.as_ref())
+    {
+        authorize(&bot.id, bot.revision)?;
+    }
     if plotter.as_ref().is_some_and(|bot| {
         !bot.enabled
             || bot.role != BotRole::Worker
@@ -585,27 +640,46 @@ pub async fn orchestrate(
         {
             break;
         }
-        let (mut receipt, text) = workflow.stage(stage, actor, &generated).await?;
+        let mut progress = Progress::new(observer);
+        let (mut receipt, text) = match workflow
+            .stage(stage, actor, &generated, &mut progress)
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                progress.fail(error.code)?;
+                return Err(error);
+            }
+        };
         if let (Some(draft), Some(text)) = (receipt.artifact.clone(), text) {
+            let mut editorial_status = None;
             match stage {
                 Stage::Plot => {
                     let Some(view) = plot::selection(&text) else {
                         reason = "invalid_plot_specification";
+                        progress.fail(reason)?;
                         receipt.error = Some(reason);
                         stage_receipts.push(receipt);
                         break;
                     };
                     let svg = plot::render(view, &plan.input.values, &plan.input.units);
-                    let figure = store.publish(
+                    let figure = match store.publish(
                         input.project,
                         &format!("{id}-figure.svg"),
                         "image/svg+xml",
                         Some((&receipt.session, &receipt.run)),
                         svg.as_bytes(),
-                    )?;
+                    ) {
+                        Ok(figure) => figure,
+                        Err(error) => {
+                            progress.fail(error.code)?;
+                            return Err(error);
+                        }
+                    };
                     workflow.shared["figure"] = json!({"view":view,"source":review.input,"plot_spec":draft,
                         "figure":figure,"count":plan.input.values.len(),"units":plan.input.units,
                         "sample_index_and_value_in_plot_order":plot::points(view,&plan.input.values)});
+                    progress.complete(&[draft, figure.clone()], None)?;
                     workflow.figure = Some(figure);
                     stage_receipts.push(receipt);
                     continue;
@@ -616,6 +690,7 @@ pub async fn orchestrate(
                 Stage::Review | Stage::ReviewRevision => {
                     let (material, prose) = &generated[stage_parents(stage)[0]];
                     (status, reason) = decide(prose, &text, &allowed);
+                    editorial_status = Some(status);
                     reviewed_draft = Some(material.clone());
                     decisions.push(
                         json!({"draft":material, "review":draft, "status":status, "reason":reason}),
@@ -623,11 +698,13 @@ pub async fn orchestrate(
                 }
                 _ => {}
             }
+            progress.complete(std::slice::from_ref(&draft), editorial_status)?;
             generated.push((draft, text));
             stage_receipts.push(receipt);
         } else {
             status = Status::Incomplete;
             reason = receipt.error.unwrap_or("stage_incomplete");
+            progress.fail(reason)?;
             stage_receipts.push(receipt);
             break;
         }
@@ -788,9 +865,27 @@ mod tests {
                 .unwrap();
             stages.push((receipt, text.into()));
         }
+        let emitted = Mutex::new(Vec::new());
+        let observer = |task: &progress::StageTask, update: progress::StageUpdate<'_>| {
+            if matches!(update, progress::StageUpdate::Started { .. }) {
+                let admitted = store.bot_run("project", &task.session, &task.run)?;
+                assert_eq!(admitted.bot_id, actor.id);
+                assert_eq!(admitted.bot_revision, task.revision);
+                assert_eq!(admitted.task_id, task.task);
+                emitted.lock().unwrap().push(task.operation);
+            }
+            Ok(())
+        };
+        let mut progress = Progress::new(&observer);
         let (receipt, result) = workflow
-            .stage(Stage::Review, &actor, &stages)
+            .stage(Stage::Review, &actor, &stages, &mut progress)
             .await
+            .unwrap();
+        progress
+            .complete(
+                std::slice::from_ref(receipt.artifact.as_ref().unwrap()),
+                Some(Status::Rejected),
+            )
             .unwrap();
         assert_eq!(receipt.parents, [stages[3].0.clone()]);
         assert!(result.unwrap().contains("reject"));
@@ -809,12 +904,49 @@ mod tests {
             stages.push((edition, text.to_string()));
         }
         let (second, _) = workflow
-            .stage(Stage::ReviewRevision, &actor, &stages)
+            .stage(Stage::ReviewRevision, &actor, &stages, &mut progress)
             .await
             .unwrap();
+        progress
+            .complete(
+                std::slice::from_ref(second.artifact.as_ref().unwrap()),
+                Some(Status::Rejected),
+            )
+            .unwrap();
+        assert_eq!(
+            *emitted.lock().unwrap(),
+            ["paper_review", "paper_review_revision"]
+        );
         assert_ne!(second.session, receipt.session);
         assert_eq!(second.parents, [stages[5].0.clone()]);
+        // Failure to publish the parent start must stop this child before inference.
+        let reject_start = |_: &progress::StageTask, update: progress::StageUpdate<'_>| {
+            assert!(matches!(update, progress::StageUpdate::Started { .. }));
+            Err(EngineError::new(
+                "test_write_failed",
+                "Cannot record stage.",
+            ))
+        };
+        let failed = workflow
+            .stage(
+                Stage::Outline,
+                &actor,
+                &[],
+                &mut Progress::new(&reject_start),
+            )
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(failed.code, "test_write_failed");
+        assert_eq!(
+            store
+                .bot_run("project", "paper-test-outline", "paper-test-outline-run")
+                .unwrap()
+                .state,
+            "run.cancelled"
+        );
         let requests = provider.0.lock().unwrap();
+        assert_eq!(requests.len(), 2);
         let second_wire = serde_json::to_string(&requests[1].messages).unwrap();
         assert!(second_wire.contains("Corrected draft [E1]."));
         assert!(

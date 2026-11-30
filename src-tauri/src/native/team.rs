@@ -7,6 +7,9 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 use tauri::AppHandle;
 use uuid::Uuid;
 
+mod research_scope;
+pub(super) use research_scope::ResearchScope;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MemberInput {

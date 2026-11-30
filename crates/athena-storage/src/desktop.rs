@@ -112,15 +112,53 @@ impl DesktopStore {
         })
     }
 
-    /// Create a scoped child conversation without changing the desktop selection.
+    /// Create a worker journal without adding it to the user's conversation list.
     pub fn create_detached_session(&self, project: &str, session: &str, name: &str) -> Result<()> {
+        self.create_internal_session(project, session, name, None)
+    }
+
+    /// Reserve a private worker journal for one active research command in this project.
+    pub fn create_research_tool_session(
+        &self,
+        project: &str,
+        session: &str,
+        parent_run: &str,
+    ) -> Result<()> {
+        self.create_internal_session(project, session, "Research tool task", Some(parent_run))
+    }
+
+    fn create_internal_session(
+        &self,
+        project: &str,
+        session: &str,
+        name: &str,
+        parent_run: Option<&str>,
+    ) -> Result<()> {
         let name = checked_name(name)?;
-        let mut state = self.0.state()?;
+        let mut state = self.journal().state()?;
         let tx = state
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
+        if let Some(parent) = parent_run {
+            let active: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs r JOIN desktop_sessions s ON s.session=r.session
+                 WHERE r.run=?1 AND r.state='running' AND s.project=?2)",
+                params![parent, project], |row| row.get(0),
+            ).map_err(sql_error)?;
+            if !active {
+                return Err(EngineError::new(
+                    "invalid_research_parent",
+                    "The research run is unavailable in this project.",
+                ));
+            }
+        }
         insert_session(&tx, project, session, name)?;
+        tx.execute(
+            "INSERT INTO desktop_internal_sessions(session,parent_run) VALUES (?1,?2)",
+            params![session, parent_run],
+        )
+        .map_err(sql_error)?;
         tx.commit().map_err(sql_error)
     }
 
@@ -193,8 +231,26 @@ impl DesktopStore {
         Ok(())
     }
 
+    pub fn require_visible_session(&self, project: &str, session: &str) -> Result<()> {
+        let visible: bool = self
+            .journal()
+            .state()?
+            .db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM desktop_sessions s WHERE s.project=?1 AND s.session=?2
+             AND NOT EXISTS(SELECT 1 FROM desktop_internal_sessions i WHERE i.session=s.session))",
+                params![project, session],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !visible {
+            return Err(missing_session());
+        }
+        Ok(())
+    }
+
     pub fn require_writable_session(&self, project: &str, session: &str) -> Result<()> {
-        self.require_session(project, session)?;
+        self.require_visible_session(project, session)?;
         let state = self.0.state()?;
         super::migration::pi_archive::require_writable(&state.db, session)
     }
@@ -355,7 +411,8 @@ fn select_session(tx: &Transaction<'_>, project: &str, session: &str) -> Result<
     let updated = tx
         .execute(
             "UPDATE desktop_projects SET active_session=?2 WHERE id=?1
-             AND EXISTS (SELECT 1 FROM desktop_sessions WHERE project=?1 AND session=?2)",
+             AND EXISTS (SELECT 1 FROM desktop_sessions WHERE project=?1 AND session=?2)
+             AND NOT EXISTS (SELECT 1 FROM desktop_internal_sessions WHERE session=?2)",
             params![project, session],
         )
         .map_err(sql_error)?;
@@ -410,7 +467,8 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
         .collect::<rusqlite::Result<_>>()
         .map_err(sql_error)?;
     let mut sessions = tx
-        .prepare("SELECT s.session,s.project,s.name,b.bot FROM desktop_sessions s LEFT JOIN bot_sessions b ON b.project=s.project AND b.session=s.session WHERE s.project=?1 ORDER BY s.seq")
+        .prepare("SELECT s.session,s.project,s.name,b.bot FROM desktop_sessions s LEFT JOIN bot_sessions b ON b.project=s.project AND b.session=s.session WHERE s.project=?1
+            AND NOT EXISTS (SELECT 1 FROM desktop_internal_sessions t WHERE t.session=s.session) ORDER BY s.seq")
         .map_err(sql_error)?;
     let sessions = sessions
         .query_map([&selected_project_id], |row| {

@@ -271,16 +271,35 @@ pub async fn search_and_publish(
     limit: usize,
     credentials: Credentials<'_>,
 ) -> Result<(athena_storage::publication::Receipt, Search)> {
+    search_and_publish_checked(store, project, provider, query, limit, credentials, || {
+        Ok(())
+    })
+    .await
+}
+
+/// Publish the fetched metadata only while the initiating command still permits the operation.
+pub async fn search_and_publish_checked(
+    store: &athena_storage::DesktopStore,
+    project: &str,
+    provider: &str,
+    query: &str,
+    limit: usize,
+    credentials: Credentials<'_>,
+    before_commit: impl FnOnce() -> Result<()>,
+) -> Result<(athena_storage::publication::Receipt, Search)> {
     store.require_project(project)?;
     let data = search(provider, query, limit, credentials).await?;
     let bytes = serde_json::to_vec(&data).map_err(|_| malformed())?;
-    let receipt = store.publish(
-        project,
-        &format!("discovery-{provider}.json"),
-        "application/json",
-        None,
-        &bytes,
-    )?;
+    let name = format!("discovery-{provider}.json");
+    let edition = athena_storage::publication::Publication {
+        name: &name,
+        media_type: "application/json",
+        bytes: &bytes,
+    };
+    let [receipt] = store
+        .publish_bundle_checked(project, None, &[edition], before_commit)?
+        .try_into()
+        .map_err(|_| malformed())?;
     Ok((receipt, data))
 }
 
