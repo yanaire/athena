@@ -27,6 +27,9 @@ pub(super) enum PaperCommand {
         writer: String,
         #[arg(long)]
         reviewer: String,
+        /// After a rejected review, run one revision and a fresh independent review on the same evidence.
+        #[arg(long)]
+        revise_on_rejection: bool,
         /// Pinned discovery or text evidence edition in name@version form.
         #[arg(long)]
         source_edition: Vec<String>,
@@ -61,6 +64,7 @@ pub(super) async fn execute(
             reviewer,
             source_edition,
             timeout_seconds,
+            revise_on_rejection,
         } => {
             let sources = source_edition
                 .iter()
@@ -88,6 +92,7 @@ pub(super) async fn execute(
                     reviewer: &reviewer,
                     sources: &sources,
                     timeout: Duration::from_secs(timeout_seconds),
+                    revise_on_rejection,
                 },
                 cancel,
             )

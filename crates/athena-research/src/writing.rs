@@ -24,6 +24,7 @@ pub struct Input<'a> {
     pub reviewer: &'a str,
     pub sources: &'a [(&'a str, u64)],
     pub timeout: Duration,
+    pub revise_on_rejection: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -52,6 +53,8 @@ enum Stage {
     Draft,
     Refine,
     Review,
+    Revision,
+    ReviewRevision,
 }
 
 impl Stage {
@@ -62,6 +65,8 @@ impl Stage {
             Self::Draft => "draft",
             Self::Refine => "refine",
             Self::Review => "review",
+            Self::Revision => "revision",
+            Self::ReviewRevision => "review_revision",
         }
     }
 
@@ -71,7 +76,8 @@ impl Stage {
             Self::Literature => "Write a literature and evidence index of at most 150 words from the supplied entries and outline. Cite each source discussed using its [E#] label. Describe what each source edition actually contains and which claims need fuller evidence.",
             Self::Draft => "Write a scientific manuscript of at most 220 words in paragraphs with Introduction, Methods, Results and Discussion. Use supplied source and result labels such as [E1]. State the study scope and limitations. Restrict numerical claims to the measurements in E1.",
             Self::Refine => "Revise the supplied draft for clarity and attribution in at most 220 words. Preserve the exact measured results from E1 and cite the supporting evidence labels. Submit the revised paper in paragraphs.",
-            Self::Review => "Independently review the supplied refined draft against the evidence. Check actual numerical and source support. Output one JSON object with fields verdict (either reject or send_to_human), checked (array of evidence labels such as E1), and issues (array of strings). Reject unsupported claims or citations.",
+            Self::Revision => "Revise the rejected manuscript in at most 220 words. Compare the original draft and reviewer issues against the frozen evidence. Correct every unsupported claim you can identify. Preserve the exact measurement, cite [E1], and identify unresolved limits.",
+            Self::Review | Self::ReviewRevision => "Independently review the supplied refined draft against the evidence. Check actual numerical and source support. Output one JSON object with fields verdict (either reject or send_to_human), checked (array of evidence labels such as E1), and issues (array of strings). Reject unsupported claims or citations.",
         }
     }
 }
@@ -250,6 +256,8 @@ fn stage_parents(stage: Stage) -> &'static [usize] {
         Stage::Draft => &[0, 1],
         Stage::Refine => &[1, 2],
         Stage::Review => &[3],
+        Stage::Revision => &[3, 4],
+        Stage::ReviewRevision => &[5],
     }
 }
 
@@ -291,7 +299,14 @@ impl Workflow<'_> {
             return Ok((receipt, None));
         }
         let mut material = Vec::new();
-        let labels = ["outline", "literature", "draft", "refined draft"];
+        let labels = [
+            "outline",
+            "literature",
+            "draft",
+            "refined draft",
+            "review",
+            "revised draft",
+        ];
         for &parent in stage_parents(stage) {
             receipt.parents.push(prior[parent].0.clone());
             material.push(json!({"stage":labels[parent],"text":prior[parent].1}));
@@ -491,7 +506,7 @@ pub async fn orchestrate(
         &json!({
             "title":input.title,"plan":plan,"assessment":review,"sources":sources.editions,
             "planner":{"id":planner.id,"revision":planner.revision},"writer":{"id":writer.id,"revision":writer.revision},
-        "reviewer":{"id":reviewer.id,"revision":reviewer.revision},"model":input.model,"provider":provider.id()
+        "reviewer":{"id":reviewer.id,"revision":reviewer.revision},"revise_on_rejection":input.revise_on_rejection,"model":input.model,"provider":provider.id()
         }),
     )?;
     let evidence = publish(
@@ -516,43 +531,61 @@ pub async fn orchestrate(
     let mut generated = Vec::new();
     let mut status = Status::Incomplete;
     let mut reason = "stage_incomplete";
+    let mut allowed: BTreeSet<_> = sources
+        .index
+        .iter()
+        .map(|entry| entry.label.as_str())
+        .collect();
+    allowed.insert("E1");
+    let mut latest_draft = None;
+    let mut reviewed_draft = None;
+    let mut decisions = Vec::new();
     for (stage, actor) in [
         (Stage::Outline, &planner),
         (Stage::Literature, &planner),
         (Stage::Draft, &writer),
         (Stage::Refine, &writer),
         (Stage::Review, &reviewer),
+        (Stage::Revision, &writer),
+        (Stage::ReviewRevision, &reviewer),
     ] {
+        if matches!(stage, Stage::Revision)
+            && (!input.revise_on_rejection || status != Status::Rejected)
+        {
+            break;
+        }
         let (receipt, text) = workflow.stage(stage, actor, &generated).await?;
         if let (Some(draft), Some(text)) = (receipt.artifact.clone(), text) {
+            match stage {
+                Stage::Draft | Stage::Refine | Stage::Revision => {
+                    latest_draft = Some(draft.clone());
+                }
+                Stage::Review | Stage::ReviewRevision => {
+                    let (material, prose) = &generated[stage_parents(stage)[0]];
+                    (status, reason) = decide(prose, &text, &allowed);
+                    reviewed_draft = Some(material.clone());
+                    decisions.push(
+                        json!({"draft":material, "review":draft, "status":status, "reason":reason}),
+                    );
+                }
+                _ => {}
+            }
             generated.push((draft, text));
             stage_receipts.push(receipt);
         } else {
-            reason = receipt.error.unwrap_or(reason);
+            status = Status::Incomplete;
+            reason = receipt.error.unwrap_or("stage_incomplete");
             stage_receipts.push(receipt);
             break;
         }
     }
-    if generated.len() == 5 {
-        let mut allowed: BTreeSet<_> = sources
-            .index
-            .iter()
-            .map(|entry| entry.label.as_str())
-            .collect();
-        allowed.insert("E1");
-        (status, reason) = decide(&generated[3].1, &generated[4].1, &allowed);
-    }
-    let latest_draft = generated
-        .get(3)
-        .or_else(|| generated.get(2))
-        .map(|(draft, _)| draft.clone());
     let receipt = publish(
         store,
         input.project,
         &format!("{id}-receipt.json"),
         &json!({
             "id":id,"status":status,"reason":reason,"frozen_inputs":manifest,"evidence":evidence,
-            "latest_draft":latest_draft,"reviewed_draft":generated.get(4).and_then(|_| generated.get(3).map(|(draft,_)| draft)),
+            "latest_draft":latest_draft,"reviewed_draft":reviewed_draft,"decisions":decisions,
             "draft_claims_verified":false,"stages":stage_receipts
         }),
     )?;
@@ -667,6 +700,7 @@ mod tests {
             writer: "writer",
             reviewer: "reviewer",
             sources: &[],
+            revise_on_rejection: false,
             timeout: Duration::from_secs(20),
         };
         let provider = Fixture::default();
@@ -708,7 +742,28 @@ mod tests {
             .unwrap();
         assert_eq!(run.bot_id, "reviewer");
         assert_eq!(run.state, "run.completed");
+        for (name, text) in [
+            ("rejection", "prior reviewer opinion"),
+            ("updated", "Corrected draft [E1]."),
+        ] {
+            let edition = store
+                .publish("project", name, "text/plain", None, text.as_bytes())
+                .unwrap();
+            stages.push((edition, text.to_string()));
+        }
+        let (second, _) = workflow
+            .stage(Stage::ReviewRevision, &actor, &stages)
+            .await
+            .unwrap();
+        assert_ne!(second.session, receipt.session);
+        assert_eq!(second.parents, [stages[5].0.clone()]);
         let requests = provider.0.lock().unwrap();
+        let second_wire = serde_json::to_string(&requests[1].messages).unwrap();
+        assert!(second_wire.contains("Corrected draft [E1]."));
+        assert!(
+            !second_wire.contains("prior reviewer opinion")
+                && !second_wire.contains("Exact version to review")
+        );
         let wire = serde_json::to_string(&requests[0].messages).unwrap();
         assert!(wire.contains("Exact version to review [E1]."));
         assert!(

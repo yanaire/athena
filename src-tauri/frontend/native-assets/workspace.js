@@ -3977,14 +3977,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const paperName = /^paper-[a-f0-9-]{36}-receipt\.json$/;
       const outcomes = new Map([['human_review_required', 'Human review required'], ['rejected', 'Rejected'], ['incomplete', 'Incomplete']]);
       if (!paperName.test(receipt.name) || receipt.name !== value.id + '-receipt.json' || !outcomes.has(value.status) ||
-        !scopedEdition(value.frozen_inputs) || !scopedEdition(value.evidence) || !Array.isArray(value.stages) || value.stages.length > 5) return null;
+        !scopedEdition(value.frozen_inputs) || !scopedEdition(value.evidence) || !Array.isArray(value.stages) || value.stages.length > 7) return null;
       box.append(element('h3', 'PaperOrchestra outcome'));
       line('Status', outcomes.get(value.status));
       if (typeof value.reason === 'string' && /^[a-z0-9_]+$/.test(value.reason)) line('Reason', value.reason.replaceAll('_', ' '));
       if (value.draft_claims_verified === false) box.append(element('p', 'Draft claims are unverified.'));
       line('Frozen inputs', editionTitle(value.frozen_inputs));
       line('Evidence', editionTitle(value.evidence));
-      const stages = new Map([['outline', 'Outline'], ['literature', 'Literature'], ['draft', 'Draft'], ['refine', 'Refinement'], ['review', 'Review']]);
+      const stages = new Map([['outline', 'Outline'], ['literature', 'Literature'], ['draft', 'Draft'], ['refine', 'Refinement'], ['review', 'Review'], ['revision', 'Revision after review'], ['review_revision', 'Review of revision']]);
       for (const stage of value.stages) {
         if (!stages.has(stage?.stage)) continue;
         if (scopedEdition(stage.artifact) && stage.run && stage.artifact.run === stage.run && stage.artifact.session === stage.session)

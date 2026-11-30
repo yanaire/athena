@@ -1,0 +1,314 @@
+{
+  "fixture": "Local Ollama qwen3:0.6b on the synthetic sample-mean study. Stage artifacts and the outcome digest were checked on a separate database connection.",
+  "reviewed_drafts": [
+    {
+      "draft": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine",
+        "sha256": "9f60217d5290a0be1cfbe4a2390723e4ee0d91ed57be92ea0f371e506a1eb1e5",
+        "size": 2199,
+        "version": 1
+      },
+      "reason": "unstructured_review",
+      "review": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review",
+        "sha256": "e0b591bceac2dd88477e585d8da2dd308345c5c1e065268206b232f632e05997",
+        "size": 778,
+        "version": 1
+      },
+      "status": "rejected"
+    },
+    {
+      "draft": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision",
+        "sha256": "a5210f37f534824a2f960eacce06e513769256dacab5678bcf4bad406a45a2b6",
+        "size": 2018,
+        "version": 1
+      },
+      "reason": "reviewer_rejected",
+      "review": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review_revision.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review_revision-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review_revision",
+        "sha256": "5e8705718f84edfdc9bb5838542729bbc64167b74480364a52ef48bd02bb9240",
+        "size": 591,
+        "version": 1
+      },
+      "status": "rejected"
+    }
+  ],
+  "frozen_inputs": {
+    "media_type": "application/json",
+    "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-inputs.json",
+    "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+    "run": null,
+    "session": null,
+    "sha256": "2f193dd42a1d4759509e888473d70263c13950f4cb4e14aa13a4ef05ea5d1d0b",
+    "size": 1994,
+    "version": 1
+  },
+  "terminal_status": "rejected",
+  "final_reason": "reviewer_rejected",
+  "draft_claims_verified": false,
+  "stages": [
+    {
+      "stage": "outline",
+      "bot": "paper-planner",
+      "revision": 1,
+      "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline",
+      "task": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline-task",
+      "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline-run",
+      "parents": [],
+      "artifact": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline",
+        "sha256": "3dc011aff4f3848c8c6b8e17fd7748460f228558c10458aa79e242d441c26cb2",
+        "size": 2160,
+        "version": 1
+      },
+      "error": null
+    },
+    {
+      "stage": "literature",
+      "bot": "paper-planner",
+      "revision": 1,
+      "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature",
+      "task": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature-task",
+      "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature-run",
+      "parents": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline-run",
+          "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline",
+          "sha256": "3dc011aff4f3848c8c6b8e17fd7748460f228558c10458aa79e242d441c26cb2",
+          "size": 2160,
+          "version": 1
+        }
+      ],
+      "artifact": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature",
+        "sha256": "5714730cd3cf70889d732feec1e1a415de6bf5ceeafa07e1742a14c70892c304",
+        "size": 1180,
+        "version": 1
+      },
+      "error": null
+    },
+    {
+      "stage": "draft",
+      "bot": "paper-writer",
+      "revision": 1,
+      "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-draft",
+      "task": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-draft-task",
+      "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-draft-run",
+      "parents": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline-run",
+          "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-outline",
+          "sha256": "3dc011aff4f3848c8c6b8e17fd7748460f228558c10458aa79e242d441c26cb2",
+          "size": 2160,
+          "version": 1
+        },
+        {
+          "media_type": "text/plain",
+          "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature-run",
+          "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature",
+          "sha256": "5714730cd3cf70889d732feec1e1a415de6bf5ceeafa07e1742a14c70892c304",
+          "size": 1180,
+          "version": 1
+        }
+      ],
+      "artifact": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-draft.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-draft-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-draft",
+        "sha256": "f345ff9f459b505ca98eb9b2d19a73d7f11a0a0beabe5d92ff8bdfb7e28c0a7f",
+        "size": 2199,
+        "version": 1
+      },
+      "error": null
+    },
+    {
+      "stage": "refine",
+      "bot": "paper-writer",
+      "revision": 1,
+      "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine",
+      "task": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine-task",
+      "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine-run",
+      "parents": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature-run",
+          "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-literature",
+          "sha256": "5714730cd3cf70889d732feec1e1a415de6bf5ceeafa07e1742a14c70892c304",
+          "size": 1180,
+          "version": 1
+        },
+        {
+          "media_type": "text/plain",
+          "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-draft.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-draft-run",
+          "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-draft",
+          "sha256": "f345ff9f459b505ca98eb9b2d19a73d7f11a0a0beabe5d92ff8bdfb7e28c0a7f",
+          "size": 2199,
+          "version": 1
+        }
+      ],
+      "artifact": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine",
+        "sha256": "9f60217d5290a0be1cfbe4a2390723e4ee0d91ed57be92ea0f371e506a1eb1e5",
+        "size": 2199,
+        "version": 1
+      },
+      "error": null
+    },
+    {
+      "stage": "review",
+      "bot": "paper-reviewer",
+      "revision": 1,
+      "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review",
+      "task": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review-task",
+      "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review-run",
+      "parents": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine-run",
+          "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine",
+          "sha256": "9f60217d5290a0be1cfbe4a2390723e4ee0d91ed57be92ea0f371e506a1eb1e5",
+          "size": 2199,
+          "version": 1
+        }
+      ],
+      "artifact": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review",
+        "sha256": "e0b591bceac2dd88477e585d8da2dd308345c5c1e065268206b232f632e05997",
+        "size": 778,
+        "version": 1
+      },
+      "error": null
+    },
+    {
+      "stage": "revision",
+      "bot": "paper-writer",
+      "revision": 1,
+      "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision",
+      "task": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision-task",
+      "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision-run",
+      "parents": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine-run",
+          "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-refine",
+          "sha256": "9f60217d5290a0be1cfbe4a2390723e4ee0d91ed57be92ea0f371e506a1eb1e5",
+          "size": 2199,
+          "version": 1
+        },
+        {
+          "media_type": "text/plain",
+          "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review-run",
+          "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review",
+          "sha256": "e0b591bceac2dd88477e585d8da2dd308345c5c1e065268206b232f632e05997",
+          "size": 778,
+          "version": 1
+        }
+      ],
+      "artifact": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision",
+        "sha256": "a5210f37f534824a2f960eacce06e513769256dacab5678bcf4bad406a45a2b6",
+        "size": 2018,
+        "version": 1
+      },
+      "error": null
+    },
+    {
+      "stage": "review_revision",
+      "bot": "paper-reviewer",
+      "revision": 1,
+      "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review_revision",
+      "task": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review_revision-task",
+      "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review_revision-run",
+      "parents": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision.txt",
+          "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+          "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision-run",
+          "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-revision",
+          "sha256": "a5210f37f534824a2f960eacce06e513769256dacab5678bcf4bad406a45a2b6",
+          "size": 2018,
+          "version": 1
+        }
+      ],
+      "artifact": {
+        "media_type": "text/plain",
+        "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review_revision.txt",
+        "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+        "run": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review_revision-run",
+        "session": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-review_revision",
+        "sha256": "5e8705718f84edfdc9bb5838542729bbc64167b74480364a52ef48bd02bb9240",
+        "size": 591,
+        "version": 1
+      },
+      "error": null
+    }
+  ],
+  "workflow_receipt": {
+    "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+    "name": "paper-2d20ffcd-6ccc-4ec2-bf83-76f286195a9f-receipt.json",
+    "version": 1,
+    "media_type": "application/json",
+    "session": null,
+    "run": null,
+    "sha256": "71f56949d8280614d84a5e78ce2f5cfd89f2cfb3711b98549b7ca2dd484b0479",
+    "size": 11032
+  }
+}
