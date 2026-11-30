@@ -1,6 +1,7 @@
 //! Versioned native session database. Each session has at most one writer across hosts.
 #![forbid(unsafe_code)]
 
+pub mod book;
 mod bots;
 mod desktop;
 pub mod extensions;

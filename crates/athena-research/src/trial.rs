@@ -340,3 +340,74 @@ pub async fn reproduce(
         &serde_json::to_vec(&review).map_err(|_| invalid("Invalid review."))?,
     )
 }
+
+pub fn board(store: &DesktopStore, project: &str, version: u64) -> Result<Value> {
+    let (input, spec) = load_plan(store, project, version)?;
+    let mut tasks = Vec::new();
+    for reviewer in [false, true] {
+        let (session, task, run) = identify(&spec, reviewer);
+        let attempt = match store.bot_run(project, &session, &run) {
+            Ok(receipt) => json!(receipt),
+            Err(e) if e.code == "bot_run_not_found" => Value::Null,
+            Err(e) => return Err(e),
+        };
+        tasks.push(json!({"session":session,"task":task,"depends_on":if reviewer{Some(identify(&spec,false).1)}else{None},"attempt":attempt}));
+    }
+    Ok(
+        json!({"plan":input,"goal":spec.input.goal,"units":spec.input.units,"expected_mean":spec.input.expected_mean,"tolerance":spec.input.tolerance,"tasks":tasks,"books":store.book_history(project,version)?}),
+    )
+}
+
+pub fn record_book(
+    store: &DesktopStore,
+    project: &str,
+    version: u64,
+    level: athena_storage::book::BookLevel,
+    note: &str,
+) -> Result<Value> {
+    use athena_storage::book::BookLevel;
+    let (input, plan) = load_plan(store, project, version)?;
+    let evidence = match level {
+        BookLevel::Observation => {
+            json!({"plan":input,"worker":measurement(store,project,&plan,false)?})
+        }
+        BookLevel::Verified | BookLevel::Convention => {
+            let (_, review) = assess(store, project, version)?;
+            if !review.reproduced {
+                return Err(invalid(
+                    "Matching worker and independent reviewer results are required.",
+                ));
+            }
+            json!(review)
+        }
+    };
+    store.record_book_decision(project, version, level, &evidence, note)?;
+    Ok(json!({"level":level.label(),"entries":store.book_history(project,version)?}))
+}
+
+/// Export a declarative procedure. Installing/enabling it is a separate operator decision.
+pub fn method_package(store: &DesktopStore, project: &str, version: u64) -> Result<Receipt> {
+    let history = store.book_history(project, version)?;
+    if !history.iter().any(|entry| entry.level == "verified") {
+        return Err(invalid(
+            "Promote the reproduced method to verified knowledge before exporting it.",
+        ));
+    }
+    let (plan, review) = assess(store, project, version)?;
+    if !review.reproduced {
+        return Err(invalid("The paired experiment must still reproduce."));
+    }
+    // Only host-generated IDs and digests enter the reusable instructions.
+    let body=format!("Register a bounded array of finite numeric observations with its units, expected arithmetic mean and tolerance. Use separate Worker and Reviewer profiles. Run descriptive_stats on the pinned array in both isolated sessions. Compare the exact input vectors, counts and computed means before recording a verified method.
+
+Native evidence: plan edition {} SHA-256 {}, worker run {}, reviewer run {}. Validation covers repeated execution of the same arithmetic implementation.",version,review.input.sha256,review.worker.run,review.reviewer.run);
+    let id = format!("numeric-study-{}", plan.id);
+    let package = json!({"schemaVersion":1,"id":id,"version":"1.0.0","name":"Paired numeric reproduction","description":"Reproduce a registered descriptive statistic with isolated research bots.","skills":[{"id":"paired-mean","name":"Paired mean reproduction","description":"Repeat the registered experiment and verify identical inputs and tool receipts.","version":"1.0.0","body":body,"roles":["parent","child"],"requiredCapabilities":["descriptive_stats"]}],"mcpServers":[]});
+    store.publish(
+        project,
+        "verified-method.json",
+        "application/json",
+        Some((&review.reviewer.session, &review.reviewer.run)),
+        &serde_json::to_vec(&package).map_err(|_| invalid("Invalid method package."))?,
+    )
+}

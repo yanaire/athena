@@ -35,6 +35,37 @@ pub enum ResearchCommand {
         #[arg(long)]
         key_env: Option<String>,
     },
+    /// Export a verified method as a declarative skill manifest.
+    Method {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        plan_version: u64,
+    },
+    /// Project the registered experiment and its actual attempts and knowledge decisions.
+    Board {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        plan_version: u64,
+    },
+    /// Record a knowledge decision against frozen evidence. Convention requires a human rationale.
+    Book {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        plan_version: u64,
+        #[arg(long,value_parser=["observation","verified","convention"])]
+        level: String,
+        #[arg(long, default_value = "")]
+        note: String,
+    },
     /// Freeze a numeric experiment and its worker/reviewer profile revisions. Reads PlanInput JSON from stdin.
     Plan {
         #[arg(long)]
@@ -101,6 +132,51 @@ fn reference(value: &str) -> Result<(&str, u64), EngineError> {
 }
 pub async fn execute(command: ResearchCommand, endpoint: Option<&str>) -> Result<(), EngineError> {
     match command {
+        ResearchCommand::Method {
+            db,
+            project,
+            plan_version,
+        } => super::write_json(&trial::method_package(
+            &DesktopStore::open(&db, None)?,
+            &project,
+            plan_version,
+        )?),
+        ResearchCommand::Board {
+            db,
+            project,
+            plan_version,
+        } => super::write_json(&trial::board(
+            &DesktopStore::open(&db, None)?,
+            &project,
+            plan_version,
+        )?),
+        ResearchCommand::Book {
+            db,
+            project,
+            plan_version,
+            level,
+            note,
+        } => {
+            use athena_storage::book::BookLevel;
+            let level = match level.as_str() {
+                "observation" => BookLevel::Observation,
+                "verified" => BookLevel::Verified,
+                "convention" => BookLevel::Convention,
+                _ => {
+                    return Err(EngineError::new(
+                        "invalid_level",
+                        "Unknown knowledge level.",
+                    ))
+                }
+            };
+            super::write_json(&trial::record_book(
+                &DesktopStore::open(&db, None)?,
+                &project,
+                plan_version,
+                level,
+                &note,
+            )?)
+        }
         ResearchCommand::Project { db, name } => {
             let store = DesktopStore::open(&db, None)?;
             super::write_json(&store.create_project(&Uuid::new_v4().to_string(), &name)?)
