@@ -549,9 +549,11 @@ html[data-athena-theme="dark"] body {
   font-weight: 500;
 }
 
-/* Mute Workflow/Results/Paper active underline when viewing a separate Surface or Knowledge */
+/* Mute Workflow/Results/Paper active underline when viewing a separate Surface, Knowledge, Team, or Tools */
 #athena-codex #ac-research-panel[data-side-view="surface"] #ac-flow-nav button[aria-pressed="true"],
-#athena-codex #ac-research-panel[data-side-view="knowledge"] #ac-flow-nav button[aria-pressed="true"] {
+#athena-codex #ac-research-panel[data-side-view="knowledge"] #ac-flow-nav button[aria-pressed="true"],
+#athena-codex #ac-research-panel[data-side-view="team"] #ac-flow-nav button[aria-pressed="true"],
+#athena-codex #ac-research-panel[data-side-view="tools"] #ac-flow-nav button[aria-pressed="true"] {
   box-shadow: none;
   font-weight: 400;
   color: var(--ac-muted);

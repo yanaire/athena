@@ -72,7 +72,13 @@
         article.append(label, body);
       } else if (entry.kind !== 'tool') {
         article.dataset.role = entry.role;
-        const label = document.createElement('strong'); label.textContent = entry.role === 'user' ? 'You' : 'Athena';
+        const label = document.createElement('strong');
+        if (entry.role === 'assistant' && typeof window.AthenaResearchTeam?.botMarkHTML === 'function') {
+          label.className = 'ac-speaker-heading';
+          label.innerHTML = '<span class="ac-speaker-avatar" aria-hidden="true">' + window.AthenaResearchTeam.botMarkHTML({ id: 'chief', role: 'researcher' }, 'done', 20) + '</span><span>Athena</span><small class="ac-speaker-role">Chief</small>';
+        } else {
+          label.textContent = entry.role === 'user' ? 'You' : 'Athena';
+        }
         const isAssistantMd = entry.role === 'assistant' && typeof window.AthenaMarkdown?.render === 'function';
         const body = document.createElement(isAssistantMd ? 'div' : 'p');
         body.className = isAssistantMd ? 'ac-stream-text ac-md-body' : 'ac-stream-text';

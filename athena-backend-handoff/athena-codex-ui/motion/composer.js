@@ -24,7 +24,7 @@
     { id: 'manuscript', label: 'Draft writing', description: 'Draft research notes with linked evidence', kind: 'Skill', group: 'skills', icon: 'file-pen-line', aliases: '문서 원고 논문 writing manuscript skill' }
   ]);
   const UPLOAD = Object.freeze({ id: 'upload', label: 'Add photos and files', description: 'Choose images and documents from your computer', kind: 'File', group: 'upload', icon: 'paperclip', action: 'upload' });
-  const GROUPS = Object.freeze([{ id: 'upload', label: '' }, { id: 'project', label: 'Project files' }, { id: 'plugins', label: 'Plugins' }, { id: 'skills', label: 'Skills' }, { id: 'prompts', label: 'Prompt templates' }, { id: 'commands', label: 'Commands' }]);
+  const GROUPS = Object.freeze([{ id: 'upload', label: '' }, { id: 'bots', label: 'Research team' }, { id: 'project', label: 'Project files' }, { id: 'plugins', label: 'Plugins' }, { id: 'skills', label: 'Skills' }, { id: 'prompts', label: 'Prompt templates' }, { id: 'commands', label: 'Commands' }]);
   const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
   const newSpring = (value, stiffness, damping) => ({ x: value, v: 0, t: value, k: stiffness, c: damping });
   const stepSpring = (spring, dt) => {
@@ -58,12 +58,12 @@
         <div class="acm-input-row">
           <div class="acm-editor">
             <div class="acm-ghost-viewport" aria-hidden="true"><div class="acm-ghost-layer"><span class="acm-ghost-prefix"></span><span class="acm-ghost-text"></span><kbd class="acm-ghost-tab">Tab</kbd></div></div>
-            <textarea id="ac-prompt-input" class="acm-input" rows="2" aria-label="Research question or task" aria-describedby="ac-composer-help ac-composer-suggestion" aria-controls="ac-mention-listbox" aria-autocomplete="both" aria-haspopup="dialog" aria-expanded="false" placeholder="Ask a question or describe your research" spellcheck="false"></textarea>
+            <textarea id="ac-prompt-input" class="acm-input" rows="2" aria-label="Research question or task" aria-describedby="ac-composer-help ac-composer-suggestion" aria-controls="ac-mention-listbox" aria-autocomplete="both" aria-haspopup="dialog" aria-expanded="false" placeholder="Message the team or @mention a bot..." spellcheck="false"></textarea>
           </div>
           <button type="button" class="acm-send cursor-interaction" aria-label="Send message" data-morph-tooltip="Send message (Enter)" disabled><span class="acm-send-arrow" aria-hidden="true"><i data-lucide="arrow-up"></i></span><span class="acm-send-stop" aria-hidden="true"></span></button>
         </div>
         <div class="acm-contexts" aria-label="Selected files, plugins, and skills"></div>
-        <div class="acm-tools"><div class="acm-tools-left"><button type="button" class="acm-add-trigger acm-mention-trigger cursor-interaction" aria-label="Add photos, files, plugins, and skills" aria-haspopup="dialog" aria-expanded="false" aria-controls="ac-mention-listbox"><i data-lucide="plus" aria-hidden="true"></i></button><div id="ac-command-slot"></div></div><div id="ac-model-picker-slot"></div><span class="acm-hint" aria-hidden="true">Enter to send · Shift+Enter for a new line</span></div>
+        <div class="acm-tools"><div class="acm-tools-left"><button type="button" class="acm-add-trigger acm-mention-trigger cursor-interaction" aria-label="Add photos, files, plugins, and skills" aria-haspopup="dialog" aria-expanded="false" aria-controls="ac-mention-listbox"><i data-lucide="plus" aria-hidden="true"></i></button><button type="button" class="acm-at-trigger cursor-interaction" aria-label="Mention a research bot" title="Mention a bot (@)">@</button><div id="ac-command-slot"></div></div><div id="ac-model-picker-slot"></div><span class="acm-hint" aria-hidden="true">Enter to send · Shift+Enter for a new line</span></div>
       </div>
       <input class="acm-file-input" type="file" multiple hidden aria-label="Choose photos and files">
       <div class="acm-picker" id="ac-mention-listbox" role="dialog" aria-label="Add photos, files, plugins, and skills" aria-hidden="true">
@@ -336,8 +336,10 @@
     function filterRows(value) {
       const search = String(value || '').trim().toLocaleLowerCase();
       const skillsOnly = menuMode === 'mention' && query?.trigger === '$';
+      const atMention = menuMode === 'mention' && query?.trigger === '@';
       list = rows.filter(({ available, item }) => {
         if (!available || (skillsOnly && (item.group !== 'skills' || item.action !== 'command'))) return false;
+        if (item.group === 'bots') return atMention && (!search || [item.label, item.description, item.kind, item.aliases].join(' ').toLocaleLowerCase().includes(search));
         if (item.action === 'upload') return menuMode === 'add';
         return !search || [item.label, item.description, item.kind, item.aliases].join(' ').toLocaleLowerCase().includes(search);
       });
@@ -578,7 +580,11 @@
         }
       }
       baseRows.forEach(row => { row.available = row.item.action === 'upload' || (!hosted() && (!connected || row.item.group === 'project')); });
-      const nextRows = GROUPS.flatMap(group => [...baseRows.filter(row => row.item.group === group.id), ...normalized.map(entry => runtimeRows.get(entry.name)).filter(row => row.item.group === group.id)]);
+      const nextRows = GROUPS.flatMap(group => [
+        ...baseRows.filter(row => row.item.group === group.id),
+        ...(group.id === 'bots' ? [...teamBotRows.values()] : []),
+        ...normalized.map(entry => runtimeRows.get(entry.name)).filter(row => row.item.group === group.id)
+      ]);
       rows.splice(0, rows.length, ...nextRows);
       for (const group of GROUPS) {
         const section = groupElements.get(group.id);
@@ -805,6 +811,43 @@
       queueMicrotask(() => { measureQueued = false; if (!destroyed) { fit(); if (pickerOpen) placePicker(false); } });
     }) : null;
     if (resizeObserver) resizeObserver.observe(frame);
+    const teamBotRows = new Map();
+    const atTrigger = q('.acm-at-trigger');
+    if (atTrigger) {
+      listen(atTrigger, 'click', () => {
+        if (busy) return;
+        endGhostAcceptance();
+        const pos = input.selectionStart ?? input.value.length;
+        const needSpace = pos > 0 && !/[\s(]/u.test(input.value[pos - 1]);
+        input.setRangeText((needSpace ? ' ' : '') + '@', pos, input.selectionEnd ?? pos, 'end');
+        queryDismissed = null;
+        input.focus({ preventScroll: true });
+        changed();
+      });
+    }
+    function setTeamBots(bots) {
+      if (destroyed) return;
+      for (const row of teamBotRows.values()) row.destroy();
+      teamBotRows.clear();
+      const section = groupElements.get('bots');
+      const heading = section?.querySelector('.acm-picker-heading');
+      for (const bot of Array.isArray(bots) ? bots : []) {
+        if (!bot?.id || !bot?.name) continue;
+        const item = { id: 'bot:' + bot.id, label: bot.name, description: bot.caption || 'Research team bot', kind: 'Bot', group: 'bots', icon: 'bot', aliases: bot.name + ' bot ' + (bot.caption || '') };
+        const row = createRow(item);
+        row.available = true;
+        teamBotRows.set(bot.id, row);
+        if (section) section.appendChild(row.button);
+      }
+      if (section && heading) section.setAttribute('aria-label', heading.textContent || 'Research team');
+      const nextRows = GROUPS.flatMap(group => [
+        ...baseRows.filter(row => row.item.group === group.id),
+        ...(group.id === 'bots' ? [...teamBotRows.values()] : []),
+        ...[...runtimeRows.values()].filter(row => row.item.group === group.id)
+      ]);
+      rows.splice(0, rows.length, ...nextRows);
+      refreshIcons(picker);
+    }
     const api = {
       getValue: () => input.value,
       getAttachments,
@@ -821,6 +864,7 @@
       closeMenu: () => closePicker(false),
       setSendKey,
       setRuntimeCommands,
+      setTeamBots,
       setProjectSkills(skills) {
         projectSkills = (skills || []).filter(s => s.enabled && s.roles?.includes('parent'));
         setRuntimeCommands(latestCommands, {connected:runtimeConnected});
@@ -834,7 +878,7 @@
         if (destroyed) return; destroyed = true;
         for (const id of [...previewUrls.keys()]) revokePreview(id);
         if (raf) cancelAnimationFrame(raf); raf = 0; timers = []; letters = []; chips = [];
-        listeners.splice(0).forEach(remove => remove()); rows.forEach(row => row.destroy()); runtimeRows.clear(); if (resizeObserver) resizeObserver.disconnect();
+        listeners.splice(0).forEach(remove => remove()); rows.forEach(row => row.destroy()); teamBotRows.clear(); runtimeRows.clear(); if (resizeObserver) resizeObserver.disconnect();
         picker.remove(); frame.remove(); attachments = []; selectedItems.clear(); if (slot.__athenaComposer === api) delete slot.__athenaComposer;
       }
     };

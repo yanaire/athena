@@ -107,3 +107,78 @@ test('AthenaSettings persists Light/Dark/System theme without losing existing pr
   assert.equal(saved.sendKey, 'mod-enter');
   api.destroy();
 });
+
+test('AthenaResearchTeam renders bots with real runtime states, switches modes, and cleans up on destroy', () => {
+  const dom = parseHTML(`<!doctype html><html><body>
+    <div id="athena-codex">
+      <section id="ac-sidebar-team"></section>
+      <div id="ac-mode-switcher"></div>
+      <div id="ac-bot-direct-banner" hidden></div>
+      <nav id="ac-inspector-nav">
+        <button data-inspector-tab="team">Team</button>
+        <button data-inspector-tab="flow">Flow</button>
+        <button data-inspector-tab="results">Results</button>
+        <button data-inspector-tab="tools">Tools</button>
+      </nav>
+      <button id="ac-panel-expand" data-action="toggle-panel-expand"></button>
+      <div id="ac-inspector-team-slot"></div>
+      <div id="ac-inspector-tools-slot"></div>
+    </div>
+  </body></html>`);
+  const win = dom.window;
+  win.window = win;
+  const store = new Map();
+  win.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, val) => store.set(key, String(val))
+  };
+  loadScript(win, 'ui/agent-avatars.js');
+  loadScript(win, 'ui/research-team.js');
+  const root = win.document.getElementById('athena-codex');
+  let selectedTab = null;
+  const api = win.AthenaResearchTeam.mount(root, {
+    onInspectorTab: tab => { selectedTab = tab; },
+    getSnapshot: () => ({
+      mode: 'runtime',
+      run: { status: 'running' },
+      tasks: [
+        { id: 't1', parentTaskId: null, title: 'Coordinate EMG study', status: 'running' },
+        { id: 't2', parentTaskId: 't1', title: 'Analyze EMG dataset', status: 'running' }
+      ],
+      artifacts: [],
+      approvals: []
+    })
+  });
+
+  // 5 built-in bots rendered with geometric avatars
+  const botButtons = root.querySelectorAll('#ac-sidebar-team [data-art-bot]');
+  assert.equal(botButtons.length, 5);
+  assert.ok(root.querySelector('#ac-sidebar-team [data-art-bot="chief"]').textContent.includes('Coordinating'));
+  assert.ok(root.querySelector('#ac-sidebar-team [data-art-bot="data-analyst"]').textContent.includes('Running'));
+
+  // Clicking a bot enters Direct Bot Focus mode
+  root.querySelector('#ac-sidebar-team [data-art-bot="paper-explorer"]').click();
+  assert.equal(api.getActiveBot()?.id, 'paper-explorer');
+  assert.equal(root.querySelector('#ac-bot-direct-banner').hidden, false);
+
+  // Clicking Team chat button exits Direct Bot Focus
+  root.querySelector('[data-art-action="exit-direct"]').click();
+  assert.equal(api.getActiveBot(), null);
+  assert.equal(root.querySelector('#ac-bot-direct-banner').hidden, true);
+
+  // Inspector tabs & Tools capability honesty
+  root.querySelector('[data-inspector-tab="tools"]').click();
+  assert.equal(selectedTab, 'tools');
+  assert.ok(root.querySelector('#ac-inspector-tools-slot').textContent.includes('Computer Use'));
+  assert.ok(root.querySelector('#ac-inspector-tools-slot').textContent.includes('Not merged'));
+
+  // Fullscreen expand toggle
+  root.querySelector('#ac-panel-expand').click();
+  assert.equal(root.dataset.panelExpanded, 'true');
+
+  // Clean destroy
+  api.destroy();
+  assert.equal(root.querySelector('#ac-sidebar-team').children.length, 0);
+  assert.equal(root.dataset.panelExpanded, undefined);
+});
+
