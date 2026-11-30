@@ -46,12 +46,13 @@ try {
   const journals = new Map();
   let selectedProjectId = null, selectedSessionId = null, active = null, runCount = 0, denyCancelOnce = false;
   let eventCallbackCount = 0, rejectBoardPin = false;
+  let consentToBrowser = false;
   let startSearch;
   const nextSearch = () => new Promise(resolve => { startSearch = resolve; });
   const paperTitle = 'Measurement <method> & reproducibility';
   const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true,
     bot_registry: true, bot_direct: true, mention_routing: true, publications: true, reminderManagement: true, extensions: true, team_mode: true,
-    paperDiscovery: true, researchBoard: true };
+    paperDiscovery: true, researchBoard: true, system_web_links: true };
   const publishEdition = (project, name, version, text, meta = {}) => {
     const receipt = { project, name, version, media_type: 'text/plain', session: null, run: null,
       sha256: createHash('sha256').update(text).digest('hex'), size: Buffer.byteLength(text), ...meta };
@@ -168,6 +169,16 @@ try {
               session: 'worker-session', state: 'run.completed', task_id: 'worker-task' } },
           { session: 'review-session', task: 'review-task', depends_on: 'worker-task', attempt: null }],
           books: [{ level: 'observation', note: 'Operator recorded a measurement.', evidence: { worker: { result: { mean: 5.2 } } } }] };
+      }
+      case 'native_browser_references':
+      case 'native_browser_open': {
+        assert.equal(args.projectId, selectedProjectId);
+        if (args.target?.kind === 'typed') throw new Error('Enter a public DOI or scholarly address without credentials.');
+        const pin = args.target || args;
+        const edition = publications.find(({ receipt }) => receipt.project === args.projectId && receipt.name === pin.name && receipt.version === pin.version);
+        assert.ok(edition && edition.receipt.sha256 === pin.sha256);
+        if (command === 'native_browser_open') { assert.equal(pin.index, 0); return consentToBrowser; }
+        return JSON.parse(edition.text).papers.map((paper, index) => ({ ...paper, index, authors: ['A. Researcher'], address: 'https://doi.org/' + paper.doi }));
       }
       case 'native_extension_snapshot':
         assert.equal(args.projectId, selectedProjectId);
@@ -318,7 +329,11 @@ try {
   await inspector.getByRole('button', { name: 'Tools', exact: true }).click();
   await waitText(page.locator('#ac-inspector-tools-slot'), 'Active model: Athena Stats.');
   assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Numeric Statistics ToolEnabled/);
-  assert.equal(await page.locator('#ac-inspector-tools-slot [data-art-tool-nav]:not([disabled])').count(), 0);
+  const toolNavigation = page.locator('#ac-inspector-tools-slot [data-art-tool-nav]:not([disabled])');
+  assert.deepEqual(await toolNavigation.evaluateAll(items => items.map(item => item.dataset.artToolNav)), ['surface:browser']);
+  await toolNavigation.click();
+  await page.getByRole('textbox', { name: 'DOI or public reference URL' }).waitFor();
+  await page.getByRole('button', { name: 'Back to inspector' }).click();
   assert.equal(await page.locator('#ac-mode-select option[value="team"]').isDisabled(), false);
   assert.equal(await page.locator('#ac-mode-select option[value="autonomous"]').isDisabled(), true);
   assert.equal(await page.locator('#ac-mode-select').inputValue(), 'single');
@@ -515,6 +530,38 @@ try {
   await paperPreview.getByRole('button', { name: 'Save open edition…' }).click();
   await waitText(results, 'discovery-pubmed.json · v1 saved.');
   assert.deepEqual(commands.filter(([command]) => command === 'native_publication_save').at(-1), ['native_publication_save', paperPin]);
+
+  await paperPreview.getByRole('button', { name: 'Browse open edition references' }).click();
+  const browserPanel = page.locator('#ac-surface-slot');
+  await waitText(browserPanel, 'A. Researcher');
+  await waitText(browserPanel, 'https://doi.org/10.1234/fixture');
+  assert.equal(await browserPanel.locator('method').count(), 0);
+  assert.deepEqual(commands.filter(([command]) => command === 'native_browser_references').at(-1), ['native_browser_references', paperPin]);
+  const openSaved = browserPanel.getByRole('button', { name: 'Open reference ' + paperTitle });
+  await openSaved.dispatchEvent('click');
+  assert.equal(commands.some(([command]) => command === 'native_browser_open'), false);
+  await openSaved.click();
+  await waitText(browserPanel, 'Opening cancelled.');
+  consentToBrowser = true;
+  await openSaved.click();
+  await waitText(browserPanel, 'Opened in system browser.');
+  const { projectId: browserProject, ...savedPin } = paperPin;
+  assert.deepEqual(commands.filter(([command]) => command === 'native_browser_open').at(-1),
+    ['native_browser_open', { projectId: browserProject, target: { kind: 'saved', ...savedPin, index: 0 } }]);
+  await browserPanel.getByRole('button', { name: 'Save metadata edition…' }).click();
+  await waitText(browserPanel, 'Metadata edition saved.');
+  assert.deepEqual(commands.filter(([command]) => command === 'native_publication_save').at(-1), ['native_publication_save', paperPin]);
+  const browserAddress = browserPanel.getByRole('textbox', { name: 'DOI or public reference URL' });
+  await browserAddress.fill('file:///private/record');
+  await browserPanel.getByRole('button', { name: 'Open in system browser' }).click();
+  await waitText(browserPanel, 'Enter a public DOI');
+  await page.getByRole('button', { name: 'Signal lab', exact: true }).click();
+  await waitText(transcript, 'Partial answer remains visible.');
+  assert.equal(await browserAddress.inputValue(), '');
+  assert.equal(await openSaved.count(), 0);
+  await page.getByRole('button', { name: 'Control lab', exact: true }).click();
+  await waitText(status, 'Local desktop engine');
+  await browserPanel.getByRole('button', { name: 'Back to inspector' }).click();
 
   const bot = { projectId: selectedProjectId, sessionId: selectedSessionId, botId: 'native.reviewer',
     taskId: '3c8961c1-8a37-4189-80d2-4fd30a2ae164', runId: '2446aa95-1525-4566-8e10-6d12638838e6' };

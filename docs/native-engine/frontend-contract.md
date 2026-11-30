@@ -18,6 +18,8 @@ Results reads registered experiment plans, published verification, and PaperOrch
 
 With `paperDiscovery`, open **Paper discovery** in the sidebar, select Crossref, PubMed, or Europe PMC, and submit a query for the current project. Athena displays the returned metadata and links to the exact published search edition in Results, where you can read or save it.
 
+With `system_web_links` on macOS or Windows, **Browser** opens a typed public DOI, PubMed, PMC, or arXiv reference. From a verified discovery edition in **Results**, choose **Browse references** to read the saved citation metadata, save the edition, or open one reference. The host resolves saved references within the selected project using the edition name, version, and SHA-256. Each navigation requires confirmation of the canonical HTTPS address. The system browser opens the site and handles article reading or download. Athena keeps the saved metadata in its local research workspace.
+
 With `reminderManagement`, Reminders lists repeating schedules for the selected project and lets the user schedule or stop them. The native scheduler records reminders while Athena is open.
 
 With `team_mode`, choose Team mode in the execution selector and select one to four enabled project bots. The project model must support tools. A member can use the project model or explicitly bind the same model. The desktop sends stable profile IDs and expected revisions with the scoped prompt. Chief can delegate one wave with at most two concurrent members. The Team inspector shows the recorded child outputs and failures attached to that wave. A delegated member without a matching result receipt remains unreported. A new or reopened conversation starts in Single Agent mode.

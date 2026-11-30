@@ -14816,6 +14816,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const objectUrls = new Set();
     const timers = new Set();
     let destroyed = false, runtimeMode = false, webAddressOpener = null;
+    const researchBrowser = options.researchBrowser === true;
     const q = selector => host.querySelector(selector);
     const qa = selector => Array.from(host.querySelectorAll(selector));
     const notify = text => options.toast?.(text);
@@ -14829,7 +14830,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
     function header(id) {
       const item = SURFACES.find(entry => entry.id === id);
-      return '<div class="acs-toolbar"><button type="button" class="acs-icon-button cursor-interaction" data-acs-action="home" aria-label="Back to surface list" title="Surface list">' + icon('arrow-left') + '</button><span class="acs-toolbar-title">' + icon(item.icon) + '<strong>' + item.label + '</strong></span><span class="acs-view-caption">' + (runtimeMode ? (id === 'browser' ? 'Web links only' : 'Unavailable') : id === 'files' ? 'Project files' : 'Preview') + '</span></div>';
+      const back = id === 'browser' && researchBrowser ? 'Back to inspector' : 'Back to surface list';
+      return '<div class="acs-toolbar"><button type="button" class="acs-icon-button cursor-interaction" data-acs-action="home" aria-label="' + back + '" title="' + back + '">' + icon('arrow-left') + '</button><span class="acs-toolbar-title">' + icon(item.icon) + '<strong>' + item.label + '</strong></span><span class="acs-view-caption">' + (researchBrowser && id === 'browser' ? 'Public references' : runtimeMode ? (id === 'browser' ? 'Web links only' : 'Unavailable') : id === 'files' ? 'Project files' : 'Preview') + '</span></div>';
     }
 
     function homeHTML() {
@@ -14852,11 +14854,13 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     function browserHTML() {
       const native = runtimeMode && webAddressOpener;
       const action = native ? 'Open in system browser' : 'Open in a new tab';
-      const scope = native ? 'Opens HTTP and HTTPS links in your system browser.' : 'Opens HTTP and HTTPS links in a new tab when available. You can also copy the address.';
-      const preview = runtimeMode
+      const scope = researchBrowser ? 'Open a public DOI, PubMed, PMC, or arXiv reference. Read and download articles in your system browser.' : native ? 'Opens HTTP and HTTPS links in your system browser.' : 'Opens HTTP and HTTPS links in a new tab when available. You can also copy the address.';
+      const preview = researchBrowser ? '<p class="acs-browser-note" data-acs-browser-status role="status"></p><div data-acs-references></div>' : runtimeMode
         ? '<div class="acs-empty-state">' + icon('globe') + '<h3>Browser automation is not connected</h3><p>Athena cannot read pages, control tabs, or perform browser actions from this panel. Opening a link does not give it to an agent.</p></div>'
         : '<div class="acs-document-preview"><div class="acs-document-kicker">Project document · sample</div><h2>RC low-pass filter</h2><p>Review the circuit conditions and notes beside your conversation.</p><div class="acs-formula">f<sub>c</sub> = 1 / (2πRC)</div><dl class="acs-properties"><div><dt>Resistance R</dt><dd>1 kΩ</dd></div><div><dt>Capacitance C</dt><dd>100 nF</dd></div><div><dt>Theoretical cutoff</dt><dd>Approx. 1.5915 kHz</dd></div></dl><h3>What to check</h3><ul><li>Error between theory and calculated results</li><li>Response changes within component tolerances</li><li>Additional conditions for physical measurements</li></ul><button type="button" class="acs-text-button cursor-interaction" data-acs-research="results">View linked research results' + icon('arrow-up-right') + '</button></div>';
-      return header('browser') + '<div class="acs-scroll"><form class="acs-address-bar" data-acs-address-form><label class="acs-address-label">' + icon('globe') + '<input type="text" inputmode="url" autocomplete="url" data-acs-address aria-label="Web address to open or copy" aria-describedby="acs-browser-scope" placeholder="Enter a web address" value="' + esc(state.address) + '"></label><button type="submit" class="acs-icon-button cursor-interaction" aria-label="' + action + '" title="' + action + '">' + icon('arrow-up-right') + '</button><button type="button" class="acs-icon-button cursor-interaction" data-acs-action="copy-address" aria-label="Copy web address" title="Copy web address"' + (!state.address.trim() ? ' disabled' : '') + '>' + icon('copy') + '</button></form><p class="acs-browser-note" id="acs-browser-scope">' + scope + '</p>' + preview + '</div>';
+      const copyAddress = researchBrowser ? '' : '<button type="button" class="acs-icon-button cursor-interaction" data-acs-action="copy-address" aria-label="Copy web address" title="Copy web address"' + (!state.address.trim() ? ' disabled' : '') + '>' + icon('copy') + '</button>';
+      const inputText = researchBrowser ? 'DOI or public reference URL' : 'Web address to open or copy';
+      return header('browser') + '<div class="acs-scroll"><form class="acs-address-bar" data-acs-address-form><label class="acs-address-label">' + icon('globe') + '<input type="text" inputmode="url" autocomplete="' + (researchBrowser ? 'off' : 'url') + '" data-acs-address aria-label="' + inputText + '" aria-describedby="acs-browser-scope" placeholder="' + (researchBrowser ? inputText : 'Enter a web address') + '" value="' + esc(state.address) + '"></label><button type="submit" class="acs-icon-button cursor-interaction" aria-label="' + action + '" title="' + action + '">' + icon('arrow-up-right') + '</button>' + copyAddress + '</form><p class="acs-browser-note" id="acs-browser-scope">' + scope + '</p>' + preview + '</div>';
     }
 
     function diffHTML() {
@@ -14951,7 +14955,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         return;
       }
       const action = button.dataset.acsAction;
-      if (action === 'home') open('home');
+      if (action === 'home') {
+        if (researchBrowser) options.onClose?.();
+        else open('home');
+      }
       if (action === 'copy-file' && state.selectedFile) copy(contentOf(state.selectedFile));
       if (action === 'download-file') downloadSelectedFile();
       if (action === 'copy-address') {
@@ -14968,7 +14975,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       }
       if (event.target.matches('[data-acs-address]')) {
         state.address = event.target.value;
-        q('[data-acs-action="copy-address"]').disabled = !state.address.trim();
+        const copyButton = q('[data-acs-action="copy-address"]');
+        if (copyButton) copyButton.disabled = !state.address.trim();
       }
     }, { signal });
 
@@ -14987,6 +14995,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       event.preventDefault();
       const address = state.address.trim();
       if (!address) { q('[data-acs-address]')?.focus(); return; }
+      if (researchBrowser) {
+        if (event.isTrusted) await webAddressOpener?.(address);
+        return;
+      }
       let url;
       try { url = normalizeAddress(); }
       catch (_) { notify('Enter an HTTP or HTTPS web address without embedded credentials.'); return; }
@@ -15001,7 +15013,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (state.surface === 'home') options.onClose?.();
+        if (state.surface === 'home' || researchBrowser) options.onClose?.();
         else open('home');
         return;
       }
@@ -15023,6 +15035,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     return {
       open,
       openFile,
+      clearAddress() {
+        state.address = '';
+        const input = q('[data-acs-address]');
+        if (input) input.value = '';
+      },
       setWebAddressOpener(opener) { webAddressOpener = opener; if (state.surface === 'browser') render(); },
       setRuntimeMode(value) { const next = Boolean(value); if (next === runtimeMode) return; runtimeMode = next; render(); },
       getState: () => ({ ...state }),
@@ -17482,7 +17499,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           desc: caps.activeModel ? 'Active model: ' + caps.activeModel + '. Produces structured tool receipts (not downloadable files).' : 'Bounded M1 numeric statistics tool.',
           action: 'none'
         }] : []),
-        { id: 'browser', label: 'Browser', icon: 'globe', status: caps.browserLinks ? 'Web links only' : isNativeM1 ? 'Unavailable on M1' : 'Preview', tone: caps.browserLinks ? 'warn' : 'idle', desc: 'Open HTTP(S) links in system browser or copy address. Agent browsing unavailable.', action: isNativeM1 ? 'none' : 'surface:browser' },
+        { id: 'browser', label: 'Browser', icon: 'globe', status: caps.browserLinks ? isNativeM1 ? 'Public references' : 'Web links only' : isNativeM1 ? 'Unavailable on M1' : 'Preview', tone: caps.browserLinks ? 'warn' : 'idle', desc: isNativeM1 ? 'Open a public research reference in your system browser.' : 'Open HTTP(S) links in system browser or copy address. Agent browsing unavailable.', action: isNativeM1 && !caps.browserLinks ? 'none' : 'surface:browser' },
         { id: 'files', label: 'Files', icon: 'files', status: caps.files ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : caps.connected ? 'Unavailable' : 'Preview', tone: caps.files ? 'ok' : 'idle', desc: 'Workspace folder explorer is not connected. Use attachments, Knowledge, and Artifacts.', action: isNativeM1 ? 'none' : 'surface:files' },
         { id: 'device', label: 'Device', icon: 'smartphone', status: caps.device ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Unavailable', tone: caps.device ? 'ok' : 'idle', desc: 'Device pairing and remote desktop control are not connected.', action: isNativeM1 ? 'none' : 'surface:device' },
         { id: 'computer-use', label: 'Computer Use', icon: 'mouse-pointer-click', status: caps.computerUse ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Not merged', tone: caps.computerUse ? 'ok' : 'idle', desc: 'App-scoped desktop control is tracked separately (PR #28) and not active in this runtime.', action: 'none' },

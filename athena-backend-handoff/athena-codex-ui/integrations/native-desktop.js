@@ -18,6 +18,7 @@
   let teamMode = 'single', teamMembers = [];
   let connecting = false, changing = false, listing = false, listening = false;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
+  let browserReturnTab = 'tools';
   let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
   const pendingIcons = { querySelectorAll: selector => qa(selector + ':not(svg)') };
   const icons = () => window.lucide.createIcons({ root: pendingIcons, attrs: { 'aria-hidden': 'true' } });
@@ -87,7 +88,11 @@
   papersButton.setAttribute('aria-haspopup', 'dialog');
   papersButton.innerHTML = '<i data-lucide="search" aria-hidden="true"></i>Paper discovery';
   papersButton.hidden = true;
-  q('.ac-primary-nav').append(papersButton, remindersButton);
+  const browserButton = button('', 'ac-nav-button cursor-interaction');
+  browserButton.dataset.action = 'browser';
+  browserButton.innerHTML = '<i data-lucide="globe" aria-hidden="true"></i>Browser';
+  browserButton.hidden = true;
+  q('.ac-primary-nav').append(papersButton, browserButton, remindersButton);
 
   const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), {
     hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop,
@@ -119,7 +124,13 @@
   });
 
   const panel = q('#ac-research-panel');
-  const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), { invoke, failure });
+  const surfaceSlot = q('#ac-surface-slot');
+  const browser = window.AthenaNativeBrowser.mount(surfaceSlot, {
+    invoke, failure, icons, currentProject: () => project?.id,
+    onClose: () => openPanel(browserReturnTab),
+    onSave: (projectId, { name, version, sha256 }) => invoke('publication_save', { projectId, name, version, sha256 }),
+  });
+  const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), { invoke, failure, onBrowse: edition => openBrowser(null, edition) });
   const extensions = window.AthenaNativeExtensions.mount(root, {
     invoke, icons,
     onUseSkill(skill) {
@@ -145,6 +156,7 @@
   const layout = window.AthenaResize.mount(root, { onResize: syncOverlay });
   const team = window.AthenaResearchTeam.mount(root, {
     icons, nativeDesktop: true, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
+    openSurface: (surface, from) => { if (surface === 'browser') openBrowser(from); },
     canChangeMode: () => !runActive(latest()) && !changing,
     onModeChange(mode, from) {
       teamMode = mode;
@@ -212,11 +224,12 @@
     panelToggle.setAttribute('aria-label', 'Close side view');
     panelToggle.dataset.morphTooltip = 'Close side view';
     const workbench = tab === 'flow' || tab === 'results';
-    q('#ac-surface-slot').hidden = true;
+    surfaceSlot.hidden = tab !== 'browser';
+    if (tab !== 'browser') browser.hide();
     q('#ac-inspector-team-slot').hidden = tab !== 'team';
     q('#ac-inspector-tools-slot').hidden = tab !== 'tools';
     q('#ac-workbench-slot').hidden = !workbench;
-    team.syncInspectorTabs(workbench ? 'workbench' : tab, tab === 'results' ? 'artifacts' : 'workflow');
+    team.syncInspectorTabs(workbench ? 'workbench' : tab === 'browser' ? 'surface' : tab, tab === 'results' ? 'artifacts' : 'workflow');
     renderWorkbench(latest());
     layout.refresh();
     syncOverlay();
@@ -224,6 +237,7 @@
   }
 
   function closePanel() {
+    if (panelTab === 'browser') { browser.hide(); panelTab = browserReturnTab; }
     panel.hidden = true;
     root.dataset.panelOpen = 'false';
     panelToggle.setAttribute('aria-expanded', 'false');
@@ -235,6 +249,14 @@
     layout.refresh();
     syncOverlay();
     panelToggle.focus({ preventScroll: true });
+  }
+
+  function openBrowser(from, edition) {
+    if (isBlocked() || !project || capabilities().system_web_links !== true ||
+      (edition && !window.AthenaNativeResults.validEdition(edition, project.id))) return;
+    if (panelTab !== 'browser') browserReturnTab = panel.hidden ? 'tools' : panelTab;
+    openPanel('browser', from);
+    browser.show(project.id, edition);
   }
 
   function showDialog(kind) {
@@ -485,6 +507,8 @@
     remindersButton.disabled = busy || !project;
     papersButton.hidden = capabilities().paperDiscovery !== true;
     papersButton.disabled = busy || !project;
+    browserButton.hidden = capabilities().system_web_links !== true;
+    browserButton.disabled = busy || !project;
     if (signature === navSignature) return;
     navSignature = signature;
     const focused = document.activeElement?.dataset;
@@ -543,7 +567,7 @@
     if (panel.hidden || panelTab !== 'results') results.hide();
     if (panel.hidden) return;
     if (panelTab === 'results') {
-      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true);
+      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true, capabilities().system_web_links === true);
       return;
     }
     if (panelTab !== 'flow') return;
@@ -694,6 +718,10 @@
       sessions: value.sessions.filter(item => id(item?.id) && id(item.name) && nextProject && item.projectId === nextProject.id)
     };
     project = nextProject;
+    if (changedProject) {
+      browser.clear();
+      if (project && capabilities().system_web_links === true && panelTab === 'browser' && !panel.hidden) browser.show(project.id);
+    }
     if (changedProject && project && capabilities().bot_registry) void loadBots(project.id);
     if (binding?.loading && binding !== previous) void replay(binding);
     scheduleRender();
@@ -964,6 +992,8 @@
       openReminders();
     } else if (action === 'paper-discovery') {
       openPaperDiscovery();
+    } else if (action === 'browser') {
+      openBrowser(control);
     } else if (action === 'close-dialog') {
       closeDialog();
     } else if (control === scrim) {

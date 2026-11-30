@@ -18,6 +18,7 @@ use tokio::sync::{oneshot, Notify};
 use uuid::Uuid;
 
 pub(crate) mod bots;
+pub(crate) mod browser;
 pub(crate) mod extensions;
 pub(crate) mod publications;
 pub(crate) mod research_api;
@@ -122,6 +123,7 @@ fn native_snapshot(selection: Selection) -> Snapshot {
             paper_discovery: true,
             research_board: true,
             publications: true,
+            system_web_links: browser::AVAILABLE,
         },
     }
 }

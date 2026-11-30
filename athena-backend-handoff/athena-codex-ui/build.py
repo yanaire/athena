@@ -12,7 +12,7 @@ NATIVE_SCRIPTS = [
     "vendor/lucide.min.js", "ui/activity-labels.js", "ui/markdown.js",
     "ui/engine-adapter.js", "ui/pi-activity.js", "motion/composer.js",
     "motion/controls.js", "ui/pi-session-view.js", "ui/conversation-stream.js",
-    "ui/resize.js", "ui/research-team.js", "ui/native-results.js",
+    "ui/resize.js", "ui/research-team.js", "ui/surfaces.js", "ui/native-results.js", "ui/native-browser.js",
     "ui/extensions.js", "ui/native-extensions.js", "integrations/native-desktop.js",
 ]
 

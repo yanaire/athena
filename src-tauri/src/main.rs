@@ -326,6 +326,8 @@ fn main() -> Result<()> {
             native::extensions::native_extension_change,
             native::research_api::native_paper_search,
             native::research_api::native_research_board,
+            native::browser::native_browser_references,
+            native::browser::native_browser_open,
             native::publications::native_publication_list,
             native::publications::native_publication_read,
             native::publications::native_publication_save

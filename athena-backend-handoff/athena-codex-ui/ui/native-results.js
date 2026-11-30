@@ -6,7 +6,9 @@
   const validEdition = (entry, projectId) => validCursor(entry) && entry.project === projectId &&
     typeof entry.media_type === 'string' && typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.sha256) &&
     Number.isSafeInteger(entry.size) && entry.size >= 0;
-  function mount(host, { invoke, failure }) {
+  const discoveryEdition = entry => entry.media_type === 'application/json' &&
+    /^discovery-(?:arxiv|crossref|europe-pmc|openalex|pubmed|semantic-scholar|unpaywall)\.json$/.test(entry.name);
+  function mount(host, { invoke, failure, onBrowse }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
     let active = false, state = null;
@@ -155,6 +157,11 @@
             board.setAttribute('aria-label', 'Research board for ' + editionTitle(edition));
             actions.append(board);
           }
+          if (state.browserEnabled && discoveryEdition(edition)) {
+            const browser = control('Browse references', 'browse:' + key, () => onBrowse(edition), state.loading);
+            browser.setAttribute('aria-label', 'Browse references from ' + editionTitle(edition));
+            actions.append(browser);
+          }
           item.append(element('strong', editionTitle(edition)), element('p', meta, 'art-mini-meta'), actions);
           list.append(item);
         }
@@ -177,6 +184,7 @@
         else preview.append(element('p', 'Edition verified. Save a copy to open this format.', 'art-empty-note'));
         if (truncated) preview.append(element('p', 'Preview limited to 64 KiB.', 'art-mini-meta'));
         preview.append(control('Save open edition…', 'save-preview', () => void save(receipt), state.saving));
+        if (state.browserEnabled && discoveryEdition(receipt)) preview.append(control('Browse open edition references', 'browse-preview', () => onBrowse(receipt)));
         body.push(preview);
       }
       if (state.board) body.push(researchBoard(state.board));
@@ -271,8 +279,8 @@
     }
 
     return Object.freeze({
-      show(projectId, enabled, boardEnabled) {
-        const changed = !state || state.projectId !== projectId || state.enabled !== enabled || state.boardEnabled !== boardEnabled;
+      show(projectId, enabled, boardEnabled, browserEnabled) {
+        const changed = !state || state.projectId !== projectId || state.enabled !== enabled || state.boardEnabled !== boardEnabled || state.browserEnabled !== browserEnabled;
         const wasActive = active;
         active = true;
         if (host.firstElementChild !== container) {
@@ -280,7 +288,7 @@
           delete host.dataset.signature;
         }
         if (changed) {
-          state = { projectId, enabled, boardEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
+          state = { projectId, enabled, boardEnabled, browserEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
           if (enabled && projectId) { void list(null, []); return; }
         }
         if (changed || !wasActive || !container.firstElementChild) render();

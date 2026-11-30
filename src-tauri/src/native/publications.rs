@@ -59,7 +59,7 @@ fn export(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn verified_edition(
+pub(super) fn verified_edition(
     store: &DesktopStore,
     project: &str,
     name: &str,

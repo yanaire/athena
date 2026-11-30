@@ -136,6 +136,9 @@
         "streaming": {
           "type": "boolean"
         },
+        "system_web_links": {
+          "type": "boolean"
+        },
         "team_mode": {
           "type": "boolean"
         }
@@ -157,7 +160,8 @@
         "mention_routing",
         "paperDiscovery",
         "researchBoard",
-        "publications"
+        "publications",
+        "system_web_links"
       ]
     },
     "Project": {

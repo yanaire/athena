@@ -35,6 +35,7 @@ export type NativeCapabilities = {
   readonly "scheduledReminders": boolean;
   readonly "sessions": boolean;
   readonly "streaming": boolean;
+  readonly "system_web_links": boolean;
   readonly "team_mode": boolean;
 };
 

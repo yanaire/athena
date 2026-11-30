@@ -54,6 +54,7 @@ pub struct NativeCapabilities {
     #[serde(rename = "researchBoard")]
     pub research_board: bool,
     pub publications: bool,
+    pub system_web_links: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

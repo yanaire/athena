@@ -25,6 +25,8 @@ commands.allow = [
   "native_extension_change",
   "native_paper_search",
   "native_research_board",
+  "native_browser_references",
+  "native_browser_open",
   "native_publication_list",
   "native_publication_read",
   "native_publication_save",
