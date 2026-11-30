@@ -539,6 +539,9 @@ html[data-athena-theme="dark"] body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+#athena-codex .ac-live-project .ac-project-empty:empty {
+  display: none;
+}
 #athena-codex .ac-thread-item[aria-current="page"],
 #athena-codex .ac-thread-item.ac-selected {
   background: var(--ac-surface-active);
@@ -617,6 +620,124 @@ html[data-athena-theme="dark"] body {
 #athena-codex #ac-research-flow h2:first-child,
 #athena-codex #ac-research-flow h3:first-child {
   margin-top: 0;
+}
+#athena-codex #ac-research-flow details {
+  margin: 8px 0;
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  padding: 8px 11px;
+  background: var(--ac-surface-subtle);
+}
+#athena-codex #ac-research-flow details > summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ac-text);
+  cursor: pointer;
+  line-height: 1.5;
+}
+#athena-codex #ac-research-flow details[open] > summary {
+  margin-bottom: 8px;
+}
+#athena-codex #ac-research-flow details > section {
+  padding: 8px 0;
+  border-top: 1px solid var(--ac-line);
+}
+#athena-codex #ac-research-flow details > section:first-of-type {
+  border-top: 0;
+  padding-top: 2px;
+}
+#athena-codex #ac-research-flow details > section > strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ac-text);
+  margin-bottom: 4px;
+  text-transform: capitalize;
+}
+#athena-codex #ac-research-flow details > section > p,
+#athena-codex #ac-research-flow details > p {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ac-muted);
+  margin: 4px 0 6px;
+}
+#athena-codex #ac-research-flow details ol {
+  margin: 8px 0 4px;
+  gap: 6px;
+}
+#athena-codex #ac-research-flow details ol > li {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  background: var(--ac-surface);
+  padding: 8px 10px;
+}
+#athena-codex #ac-research-flow details ol > li > strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+#athena-codex #ac-research-flow details ol > li > p {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ac-muted);
+  margin: 0;
+}
+
+/* Research Decision Card (#ac-research-question from feat/research-bot-verification) */
+#athena-codex #ac-research-question {
+  margin: 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--ac-border);
+  border-left: 3px solid var(--ac-accent);
+  border-radius: 10px;
+  background: var(--ac-surface);
+  color: var(--ac-text);
+  box-shadow: 0 1px 4px rgba(20, 20, 19, 0.04);
+}
+#athena-codex #ac-research-question > strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ac-text);
+  margin-bottom: 6px;
+}
+#athena-codex #ac-research-question > p {
+  margin: 5px 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ac-muted);
+}
+#athena-codex #ac-research-question > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 31px;
+  padding: 5px 12px;
+  margin: 8px 8px 0 0;
+  border: 1px solid var(--ac-border);
+  border-radius: 7px;
+  background: var(--ac-button-bg);
+  color: var(--ac-text);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+#athena-codex #ac-research-question > button:hover:not(:disabled) {
+  background: var(--ac-button-hover);
+}
+#athena-codex #ac-research-question > button:last-of-type {
+  background: var(--ac-button-primary-bg);
+  border-color: var(--ac-button-primary-bg);
+  color: var(--ac-button-primary-text);
+}
+#athena-codex #ac-research-question > button:last-of-type:hover:not(:disabled) {
+  background: var(--ac-button-primary-hover);
+}
+#athena-codex #ac-research-question > button:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 /* Paper / Manuscript Workspace (#ac-paper-project) */
@@ -722,22 +843,28 @@ html[data-athena-theme="dark"] body {
 /* --------------------------------------------------------------------------
  * 6. P1: Artifact Table Readability (Prevent mid-word header/column splitting)
  * -------------------------------------------------------------------------- */
-#athena-codex .awv-result-table {
-  display: block;
-  overflow-x: auto;
+#athena-codex .awv-table-scroll .awv-table:not(.awv-evidence-table) {
+  table-layout: auto;
+  width: max-content;
+  min-width: 100%;
   font-variant-numeric: tabular-nums;
 }
-#athena-codex .awv-result-table th {
+#athena-codex .awv-table-scroll .awv-table:not(.awv-evidence-table) th,
+#athena-codex .awv-table-scroll .awv-table:not(.awv-evidence-table) td {
   white-space: nowrap;
   word-break: normal;
   overflow-wrap: normal;
-  padding: 7px 10px;
+  padding: 8px 10px;
 }
-#athena-codex .awv-result-table td {
-  white-space: nowrap;
-  word-break: normal;
-  overflow-wrap: normal;
-  padding: 7px 10px;
+#athena-codex[data-theme="dark"] .awv-table thead th {
+  background: var(--ac-surface-subtle);
+  color: var(--ac-muted);
+  border-bottom-color: var(--ac-line);
+}
+#athena-codex[data-theme="dark"] .awv-table td,
+#athena-codex[data-theme="dark"] .awv-table tbody th {
+  border-bottom-color: var(--ac-line);
+  color: var(--ac-text);
 }
 
 /* --------------------------------------------------------------------------
@@ -900,8 +1027,26 @@ html[data-athena-theme="dark"] body {
 
 /* Dark Mode: Activity & Tool Rows */
 #athena-codex[data-theme="dark"] .aw-activity {
-  --aw-activity-text: rgba(236, 235, 228, 0.85);
-  --aw-activity-muted: rgba(156, 154, 144, 0.9);
+  --aw-activity-text: rgba(236, 235, 228, 0.88);
+  --aw-activity-muted: rgba(164, 162, 152, 0.92);
+}
+#athena-codex[data-theme="dark"] .ap-tool-event {
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .ap-tool-target,
+#athena-codex[data-theme="dark"] .ap-tool-body dt {
+  color: var(--ac-muted);
+}
+#athena-codex[data-theme="dark"] .ap-tool-body pre {
+  color: var(--ac-code-text);
+}
+#athena-codex[data-theme="dark"] .ap-tool-actions button {
+  color: var(--ac-accent);
+}
+#athena-codex[data-theme="dark"] .ap-copy-label textarea {
+  background: var(--ac-code-bg);
+  border-color: var(--ac-code-border);
+  color: var(--ac-code-text);
 }
 #athena-codex[data-theme="dark"] .aw-diagnostics > dl {
   background: var(--ac-code-bg);
@@ -982,11 +1127,22 @@ html[data-athena-theme="dark"] body {
 
 /* Dark Mode: Workspace Views (Workflow, Artifacts, Timeline, Research Board) */
 #athena-codex[data-theme="dark"] .awv-host {
-  --awv-line: #2a2a26;
-  --awv-surface: #1e1e1b;
-  --awv-subtle: #232320;
-  --awv-text: #ecebe4;
+  --awv-ink: #ecebe4;
   --awv-muted: #9c9a90;
+  --awv-line: #2a2a26;
+  --awv-paper: #1e1e1b;
+  --awv-accent: #d97757;
+  background: #1a1a17;
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .awv-heading,
+#athena-codex[data-theme="dark"] .awv-scroll {
+  background: #1a1a17;
+  color: var(--ac-text);
+}
+#athena-codex[data-theme="dark"] .awv-host select {
+  background: var(--ac-input-bg);
+  border-color: var(--ac-input-border);
   color: var(--ac-text);
 }
 #athena-codex[data-theme="dark"] .awv-head,
@@ -994,39 +1150,46 @@ html[data-athena-theme="dark"] body {
 #athena-codex[data-theme="dark"] .awv-card,
 #athena-codex[data-theme="dark"] .awv-detail,
 #athena-codex[data-theme="dark"] .awv-artifact-banner,
-#athena-codex[data-theme="dark"] .awv-toggle {
+#athena-codex[data-theme="dark"] .awv-toggle,
+#athena-codex[data-theme="dark"] .awv-view-switch,
+#athena-codex[data-theme="dark"] .awv-segmented {
   background: var(--ac-surface-subtle);
   border-color: var(--ac-line);
-  color: var(--ac-text);
+  color: var(--ac-muted);
 }
-#athena-codex[data-theme="dark"] .awv-toggle button[aria-pressed="true"] {
+#athena-codex[data-theme="dark"] .awv-toggle button[aria-pressed="true"],
+#athena-codex[data-theme="dark"] .awv-view-switch button[aria-pressed="true"],
+#athena-codex[data-theme="dark"] .awv-segmented button[aria-pressed="true"] {
   background: var(--ac-surface-active);
   color: var(--ac-text);
+  box-shadow: none;
 }
-#athena-codex[data-theme="dark"] .awv-result-table th {
-  background: var(--ac-surface-subtle);
-  color: var(--ac-muted);
-  border-bottom-color: var(--ac-line);
-}
-#athena-codex[data-theme="dark"] .awv-result-table td {
-  border-bottom-color: var(--ac-line);
+#athena-codex[data-theme="dark"] .awv-segmented button:hover {
   color: var(--ac-text);
 }
 #athena-codex[data-theme="dark"] .awv-status {
   background: var(--ac-status-idle-bg);
   color: var(--ac-status-idle);
 }
+#athena-codex[data-theme="dark"] .awv-status-succeeded,
 #athena-codex[data-theme="dark"] .awv-status[data-status="succeeded"] {
   background: var(--ac-status-ok-bg);
   color: var(--ac-status-ok);
 }
+#athena-codex[data-theme="dark"] .awv-status-running,
 #athena-codex[data-theme="dark"] .awv-status[data-status="running"] {
   background: var(--ac-status-run-bg);
   color: var(--ac-status-run);
 }
+#athena-codex[data-theme="dark"] .awv-status-failed,
 #athena-codex[data-theme="dark"] .awv-status[data-status="failed"] {
   background: var(--ac-status-err-bg);
   color: var(--ac-status-err);
+}
+#athena-codex[data-theme="dark"] .awv-status-paused,
+#athena-codex[data-theme="dark"] .awv-status-blocked {
+  background: var(--ac-status-warn-bg);
+  color: var(--ac-status-warn);
 }
 
 /* Dark Mode: Surfaces (Browser, Device, Files, Diff) & Knowledge */
