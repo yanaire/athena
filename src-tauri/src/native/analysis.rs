@@ -133,7 +133,11 @@ pub(crate) async fn native_analysis_run(
         Mode::Python => "Offline Python, read input.csv, write result.json",
         Mode::CodeMode => "Offline QuickJS, read the selected edition and compute CSV statistics",
     };
-    workflow::confirm(&app,format!("{grant}\nTime limit: 10 s\nCSV: {}@{}\nInput SHA-256: {}\nScript SHA-256: {source_sha}",receipt.name,receipt.version,receipt.sha256)).await?;
+    let approval = format!(
+        "{grant}\nTime limit: 10 s\nCSV: {}@{}\nInput SHA-256: {}\nScript SHA-256: {source_sha}",
+        receipt.name, receipt.version, receipt.sha256
+    );
+    workflow::confirm(&app, approval).await?;
     let task = workflow::start(
         &app,
         &owner,
@@ -141,19 +145,51 @@ pub(crate) async fn native_analysis_run(
         &session_id,
         "Run reviewed offline analysis",
     )?;
-    let result=async {
-        let (value,trace)=execute(mode,&runtime,&source,receipt.clone(),bytes,task.cancel.clone()).await?;
-        if task.cancel.is_cancelled(){return Err(EngineError::new("cancelled","Analysis cancelled."));}
-        let result=serde_json::to_vec(&value).map_err(|_|EngineError::new("invalid_analysis_result","Invalid JSON output."))?;
-        let audit=json!({"input":receipt,"scriptSha256":source_sha,"approvedOperation":grant,"trace":trace}).to_string();
-        let run=&task.run;
-        let files=owner.store.publish_bundle(&project_id,None,&[
-            Publication{name:&format!("analysis-{run}-source.txt"),media_type:"text/plain",bytes:source.as_bytes()},
-            Publication{name:&format!("analysis-{run}-result.json"),media_type:"application/json",bytes:&result},
-            Publication{name:&format!("analysis-{run}-receipt.json"),media_type:"application/json",bytes:audit.as_bytes()}
-        ])?;
-        Ok(json!({"files":files}))
-    }.await;
+    let result = async {
+        let (value, trace) = execute(
+            mode,
+            &runtime,
+            &source,
+            receipt.clone(),
+            bytes,
+            task.cancel.clone(),
+        )
+        .await?;
+        if task.cancel.is_cancelled() {
+            return Err(EngineError::new("cancelled", "Analysis cancelled."));
+        }
+        workflow::require_selection(&owner.store, &project_id, &session_id)?;
+        let output = serde_json::to_vec(&value)
+            .map_err(|_| EngineError::new("invalid_analysis_result", "Invalid JSON output."))?;
+        let audit = json!({
+            "input": receipt, "scriptSha256": source_sha, "approvedOperation": grant, "trace": trace
+        })
+        .to_string();
+        let run = &task.run;
+        let files = owner.store.publish_bundle(
+            &project_id,
+            None,
+            &[
+                Publication {
+                    name: &format!("analysis-{run}-source.txt"),
+                    media_type: "text/plain",
+                    bytes: source.as_bytes(),
+                },
+                Publication {
+                    name: &format!("analysis-{run}-result.json"),
+                    media_type: "application/json",
+                    bytes: &output,
+                },
+                Publication {
+                    name: &format!("analysis-{run}-receipt.json"),
+                    media_type: "application/json",
+                    bytes: audit.as_bytes(),
+                },
+            ],
+        )?;
+        Ok(json!({ "files": files }))
+    }
+    .await;
     workflow::finish(&app, &project_id, &task, "Offline analysis", result)
 }
 
