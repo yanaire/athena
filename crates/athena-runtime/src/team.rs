@@ -154,7 +154,7 @@ pub async fn run_actor_team(
         &Limits {
             max_rounds: 2,
             max_output_bytes: 64 * 1024,
-            max_context_bytes: 128 * 1024,
+            max_context_bytes: athena_core::TEAM_CHIEF_CONTEXT_BYTES,
             timeout: limits.timeout,
             max_tokens: Some(chief_tokens),
             tools_enabled: false,

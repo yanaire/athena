@@ -231,7 +231,7 @@ fn project_branches(project: &str, source: &PiTreeReceipt, nodes: &[Node]) -> Re
         }
         path.reverse();
         let eligibility =
-            PiBranchEligibility::from_path(&session_id, &path, nodes, unsupported_entries);
+            PiBranchEligibility::from_path(&session_id, &path, nodes, unsupported_entries)?;
         let receipt = PiArchiveBranch {
             session_id,
             ordinal,

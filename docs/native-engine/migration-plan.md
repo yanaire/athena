@@ -67,7 +67,7 @@ Retrying the same project, source session and digest returns the same branch IDs
 
 ### Continue a supported Pi branch
 
-After projecting the verified archive, inspect `continuationEligibility` in its receipt. Each row names the archived branch, counts unsupported entries and reports whether it contains complete alternating user and assistant turns. Review its public text and select the target project's model before approving the fork. The next model call will send those prior turns to the selected provider. A person can write a secret in ordinary prose that a token-pattern check cannot identify.
+After projecting the verified archive, inspect `continuationEligibility` in its receipt. Each row names the archived branch, counts unsupported entries and reports whether it contains complete alternating user and assistant turns. The `encodedHistoryBytes` and `maxHistoryBytes` fields measure the dialogue after JSON escaping, including role fields and array framing. A portable fork admits at most 112 KiB of history, leaving 16 KiB for instructions and a first prompt in the 128 KiB desktop Team context. The scoped desktop and CLI allow larger total contexts. Oversized branches stay readable in full and the continuation command reports `pi_continuation_context_limit` before creating a writable session. Review its public text and select the target project's model before approving the fork. The next model call will send those prior turns to the selected provider. A person can write a secret in ordinary prose that a token-pattern check cannot identify.
 
 ```sh
 athena-native migration continue-pi-archive --db "$native_db" --project "$project" \
