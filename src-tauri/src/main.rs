@@ -34,6 +34,9 @@ fn show_workspace(app: &AppHandle, ready: sidecar::Ready) -> Result<()> {
     let window = app
         .get_webview_window("main")
         .context("Window was closed")?;
+    // WebKitGTK withholds Secure cookies from this numeric loopback HTTP
+    // origin. Keep the nonpersistent session and navigation scoped to the
+    // sidecar. See the transport check in docs/integration/acceptance-report.md.
     window.set_cookie(
         Cookie::build(("athena_desktop", ready.token.clone()))
             .domain("127.0.0.1")
