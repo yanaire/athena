@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn export_requires_scoped_origin_and_a_completed_native_author_run() {
         let root = tempfile::tempdir().unwrap();
-        let store = DesktopStore::open(&root.path().join("native.sqlite"), None).unwrap();
+        let store = DesktopStore::open(&root.path().join("private/native.sqlite"), None).unwrap();
         store.create_project("study", "Study").unwrap();
         store.create_project("other", "Other").unwrap();
         let id = "paper-b16ef7a8-bb10-4d2a-83a9-17c54261a8f0";
