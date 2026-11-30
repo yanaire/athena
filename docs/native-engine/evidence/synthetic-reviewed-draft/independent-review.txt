@@ -1,0 +1,18 @@
+
+
+```json
+{
+  "verdict": "reject",
+  "checked": [
+    "E1",
+    "E3",
+    "E4",
+    "E5"
+  ],
+  "issues": [
+    "E1: The arithmetic mean of the synthetic vector is 5.0 (within ±1e-6 units). This is supported by the evidence. However, the source citation for E1 is provided but not the actual source or author. This could be an issue with citation format.",
+    "E3: The source citation for E3 is not provided, making it uncertain whether it is reliable. This could be an issue with citation completeness.",
+    "E4: The source citation for E4 is not provided, making it uncertain whether it is reliable. This could be an issue with citation completeness."
+  ]
+}
+```

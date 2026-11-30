@@ -9,6 +9,20 @@ use std::{path::PathBuf, time::Duration};
 
 #[derive(Subcommand)]
 pub(super) enum PaperCommand {
+    /// Export an exact reviewed model draft with its disposition and measured evidence.
+    ExportDraft {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        receipt_edition: String,
+        #[arg(long)]
+        output_dir: PathBuf,
+        /// Explicitly run the offline Tectonic compiler on the generated source.
+        #[arg(long)]
+        compile: bool,
+    },
     /// Compare one pinned citation to its registered Crossref record.
     VerifyCitation {
         #[arg(long)]
@@ -67,6 +81,24 @@ pub(super) async fn execute(
     endpoint: Option<&str>,
 ) -> Result<(), EngineError> {
     match command {
+        PaperCommand::ExportDraft {
+            db,
+            project,
+            receipt_edition,
+            output_dir,
+            compile,
+        } => {
+            let (name, version) = reference(&receipt_edition)?;
+            let store = DesktopStore::open(&db, None)?;
+            super::write_json(&writing::export::render(
+                &store,
+                &project,
+                name,
+                version,
+                &output_dir,
+                compile,
+            )?)
+        }
         PaperCommand::VerifyCitation {
             db,
             project,

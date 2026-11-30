@@ -9,7 +9,7 @@ struct Spec {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum View {
+pub(crate) enum View {
     InputOrder,
     AscendingRank,
 }
@@ -24,7 +24,19 @@ pub(super) fn selection(response: &str) -> Option<View> {
 }
 
 /// All coordinates, labels and values originate in the frozen numeric plan.
-pub(super) fn render(view: View, values: &[f64], units: &str) -> String {
+pub(crate) fn points(view: View, values: &[f64]) -> Vec<(usize, f64)> {
+    let mut points: Vec<_> = values
+        .iter()
+        .enumerate()
+        .map(|(index, &value)| (index + 1, value))
+        .collect();
+    if matches!(view, View::AscendingRank) {
+        points.sort_by(|a, b| a.1.total_cmp(&b.1));
+    }
+    points
+}
+
+pub(crate) fn render(view: View, values: &[f64], units: &str) -> String {
     let units: String = units
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
@@ -33,13 +45,10 @@ pub(super) fn render(view: View, values: &[f64], units: &str) -> String {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let mut points: Vec<_> = values.iter().copied().enumerate().collect();
+    let points = points(view, values);
     let (title, x_label) = match view {
         View::InputOrder => ("Measurements in input order", "Observation index"),
-        View::AscendingRank => {
-            points.sort_by(|a, b| a.1.total_cmp(&b.1));
-            ("Measurements in ascending order", "Rank")
-        }
+        View::AscendingRank => ("Measurements in ascending order", "Rank"),
     };
     let min = values.iter().copied().fold(f64::INFINITY, f64::min);
     let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -60,7 +69,7 @@ pub(super) fn render(view: View, values: &[f64], units: &str) -> String {
         } else {
             260.0 - 170.0 * ((value / scale - low) / (high - low))
         };
-        write!(svg,r##"<circle cx="{x:.3}" cy="{y:.3}" r="4" fill="#16658a"><title>Observation {}: {value} {units}</title></circle>"##,original+1).unwrap();
+        write!(svg,r##"<circle cx="{x:.3}" cy="{y:.3}" r="4" fill="#16658a"><title>Observation {}: {value} {units}</title></circle>"##,original).unwrap();
     }
     if min == max {
         write!(

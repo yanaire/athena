@@ -1,5 +1,6 @@
 //! Staged writing over frozen trial receipts and project literature editions.
-mod plot;
+pub mod export;
+pub(crate) mod plot;
 use crate::{discovery::Search, trial};
 use athena_core::{EngineError, Provider, Role};
 use athena_runtime::{run_bot_isolated, BotRunInput, CancellationToken, Limits};
@@ -29,7 +30,7 @@ pub struct Input<'a> {
     pub revise_on_rejection: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     HumanReviewRequired,
@@ -134,8 +135,8 @@ fn excerpt(text: &str, limit: usize) -> &str {
     &text[..last]
 }
 
-fn sources(store: &DesktopStore, input: &Input<'_>) -> Result<Sources> {
-    if input.sources.len() > MAX_SOURCES {
+fn sources(store: &DesktopStore, project: &str, pinned: &[(&str, u64)]) -> Result<Sources> {
+    if pinned.len() > MAX_SOURCES {
         return Err(invalid("Select at most eight exact source editions."));
     }
     let mut seen = BTreeSet::new();
@@ -144,11 +145,11 @@ fn sources(store: &DesktopStore, input: &Input<'_>) -> Result<Sources> {
         index: Vec::new(),
         omitted_records: 0,
     };
-    for &(name, version) in input.sources {
+    for &(name, version) in pinned {
         if !seen.insert((name, version)) {
             return Err(invalid("Select each source edition once."));
         }
-        let (edition, bytes) = store.publication(input.project, name, version)?;
+        let (edition, bytes) = store.publication(project, name, version)?;
         if edition.media_type == "application/json" && name.starts_with("discovery-") {
             let batch: Search = serde_json::from_slice(&bytes)
                 .map_err(|_| invalid("A discovery edition is malformed."))?;
@@ -515,7 +516,7 @@ pub async fn orchestrate(
             "Writing requires matching independent measurements.",
         ));
     }
-    let sources = sources(store, &input)?;
+    let sources = sources(store, input.project, input.sources)?;
     let id = format!("paper-{}", Uuid::new_v4());
     let facts = json!({
         "goal":plan.input.goal,"units":plan.input.units,"synthetic":plan.input.synthetic,
@@ -603,7 +604,8 @@ pub async fn orchestrate(
                         svg.as_bytes(),
                     )?;
                     workflow.shared["figure"] = json!({"view":view,"source":review.input,"plot_spec":draft,
-                        "figure":figure,"count":plan.input.values.len(),"units":plan.input.units});
+                        "figure":figure,"count":plan.input.values.len(),"units":plan.input.units,
+                        "sample_index_and_value_in_plot_order":plot::points(view,&plan.input.values)});
                     workflow.figure = Some(figure);
                     stage_receipts.push(receipt);
                     continue;

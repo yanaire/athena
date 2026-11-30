@@ -2,6 +2,7 @@
 use crate::{
     discovery::{bibliography, tex_text, Search},
     trial,
+    writing::{export::Draft, plot::View, Status},
 };
 use athena_core::EngineError;
 use athena_storage::DesktopStore;
@@ -34,6 +35,26 @@ pub struct Rendered {
     pub directory: PathBuf,
     pub compiled: bool,
     pub provenance_sha256: String,
+}
+
+fn draft_tex(text: &str) -> String {
+    text.trim()
+        .split("\n\n")
+        .map(|mut paragraph| {
+            let mut output = String::new();
+            while let Some((before, opened)) = paragraph.split_once("**") {
+                let Some((bold, after)) = opened.split_once("**") else {
+                    break;
+                };
+                output.push_str(&tex_text(before));
+                output.push_str(&format!(r"\textbf{{{}}}", tex_text(bold)));
+                paragraph = after;
+            }
+            output.push_str(&tex_text(paragraph));
+            output
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 fn put(dir: &Path, files: &mut BTreeMap<String, Value>, name: &str, bytes: &[u8]) -> Result<()> {
     fs::write(dir.join(name), bytes).map_err(io)?;
@@ -103,6 +124,18 @@ pub fn render(
     sources: &[(&str, u64)],
     parent: &Path,
     compile: bool,
+) -> Result<Rendered> {
+    render_with_draft(store, project, plan_version, sources, parent, compile, None)
+}
+
+pub(crate) fn render_with_draft(
+    store: &DesktopStore,
+    project: &str,
+    plan_version: u64,
+    sources: &[(&str, u64)],
+    parent: &Path,
+    compile: bool,
+    draft: Option<&Draft>,
 ) -> Result<Rendered> {
     if sources.len() > 16 {
         return Err(invalid());
@@ -177,7 +210,14 @@ pub fn render(
     let scale = low.abs().max(high.abs()).max(1.0);
     let bounds = (low / scale, high / scale);
     let mut figure=String::from("\\setlength{\\unitlength}{1pt}\n\\begin{picture}(240,90)\n\\put(8,8){\\line(1,0){224}}\n\\put(8,8){\\line(0,1){76}}\n");
-    for (i, v) in samples.iter().enumerate() {
+    let ranked = draft
+        .and_then(|d| d.figure.as_ref())
+        .is_some_and(|(view, _, _)| matches!(view, View::AscendingRank));
+    let mut plotted = samples.clone();
+    if ranked {
+        plotted.sort_by(f64::total_cmp);
+    }
+    for (i, v) in plotted.iter().enumerate() {
         let x = 12.0 + (i as f64 / (samples.len() - 1).max(1) as f64) * 216.0;
         let pos = if bounds.0 == bounds.1 {
             0.5
@@ -213,13 +253,78 @@ pub fn render(
     } else {
         "\\section{Retrieved literature}\nThe bibliography lists metadata retrieved by the selected searches. These records were not used to establish the numerical result.\n\\nocite{*}\\bibliographystyle{plain}\\bibliography{references}\n".to_string()
     };
+    let order = if ranked {
+        "ascending rank"
+    } else {
+        "input order"
+    };
+    let mut title = "Reproduction of a registered numerical experiment".to_owned();
+    let mut draft_section = String::new();
+    let mut draft_header = String::new();
+    let mut draft_provenance = Value::Null;
+    if let Some(draft) = draft {
+        title = tex_text(&draft.title);
+        let disposition = match draft.status {
+            Status::Rejected => "REJECTED",
+            Status::HumanReviewRequired => "HUMAN REVIEW REQUIRED",
+            Status::Incomplete => return Err(invalid()),
+        };
+        draft_header = format!(
+            r"\makeatletter\def\ps@athenadraft{{\def\@oddhead{{Unverified model draft -- {disposition}\hfil\thepage}}\let\@evenhead\@oddhead\let\@oddfoot\@empty\let\@evenfoot\@empty}}\makeatother\pagestyle{{athenadraft}}"
+        );
+        draft_section = format!(
+            r"\thispagestyle{{athenadraft}}\section*{{Unverified model draft -- {disposition}}}
+Independent review disposition: {}. The text below is the model's saved draft. Its scientific claims remain unverified.
+
+{}
+\clearpage\section*{{Measured evidence appendix}}
+",
+            tex_text(&draft.decision),
+            draft_tex(&draft.prose)
+        );
+        draft_section.push_str("\\subsection*{Evidence labels used by the draft}\n\\begin{description}\n\\item[E1] Registered observations and independently reproduced tool measurements.\n");
+        for row in draft.labels.as_array().ok_or_else(invalid)? {
+            let material = &row["material"];
+            let title = material["title"]
+                .as_str()
+                .or_else(|| row["edition"]["name"].as_str())
+                .ok_or_else(invalid)?;
+            let doi = material["doi"]
+                .as_str()
+                .map(|v| format!(" DOI {}", tex_text(v)))
+                .unwrap_or_default();
+            draft_section.push_str(&format!(
+                "\\item[{}] {}.{}\n",
+                tex_text(row["label"].as_str().ok_or_else(invalid)?),
+                tex_text(title),
+                doi
+            ));
+        }
+        draft_section.push_str("\\end{description}\n");
+        put(dir, &mut files, "model-draft.txt", draft.prose.as_bytes())?;
+        put(
+            dir,
+            &mut files,
+            "independent-review.txt",
+            draft.review_text.as_bytes(),
+        )?;
+        put(dir, &mut files, "citation-map.json", &enc(&draft.labels)?)?;
+        if let Some((_, _, bytes)) = &draft.figure {
+            put(dir, &mut files, "figures/model-selected.svg", bytes)?;
+        }
+        draft_provenance = json!({"receipt":draft.receipt,"draft":draft.draft,"review":draft.review,
+            "evidence":draft.evidence,"decision":draft.decision,"status":draft.status,"claims_verified":false,
+            "figure":draft.figure.as_ref().map(|(_,receipt,_)|receipt)});
+    }
     let tex = format!(
         r#"\documentclass{{article}}
-\title{{Reproduction of a registered numerical experiment}}
+\title{{{title}}}
 \author{{Athena research workspace}}
 \date{{}}
+{draft_header}
 \begin{{document}}
 \maketitle
+{draft_section}
 \section{{Question and inputs}}
 {goal}
 
@@ -228,7 +333,7 @@ pub fn render(
 Two distinct research bots received the same {n} observations in separate fresh sessions. Each selected the Rust descriptive statistics tool. The verifier compared its pinned inputs and output with the worker's execution record.
 \section{{Results}}
 Both executions returned a mean of {mean} {units} (range {low} to {high} {units}). This value fell {decision} the registered tolerance.
-\begin{{figure}}[ht]\centering\input{{figures/observations.tex}}\caption{{Observations in input order. The vertical axis spans {low} to {high} {units}.}}\end{{figure}}
+\begin{{figure}}[ht]\centering\input{{figures/observations.tex}}\caption{{Observations in {order}. The vertical axis spans {low} to {high} {units}.}}\end{{figure}}
 \section{{Scope}}
 This reproduces execution of the same numerical method on identical inputs. It does not test an independent numerical implementation or the origin of the observations.
 {sources_section}
@@ -241,6 +346,11 @@ This reproduces execution of the same numerical method on identical inputs. It d
     );
     put(dir, &mut files, "manuscript.tex", tex.as_bytes())?;
     let report=format!("# Reproduction record\n\n{kind}.\n\nWorker {} (run {}) and reviewer {} (run {}) independently requested descriptive_stats on the registered {} samples. Each observed mean {mean} {}. The result was {decision} the registered tolerance.\n\nInput SHA-256: {}. This check covers exact input and tool result agreement. Retrieved literature is metadata only.\n",review.worker.bot,review.worker.run,review.reviewer.bot,review.reviewer.run,samples.len(),plan.input.units,review.input.sha256);
+    let report = if let Some(draft) = draft {
+        format!("{report}\nThe exact model draft and independent response are exported in model-draft.txt and independent-review.txt. The recorded decision was {}. Prose claims remain unverified. The evidence identifiers in the draft map to the frozen editions in citation-map.json.\n",draft.decision)
+    } else {
+        report
+    };
     put(dir, &mut files, "verification_report.md", report.as_bytes())?;
     if compile {
         let pdf = compile_tex(dir)?;
@@ -249,13 +359,32 @@ This reproduces execution of the same numerical method on identical inputs. It d
             json!({"sha256":format!("{:x}",Sha256::digest(&pdf)),"bytes":pdf.len()}),
         );
     }
-    let manifest = enc(
-        &json!({"version":1,"project":project,"plan":review.input,"worker":review.worker,"reviewer":review.reviewer,"sources":refs,"synthetic":plan.input.synthetic,"compiled":compile,"files":files,"generator":"athena-research numeric reproduction report"}),
-    )?;
+    let mut manifest = json!({"version":1,"project":project,"plan":review.input,"worker":review.worker,"reviewer":review.reviewer,"sources":refs,"synthetic":plan.input.synthetic,"compiled":compile,"files":files,"generator":"athena-research numeric reproduction report"});
+    if draft.is_some() {
+        manifest["generator"] = "athena-research reviewed model draft export".into();
+        manifest["writing"] = draft_provenance;
+    }
+    let manifest = enc(&manifest)?;
     fs::write(dir.join("provenance.json"), &manifest).map_err(io)?;
     Ok(Rendered {
         directory: out.keep(),
         compiled: compile,
         provenance_sha256: format!("{:x}", Sha256::digest(manifest)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draft_tex;
+
+    #[test]
+    fn draft_markup_never_becomes_a_tex_instruction() {
+        let tex = draft_tex("**Measured** 5% [E1].\n\n\\input{other} **open");
+        assert_eq!(
+            tex,
+            r"\textbf{Measured} 5\% [E1].
+
+\textbackslash{}input\{other\} **open"
+        );
+    }
 }

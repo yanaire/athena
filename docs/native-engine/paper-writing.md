@@ -33,6 +33,17 @@ The live check for `10.7490/f1000research.1113332.1` matched all three fields. [
 
 ## A plotting worker for numeric experiments
 
-Pass `--plotter BOT_ID` to `paper write` to give a fourth, separately registered worker the outline and frozen study facts. It chooses an input-order or ascending-rank plot. The host validates the choice and calculates every coordinate from the original observations. It publishes an SVG identifying the plotting task and includes that exact edition in every subsequent writing stage. A model-supplied value, unexpected instruction, or malformed specification stops the workflow before drafting.
+Pass `--plotter BOT_ID` to `paper write` to give a fourth, separately registered worker the outline and frozen study facts. It chooses an input-order or ascending-rank plot. The host validates the choice and calculates every coordinate from the original observations. It publishes an SVG identifying the plotting task and supplies the edition receipt, plot order, units and exact indexed observation table to every subsequent writing stage. The text-model sessions can check numeric content. Image-level visual review remains open. A model-supplied value, unexpected instruction, or malformed specification stops the workflow before drafting.
 
 In a local six-stage Qwen run the plotting worker selected input order. The three plotted values were 2, 3 and 10. The final reviewer rejected the prose. [Published figure](evidence/synthetic-writing-figure.svg) · [Run, author and edition receipts](evidence/synthetic-writing-figure.json)
+
+## Export a model-written draft to LaTeX and PDF
+
+```sh
+athena-native paper export-draft --db "$db" --project "$project" \
+  --receipt-edition "$writing_receipt_name@$version" --output-dir "$existing_directory" --compile
+```
+
+The exporter reopens the exact author and independent reviewer transcripts, checks that the reviewer received the exported text, reconstructs the source index, and rechecks the recorded verdict and numerical experiment. It writes into a new directory. `model-draft.txt` preserves the model bytes and `manuscript.tex` renders them as escaped text. Each PDF page carries the decision. The appendix includes the measured data, figure and evidence-label mapping. The bundle also contains the independent review, BibTeX, raw observations and output digests. `--compile` runs Tectonic offline with untrusted input handling. Omitting it exports the source.
+
+The six-stage synthetic draft compiled into three pages, all marked **REJECTED**. The exported text matched the writing stage and the plot matched the registered numeric observations. The two-page numeric reproducibility report remains a separate publication. [Compiled model draft](evidence/synthetic-reviewed-draft/manuscript.pdf) · [Independent reviewer response](evidence/synthetic-reviewed-draft/independent-review.txt) · [Provenance](evidence/synthetic-reviewed-draft/provenance.json)

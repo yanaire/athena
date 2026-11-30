@@ -1,0 +1,20 @@
+{
+  "id": "12b32539-0421-47ed-a133-34a00b16a445",
+  "input": {
+    "expected_mean": 5.0,
+    "goal": "Does the arithmetic mean of the synthetic vector equal the registered target?",
+    "model": "qwen3:0.6b",
+    "reviewer": "check",
+    "synthetic": true,
+    "tolerance": 1e-6,
+    "units": "arbitrary units",
+    "values": [
+      2.0,
+      3.0,
+      10.0
+    ],
+    "worker": "measure"
+  },
+  "reviewer_revision": 1,
+  "worker_revision": 1
+}

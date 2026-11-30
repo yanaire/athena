@@ -1,0 +1,49 @@
+\documentclass{article}
+\title{Independent reproduction and plot of three synthetic observations}
+\author{Athena research workspace}
+\date{}
+\makeatletter\def\ps@athenadraft{\def\@oddhead{Unverified model draft -- REJECTED\hfil\thepage}\let\@evenhead\@oddhead\let\@oddfoot\@empty\let\@evenfoot\@empty}\makeatother\pagestyle{athenadraft}
+\begin{document}
+\maketitle
+\thispagestyle{athenadraft}\section*{Unverified model draft -- REJECTED}
+Independent review disposition: reviewer\_rejected. The text below is the model's saved draft. Its scientific claims remain unverified.
+
+\textbf{Independent reproduction and plot of three synthetic observations}  
+
+This study investigates the reproducibility of three synthetic vector observations. [E1] The arithmetic mean of the synthetic vector aligns with the registered target, with a mean of 5.0 (within ±1e-6 units). [E2] and [E4] provide evidence of reproducibility in computational workflows and pattern recognition research. [E3] highlights the case studies and challenges in reproducibility in computational sciences.  
+
+The study’s scope includes analyzing synthetic data and testing the target using [E1] and [E3]. Limitations include [E2] and [E4], which may not fully replicate the experimental setup. [E1] and [E3] suggest that synthetic vectors are reliable, but further research is needed.  
+
+\textbf{Results} show that the arithmetic mean aligns with the target, supporting the hypothesis. [E1] and [E3] indicate reproducibility in the field, while [E4] and [E5] contribute to understanding the challenges in reproducibility.  
+
+\textbf{Discussion} emphasizes the importance of reproducible practices and the role of synthetic data in testing targets. [E1] and [E3] support the claim, while [E4] and [E5] provide additional insights.  
+
+\textbf{References} cite [E1] through [E5] as evidence for the study’s claims.  
+
+\textbf{Word count}: 148.
+\clearpage\section*{Measured evidence appendix}
+\subsection*{Evidence labels used by the draft}
+\begin{description}
+\item[E1] Registered observations and independently reproduced tool measurements.
+\item[E2] Computational workflows for research students: towards a reproducible research. DOI 10.7490/f1000research.1113332.1
+\item[E3] Reproducible Science In Intelligent Transportation Research: Lessons from Computational Biology and Bioinformatics. DOI 10.22541/au.174965568.86721412/v1
+\item[E4] Reproducible Pattern Recognition Research: The Case of Optimistic SSL.
+\item[E5] Case Studies and Challenges in Reproducibility in the Computational Sciences.
+\end{description}
+
+\section{Question and inputs}
+Does the arithmetic mean of the synthetic vector equal the registered target?
+
+Synthetic test data. The registered target mean was 5 arbitrary units, with an absolute tolerance of 0.000001 arbitrary units.
+\section{Method}
+Two distinct research bots received the same 3 observations in separate fresh sessions. Each selected the Rust descriptive statistics tool. The verifier compared its pinned inputs and output with the worker's execution record.
+\section{Results}
+Both executions returned a mean of 5 arbitrary units (range 2 to 10 arbitrary units). This value fell within the registered tolerance.
+\begin{figure}[ht]\centering\input{figures/observations.tex}\caption{Observations in input order. The vertical axis spans 2 to 10 arbitrary units.}\end{figure}
+\section{Scope}
+This reproduces execution of the same numerical method on identical inputs. It does not test an independent numerical implementation or the origin of the observations.
+\section{Retrieved literature}
+The bibliography lists metadata retrieved by the selected searches. These records were not used to establish the numerical result.
+\nocite{*}\bibliographystyle{plain}\bibliography{references}
+
+\end{document}

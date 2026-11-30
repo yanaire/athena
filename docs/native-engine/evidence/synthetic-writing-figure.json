@@ -98,5 +98,97 @@
   ],
   "draft_disposition": "rejected",
   "draft_review_reason": "reviewer_rejected",
-  "pdf_compiled_from_this_draft": false
+  "pdf_compiled_from_this_draft": false,
+  "follow_up_point_table": {
+    "writing_id": "paper-9b48b21a-1558-43b6-ae7f-ad2d9888bb14",
+    "receipt": {
+      "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+      "name": "paper-9b48b21a-1558-43b6-ae7f-ad2d9888bb14-receipt.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "e3f49a4675824ac75c30a60fc3dee39fce7d25257f9d9e5a64d75ff80ea277a4",
+      "size": 11294
+    },
+    "review_decision": "rejected",
+    "observed_in_saved_requests": [
+      {
+        "stage": "literature",
+        "run": "paper-9b48b21a-1558-43b6-ae7f-ad2d9888bb14-literature-run",
+        "figure_sha256": "6febf5ae589bbb52500da36608837e508940b0b2a93f1885b226e12c14e6db60",
+        "point_pairs": [
+          [
+            1,
+            2.0
+          ],
+          [
+            2,
+            3.0
+          ],
+          [
+            3,
+            10.0
+          ]
+        ]
+      },
+      {
+        "stage": "draft",
+        "run": "paper-9b48b21a-1558-43b6-ae7f-ad2d9888bb14-draft-run",
+        "figure_sha256": "6febf5ae589bbb52500da36608837e508940b0b2a93f1885b226e12c14e6db60",
+        "point_pairs": [
+          [
+            1,
+            2.0
+          ],
+          [
+            2,
+            3.0
+          ],
+          [
+            3,
+            10.0
+          ]
+        ]
+      },
+      {
+        "stage": "refine",
+        "run": "paper-9b48b21a-1558-43b6-ae7f-ad2d9888bb14-refine-run",
+        "figure_sha256": "6febf5ae589bbb52500da36608837e508940b0b2a93f1885b226e12c14e6db60",
+        "point_pairs": [
+          [
+            1,
+            2.0
+          ],
+          [
+            2,
+            3.0
+          ],
+          [
+            3,
+            10.0
+          ]
+        ]
+      },
+      {
+        "stage": "review",
+        "run": "paper-9b48b21a-1558-43b6-ae7f-ad2d9888bb14-review-run",
+        "figure_sha256": "6febf5ae589bbb52500da36608837e508940b0b2a93f1885b226e12c14e6db60",
+        "point_pairs": [
+          [
+            1,
+            2.0
+          ],
+          [
+            2,
+            3.0
+          ],
+          [
+            3,
+            10.0
+          ]
+        ]
+      }
+    ]
+  }
 }
