@@ -7,3 +7,26 @@ ffc8643c8bcd87c49ed1bd2f325ebb53f4a2569a:athena-backend-handoff/athena-codex-ui/
 ffc8643c8bcd87c49ed1bd2f325ebb53f4a2569a:athena-backend-handoff/athena-codex-ui/export/athena-design.json:generic-api-key:1997
 ffc8643c8bcd87c49ed1bd2f325ebb53f4a2569a:athena-backend-handoff/athena-codex-ui/export/figma-import/code.js:generic-api-key:4
 ffc8643c8bcd87c49ed1bd2f325ebb53f4a2569a:athena-backend-handoff/athena-codex-ui/ui/knowledge.js:generic-api-key:6
+
+# Reviewed engineering execution receipts in the parallel engineering branch.
+# These idempotencyKey values are UUID-based test labels or SHA-256 of public run identifiers.
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:233
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:418
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:481
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:637
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:824
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:1000
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:1573
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:1781
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:1998
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:2146
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:2288
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:2409
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:2908
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:3196
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:3484
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:3768
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:3885
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:4012
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:4210
+972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/qwen3-bot.json:generic-api-key:1261

@@ -57,6 +57,10 @@ Chromium 156 captured 224 workspace screenshots in light and dark modes at 760 �
 
 The Linux Tauri screenshots came from actual WebKitGTK windows. They cover a live model conversation and restart, the approved EMG analysis, a review rejection, the manuscript editor and a second compiled PDF opened in the same conversation. [Native GTK chat](evidence/linux-native-gtk-chat.png) · [Restored chat](evidence/linux-native-gtk-restored.png) · [EMG and manuscript run](evidence/linux-native-emg/acceptance.json) · [Second PDF page](evidence/linux-native-emg/13-second-page.png)
 
+## Reachable Git history
+
+Gitleaks 8.30.1 reported 20 generic-key matches in the execution receipts of the parallel engineering branch at `972bab6d`. Each field is an idempotency identifier. The acceptance driver creates them from a UUID and operation label, and the bot runtime hashes the run, round and call identifiers. The review records each exact historical fingerprint in `.gitleaksignore`. A full scan across remote branches and the PR merge commit then returned zero findings. [Acceptance driver](https://github.com/yanaire/athena/blob/972bab6d7a512c0e42780d63289e558680a52d76/scripts/engineering-acceptance.py) · [Bot invocation](https://github.com/yanaire/athena/blob/972bab6d7a512c0e42780d63289e558680a52d76/crates/athena-runtime/src/engineering/bot.rs)
+
 ## CodeQL review
 
 **Legacy desktop session cookie.** An isolated WebKitGTK 2.54.3 webview using libsoup 3.6.5 accepted two synthetic session cookies through its native cookie manager. Both were HttpOnly and SameSite=Strict. On navigation to a private HTTP server at `127.0.0.1` on an OS-assigned port, the server received the ordinary cookie and WebKit withheld the cookie marked Secure. Chromium 156 on Linux delivered both cookies in the equivalent test. Windows WebView2 and macOS WKWebView delivery were not measured in this check. The existing cookie configuration preserves the WebKit bootstrap. The CodeQL `rust/insecure-cookie` finding remains visible. [Desktop bootstrap](../../src-tauri/src/main.rs)
