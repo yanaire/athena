@@ -15719,6 +15719,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       q('.akn-empty').hidden = visible.length > 0;
       renderDetail();
       options.icons?.();
+      options.onCollectionChange?.();
     }
     function clearNoteError() {
       noteError.hidden = true;
@@ -20499,6 +20500,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   const labels = {board:'Research Plan', experiments:'Experiments', verification:'Verification', books:'Research Knowledge'};
   const SUBVIEWS = Object.entries(labels).map(([id, label]) => ({id, label}));
   const rows = value => Array.isArray(value) ? value : [];
+  function projectSources(projectId, knowledge) {
+    if (!projectId || knowledge?.projectId !== projectId) return [];
+    return rows(knowledge.sources).filter(source => source.projectId === projectId && !source.isSample);
+  }
   function el(tag, text, cls) {
     const node = document.createElement(tag);
     if (text != null) node.textContent = text;
@@ -20547,7 +20552,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           items.push([entry.title, entry.level, entry.state, entry.method, entry.rationale]);
         }
       }
-      const sig = JSON.stringify([activeTab, projectId, sessionId, items]);
+      const sources = activeTab === 'books' ? projectSources(projectId, options.getKnowledgeState?.()) : [];
+      const sourceRows = sources.map(source => [source.id, source.title, source.format, source.sourceVersion, source.persistence]);
+      const sig = JSON.stringify([activeTab, projectId, sessionId, items, sourceRows]);
       if (sig === last) return;
       last = sig;
       title.textContent = labels[activeTab];
@@ -20557,6 +20564,23 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         for (const text of lines.filter(s => typeof s === 'string' && s.trim())) card.append(el('p', text));
         return card;
       });
+      if (activeTab === 'books' && nodes.length) nodes.unshift(el('h4', 'Research entries'));
+      if (sourceRows.length) {
+        nodes.push(el('h4', 'Project sources'));
+        for (const [id, name, format, version, persistence] of sourceRows) {
+          const card = el('article', null, 'ahy-card');
+          const location = {host:'Stored in project', device:'On this device', session:'This session'}[persistence];
+          card.append(el('h4', name), el('p', [format, 'v' + version, location].filter(Boolean).join(' · ')));
+          if (options.openSource) {
+            const button = el('button', 'Read source', 'ahy-btn');
+            button.type = 'button';
+            button.setAttribute('aria-label', 'Read source ' + name);
+            button.onclick = () => options.openSource(id, projectId);
+            card.append(button);
+          }
+          nodes.push(card);
+        }
+      }
       const empty = {board:'No research plan recorded in this conversation.', experiments:'No recorded trials in this conversation.',
         verification:'No verification receipts in this conversation.', books:'No research knowledge recorded in this project.'};
       body.replaceChildren(...(nodes.length ? nodes : [el('p', empty[activeTab], 'ahy-empty')]));
@@ -20569,7 +20593,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       destroy() { host.replaceChildren(); }
     });
   }
-  window.AthenaHyraWorkspace = Object.freeze({mount, SUBVIEWS});
+  window.AthenaHyraWorkspace = Object.freeze({mount, SUBVIEWS, projectSources});
 })();
 
 </script>
@@ -20681,6 +20705,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const { signal } = controller;
 
     let schedules = loadSchedules();
+    const projectForms = new Map();
+    let formProject, pendingBot = '';
     let snapshot = options.getSnapshot?.() || {};
     let destroyed = false;
 
@@ -20750,17 +20776,36 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const badge = host.querySelector('[data-awh-sched-badge]');
       badge.textContent = 'Local drafts';
       host.querySelector('[data-awh-sched-note]').textContent = 'These drafts are stored on this device. Open the selected plan to approve a recurring measurement.';
-      const botSelect = host.querySelector('[data-awh-sched-form] [name="botId"]');
-      if (botSelect) {
-        const nextSig = bots.map(b => b.id + ':' + b.name).join('|');
-        if (botSelect.dataset.botSig !== nextSig) {
-          const prevVal = botSelect.value;
-          botSelect.innerHTML = bots.map(b => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('');
-          if (prevVal && bots.some(b => b.id === prevVal)) botSelect.value = prevVal;
-          botSelect.dataset.botSig = nextSig;
-        }
+      const form = host.querySelector('[data-awh-sched-form]');
+      const title = form.querySelector('[name="title"]');
+      const cadence = form.querySelector('[name="cadence"]');
+      const bot = form.querySelector('[name="botId"]');
+      const project = snapshot.projectId || null;
+      const switched = formProject !== project;
+      if (switched) {
+        if (formProject) projectForms.set(formProject, {title:title.value, cadence:cadence.value, botId:pendingBot || bot.value});
+        formProject = project;
+        const draft = projectForms.get(project);
+        title.value = draft?.title || '';
+        cadence.value = draft?.cadence || 'Weekly';
+        pendingBot = draft?.botId || '';
       }
-      host.querySelector('[type="submit"]').disabled = !snapshot.projectId || !bots.length;
+      const roster = JSON.stringify(bots.map(item => [item.id,item.name]));
+      if (switched || bot.dataset.botSig !== roster) {
+        const intended = switched ? pendingBot : pendingBot || bot.value;
+        bot.innerHTML = bots.map(item => '<option value="' + esc(item.id) + '">' + esc(item.name) + '</option>').join('');
+        if (intended && !bots.some(item => item.id === intended)) {
+          // Keep the user's assignment while the selected project's roster loads.
+          pendingBot = intended;
+          const choose = document.createElement('option');
+          choose.value = ''; choose.textContent = 'Choose a bot'; bot.prepend(choose); bot.value = '';
+        } else {
+          pendingBot = '';
+          bot.value = intended || bots[0]?.id || '';
+        }
+        bot.dataset.botSig = roster;
+      }
+      form.querySelector('[type="submit"]').disabled = !project || !bot.value;
       renderSchedulerList(host);
     }
 
@@ -20794,11 +20839,19 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       }
     }, { signal });
 
+    root.addEventListener('change', event => {
+      if (event.target.matches('[data-awh-sched-form] [name="botId"]')) {
+        pendingBot = '';
+        renderScheduler();
+      }
+    }, { signal });
+
     root.addEventListener('submit', event => {
       if (destroyed) return;
       if (!event.target.matches('[data-awh-sched-form]')) return;
       event.preventDefault();
       const form = event.target;
+      if (!formProject || formProject !== snapshot.projectId) return;
       const titleInput = form.querySelector('[name="title"]');
       const title = titleInput?.value?.trim();
       if (!title) return;
@@ -20952,7 +21005,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
    plan:onFlow&&Boolean(report?.plan||research?.missions?.length),
    experiments:onFlow&&Boolean(report?.experimentMission?.trials?.length||report?.previousExperiments?.length),
    verification:onFlow&&Boolean(report?.verifications?.length||research?.reviews?.length),
-   books:onFlow&&Boolean(research?.books?.length),
+   books:onFlow&&Boolean(research?.books?.some(book=>book.createdBy?.projectId===snapshot.projectId)||
+    window.AthenaHyraWorkspace?.projectSources(snapshot.projectId,knowledge?.getState()).length),
    literature:onResults&&Boolean(report?.sources?.length||snapshot.projects?.find(p=>p.id===snapshot.projectId)?.researchWorkflow),
    manuscript:onResults&&Boolean(report?.documentId||report?.version)
   };
@@ -21721,7 +21775,11 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
  if(!hosted)records.ensureDocument({documentId:'research-note',title:'RC low-pass filter: frequency response validation',text:note,version:'1',originalSample:true,evidence:[{sourceId:'baseline.cir',version:'1'}]});
  surfaces=window.AthenaSurfaces.mount(q('#ac-surface-slot'),{files,icons,toast,onResearch:tab=>openPanel(tab||'results'),onWorkspace:(view,selection)=>openWorkspace(view,selection),onAgents:()=>openWorkspace('timeline'),onClose:()=>closePanel()});
  workspaceViews=window.AthenaWorkspaceViews.mount(q('#ac-workbench-slot'),{store:workspaceStore,records,icons,toast,onNavigate:(view,selection)=>openWorkspace(view,selection),onApproval:openApproval,onResearchRecords:()=>{const snapshot=workspaceStore.getState();updateResearchLinks(snapshot);hyraWorkspace?.update(snapshot);}});
- knowledge=window.AthenaKnowledge.mount(q('#ac-knowledge-slot'),{icons,toast,hosted,onUseSource(item){
+ knowledge=window.AthenaKnowledge.mount(q('#ac-knowledge-slot'),{icons,toast,hosted,
+  onCollectionChange(){
+   if(!knowledge||!['workbench','hyra'].includes(state.sideView))return;
+   const snapshot=workspaceStore.getState();updateResearchLinks(snapshot);hyraWorkspace?.update(snapshot);
+  },onUseSource(item){
   const snippet='['+item.title+']'+(item.metadata?.persistence==='host'?' · sourceId '+item.id+' · version '+item.metadata.sourceVersion:'')+'\n'+String(item.excerpt||'');
   composer.setValue((composer.getValue().trim()?composer.getValue()+'\n\n':'')+snippet);
   closePanel(false);if(!q('#ac-conversation').inert)composer.focus();
@@ -21770,6 +21828,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   icons,getSnapshot:()=>workspaceStore?.getState(),
   getResearchState:()=>workspaceViews?.getResearchState?.(),getResearchFlow:()=>researchFlow?.getReport?.(),
   getKnowledgeState:()=>knowledge?.getState(),
+  openSource:(id,project)=>{if(workspaceStore.getState().projectId===project)openWorkspace('knowledge',{sourceId:id});},
   openFlow:()=>openInspectorTab('flow'),
   openPaper:()=>openPanel('manuscript'),
   openResults:()=>openInspectorTab('results'),

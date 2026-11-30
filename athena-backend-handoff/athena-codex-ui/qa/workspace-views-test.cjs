@@ -375,3 +375,37 @@ test('workflow and agent history show readable labels while exact identities rem
   assert.ok([...e.host.querySelectorAll('[data-aw-diagnostics]')].every(node=>!node.open),'Another conversation starts with diagnostics closed.');
  }finally{e.destroy();}
 });
+
+test('scheduler restores each project’s unsaved title, cadence and bot without carrying drafts across projects', () => {
+  const {window,document} = parseHTML('<html><body><main data-settings-open="true"><div id="ast-panel-execution"></div></main></body></html>');
+  Object.defineProperty(window.HTMLSelectElement.prototype,'value',{
+    configurable:true,
+    get() { return [...this.options].find(o=>o.hasAttribute('selected'))?.value || this.options[0]?.value || ''; },
+    set(value) { for (const item of this.options) item.toggleAttribute('selected',item.value===value); }
+  });
+  const root = document.querySelector('main');
+  vm.runInContext(fs.readFileSync(path.join(base,'ui/workspace-hub.js'),'utf8'),vm.createContext(window));
+  const names = ['chief','analyst'];
+  let roster = names;
+  const hub = window.AthenaWorkspaceHub.mount(root,{
+    getSnapshot:()=>({projectId:'A'}),getBots:()=>roster.map(id=>({id,name:id}))
+  });
+  const form = root.querySelector('form'), field = name => form.querySelector('[name="'+name+'"]');
+  try {
+    field('title').value='Study A measurements'; field('cadence').value='Daily'; field('botId').value='analyst';
+    root.dataset.settingsOpen='false'; hub.update({projectId:'B'});
+    form.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+    assert.equal(hub.getState().schedules.length,0, 'Stale hidden forms cannot save into the new project');
+    root.dataset.settingsOpen='true'; hub.refresh();
+    assert.equal(field('title').value,''); assert.equal(field('cadence').value,'Weekly'); assert.equal(field('botId').value,'chief');
+    field('title').value='Study B literature'; field('cadence').value='On new data';
+    roster=['chief']; hub.update({projectId:'A'});
+    assert.equal(field('title').value,'Study A measurements'); assert.equal(field('cadence').value,'Daily');
+    assert.equal(form.querySelector('[type="submit"]').disabled,true);
+    roster=names; hub.update({projectId:'A'});
+    assert.equal(field('botId').value,'analyst'); assert.equal(form.querySelector('[type="submit"]').disabled,false);
+    form.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+    assert.equal(hub.getState().schedules[0].projectId,'A'); assert.equal(hub.getState().schedules[0].botId,'analyst');
+    hub.update({projectId:'B'}); assert.equal(field('title').value,'Study B literature'); assert.equal(field('cadence').value,'On new data');
+  } finally { hub.destroy(); }
+});

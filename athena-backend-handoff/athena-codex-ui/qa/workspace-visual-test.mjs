@@ -105,6 +105,31 @@ try {
       } finally { await context.close(); }
     }
   }
+  // Import an original through the Knowledge UI in a conversation without research entries.
+  const reader = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await reader.goto(fixture.origin);
+    await reader.locator('#ac-pi-transcript').getByText(/Both calculations completed/).first().waitFor();
+    await reader.locator('#ac-command-palette-trigger').click();
+    await reader.getByRole('combobox').fill('Open Research Knowledge');
+    await reader.getByRole('option', { name: /Open Research Knowledge/ }).click();
+    const knowledge = reader.locator('#ac-knowledge-slot');
+    const filename = 'Calibration & units.csv';
+    await knowledge.getByLabel('Choose local reference files').setInputFiles({
+      name: filename, mimeType: 'text/csv', buffer: Buffer.from('condition,unit\nactive,mV\n')
+    });
+    await knowledge.getByRole('heading', { name: filename, exact: true }).waitFor();
+    await reader.getByRole('button', { name:'Flow', exact:true }).click();
+    await reader.locator('[data-context-action="books"]').click();
+    const books = reader.locator('#ac-inspector-hyra-slot');
+    await books.getByRole('heading', { name: 'Project sources', exact: true }).waitFor();
+    const source = books.getByRole('article').filter({ hasText: filename });
+    assert.match(await source.innerText(), /CSV.*This session/);
+    assert.doesNotMatch(await source.innerText(), /verified|replicated/i);
+    await source.getByRole('button', { name: 'Read source ' + filename }).click();
+    await knowledge.getByRole('heading', { name: filename, exact: true }).waitFor();
+    assert.match(await knowledge.locator('.akn-detail').innerText(), /active,mV/);
+  } finally { await reader.close(); }
   assert.deepEqual(failures, []);
   assert.deepEqual(fixture.failures, []);
   const report = {

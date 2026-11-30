@@ -529,19 +529,28 @@ test('Scoped research evidence, selected manuscript editions, palette focus and 
   const root = win.document.getElementById('athena-codex');
   const scope = {projectId:'project-rc',sessionId:'session-a'};
   const knowledge = win.AthenaKnowledge.mount(root.querySelector('#knowledge-slot'), { projectId: scope.projectId });
+  root.querySelector('[name="note-title"]').value = 'Operator calibration note';
+  root.querySelector('[name="note-body"]').value = 'Measurements use millivolts.';
+  root.querySelector('.akn-note-form').dispatchEvent(new win.Event('submit', { bubbles:true, cancelable:true }));
+  const operatorNote = knowledge.getState().sources.find(source => source.title === 'Operator calibration note');
+  assert.ok(operatorNote);
   const unrelated = {createdBy:{projectId:'other'},title:'Unrelated work'};
   const book = {createdBy:scope,title:'Windowing method',level:'observation'};
   const report = {plan:{objective:'Analyze selected signal',stages:['Measure RMS']}};
   const hyra = win.AthenaHyraWorkspace.mount(root.querySelector('#hyra-slot'), {
-    getSnapshot: () => scope, getResearchFlow: () => ({...scope,report}),
+    getSnapshot: () => scope, getResearchFlow: () => ({...scope,report}), getKnowledgeState: () => knowledge.getState(),
     getResearchState: () => ({...scope,snapshot:{schemaVersion:1,projectId:scope.projectId,books:[unrelated,book]}})
   });
   assert.match(root.querySelector('#hyra-slot').textContent,/Analyze selected signal/);
   hyra.setTab('books');
   assert.match(root.querySelector('#hyra-slot').textContent,/Windowing method/);
-  assert.doesNotMatch(root.querySelector('#hyra-slot').textContent,/Unrelated work/);
+  assert.match(root.querySelector('#hyra-slot').textContent,/Project sources.*Operator calibration note/);
+  assert.doesNotMatch(root.querySelector('#hyra-slot').textContent,/Unrelated work|RC low-pass filter · Brief/);
   hyra.update({...scope,sessionId:'session-b'});
   assert.doesNotMatch(root.querySelector('#hyra-slot').textContent,/Windowing method/);
+  assert.match(root.querySelector('#hyra-slot').textContent,/Operator calibration note/);
+  hyra.update({projectId:'other',sessionId:'another-session'});
+  assert.doesNotMatch(root.querySelector('#hyra-slot').textContent,/Operator calibration note/);
   hyra.destroy();
 
   let expanded = false;

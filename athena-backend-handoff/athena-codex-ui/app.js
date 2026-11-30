@@ -116,7 +116,8 @@
    plan:onFlow&&Boolean(report?.plan||research?.missions?.length),
    experiments:onFlow&&Boolean(report?.experimentMission?.trials?.length||report?.previousExperiments?.length),
    verification:onFlow&&Boolean(report?.verifications?.length||research?.reviews?.length),
-   books:onFlow&&Boolean(research?.books?.length),
+   books:onFlow&&Boolean(research?.books?.some(book=>book.createdBy?.projectId===snapshot.projectId)||
+    window.AthenaHyraWorkspace?.projectSources(snapshot.projectId,knowledge?.getState()).length),
    literature:onResults&&Boolean(report?.sources?.length||snapshot.projects?.find(p=>p.id===snapshot.projectId)?.researchWorkflow),
    manuscript:onResults&&Boolean(report?.documentId||report?.version)
   };
@@ -885,7 +886,11 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
  if(!hosted)records.ensureDocument({documentId:'research-note',title:'RC low-pass filter: frequency response validation',text:note,version:'1',originalSample:true,evidence:[{sourceId:'baseline.cir',version:'1'}]});
  surfaces=window.AthenaSurfaces.mount(q('#ac-surface-slot'),{files,icons,toast,onResearch:tab=>openPanel(tab||'results'),onWorkspace:(view,selection)=>openWorkspace(view,selection),onAgents:()=>openWorkspace('timeline'),onClose:()=>closePanel()});
  workspaceViews=window.AthenaWorkspaceViews.mount(q('#ac-workbench-slot'),{store:workspaceStore,records,icons,toast,onNavigate:(view,selection)=>openWorkspace(view,selection),onApproval:openApproval,onResearchRecords:()=>{const snapshot=workspaceStore.getState();updateResearchLinks(snapshot);hyraWorkspace?.update(snapshot);}});
- knowledge=window.AthenaKnowledge.mount(q('#ac-knowledge-slot'),{icons,toast,hosted,onUseSource(item){
+ knowledge=window.AthenaKnowledge.mount(q('#ac-knowledge-slot'),{icons,toast,hosted,
+  onCollectionChange(){
+   if(!knowledge||!['workbench','hyra'].includes(state.sideView))return;
+   const snapshot=workspaceStore.getState();updateResearchLinks(snapshot);hyraWorkspace?.update(snapshot);
+  },onUseSource(item){
   const snippet='['+item.title+']'+(item.metadata?.persistence==='host'?' · sourceId '+item.id+' · version '+item.metadata.sourceVersion:'')+'\n'+String(item.excerpt||'');
   composer.setValue((composer.getValue().trim()?composer.getValue()+'\n\n':'')+snippet);
   closePanel(false);if(!q('#ac-conversation').inert)composer.focus();
@@ -934,6 +939,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   icons,getSnapshot:()=>workspaceStore?.getState(),
   getResearchState:()=>workspaceViews?.getResearchState?.(),getResearchFlow:()=>researchFlow?.getReport?.(),
   getKnowledgeState:()=>knowledge?.getState(),
+  openSource:(id,project)=>{if(workspaceStore.getState().projectId===project)openWorkspace('knowledge',{sourceId:id});},
   openFlow:()=>openInspectorTab('flow'),
   openPaper:()=>openPanel('manuscript'),
   openResults:()=>openInspectorTab('results'),
