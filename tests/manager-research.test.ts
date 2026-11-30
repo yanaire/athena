@@ -33,7 +33,8 @@ function parent(wire: Wire) { return wire.tools?.some(tool => tool.function.name
 function complete(response: ServerResponse, next: string | Call) {
   const delta = typeof next === 'string' ? { role: 'assistant', content: next } : { role: 'assistant', tool_calls: [{ index: 0,
     id: 'call_' + randomUUID(), type: 'function', function: { name: next.name, arguments: JSON.stringify(next.args) } }] };
-  response.writeHead(200, { 'content-type': 'text/event-stream' });
+  // Tool execution can outlive an idle keep-alive socket between model turns.
+  response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' });
   for (const [chunk, reason] of [[delta, null], [{}, typeof next === 'string' ? 'stop' : 'tool_calls']]) {
     response.write('data: ' + JSON.stringify({ id: 'research-fixture', object: 'chat.completion.chunk', created: 1,
       model: 'research-fixture', choices: [{ index: 0, delta: chunk, finish_reason: reason }] }) + '\n\n');
