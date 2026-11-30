@@ -418,7 +418,7 @@ fn native_team_delivers_real_children_and_emits_terminal_replay() {
                     .unwrap();
             }
             let snapshot =
-                serde_json::to_value(Snapshot::from(host.store.selection().unwrap())).unwrap();
+                serde_json::to_value(native_snapshot(host.store.selection().unwrap())).unwrap();
             assert_eq!(snapshot["capabilities"]["team_mode"], true);
             let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
             let started = host

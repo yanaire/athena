@@ -1,0 +1,122 @@
+//! Types serialized by the local desktop bridge and consumed by the renderer.
+use crate::Event;
+use schemars::JsonSchema;
+use serde::Serialize;
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub model: Option<String>,
+    pub model_tools: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Selection {
+    pub projects: Vec<Project>,
+    pub sessions: Vec<Session>,
+    pub selected_project_id: Option<String>,
+    pub selected_session_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NativeCapabilities {
+    pub projects: bool,
+    pub sessions: bool,
+    #[serde(rename = "modelSelection")]
+    pub model_selection: bool,
+    pub streaming: bool,
+    pub replay: bool,
+    pub cancellation: bool,
+    #[serde(rename = "descriptiveStats")]
+    pub descriptive_stats: bool,
+    #[serde(rename = "scheduledReminders")]
+    pub scheduled_reminders: bool,
+    #[serde(rename = "reminderManagement")]
+    pub reminder_management: bool,
+    pub bot_registry: bool,
+    pub bot_direct: bool,
+    pub team_mode: bool,
+    pub extensions: bool,
+    pub mention_routing: bool,
+    #[serde(rename = "paperDiscovery")]
+    pub paper_discovery: bool,
+    #[serde(rename = "researchBoard")]
+    pub research_board: bool,
+    pub publications: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum EngineKind {
+    Native,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub engine_kind: EngineKind,
+    pub capabilities: NativeCapabilities,
+    #[serde(flatten)]
+    pub selection: Selection,
+}
+
+#[derive(Serialize, Clone, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveEvent<'a> {
+    pub project_id: &'a str,
+    pub event: &'a Event,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Started {
+    pub run_id: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayPage {
+    pub events: Vec<Event>,
+    pub high_water: u64,
+}
+
+/// Any of the typed wire payloads sent at bootstrap, admission, streaming or replay.
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum DesktopPayload<'a> {
+    Bootstrap(Snapshot),
+    Live(LiveEvent<'a>),
+    Started(Started),
+    Replay(ReplayPage),
+}
+
+/// Generate the serialization contract, including nullable fields always written by the host.
+pub fn schema() -> schemars::Schema {
+    schemars::generate::SchemaSettings::draft2020_12()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<DesktopPayload>()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn published_desktop_schema_matches_the_wire() {
+        let published: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/native-engine/desktop-v1.schema.json"
+        ))
+        .unwrap();
+        assert_eq!(serde_json::to_value(super::schema()).unwrap(), published);
+    }
+}

@@ -1,9 +1,12 @@
+use athena_core::desktop::{
+    EngineKind, LiveEvent, NativeCapabilities, ReplayPage, Snapshot, Started,
+};
 use athena_core::{EngineError, Event};
 use athena_providers::Ollama;
 use athena_runtime::team::{run_team, TeamLimits, TeamMember};
 use athena_runtime::{run_bot, run_project, BotRunInput, CancellationToken, Limits, RunInput};
 use athena_storage::{DesktopStore, Selection};
-use serde::Serialize;
+#[cfg(all(test, unix))]
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -97,61 +100,30 @@ impl Drop for Reservation {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Snapshot {
-    engine_kind: &'static str,
-    capabilities: Value,
-    #[serde(flatten)]
-    selection: Selection,
-}
-
-impl From<Selection> for Snapshot {
-    fn from(selection: Selection) -> Self {
-        Self {
-            engine_kind: "native",
-            capabilities: json!({
-                "projects": true,
-                "sessions": true,
-                "modelSelection": true,
-                "streaming": true,
-                "replay": true,
-                "cancellation": true,
-                "descriptiveStats": true,
-                "scheduledReminders": true,
-                "reminderManagement": true,
-                "bot_registry": true,
-                "bot_direct": true,
-                "team_mode": true,
-                "extensions": true,
-                "mention_routing": true,
-                "paperDiscovery": true,
-                "researchBoard": true,
-                "publications": true
-            }),
-            selection,
-        }
+fn native_snapshot(selection: Selection) -> Snapshot {
+    Snapshot {
+        engine_kind: EngineKind::Native,
+        selection,
+        capabilities: NativeCapabilities {
+            projects: true,
+            sessions: true,
+            model_selection: true,
+            streaming: true,
+            replay: true,
+            cancellation: true,
+            descriptive_stats: true,
+            scheduled_reminders: true,
+            reminder_management: true,
+            bot_registry: true,
+            bot_direct: true,
+            team_mode: true,
+            extensions: true,
+            mention_routing: true,
+            paper_discovery: true,
+            research_board: true,
+            publications: true,
+        },
     }
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct LiveEvent<'a> {
-    project_id: &'a str,
-    event: &'a Event,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Started {
-    run_id: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReplayPage {
-    events: Vec<Event>,
-    high_water: u64,
 }
 
 impl NativeHost {
@@ -483,7 +455,7 @@ fn host(app: &AppHandle) -> Result<Arc<NativeHost>> {
 
 #[tauri::command]
 pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
-    host(&app)?.store.selection().map(Into::into)
+    host(&app)?.store.selection().map(native_snapshot)
 }
 
 #[tauri::command]
@@ -491,7 +463,7 @@ pub async fn native_create_project(app: AppHandle, name: String) -> Result<Snaps
     host(&app)?
         .store
         .create_project(&Uuid::new_v4().to_string(), &name)
-        .map(Into::into)
+        .map(native_snapshot)
 }
 
 #[tauri::command]
@@ -499,7 +471,7 @@ pub async fn native_select_project(app: AppHandle, project_id: String) -> Result
     host(&app)?
         .store
         .select_project(&project_id)
-        .map(Into::into)
+        .map(native_snapshot)
 }
 
 #[tauri::command]
@@ -511,7 +483,7 @@ pub async fn native_create_session(
     host(&app)?
         .store
         .create_session(&project_id, &Uuid::new_v4().to_string(), &name)
-        .map(Into::into)
+        .map(native_snapshot)
 }
 
 #[tauri::command]
@@ -523,7 +495,7 @@ pub async fn native_select_session(
     host(&app)?
         .store
         .select_session(&project_id, &session_id)
-        .map(Into::into)
+        .map(native_snapshot)
 }
 
 #[tauri::command]
@@ -540,7 +512,7 @@ pub async fn native_select_model(
     host(&app)?
         .select_model(&project_id, &model)
         .await
-        .map(Into::into)
+        .map(native_snapshot)
 }
 
 #[tauri::command]

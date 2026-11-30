@@ -1,6 +1,8 @@
 //! Transport-independent types shared by the native runtime, adapters and hosts.
 #![forbid(unsafe_code)]
 
+pub mod desktop;
+
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -80,12 +82,19 @@ pub struct TurnEnd {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Event {
+    #[schemars(range(min = 1, max = 1))]
     pub version: u16,
+    #[schemars(length(min = 1))]
     pub session_id: String,
+    #[schemars(length(min = 1))]
     pub run_id: String,
+    #[schemars(length(min = 1))]
     pub bot_id: String,
+    #[schemars(length(min = 1))]
     pub task_id: String,
+    #[schemars(range(min = 1))]
     pub seq: u64,
+    #[schemars(length(min = 1))]
     pub kind: String,
     pub payload: Value,
 }

@@ -14,7 +14,9 @@ When the host advertises `bot_registry` and `bot_direct`, the Team inspector lis
 
 With `mention_routing`, the composer can attach one bot chip from the current project's enabled profiles. The picker pins the project, bot ID, and profile revision. Text typed into the prompt is passed as text. A chip whose profile changed must be removed or selected again before sending.
 
-Results reads registered experiment plans, published verification, and PaperOrchestra writing receipts from their verified project editions. Verification shows the recorded reproduction and hypothesis decisions separately. Writing shows the recorded outcome, including rejection or incomplete stages, and identifies published stage editions. The CLI research board is a live projection.
+Results reads registered experiment plans, published verification, and PaperOrchestra writing receipts from their verified project editions. Verification shows the recorded reproduction and hypothesis decisions separately. Writing shows the recorded outcome, including rejection or incomplete stages, and identifies published stage editions. With `researchBoard`, open **Research board** beside a published plan to read the live projection of its registered attempts and recorded knowledge decisions. The desktop requests the selected plan's project, version and SHA-256.
+
+With `paperDiscovery`, open **Paper discovery** in the sidebar, select Crossref, PubMed, or Europe PMC, and submit a query for the current project. Athena displays the returned metadata and links to the exact published search edition in Results, where you can read or save it.
 
 With `reminderManagement`, Reminders lists repeating schedules for the selected project and lets the user schedule or stop them. The native scheduler records reminders while Athena is open.
 
@@ -78,3 +80,14 @@ Inspected head `cc257cb138ffbd6e23b36ca187fe1345c4186dc7`, targeting PR #37 at `
 A bridge must bind a native database/session to an authorized desktop `projectId` before supplying the required `Scope`. `run_id` maps to `runId` and `task_id` to `taskId`. Keep them as machine identifiers. A tool call is scoped by run and round. Proposed `BotMessageEvent` requires its own stable `messageId`, targets, handoff kind, public summary and timestamp. V1 has no peer-dispatch receipt or event timestamp. Never synthesize a handoff from a text delta, tool call or user-typed mention. Only project approved public text and scoped references into chat. Keep credentials, hidden reasoning, raw tool JSON and internal identifiers out of display summaries.
 
 Resolve aliases at the bridge before enabling any of these controls. The declared worker role type is `WorkerRoleKey`. Phase 2 adds proposed coordinator/custom bot roles. The desktop capability token is `decide_approval`, the UI tests `decideApproval`, and the existing optional method accepts `approved | rejected`. The proposal uses `allow_once | reject` as decisions and `approved | rejected` as receipt statuses. Proposed `steerRun` uses `steer | follow_up`, while the Pi prompt's `streamingBehavior` uses `steer | followUp`. Native M1 has neither queue. Preserve this distinction until the host persists requests and acknowledges delivery. [Task manager declarations](https://github.com/yanaire/athena/blob/cc257cb138ffbd6e23b36ca187fe1345c4186dc7/athena-backend-handoff/athena-codex-ui/integrations/task-manager.d.ts) · [Pi bridge declarations](https://github.com/yanaire/athena/blob/cc257cb138ffbd6e23b36ca187fe1345c4186dc7/athena-backend-handoff/athena-codex-ui/integrations/pi-bridge-contracts.d.ts)
+
+## Typed desktop wire contract
+
+The native Tauri host serializes the Core definitions for the handshake, live project envelopes, admitted run IDs and replay pages. The generated declarations preserve the wire's casing and explicit null fields. Event-specific payloads require the projector's runtime validation. The Rust contract test compares the committed schema to the current serialization types. Browser CI checks that the declarations agree with that schema. [JSON Schema](desktop-v1.schema.json) · [TypeScript](../../athena-backend-handoff/athena-codex-ui/integrations/native-desktop.d.ts)
+
+Regenerate after changing a wire type.
+
+```sh
+cargo run --locked -q -p athena-core --example desktop_schema > docs/native-engine/desktop-v1.schema.json
+node scripts/native-desktop-types.mjs
+```

@@ -126,6 +126,7 @@ jobs:
         run: |
           python3 athena-backend-handoff/athena-codex-ui/build.py
           python3 athena-backend-handoff/athena-codex-ui/build.py --check-native
+          node scripts/native-desktop-types.mjs --check
       - name: Exercise the native desktop event contract and bundled entry
         working-directory: athena-backend-handoff/athena-codex-ui
         run: |

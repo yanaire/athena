@@ -1,36 +1,10 @@
 use super::{files, interrupt, running, sql_error, OptionalExtension, Result, Store};
 use athena_core::EngineError;
 use rusqlite::{params, Transaction, TransactionBehavior};
-use serde::Serialize;
+pub use athena_core::desktop::{Project, Selection, Session};
 use std::path::{Path, PathBuf};
 
 pub struct DesktopStore(Store);
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Project {
-    pub id: String,
-    pub name: String,
-    pub model: Option<String>,
-    pub model_tools: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Session {
-    pub id: String,
-    pub project_id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Selection {
-    pub projects: Vec<Project>,
-    pub sessions: Vec<Session>,
-    pub selected_project_id: Option<String>,
-    pub selected_session_id: Option<String>,
-}
 
 impl DesktopStore {
     pub fn open(path: &Path, windows_acl_helper: Option<PathBuf>) -> Result<Self> {
