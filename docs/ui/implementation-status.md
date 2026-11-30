@@ -80,8 +80,20 @@
 | 35 | Research Scheduler | Visually verified | Blocked (`scheduler` false) | Blocked (M6) | Local schedule preset CRUD + M6 headless service disclosure. |
 | 36 | Settings, Command Palette (`⌘K`) & Light/Dark | Visually verified | Backend connected (local + host) | Contract tested | Zero leaks on `Destroy`; keyboard focus verified. |
 
+## Codex Review P2 Resolutions & Final Visual Redesign (PR #42 Follow-up)
+
+- **Commit `b67c56d`** — Resolved all 5 Codex Review P2 findings and the `browser-chat` CI regression (`ui/research-team.css` preserving `#ac-flow-nav` on `workbench`/`research`):
+  1. `ui/hyra-workspace.js` & `ui/workspace-hub.js`: Switched Research Books & Knowledge counts to the real `AthenaKnowledge.getState().sources` schema (`title`, `description`, `text`, `kind`, `format`).
+  2. `ui/paper-studio.js` & `ui/paper-studio.css`: Removed keyword and raw `.pdf` filename heuristics; stage completion now strictly requires `status === 'succeeded'` or explicit manuscript/publication receipts (`compiledPdfReceipt`, `publicationReceipt`, `producer === 'typesetter'`).
+  3. `ui/settings.js` & `app.js`: Guarded `Cmd/Ctrl+K` while modal dialogs (Settings, Approval, Dialog) are active and suspended Settings' `focusin` focus trap cleanly whenever `root.dataset.commandPaletteOpen === 'true'`.
+  4. `ui/workspace-hub.js`: Mounted `[data-awh-sched-form]` once and updated dynamic slots in place so live workspace snapshots never wipe user draft text or steal input focus.
+  5. `app.js` & `ui/paper-studio.css`: Reset `manuscriptStudio` when closing the panel or switching sessions and scoped `.ac-conversation { display: none; }` strictly to `[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"]`.
+- **Commit `b3d4a65`** — Final commercial desktop redesign (`ui/redesign.css`, `ui/research-team.js`): neutral `#ffffff` canvas + `#f4f4f5` sidebar (Light) and `#161618` / `#111113` (Dark), high-contrast user message bubbles (`#232326` / `#2b2b30`) with legible translucent attachment chips, crisp desktop sans-serif typography, flat de-carded `Team` & `Tools` lists, `In Progress` / `Ready for Review` sidebar strip, and non-occluding bottom-right toast positioning.
+- **Visual QA Evidence:** Archived in [`ui-evidence/visual-qa-report.md`](../../ui-evidence/visual-qa-report.md) (`before/`, `after/light/`, `after/dark/`, `recordings/athena-ui-walkthrough.webm`).
+
 ## Codex Backend Handoff Notes
 
 1. **Native Desktop Bridge (M6):** `AthenaEngineAdapter.getBridgeStatus()` remains `backend_pending` until Tauri IPC exposes `create_session`, `submit_turn`, `cancel_run`, `replay_events(after_seq)`, and initial `engineKind: 'native-m1'` + `capabilities` + `activeModel` descriptor.
-2. **PR #41 Defect Fixes Verified Against Rust M1 (`crates/athena-runtime/src/lib.rs`):** Per-round usage deduplication, missing `session_id` rejection, cross-project rejection, terminal tool status settlement on `run.cancelled`/`run.failed`/`run.interrupted`, full multi-event `applyReplayBatch` gap recovery, and `<think>`/credential redaction are covered in `qa/native-engine-contract-test.cjs`.
-3. **Existing Windows CI Timeout (`tests/manager-research.test.ts:376`):** Confirmed unrelated to UI changes (pure Node/WASI/Pi/SQLite backend restart test under `--test-concurrency=2`).
+2. **PR #41 & PR #42 Defect Fixes Verified Against Rust M1 (`crates/athena-runtime/src/lib.rs`) & Real UI Stores:** Covered in `qa/native-engine-contract-test.cjs` (8/8 PASS) alongside the full 109/109 `integration-test.cjs`, 50/50 DOM suites, 115/115 unit/contract tests, and 15/15 Playwright `chat-browser-test.mjs`.
+3. **Windows CI Failure (`desktop-windows-x64` — `tests/manager-research.test.ts:376:1`):** Full root-cause diagnosis and backend handoff recorded in [`docs/ui/windows-ci-backend-handoff.md`](./windows-ci-backend-handoff.md) (confirmed pure Node/WASI/Pi backend restart failure unrelated to PR #42 UI changes).
+
