@@ -14,7 +14,8 @@ const exec = promisify(execFile);
 const { platform, arch } = resolveDesktopPlatform();
 const macOS = platform === 'darwin';
 const [bundle, ...extra] = process.argv.slice(2);
-assert.ok(bundle && extra.length === 0, 'Usage: node scripts/smoke-installed-desktop.mjs <Athena.app or installed NSIS directory>');
+const sampleIdle = extra.length === 1 && extra[0] === '--idle-rss' && macOS;
+assert.ok(bundle && (extra.length === 0 || sampleIdle), 'Usage: node scripts/smoke-installed-desktop.mjs <installed bundle> [--idle-rss (macOS)]');
 // Tauri rejects executable paths containing symlink components on macOS.
 const installation = macOS ? await realpath(bundle) : bundle;
 const application = resolve(installation, macOS ? 'Contents/MacOS/athena-desktop' : 'athena-desktop.exe');
@@ -64,6 +65,28 @@ async function waitFor(check, milliseconds, description) {
   throw new Error(`Timed out waiting for ${description}.`);
 }
 
+async function recordIdle(engine, launch, pid) {
+  if (!sampleIdle) return;
+  await delay(8000);
+  const samples = [];
+  for (let index = 0; index < 5; index++) {
+    const { stdout } = await exec('/bin/ps', ['-axo', 'pid=,ppid=,rss='], { timeout: 5000 });
+    const rows = stdout.trim().split('\n').map(row => row.trim().split(/\s+/).map(Number));
+    const byPid = new Map(rows.map(([child, parent, kib]) => [child, { parent, kib }]));
+    assert.ok(byPid.has(pid), 'Installed app exited during the idle-memory sample.');
+    let bytes = 0;
+    let processes = 0;
+    for (const [child, { kib }] of byPid) {
+      let ancestor = child;
+      while (ancestor !== pid && ancestor > 1) ancestor = byPid.get(ancestor)?.parent ?? 0;
+      if (ancestor === pid) { bytes += kib * 1024; processes++; }
+    }
+    samples.push({ bytes, processes, root_bytes: byPid.get(pid).kib * 1024 });
+    if (index < 4) await delay(500);
+  }
+  console.log(JSON.stringify({ metric: 'idle_process_tree_rss', engine, launch, samples }));
+}
+
 async function closeWindow(pid) {
   if (!macOS) {
     await powershell(`if (-not (Get-Process -Id ${pid} -ErrorAction Stop).CloseMainWindow()) { throw 'Could not close Athena desktop window.' }`);
@@ -79,7 +102,7 @@ async function closeWindow(pid) {
 // The native page subscribes, completes its Tauri capability handshake and
 // invokes list_models before it can ask Ollama for this catalog. A new
 // ephemeral listener per launch also distinguishes the restart from a retry.
-async function verifyNativeLaunch(home, database) {
+async function verifyNativeLaunch(home, database, launch) {
   let catalogRead = false;
   const catalog = createServer((request, response) => {
     if (request.method !== 'GET' || request.url !== '/api/tags') {
@@ -106,6 +129,7 @@ async function verifyNativeLaunch(home, database) {
       assert.ok(!stopped, 'Installed native host exited before model discovery.');
       return catalogRead;
     }, 45000, 'installed native WebView bootstrap and model catalog request');
+    await recordIdle('native', launch, child.pid);
     await closeWindow(child.pid);
     assert.deepEqual(await waitFor(() => stopped, 18000, 'native host shutdown'), { code: 0, signal: null });
     const store = new DatabaseSync(join(database, 'athena-core.sqlite'), { readOnly: true });
@@ -150,14 +174,15 @@ try {
       if (now - firstSeen.get(socket) >= 8000 && existsSync(join(workspace, 'workspace.sqlite'))) return state;
     }
   }, 85000, 'the native WebView to sustain a connection to the isolated workspace');
+  await recordIdle('legacy', 1, desktop.pid);
   await closeWindow(desktop.pid);
   const closed = await waitFor(() => exit, 18000, 'the installed desktop to quit');
   assert.deepEqual(closed, { code: 0, signal: null }, 'Installed desktop quit with an error.');
   await waitFor(() => !alive(sidecarPid), 10000, 'the installed desktop sidecar to stop');
   console.log(`Installed desktop startup and shutdown verified (${platform} ${arch}, ${macOS ? ready.webview : `WebView2 ${ready.webview}`}).`);
   const nativeData = join(home, 'native workspace');
-  await verifyNativeLaunch(home, nativeData);
-  await verifyNativeLaunch(home, nativeData);
+  await verifyNativeLaunch(home, nativeData, 1);
+  await verifyNativeLaunch(home, nativeData, 2);
   console.log(`Installed opt-in native WebView negotiated its Rust host, queried a loopback catalog, reopened its private SQLite database and quit cleanly twice (${platform} ${arch}).`);
 } finally {
   if (desktop?.pid && !exit) {
