@@ -1,0 +1,22 @@
+\documentclass{article}
+\title{Reproduction of a registered numerical experiment}
+\author{Athena research workspace}
+\date{}
+\begin{document}
+\maketitle
+\section{Question and inputs}
+Does the arithmetic mean of the synthetic vector equal the registered target?
+
+Synthetic test data. The registered target mean was 5 arbitrary units, with an absolute tolerance of 0.000001 arbitrary units.
+\section{Method}
+Two distinct research bots received the same 3 observations in separate fresh sessions. Each selected the Rust descriptive statistics tool. The verifier compared its pinned inputs and output with the worker's execution record.
+\section{Results}
+Both executions returned a mean of 5 arbitrary units (range 2 to 10 arbitrary units). This value fell within the registered tolerance.
+\begin{figure}[ht]\centering\input{figures/observations.tex}\caption{Observations in input order. The vertical axis spans 2 to 10 arbitrary units.}\end{figure}
+\section{Scope}
+This reproduces execution of the same numerical method on identical inputs. It does not test an independent numerical implementation or the origin of the observations.
+\section{Retrieved literature}
+The bibliography lists metadata retrieved by the selected searches. These records were not used to establish the numerical result.
+\nocite{*}\bibliographystyle{plain}\bibliography{references}
+
+\end{document}

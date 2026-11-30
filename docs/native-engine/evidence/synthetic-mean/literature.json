@@ -1,0 +1,74 @@
+[
+  {
+    "papers": [
+      {
+        "authors": [
+          "Hediyeh-Zadeh, Soroor",
+          "Davis, Melissa J."
+        ],
+        "doi": "10.7490/f1000research.1113332.1",
+        "id": "10.7490/f1000research.1113332.1",
+        "oa_url": null,
+        "title": "Computational workflows for research students: towards a reproducible research",
+        "year": 2016
+      },
+      {
+        "authors": [
+          "Bhadani, Rahul"
+        ],
+        "doi": "10.22541/au.174965568.86721412/v1",
+        "id": "10.22541/au.174965568.86721412/v1",
+        "oa_url": null,
+        "title": "Reproducible Science In Intelligent Transportation Research: Lessons from Computational Biology and Bioinformatics",
+        "year": 2025
+      }
+    ],
+    "provider": "crossref",
+    "query": "reproducible computational research",
+    "retrieved_unix": 1796024640
+  },
+  {
+    "papers": [
+      {
+        "authors": [
+          "Jesse H. Krijthe",
+          "Marco Loog"
+        ],
+        "doi": null,
+        "id": "http://arxiv.org/abs/1612.08650v1",
+        "oa_url": null,
+        "title": "Reproducible Pattern Recognition Research: The Case of Optimistic SSL",
+        "year": 2016
+      },
+      {
+        "authors": [
+          "Sylwester Arabas",
+          "Michael R. Bareford",
+          "Lakshitha R. de Silva",
+          "Ian P. Gent",
+          "Benjamin M. Gorman",
+          "Masih Hajiarabderkani",
+          "Tristan Henderson",
+          "Luke Hutton",
+          "Alexander Konovalov",
+          "Lars Kotthoff",
+          "Ciaran McCreesh",
+          "Miguel A. Nacenta",
+          "Ruma R. Paul",
+          "Karen E. J. Petrie",
+          "Abdul Razaq",
+          "Daniël Reijsbergen",
+          "Kenji Takeda"
+        ],
+        "doi": null,
+        "id": "http://arxiv.org/abs/1408.2123v2",
+        "oa_url": null,
+        "title": "Case Studies and Challenges in Reproducibility in the Computational Sciences",
+        "year": 2014
+      }
+    ],
+    "provider": "arxiv",
+    "query": "reproducible computational research",
+    "retrieved_unix": 1796024639
+  }
+]

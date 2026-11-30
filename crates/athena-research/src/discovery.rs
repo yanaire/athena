@@ -442,6 +442,7 @@ pub fn tex_text(s: &str) -> String {
             }
             '^' => out.push_str("\\textasciicircum{}"),
             '~' => out.push_str("\\textasciitilde{}"),
+            '\u{200b}' | '\u{feff}' => (),
             c if c.is_control() => out.push(' '),
             c => out.push(c),
         }

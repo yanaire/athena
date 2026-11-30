@@ -135,6 +135,11 @@ pub fn render(
     fs::create_dir(dir.join("experimental_results")).map_err(io)?;
     let mut files = BTreeMap::new();
     let enc = |v: &Value| serde_json::to_vec_pretty(v).map_err(|_| invalid());
+    let metadata: Vec<_> = batches.iter().map(|batch| {
+        let papers: Vec<_> = batch.papers.iter().map(|p|json!({"id":p.id,"doi":p.doi,"title":p.title,"year":p.year,"authors":p.authors,"oa_url":p.oa_url})).collect();
+        json!({"provider":batch.provider,"query":batch.query,"retrieved_unix":batch.retrieved_unix,"papers":papers})
+    }).collect();
+    put(dir, &mut files, "literature.json", &enc(&json!(metadata))?)?;
     let samples = &plan.input.values;
     let data = std::iter::once("index,value".to_string())
         .chain(
