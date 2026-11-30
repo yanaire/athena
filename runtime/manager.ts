@@ -1637,7 +1637,11 @@ export class TaskManager implements AthenaTaskManager {
         const d=current();d.runs.find(r=>r.id===a.runId)!.attempts.push({role,taskId:next.taskId,attemptId:next.id});this.#papers.put(d);
       },!!prior||!!previous&&a.requestId.startsWith('resume:'),role==='Plan manuscript evidence'&&separatePlanner?'literature':role==='Draft sections'||role==='Plan manuscript evidence'?'writer':'editor');
       const joined=await this.#wait(a,[task.taskId],signal);signal.throwIfAborted();
-      const row=joined.tasks[0];if(!row||row.status!=='succeeded')throw new ManagerError('PAPER_CHILD_FAILED',role+' did not succeed.');
+      const row=joined.tasks[0];
+      if(!row || row.status!=='succeeded') {
+        const reason = row ? 'Attempt '+row.attemptId+' ended '+row.status+'.' : 'The joined task was missing.';
+        throw new ManagerError('PAPER_CHILD_FAILED', role+' did not succeed. '+reason);
+      }
       return row;
     };
     const structuredChild=async<T>(role:string,prompt:string,validate:(reply:unknown)=>T,previous?:string)=>{

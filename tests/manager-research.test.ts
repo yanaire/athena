@@ -443,6 +443,21 @@ test('paper outlining, editorial revision, independent frozen reviews and exact 
   let manager=new TaskManager({dataDir:directory,bibliographyProvider:provider});
   t.after(async()=>{await manager.close();server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));restore.forEach(fn=>fn());await rm(directory,{recursive:true,force:true});});
   await manager.initialize();const {project}=await manager.createProject({name:title});const {sessionId}=await manager.createSession({projectId:project.id,title});
+  // On a failing synthetic run, keep the terminal child/transport state without dumping prompts or manuscript bytes.
+  function paperDiagnostic(snapshot: Snapshot) {
+    const current = (row: {runId?:string|null}) => row.runId === snapshot.run.id;
+    const ledger = new Storage(directory);
+    try {
+      const tail = ledger.records<{runId:string;attemptId:string;event:{type:string;success?:boolean;aborted?:boolean;message?:{role?:string;stopReason?:string}}}>('pi_event',sessionId)
+        .filter(row => current(row) && ['message_end','agent_settled','auto_retry_start','auto_retry_end'].includes(row.event.type))
+        .slice(-16).map(({attemptId,event}) => ({attemptId, type:event.type, stop:event.message?.stopReason, success:event.success, aborted:event.aborted}));
+      return JSON.stringify({run:snapshot.run, errors, tail,
+        tasks:snapshot.tasks.filter(current).map(({id,attemptId,status,error})=>({id,attemptId,status,error})),
+        processes:snapshot.processes.filter(current).map(({id,status})=>({id,status})),
+        tools:snapshot.tools.filter(current).map(({name,status})=>({name,status})),
+      });
+    } finally {ledger.close();}
+  }
   await manager.setProjectExecution(project.id,true);
   const call=(method:string,args:Record<string,unknown>={})=>manager.paperRequest(method,{projectId:project.id,...args}) as Promise<any>;
   authorized=(await call('authorizeSearch',{sessionId,mode:'doi',term:doi,requestId:'explicit-doi'})).id;
@@ -459,7 +474,7 @@ test('paper outlining, editorial revision, independent frozen reviews and exact 
     assert.equal((await call('startPaper',req)).runId,receipt.runId);
     assert.deepEqual(errors,[]);assert.equal(snap.run.status,'succeeded');
     const d=await call('paperDetails',{documentId});assert.deepEqual(d.outline,['Results'],JSON.stringify(snap.tools));
-    if(mode==='write'){assert.equal(d.runs.at(-1).stage,'changes_required',JSON.stringify([d.runs.at(-1),snap.tools.map(t=>[t.name,t.status,t.logs.at(-1)?.text.slice(0,300)])]));
+    if(mode==='write'){if (d.runs.at(-1).stage !== 'changes_required') assert.fail(paperDiagnostic(snap));
       assert.deepEqual(d.runs.at(-1).sectionBriefs[0].sources,[{sourceId,version:source.version}]);
       const plans=d.runs.at(-1).attempts.filter((attempt:{role:string})=>attempt.role==='Plan manuscript evidence');
       assert.equal(plans.length,2);assert.equal(plans[0].taskId,plans[1].taskId);assert.notEqual(plans[0].attemptId,plans[1].attemptId);
@@ -516,7 +531,11 @@ test('paper outlining, editorial revision, independent frozen reviews and exact 
   for(const stage of ['Return only a JSON array','Review assignment: ']){
     holdStage=stage;held=Promise.withResolvers<void>();
     const receipt=await call('startPaper',{documentId,sessionId,requestId:'cancel-'+stage,mode:'write'});
-    await held.promise;await manager.cancelRun(receipt.runId);await terminal(manager);held=undefined;
+    // Surface a failed run immediately if it terminates before reaching the requested cancellation point.
+    await Promise.race([held.promise, terminal(manager).then(snapshot => {
+      throw new Error('Paper run ended before the cancellation point ' + stage + ' ' + paperDiagnostic(snapshot));
+    })]);
+    await manager.cancelRun(receipt.runId);await terminal(manager);held=undefined;
     const last=(await call('paperDetails',{documentId})).runs.at(-1);
     assert.equal(last.executionStatus,'cancelled');assert.equal(last.reviews.length,0);
     assert.equal(last.sections.length,stage.startsWith('Review')?1:0);

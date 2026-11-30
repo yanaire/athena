@@ -197,6 +197,8 @@ jobs:
         run: |
           npm run analysis:prepare
           cargo test --release --target "$ATHENA_DESKTOP_TARGET" --manifest-path sandbox/Cargo.toml --locked
+      - name: Exercise the Windows manuscript workflow in isolation before the concurrent suite
+        run: node --test --test-reporter=tap --test-name-pattern="paper outlining, editorial revision" tests/manager-research.test.ts
       - name: Run host and controlled provider tests on this OS
         run: node --test --test-reporter=tap --test-concurrency=2 tests/*.test.*
       - name: Build and verify the native application
