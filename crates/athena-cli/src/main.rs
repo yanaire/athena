@@ -6,6 +6,7 @@ mod engineering_cmd;
 mod extension_cmd;
 mod migration_cmd;
 mod paper_cmd;
+mod plugin_cmd;
 mod research_cmd;
 mod schedule_cmd;
 mod team_cmd;
@@ -97,6 +98,11 @@ enum Command {
     Engineering {
         #[command(subcommand)]
         command: engineering_cmd::EngineeringCommand,
+    },
+    /// Discover and invoke version-pinned engineering plugins.
+    Plugin {
+        #[command(subcommand)]
+        command: plugin_cmd::PluginCommand,
     },
     /// Manage project-scoped declarative packages and pinned research skills.
     Extension {
@@ -199,6 +205,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
             paper_cmd::execute(command, cli.endpoint.as_deref()).await
         }
         Command::Engineering { command } => engineering_cmd::execute(command).await,
+        Command::Plugin { command } => plugin_cmd::execute(command).await,
         Command::Extension { command } => extension_cmd::execute(command),
         Command::Migration { command } => migration_cmd::execute(command),
         Command::Schedule { command } => schedule_cmd::execute(command),

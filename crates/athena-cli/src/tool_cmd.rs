@@ -40,17 +40,43 @@ pub(super) enum Format {
     Csv,
     Plain,
     Json,
+    Nifti,
+    KiCadPcb,
+    KiCadSchematic,
 }
 
 impl Format {
     fn mime(self, bytes: &[u8]) -> Result<&'static str, EngineError> {
-        std::str::from_utf8(bytes).map_err(|_| invalid_input())?;
+        if !matches!(self, Self::Nifti) {
+            std::str::from_utf8(bytes).map_err(|_| invalid_input())?;
+        }
         Ok(match self {
             Self::Csv => "text/csv",
             Self::Plain => "text/plain",
             Self::Json => {
                 serde_json::from_slice::<serde_json::Value>(bytes).map_err(|_| invalid_input())?;
                 "application/json"
+            }
+            Self::Nifti => {
+                if bytes.get(344..348) != Some(b"n+1\0") {
+                    return Err(EngineError::new(
+                        "invalid_nifti",
+                        "Import an uncompressed single-file NIfTI-1 volume.",
+                    ));
+                }
+                "application/x-nifti"
+            }
+            Self::KiCadPcb if bytes.trim_ascii_start().starts_with(b"(kicad_pcb") => {
+                "application/x-kicad-pcb"
+            }
+            Self::KiCadSchematic if bytes.trim_ascii_start().starts_with(b"(kicad_sch") => {
+                "application/x-kicad-schematic"
+            }
+            Self::KiCadPcb | Self::KiCadSchematic => {
+                return Err(EngineError::new(
+                    "invalid_kicad_document",
+                    "Import a native single-file KiCad board or schematic.",
+                ));
             }
         })
     }

@@ -1,0 +1,5 @@
+gmsh==4.15.0
+numpy==2.3.5
+scipy==1.17.0
+meshio==5.3.5
+scikit-fem==12.0.1

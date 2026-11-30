@@ -1,0 +1,739 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "EngineeringPayload",
+    "description": "Generate types for both directions of the native engineering bridge.",
+    "anyOf": [
+        {
+            "$ref": "#/$defs/Manifest"
+        },
+        {
+            "$ref": "#/$defs/PluginInfo"
+        },
+        {
+            "$ref": "#/$defs/Invocation"
+        },
+        {
+            "$ref": "#/$defs/ApprovalPreview"
+        },
+        {
+            "$ref": "#/$defs/ExecutionResult"
+        }
+    ],
+    "$defs": {
+        "ApprovalPreview": {
+            "type": "object",
+            "properties": {
+                "approvalSha256": {
+                    "type": "string"
+                },
+                "environment": {
+                    "$ref": "#/$defs/Environment"
+                },
+                "inputs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/Receipt"
+                    }
+                },
+                "request": {
+                    "$ref": "#/$defs/ExecutionRequest"
+                },
+                "timeoutMs": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                },
+                "tool": {
+                    "$ref": "#/$defs/Tool"
+                }
+            },
+            "required": [
+                "request",
+                "approvalSha256",
+                "inputs",
+                "environment",
+                "tool",
+                "timeoutMs"
+            ]
+        },
+        "ArtifactPin": {
+            "description": "Exact project-relative input. The active host supplies the project identity.",
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "name",
+                "version",
+                "sha256"
+            ]
+        },
+        "Environment": {
+            "type": "object",
+            "properties": {
+                "architecture": {
+                    "type": "string"
+                },
+                "backend": {
+                    "type": "string"
+                },
+                "executableSha256": {
+                    "type": "string"
+                },
+                "executableVersion": {
+                    "type": "string"
+                },
+                "packages": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "platform": {
+                    "type": "string"
+                },
+                "processPolicy": {
+                    "type": "string"
+                },
+                "runtime": {
+                    "$ref": "#/$defs/RuntimeKind"
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "runtime",
+                "platform",
+                "architecture",
+                "backend",
+                "processPolicy",
+                "executableVersion",
+                "executableSha256",
+                "packages"
+            ]
+        },
+        "ExecutionRequest": {
+            "type": "object",
+            "properties": {
+                "botId": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "invocation": {
+                    "$ref": "#/$defs/Invocation"
+                },
+                "projectId": {
+                    "type": "string"
+                },
+                "runId": {
+                    "type": "string"
+                },
+                "sessionId": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "projectId",
+                "sessionId",
+                "runId",
+                "botId",
+                "invocation"
+            ]
+        },
+        "ExecutionResult": {
+            "type": "object",
+            "properties": {
+                "approvalSha256": {
+                    "type": "string"
+                },
+                "durationMs": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                },
+                "environment": {
+                    "$ref": "#/$defs/Environment"
+                },
+                "errorCode": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "executionId": {
+                    "type": "string"
+                },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/Receipt"
+                    }
+                },
+                "inputs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/Receipt"
+                    }
+                },
+                "log": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/ProcessLog"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "request": {
+                    "$ref": "#/$defs/ExecutionRequest"
+                },
+                "status": {
+                    "$ref": "#/$defs/ExecutionStatus"
+                },
+                "structuredContent": true,
+                "surfaces": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/Surface"
+                    }
+                },
+                "verification": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/Verification"
+                    }
+                }
+            },
+            "required": [
+                "executionId",
+                "request",
+                "approvalSha256",
+                "status",
+                "durationMs",
+                "environment",
+                "structuredContent",
+                "inputs",
+                "files",
+                "surfaces",
+                "verification",
+                "log",
+                "errorCode"
+            ]
+        },
+        "ExecutionStatus": {
+            "type": "string",
+            "enum": [
+                "queued",
+                "preparing",
+                "approval_required",
+                "running",
+                "cancelling",
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "timed_out"
+            ]
+        },
+        "Invocation": {
+            "description": "This portion of a request may come from a model or renderer. It carries no grant.",
+            "type": "object",
+            "properties": {
+                "idempotencyKey": {
+                    "type": "string"
+                },
+                "inputs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/ArtifactPin"
+                    }
+                },
+                "parameters": true,
+                "plugin": {
+                    "$ref": "#/$defs/PluginPin"
+                },
+                "timeoutMs": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                },
+                "toolId": {
+                    "type": "string"
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "plugin",
+                "toolId",
+                "parameters",
+                "inputs",
+                "timeoutMs",
+                "idempotencyKey"
+            ]
+        },
+        "Manifest": {
+            "type": "object",
+            "properties": {
+                "architectures": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "associatedSkills": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "category": {
+                    "type": "string"
+                },
+                "dependencies": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "description": {
+                    "type": "string"
+                },
+                "executableDiscovery": {
+                    "type": "string"
+                },
+                "installation": {
+                    "type": "string"
+                },
+                "license": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "platforms": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "plugin": {
+                    "$ref": "#/$defs/PluginPin"
+                },
+                "publisher": {
+                    "type": "string"
+                },
+                "runtime": {
+                    "$ref": "#/$defs/RuntimeKind"
+                },
+                "runtimeRequirements": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "schemaVersion": {
+                    "type": "integer",
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/Tool"
+                    }
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "schemaVersion",
+                "plugin",
+                "name",
+                "description",
+                "category",
+                "publisher",
+                "license",
+                "platforms",
+                "architectures",
+                "runtime",
+                "runtimeRequirements",
+                "dependencies",
+                "executableDiscovery",
+                "installation",
+                "associatedSkills",
+                "tools"
+            ]
+        },
+        "OutputFile": {
+            "type": "object",
+            "properties": {
+                "mediaType": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "surface": {
+                    "$ref": "#/$defs/SurfaceKind"
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "name",
+                "mediaType",
+                "surface"
+            ]
+        },
+        "Permission": {
+            "type": "string",
+            "enum": [
+                "local_process",
+                "read_project_artifact",
+                "publish_project_artifact"
+            ]
+        },
+        "PluginInfo": {
+            "type": "object",
+            "properties": {
+                "diagnostic": {
+                    "type": "string"
+                },
+                "environment": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/Environment"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "manifest": {
+                    "$ref": "#/$defs/Manifest"
+                },
+                "policy": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/Policy"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "state": {
+                    "$ref": "#/$defs/PluginState"
+                }
+            },
+            "required": [
+                "manifest",
+                "state",
+                "diagnostic",
+                "policy",
+                "environment"
+            ]
+        },
+        "PluginPin": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "id",
+                "version",
+                "sha256"
+            ]
+        },
+        "PluginState": {
+            "type": "string",
+            "enum": [
+                "available",
+                "not_installed",
+                "installed",
+                "ready",
+                "disabled",
+                "unsupported",
+                "dependency_missing",
+                "permission_required",
+                "failed"
+            ]
+        },
+        "Policy": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "plugin": {
+                    "$ref": "#/$defs/PluginPin"
+                },
+                "revision": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "plugin",
+                "revision",
+                "enabled"
+            ]
+        },
+        "ProcessLog": {
+            "type": "object",
+            "properties": {
+                "exitCode": {
+                    "type": "integer",
+                    "format": "int32"
+                },
+                "stderrSha256": {
+                    "type": "string"
+                },
+                "stdoutSha256": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "stdoutSha256",
+                "stderrSha256",
+                "exitCode"
+            ]
+        },
+        "Receipt": {
+            "description": "Native publication wire shape shared with the existing store.",
+            "type": "object",
+            "properties": {
+                "media_type": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "project": {
+                    "type": "string"
+                },
+                "run": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "session": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                },
+                "version": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                }
+            },
+            "required": [
+                "project",
+                "name",
+                "version",
+                "media_type",
+                "session",
+                "run",
+                "sha256",
+                "size"
+            ]
+        },
+        "Resources": {
+            "type": "object",
+            "properties": {
+                "cpuThreads": {
+                    "type": "integer",
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0
+                },
+                "gpuRequired": {
+                    "type": "boolean"
+                },
+                "memoryMib": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                },
+                "timeoutMs": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "cpuThreads",
+                "memoryMib",
+                "gpuRequired",
+                "timeoutMs"
+            ]
+        },
+        "RuntimeKind": {
+            "type": "string",
+            "enum": [
+                "native_rust",
+                "wasi",
+                "managed_python",
+                "local_process",
+                "mcp_stdio",
+                "mcp_streamable_http",
+                "application_sdk",
+                "computer_use",
+                "remote_compute"
+            ]
+        },
+        "Surface": {
+            "type": "object",
+            "properties": {
+                "artifact": {
+                    "$ref": "#/$defs/Receipt"
+                },
+                "kind": {
+                    "$ref": "#/$defs/SurfaceKind"
+                }
+            },
+            "required": [
+                "kind",
+                "artifact"
+            ]
+        },
+        "SurfaceKind": {
+            "type": "string",
+            "enum": [
+                "json",
+                "data_table",
+                "chart",
+                "scientific_signal",
+                "medical_imaging",
+                "circuit",
+                "cad3d",
+                "mesh",
+                "scientific_field",
+                "training_dashboard"
+            ]
+        },
+        "Tool": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "inputMediaType": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "inputSchema": true,
+                "outputSchema": true,
+                "outputs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/OutputFile"
+                    }
+                },
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/Permission"
+                    }
+                },
+                "resources": {
+                    "$ref": "#/$defs/Resources"
+                },
+                "verification": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "id",
+                "description",
+                "inputSchema",
+                "outputSchema",
+                "inputMediaType",
+                "outputs",
+                "permissions",
+                "resources",
+                "verification"
+            ]
+        },
+        "Verification": {
+            "type": "object",
+            "properties": {
+                "absoluteTolerance": {
+                    "type": "number",
+                    "format": "double"
+                },
+                "actual": {
+                    "type": "number",
+                    "format": "double"
+                },
+                "expected": {
+                    "type": "number",
+                    "format": "double"
+                },
+                "metric": {
+                    "type": "string"
+                },
+                "passed": {
+                    "type": "boolean"
+                }
+            },
+            "required": [
+                "metric",
+                "actual",
+                "expected",
+                "absoluteTolerance",
+                "passed"
+            ]
+        }
+    }
+}

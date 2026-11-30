@@ -149,3 +149,16 @@ fn policy_claim_publication_and_recovery_share_the_same_scope() {
     assert!(records[0].files.is_empty());
     assert_eq!(to_value(&records[1]).unwrap(), to_value(&result).unwrap());
 }
+
+#[test]
+fn workspace_execution_limit_spans_separately_opened_stores() {
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join("private/workspace.sqlite");
+    let a = DesktopStore::open(&db, None).unwrap();
+    let b = DesktopStore::open_existing(&db).unwrap();
+    let first = a.engineering_slot().unwrap();
+    let _second = b.engineering_slot().unwrap();
+    assert_eq!(a.engineering_slot().unwrap_err().code, "engineering_busy");
+    drop(first);
+    assert!(b.engineering_slot().is_ok());
+}

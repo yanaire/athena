@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod engineering;
 mod skills;
 mod stats;
 pub use stats::execute as descriptive_stats;
@@ -15,6 +16,7 @@ use athena_storage::{
     extensions::{LoadedSkill, SkillRole},
     BotRole, BotTask, DesktopStore, Store,
 };
+use engineering::bot as engineering_bot;
 use serde_json::{json, Value};
 use std::{collections::HashSet, time::Duration};
 use tokio::time::Instant;
@@ -73,6 +75,20 @@ enum Actor<'a> {
     Team(&'a team::Plan<'a>),
 }
 
+struct ActorScope<'a> {
+    actor: Actor<'a>,
+    engineering: Option<engineering_bot::Access<'a>>,
+}
+
+impl<'a> From<Actor<'a>> for ActorScope<'a> {
+    fn from(actor: Actor<'a>) -> Self {
+        Self {
+            actor,
+            engineering: None,
+        }
+    }
+}
+
 struct ActiveRun<'a> {
     store: &'a Store,
     session: &'a str,
@@ -80,6 +96,7 @@ struct ActiveRun<'a> {
     active: bool,
     actor: Actor<'a>,
     skill_selection: Vec<LoadedSkill>,
+    engineering: Option<engineering_bot::Access<'a>>,
 }
 
 impl Drop for ActiveRun<'_> {
@@ -153,6 +170,67 @@ pub async fn run_bot(
     cancel: CancellationToken,
     on_event: impl FnMut(&Event) + Send,
 ) -> Result<(), EngineError> {
+    run_directed(store, provider, input, limits, cancel, on_event, None).await
+}
+
+pub async fn run_engineering_project(
+    access: engineering_bot::Access<'_>,
+    provider: &dyn Provider,
+    input: RunInput<'_>,
+    limits: &Limits,
+    cancel: CancellationToken,
+    on_event: impl FnMut(&Event) + Send,
+) -> Result<(), EngineError> {
+    access
+        .store
+        .require_writable_session(access.project, input.session)?;
+    run_internal(
+        access.store.journal(),
+        provider,
+        input,
+        limits,
+        cancel,
+        on_event,
+        ActorScope {
+            actor: Actor::Chief(Some(access.project)),
+            engineering: Some(access),
+        },
+    )
+    .await
+}
+
+pub async fn run_engineering_bot(
+    access: engineering_bot::Access<'_>,
+    provider: &dyn Provider,
+    input: BotRunInput<'_>,
+    limits: &Limits,
+    cancel: CancellationToken,
+    on_event: impl FnMut(&Event) + Send,
+) -> Result<(), EngineError> {
+    if access.project != input.project {
+        return Err(denied());
+    }
+    run_directed(
+        access.store,
+        provider,
+        input,
+        limits,
+        cancel,
+        on_event,
+        Some(access),
+    )
+    .await
+}
+
+async fn run_directed(
+    store: &DesktopStore,
+    provider: &dyn Provider,
+    input: BotRunInput<'_>,
+    limits: &Limits,
+    cancel: CancellationToken,
+    on_event: impl FnMut(&Event) + Send,
+    engineering: Option<engineering_bot::Access<'_>>,
+) -> Result<(), EngineError> {
     let task = store.bot_task(input.project, input.session, input.task)?;
     let requested = RunInput {
         session: input.session,
@@ -167,7 +245,10 @@ pub async fn run_bot(
         limits,
         cancel,
         on_event,
-        Actor::Directed(&task),
+        ActorScope {
+            actor: Actor::Directed(&task),
+            engineering,
+        },
     )
     .await
 }
@@ -201,15 +282,16 @@ pub async fn run_bot_isolated(
     .await
 }
 
-async fn run_internal(
-    store: &Store,
+async fn run_internal<'a>(
+    store: &'a Store,
     provider: &dyn Provider,
     input: RunInput<'_>,
     limits: &Limits,
     cancel: CancellationToken,
     mut on_event: impl FnMut(&Event) + Send,
-    actor: Actor<'_>,
+    scope: impl Into<ActorScope<'a>> + Send,
 ) -> Result<(), EngineError> {
+    let ActorScope { actor, engineering } = scope.into();
     if input.model.trim().is_empty()
         || input.model.len() > 256
         || input.model.chars().any(char::is_control)
@@ -282,6 +364,7 @@ async fn run_internal(
         active: true,
         actor,
         skill_selection: selection,
+        engineering,
     };
     on_event(&started);
     let outcome = tokio::select! {
@@ -334,7 +417,24 @@ async fn execute(
         _ => None,
     };
     let team_instructions = team.map(team::Plan::instructions);
+    let engineering = if limits.tools_enabled {
+        lease
+            .engineering
+            .map(|access| {
+                access
+                    .available()
+                    .map(|available| available.then_some(access))
+            })
+            .transpose()?
+            .flatten()
+    } else {
+        None
+    };
+    let engineering_instructions =
+        engineering.map(|_| format!("{SYSTEM}\n{}", engineering_bot::INSTRUCTIONS));
     let instructions = if let Some(instructions) = &team_instructions {
+        instructions.as_str()
+    } else if let Some(instructions) = &engineering_instructions {
         instructions.as_str()
     } else if limits.tools_enabled {
         SYSTEM
@@ -382,13 +482,16 @@ async fn execute(
             .push_str("\n\nProject skill guidance for this request:\n");
         current.content.push_str(&context.to_string());
     }
-    let tools = if let Some(plan) = team {
+    let mut tools = if let Some(plan) = team {
         vec![plan.definition()]
     } else if limits.tools_enabled {
         vec![stats::definition()]
     } else {
         vec![]
     };
+    if engineering.is_some() {
+        tools.extend(engineering_bot::definitions());
+    }
     let mut request = ModelRequest {
         model: input.model.into(),
         messages,
@@ -460,7 +563,7 @@ async fn execute(
             &turn.tool_calls,
             &mut bytes,
             limits.max_output_bytes,
-            request.tools.first().map(|tool| tool.name.as_str()),
+            &request.tools,
         )?;
         let done = turn.tool_calls.is_empty();
         if done && text.trim().is_empty() {
@@ -483,10 +586,16 @@ async fn execute(
         let mut results = Vec::with_capacity(assistant.tool_calls.len());
         for call in &assistant.tool_calls {
             check_active(cancel, deadline)?;
+            let tool_access = engineering.filter(|_| {
+                matches!(
+                    call.name.as_str(),
+                    engineering_bot::SEARCH | engineering_bot::DESCRIBE | engineering_bot::EXECUTE
+                )
+            });
             let jobs = team
                 .map(|plan| plan.jobs(lease.id, &call.arguments))
                 .transpose()?;
-            let arguments = jobs.is_none().then(|| stats::parse(call));
+            let arguments = (jobs.is_none() && tool_access.is_none()).then(|| stats::parse(call));
             let mut started = json!({"round":round,"id":call.id,"name":call.name});
             if matches!(arguments, Some(Ok(_))) {
                 started["arguments"] = call.arguments.clone();
@@ -510,6 +619,24 @@ async fn execute(
                     &jobs,
                 )
                 .await
+            } else if let Some(access) = tool_access {
+                let bot = match lease.actor {
+                    Actor::Directed(task) => task.profile.id.as_str(),
+                    _ => "chief",
+                };
+                access
+                    .call(
+                        call,
+                        engineering_bot::Scope {
+                            session: lease.session,
+                            run: lease.id,
+                            bot,
+                            round,
+                            deadline,
+                            cancel,
+                        },
+                    )
+                    .await
             } else {
                 arguments
                     .unwrap()
@@ -525,12 +652,16 @@ async fn execute(
                         return Err(error);
                     }
                 };
-            let event = lease.store.record_event(
-                lease.session,
-                lease.id,
-                "tool.completed",
-                &json!({"round":round,"id":call.id,"name":call.name,"result":result}),
-            )?;
+            let mut payload = json!({"round":round,"id":call.id,"name":call.name,"result":result});
+            let kind = if call.name == engineering_bot::EXECUTE && result["status"] != "completed" {
+                payload["code"] = result["errorCode"].clone();
+                "tool.failed"
+            } else {
+                "tool.completed"
+            };
+            let event = lease
+                .store
+                .record_event(lease.session, lease.id, kind, &payload)?;
             on_event(&event);
             results.push(Message {
                 role: Role::Tool,
@@ -603,7 +734,7 @@ fn validate_calls(
     calls: &[ToolCall],
     bytes: &mut usize,
     max_output_bytes: usize,
-    allowed_tool: Option<&str>,
+    allowed_tools: &[athena_core::ToolDefinition],
 ) -> Result<(), EngineError> {
     if calls.len() > MAX_CALLS_PER_ROUND {
         return Err(EngineError::new(
@@ -613,7 +744,7 @@ fn validate_calls(
     }
     let mut ids = HashSet::new();
     for call in calls {
-        if allowed_tool != Some(call.name.as_str()) {
+        if !allowed_tools.iter().any(|tool| tool.name == call.name) {
             return Err(denied());
         }
         if call.id.is_empty()

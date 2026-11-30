@@ -229,8 +229,15 @@ impl DesktopStore {
         let in_scope: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM desktop_sessions s JOIN runs r ON r.session=s.session
-             WHERE s.project=?1 AND s.session=?2 AND r.run=?3 AND r.state='running')",
-                params![request.project_id, request.session_id, request.run_id],
+             LEFT JOIN run_actors a ON a.run=r.run
+             WHERE s.project=?1 AND s.session=?2 AND r.run=?3 AND r.state='running'
+             AND ((?4 IS NULL AND a.bot IS NULL) OR ?4=coalesce(a.bot,'chief')))",
+                params![
+                    request.project_id,
+                    request.session_id,
+                    request.run_id,
+                    request.bot_id
+                ],
                 |row| row.get(0),
             )
             .map_err(sql_error)?;

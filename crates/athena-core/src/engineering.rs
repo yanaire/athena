@@ -179,6 +179,17 @@ pub struct ExecutionRequest {
     pub invocation: Invocation,
 }
 
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalPreview<'a> {
+    pub request: &'a ExecutionRequest,
+    pub approval_sha256: &'a str,
+    pub inputs: &'a [Receipt],
+    pub environment: &'a Environment,
+    pub tool: &'a Tool,
+    pub timeout_ms: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionStatus {
@@ -253,13 +264,29 @@ pub struct ExecutionResult {
 /// Generate types for both directions of the native engineering bridge.
 #[derive(JsonSchema)]
 #[serde(untagged)]
-pub enum EngineeringPayload {
+pub enum EngineeringPayload<'a> {
     Manifest(Manifest),
     PluginInfo(PluginInfo),
     Invocation(Invocation),
+    Approval(ApprovalPreview<'a>),
     ExecutionResult(ExecutionResult),
 }
 
 pub fn schema() -> schemars::Schema {
-    schemars::schema_for!(EngineeringPayload)
+    schemars::generate::SchemaSettings::draft2020_12()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<EngineeringPayload>()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn published_engineering_schema_matches_the_wire() {
+        let published: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/engineering/engineering-v1.schema.json"
+        ))
+        .unwrap();
+        assert_eq!(serde_json::to_value(super::schema()).unwrap(), published);
+    }
 }

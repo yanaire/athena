@@ -9,7 +9,7 @@ sha2 = "0.10"
 athena-core = { path = "../athena-core" }
 rusqlite = { version = "0.38", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 tempfile = "3"
 url = "2"
 
