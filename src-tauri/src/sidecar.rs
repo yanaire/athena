@@ -115,13 +115,22 @@ fn sidecar_path() -> Result<std::ffi::OsString> {
     let inherited = env::var_os("PATH").unwrap_or_default();
     #[cfg(not(target_os = "windows"))]
     let defaults = vec![
-        PathBuf::from("/usr/bin"), PathBuf::from("/bin"), PathBuf::from("/usr/sbin"),
-        PathBuf::from("/sbin"), PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+        PathBuf::from("/usr/sbin"),
+        PathBuf::from("/sbin"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
     ];
     #[cfg(target_os = "windows")]
     let defaults = {
-        let root = PathBuf::from(env::var_os("SystemRoot").context("Windows system directory is unavailable")?);
-        ensure!(root.is_absolute(), "Windows system directory must be absolute");
+        let root = PathBuf::from(
+            env::var_os("SystemRoot").context("Windows system directory is unavailable")?,
+        );
+        ensure!(
+            root.is_absolute(),
+            "Windows system directory must be absolute"
+        );
         vec![root.join("System32"), root]
     };
     let dirs = env::split_paths(&inherited)
@@ -146,7 +155,11 @@ impl Sidecar {
         let executable = binary
             .parent()
             .context("Athena executable has no parent")?
-            .join(if cfg!(target_os = "windows") { "athena-node.exe" } else { "athena-node" });
+            .join(if cfg!(target_os = "windows") {
+                "athena-node.exe"
+            } else {
+                "athena-node"
+            });
         Ok(Self {
             host_dir,
             executable,
@@ -241,7 +254,12 @@ impl Sidecar {
         let mut migration = Migration::default();
         let mut deadline = Instant::now() + Duration::from_secs(60);
         while !stopping.load(Ordering::Acquire) {
-            migration.respond(process.lifetime.as_mut().context("Athena private pipe is unavailable")?)?;
+            migration.respond(
+                process
+                    .lifetime
+                    .as_mut()
+                    .context("Athena private pipe is unavailable")?,
+            )?;
             match rx.recv_timeout(TICK) {
                 Ok(Frame::Bootstrap) if token.is_none() && notify.is_some() => {
                     let session = random_hex()?;

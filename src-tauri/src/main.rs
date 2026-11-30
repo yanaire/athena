@@ -114,7 +114,9 @@ fn windows_download_path(download: &Path, proposed: &Path) -> Option<std::path::
     // WebView2 does not supply WebKit's Downloads collision policy. Keep each
     // scoped response under Downloads and choose a fresh name before accepting.
     let name = proposed.file_name()?.to_str()?;
-    if name.is_empty() || name.contains(['/', '\\', ':', '\0']) { return None; }
+    if name.is_empty() || name.contains(['/', '\\', ':', '\0']) {
+        return None;
+    }
     let file = Path::new(name);
     let stem = file.file_stem()?.to_str()?;
     let mut random = [0_u8; 8];
@@ -180,7 +182,10 @@ fn startup_native(app: &tauri::App) -> Result<()> {
             .local_data_dir()?
             .join(format!("{}-native", app.config().identifier)),
     };
-    ensure!(data.is_absolute(), "ATHENA_NATIVE_DATA_DIR must be absolute");
+    ensure!(
+        data.is_absolute(),
+        "ATHENA_NATIVE_DATA_DIR must be absolute"
+    );
     let endpoint = match env::var("ATHENA_OLLAMA_ENDPOINT") {
         Ok(endpoint) => endpoint,
         Err(env::VarError::NotPresent) => "http://127.0.0.1:11434".into(),
@@ -232,10 +237,14 @@ fn startup_legacy(app: &tauri::App) -> Result<()> {
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(move |view, event| match event {
             DownloadEvent::Requested { url, destination } => {
-                if !is_workspace(view.app_handle(), &url) || !is_artifact(url.path()) { return false; }
+                if !is_workspace(view.app_handle(), &url) || !is_artifact(url.path()) {
+                    return false;
+                }
                 #[cfg(target_os = "windows")]
                 {
-                    let Some(path) = windows_download_path(&download, destination) else { return false; };
+                    let Some(path) = windows_download_path(&download, destination) else {
+                        return false;
+                    };
                     *destination = path;
                 }
                 // Wry's macOS delegate already supplies a collision-free name.
@@ -280,7 +289,9 @@ fn wait_for_shutdown(app: &AppHandle, state: &State<'_, Desktop>) {
             host.stop();
             tauri::async_runtime::spawn(async move {
                 let _ = tokio::time::timeout(Duration::from_secs(12), host.drain()).await;
-                exit.state::<Desktop>().stopped.store(true, Ordering::Release);
+                exit.state::<Desktop>()
+                    .stopped
+                    .store(true, Ordering::Release);
                 exit.exit(0);
             });
             return;
