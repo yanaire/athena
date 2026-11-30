@@ -369,7 +369,6 @@
     });
     listen(backdrop, 'keydown', event => {
       if (!opened) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') return;
       if (root.dataset.commandPaletteOpen === 'true') return;
       // Keep application shortcuts and underlying drawer traps outside the sheet.
       event.stopPropagation();

@@ -812,7 +812,11 @@
  });
  listen(q('#ac-dialog-primary'),'click',()=>dialogAction?.());listen(q('#ac-artifact-select'),'change',e=>setArtifact(e.target.value));listen(q('#ac-document-editor'),'input',()=>{if(records?.getDocument(activeDocumentId))records.updateDraft(activeDocumentId,q('#ac-document-editor').value)});listen(q('#ac-overlay-scrim'),'click',()=>{if(!state.leftDrawer)closePanel()});listen(q('#ac-dialog-backdrop'),'click',e=>{if(e.target===q('#ac-dialog-backdrop'))closeDialog()});
  listen(root,'keydown',e=>{if(e.defaultPrevented||e.isComposing)return;
-  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();commandPalette?.isOpen()?commandPalette.close(true):commandPalette?.open(document.activeElement);return}
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){
+   if(commandPalette?.isOpen()){e.preventDefault();commandPalette.close(true);return}
+   if(settings?.isOpen()||workspaceChrome?.isApprovalOpen()||piWorkbench?.isDialogOpen()||!q('#ac-dialog-backdrop').hidden)return;
+   e.preventDefault();commandPalette?.open(document.activeElement);return;
+  }
   if((e.metaKey||e.ctrlKey)&&e.key===','){e.preventDefault();openSettings();return}
   if(commandPalette?.isOpen()||settings?.isOpen()||workspaceChrome?.isApprovalOpen()||piWorkbench?.isDialogOpen())return;
   const selectedTab=e.target.closest('.ac-panel-tab[role="tab"]');

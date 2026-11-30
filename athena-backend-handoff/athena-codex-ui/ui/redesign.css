@@ -1,0 +1,997 @@
+/* ============================================================================
+ * Athena Desktop — Final Commercial UI Redesign (Cursor + Grok Bot Aesthetic)
+ *
+ * Design Principles:
+ * 1. Neutral crisp off-white canvas (#ffffff / #fcfcfc) & calm neutral gray
+ *    sidebar (#f4f4f5) in Light Mode — zero repetitive beige wash.
+ * 2. Warm charcoal canvas (#161618) & neutral dark sidebar (#111113) in Dark Mode.
+ * 3. Terracotta accent (#c96442) reserved strictly for intentional focus/active marks.
+ * 4. Elevated typography scale for crisp English & Korean legibility:
+ *    - Body / chat: 14.5px / 1.62
+ *    - Sidebar: 13px primary / 11.5px secondary
+ *    - Headings: 15.5px - 17px semibold
+ *    - DAG nodes: 13.5px titles / 11px-11.5px metadata
+ * 5. Flat, de-carded desktop lists with hairline 1px dividers and restrained badges.
+ * ============================================================================ */
+
+/* 1. Centralized Neutral Light & Warm-Charcoal Dark Tokens */
+html,
+body {
+  background: #ffffff;
+  color: #18181b;
+  font-family: 'Inter', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', 'Segoe UI', sans-serif;
+}
+
+html[data-athena-theme="dark"],
+html[data-athena-theme="dark"] body {
+  background: #161618;
+  color: #f0f0f2;
+}
+
+#athena-codex {
+  --ac-font-sans: 'Inter', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', 'Segoe UI', sans-serif;
+  --ac-canvas: #ffffff;
+  --ac-surface: #ffffff;
+  --ac-elevated: #ffffff;
+  --ac-sidebar: #f4f4f5;
+  --ac-surface-subtle: #f7f7f8;
+  --ac-surface-hover: #ececee;
+  --ac-surface-active: #e4e4e7;
+  --ac-line: #e6e6e8;
+  --ac-border: #d4d4d8;
+  --ac-sand: #ededef;
+  --ac-text: #18181b;
+  --ac-text-primary: #18181b;
+  --ac-text-secondary: #52525b;
+  --ac-text-muted: #71717a;
+  --ac-muted: #71717a;
+  --ac-accent: #c96442;
+  --ac-focus-ring: #71717a;
+  --ac-user-bubble: #232326;
+  --ac-user-text: #fafafa;
+  --ac-code-bg: #f6f6f7;
+  --ac-code-head: #ededef;
+  --ac-code-border: #e2e2e5;
+  --ac-code-text: #1f1f23;
+  --ac-status-ok: #2e7d52;
+  --ac-status-ok-bg: #ebf6ef;
+  --ac-status-run: #2f7a58;
+  --ac-status-run-bg: #e9f5ee;
+  --ac-status-warn: #9a671f;
+  --ac-status-warn-bg: #fcf4e6;
+  --ac-status-err: #b84233;
+  --ac-status-err-bg: #fbece9;
+  --ac-status-idle: #71717a;
+  --ac-status-idle-bg: #f0f0f2;
+  --ac-input-bg: #ffffff;
+  --ac-input-border: #d4d4d8;
+  --ac-button-bg: #ffffff;
+  --ac-button-hover: #f4f4f5;
+  --ac-button-primary-bg: #18181b;
+  --ac-button-primary-hover: #2e2e33;
+  --ac-button-primary-text: #fafafa;
+  --ac-radius: 10px;
+  font-family: var(--ac-font-sans);
+  font-size: 14.5px;
+  line-height: 1.62;
+  background: var(--ac-canvas);
+  color: var(--ac-text);
+}
+
+#athena-codex[data-theme="dark"] {
+  --ac-canvas: #161618;
+  --ac-surface: #1c1c1f;
+  --ac-elevated: #222226;
+  --ac-sidebar: #111113;
+  --ac-surface-subtle: #202024;
+  --ac-surface-hover: #28282d;
+  --ac-surface-active: #303036;
+  --ac-line: #27272c;
+  --ac-border: #383840;
+  --ac-sand: #242429;
+  --ac-text: #f0f0f2;
+  --ac-text-primary: #f0f0f2;
+  --ac-text-secondary: #b4b4bc;
+  --ac-text-muted: #8e8e98;
+  --ac-muted: #8e8e98;
+  --ac-accent: #d97757;
+  --ac-focus-ring: #9898a6;
+  --ac-user-bubble: #2b2b30;
+  --ac-user-text: #f4f4f6;
+  --ac-code-bg: #121214;
+  --ac-code-head: #1b1b1e;
+  --ac-code-border: #2c2c32;
+  --ac-code-text: #e8e8ec;
+  --ac-status-ok: #6cc491;
+  --ac-status-ok-bg: #1b2c22;
+  --ac-status-run: #73c898;
+  --ac-status-run-bg: #1c2e24;
+  --ac-status-warn: #dfb062;
+  --ac-status-warn-bg: #2e2618;
+  --ac-status-err: #e47d6b;
+  --ac-status-err-bg: #321f1c;
+  --ac-status-idle: #9898a3;
+  --ac-status-idle-bg: #25252a;
+  --ac-input-bg: #1a1a1d;
+  --ac-input-border: #36363e;
+  --ac-button-bg: #222226;
+  --ac-button-hover: #2b2b30;
+  --ac-button-primary-bg: #f0f0f2;
+  --ac-button-primary-hover: #ffffff;
+  --ac-button-primary-text: #141416;
+}
+
+/* 2. App Shell & Top Header (Cursor-grade clarity & compact toolbar) */
+#athena-codex .ac-header {
+  height: 50px;
+  padding: 0 18px;
+  gap: 10px;
+  background: var(--ac-canvas);
+  border-bottom: 1px solid var(--ac-line);
+}
+
+#athena-codex .ac-header-title strong {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ac-text);
+}
+
+#athena-codex .ac-header-title > span {
+  font-size: 12px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .art-mode-select {
+  height: 29px;
+  padding: 0 24px 0 10px;
+  border: 1px solid var(--ac-line);
+  border-radius: 6px;
+  background: var(--ac-surface-subtle);
+  color: var(--ac-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+#athena-codex .ac-panel-toggle,
+#athena-codex .ac-cmd-trigger {
+  height: 29px;
+  width: 29px;
+  border-radius: 6px;
+  border: 1px solid var(--ac-line);
+  background: transparent;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .ac-panel-toggle[aria-expanded="true"] {
+  background: var(--ac-surface-active);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+}
+
+/* 3. Left Sidebar (Cursor Navigation + Grok Bot Research Team) */
+#athena-codex .ac-sidebar {
+  background: var(--ac-sidebar);
+  border-right: 1px solid var(--ac-line);
+  padding: 0 10px 14px;
+}
+
+#athena-codex .ac-brand {
+  height: 54px;
+  padding: 0 8px;
+  gap: 8px;
+}
+
+#athena-codex .ac-brand strong {
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  color: var(--ac-text);
+}
+
+#athena-codex .ac-brand-caption {
+  display: none;
+}
+
+#athena-codex .ac-primary-nav {
+  gap: 1px;
+  margin: 4px 0 14px;
+}
+
+#athena-codex .ac-nav-button {
+  min-height: 32px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 480;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .ac-nav-button:hover,
+#athena-codex .ac-thread-item:hover,
+#athena-codex .ac-icon-button:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+
+#athena-codex .ac-nav-button svg {
+  width: 15px;
+  height: 15px;
+  color: var(--ac-muted);
+}
+
+/* Flat compact In Progress / Ready for Review rows (no heavy tiles) */
+#athena-codex .art-status-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 0 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--ac-line);
+}
+
+#athena-codex .art-status-tile {
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .art-status-tile strong {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--ac-surface-hover);
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .art-status-tile[data-active="true"] strong {
+  background: var(--ac-status-run-bg);
+  color: var(--ac-status-run);
+}
+
+#athena-codex .art-status-tile[data-review="true"] strong {
+  background: var(--ac-status-warn-bg);
+  color: var(--ac-status-warn);
+}
+
+#athena-codex .ac-sidebar-label,
+#athena-codex .art-team-heading {
+  padding: 0 6px 4px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ac-muted);
+}
+
+#athena-codex .art-bot-item {
+  padding: 6px 8px;
+  gap: 9px;
+  border-radius: 7px;
+}
+
+#athena-codex .art-bot-copy strong {
+  font-size: 13px;
+  font-weight: 540;
+  color: var(--ac-text);
+}
+
+#athena-codex .art-bot-copy small {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ac-project-label {
+  min-height: 32px;
+  padding: 5px 7px;
+  font-size: 12.5px;
+  font-weight: 540;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .ac-threads {
+  gap: 1px;
+  padding: 2px 0 10px 14px;
+}
+
+#athena-codex .ac-thread-item {
+  padding: 6px 9px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border-radius: 6px;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .ac-thread-item.ac-selected {
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+  font-weight: 520;
+}
+
+#athena-codex .ac-sidebar-bottom {
+  padding-top: 12px;
+  border-top: 1px solid var(--ac-line);
+}
+
+#athena-codex .ac-profile {
+  border-top: 1px solid var(--ac-line);
+  margin: 8px 2px 0;
+  padding: 12px 6px 0;
+  font-size: 12.5px;
+}
+
+#athena-codex .ac-avatar {
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+  font-weight: 600;
+}
+
+/* 4. Center Collaborative Research Chat (Grok Bot + Cursor clean canvas) */
+#athena-codex .ac-conversation {
+  background: var(--ac-canvas);
+  padding: 24px 36px 14px;
+}
+
+#athena-codex .ac-conversation-inner {
+  max-width: 780px;
+}
+
+#athena-codex .ac-user-message,
+#athena-codex .ac-stream-message[data-role="user"] {
+  background: var(--ac-user-bubble);
+  color: var(--ac-user-text);
+  border: 0;
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin: 6px 0 8px auto;
+  font-family: var(--ac-font-sans);
+  font-size: 14.5px;
+  line-height: 1.58;
+  max-width: min(82%, 620px);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+#athena-codex .ac-stream-message[data-role="user"] > strong {
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 11px;
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+#athena-codex .ac-stream-message[data-role="user"] .ac-stream-text {
+  color: var(--ac-user-text);
+  font-family: var(--ac-font-sans);
+  font-size: 14.5px;
+}
+
+#athena-codex .ac-stream-message[data-role="user"] .ac-message-attachments,
+#athena-codex .ac-stream-message[data-role="user"] .ac-pi-attachment-list {
+  gap: 6px;
+  padding-top: 8px;
+}
+
+#athena-codex .ac-stream-message[data-role="user"] .ac-message-attachment,
+#athena-codex .ac-stream-message[data-role="user"] .ac-attachment-chip,
+#athena-codex .ac-stream-message[data-role="user"] .ac-pi-attachment-chip,
+#athena-codex .ac-stream-message[data-role="user"] .ac-stream-attachment {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #f4f4f5;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 7px;
+}
+
+#athena-codex .ac-stream-message[data-role="assistant"],
+#athena-codex .ac-stream-message[data-role="assistant"] .ac-stream-text,
+#athena-codex .ac-stream-message[data-role="assistant"] .ac-md-body,
+#athena-codex .ac-stream-message[data-role="assistant"] .ac-md-p,
+#athena-codex .ac-response {
+  font-family: var(--ac-font-sans);
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--ac-text);
+}
+
+#athena-codex .ac-speaker-heading {
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+
+#athena-codex .ac-speaker-role {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-muted);
+}
+
+#athena-codex .ac-stream-activity {
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  background: var(--ac-surface-subtle);
+  font-size: 13px;
+}
+
+#athena-codex .ac-stream-activity > summary {
+  padding: 9px 12px;
+  font-size: 13px;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .ac-bot-direct-banner {
+  background: var(--ac-surface-subtle);
+  border-bottom: 1px solid var(--ac-line);
+  padding: 9px max(24px, calc((100% - 780px) / 2));
+}
+
+/* Composer — crisp flat Cursor/Grok style */
+#athena-codex .ac-composer-dock {
+  max-width: 780px;
+  padding-top: 16px;
+}
+
+#athena-codex .acm-frame {
+  background: var(--ac-input-bg);
+  border: 1px solid var(--ac-border);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+#athena-codex .acm-frame:focus-within {
+  border-color: var(--ac-text-muted);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+#athena-codex .acm-input {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ac-text);
+}
+
+#athena-codex .ac-composer-caption {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+}
+
+/* 5. Right Research Inspector (Flat, de-carded, unified 4-tab layout) */
+#athena-codex .ac-research-panel {
+  background: var(--ac-surface);
+  border-left: 1px solid var(--ac-line);
+}
+
+#athena-codex .ac-panel-heading {
+  height: 50px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+}
+
+#athena-codex .ac-inspector-tabs {
+  gap: 2px;
+}
+
+#athena-codex .ac-inspector-tabs button {
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ac-inspector-tabs button[aria-pressed="true"] {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+  font-weight: 600;
+}
+
+#athena-codex .art-inspector-head h2,
+#athena-codex .ahy-header h2,
+#athena-codex .ac-panel-body h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ac-text);
+}
+
+#athena-codex .art-inspector-head p,
+#athena-codex .ahy-header p {
+  font-size: 12px;
+  color: var(--ac-muted);
+}
+
+/* Flat Research Team list in Right Inspector (replaces stacked heavy cards) */
+#athena-codex .art-team-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-top: 1px solid var(--ac-line);
+  border-bottom: 1px solid var(--ac-line);
+}
+
+#athena-codex .art-team-card {
+  border: 0;
+  border-bottom: 1px solid var(--ac-line);
+  border-radius: 0;
+  padding: 9px 6px;
+  background: transparent;
+  box-shadow: none;
+}
+
+#athena-codex .art-team-card:last-child {
+  border-bottom: 0;
+}
+
+#athena-codex .art-team-card:hover {
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .art-team-card.art-bot-selected {
+  background: var(--ac-surface-hover);
+  box-shadow: inset 2px 0 0 var(--ac-accent);
+}
+
+#athena-codex .art-team-card .art-bot-copy strong {
+  font-size: 13px;
+}
+
+#athena-codex .art-team-card .art-bot-copy small {
+  font-size: 11.5px;
+}
+
+/* Restrained status indicators (dot + subtle text, no chunky pills) */
+#athena-codex .art-status-pill {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--ac-status-idle-bg);
+  color: var(--ac-status-idle);
+}
+
+#athena-codex .art-status-pill[data-state="working"],
+#athena-codex .art-status-pill[data-tone="ok"],
+#athena-codex .art-status-pill[data-state="done"] {
+  background: var(--ac-status-ok-bg);
+  color: var(--ac-status-ok);
+}
+
+#athena-codex .art-status-pill[data-state="stopped"] {
+  background: var(--ac-status-err-bg);
+  color: var(--ac-status-err);
+}
+
+#athena-codex .art-status-pill[data-tone="warn"] {
+  background: var(--ac-status-warn-bg);
+  color: var(--ac-status-warn);
+}
+
+#athena-codex .art-bot-detail {
+  background: var(--ac-surface-subtle);
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+}
+
+/* Flat Tools Directory */
+#athena-codex .art-tools-grid {
+  gap: 0;
+  border-top: 1px solid var(--ac-line);
+}
+
+#athena-codex .art-tool-card {
+  border: 0;
+  border-bottom: 1px solid var(--ac-line);
+  border-radius: 0;
+  padding: 10px 6px;
+  background: transparent;
+}
+
+#athena-codex .art-tool-card:hover:not(:disabled) {
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .art-tool-copy strong {
+  font-size: 13px;
+}
+
+#athena-codex .art-tool-copy small {
+  font-size: 11.5px;
+}
+
+/* 6. Workflow DAG — Neutral High-Readability Graph */
+#athena-codex .awg {
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .awg-controls {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+}
+
+#athena-codex .awg-summary {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .awg-controls button {
+  background: var(--ac-button-bg);
+  border: 1px solid var(--ac-border);
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--ac-text);
+  padding: 3px 8px;
+}
+
+#athena-codex .awg-controls button:hover {
+  background: var(--ac-button-hover);
+}
+
+#athena-codex .awg-controls output {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .awg-viewport {
+  background-color: var(--ac-surface-subtle);
+  background-image: radial-gradient(var(--ac-border) 0.8px, transparent 0.8px);
+  background-size: 18px 18px;
+}
+
+#athena-codex .awg-edges marker path {
+  fill: var(--ac-muted);
+}
+
+#athena-codex .awg-edge {
+  stroke: var(--ac-muted);
+  stroke-width: 1.75;
+}
+
+#athena-codex .awg-edge-delegation {
+  stroke: var(--ac-border);
+  stroke-dasharray: 4 4;
+}
+
+#athena-codex .awg-node {
+  border: 1px solid var(--ac-border);
+  border-radius: 8px;
+  background: var(--ac-surface);
+  color: var(--ac-text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+#athena-codex .awg-node-selected {
+  border-color: var(--ac-accent);
+  box-shadow: 0 0 0 2px rgba(201, 100, 66, 0.22);
+}
+
+#athena-codex .awg-task:hover {
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .awg-node-kicker {
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .awg-status {
+  font-size: 11px;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .awg-task strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ac-text);
+}
+
+#athena-codex .awg-node-meta {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .awg-processes {
+  border-top: 1px solid var(--ac-line);
+}
+
+#athena-codex .awg-processes button {
+  font-size: 11.5px;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .awg-processes button:hover {
+  background: var(--ac-surface-hover);
+}
+
+#athena-codex .awg-processes small {
+  font-size: 11px;
+}
+
+#athena-codex .awg-legend {
+  border-top: 1px solid var(--ac-line);
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .awg-note {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+}
+
+/* 7. Dialogs, Settings, Workspace Views & Hyra/PaperStudio neutral polish */
+#athena-codex .ac-dialog {
+  background: var(--ac-elevated);
+  border: 1px solid var(--ac-border);
+  border-radius: 10px;
+  color: var(--ac-text);
+}
+
+#athena-codex .ac-dialog p {
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .ac-dialog input,
+#athena-codex .ac-dialog select {
+  border-color: var(--ac-input-border);
+  background: var(--ac-input-bg);
+  color: var(--ac-text);
+}
+
+#athena-codex .ast-sheet {
+  background: var(--ac-surface);
+  border-color: var(--ac-border);
+}
+
+#athena-codex .ast-nav {
+  background: var(--ac-sidebar);
+  border-right-color: var(--ac-line);
+}
+
+#athena-codex .ast-nav button:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+
+#athena-codex .ast-nav button[aria-selected="true"] {
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+  font-weight: 500;
+}
+
+#athena-codex .ac-toast {
+  top: auto;
+  bottom: 16px;
+  right: 20px;
+  left: auto;
+  transform: none;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  background: #18181b;
+  color: #fafafa;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+#athena-codex[data-theme="dark"] .ac-toast {
+  background: #f0f0f2;
+  color: #141416;
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+/* 8. Neutralize legacy warm-beige sub-surfaces (.awv-*, .acs-*, .ac-pi-queue-controls, #ac-flow-nav) */
+#athena-codex #ac-flow-nav {
+  background: var(--ac-surface);
+  border-bottom: 1px solid var(--ac-line);
+}
+
+#athena-codex #ac-flow-nav button {
+  color: var(--ac-muted);
+  font-size: 12.5px;
+}
+
+#athena-codex #ac-flow-nav button:hover {
+  color: var(--ac-text);
+}
+
+#athena-codex #ac-flow-nav button[aria-pressed="true"] {
+  color: var(--ac-text);
+  font-weight: 600;
+  box-shadow: inset 0 -2px var(--ac-text);
+}
+
+#athena-codex .ac-pi-queue-controls {
+  color: var(--ac-muted);
+}
+
+#athena-codex .ac-pi-queue-controls select,
+#athena-codex .ac-pi-queue-controls button {
+  background: var(--ac-surface-subtle);
+  border: 1px solid var(--ac-line);
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .ac-pi-queue-controls select:hover,
+#athena-codex .ac-pi-queue-controls button:hover:not(:disabled) {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+
+#athena-codex .awv-host {
+  --awv-ink: var(--ac-text);
+  --awv-muted: var(--ac-muted);
+  --awv-line: var(--ac-line);
+  --awv-paper: var(--ac-surface);
+  --awv-accent: var(--ac-accent);
+  background: var(--ac-surface);
+  color: var(--ac-text);
+}
+
+#athena-codex .awv-heading {
+  background: var(--ac-surface);
+  border-bottom-color: var(--ac-line);
+}
+
+#athena-codex .awv-heading h2 svg,
+#athena-codex .awv-heading-meta {
+  color: var(--ac-muted);
+}
+
+#athena-codex .awv-scroll,
+#athena-codex .awv-card,
+#athena-codex .awv-header,
+#athena-codex .acs-scroll,
+#athena-codex .akn-shell {
+  background-color: var(--ac-surface);
+  color: var(--ac-text);
+}
+
+#athena-codex .awv-host select,
+#athena-codex .awv-button {
+  background: var(--ac-surface);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+}
+
+#athena-codex .awv-button:hover {
+  background: var(--ac-surface-hover);
+}
+
+#athena-codex .awv-segmented {
+  background: var(--ac-surface-subtle);
+  border-color: var(--ac-line);
+}
+
+#athena-codex .awv-segmented button {
+  color: var(--ac-muted);
+}
+
+#athena-codex .awv-segmented button[aria-pressed="true"] {
+  background: var(--ac-surface);
+  color: var(--ac-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+#athena-codex .awv-status {
+  background: var(--ac-status-idle-bg);
+  color: var(--ac-status-idle);
+}
+
+#athena-codex .awv-status-running {
+  background: var(--ac-status-run-bg);
+  color: var(--ac-status-run);
+}
+
+#athena-codex .awv-status-succeeded {
+  background: var(--ac-status-ok-bg);
+  color: var(--ac-status-ok);
+}
+
+#athena-codex .awv-status-paused,
+#athena-codex .awv-status-blocked {
+  background: var(--ac-status-warn-bg);
+  color: var(--ac-status-warn);
+}
+
+#athena-codex .awv-status-failed {
+  background: var(--ac-status-err-bg);
+  color: var(--ac-status-err);
+}
+
+#athena-codex .awv-artifact-provenance {
+  background: var(--ac-surface-subtle);
+  border-color: var(--ac-line);
+}
+
+#athena-codex .awv-provenance-label,
+#athena-codex .awv-artifact-provenance p {
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .awv-table thead th {
+  background: var(--ac-surface-subtle);
+  border-bottom-color: var(--ac-line);
+  color: var(--ac-muted);
+  font-weight: 500;
+}
+
+#athena-codex .awv-table td,
+#athena-codex .awv-table tbody th {
+  border-bottom-color: var(--ac-line);
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .awv-code,
+#athena-codex .awv-diff {
+  background: var(--ac-code-bg);
+  border-color: var(--ac-code-border);
+  color: var(--ac-code-text);
+}
+
+#athena-codex .awv-task-node {
+  background: var(--ac-surface);
+  border-color: var(--ac-line);
+}
+
+#athena-codex .awv-task-node:hover,
+#athena-codex .awv-task-node.awv-selected {
+  background: var(--ac-surface-subtle);
+  border-color: var(--ac-border);
+}
+
+#athena-codex .acs-device-icon {
+  background: var(--ac-surface-subtle);
+  border-color: var(--ac-line);
+  color: var(--ac-muted);
+}
+
+#athena-codex .acs-empty-state > svg,
+#athena-codex .acs-empty-state p {
+  color: var(--ac-muted);
+}
+
+#athena-codex .acs-status-label {
+  background: var(--ac-surface-subtle);
+  border-color: var(--ac-line);
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .acs-inline-note,
+#athena-codex .acs-terminal-frame {
+  background: var(--ac-surface-subtle);
+  border-color: var(--ac-line);
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .acs-terminal-title {
+  background: var(--ac-surface-hover);
+  border-bottom-color: var(--ac-line);
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .acs-cu-section {
+  border-color: var(--ac-line);
+  background: var(--ac-surface);
+}
+
+#athena-codex .acs-cu-app {
+  border-color: var(--ac-line);
+  background: var(--ac-surface);
+}
+

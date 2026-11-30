@@ -242,8 +242,8 @@
       const reviewItems = pendingApprovals + tasks.filter(t => ['failed', 'timed_out', 'blocked'].includes(t.status)).length;
 
       sidebarHost.innerHTML = '<div class="art-status-strip" aria-label="Workspace run summary">'
-        + '<button type="button" class="art-status-tile cursor-interaction" data-inspector-tab="flow" data-active="' + (runningTasks > 0) + '" title="View running tasks in Flow DAG"><span>Running</span><strong>' + runningTasks + '</strong></button>'
-        + '<button type="button" class="art-status-tile cursor-interaction" data-inspector-tab="team" data-review="' + (reviewItems > 0) + '" title="View approvals and items ready for review"><span>Review</span><strong>' + reviewItems + '</strong></button>'
+        + '<button type="button" class="art-status-tile cursor-interaction" data-inspector-tab="flow" data-active="' + (runningTasks > 0) + '" title="View active tasks in Flow DAG"><span>In Progress</span><strong>' + runningTasks + '</strong></button>'
+        + '<button type="button" class="art-status-tile cursor-interaction" data-inspector-tab="team" data-review="' + (reviewItems > 0) + '" title="View approvals and items ready for review"><span>Ready for Review</span><strong>' + reviewItems + '</strong></button>'
         + '</div>'
         + '<div class="ac-sidebar-label art-team-heading"><span>Research Team</span>'
         + '<button type="button" class="ac-icon-button cursor-interaction" data-art-action="create-bot" aria-label="Create or configure research bot" title="Create or configure bot">' + icon('plus') + '</button></div>'
