@@ -6420,10 +6420,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
  * Removes Pi-only frontend assumptions by normalizing capabilities across
  * legacy Node/Pi hosts and future Native Rust Engine bridges (PR #38 / PR #40).
  *
- * Honesty invariants (per docs/native-engine/frontend-contract.md):
+ * Honesty & Safety Invariants (per docs/native-engine/frontend-contract.md
+ * and crates/athena-runtime/src/lib.rs):
  * - Never synthesize bot handoffs from text deltas, tool calls, or user @mentions.
  * - Never fabricate artifact download handles from tool.completed without a publication receipt.
- * - Keep missing usage/price unknown (null), never coerced to zero.
+ * - Keep missing usage/price unknown (null), never coerced to zero, and never double-counted per round.
+ * - Reject events with missing session_id or mismatched project_id.
+ * - Transition in-flight running tools to terminal status when the enclosing run fails, cancels, or interrupts.
+ * - Strip hidden reasoning tags (<think>/<reasoning>) and redact credential tokens from public display text.
  * - Handle unknown event version/kind explicitly without crashing or inventing state.
  */
 (() => {
@@ -6454,6 +6458,32 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       for (const [key, val] of Object.entries(input)) if (val === true) out.add(key);
     }
     return out;
+  }
+
+  /**
+   * Strip private model reasoning tags and redact credential tokens from public text.
+   */
+  function sanitizePublicText(input) {
+    let text = String(input ?? '');
+    text = text.replace(/<(think|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    text = text.replace(/\b(sk-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{16,})\b/g, '[redacted-key]');
+    text = text.replace(/\bBearer\s+[A-Za-z0-9._-]{12,}\b/gi, 'Bearer [redacted-token]');
+    return text;
+  }
+
+  /**
+   * Honest Native Desktop Bridge readiness status.
+   * Never claims live Rust Native Engine bridge connectivity unless attached.
+   */
+  function getBridgeStatus(attachedTransport = null) {
+    const tauriIpcAvailable = typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+    const connected = Boolean(attachedTransport && typeof attachedTransport.subscribe === 'function');
+    return Object.freeze({
+      nativeBridgeConnected: connected,
+      tauriIpcAvailable,
+      status: connected ? 'connected' : 'backend_pending',
+      reason: connected ? 'Native bridge transport attached.' : 'Native Desktop Bridge arrives in M6.'
+    });
   }
 
   /**
@@ -6506,16 +6536,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
   /**
    * Stateful projector for Rust Native Engine M1 v1 NDJSON events.
-   * Deduplicates by (dbId, session_id, seq), enforces contiguous sequence discipline,
-   * and projects committed user text, Chief streaming deltas, tool receipts, and terminal states.
+   * Deduplicates by (dbId, session_id, seq), enforces contiguous sequence discipline
+   * and full gap replay recovery, prevents per-round token double counting, settles
+   * in-flight tools on terminal run states, and sanitizes hidden reasoning/secrets.
    */
   function createNativeV1Projector(options = {}) {
     const dbId = String(options.dbId || 'default');
-    const sessionId = typeof options.sessionId === 'string' ? options.sessionId : null;
-    const projectId = typeof options.projectId === 'string' ? options.projectId : null;
+    const sessionId = typeof options.sessionId === 'string' && options.sessionId ? options.sessionId : null;
+    const projectId = typeof options.projectId === 'string' && options.projectId ? options.projectId : null;
 
     let lastAppliedSeq = Number.isInteger(options.afterSeq) && options.afterSeq >= 0 ? options.afterSeq : 0;
     let needsReplayFrom = null;
+    let gapTargetSeq = null;
     const seenKeys = new Set();
     const messages = [];
     const runs = new Map();
@@ -6534,6 +6566,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           botStatus: 'running',
           rounds: [],
           draftByRound: new Map(),
+          rawDraftByRound: new Map(),
+          accountedUsageRounds: new Set(),
           usage: { inputTokens: null, outputTokens: null },
           errorCode: null,
           interruptedReason: null
@@ -6543,12 +6577,25 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       return run;
     }
 
-    function addUsage(target, usage) {
+    function addUsageOnce(run, round, usage) {
       if (!usage || typeof usage !== 'object') return;
+      const roundKey = Number.isInteger(round) ? round : 'run-final';
+      if (run.accountedUsageRounds.has(roundKey)) return;
       const inp = Number.isFinite(usage.input_tokens) ? usage.input_tokens : Number.isFinite(usage.input) ? usage.input : null;
       const out = Number.isFinite(usage.output_tokens) ? usage.output_tokens : Number.isFinite(usage.output) ? usage.output : null;
-      if (inp != null) target.inputTokens = (target.inputTokens ?? 0) + inp;
-      if (out != null) target.outputTokens = (target.outputTokens ?? 0) + out;
+      if (inp == null && out == null) return;
+      run.accountedUsageRounds.add(roundKey);
+      if (inp != null) run.usage.inputTokens = (run.usage.inputTokens ?? 0) + inp;
+      if (out != null) run.usage.outputTokens = (run.usage.outputTokens ?? 0) + out;
+    }
+
+    function settleRunningTools(runId, terminalStatus, errorCode) {
+      for (const tool of tools) {
+        if (tool.runId === runId && tool.status === 'running') {
+          tool.status = terminalStatus;
+          tool.errorCode = tool.errorCode || errorCode;
+        }
+      }
     }
 
     function apply(event) {
@@ -6562,7 +6609,17 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         return { applied: false, reason: 'unknown_version' };
       }
 
-      if (sessionId && event.session_id && event.session_id !== sessionId) {
+      if (typeof event.session_id !== 'string' || !event.session_id.trim()) {
+        diagnostics.push({ level: 'error', code: 'missing_session_id', seq: event.seq });
+        return { applied: false, reason: 'missing_session_id' };
+      }
+
+      if (projectId && typeof event.project_id === 'string' && event.project_id && event.project_id !== projectId) {
+        diagnostics.push({ level: 'warn', code: 'wrong_project', projectId: event.project_id, seq: event.seq });
+        return { applied: false, reason: 'wrong_project' };
+      }
+
+      if (sessionId && event.session_id !== sessionId) {
         return { applied: false, reason: 'wrong_session' };
       }
 
@@ -6571,13 +6628,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         return { applied: false, reason: 'invalid_sequence' };
       }
 
-      const dedupeKey = dbId + ':' + String(event.session_id || sessionId || '') + ':' + event.seq;
+      const dedupeKey = dbId + ':' + event.session_id + ':' + event.seq;
       if (seenKeys.has(dedupeKey) || event.seq <= lastAppliedSeq) {
         return { applied: false, reason: 'duplicate' };
       }
 
       if (event.seq > lastAppliedSeq + 1) {
-        needsReplayFrom = lastAppliedSeq;
+        if (needsReplayFrom == null) needsReplayFrom = lastAppliedSeq;
+        gapTargetSeq = Math.max(gapTargetSeq ?? 0, event.seq);
         diagnostics.push({ level: 'warn', code: 'sequence_gap', expected: lastAppliedSeq + 1, received: event.seq });
         return { applied: false, reason: 'gap', needsReplayFrom };
       }
@@ -6585,6 +6643,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (!NATIVE_V1_KINDS.includes(event.kind)) {
         seenKeys.add(dedupeKey);
         lastAppliedSeq = event.seq;
+        if (gapTargetSeq != null && lastAppliedSeq >= gapTargetSeq) { needsReplayFrom = null; gapTargetSeq = null; }
         diagnostics.push({ level: 'warn', code: 'unknown_kind', kind: String(event.kind || ''), seq: event.seq });
         return { applied: false, reason: 'unknown_kind' };
       }
@@ -6615,6 +6674,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         case 'model.text_delta': {
           const round = Number.isInteger(payload.round) ? payload.round : 1;
           const chunk = String(payload.text ?? '');
+          const prevRaw = run.rawDraftByRound.get(round) || '';
+          const nextRaw = prevRaw + chunk;
+          run.rawDraftByRound.set(round, nextRaw);
           let msg = run.draftByRound.get(round);
           if (!msg) {
             msg = {
@@ -6630,7 +6692,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             run.draftByRound.set(round, msg);
             messages.push(msg);
           }
-          msg.text += chunk;
+          msg.text = sanitizePublicText(nextRaw);
           break;
         }
         case 'tool.started': {
@@ -6695,15 +6757,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             entry.toolCalls = Number.isInteger(payload.tool_calls) ? payload.tool_calls : 0;
             entry.completed = true;
           }
-          addUsage(run.usage, payload.usage);
+          addUsageOnce(run, round, payload.usage);
           const draft = run.draftByRound.get(round);
           if (draft) draft.partial = false;
           break;
         }
         case 'run.completed': {
+          const round = Number.isInteger(payload.round) ? payload.round : run.rounds.at(-1)?.round ?? null;
           run.status = 'succeeded';
           run.botStatus = 'completed';
-          addUsage(run.usage, payload.usage);
+          addUsageOnce(run, round, payload.usage);
           for (const draft of run.draftByRound.values()) draft.partial = false;
           break;
         }
@@ -6711,26 +6774,55 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           run.status = 'failed';
           run.botStatus = 'failed';
           run.errorCode = String(payload.code || 'run_failed');
+          settleRunningTools(event.run_id, 'failed', run.errorCode);
           break;
         }
         case 'run.cancelled': {
           run.status = 'cancelled';
           run.botStatus = 'cancelled';
           run.errorCode = String(payload.code || 'cancelled');
+          settleRunningTools(event.run_id, 'cancelled', run.errorCode);
           break;
         }
         case 'run.interrupted': {
           run.status = 'interrupted';
           run.botStatus = 'interrupted';
           run.interruptedReason = String(payload.reason || 'writer_lost');
+          settleRunningTools(event.run_id, 'interrupted', run.interruptedReason);
           break;
         }
       }
 
       seenKeys.add(dedupeKey);
       lastAppliedSeq = event.seq;
-      if (needsReplayFrom != null && event.seq > needsReplayFrom) needsReplayFrom = null;
+      if (gapTargetSeq != null && lastAppliedSeq >= gapTargetSeq) {
+        needsReplayFrom = null;
+        gapTargetSeq = null;
+      }
       return { applied: true, seq: event.seq };
+    }
+
+    function applyNdjson(ndjsonText) {
+      let appliedCount = 0;
+      const lines = String(ndjsonText ?? '').split(/\r?\n/).filter(l => l.trim());
+      for (const line of lines) {
+        try {
+          const parsed = JSON.parse(line);
+          if (apply(parsed).applied) appliedCount += 1;
+        } catch (_) {
+          diagnostics.push({ level: 'error', code: 'invalid_json_line' });
+        }
+      }
+      return { appliedCount, lastAppliedSeq, needsReplayFrom };
+    }
+
+    function applyReplayBatch(batch) {
+      const sorted = (Array.isArray(batch) ? [...batch] : []).sort((a, b) => (a?.seq ?? 0) - (b?.seq ?? 0));
+      let appliedCount = 0;
+      for (const item of sorted) {
+        if (apply(item).applied) appliedCount += 1;
+      }
+      return { appliedCount, lastAppliedSeq, needsReplayFrom };
     }
 
     function getState() {
@@ -6769,11 +6861,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       };
     }
 
-    return Object.freeze({ apply, getState, getCursor: () => lastAppliedSeq });
+    return Object.freeze({
+      apply,
+      applyNdjson,
+      applyReplayBatch,
+      getState,
+      getCursor: () => lastAppliedSeq
+    });
   }
 
   window.AthenaEngineAdapter = Object.freeze({
     NATIVE_V1_KINDS,
+    sanitizePublicText,
+    getBridgeStatus,
     resolveCapabilities,
     createNativeV1Projector
   });

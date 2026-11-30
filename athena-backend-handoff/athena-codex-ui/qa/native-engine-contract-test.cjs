@@ -314,3 +314,135 @@ test('AthenaResearchTeam gates modes, tools, specialist attribution, and Direct 
   api.destroy();
   assert.equal(root.dataset.engineKind, undefined);
 });
+
+test('U8 PR #41 defect remediation: authentic Rust M1 NDJSON trace, usage dedupe, missing session_id, project isolation, cancel tool settlement, full gap recovery, and reasoning/secret redaction', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const adapter = win.AthenaEngineAdapter;
+
+  // Honest bridge status: never claims live Tauri Native Bridge until attached
+  const bridge = adapter.getBridgeStatus();
+  assert.equal(bridge.nativeBridgeConnected, false);
+  assert.equal(bridge.status, 'backend_pending');
+
+  // Authentic Rust crates/athena-runtime/src/lib.rs NDJSON event stream (2 rounds: tool + final answer)
+  const rustNdjson = [
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 1, kind: 'run.started', payload: { message: 'Compute stats for [2, 4, 6]' } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 2, kind: 'model.requested', payload: { round: 1, provider: 'ollama', model: 'qwen2.5:7b' } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 3, kind: 'tool.started', payload: { round: 1, id: 'call_0', name: 'numeric_stats' } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 4, kind: 'tool.completed', payload: { round: 1, id: 'call_0', name: 'numeric_stats', result: { count: 3, mean: 4, variance: 2.666667 } } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 5, kind: 'model.turn_completed', payload: { round: 1, usage: { input_tokens: 110, output_tokens: 30 }, tool_calls: 1 } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 6, kind: 'model.requested', payload: { round: 2, provider: 'ollama', model: 'qwen2.5:7b' } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 7, kind: 'model.text_delta', payload: { round: 2, text: '<think>private chain</think>Mean is 4. Key sk-live1234567890abcdef hidden.' } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 8, kind: 'model.turn_completed', payload: { round: 2, usage: { input_tokens: 150, output_tokens: 20 }, tool_calls: 0 } }),
+    // Same round 2 usage repeated on run.completed must NOT double-count tokens!
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 9, kind: 'run.completed', payload: { round: 2, usage: { input_tokens: 150, output_tokens: 20 }, tool_calls: 0 } })
+  ].join('\n');
+
+  const p1 = adapter.createNativeV1Projector({ dbId: 'rust-db', projectId: 'proj-1', sessionId: 's-rust-1' });
+  const res = p1.applyNdjson(rustNdjson);
+  assert.equal(res.appliedCount, 9);
+  const st1 = p1.getState();
+  assert.equal(st1.run.usage.inputTokens, 260, 'Round 2 usage must not be double counted');
+  assert.equal(st1.run.usage.outputTokens, 50);
+  assert.equal(st1.messages[1].text.includes('private chain'), false, 'Hidden <think> block must be stripped');
+  assert.equal(st1.messages[1].text.includes('sk-live1234567890abcdef'), false, 'API key must be redacted');
+  assert.match(st1.messages[1].text, /Mean is 4\./);
+  assert.equal(st1.artifacts.length, 0);
+
+  // Missing session_id & wrong project_id rejected explicitly
+  assert.equal(p1.apply({ version: 1, session_id: '', run_id: 'r', bot_id: 'chief', task_id: 'r', seq: 10, kind: 'run.started', payload: {} }).reason, 'missing_session_id');
+  assert.equal(p1.apply({ version: 1, project_id: 'other-proj', session_id: 's-rust-1', run_id: 'r', bot_id: 'chief', task_id: 'r', seq: 10, kind: 'run.started', payload: {} }).reason, 'wrong_project');
+
+  // Cancel settles still-running tool (no zombie spinner)
+  const p2 = adapter.createNativeV1Projector({ sessionId: 's-cancel' });
+  p2.apply({ version: 1, session_id: 's-cancel', run_id: 'r-c', bot_id: 'chief', task_id: 'r-c', seq: 1, kind: 'run.started', payload: { message: 'Run' } });
+  p2.apply({ version: 1, session_id: 's-cancel', run_id: 'r-c', bot_id: 'chief', task_id: 'r-c', seq: 2, kind: 'tool.started', payload: { round: 1, id: 'call_x', name: 'numeric_stats' } });
+  p2.apply({ version: 1, session_id: 's-cancel', run_id: 'r-c', bot_id: 'chief', task_id: 'r-c', seq: 3, kind: 'run.cancelled', payload: { code: 'user_cancelled' } });
+  assert.equal(p2.getState().tools[0].status, 'cancelled');
+  assert.equal(p2.getState().tools[0].errorCode, 'user_cancelled');
+
+  // Full multi-event gap recovery via applyReplayBatch
+  const p3 = adapter.createNativeV1Projector({ sessionId: 's-gap' });
+  p3.apply({ version: 1, session_id: 's-gap', run_id: 'r-g', bot_id: 'chief', task_id: 'r-g', seq: 1, kind: 'run.started', payload: { message: 'Gap test' } });
+  // Seq 4 arrives early -> gap from 1 to target 4
+  assert.equal(p3.apply({ version: 1, session_id: 's-gap', run_id: 'r-g', bot_id: 'chief', task_id: 'r-g', seq: 4, kind: 'run.completed', payload: {} }).reason, 'gap');
+  assert.equal(p3.getState().needsReplayFrom, 1);
+  // Partial replay (seq 2 only) MUST NOT clear needsReplayFrom before target seq 4 is reached
+  p3.apply({ version: 1, session_id: 's-gap', run_id: 'r-g', bot_id: 'chief', task_id: 'r-g', seq: 2, kind: 'model.requested', payload: { round: 1, provider: 'ollama', model: 'm' } });
+  assert.equal(p3.getState().needsReplayFrom, 1);
+  // Full replay batch fills 3 & 4 -> clears needsReplayFrom cleanly
+  const replay = p3.applyReplayBatch([
+    { version: 1, session_id: 's-gap', run_id: 'r-g', bot_id: 'chief', task_id: 'r-g', seq: 4, kind: 'run.completed', payload: {} },
+    { version: 1, session_id: 's-gap', run_id: 'r-g', bot_id: 'chief', task_id: 'r-g', seq: 3, kind: 'model.text_delta', payload: { round: 1, text: 'Recovered.' } }
+  ]);
+  assert.equal(replay.appliedCount, 2);
+  assert.equal(replay.needsReplayFrom, null);
+  assert.equal(p3.getState().run.status, 'succeeded');
+  assert.equal(p3.getState().messages[1].text, 'Recovered.');
+});
+
+test('U1-U7 UI modules (CommandPalette, HyraWorkspace, PaperStudio, WorkspaceHub) mount, interact, and clean up cleanly', () => {
+  const win = createWindow(`<!doctype html><html><body>
+    <div id="athena-codex">
+      <div id="hyra-slot"></div>
+      <div id="paper-slot"></div>
+      <div id="ast-panel-tools"></div>
+      <div id="ast-panel-models"></div>
+      <div id="ast-files-contract-slot"></div>
+      <div id="ast-panel-execution"></div>
+    </div>
+  </body></html>`);
+  loadScript(win, 'ui/engine-adapter.js');
+  loadScript(win, 'ui/command-palette.js');
+  loadScript(win, 'ui/hyra-workspace.js');
+  loadScript(win, 'ui/paper-studio.js');
+  loadScript(win, 'ui/workspace-hub.js');
+
+  const root = win.document.getElementById('athena-codex');
+  let openedHyra = false;
+  const palette = win.AthenaCommandPalette.mount(root, {
+    getSnapshot: () => ({ mode: 'runtime' }),
+    getBots: () => [{ id: 'chief', name: 'Chief', caption: 'Coordinator' }],
+    openHyraWorkspace: () => { openedHyra = true; }
+  });
+  palette.open();
+  assert.equal(palette.isOpen(), true);
+  assert.ok(root.querySelectorAll('.acp-item').length >= 10);
+  palette.close(false);
+  assert.equal(palette.isOpen(), false);
+  palette.destroy();
+
+  const hyra = win.AthenaHyraWorkspace.mount(root.querySelector('#hyra-slot'), {
+    getSnapshot: () => ({ mode: 'runtime', tasks: [{ id: 't1', parentTaskId: null, title: 'Mission', status: 'running' }] }),
+    getKnowledgeState: () => ({ items: [{ title: 'RC Observation', kind: 'datasets', description: 'Baseline' }] })
+  });
+  hyra.setTab('verification');
+  assert.match(root.querySelector('#hyra-slot').textContent, /Independent Verification boundary/);
+  hyra.setTab('books');
+  assert.match(root.querySelector('#hyra-slot').textContent, /RC Observation/);
+  hyra.destroy();
+
+  let studioState = false;
+  const paper = win.AthenaPaperStudio.mount(root.querySelector('#paper-slot'), {
+    getSnapshot: () => ({ mode: 'runtime', artifacts: [{ file: { name: 'paper.tex' } }] }),
+    onStudioToggle: v => { studioState = v; }
+  });
+  assert.match(root.querySelector('#paper-slot').textContent, /LaTeX source generated \(PDF not compiled\)/);
+  assert.equal(root.querySelectorAll('.aps-stage').length, 10);
+  root.querySelector('[data-aps-action="toggle-studio"]').click();
+  assert.equal(studioState, true);
+  paper.destroy();
+
+  const hub = win.AthenaWorkspaceHub.mount(root, {
+    getSnapshot: () => ({ mode: 'runtime' }),
+    getBots: () => [{ id: 'chief', name: 'Chief' }]
+  });
+  assert.match(root.querySelector('#awh-marketplace-slot').textContent, /CSV Statistics Worker/);
+  assert.match(root.querySelector('#awh-providers-slot').textContent, /Native Supported \(M1\)/);
+  assert.match(root.querySelector('#awh-memory-slot').textContent, /Bot Memory/);
+  assert.match(root.querySelector('#awh-scheduler-slot').textContent, /Local presets · M6 pending/);
+  hub.destroy();
+  assert.equal(openedHyra, false);
+});
+
