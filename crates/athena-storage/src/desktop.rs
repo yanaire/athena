@@ -43,6 +43,8 @@ impl DesktopStore {
                 .map_err(sql_error)?;
             tx.execute_batch(include_str!("desktop.sql"))
                 .map_err(sql_error)?;
+            tx.execute_batch(include_str!("bots.sql"))
+                .map_err(sql_error)?;
             tx.commit().map_err(sql_error)?;
         }
         Ok(Self(store))

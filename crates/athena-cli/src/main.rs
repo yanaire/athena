@@ -1,6 +1,7 @@
 //! Standalone command-line host for the native runtime.
 #![forbid(unsafe_code)]
 
+mod bot_cmd;
 mod research_cmd;
 
 use athena_core::{EngineError, Event, Provider};
@@ -141,6 +142,11 @@ enum Command {
         #[command(subcommand)]
         command: research_cmd::ResearchCommand,
     },
+    /// Register bots, deliver directed work and inspect run receipts.
+    Bot {
+        #[command(subcommand)]
+        command: bot_cmd::BotCommand,
+    },
 }
 
 fn output_failed() -> EngineError {
@@ -187,6 +193,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
     match cli.command {
         Command::Schema => write_json(&schemars::schema_for!(Event)),
         Command::Research { command } => research_cmd::execute(command).await,
+        Command::Bot { command } => bot_cmd::execute(command, configure).await,
         Command::Models => match configure()? {
             ConfiguredProvider::Ollama(provider) => write_json(&provider.models().await?),
             ConfiguredProvider::OpenAiCompatible(provider) => write_json(&provider.models().await?),

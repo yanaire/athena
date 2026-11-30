@@ -1,9 +1,11 @@
 //! Versioned native session database. Each session has at most one writer across hosts.
 #![forbid(unsafe_code)]
 
+mod bots;
 mod desktop;
 mod files;
 
+pub use bots::{BotDelivery, BotDispatch, BotDraft, BotProfile, BotRole, BotRunReceipt, BotTask};
 pub use desktop::{DesktopStore, Project, Selection, Session};
 
 use athena_core::{EngineError, Event, Message, Role};
@@ -78,6 +80,8 @@ impl Store {
             "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;",
         )
         .map_err(sql_error)?;
+        db.execute_batch(include_str!("run-actors.sql"))
+            .map_err(sql_error)?;
         Ok(Self {
             path,
             windows_acl_helper,
@@ -95,6 +99,27 @@ impl Store {
     }
 
     pub fn begin_run(&self, session: &str, run: &str, user: &str) -> Result<Event> {
+        self.begin_run_internal(session, run, user, None)
+    }
+
+    pub fn begin_bot_run(
+        &self,
+        project: &str,
+        session: &str,
+        run: &str,
+        task: &str,
+        user: &str,
+    ) -> Result<Event> {
+        self.begin_run_internal(session, run, user, Some(bots::Admission { project, task }))
+    }
+
+    fn begin_run_internal(
+        &self,
+        session: &str,
+        run: &str,
+        user: &str,
+        admission: Option<bots::Admission<'_>>,
+    ) -> Result<Event> {
         if [session, run]
             .iter()
             .any(|id| id.is_empty() || id.len() > 256 || id.chars().any(char::is_control))
@@ -144,6 +169,9 @@ impl Store {
             params![run, session],
         )
         .map_err(sql_error)?;
+        if let Some(admission) = admission {
+            bots::admit(&tx, session, run, user, admission)?;
+        }
         let msg = Message::text(Role::User, user);
         append_messages(&tx, run, std::slice::from_ref(&msg))?;
         let event = append_event(&tx, session, run, "run.started", &json!({"message":msg}))?;
@@ -160,13 +188,33 @@ impl Store {
     }
 
     pub fn history_bounded(&self, session: &str, max_bytes: usize) -> Result<Vec<Message>> {
+        self.history_for_actor(session, None, max_bytes)
+    }
+
+    pub fn bot_history_bounded(
+        &self,
+        session: &str,
+        bot: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<Message>> {
+        self.history_for_actor(session, Some(bot), max_bytes)
+    }
+
+    fn history_for_actor(
+        &self,
+        session: &str,
+        bot: Option<&str>,
+        max_bytes: usize,
+    ) -> Result<Vec<Message>> {
         let mut state = self.state()?;
         // A single read snapshot keeps the size preflight and loaded messages consistent.
         let tx = state.db.transaction().map_err(sql_error)?;
         let bytes: i64 = tx
             .query_row(
-                "SELECT COALESCE(SUM(octet_length(body)),0) FROM context_messages WHERE session=?1",
-                [session],
+                "SELECT COALESCE(SUM(octet_length(m.body)),0) FROM messages m
+                 JOIN runs r ON r.run=m.run LEFT JOIN run_actors a ON a.run=r.run
+                 WHERE r.session=?1 AND r.state IN ('running','run.completed') AND a.bot IS ?2",
+                params![session, bot],
                 |r| r.get(0),
             )
             .map_err(sql_error)?;
@@ -177,10 +225,11 @@ impl Store {
             ));
         }
         let mut stmt = tx
-            .prepare("SELECT body FROM context_messages WHERE session=?1 ORDER BY seq")
+            .prepare("SELECT m.body FROM messages m JOIN runs r ON r.run=m.run LEFT JOIN run_actors a ON a.run=r.run
+                      WHERE r.session=?1 AND r.state IN ('running','run.completed') AND a.bot IS ?2 ORDER BY m.seq")
             .map_err(sql_error)?;
         let rows = stmt
-            .query_map([session], |r| r.get::<_, String>(0))
+            .query_map(params![session, bot], |r| r.get::<_, String>(0))
             .map_err(sql_error)?;
         rows.map(|row| serde_json::from_str(&row.map_err(sql_error)?).map_err(decode_error))
             .collect()
@@ -337,7 +386,9 @@ impl Store {
         let mut stmt = state
             .db
             .prepare(
-                "SELECT seq,run,kind,payload FROM events WHERE session=?1 AND seq>?2 ORDER BY seq LIMIT ?3",
+                "SELECT e.seq,e.run,e.kind,e.payload,a.bot,a.task FROM events e
+                 LEFT JOIN run_actors a ON a.run=e.run
+                 WHERE e.session=?1 AND e.seq>?2 ORDER BY e.seq LIMIT ?3",
             )
             .map_err(sql_error)?;
         let rows = stmt
@@ -347,18 +398,25 @@ impl Store {
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
                 ))
             })
             .map_err(sql_error)?;
         rows.map(|row| {
-            let (seq, run, kind, body) = row.map_err(sql_error)?;
-            Ok(envelope(
+            let (seq, run, kind, body, bot, task) = row.map_err(sql_error)?;
+            let mut event = envelope(
                 session,
                 &run,
                 u64::try_from(seq).map_err(|_| invalid_store())?,
                 &kind,
                 serde_json::from_str(&body).map_err(decode_error)?,
-            ))
+            );
+            if let (Some(bot), Some(task)) = (bot, task) {
+                event.bot_id = bot;
+                event.task_id = task;
+            }
+            Ok(event)
         })
         .collect()
     }
@@ -416,13 +474,26 @@ fn append_event(
             |r| r.get(0),
         )
         .map_err(sql_error)?;
-    Ok(envelope(
+    let mut event = envelope(
         session,
         run,
         u64::try_from(seq).map_err(|_| invalid_store())?,
         kind,
         payload.clone(),
-    ))
+    );
+    let actor: Option<(String, String)> = tx
+        .query_row(
+            "SELECT bot,task FROM run_actors WHERE run=?1",
+            [run],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(sql_error)?;
+    if let Some((bot, task)) = actor {
+        event.bot_id = bot;
+        event.task_id = task;
+    }
+    Ok(event)
 }
 
 fn envelope(session: &str, run: &str, seq: u64, kind: &str, payload: Value) -> Event {

@@ -1,0 +1,537 @@
+use super::{decode_error, sql_error, DesktopStore, Result};
+use athena_core::{EngineError, Message, Role};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
+use serde::Serialize;
+use std::str::FromStr;
+
+const MAX_BOTS: i64 = 64;
+const MAX_NOTE: usize = 16 * 1024;
+const MAX_PENDING: i64 = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotRole {
+    Overall,
+    Mission,
+    Worker,
+    Reviewer,
+}
+
+impl BotRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Overall => "overall",
+            Self::Mission => "mission",
+            Self::Worker => "worker",
+            Self::Reviewer => "reviewer",
+        }
+    }
+}
+
+impl FromStr for BotRole {
+    type Err = EngineError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value {
+            "overall" => Ok(Self::Overall),
+            "mission" => Ok(Self::Mission),
+            "worker" => Ok(Self::Worker),
+            "reviewer" => Ok(Self::Reviewer),
+            _ => Err(EngineError::new("invalid_role", "Unknown bot role.")),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct BotProfile {
+    pub project: String,
+    pub id: String,
+    pub revision: i64,
+    pub name: String,
+    pub role: BotRole,
+    pub instructions: String,
+    pub enabled: bool,
+}
+
+pub struct BotDraft<'a> {
+    pub name: &'a str,
+    pub role: BotRole,
+    pub instructions: &'a str,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BotRunReceipt {
+    pub project: String,
+    pub session: String,
+    pub task_id: String,
+    pub run_id: String,
+    pub bot_id: String,
+    pub bot_revision: i64,
+    pub role: BotRole,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BotDelivery {
+    pub sequence: i64,
+    pub task_id: String,
+    pub project: String,
+    pub session: String,
+    pub bot_id: String,
+    pub bot_revision: i64,
+    pub body: String,
+    pub source_run: Option<String>,
+    pub run_id: Option<String>,
+}
+
+pub struct BotDispatch<'a> {
+    pub project: &'a str,
+    pub session: &'a str,
+    pub bot: &'a str,
+    pub task: &'a str,
+    pub body: &'a str,
+    pub source_run: Option<&'a str>,
+}
+
+pub struct BotTask {
+    pub delivery: BotDelivery,
+    pub profile: BotProfile,
+    pub memory: String,
+    pub source_text: Option<String>,
+}
+
+pub(crate) struct Admission<'a> {
+    pub project: &'a str,
+    pub task: &'a str,
+}
+
+fn missing() -> EngineError {
+    EngineError::new("bot_not_found", "Bot is unavailable in this project.")
+}
+
+fn missing_delivery() -> EngineError {
+    EngineError::new(
+        "delivery_not_found",
+        "Bot delivery is unavailable in this conversation.",
+    )
+}
+
+fn missing_run() -> EngineError {
+    EngineError::new(
+        "bot_run_not_found",
+        "Bot run is unavailable in this project or conversation.",
+    )
+}
+
+fn invalid_id(id: &str) -> bool {
+    id.is_empty()
+        || id.len() > 128
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn validate_text(value: &str, limit: usize, empty_allowed: bool) -> Result<()> {
+    if (!empty_allowed && value.trim().is_empty()) || value.len() > limit {
+        return Err(EngineError::new(
+            "invalid_bot_text",
+            "Bot text is empty or exceeds its byte limit.",
+        ));
+    }
+    Ok(())
+}
+
+fn role_column(row: &Row<'_>, column: usize) -> rusqlite::Result<BotRole> {
+    let value: String = row.get(column)?;
+    value.parse().map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })
+}
+
+fn profile_row(row: &Row<'_>) -> rusqlite::Result<BotProfile> {
+    Ok(BotProfile {
+        project: row.get(0)?,
+        id: row.get(1)?,
+        revision: row.get(2)?,
+        name: row.get(3)?,
+        role: role_column(row, 4)?,
+        instructions: row.get(5)?,
+        enabled: row.get(6)?,
+    })
+}
+
+fn profile(db: &Connection, project: &str, bot: &str) -> Result<BotProfile> {
+    db.query_row(
+        "SELECT project,bot,revision,name,role,instructions,enabled FROM bot_profiles
+         WHERE project=?1 AND bot=?2 ORDER BY revision DESC LIMIT 1",
+        params![project, bot],
+        profile_row,
+    )
+    .optional()
+    .map_err(sql_error)?
+    .ok_or_else(missing)
+}
+
+fn write_profile(
+    db: &Connection,
+    project: &str,
+    bot: &str,
+    revision: i64,
+    draft: BotDraft<'_>,
+) -> Result<BotProfile> {
+    validate_text(draft.name, 256, false)?;
+    validate_text(draft.instructions, MAX_NOTE, true)?;
+    if draft.name.chars().any(char::is_control) {
+        return Err(EngineError::new("invalid_name", "Bot names use one line."));
+    }
+    db.execute(
+        "INSERT INTO bot_profiles(project,bot,revision,name,role,instructions,enabled) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![project,bot,revision,draft.name.trim(),draft.role.as_str(),draft.instructions,draft.enabled],
+    ).map_err(sql_error)?;
+    profile(db, project, bot)
+}
+
+fn delivery_row(row: &Row<'_>) -> rusqlite::Result<BotDelivery> {
+    Ok(BotDelivery {
+        sequence: row.get(0)?,
+        task_id: row.get(1)?,
+        project: row.get(2)?,
+        session: row.get(3)?,
+        bot_id: row.get(4)?,
+        bot_revision: row.get(5)?,
+        body: row.get(6)?,
+        source_run: row.get(7)?,
+        run_id: row.get(8)?,
+    })
+}
+
+fn delivery(db: &Connection, project: &str, session: &str, task: &str) -> Result<BotDelivery> {
+    db.query_row(
+        "SELECT seq,task,project,session,target,profile_revision,body,source_run,run
+         FROM bot_deliveries WHERE project=?1 AND session=?2 AND task=?3",
+        params![project, session, task],
+        delivery_row,
+    )
+    .optional()
+    .map_err(sql_error)?
+    .ok_or_else(missing_delivery)
+}
+
+fn memory(db: &Connection, project: &str, bot: &str) -> Result<String> {
+    Ok(db
+        .query_row(
+            "SELECT body FROM bot_memory WHERE project=?1 AND bot=?2",
+            params![project, bot],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql_error)?
+        .unwrap_or_default())
+}
+
+fn source_text(db: &Connection, run: &str) -> Result<String> {
+    let body: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE run=?1 ORDER BY seq DESC LIMIT 1",
+            [run],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    let message: Message = serde_json::from_str(&body).map_err(decode_error)?;
+    if message.role != Role::Assistant {
+        return Err(missing_run());
+    }
+    validate_text(&message.content, MAX_NOTE, false)?;
+    Ok(message.content)
+}
+
+fn available(bot: &BotProfile) -> Result<()> {
+    if !bot.enabled {
+        return Err(EngineError::new("bot_disabled", "This bot is disabled."));
+    }
+    Ok(())
+}
+
+fn authorize_delivery(delivery: &BotDelivery, bot: &BotProfile) -> Result<()> {
+    if delivery.run_id.is_some() {
+        return Err(EngineError::new(
+            "delivery_claimed",
+            "This delivery already has a run.",
+        ));
+    }
+    available(bot)?;
+    if bot.revision != delivery.bot_revision {
+        return Err(EngineError::new(
+            "bot_revision_changed",
+            "Create a new delivery for the current bot profile.",
+        ));
+    }
+    Ok(())
+}
+
+/// Runs inside the existing session lease transaction, so a failed or concurrent
+/// admission cannot consume the delivery or leave a half-created run.
+pub(crate) fn admit(
+    tx: &Transaction<'_>,
+    session: &str,
+    run: &str,
+    user: &str,
+    admission: Admission<'_>,
+) -> Result<()> {
+    let task = delivery(tx, admission.project, session, admission.task)?;
+    let bot = profile(tx, admission.project, &task.bot_id)?;
+    authorize_delivery(&task, &bot)?;
+    if task.body != user {
+        return Err(EngineError::new(
+            "delivery_content_changed",
+            "The run prompt must match its durable delivery.",
+        ));
+    }
+    tx.execute(
+        "UPDATE bot_deliveries SET run=?1 WHERE task=?2",
+        params![run, admission.task],
+    )
+    .map_err(sql_error)?;
+    tx.execute(
+        "INSERT INTO run_actors(run,bot,task) VALUES (?1,?2,?3)",
+        params![run, bot.id, task.task_id],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
+impl DesktopStore {
+    fn bot_transaction<T>(&self, write: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let mut state = self.journal().state()?;
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        let result = write(&tx)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(result)
+    }
+
+    pub fn create_bot(&self, project: &str, bot: &str, draft: BotDraft<'_>) -> Result<BotProfile> {
+        self.require_project(project)?;
+        if invalid_id(bot) || bot == "chief" {
+            return Err(EngineError::new(
+                "invalid_id",
+                "Expected a stable bot identifier; chief is reserved.",
+            ));
+        }
+        self.bot_transaction(|tx| {
+            let count: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM bots WHERE project=?1",
+                    [project],
+                    |row| row.get(0),
+                )
+                .map_err(sql_error)?;
+            if count >= MAX_BOTS {
+                return Err(EngineError::new(
+                    "bot_limit",
+                    "The project bot limit was reached.",
+                ));
+            }
+            let inserted = tx
+                .execute(
+                    "INSERT INTO bots(project,id) VALUES (?1,?2) ON CONFLICT DO NOTHING",
+                    params![project, bot],
+                )
+                .map_err(sql_error)?;
+            if inserted == 0 {
+                return Err(EngineError::new(
+                    "duplicate_bot",
+                    "Bot identifiers cannot be reused within a project.",
+                ));
+            }
+            write_profile(tx, project, bot, 1, draft)
+        })
+    }
+
+    pub fn revise_bot(
+        &self,
+        project: &str,
+        bot: &str,
+        expected: i64,
+        draft: BotDraft<'_>,
+    ) -> Result<BotProfile> {
+        self.bot_transaction(|tx| {
+            let current = profile(tx, project, bot)?;
+            if current.revision != expected {
+                return Err(EngineError::new(
+                    "bot_revision_changed",
+                    "The bot profile has changed.",
+                ));
+            }
+            let next = expected.checked_add(1).ok_or_else(|| {
+                EngineError::new("bot_limit", "The bot profile revision limit was reached.")
+            })?;
+            write_profile(tx, project, bot, next, draft)
+        })
+    }
+
+    pub fn bot(&self, project: &str, bot: &str) -> Result<BotProfile> {
+        profile(&self.journal().state()?.db, project, bot)
+    }
+
+    pub fn bots(&self, project: &str) -> Result<Vec<BotProfile>> {
+        self.require_project(project)?;
+        let state = self.journal().state()?;
+        let mut stmt = state.db.prepare(
+            "SELECT p.project,p.bot,p.revision,p.name,p.role,p.instructions,p.enabled FROM bot_profiles p
+             WHERE p.project=?1 AND p.revision=(SELECT MAX(r.revision) FROM bot_profiles r
+               WHERE r.project=p.project AND r.bot=p.bot) ORDER BY p.bot",
+        ).map_err(sql_error)?;
+        let rows = stmt.query_map([project], profile_row).map_err(sql_error)?;
+        rows.map(|row| row.map_err(sql_error)).collect()
+    }
+
+    pub fn set_bot_memory(&self, project: &str, bot: &str, body: &str) -> Result<()> {
+        validate_text(body, MAX_NOTE, true)?;
+        self.bot_transaction(|tx| {
+            profile(tx, project, bot)?;
+            tx.execute(
+                "INSERT INTO bot_memory(project,bot,body) VALUES (?1,?2,?3)
+                 ON CONFLICT(project,bot) DO UPDATE SET body=excluded.body",
+                params![project, bot, body],
+            )
+            .map_err(sql_error)?;
+            Ok(())
+        })
+    }
+
+    pub fn bot_memory(&self, project: &str, bot: &str) -> Result<String> {
+        let state = self.journal().state()?;
+        profile(&state.db, project, bot)?;
+        memory(&state.db, project, bot)
+    }
+
+    pub fn dispatch_bot(&self, input: BotDispatch<'_>) -> Result<BotDelivery> {
+        self.require_session(input.project, input.session)?;
+        if invalid_id(input.task) {
+            return Err(EngineError::new(
+                "invalid_id",
+                "Expected a stable delivery identifier.",
+            ));
+        }
+        validate_text(input.body, MAX_NOTE, false)?;
+        self.bot_transaction(|tx| {
+            let bot = profile(tx, input.project, input.bot)?;
+            available(&bot)?;
+            let pending: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM bot_deliveries WHERE project=?1 AND session=?2 AND target=?3
+                 AND profile_revision=?4 AND run IS NULL",
+                params![input.project,input.session,input.bot,bot.revision], |row| row.get(0),
+            ).map_err(sql_error)?;
+            if pending >= MAX_PENDING {
+                return Err(EngineError::new("delivery_limit", "The bot inbox is full."));
+            }
+            if let Some(run) = input.source_run {
+                let source: String = tx.query_row(
+                    "SELECT a.bot FROM run_actors a JOIN runs r USING(run) JOIN desktop_sessions s ON s.session=r.session
+                     WHERE a.run=?1 AND s.project=?2 AND r.state='run.completed'",
+                    params![run,input.project], |row| row.get(0),
+                ).optional().map_err(sql_error)?.ok_or_else(missing_run)?;
+                if source == input.bot {
+                    return Err(EngineError::new("self_handoff", "Choose a different target bot for a handoff."));
+                }
+                source_text(tx, run)?;
+            }
+            let inserted = tx.execute(
+                "INSERT INTO bot_deliveries(task,project,session,target,profile_revision,body,source_run)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(task) DO NOTHING",
+                params![input.task,input.project,input.session,input.bot,bot.revision,input.body,input.source_run],
+            ).map_err(sql_error)?;
+            if inserted == 0 {
+                return Err(EngineError::new("duplicate_delivery", "Delivery identifiers cannot be reused."));
+            }
+            delivery(tx, input.project, input.session, input.task)
+        })
+    }
+
+    pub fn bot_inbox(
+        &self,
+        project: &str,
+        session: &str,
+        bot: &str,
+        after: i64,
+    ) -> Result<Vec<BotDelivery>> {
+        self.require_session(project, session)?;
+        let state = self.journal().state()?;
+        profile(&state.db, project, bot)?;
+        let mut stmt = state.db.prepare(
+            "SELECT seq,task,project,session,target,profile_revision,body,source_run,run FROM bot_deliveries
+             WHERE project=?1 AND session=?2 AND target=?3 AND seq>?4 ORDER BY seq LIMIT 64",
+        ).map_err(sql_error)?;
+        let rows = stmt
+            .query_map(params![project, session, bot, after], delivery_row)
+            .map_err(sql_error)?;
+        rows.map(|row| row.map_err(sql_error)).collect()
+    }
+
+    pub fn bot_task(&self, project: &str, session: &str, task: &str) -> Result<BotTask> {
+        let mut state = self.journal().state()?;
+        let tx = state.db.transaction().map_err(sql_error)?;
+        let delivery = delivery(&tx, project, session, task)?;
+        let profile = profile(&tx, project, &delivery.bot_id)?;
+        authorize_delivery(&delivery, &profile)?;
+        let memory = memory(&tx, project, &delivery.bot_id)?;
+        let source_text = delivery
+            .source_run
+            .as_deref()
+            .map(|run| source_text(&tx, run))
+            .transpose()?;
+        Ok(BotTask {
+            delivery,
+            profile,
+            memory,
+            source_text,
+        })
+    }
+
+    pub fn bot_run(&self, project: &str, session: &str, run: &str) -> Result<BotRunReceipt> {
+        let state = self.journal().state()?;
+        state.db.query_row(
+            "SELECT d.project,d.session,d.task,r.run,a.bot,d.profile_revision,p.role,r.state
+             FROM bot_deliveries d JOIN run_actors a ON a.run=d.run JOIN runs r ON r.run=d.run
+             JOIN bot_profiles p ON p.project=d.project AND p.bot=d.target AND p.revision=d.profile_revision
+             WHERE d.project=?1 AND d.session=?2 AND d.run=?3",
+            params![project,session,run], |row| Ok(BotRunReceipt {
+                project:row.get(0)?, session:row.get(1)?, task_id:row.get(2)?, run_id:row.get(3)?,
+                bot_id:row.get(4)?, bot_revision:row.get(5)?, role:role_column(row,6)?, state:row.get(7)?,
+            }),
+        ).optional().map_err(sql_error)?.ok_or_else(missing_run)
+    }
+
+    pub fn bot_run_messages(
+        &self,
+        project: &str,
+        session: &str,
+        run: &str,
+    ) -> Result<Vec<Message>> {
+        let receipt = self.bot_run(project, session, run)?;
+        if receipt.state != "run.completed" {
+            return Err(EngineError::new(
+                "incomplete_bot_run",
+                "Select a completed bot run.",
+            ));
+        }
+        let state = self.journal().state()?;
+        let mut stmt = state
+            .db
+            .prepare("SELECT body FROM messages WHERE run=?1 ORDER BY seq")
+            .map_err(sql_error)?;
+        let rows = stmt
+            .query_map([run], |row| row.get::<_, String>(0))
+            .map_err(sql_error)?;
+        rows.map(|row| serde_json::from_str(&row.map_err(sql_error)?).map_err(decode_error))
+            .collect()
+    }
+}

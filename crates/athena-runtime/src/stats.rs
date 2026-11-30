@@ -17,7 +17,7 @@ pub(crate) fn definition() -> ToolDefinition {
     }
 }
 
-pub(crate) fn execute(call: &ToolCall) -> Result<Value, EngineError> {
+pub(crate) fn parse(call: &ToolCall) -> Result<Vec<f64>, EngineError> {
     let invalid = || {
         EngineError::new(
             "invalid_arguments",
@@ -34,14 +34,17 @@ pub(crate) fn execute(call: &ToolCall) -> Result<Value, EngineError> {
         .and_then(Value::as_array)
         .filter(|values| (1..=MAX_VALUES).contains(&values.len()))
         .ok_or_else(invalid)?;
-    let numbers = values
+    values
         .iter()
         .map(|value| value.as_f64().filter(|n| n.is_finite()).ok_or_else(invalid))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect()
+}
+
+pub(crate) fn execute(numbers: &[f64]) -> Value {
     let min = numbers.iter().copied().fold(f64::INFINITY, f64::min);
     let max = numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let mean = mean(&numbers, min, max);
-    Ok(json!({"count":numbers.len(), "min":min, "max":max, "mean":mean}))
+    let mean = mean(numbers, min, max);
+    json!({"count":numbers.len(), "min":min, "max":max, "mean":mean})
 }
 
 // Compensated summation retains small residuals when positive and negative
