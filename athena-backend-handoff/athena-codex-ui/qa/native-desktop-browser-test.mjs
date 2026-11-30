@@ -1,5 +1,6 @@
 // Opens the packaged Tauri entry with a controlled invoke/listen boundary.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
@@ -22,10 +23,16 @@ try {
   const projects = [];
   const sessions = [];
   const botProfiles = [];
+  const publications = [];
   const journals = new Map();
   let selectedProjectId = null, selectedSessionId = null, active = null, runCount = 0, denyCancelOnce = false;
   let eventCallbackCount = 0;
-  const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true, bot_registry: true, bot_direct: true };
+  const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true,
+    bot_registry: true, bot_direct: true, mention_routing: true, publications: true };
+  const publishEdition = (project, name, version, text) => publications.push({ text, receipt: {
+    project, name, version, media_type: 'text/plain', session: null, run: null,
+    sha256: createHash('sha256').update(text).digest('hex'), size: Buffer.byteLength(text)
+  } });
   const snapshot = () => ({
     engineKind: 'native', capabilities: caps, projects, sessions: sessions.filter(item => item.projectId === selectedProjectId),
     selectedProjectId, selectedSessionId
@@ -91,6 +98,22 @@ try {
         const highWater = args.through ?? events.length;
         assert.ok(args.after <= highWater && highWater <= events.length);
         return { highWater, events: events.slice(args.after, Math.min(highWater, args.after + 128)) };
+      }
+      case 'native_publication_list': {
+        assert.equal(args.projectId, selectedProjectId);
+        const entries = publications.map(item => item.receipt).filter(item => item.project === args.projectId);
+        const start = args.after ? entries.findIndex(item => item.name === args.after.name && item.version === args.after.version) + 1 : 0;
+        const editions = entries.slice(start, start + 1);
+        const nextAfter = start + 1 < entries.length ? { name: editions[0].name, version: editions[0].version } : null;
+        return { editions, nextAfter };
+      }
+      case 'native_publication_read':
+      case 'native_publication_save': {
+        assert.equal(args.projectId, selectedProjectId);
+        const edition = publications.find(({ receipt }) => receipt.project === args.projectId && receipt.name === args.name && receipt.version === args.version);
+        assert.ok(edition && edition.receipt.sha256 === args.sha256);
+        if (command === 'native_publication_save') return true;
+        return { receipt: edition.receipt, text: edition.text, truncated: false };
       }
       case 'native_bot_list':
         return botProfiles.filter(bot => bot.project === args.projectId);
@@ -222,7 +245,21 @@ try {
   assert.ok(commands.some(([name, args]) => name === 'native_replay' && args.through !== undefined));
   assert.equal(await transcript.locator('[data-role="user"]').count(), 1);
   await inspector.getByRole('button', { name: 'Results', exact: true }).click();
-  await waitText(page.locator('#ac-workbench-slot'), 'No published artifacts in this conversation.');
+  const results = page.locator('#ac-workbench-slot');
+  await waitText(results, 'No published artifacts in this project.');
+  publishEdition(selectedProjectId, 'measurement.txt', 1, 'Saved measurement 5.0');
+  publishEdition(selectedProjectId, 'measurement.txt', 2, 'Saved measurement 8.0');
+  publishEdition('foreign-project', 'foreign.txt', 1, 'Foreign edition');
+  await results.getByRole('button', { name: 'Refresh' }).click();
+  await results.getByRole('button', { name: 'Read measurement.txt · v1' }).click();
+  await waitText(results, 'Saved measurement 5.0');
+  await waitText(results, 'Verified SHA-256');
+  await results.getByRole('button', { name: 'Next page' }).click();
+  await results.getByRole('button', { name: 'Save measurement.txt · v2' }).click();
+  await waitText(results, 'measurement.txt · v2 saved.');
+  await results.getByRole('button', { name: 'Previous page' }).click();
+  await results.getByRole('button', { name: 'Read measurement.txt · v1' }).waitFor({ state: 'visible' });
+  assert.doesNotMatch(await results.textContent(), /foreign\.txt/);
 
   await create('Conversation', 'Follow-up');
   await doSend('Cancel this partial answer');
@@ -280,29 +317,51 @@ try {
   await reviewer.click();
   await waitText(page.locator('#ac-bot-direct-banner'), 'Send this message to Stats reviewer · Athena Stats');
   await page.getByRole('button', { name: 'Configure role' }).click();
-  await page.getByRole('textbox', { name: 'Bot name' }).fill('Measurement reviewer');
+  await page.getByRole('textbox', { name: 'Bot name' }).fill('Measurement <reviewer> & readings');
   assert.equal(await page.getByLabel('Bot model').inputValue(), 'Athena Stats');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  await waitText(page.locator('#ac-bot-direct-banner'), 'Measurement reviewer');
+  await waitText(page.locator('#ac-bot-direct-banner'), 'Measurement <reviewer> & readings');
   await doSend('Review current measurements');
   await waitText(transcript, 'Review current measurements');
   await emit('model.text_delta', { round: 1, text: 'Verified directed response.' });
   await emit('run.completed', { round: 1, tool_calls: 0 });
   await waitText(transcript, 'Verified directed response.');
-  await waitText(transcript, 'Measurement reviewer');
+  await waitText(transcript, 'Measurement <reviewer> & readings');
   const [botSend] = commands.filter(([name]) => name === 'native_bot_send');
   assert.deepEqual(botSend[1],
     { projectId: selectedProjectId, sessionId: selectedSessionId, prompt: 'Review current measurements', botId: botProfiles[0].id, revision: 2 });
   await page.getByRole('button', { name: 'Back to Chief' }).click();
+  await doSend('A literal @Measurement <reviewer> & readings stays text.');
+  await waitText(transcript, 'A literal @Measurement <reviewer> & readings stays text.');
+  await emit('model.text_delta', { round: 1, text: 'Chief handled the literal.' });
+  await emit('run.completed', { round: 1, tool_calls: 0 });
+  await runStatus('succeeded');
+  assert.equal(commands.filter(([name]) => name === 'native_bot_send').length, 1);
+  await prompt.fill('@Measure');
+  await page.getByRole('dialog', { name: 'Choose a research bot' }).waitFor({ state: 'visible' });
+  await prompt.press('Enter');
+  const chip = page.locator('.acm-context-chip').getByText('@Measurement <reviewer> & readings', { exact: true });
+  await chip.waitFor({ state: 'visible' });
+  assert.equal(await page.locator('.acm-context-chip reviewer').count(), 0);
+  assert.equal(await prompt.inputValue(), '');
+  await doSend('Review from the pinned chip.');
+  await waitText(transcript, 'Review from the pinned chip.');
+  const [, chipSend] = commands.filter(([name]) => name === 'native_bot_send');
+  assert.deepEqual(chipSend[1],
+    { projectId: selectedProjectId, sessionId: selectedSessionId, prompt: 'Review from the pinned chip.', botId: botProfiles[0].id, revision: 2 });
+  await emit('model.text_delta', { round: 1, text: 'Verified chip response.' });
+  await emit('run.completed', { round: 1, tool_calls: 0 });
+  await chip.waitFor({ state: 'hidden' });
+  await waitText(transcript, 'Verified chip response.');
   await page.reload();
   await waitText(transcript, 'Verified directed response.');
-  await waitText(transcript, 'Measurement reviewer');
-  await waitText(page.locator('#ac-sidebar-team'), 'Measurement reviewer');
+  await waitText(transcript, 'Measurement <reviewer> & readings');
+  await waitText(page.locator('#ac-sidebar-team'), 'Measurement <reviewer> & readings');
 
   await page.getByRole('button', { name: 'Signal lab', exact: true }).click();
   await waitText(transcript, 'Partial answer remains visible.');
-  assert.doesNotMatch(await page.locator('#ac-sidebar-team').textContent(), /Measurement reviewer/);
+  assert.doesNotMatch(await page.locator('#ac-sidebar-team').textContent(), /Measurement <reviewer> & readings/);
   await page.setViewportSize({ width: 430, height: 820 });
   await page.reload();
   await waitText(transcript, 'Partial answer remains visible.');
@@ -314,7 +373,22 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('button', { name: 'Open side view' }).isVisible(), true);
   assert.deepEqual(failures, []);
-  console.log('Native desktop browser verified workspace controls, scoped streaming and replay, receipts, cancellation, and persistent directed bots.');
+  const legacy = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  const preview = await readFile(new URL('../athena-preview.html', import.meta.url));
+  await legacy.route('https://athena-preview.test/legacy.html', route => route.fulfill({ contentType: 'text/html', body: preview }));
+  await legacy.goto('https://athena-preview.test/legacy.html');
+  const raster = await readFile(new URL('../icons/icon.png', frontend));
+  await legacy.locator('.acm-file-input').setInputFiles([
+    { name: 'Circuit <A> & B.png', mimeType: 'image/png', buffer: raster },
+    { name: 'Vector & label.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>') }
+  ]);
+  const attachments = legacy.locator('.acm-attachment-chip');
+  await attachments.getByText('Circuit <A> & B.png', { exact: true }).waitFor({ state: 'visible' });
+  await attachments.getByText('Vector & label.svg', { exact: true }).waitFor({ state: 'visible' });
+  await attachments.locator('canvas').waitFor({ state: 'visible' });
+  assert.equal(await attachments.locator('img, .acm-chip-name a').count(), 0);
+  assert.equal(await attachments.count(), 2);
+  console.log('Native desktop browser verified scoped streaming and replay, receipts, cancellation, pinned bot mentions, and published editions.');
 } finally {
   await browser.close();
 }

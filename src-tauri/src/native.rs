@@ -14,6 +14,7 @@ use tokio::sync::{oneshot, Notify};
 use uuid::Uuid;
 
 pub(crate) mod bots;
+pub(crate) mod publications;
 pub(crate) mod scheduler;
 #[cfg(all(test, unix))]
 mod tests;
@@ -101,7 +102,9 @@ impl From<Selection> for Snapshot {
                 "descriptiveStats": true,
                 "scheduledReminders": true,
                 "bot_registry": true,
-                "bot_direct": true
+                "bot_direct": true,
+                "mention_routing": true,
+                "publications": true
             }),
             selection,
         }

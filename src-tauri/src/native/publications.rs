@@ -1,0 +1,161 @@
+use super::{host, unavailable, Result, WINDOW};
+use athena_core::EngineError;
+use athena_storage::{
+    publication::{PublicationCursor, PublicationPage, Receipt},
+    DesktopStore,
+};
+use serde::Serialize;
+use std::{io::Write, path::Path};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
+use tokio::sync::oneshot;
+
+const PREVIEW_BYTES: usize = 64 * 1024;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Preview {
+    receipt: Receipt,
+    text: Option<String>,
+    truncated: bool,
+}
+
+impl Preview {
+    fn verified(receipt: Receipt, bytes: &[u8]) -> Self {
+        let text = match receipt.media_type.as_str() {
+            "application/json"
+            | "text/csv"
+            | "text/plain"
+            | "text/markdown"
+            | "application/x-tex"
+            | "application/x-bibtex" => std::str::from_utf8(bytes).ok(),
+            _ => None,
+        };
+        let truncated = text.is_some_and(|text| text.len() > PREVIEW_BYTES);
+        let text = text
+            .map(|text| text[..text.floor_char_boundary(PREVIEW_BYTES.min(text.len()))].to_owned());
+        Self {
+            receipt,
+            text,
+            truncated,
+        }
+    }
+}
+
+fn export_error() -> EngineError {
+    EngineError::new(
+        "export_failed",
+        "Choose a new filename in a writable folder.",
+    )
+}
+
+fn export(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().ok_or_else(export_error)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| export_error())?;
+    temp.write_all(bytes)
+        .and_then(|_| temp.as_file().sync_all())
+        .map_err(|_| export_error())?;
+    temp.persist_noclobber(path).map_err(|_| export_error())?;
+    Ok(())
+}
+
+fn verified_edition(
+    store: &DesktopStore,
+    project: &str,
+    name: &str,
+    version: u64,
+    sha256: &str,
+) -> Result<(Receipt, Vec<u8>)> {
+    let (receipt, bytes) = store.publication(project, name, version)?;
+    if receipt.sha256 != sha256 {
+        return Err(EngineError::new(
+            "publication_digest_changed",
+            "The selected edition no longer matches its receipt.",
+        ));
+    }
+    Ok((receipt, bytes))
+}
+
+#[tauri::command]
+pub(crate) async fn native_publication_list(
+    app: AppHandle,
+    project_id: String,
+    after: Option<PublicationCursor>,
+) -> Result<PublicationPage> {
+    host(&app)?
+        .store
+        .publications_page(&project_id, after.as_ref())
+}
+
+#[tauri::command]
+pub(crate) async fn native_publication_read(
+    app: AppHandle,
+    project_id: String,
+    name: String,
+    version: u64,
+    sha256: String,
+) -> Result<Preview> {
+    let (receipt, bytes) =
+        verified_edition(&host(&app)?.store, &project_id, &name, version, &sha256)?;
+    Ok(Preview::verified(receipt, &bytes))
+}
+
+#[tauri::command]
+pub(crate) async fn native_publication_save(
+    app: AppHandle,
+    project_id: String,
+    name: String,
+    version: u64,
+    sha256: String,
+) -> Result<bool> {
+    let (receipt, bytes) =
+        verified_edition(&host(&app)?.store, &project_id, &name, version, &sha256)?;
+    let window = app.get_webview_window(WINDOW).ok_or_else(unavailable)?;
+    let (sender, receiver) = oneshot::channel();
+    app.dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Save published edition")
+        .set_file_name(&receipt.name)
+        .save_file(move |selection| {
+            let _ = sender.send(selection);
+        });
+    let Some(destination) = receiver.await.map_err(|_| export_error())? else {
+        return Ok(false);
+    };
+    let path = destination.into_path().map_err(|_| export_error())?;
+    tauri::async_runtime::spawn_blocking(move || export(&path, &bytes))
+        .await
+        .map_err(|_| export_error())??;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_bounded_utf8_and_saves_exact_bytes_without_overwrite() {
+        let mut bytes = vec![b'a'; PREVIEW_BYTES - 1];
+        bytes.extend_from_slice("한글\n".as_bytes());
+        let receipt = Receipt {
+            project: "p".into(),
+            name: "notes.txt".into(),
+            version: 2,
+            media_type: "text/plain".into(),
+            session: None,
+            run: None,
+            sha256: "verified by store".into(),
+            size: bytes.len(),
+        };
+        let preview = Preview::verified(receipt, &bytes);
+        assert!(preview.truncated);
+        assert_eq!(preview.text.unwrap().len(), PREVIEW_BYTES - 1);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        export(&path, &bytes).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(export(&path, b"do not overwrite").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}

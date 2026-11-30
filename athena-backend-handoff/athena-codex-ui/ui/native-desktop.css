@@ -12,4 +12,11 @@
 #athena-codex .ac-native-rounds { padding-inline-start: 22px; margin: 12px 0; }
 #athena-codex .ac-native-rounds li + li { margin-top: 12px; }
 #athena-codex .ap-native-receipt { margin-block: 8px; white-space: normal; }
+#athena-codex .ac-native-edition-list { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
+#athena-codex .ac-native-edition-list > li, #athena-codex .ac-native-edition-preview {
+  border: 1px solid var(--ac-line); border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere;
+}
+#athena-codex .ac-native-edition-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+#athena-codex .ac-native-edition-preview { margin-top: 14px; }
+#athena-codex .ac-native-edition-preview pre { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #athena-codex[data-native-desktop] #ac-pi-statuses > :last-child { margin-inline-start: 10px; }

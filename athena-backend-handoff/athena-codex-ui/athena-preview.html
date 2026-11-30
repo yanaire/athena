@@ -6423,6 +6423,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const menuScroll = q('.acm-picker-scroll'), menuContent = q('.acm-picker-content'), menuEmpty = q('.acm-picker-empty'), menuFooter = q('.acm-picker-footer');
     if (callbacks.textOnly) {
       q('.acm-tools-left').hidden = true;
+      trigger.hidden = true;
+      q('#ac-command-slot').hidden = true;
+      contexts.setAttribute('aria-label', 'Selected bot');
       input.removeAttribute('aria-controls');
       input.removeAttribute('aria-autocomplete');
       input.removeAttribute('aria-haspopup');
@@ -6444,6 +6447,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const runtimeRows = new Map();
     let latestCommands = [], projectSkills = [];
     const selectedItems = new Set();
+    let botMentionsEnabled = false, nativeMention = null;
     let letters = [], chips = [], ghostOffered = false, ghostAccepting = false, ghostSuffix = null;
     let raf = 0, lastTime = 0, timers = [], statusTimer = null, measureQueued = false, ticking = false;
     const listeners = [];
@@ -6630,7 +6634,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       picker.setAttribute('aria-hidden', String(!open));
       picker.inert = !open;
       trigger.setAttribute('aria-expanded', String(open && menuMode === 'add'));
-      if (!callbacks.textOnly) input.setAttribute('aria-expanded', String(open && menuMode === 'mention'));
+      if (!callbacks.textOnly || botMentionsEnabled) input.setAttribute('aria-expanded', String(open && menuMode === 'mention'));
       menuSearch.disabled = !open;
       rows.forEach(row => { row.button.disabled = !open || !row.on; if (open && row.on) row.button.style.visibility = 'visible'; });
       menuOpacity.t = open ? 1 : 0;
@@ -6662,9 +6666,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       wake();
     }
     function readQuery() {
-      if (callbacks.textOnly || composing || input.selectionStart !== input.selectionEnd) return null;
+      if ((callbacks.textOnly && (!botMentionsEnabled || busy)) || composing || input.selectionStart !== input.selectionEnd) return null;
       const before = input.value.slice(0, input.selectionStart);
       const match = /(?:^|[\s(])([@$])([^\s@$]{0,129})$/u.exec(before);
+      if (callbacks.textOnly && match?.[1] !== '@') return null;
       if (match?.[1] === '$' && /^\d/u.test(match[2])) return null;
       return match ? { start: before.lastIndexOf(match[1]), end: input.selectionStart, trigger: match[1], text: match[2] } : null;
     }
@@ -6675,13 +6680,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       searchBar.hidden = true;
       filterRows(query.text);
       setPickerOpen(list.length > 0); activate(activeIndex);
-      if (!list.length) live.textContent = query.trigger === '$' ? 'No matching skills.' : runtimeConnected ? 'No matching files or Pi commands.' : 'No matching files, plugins, or skills.';
+      if (!list.length) live.textContent = callbacks.textOnly ? 'No matching bots.' : query.trigger === '$' ? 'No matching skills.' : runtimeConnected ? 'No matching files or Pi commands.' : 'No matching files, plugins, or skills.';
     }
     function filterRows(value) {
       const search = String(value || '').trim().toLocaleLowerCase();
       const skillsOnly = menuMode === 'mention' && query?.trigger === '$';
       const atMention = menuMode === 'mention' && query?.trigger === '@';
       list = rows.filter(({ available, item }) => {
+        if (callbacks.textOnly && !item.pinnedBot) return false;
         if (!available || (skillsOnly && (item.group !== 'skills' || item.action !== 'command'))) return false;
         if (item.group === 'bots') return atMention && (!search || [item.label, item.description, item.kind, item.aliases].join(' ').toLocaleLowerCase().includes(search));
         if (item.action === 'upload') return menuMode === 'add';
@@ -6731,11 +6737,27 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       return false;
     }
-    const previewUrls = new Map();
-    function revokePreview(id) {
-      const url = previewUrls.get(id);
-      if (url && typeof URL?.revokeObjectURL === 'function') URL.revokeObjectURL(url);
-      previewUrls.delete(id);
+    const rasterTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif']);
+    function renderRasterThumbnail(chip, file) {
+      if (!file || !rasterTypes.has(file.type) || !file.size || file.size > 8 * 1024 * 1024 || typeof window.createImageBitmap !== 'function') return;
+      // Only decoded pixels enter the thumbnail. The original file remains an attachment.
+      Promise.resolve().then(() => window.createImageBitmap(file)).then(bitmap => {
+        try {
+          if (destroyed || !chip.isConnected) return;
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 64;
+          canvas.className = 'acm-attachment-thumb';
+          canvas.setAttribute('aria-hidden', 'true');
+          const context = canvas.getContext('2d');
+          const edge = Math.min(bitmap.width, bitmap.height);
+          if (!context || !edge) return;
+          context.drawImage(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge, 0, 0, 64, 64);
+          chip.firstElementChild.replaceWith(canvas);
+          chip.classList.add('acm-attachment-image');
+        } finally {
+          bitmap.close();
+        }
+      }).catch(() => { /* Keep the file icon when the browser cannot decode a preview. */ });
     }
     function fileGlyph(file) {
       const type = String(file?.type || ''), name = String(file?.name || '');
@@ -6746,29 +6768,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       return 'file';
     }
     function syncChips(popId) {
-      const wanted = [...ITEMS.filter(item => selectedItems.has(item.id) || hasMention(item)), ...attachments];
-      chips.filter(chip => !wanted.some(item => item.id === chip.item.id)).forEach(chip => { revokePreview(chip.item.id); chip.el.remove(); });
+      const wanted = callbacks.textOnly ? [nativeMention].filter(Boolean) : [...ITEMS.filter(item => selectedItems.has(item.id) || hasMention(item)), ...attachments];
+      chips.filter(chip => !wanted.some(item => item.id === chip.item.id)).forEach(chip => chip.el.remove());
       chips = chips.filter(chip => wanted.some(item => item.id === chip.item.id));
       wanted.forEach(item => {
         if (chips.some(chip => chip.item.id === item.id)) return;
-        const isImage = Boolean(item.file && String(item.file.type || '').startsWith('image/') && typeof URL?.createObjectURL === 'function');
-        const chip = document.createElement('span'); chip.className = 'acm-context-chip' + (item.file ? ' acm-attachment-chip' : '') + (isImage ? ' acm-attachment-image' : '');
-        if (isImage) {
-          try {
-            const url = URL.createObjectURL(item.file);
-            previewUrls.set(item.id, url);
-            const img = document.createElement('img');
-            img.className = 'acm-attachment-thumb';
-            img.src = url;
-            img.alt = '';
-            img.setAttribute('aria-hidden', 'true');
-            chip.appendChild(img);
-          } catch (_) {
-            chip.appendChild(makeIcon(item.icon));
-          }
-        } else {
-          chip.appendChild(makeIcon(item.icon));
-        }
+        const chip = document.createElement('span'); chip.className = 'acm-context-chip' + (item.file ? ' acm-attachment-chip' : '');
+        chip.appendChild(makeIcon(item.icon));
+        renderRasterThumbnail(chip, item.file);
         const copy = document.createElement('span'); copy.className = 'acm-chip-copy';
         const label = document.createElement('span'); label.className = 'acm-chip-name'; label.textContent = item.label; label.title = item.label; copy.appendChild(label);
         if (item.file) { const size = document.createElement('small'); size.textContent = formatBytes(item.file.size); copy.appendChild(size); }
@@ -6777,7 +6784,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         remove.setAttribute('aria-label', (item.file ? 'Remove attachment ' : 'Remove ') + item.label); remove.appendChild(makeIcon('x'));
         // The chip owns this listener; removing the chip also removes its only reference.
         remove.addEventListener('click', () => {
-          if (item.file) { revokePreview(item.id); attachments = attachments.filter(attachment => attachment.id !== item.id); }
+          if (item.pinnedBot) { setNativeMention(null); input.focus(); return; }
+          if (item.file) attachments = attachments.filter(attachment => attachment.id !== item.id);
           else { selectedItems.delete(item.id); input.value = input.value.split('@' + item.label).join('').replace(/ {2,}/g, ' '); }
           queryDismissed = null; changed(); input.focus();
           live.textContent = item.label + ' removed.';
@@ -6817,9 +6825,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       input.focus({ preventScroll: true });
     }
     function getAttachments() { return attachments.map(item => item.file); }
+    function setNativeMention(item) {
+      nativeMention = item;
+      callbacks.onBotMentionChange?.(item?.pinnedBot || null);
+      syncChips(item?.id);
+      fit();
+    }
     function clearContext() {
-      for (const id of [...previewUrls.keys()]) revokePreview(id);
       selectedItems.clear(); attachments = []; syncChips(); refreshGhost(); fit();
+      if (nativeMention) setNativeMention(null);
       if (typeof callbacks.onAttachmentsChange === 'function') callbacks.onAttachmentsChange([]);
     }
     function pickMention() {
@@ -6852,6 +6866,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (!pickerOpen || !currentQuery || !query || currentQuery.start !== query.start || currentQuery.end !== query.end || currentQuery.text !== query.text) { filterPicker(); return; }
       if (!query) return;
       endGhostAcceptance();
+      if (selected.item.pinnedBot) {
+        input.setRangeText('', query.start, query.end, 'end');
+        query = null; queryDismissed = null; setPickerOpen(false);
+        setNativeMention({ ...selected.item, id: selected.item.id + ':' + selected.item.pinnedBot.revision, label: '@' + selected.item.label });
+        input.focus({ preventScroll: true });
+        live.textContent = 'Send to ' + selected.item.label + '.';
+        return;
+      }
       const insertion = '@' + selected.item.label + ' ';
       input.setRangeText(insertion, query.start, query.end, 'end');
       query = null; queryDismissed = null; setPickerOpen(false); syncChips(selected.item.id); refreshGhost(); fit();
@@ -6880,6 +6902,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       frame.dispatchEvent(new CustomEvent('ac:command-selected', { bubbles: true, detail: { name: item.command, source: item.source } }));
     }
     function getSelections() {
+      if (nativeMention) return [{ ...nativeMention }];
       if (hosted()) return [];
       return ITEMS.filter(item => selectedItems.has(item.id) || hasMention(item)).map(item => runtimeConnected ? { ...item, kind: 'Sample context', source: 'preview' } : { ...item });
     }
@@ -7052,7 +7075,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (busy) send.removeAttribute('aria-keyshortcuts');
       else send.setAttribute('aria-keyshortcuts', sendKey === 'mod-enter' ? 'Control+Enter Meta+Enter' : 'Enter');
       q('.acm-hint').textContent = shortcut + ' to send · ' + (sendKey === 'mod-enter' ? 'Enter for a new line' : 'Shift+Enter for a new line');
-      q('#ac-composer-help').textContent = 'Press ' + shortcut + ' to send or ' + (sendKey === 'mod-enter' ? 'Enter' : 'Shift+Enter') + ' for a new line.' + (callbacks.textOnly ? '' : runtimeConnected ? ' Type @ to mention a bot, $ to choose a project skill, or use the add button for files and commands.' : ' Use the add button to choose files, plugins, and skills, or type @ to find a project item.');
+      q('#ac-composer-help').textContent = 'Press ' + shortcut + ' to send or ' + (sendKey === 'mod-enter' ? 'Enter' : 'Shift+Enter') + ' for a new line.' + (callbacks.textOnly ? botMentionsEnabled ? ' Type @ and choose a bot to direct this message.' : '' : runtimeConnected ? ' Type @ to mention a bot, $ to choose a project skill, or use the add button for files and commands.' : ' Use the add button to choose files, plugins, and skills, or type @ to find a project item.');
     }
     function setSendKey(mode) {
       if (destroyed) return;
@@ -7180,6 +7203,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       for (const bot of Array.isArray(bots) ? bots : []) {
         if (!bot?.id || !bot?.name) continue;
         const item = { id: 'bot:' + bot.id, label: bot.name, description: bot.caption || 'Research team bot', kind: 'Bot', group: 'bots', icon: 'bot', aliases: bot.name + ' bot ' + (bot.caption || '') };
+        if (botMentionsEnabled && bot.project && Number.isSafeInteger(bot.revision)) item.pinnedBot = { id: bot.id, projectId: bot.project, revision: bot.revision };
         const row = createRow(item);
         row.available = true;
         teamBotRows.set(bot.id, row);
@@ -7203,7 +7227,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       restoreDraft(draft = {}) {
         if (destroyed) return;
         clearContext(); input.value = String(draft.value || '');
-        for (const item of draft.mentions || []) if (ITEMS.some(entry => entry.id === item.id)) selectedItems.add(item.id);
+        for (const item of draft.mentions || []) {
+          if (callbacks.textOnly && item.pinnedBot) setNativeMention(item);
+          else if (ITEMS.some(entry => entry.id === item.id)) selectedItems.add(item.id);
+        }
         addFiles(draft.attachments || []); changed();
       },
       openMenu: openAddMenu,
@@ -7211,6 +7238,26 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       setSendKey,
       setRuntimeCommands,
       setTeamBots,
+      clearBotMention() { if (nativeMention) setNativeMention(null); },
+      setBotMentions(bots, enabled) {
+        if (!callbacks.textOnly) return;
+        botMentionsEnabled = enabled;
+        q('.acm-tools-left').hidden = !enabled;
+        atTrigger.hidden = !enabled;
+        atTrigger.disabled = !bots.length;
+        if (enabled) {
+          input.setAttribute('aria-controls', picker.id);
+          input.setAttribute('aria-autocomplete', 'list');
+          input.setAttribute('aria-haspopup', 'dialog');
+          input.setAttribute('aria-expanded', String(pickerOpen));
+          picker.setAttribute('aria-label', 'Choose a research bot');
+        } else {
+          for (const attr of ['aria-controls', 'aria-autocomplete', 'aria-haspopup', 'aria-expanded']) input.removeAttribute(attr);
+        }
+        setTeamBots(bots);
+        filterPicker();
+        updateSendHints();
+      },
       setProjectSkills(skills) {
         projectSkills = (skills || []).filter(s => s.enabled && s.roles?.includes('parent'));
         setRuntimeCommands(latestCommands, {connected:runtimeConnected});
@@ -7222,7 +7269,6 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       setBusy,
       destroy() {
         if (destroyed) return; destroyed = true;
-        for (const id of [...previewUrls.keys()]) revokePreview(id);
         if (raf) cancelAnimationFrame(raf); raf = 0; timers = []; letters = []; chips = [];
         listeners.splice(0).forEach(remove => remove()); rows.forEach(row => row.destroy()); teamBotRows.clear(); runtimeRows.clear(); if (resizeObserver) resizeObserver.disconnect();
         picker.remove(); frame.remove(); attachments = []; selectedItems.clear(); if (slot.__athenaComposer === api) delete slot.__athenaComposer;

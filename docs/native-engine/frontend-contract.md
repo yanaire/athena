@@ -8,9 +8,11 @@ The local `native.html` entry uses the same shell, composer, transcript, and Tea
 
 The bridge lists installed Ollama models and persists project, conversation, and project model selections. It accepts a scoped prompt, returns the admitted run ID, and streams `{projectId,event}` on `athena-native-event` to the native window. The UI subscribes before bootstrap, repairs sequence gaps with bounded `native_replay` pages, and reconciles active runs if a terminal callback is missed. It restores the selected conversation from the journal when reopened. Cancellation binds the project, session, and run IDs.
 
-The host advertises the descriptive statistics capability and the selected model's tool support separately. The inspector displays a tool result only when its completion receipt matches the original run, round, and call ID. Results remains empty until there is a published artifact available to the desktop bridge.
+The host advertises descriptive statistics and the selected model's tool support separately. The inspector displays a tool result when its completion receipt matches the original run, round, and call ID. Results lists saved editions for the selected project in bounded pages. Read and Save verify the requested project, name, version, and SHA-256 against the stored bytes. Read previews up to 64 KiB of UTF-8 text and shows verified metadata for binary editions. Save uses the system dialog and writes a new file.
 
 When the host advertises `bot_registry` and `bot_direct`, the Team inspector lists saved profiles for the selected project. A profile has its own local model, role, instructions, and enabled state. Selecting a saved profile puts the composer in direct mode for the current conversation. The send binds the profile ID and revision so a stale profile selection cannot route work to a different bot. Return to Chief to resume ordinary conversation. Direct runs use the same scoped cancellation and journal replay as Chief runs.
+
+With `mention_routing`, the composer can attach one bot chip from the current project's enabled profiles. The picker pins the project, bot ID, and profile revision. Text typed into the prompt is passed as text. A chip whose profile changed must be removed or selected again before sending.
 
 ## Current desktop interface
 

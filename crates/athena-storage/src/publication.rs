@@ -14,6 +14,7 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS native_publications (
     CHECK((session IS NULL) = (run IS NULL))
 ) STRICT";
 pub const MAX_PUBLICATION_BYTES: usize = 8 * 1024 * 1024;
+const PUBLICATION_PAGE: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Receipt {
@@ -27,6 +28,19 @@ pub struct Receipt {
     pub size: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PublicationCursor {
+    pub name: String,
+    pub version: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicationPage {
+    pub editions: Vec<Receipt>,
+    pub next_after: Option<PublicationCursor>,
+}
+
 fn invalid() -> EngineError {
     EngineError::new(
         "invalid_publication",
@@ -35,6 +49,75 @@ fn invalid() -> EngineError {
 }
 
 impl DesktopStore {
+    /// Returns exact edition receipts without allocating their published bytes.
+    pub fn publications_page(
+        &self,
+        project: &str,
+        after: Option<&PublicationCursor>,
+    ) -> Result<PublicationPage> {
+        self.require_project(project)?;
+        let (name, version) = match after {
+            Some(cursor)
+                if !cursor.name.is_empty() && cursor.name.len() <= 180 && cursor.version > 0 =>
+            {
+                (
+                    cursor.name.as_str(),
+                    i64::try_from(cursor.version).map_err(|_| invalid())?,
+                )
+            }
+            Some(_) => return Err(invalid()),
+            None => ("", 0),
+        };
+        let state = self.journal().state()?;
+        state.db.execute_batch(SCHEMA).map_err(sql_error)?;
+        let mut query = state
+            .db
+            .prepare(
+                "SELECT name,version,media_type,session,run,digest,length(bytes)
+             FROM native_publications WHERE project=?1 AND (name,version)>(?2,?3)
+             ORDER BY name,version LIMIT ?4",
+            )
+            .map_err(sql_error)?;
+        let mut editions = query
+            .query_map(
+                params![project, name, version, PUBLICATION_PAGE as i64 + 1],
+                |row| {
+                    Ok(Receipt {
+                        project: project.into(),
+                        name: row.get(0)?,
+                        version: row
+                            .get::<_, i64>(1)?
+                            .try_into()
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                        media_type: row.get(2)?,
+                        session: row.get(3)?,
+                        run: row.get(4)?,
+                        sha256: row.get(5)?,
+                        size: row
+                            .get::<_, i64>(6)?
+                            .try_into()
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                    })
+                },
+            )
+            .map_err(sql_error)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(sql_error)?;
+        let next_after = if editions.len() > PUBLICATION_PAGE {
+            editions.pop();
+            editions.last().map(|edition| PublicationCursor {
+                name: edition.name.clone(),
+                version: edition.version,
+            })
+        } else {
+            None
+        };
+        Ok(PublicationPage {
+            editions,
+            next_after,
+        })
+    }
+
     /// A trusted host supplies the authenticated project and optional producing run.
     /// Unattributed user imports are distinct from runtime-produced artifacts.
     pub fn publish(
@@ -109,18 +192,18 @@ impl DesktopStore {
         self.require_project(project)?;
         let state = self.journal().state()?;
         state.db.execute_batch(SCHEMA).map_err(sql_error)?;
-        let (receipt,bytes)=state.db.query_row("SELECT media_type,session,run,digest,length(bytes),bytes FROM native_publications WHERE project=? AND name=? AND version=?",params![project,name,i64::try_from(version).map_err(|_|invalid())?],|r| {
+        let (receipt,bytes)=state.db.query_row("SELECT media_type,session,run,digest,length(bytes),CASE WHEN length(bytes)<=?4 THEN bytes END FROM native_publications WHERE project=?1 AND name=?2 AND version=?3",params![project,name,i64::try_from(version).map_err(|_|invalid())?, MAX_PUBLICATION_BYTES as i64],|r| {
             let receipt=Receipt {project:project.into(),name:name.into(),version,media_type:r.get(0)?,session:r.get(1)?,run:r.get(2)?,sha256:r.get(3)?,size:r.get::<_,i64>(4)? as usize};
-            Ok((receipt,r.get::<_,Vec<u8>>(5)?))
+            Ok((receipt,r.get::<_,Option<Vec<u8>>>(5)?))
         }).optional().map_err(sql_error)?.ok_or_else(||EngineError::new("publication_not_found","Publication is unavailable in this project."))?;
-        if receipt.size > MAX_PUBLICATION_BYTES
-            || format!("{:x}", Sha256::digest(&bytes)) != receipt.sha256
-        {
+        let Some(bytes) =
+            bytes.filter(|bytes| format!("{:x}", Sha256::digest(bytes)) == receipt.sha256)
+        else {
             return Err(EngineError::new(
                 "integrity_error",
                 "Published bytes failed their recorded digest.",
             ));
-        }
+        };
         Ok((receipt, bytes))
     }
 }

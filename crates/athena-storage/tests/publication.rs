@@ -47,3 +47,55 @@ fn publications_bind_bytes_project_and_versions_across_restart() {
         "integrity_error"
     );
 }
+
+#[test]
+fn publication_pages_stay_project_scoped_and_do_not_load_oversized_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("native.db");
+    let store = DesktopStore::open(&db, None).unwrap();
+    for project in ["p", "q"] {
+        store.create_project(project, project).unwrap();
+    }
+    store
+        .publish("q", "foreign.txt", "text/plain", None, b"foreign")
+        .unwrap();
+    for n in 1..=34 {
+        let receipt = store
+            .publish("p", "notes.txt", "text/plain", None, &[n])
+            .unwrap();
+        assert_eq!(receipt.version, u64::from(n));
+    }
+    let first = store.publications_page("p", None).unwrap();
+    assert_eq!(first.editions.len(), 32);
+    assert!(first
+        .editions
+        .iter()
+        .all(|receipt| receipt.project == "p" && receipt.name == "notes.txt"));
+    assert_eq!(first.next_after.as_ref().unwrap().version, 32);
+    let last = store
+        .publications_page("p", first.next_after.as_ref())
+        .unwrap();
+    assert_eq!(
+        last.editions
+            .iter()
+            .map(|receipt| receipt.version)
+            .collect::<Vec<_>>(),
+        [33, 34]
+    );
+    assert!(last.next_after.is_none());
+    let foreign = store.publications_page("q", None).unwrap();
+    assert_eq!(foreign.editions.len(), 1);
+    assert_eq!(foreign.editions[0].name, "foreign.txt");
+
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute(
+            "UPDATE native_publications SET bytes=zeroblob(?1) WHERE project='p' AND version=34",
+            [athena_storage::publication::MAX_PUBLICATION_BYTES as i64 + 1],
+        )
+        .unwrap();
+    assert_eq!(
+        store.publication("p", "notes.txt", 34).unwrap_err().code,
+        "integrity_error"
+    );
+}

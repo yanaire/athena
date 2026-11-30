@@ -17,4 +17,7 @@ commands.allow = [
   "native_bot_create",
   "native_bot_configure",
   "native_bot_send",
+  "native_publication_list",
+  "native_publication_read",
+  "native_publication_save",
 ]

@@ -317,7 +317,10 @@ fn main() -> Result<()> {
             native::bots::native_bot_list,
             native::bots::native_bot_create,
             native::bots::native_bot_configure,
-            native::bots::native_bot_send
+            native::bots::native_bot_send,
+            native::publications::native_publication_list,
+            native::publications::native_publication_read,
+            native::publications::native_publication_save
         ])
         .setup(|app| {
             if let Err(error) = startup(app) {

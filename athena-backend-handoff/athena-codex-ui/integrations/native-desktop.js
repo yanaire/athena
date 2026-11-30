@@ -14,7 +14,7 @@
   const empty = projector().getState();
   const drafts = new Map();
   let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
-  let bots = [], botsError = '', botRequest = 0, focusedBotId = null;
+  let bots = [], botsError = '', botRequest = 0, focusedBotId = null, chosenMention = null, mentionSignature = '';
   let connecting = false, changing = false, listing = false, listening = false;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
   let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
@@ -23,14 +23,20 @@
   const capabilities = () => snapshot?.capabilities || {};
   const latest = () => binding?.projector.getState() || empty;
   const botProfile = botId => bots.find(bot => bot.id === botId);
-  const routeBot = () => capabilities().bot_direct ? botProfile(focusedBotId) : null;
+  const mentionsAvailable = () => capabilities().bot_direct === true && capabilities().mention_routing === true;
+  const routeBot = () => {
+    if (!capabilities().bot_direct) return null;
+    if (!chosenMention) return botProfile(focusedBotId);
+    const bot = botProfile(chosenMention.id);
+    return mentionsAvailable() && chosenMention.projectId === project?.id && bot?.revision === chosenMention.revision ? bot : null;
+  };
   const runActor = run => run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
   const canSend = () => {
     const target = routeBot();
     const model = target ? target.model : project?.model;
     return !!(capabilities().streaming && binding && !binding.loading && !binding.error && !changing &&
-      (!target || target.enabled) && model && models.includes(model));
+      (!chosenMention || target) && (!target || target.enabled) && model && models.includes(model));
   };
   const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
   const button = (label, cls = 'ac-button cursor-interaction') => {
@@ -61,7 +67,14 @@
   issue.append(issueText, retry);
   scroller.append(emptyMessage);
 
-  const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), { hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop });
+  const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), {
+    hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop,
+    onBotMentionChange(mention) {
+      chosenMention = mention;
+      if (mention) team.clearBotSelection();
+      scheduleRender();
+    }
+  });
   const modelSlot = q('#ac-model-picker-slot');
   modelSlot.classList.add('ac-native-model');
   const modelSelect = node('select', '', 'ac-select');
@@ -84,6 +97,7 @@
   });
 
   const panel = q('#ac-research-panel');
+  const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), { invoke, failure });
   const dialog = q('#ac-dialog-backdrop');
   const scrim = q('#ac-overlay-scrim');
   const sidebar = q('#ac-sidebar');
@@ -94,7 +108,11 @@
     icons, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
     onLayoutChange() { layout.refresh(); syncOverlay(); },
     onSelectBot() { q('#ac-prompt-input')?.focus({ preventScroll: true }); },
-    onBotFocusChange() { focusedBotId = team.getActiveBot()?.id ?? null; scheduleRender(); },
+    onBotFocusChange() {
+      focusedBotId = team.getActiveBot()?.id ?? null;
+      if (focusedBotId) composer.clearBotMention();
+      scheduleRender();
+    },
     onCreateBot() { showBotEditor(); },
     onConfigureBot(id) { const bot = botProfile(id); if (bot) showBotEditor(bot); }
   });
@@ -308,16 +326,20 @@
   }
 
   function renderWorkbench(state) {
-    if (panelTab !== 'flow' && panelTab !== 'results') return;
+    if (panel.hidden || panelTab !== 'results') results.hide();
+    if (panel.hidden) return;
+    if (panelTab === 'results') {
+      results.show(project?.id || null, capabilities().publications === true);
+      return;
+    }
+    if (panelTab !== 'flow') return;
     const host = q('#ac-workbench-slot');
     const signature = JSON.stringify([panelTab, state.run, runActor(state.run), state.tasks, state.tools.map(tool => [tool.key, tool.status])]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
     const area = node('div', '', 'art-inspector-scroll');
-    area.append(node('h2', panelTab === 'flow' ? 'Run history' : 'Published artifacts'));
-    if (panelTab === 'results') {
-      area.append(node('p', 'No published artifacts in this conversation.', 'art-empty-note'));
-    } else if (!state.run) {
+    area.append(node('h2', 'Run history'));
+    if (!state.run) {
       area.append(node('p', 'No runs recorded in this conversation.', 'art-empty-note'));
     } else {
       const runStatus = statusLabel[state.run.status];
@@ -356,6 +378,7 @@
         : !session ? 'Start a conversation in this project.'
           : binding.loading ? 'Restoring conversation…'
             : active ? runActor(state.run) + ' is running'
+              : chosenMention && !target ? 'The selected mention changed or is unavailable. Remove it and choose the bot again.'
               : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
                 : state.run?.status === 'cancelled' ? 'Run cancelled'
                   : state.run?.status === 'interrupted' ? 'Run interrupted'
@@ -379,6 +402,13 @@
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
+    const canMention = !!binding && mentionsAvailable();
+    const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(bot.model)) : [];
+    const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
+    if (nextMentions !== mentionSignature) {
+      mentionSignature = nextMentions;
+      composer.setBotMentions(mentionable.map(bot => ({ ...bot, caption: bot.model })), canMention);
+    }
     const canStop = capabilities().cancellation === true && (state.run?.botId === 'chief' || capabilities().bot_direct) && state.run?.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
     const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : runActor(state.run) + ' is working';
     const nextBusy = JSON.stringify([active, canStop, busyLabel, canSend(), binding?.retryStop]);
@@ -412,7 +442,7 @@
     const changedProject = nextProject?.id !== project?.id;
     if (changedProject) { bots = []; botsError = ''; botRequest++; }
     if (nextProject?.id !== project?.id || nextSession?.id !== previous?.sessionId) {
-      if (previous) drafts.set(previous.sessionId, composer.getValue());
+      if (previous) drafts.set(previous.sessionId, composer.captureDraft());
       clearTimeout(pollTimer);
       pollTimer = 0;
       binding = nextSession ? {
@@ -421,7 +451,7 @@
       } : null;
       transcript.clear();
       team.clearBotSelection();
-      composer.setValue(nextSession ? drafts.get(nextSession.id) || '' : '');
+      composer.restoreDraft(nextSession ? drafts.get(nextSession.id) : undefined);
     }
     snapshot = {
       ...value,
@@ -614,6 +644,7 @@
     scope.operationError = '';
     workspaceError = '';
     const target = routeBot();
+    const submittedMention = chosenMention;
     scheduleRender();
     try {
       const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
@@ -621,7 +652,10 @@
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
-      if (binding === scope && composer.getValue() === value) composer.setValue('');
+      if (binding === scope && composer.getValue() === value && submittedMention === chosenMention) {
+        composer.setValue('');
+        composer.clearBotMention();
+      }
     } catch (error) {
       if (binding === scope) scope.operationError = failure(error);
       if (target && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);

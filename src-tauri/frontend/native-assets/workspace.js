@@ -1118,6 +1118,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const menuScroll = q('.acm-picker-scroll'), menuContent = q('.acm-picker-content'), menuEmpty = q('.acm-picker-empty'), menuFooter = q('.acm-picker-footer');
     if (callbacks.textOnly) {
       q('.acm-tools-left').hidden = true;
+      trigger.hidden = true;
+      q('#ac-command-slot').hidden = true;
+      contexts.setAttribute('aria-label', 'Selected bot');
       input.removeAttribute('aria-controls');
       input.removeAttribute('aria-autocomplete');
       input.removeAttribute('aria-haspopup');
@@ -1139,6 +1142,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const runtimeRows = new Map();
     let latestCommands = [], projectSkills = [];
     const selectedItems = new Set();
+    let botMentionsEnabled = false, nativeMention = null;
     let letters = [], chips = [], ghostOffered = false, ghostAccepting = false, ghostSuffix = null;
     let raf = 0, lastTime = 0, timers = [], statusTimer = null, measureQueued = false, ticking = false;
     const listeners = [];
@@ -1325,7 +1329,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       picker.setAttribute('aria-hidden', String(!open));
       picker.inert = !open;
       trigger.setAttribute('aria-expanded', String(open && menuMode === 'add'));
-      if (!callbacks.textOnly) input.setAttribute('aria-expanded', String(open && menuMode === 'mention'));
+      if (!callbacks.textOnly || botMentionsEnabled) input.setAttribute('aria-expanded', String(open && menuMode === 'mention'));
       menuSearch.disabled = !open;
       rows.forEach(row => { row.button.disabled = !open || !row.on; if (open && row.on) row.button.style.visibility = 'visible'; });
       menuOpacity.t = open ? 1 : 0;
@@ -1357,9 +1361,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       wake();
     }
     function readQuery() {
-      if (callbacks.textOnly || composing || input.selectionStart !== input.selectionEnd) return null;
+      if ((callbacks.textOnly && (!botMentionsEnabled || busy)) || composing || input.selectionStart !== input.selectionEnd) return null;
       const before = input.value.slice(0, input.selectionStart);
       const match = /(?:^|[\s(])([@$])([^\s@$]{0,129})$/u.exec(before);
+      if (callbacks.textOnly && match?.[1] !== '@') return null;
       if (match?.[1] === '$' && /^\d/u.test(match[2])) return null;
       return match ? { start: before.lastIndexOf(match[1]), end: input.selectionStart, trigger: match[1], text: match[2] } : null;
     }
@@ -1370,13 +1375,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       searchBar.hidden = true;
       filterRows(query.text);
       setPickerOpen(list.length > 0); activate(activeIndex);
-      if (!list.length) live.textContent = query.trigger === '$' ? 'No matching skills.' : runtimeConnected ? 'No matching files or Pi commands.' : 'No matching files, plugins, or skills.';
+      if (!list.length) live.textContent = callbacks.textOnly ? 'No matching bots.' : query.trigger === '$' ? 'No matching skills.' : runtimeConnected ? 'No matching files or Pi commands.' : 'No matching files, plugins, or skills.';
     }
     function filterRows(value) {
       const search = String(value || '').trim().toLocaleLowerCase();
       const skillsOnly = menuMode === 'mention' && query?.trigger === '$';
       const atMention = menuMode === 'mention' && query?.trigger === '@';
       list = rows.filter(({ available, item }) => {
+        if (callbacks.textOnly && !item.pinnedBot) return false;
         if (!available || (skillsOnly && (item.group !== 'skills' || item.action !== 'command'))) return false;
         if (item.group === 'bots') return atMention && (!search || [item.label, item.description, item.kind, item.aliases].join(' ').toLocaleLowerCase().includes(search));
         if (item.action === 'upload') return menuMode === 'add';
@@ -1426,11 +1432,27 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       return false;
     }
-    const previewUrls = new Map();
-    function revokePreview(id) {
-      const url = previewUrls.get(id);
-      if (url && typeof URL?.revokeObjectURL === 'function') URL.revokeObjectURL(url);
-      previewUrls.delete(id);
+    const rasterTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif']);
+    function renderRasterThumbnail(chip, file) {
+      if (!file || !rasterTypes.has(file.type) || !file.size || file.size > 8 * 1024 * 1024 || typeof window.createImageBitmap !== 'function') return;
+      // Only decoded pixels enter the thumbnail. The original file remains an attachment.
+      Promise.resolve().then(() => window.createImageBitmap(file)).then(bitmap => {
+        try {
+          if (destroyed || !chip.isConnected) return;
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 64;
+          canvas.className = 'acm-attachment-thumb';
+          canvas.setAttribute('aria-hidden', 'true');
+          const context = canvas.getContext('2d');
+          const edge = Math.min(bitmap.width, bitmap.height);
+          if (!context || !edge) return;
+          context.drawImage(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge, 0, 0, 64, 64);
+          chip.firstElementChild.replaceWith(canvas);
+          chip.classList.add('acm-attachment-image');
+        } finally {
+          bitmap.close();
+        }
+      }).catch(() => { /* Keep the file icon when the browser cannot decode a preview. */ });
     }
     function fileGlyph(file) {
       const type = String(file?.type || ''), name = String(file?.name || '');
@@ -1441,29 +1463,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       return 'file';
     }
     function syncChips(popId) {
-      const wanted = [...ITEMS.filter(item => selectedItems.has(item.id) || hasMention(item)), ...attachments];
-      chips.filter(chip => !wanted.some(item => item.id === chip.item.id)).forEach(chip => { revokePreview(chip.item.id); chip.el.remove(); });
+      const wanted = callbacks.textOnly ? [nativeMention].filter(Boolean) : [...ITEMS.filter(item => selectedItems.has(item.id) || hasMention(item)), ...attachments];
+      chips.filter(chip => !wanted.some(item => item.id === chip.item.id)).forEach(chip => chip.el.remove());
       chips = chips.filter(chip => wanted.some(item => item.id === chip.item.id));
       wanted.forEach(item => {
         if (chips.some(chip => chip.item.id === item.id)) return;
-        const isImage = Boolean(item.file && String(item.file.type || '').startsWith('image/') && typeof URL?.createObjectURL === 'function');
-        const chip = document.createElement('span'); chip.className = 'acm-context-chip' + (item.file ? ' acm-attachment-chip' : '') + (isImage ? ' acm-attachment-image' : '');
-        if (isImage) {
-          try {
-            const url = URL.createObjectURL(item.file);
-            previewUrls.set(item.id, url);
-            const img = document.createElement('img');
-            img.className = 'acm-attachment-thumb';
-            img.src = url;
-            img.alt = '';
-            img.setAttribute('aria-hidden', 'true');
-            chip.appendChild(img);
-          } catch (_) {
-            chip.appendChild(makeIcon(item.icon));
-          }
-        } else {
-          chip.appendChild(makeIcon(item.icon));
-        }
+        const chip = document.createElement('span'); chip.className = 'acm-context-chip' + (item.file ? ' acm-attachment-chip' : '');
+        chip.appendChild(makeIcon(item.icon));
+        renderRasterThumbnail(chip, item.file);
         const copy = document.createElement('span'); copy.className = 'acm-chip-copy';
         const label = document.createElement('span'); label.className = 'acm-chip-name'; label.textContent = item.label; label.title = item.label; copy.appendChild(label);
         if (item.file) { const size = document.createElement('small'); size.textContent = formatBytes(item.file.size); copy.appendChild(size); }
@@ -1472,7 +1479,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         remove.setAttribute('aria-label', (item.file ? 'Remove attachment ' : 'Remove ') + item.label); remove.appendChild(makeIcon('x'));
         // The chip owns this listener; removing the chip also removes its only reference.
         remove.addEventListener('click', () => {
-          if (item.file) { revokePreview(item.id); attachments = attachments.filter(attachment => attachment.id !== item.id); }
+          if (item.pinnedBot) { setNativeMention(null); input.focus(); return; }
+          if (item.file) attachments = attachments.filter(attachment => attachment.id !== item.id);
           else { selectedItems.delete(item.id); input.value = input.value.split('@' + item.label).join('').replace(/ {2,}/g, ' '); }
           queryDismissed = null; changed(); input.focus();
           live.textContent = item.label + ' removed.';
@@ -1512,9 +1520,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       input.focus({ preventScroll: true });
     }
     function getAttachments() { return attachments.map(item => item.file); }
+    function setNativeMention(item) {
+      nativeMention = item;
+      callbacks.onBotMentionChange?.(item?.pinnedBot || null);
+      syncChips(item?.id);
+      fit();
+    }
     function clearContext() {
-      for (const id of [...previewUrls.keys()]) revokePreview(id);
       selectedItems.clear(); attachments = []; syncChips(); refreshGhost(); fit();
+      if (nativeMention) setNativeMention(null);
       if (typeof callbacks.onAttachmentsChange === 'function') callbacks.onAttachmentsChange([]);
     }
     function pickMention() {
@@ -1547,6 +1561,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (!pickerOpen || !currentQuery || !query || currentQuery.start !== query.start || currentQuery.end !== query.end || currentQuery.text !== query.text) { filterPicker(); return; }
       if (!query) return;
       endGhostAcceptance();
+      if (selected.item.pinnedBot) {
+        input.setRangeText('', query.start, query.end, 'end');
+        query = null; queryDismissed = null; setPickerOpen(false);
+        setNativeMention({ ...selected.item, id: selected.item.id + ':' + selected.item.pinnedBot.revision, label: '@' + selected.item.label });
+        input.focus({ preventScroll: true });
+        live.textContent = 'Send to ' + selected.item.label + '.';
+        return;
+      }
       const insertion = '@' + selected.item.label + ' ';
       input.setRangeText(insertion, query.start, query.end, 'end');
       query = null; queryDismissed = null; setPickerOpen(false); syncChips(selected.item.id); refreshGhost(); fit();
@@ -1575,6 +1597,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       frame.dispatchEvent(new CustomEvent('ac:command-selected', { bubbles: true, detail: { name: item.command, source: item.source } }));
     }
     function getSelections() {
+      if (nativeMention) return [{ ...nativeMention }];
       if (hosted()) return [];
       return ITEMS.filter(item => selectedItems.has(item.id) || hasMention(item)).map(item => runtimeConnected ? { ...item, kind: 'Sample context', source: 'preview' } : { ...item });
     }
@@ -1747,7 +1770,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (busy) send.removeAttribute('aria-keyshortcuts');
       else send.setAttribute('aria-keyshortcuts', sendKey === 'mod-enter' ? 'Control+Enter Meta+Enter' : 'Enter');
       q('.acm-hint').textContent = shortcut + ' to send · ' + (sendKey === 'mod-enter' ? 'Enter for a new line' : 'Shift+Enter for a new line');
-      q('#ac-composer-help').textContent = 'Press ' + shortcut + ' to send or ' + (sendKey === 'mod-enter' ? 'Enter' : 'Shift+Enter') + ' for a new line.' + (callbacks.textOnly ? '' : runtimeConnected ? ' Type @ to mention a bot, $ to choose a project skill, or use the add button for files and commands.' : ' Use the add button to choose files, plugins, and skills, or type @ to find a project item.');
+      q('#ac-composer-help').textContent = 'Press ' + shortcut + ' to send or ' + (sendKey === 'mod-enter' ? 'Enter' : 'Shift+Enter') + ' for a new line.' + (callbacks.textOnly ? botMentionsEnabled ? ' Type @ and choose a bot to direct this message.' : '' : runtimeConnected ? ' Type @ to mention a bot, $ to choose a project skill, or use the add button for files and commands.' : ' Use the add button to choose files, plugins, and skills, or type @ to find a project item.');
     }
     function setSendKey(mode) {
       if (destroyed) return;
@@ -1875,6 +1898,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       for (const bot of Array.isArray(bots) ? bots : []) {
         if (!bot?.id || !bot?.name) continue;
         const item = { id: 'bot:' + bot.id, label: bot.name, description: bot.caption || 'Research team bot', kind: 'Bot', group: 'bots', icon: 'bot', aliases: bot.name + ' bot ' + (bot.caption || '') };
+        if (botMentionsEnabled && bot.project && Number.isSafeInteger(bot.revision)) item.pinnedBot = { id: bot.id, projectId: bot.project, revision: bot.revision };
         const row = createRow(item);
         row.available = true;
         teamBotRows.set(bot.id, row);
@@ -1898,7 +1922,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       restoreDraft(draft = {}) {
         if (destroyed) return;
         clearContext(); input.value = String(draft.value || '');
-        for (const item of draft.mentions || []) if (ITEMS.some(entry => entry.id === item.id)) selectedItems.add(item.id);
+        for (const item of draft.mentions || []) {
+          if (callbacks.textOnly && item.pinnedBot) setNativeMention(item);
+          else if (ITEMS.some(entry => entry.id === item.id)) selectedItems.add(item.id);
+        }
         addFiles(draft.attachments || []); changed();
       },
       openMenu: openAddMenu,
@@ -1906,6 +1933,26 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       setSendKey,
       setRuntimeCommands,
       setTeamBots,
+      clearBotMention() { if (nativeMention) setNativeMention(null); },
+      setBotMentions(bots, enabled) {
+        if (!callbacks.textOnly) return;
+        botMentionsEnabled = enabled;
+        q('.acm-tools-left').hidden = !enabled;
+        atTrigger.hidden = !enabled;
+        atTrigger.disabled = !bots.length;
+        if (enabled) {
+          input.setAttribute('aria-controls', picker.id);
+          input.setAttribute('aria-autocomplete', 'list');
+          input.setAttribute('aria-haspopup', 'dialog');
+          input.setAttribute('aria-expanded', String(pickerOpen));
+          picker.setAttribute('aria-label', 'Choose a research bot');
+        } else {
+          for (const attr of ['aria-controls', 'aria-autocomplete', 'aria-haspopup', 'aria-expanded']) input.removeAttribute(attr);
+        }
+        setTeamBots(bots);
+        filterPicker();
+        updateSendHints();
+      },
       setProjectSkills(skills) {
         projectSkills = (skills || []).filter(s => s.enabled && s.roles?.includes('parent'));
         setRuntimeCommands(latestCommands, {connected:runtimeConnected});
@@ -1917,7 +1964,6 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       setBusy,
       destroy() {
         if (destroyed) return; destroyed = true;
-        for (const id of [...previewUrls.keys()]) revokePreview(id);
         if (raf) cancelAnimationFrame(raf); raf = 0; timers = []; letters = []; chips = [];
         listeners.splice(0).forEach(remove => remove()); rows.forEach(row => row.destroy()); teamBotRows.clear(); runtimeRows.clear(); if (resizeObserver) resizeObserver.disconnect();
         picker.remove(); frame.remove(); attachments = []; selectedItems.clear(); if (slot.__athenaComposer === api) delete slot.__athenaComposer;
@@ -3424,6 +3470,175 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 })();
 
 ;
+/* Published editions returned by the desktop host. A tool receipt does not supply an edition. */
+(() => {
+  'use strict';
+  function mount(host, { invoke, failure }) {
+    const container = document.createElement('div');
+    container.className = 'art-inspector-scroll ac-native-publications';
+    let active = false, state = null;
+    const element = (tag, label, className) => {
+      const node = document.createElement(tag);
+      if (label != null) node.textContent = label;
+      if (className) node.className = className;
+      return node;
+    };
+    const control = (name, key, action, disabled = false) => {
+      const button = element('button', name, 'ac-text-button cursor-interaction');
+      button.type = 'button';
+      button.dataset.editionAction = key;
+      button.disabled = disabled;
+      button.addEventListener('click', action);
+      return button;
+    };
+    const validCursor = cursor => typeof cursor?.name === 'string' && cursor.name.length > 0 &&
+      Number.isSafeInteger(cursor.version) && cursor.version > 0;
+    const validEdition = (entry, projectId) => validCursor(entry) && entry.project === projectId &&
+      typeof entry.media_type === 'string' && typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.sha256) &&
+      Number.isSafeInteger(entry.size) && entry.size >= 0;
+    const editionKey = edition => edition.name + '@' + edition.version;
+    const editionArgs = edition => ({ projectId: edition.project, name: edition.name, version: edition.version, sha256: edition.sha256 });
+    const editionTitle = edition => edition.name + ' · v' + edition.version;
+
+    function render() {
+      if (!active || !state) return;
+      const focused = document.activeElement?.dataset.editionAction;
+      const header = element('header', null, 'art-inspector-head');
+      header.append(element('h2', 'Published artifacts'));
+      if (state.projectId && state.enabled) header.append(control('Refresh', 'refresh', () => void list(null, []), state.loading));
+      const body = [header];
+      if (!state.enabled) body.push(element('p', 'Published artifacts are unavailable on this host.', 'art-empty-note'));
+      else if (!state.projectId) body.push(element('p', 'Select a project to view its published artifacts.', 'art-empty-note'));
+      else if (!state.entries.length && !state.error) body.push(element('p', state.loading ? 'Loading published artifacts…' : 'No published artifacts in this project.', 'art-empty-note'));
+      if (state.entries.length) {
+        const list = element('ul', null, 'ac-native-edition-list');
+        for (const edition of state.entries) {
+          const key = editionKey(edition);
+          const item = element('li');
+          const meta = [edition.media_type, edition.size + ' bytes', edition.run ? 'Published run' : 'Project publication'].join(' · ');
+          const actions = element('div', null, 'ac-native-edition-actions');
+          const reader = control('Read', 'read:' + key, () => void read(edition), state.reading === key || state.loading);
+          reader.setAttribute('aria-label', 'Read ' + editionTitle(edition));
+          const saver = control('Save…', 'save:' + key, () => void save(edition), state.saving || state.loading);
+          saver.setAttribute('aria-label', 'Save ' + editionTitle(edition));
+          actions.append(reader, saver);
+          item.append(element('strong', editionTitle(edition)), element('p', meta, 'art-mini-meta'), actions);
+          list.append(item);
+        }
+        body.push(list);
+      }
+      if (state.previous.length || state.next) {
+        const controls = element('div', null, 'ac-native-edition-actions');
+        if (state.previous.length) controls.append(control('Previous page', 'previous', () => void list(state.previous.at(-1), state.previous.slice(0, -1)), state.loading));
+        if (state.next) controls.append(control('Next page', 'next', () => void list(state.next, [...state.previous, state.after]), state.loading));
+        body.push(controls);
+      }
+      if (state.preview) {
+        const { receipt, text, truncated } = state.preview;
+        const preview = element('section', null, 'ac-native-edition-preview');
+        preview.append(element('h3', editionTitle(receipt)), element('p', 'Verified SHA-256', 'art-mini-meta'), element('code', receipt.sha256));
+        if (typeof text === 'string') preview.append(element('pre', text));
+        else preview.append(element('p', 'Edition verified. Save a copy to open this format.', 'art-empty-note'));
+        if (truncated) preview.append(element('p', 'Preview limited to 64 KiB.', 'art-mini-meta'));
+        body.push(preview);
+      }
+      if (state.error || state.message) {
+        const status = element('p', state.error || state.message, 'art-empty-note');
+        status.setAttribute('role', state.error ? 'alert' : 'status');
+        body.push(status);
+      }
+      container.replaceChildren(...body);
+      if (focused) [...container.querySelectorAll('button:not([disabled])')].find(button => button.dataset.editionAction === focused)?.focus({ preventScroll: true });
+    }
+
+    async function list(after, previous) {
+      const scope = state;
+      if (!scope.projectId || !scope.enabled || scope.loading) return;
+      scope.loading = true;
+      scope.readRequest++;
+      scope.reading = null;
+      scope.preview = null;
+      scope.error = '';
+      scope.message = '';
+      render();
+      try {
+        const response = await invoke('publication_list', { projectId: scope.projectId, after });
+        if (!Array.isArray(response?.editions) || response.editions.length > 32 ||
+          !response.editions.every(entry => validEdition(entry, scope.projectId)) ||
+          (response.nextAfter != null && !validCursor(response.nextAfter))) throw new Error('The desktop engine returned an invalid publication page.');
+        scope.entries = response.editions;
+        scope.next = response.nextAfter ?? null;
+        scope.after = after;
+        scope.previous = previous;
+      } catch (error) {
+        scope.error = failure(error);
+      } finally {
+        scope.loading = false;
+        if (scope === state) render();
+      }
+    }
+
+    async function read(edition) {
+      const scope = state;
+      const request = ++scope.readRequest;
+      scope.reading = editionKey(edition);
+      scope.preview = null;
+      scope.message = '';
+      scope.error = '';
+      render();
+      try {
+        const preview = await invoke('publication_read', editionArgs(edition));
+        if (!validEdition(preview?.receipt, scope.projectId) || editionKey(preview.receipt) !== editionKey(edition) ||
+          preview.receipt.sha256 !== edition.sha256 || preview.receipt.size !== edition.size ||
+          (preview.text !== null && typeof preview.text !== 'string')) throw new Error('The desktop engine returned an invalid verified edition.');
+        if (scope.readRequest === request) scope.preview = preview;
+      } catch (error) {
+        if (scope.readRequest === request) scope.error = failure(error);
+      } finally {
+        if (scope.readRequest === request) { scope.reading = null; if (scope === state) render(); }
+      }
+    }
+
+    async function save(edition) {
+      const scope = state;
+      scope.saving = true;
+      scope.error = '';
+      scope.message = '';
+      render();
+      try {
+        const saved = await invoke('publication_save', editionArgs(edition));
+        if (saved === true) scope.message = editionTitle(edition) + ' saved.';
+        else if (saved !== false) throw new Error('The desktop engine did not confirm the save.');
+      } catch (error) {
+        scope.error = failure(error);
+      } finally {
+        scope.saving = false;
+        if (scope === state) render();
+      }
+    }
+
+    return Object.freeze({
+      show(projectId, enabled) {
+        const changed = !state || state.projectId !== projectId || state.enabled !== enabled;
+        const wasActive = active;
+        active = true;
+        if (host.firstElementChild !== container) {
+          host.replaceChildren(container);
+          delete host.dataset.signature;
+        }
+        if (changed) {
+          state = { projectId, enabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
+          if (enabled && projectId) { void list(null, []); return; }
+        }
+        if (changed || !wasActive || !container.firstElementChild) render();
+      },
+      hide() { active = false; }
+    });
+  }
+  window.AthenaNativeResults = Object.freeze({ mount });
+})();
+
+;
 /* Native desktop bindings for the shared Antigravity workspace. */
 (() => {
   'use strict';
@@ -3440,7 +3655,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const empty = projector().getState();
   const drafts = new Map();
   let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
-  let bots = [], botsError = '', botRequest = 0, focusedBotId = null;
+  let bots = [], botsError = '', botRequest = 0, focusedBotId = null, chosenMention = null, mentionSignature = '';
   let connecting = false, changing = false, listing = false, listening = false;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
   let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
@@ -3449,14 +3664,20 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const capabilities = () => snapshot?.capabilities || {};
   const latest = () => binding?.projector.getState() || empty;
   const botProfile = botId => bots.find(bot => bot.id === botId);
-  const routeBot = () => capabilities().bot_direct ? botProfile(focusedBotId) : null;
+  const mentionsAvailable = () => capabilities().bot_direct === true && capabilities().mention_routing === true;
+  const routeBot = () => {
+    if (!capabilities().bot_direct) return null;
+    if (!chosenMention) return botProfile(focusedBotId);
+    const bot = botProfile(chosenMention.id);
+    return mentionsAvailable() && chosenMention.projectId === project?.id && bot?.revision === chosenMention.revision ? bot : null;
+  };
   const runActor = run => run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
   const canSend = () => {
     const target = routeBot();
     const model = target ? target.model : project?.model;
     return !!(capabilities().streaming && binding && !binding.loading && !binding.error && !changing &&
-      (!target || target.enabled) && model && models.includes(model));
+      (!chosenMention || target) && (!target || target.enabled) && model && models.includes(model));
   };
   const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
   const button = (label, cls = 'ac-button cursor-interaction') => {
@@ -3487,7 +3708,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   issue.append(issueText, retry);
   scroller.append(emptyMessage);
 
-  const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), { hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop });
+  const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), {
+    hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop,
+    onBotMentionChange(mention) {
+      chosenMention = mention;
+      if (mention) team.clearBotSelection();
+      scheduleRender();
+    }
+  });
   const modelSlot = q('#ac-model-picker-slot');
   modelSlot.classList.add('ac-native-model');
   const modelSelect = node('select', '', 'ac-select');
@@ -3510,6 +3738,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   });
 
   const panel = q('#ac-research-panel');
+  const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), { invoke, failure });
   const dialog = q('#ac-dialog-backdrop');
   const scrim = q('#ac-overlay-scrim');
   const sidebar = q('#ac-sidebar');
@@ -3520,7 +3749,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     icons, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
     onLayoutChange() { layout.refresh(); syncOverlay(); },
     onSelectBot() { q('#ac-prompt-input')?.focus({ preventScroll: true }); },
-    onBotFocusChange() { focusedBotId = team.getActiveBot()?.id ?? null; scheduleRender(); },
+    onBotFocusChange() {
+      focusedBotId = team.getActiveBot()?.id ?? null;
+      if (focusedBotId) composer.clearBotMention();
+      scheduleRender();
+    },
     onCreateBot() { showBotEditor(); },
     onConfigureBot(id) { const bot = botProfile(id); if (bot) showBotEditor(bot); }
   });
@@ -3734,16 +3967,20 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
 
   function renderWorkbench(state) {
-    if (panelTab !== 'flow' && panelTab !== 'results') return;
+    if (panel.hidden || panelTab !== 'results') results.hide();
+    if (panel.hidden) return;
+    if (panelTab === 'results') {
+      results.show(project?.id || null, capabilities().publications === true);
+      return;
+    }
+    if (panelTab !== 'flow') return;
     const host = q('#ac-workbench-slot');
     const signature = JSON.stringify([panelTab, state.run, runActor(state.run), state.tasks, state.tools.map(tool => [tool.key, tool.status])]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
     const area = node('div', '', 'art-inspector-scroll');
-    area.append(node('h2', panelTab === 'flow' ? 'Run history' : 'Published artifacts'));
-    if (panelTab === 'results') {
-      area.append(node('p', 'No published artifacts in this conversation.', 'art-empty-note'));
-    } else if (!state.run) {
+    area.append(node('h2', 'Run history'));
+    if (!state.run) {
       area.append(node('p', 'No runs recorded in this conversation.', 'art-empty-note'));
     } else {
       const runStatus = statusLabel[state.run.status];
@@ -3782,6 +4019,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         : !session ? 'Start a conversation in this project.'
           : binding.loading ? 'Restoring conversation…'
             : active ? runActor(state.run) + ' is running'
+              : chosenMention && !target ? 'The selected mention changed or is unavailable. Remove it and choose the bot again.'
               : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
                 : state.run?.status === 'cancelled' ? 'Run cancelled'
                   : state.run?.status === 'interrupted' ? 'Run interrupted'
@@ -3805,6 +4043,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
+    const canMention = !!binding && mentionsAvailable();
+    const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(bot.model)) : [];
+    const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
+    if (nextMentions !== mentionSignature) {
+      mentionSignature = nextMentions;
+      composer.setBotMentions(mentionable.map(bot => ({ ...bot, caption: bot.model })), canMention);
+    }
     const canStop = capabilities().cancellation === true && (state.run?.botId === 'chief' || capabilities().bot_direct) && state.run?.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
     const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : runActor(state.run) + ' is working';
     const nextBusy = JSON.stringify([active, canStop, busyLabel, canSend(), binding?.retryStop]);
@@ -3838,7 +4083,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const changedProject = nextProject?.id !== project?.id;
     if (changedProject) { bots = []; botsError = ''; botRequest++; }
     if (nextProject?.id !== project?.id || nextSession?.id !== previous?.sessionId) {
-      if (previous) drafts.set(previous.sessionId, composer.getValue());
+      if (previous) drafts.set(previous.sessionId, composer.captureDraft());
       clearTimeout(pollTimer);
       pollTimer = 0;
       binding = nextSession ? {
@@ -3847,7 +4092,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       } : null;
       transcript.clear();
       team.clearBotSelection();
-      composer.setValue(nextSession ? drafts.get(nextSession.id) || '' : '');
+      composer.restoreDraft(nextSession ? drafts.get(nextSession.id) : undefined);
     }
     snapshot = {
       ...value,
@@ -4040,6 +4285,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     scope.operationError = '';
     workspaceError = '';
     const target = routeBot();
+    const submittedMention = chosenMention;
     scheduleRender();
     try {
       const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
@@ -4047,7 +4293,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
-      if (binding === scope && composer.getValue() === value) composer.setValue('');
+      if (binding === scope && composer.getValue() === value && submittedMention === chosenMention) {
+        composer.setValue('');
+        composer.clearBotMention();
+      }
     } catch (error) {
       if (binding === scope) scope.operationError = failure(error);
       if (target && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);
