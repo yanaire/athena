@@ -79,6 +79,9 @@ impl Drop for Fixture {
 }
 
 fn exchange(mut socket: TcpStream, server: &ServerState) {
+    // Accepted sockets can inherit the listener's nonblocking mode on BSD.
+    // Each connection has its own worker and a bounded blocking read.
+    socket.set_nonblocking(false).unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
