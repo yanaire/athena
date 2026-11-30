@@ -114,6 +114,54 @@ fn missing() -> EngineError {
     EngineError::new("bot_not_found", "Bot is unavailable in this project.")
 }
 
+// The admission transaction sees all deliveries, including siblings admitted by another host.
+fn check_handoff_tree(db: &Connection, project: &str, source: &str, target: &str) -> Result<()> {
+    let mut cursor = Some(source.to_owned());
+    let mut root = None;
+    for depth in 0..4 {
+        let Some(run) = cursor.take() else { break };
+        let (task,bot,parent):(String,String,Option<String>)=db.query_row(
+            "SELECT d.task,d.target,d.source_run FROM bot_deliveries d JOIN runs r ON r.run=d.run
+             WHERE d.project=?1 AND d.run=?2 AND r.state='run.completed'",params![project,run],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional().map_err(sql_error)?.ok_or_else(missing_run)?;
+        if bot == target {
+            return Err(EngineError::new(
+                if depth == 0 {
+                    "self_handoff"
+                } else {
+                    "delegation_cycle"
+                },
+                "A handoff cannot revisit a bot in its ancestry.",
+            ));
+        }
+        root = Some(task);
+        cursor = parent;
+    }
+    if cursor.is_some() {
+        return Err(EngineError::new(
+            "delegation_depth",
+            "This handoff exceeds the maximum delegation depth.",
+        ));
+    }
+    let count: i64 = db
+        .query_row(
+            "WITH RECURSIVE family(task,run) AS (
+           SELECT task,run FROM bot_deliveries WHERE project=?1 AND task=?2
+           UNION SELECT d.task,d.run FROM bot_deliveries d JOIN family f ON d.source_run=f.run
+                  WHERE d.project=?1 LIMIT 32
+         ) SELECT COUNT(*) FROM family",
+            params![project, root],
+            |r| r.get(0),
+        )
+        .map_err(sql_error)?;
+    if count >= 32 {
+        return Err(EngineError::new(
+            "delegation_budget",
+            "This delegation tree already contains 32 tasks.",
+        ));
+    }
+    Ok(())
+}
+
 fn missing_delivery() -> EngineError {
     EngineError::new(
         "delivery_not_found",
@@ -490,14 +538,7 @@ impl DesktopStore {
                 return Err(EngineError::new("delivery_limit", "The bot inbox is full."));
             }
             if let Some(run) = input.source_run {
-                let source: String = tx.query_row(
-                    "SELECT a.bot FROM run_actors a JOIN runs r USING(run) JOIN desktop_sessions s ON s.session=r.session
-                     WHERE a.run=?1 AND s.project=?2 AND r.state='run.completed'",
-                    params![run,input.project], |row| row.get(0),
-                ).optional().map_err(sql_error)?.ok_or_else(missing_run)?;
-                if source == input.bot {
-                    return Err(EngineError::new("self_handoff", "Choose a different target bot for a handoff."));
-                }
+                check_handoff_tree(tx,input.project,run,input.bot)?;
                 source_text(tx, run)?;
             }
             let inserted = tx.execute(

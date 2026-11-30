@@ -43,3 +43,5 @@ CREATE TABLE IF NOT EXISTS bot_deliveries (
     FOREIGN KEY (project, target, profile_revision) REFERENCES bot_profiles(project, bot, revision)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS bot_inbox ON bot_deliveries(project, session, target, seq);
+
+CREATE INDEX IF NOT EXISTS bot_delivery_parent ON bot_deliveries(project,source_run);

@@ -224,6 +224,15 @@ async fn explicit_peer_handoff_survives_restart_without_sharing_bot_history_or_m
     .await
     .unwrap();
     assert_eq!(store.journal().replay("work", 0).unwrap(), live);
+    let cycle = store
+        .dispatch_bot(delivery(
+            "worker-one",
+            "indirect-cycle",
+            "Try to return work to the same actor.",
+            Some("reviewer-run"),
+        ))
+        .unwrap_err();
+    assert_eq!(cycle.code, "delegation_cycle");
     let receipt = store.bot_run("study", "work", "reviewer-run").unwrap();
     assert_eq!(receipt.bot_id, "reviewer-one");
     assert_eq!(receipt.role, BotRole::Reviewer);
