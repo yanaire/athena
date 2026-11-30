@@ -23,6 +23,10 @@
   const pendingIcons = { querySelectorAll: selector => qa(selector + ':not(svg)') };
   const icons = () => window.lucide.createIcons({ root: pendingIcons, attrs: { 'aria-hidden': 'true' } });
   const capabilities = () => snapshot?.capabilities || {};
+  const browserCapabilities = () => ({
+    navigation: capabilities().system_web_links === true,
+    citationVerification: capabilities().citationVerification === true,
+  });
   const latest = () => binding?.projector.getState() || empty;
   const botProfile = botId => bots.find(bot => bot.id === botId);
   const teamAvailable = () => capabilities().team_mode === true;
@@ -129,6 +133,7 @@
     invoke, failure, icons, currentProject: () => project?.id,
     onClose: () => openPanel(browserReturnTab),
     onSave: (projectId, { name, version, sha256 }) => invoke('publication_save', { projectId, name, version, sha256 }),
+    onOpenEdition(edition) { openPanel('results'); results.openEdition(edition); },
   });
   const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), { invoke, failure, onBrowse: edition => openBrowser(null, edition) });
   const extensions = window.AthenaNativeExtensions.mount(root, {
@@ -252,11 +257,12 @@
   }
 
   function openBrowser(from, edition) {
-    if (isBlocked() || !project || capabilities().system_web_links !== true ||
+    const options = browserCapabilities();
+    if (isBlocked() || !project || !(options.navigation || edition && options.citationVerification) ||
       (edition && !window.AthenaNativeResults.validEdition(edition, project.id))) return;
     if (panelTab !== 'browser') browserReturnTab = panel.hidden ? 'tools' : panelTab;
     openPanel('browser', from);
-    browser.show(project.id, edition);
+    browser.show(project.id, edition, options);
   }
 
   function showDialog(kind) {
@@ -567,7 +573,8 @@
     if (panel.hidden || panelTab !== 'results') results.hide();
     if (panel.hidden) return;
     if (panelTab === 'results') {
-      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true, capabilities().system_web_links === true);
+      const { navigation, citationVerification } = browserCapabilities();
+      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true, navigation || citationVerification);
       return;
     }
     if (panelTab !== 'flow') return;
@@ -720,7 +727,11 @@
     project = nextProject;
     if (changedProject) {
       browser.clear();
-      if (project && capabilities().system_web_links === true && panelTab === 'browser' && !panel.hidden) browser.show(project.id);
+      if (panelTab === 'browser' && !panel.hidden) {
+        const options = browserCapabilities();
+        if (project && options.navigation) browser.show(project.id, null, options);
+        else openPanel(browserReturnTab);
+      }
     }
     if (changedProject && project && capabilities().bot_registry) void loadBots(project.id);
     if (binding?.loading && binding !== previous) void replay(binding);

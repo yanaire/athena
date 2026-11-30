@@ -9,7 +9,7 @@
     return node;
   };
 
-  function mount(host, { invoke, failure, icons, currentProject, onClose, onSave }) {
+  function mount(host, { invoke, failure, icons, currentProject, onClose, onSave, onOpenEdition }) {
     let scope = null, dispatching = false;
     const surfaces = window.AthenaSurfaces.mount(host, { researchBrowser: true, icons, onClose });
     const slot = () => host.querySelector('[data-acs-references]');
@@ -20,7 +20,7 @@
 
     async function dispatch(target) {
       const requested = scope;
-      if (!current(requested) || dispatching) return;
+      if (!current(requested) || !requested.navigation || dispatching) return;
       dispatching = true;
       setStatus('Waiting for confirmation…');
       try {
@@ -29,6 +29,41 @@
       } catch (error) {
         if (current(requested)) setStatus(failure(error));
       } finally { dispatching = false; }
+    }
+
+    function citationAction(edition, requested, record) {
+      const controls = element('div');
+      const verify = element('button', 'Check DOI metadata with Crossref', 'acs-text-button cursor-interaction');
+      verify.type = 'button';
+      verify.setAttribute('aria-label', 'Check DOI metadata with Crossref for ' + record.title);
+      const status = element('p', '', 'art-mini-meta');
+      status.setAttribute('role', 'status');
+      const report = element('div');
+      verify.addEventListener('click', async event => {
+        if (!event.isTrusted || !current(requested) || verify.disabled) return;
+        verify.disabled = true;
+        status.textContent = 'Checking DOI metadata with Crossref…';
+        report.replaceChildren();
+        try {
+          const result = await invoke('verify_citation', { projectId: requested.projectId, ...editionArgs(edition), doi: record.doi });
+          if (!current(requested)) return;
+          const { validEdition, citationStatus } = window.AthenaNativeResults;
+          const label = citationStatus(result?.status);
+          if (!label || !validEdition(result?.receipt, requested.projectId) ||
+            result.receipt.name !== 'citation-verification.json' || result.receipt.media_type !== 'application/json') {
+            throw new Error('The desktop engine returned an invalid citation report.');
+          }
+          status.textContent = label + ' · Bibliographic metadata only';
+          const read = element('button', 'Open citation report', 'acs-text-button cursor-interaction');
+          read.type = 'button';
+          read.addEventListener('click', () => { if (current(requested)) onOpenEdition(result.receipt); });
+          report.append(read);
+        } catch (error) {
+          if (current(requested)) status.textContent = failure(error);
+        } finally { verify.disabled = false; }
+      });
+      controls.append(verify, status, report);
+      return controls;
     }
 
     async function load(edition, requested) {
@@ -67,7 +102,7 @@
           if (record.authors.length) row.append(element('p', record.authors.join(', '), 'art-mini-meta'));
           const metadata = [record.year, record.doi ? 'DOI ' + record.doi : null].filter(value => value != null).join(' · ');
           if (metadata) row.append(element('p', metadata, 'art-mini-meta'));
-          if (record.address) {
+          if (record.address && requested.navigation) {
             row.append(element('p', record.address, 'art-mini-meta'));
             const open = element('button', 'Open reference…', 'acs-text-button cursor-interaction');
             open.type = 'button';
@@ -76,16 +111,19 @@
               if (event.isTrusted && current(requested)) void dispatch({ kind: 'saved', ...editionArgs(edition), index: record.index });
             });
             row.append(open);
-          } else row.append(element('p', 'No supported public reference address.', 'art-mini-meta'));
+          } else if (requested.navigation) row.append(element('p', 'No supported public reference address.', 'art-mini-meta'));
+          if (record.doi && requested.citationVerification) row.append(citationAction(edition, requested, record));
           list.append(row);
         }
       } catch (error) { if (current(requested)) status.textContent = failure(error); }
     }
 
     return Object.freeze({
-      show(projectId, edition) {
-        scope = { projectId };
+      show(projectId, edition, { navigation, citationVerification }) {
+        scope = { projectId, navigation, citationVerification };
         surfaces.open('browser');
+        host.querySelector('[data-acs-address-form]').hidden = !navigation;
+        host.querySelector('#acs-browser-scope').hidden = !navigation;
         if (edition) void load(edition, scope);
       },
       hide() { scope = null; },

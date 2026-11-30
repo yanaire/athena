@@ -47,12 +47,14 @@ try {
   let selectedProjectId = null, selectedSessionId = null, active = null, runCount = 0, denyCancelOnce = false;
   let eventCallbackCount = 0, rejectBoardPin = false;
   let consentToBrowser = false;
+  let citationRequests = 0, startCitation;
+  const nextCitation = () => new Promise(resolve => { startCitation = resolve; });
   let startSearch;
   const nextSearch = () => new Promise(resolve => { startSearch = resolve; });
   const paperTitle = 'Measurement <method> & reproducibility';
   const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true,
     bot_registry: true, bot_direct: true, mention_routing: true, publications: true, reminderManagement: true, extensions: true, team_mode: true,
-    paperDiscovery: true, researchBoard: true, system_web_links: true };
+    paperDiscovery: true, researchBoard: true, system_web_links: true, citationVerification: true };
   const publishEdition = (project, name, version, text, meta = {}) => {
     const receipt = { project, name, version, media_type: 'text/plain', session: null, run: null,
       sha256: createHash('sha256').update(text).digest('hex'), size: Buffer.byteLength(text), ...meta };
@@ -179,6 +181,20 @@ try {
         assert.ok(edition && edition.receipt.sha256 === pin.sha256);
         if (command === 'native_browser_open') { assert.equal(pin.index, 0); return consentToBrowser; }
         return JSON.parse(edition.text).papers.map((paper, index) => ({ ...paper, index, authors: ['A. Researcher'], address: 'https://doi.org/' + paper.doi }));
+      }
+      case 'native_verify_citation': {
+        assert.equal(args.projectId, selectedProjectId);
+        const edition = publications.find(({ receipt }) => receipt.project === args.projectId && receipt.name === args.name && receipt.version === args.version);
+        assert.ok(edition && edition.receipt.sha256 === args.sha256);
+        assert.equal(args.doi, JSON.parse(edition.text).papers[0].doi);
+        const version = ++citationRequests;
+        if (version === 1) throw new Error('Crossref is temporarily unavailable.');
+        await new Promise(resolve => startCitation(resolve));
+        const status = 'metadata_difference';
+        const report = { schema_version: 1, source: edition.receipt, authority: 'Crossref', doi: args.doi,
+          comparison: { status, fields: { title: true, year: false, ordered_author_names: null }, claim_support_assessed: false } };
+        const receipt = publishEdition(args.projectId, 'citation-verification.json', version, JSON.stringify(report), { media_type: 'application/json' });
+        return { receipt, status };
       }
       case 'native_extension_snapshot':
         assert.equal(args.projectId, selectedProjectId);
@@ -551,14 +567,45 @@ try {
   await browserPanel.getByRole('button', { name: 'Save metadata edition…' }).click();
   await waitText(browserPanel, 'Metadata edition saved.');
   assert.deepEqual(commands.filter(([command]) => command === 'native_publication_save').at(-1), ['native_publication_save', paperPin]);
+  const checkCitation = browserPanel.getByRole('button', { name: 'Check DOI metadata with Crossref for ' + paperTitle });
+  await checkCitation.dispatchEvent('click');
+  assert.equal(citationRequests, 0);
+  await checkCitation.click();
+  await waitText(browserPanel, 'Crossref is temporarily unavailable.');
+  assert.equal(await browserPanel.getByRole('button', { name: 'Open citation report' }).count(), 0);
+  const citationPending = nextCitation();
+  await checkCitation.click();
+  const finishCitation = await citationPending;
+  await waitText(browserPanel, 'Checking DOI metadata with Crossref…');
+  assert.equal(await checkCitation.isEnabled(), false);
+  finishCitation();
+  await waitText(browserPanel, 'Metadata differences · Bibliographic metadata only');
+  assert.deepEqual(commands.filter(([command]) => command === 'native_verify_citation').at(-1),
+    ['native_verify_citation', { ...paperPin, doi: '10.1234/fixture' }]);
+  await browserPanel.getByRole('button', { name: 'Open citation report' }).click();
+  await waitText(paperPreview, 'Citation metadata verification');
+  await waitText(paperPreview, 'Crossref · Metadata differences');
+  await waitText(paperPreview, 'Year · Differs');
+  await waitText(paperPreview, 'Ordered author names · Unavailable');
+  await waitText(paperPreview, 'Scope · Bibliographic metadata only');
+  const reportReceipt = publications.find(({ receipt }) => receipt.name === 'citation-verification.json').receipt;
+  assert.deepEqual(commands.filter(([command]) => command === 'native_publication_read').at(-1),
+    ['native_publication_read', { projectId: selectedProjectId, name: reportReceipt.name, version: reportReceipt.version, sha256: reportReceipt.sha256 }]);
+  await results.getByRole('button', { name: 'Next page' }).click();
+  await results.getByRole('button', { name: 'Browse references from discovery-pubmed.json · v1' }).click();
   const browserAddress = browserPanel.getByRole('textbox', { name: 'DOI or public reference URL' });
   await browserAddress.fill('file:///private/record');
   await browserPanel.getByRole('button', { name: 'Open in system browser' }).click();
   await waitText(browserPanel, 'Enter a public DOI');
+  const abandonedCitation = nextCitation();
+  await checkCitation.click();
+  const finishAbandonedCitation = await abandonedCitation;
   await page.getByRole('button', { name: 'Signal lab', exact: true }).click();
   await waitText(transcript, 'Partial answer remains visible.');
+  finishAbandonedCitation();
   assert.equal(await browserAddress.inputValue(), '');
   assert.equal(await openSaved.count(), 0);
+  assert.equal(await browserPanel.getByRole('button', { name: 'Open citation report' }).count(), 0);
   await page.getByRole('button', { name: 'Control lab', exact: true }).click();
   await waitText(status, 'Local desktop engine');
   await browserPanel.getByRole('button', { name: 'Back to inspector' }).click();
@@ -723,7 +770,7 @@ try {
   await attachments.locator('canvas').waitFor({ state: 'visible' });
   assert.equal(await attachments.locator('img, .acm-chip-name a').count(), 0);
   assert.equal(await attachments.count(), 2);
-  console.log('Native desktop browser verified Team receipt replay, mentions, scoped publications, Paper discovery, the pinned research board, and project skills.');
+  console.log('Native desktop browser verified Team receipt replay, mentions, publications, Paper discovery, exact citation reports, the research board, and project skills.');
 } finally {
   await browser.close();
 }

@@ -3919,6 +3919,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     Number.isSafeInteger(entry.size) && entry.size >= 0;
   const discoveryEdition = entry => entry.media_type === 'application/json' &&
     /^discovery-(?:arxiv|crossref|europe-pmc|openalex|pubmed|semantic-scholar|unpaywall)\.json$/.test(entry.name);
+  const citationStatuses = new Map([['metadata_match', 'Metadata match'], ['partial_metadata_match', 'Partial metadata match'],
+    ['metadata_difference', 'Metadata differences'], ['not_found_at_crossref', 'DOI not found at Crossref']]);
+  const citationStatus = key => citationStatuses.get(key);
   function mount(host, { invoke, failure, onBrowse }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
@@ -3950,6 +3953,22 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const scopedEdition = pin => validEdition(pin, receipt.project);
       const box = element('section', null, 'ac-native-edition-outcome');
       const line = (label, result) => box.append(element('p', label + ' · ' + result));
+      if (receipt.name === 'citation-verification.json') {
+        const check = value.comparison;
+        const status = citationStatus(check?.status);
+        if (value.schema_version !== 1 || value.authority !== 'Crossref' || typeof value.doi !== 'string' ||
+          !scopedEdition(value.source) || !discoveryEdition(value.source) || !status || check.claim_support_assessed !== false) return null;
+        box.append(element('h3', 'Citation metadata verification'));
+        line('DOI', value.doi);
+        line('Saved discovery edition', editionTitle(value.source));
+        line('Crossref', status);
+        for (const [key, label] of [['title', 'Title'], ['year', 'Year'], ['ordered_author_names', 'Ordered author names']]) {
+          const matched = check.fields?.[key];
+          if (typeof matched === 'boolean' || matched === null) line(label, matched === null ? 'Unavailable' : matched ? 'Matches' : 'Differs');
+        }
+        line('Scope', 'Bibliographic metadata only');
+        return box;
+      }
       if (receipt.name === 'experiment-plan.json') {
         const plan = value.input;
         if (typeof plan?.goal !== 'string' || typeof plan.units !== 'string' ||
@@ -4213,7 +4232,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       hide() { active = false; }
     });
   }
-  window.AthenaNativeResults = Object.freeze({ mount, validEdition });
+  window.AthenaNativeResults = Object.freeze({ mount, validEdition, citationStatus });
 })();
 
 ;
@@ -4228,7 +4247,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return node;
   };
 
-  function mount(host, { invoke, failure, icons, currentProject, onClose, onSave }) {
+  function mount(host, { invoke, failure, icons, currentProject, onClose, onSave, onOpenEdition }) {
     let scope = null, dispatching = false;
     const surfaces = window.AthenaSurfaces.mount(host, { researchBrowser: true, icons, onClose });
     const slot = () => host.querySelector('[data-acs-references]');
@@ -4239,7 +4258,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     async function dispatch(target) {
       const requested = scope;
-      if (!current(requested) || dispatching) return;
+      if (!current(requested) || !requested.navigation || dispatching) return;
       dispatching = true;
       setStatus('Waiting for confirmation…');
       try {
@@ -4248,6 +4267,41 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       } catch (error) {
         if (current(requested)) setStatus(failure(error));
       } finally { dispatching = false; }
+    }
+
+    function citationAction(edition, requested, record) {
+      const controls = element('div');
+      const verify = element('button', 'Check DOI metadata with Crossref', 'acs-text-button cursor-interaction');
+      verify.type = 'button';
+      verify.setAttribute('aria-label', 'Check DOI metadata with Crossref for ' + record.title);
+      const status = element('p', '', 'art-mini-meta');
+      status.setAttribute('role', 'status');
+      const report = element('div');
+      verify.addEventListener('click', async event => {
+        if (!event.isTrusted || !current(requested) || verify.disabled) return;
+        verify.disabled = true;
+        status.textContent = 'Checking DOI metadata with Crossref…';
+        report.replaceChildren();
+        try {
+          const result = await invoke('verify_citation', { projectId: requested.projectId, ...editionArgs(edition), doi: record.doi });
+          if (!current(requested)) return;
+          const { validEdition, citationStatus } = window.AthenaNativeResults;
+          const label = citationStatus(result?.status);
+          if (!label || !validEdition(result?.receipt, requested.projectId) ||
+            result.receipt.name !== 'citation-verification.json' || result.receipt.media_type !== 'application/json') {
+            throw new Error('The desktop engine returned an invalid citation report.');
+          }
+          status.textContent = label + ' · Bibliographic metadata only';
+          const read = element('button', 'Open citation report', 'acs-text-button cursor-interaction');
+          read.type = 'button';
+          read.addEventListener('click', () => { if (current(requested)) onOpenEdition(result.receipt); });
+          report.append(read);
+        } catch (error) {
+          if (current(requested)) status.textContent = failure(error);
+        } finally { verify.disabled = false; }
+      });
+      controls.append(verify, status, report);
+      return controls;
     }
 
     async function load(edition, requested) {
@@ -4286,7 +4340,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           if (record.authors.length) row.append(element('p', record.authors.join(', '), 'art-mini-meta'));
           const metadata = [record.year, record.doi ? 'DOI ' + record.doi : null].filter(value => value != null).join(' · ');
           if (metadata) row.append(element('p', metadata, 'art-mini-meta'));
-          if (record.address) {
+          if (record.address && requested.navigation) {
             row.append(element('p', record.address, 'art-mini-meta'));
             const open = element('button', 'Open reference…', 'acs-text-button cursor-interaction');
             open.type = 'button';
@@ -4295,16 +4349,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               if (event.isTrusted && current(requested)) void dispatch({ kind: 'saved', ...editionArgs(edition), index: record.index });
             });
             row.append(open);
-          } else row.append(element('p', 'No supported public reference address.', 'art-mini-meta'));
+          } else if (requested.navigation) row.append(element('p', 'No supported public reference address.', 'art-mini-meta'));
+          if (record.doi && requested.citationVerification) row.append(citationAction(edition, requested, record));
           list.append(row);
         }
       } catch (error) { if (current(requested)) status.textContent = failure(error); }
     }
 
     return Object.freeze({
-      show(projectId, edition) {
-        scope = { projectId };
+      show(projectId, edition, { navigation, citationVerification }) {
+        scope = { projectId, navigation, citationVerification };
         surfaces.open('browser');
+        host.querySelector('[data-acs-address-form]').hidden = !navigation;
+        host.querySelector('#acs-browser-scope').hidden = !navigation;
         if (edition) void load(edition, scope);
       },
       hide() { scope = null; },
@@ -4657,6 +4714,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const pendingIcons = { querySelectorAll: selector => qa(selector + ':not(svg)') };
   const icons = () => window.lucide.createIcons({ root: pendingIcons, attrs: { 'aria-hidden': 'true' } });
   const capabilities = () => snapshot?.capabilities || {};
+  const browserCapabilities = () => ({
+    navigation: capabilities().system_web_links === true,
+    citationVerification: capabilities().citationVerification === true,
+  });
   const latest = () => binding?.projector.getState() || empty;
   const botProfile = botId => bots.find(bot => bot.id === botId);
   const teamAvailable = () => capabilities().team_mode === true;
@@ -4763,6 +4824,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     invoke, failure, icons, currentProject: () => project?.id,
     onClose: () => openPanel(browserReturnTab),
     onSave: (projectId, { name, version, sha256 }) => invoke('publication_save', { projectId, name, version, sha256 }),
+    onOpenEdition(edition) { openPanel('results'); results.openEdition(edition); },
   });
   const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), { invoke, failure, onBrowse: edition => openBrowser(null, edition) });
   const extensions = window.AthenaNativeExtensions.mount(root, {
@@ -4886,11 +4948,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
 
   function openBrowser(from, edition) {
-    if (isBlocked() || !project || capabilities().system_web_links !== true ||
+    const options = browserCapabilities();
+    if (isBlocked() || !project || !(options.navigation || edition && options.citationVerification) ||
       (edition && !window.AthenaNativeResults.validEdition(edition, project.id))) return;
     if (panelTab !== 'browser') browserReturnTab = panel.hidden ? 'tools' : panelTab;
     openPanel('browser', from);
-    browser.show(project.id, edition);
+    browser.show(project.id, edition, options);
   }
 
   function showDialog(kind) {
@@ -5201,7 +5264,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (panel.hidden || panelTab !== 'results') results.hide();
     if (panel.hidden) return;
     if (panelTab === 'results') {
-      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true, capabilities().system_web_links === true);
+      const { navigation, citationVerification } = browserCapabilities();
+      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true, navigation || citationVerification);
       return;
     }
     if (panelTab !== 'flow') return;
@@ -5354,7 +5418,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     project = nextProject;
     if (changedProject) {
       browser.clear();
-      if (project && capabilities().system_web_links === true && panelTab === 'browser' && !panel.hidden) browser.show(project.id);
+      if (panelTab === 'browser' && !panel.hidden) {
+        const options = browserCapabilities();
+        if (project && options.navigation) browser.show(project.id, null, options);
+        else openPanel(browserReturnTab);
+      }
     }
     if (changedProject && project && capabilities().bot_registry) void loadBots(project.id);
     if (binding?.loading && binding !== previous) void replay(binding);

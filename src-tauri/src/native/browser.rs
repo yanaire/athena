@@ -38,11 +38,11 @@ fn invalid_reference() -> EngineError {
     EngineError::new("invalid_public_reference", "Enter a public DOI, PubMed, PMC or arXiv reference without credentials or query parameters.")
 }
 
-fn selected_project(store: &DesktopStore, project: &str) -> Result<()> {
+pub(super) fn selected_project(store: &DesktopStore, project: &str) -> Result<()> {
     if store.selection()?.selected_project_id.as_deref() != Some(project) {
         return Err(EngineError::new(
             "browser_project_changed",
-            "Select this reference’s project before opening it.",
+            "Select this reference’s project before continuing.",
         ));
     }
     Ok(())
@@ -233,7 +233,10 @@ pub(crate) async fn native_browser_references(
             address: saved_address(&search.provider, &paper),
             title: paper.title.chars().take(1000).collect(),
             year: paper.year,
-            doi: paper.doi.filter(|value| doi(value).is_some()),
+            doi: paper
+                .doi
+                .as_deref()
+                .and_then(athena_research::discovery::doi),
             authors: paper
                 .authors
                 .into_iter()

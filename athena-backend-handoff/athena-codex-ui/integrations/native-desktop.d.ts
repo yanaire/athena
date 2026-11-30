@@ -22,6 +22,7 @@ export type NativeCapabilities = {
   readonly "bot_direct": boolean;
   readonly "bot_registry": boolean;
   readonly "cancellation": boolean;
+  readonly "citationVerification": boolean;
   readonly "descriptiveStats": boolean;
   readonly "extensions": boolean;
   readonly "mention_routing": boolean;

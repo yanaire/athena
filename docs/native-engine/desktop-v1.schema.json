@@ -97,6 +97,9 @@
         "cancellation": {
           "type": "boolean"
         },
+        "citationVerification": {
+          "type": "boolean"
+        },
         "descriptiveStats": {
           "type": "boolean"
         },
@@ -160,6 +163,7 @@
         "mention_routing",
         "paperDiscovery",
         "researchBoard",
+        "citationVerification",
         "publications",
         "system_web_links"
       ]

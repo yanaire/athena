@@ -8,6 +8,9 @@
     Number.isSafeInteger(entry.size) && entry.size >= 0;
   const discoveryEdition = entry => entry.media_type === 'application/json' &&
     /^discovery-(?:arxiv|crossref|europe-pmc|openalex|pubmed|semantic-scholar|unpaywall)\.json$/.test(entry.name);
+  const citationStatuses = new Map([['metadata_match', 'Metadata match'], ['partial_metadata_match', 'Partial metadata match'],
+    ['metadata_difference', 'Metadata differences'], ['not_found_at_crossref', 'DOI not found at Crossref']]);
+  const citationStatus = key => citationStatuses.get(key);
   function mount(host, { invoke, failure, onBrowse }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
@@ -39,6 +42,22 @@
       const scopedEdition = pin => validEdition(pin, receipt.project);
       const box = element('section', null, 'ac-native-edition-outcome');
       const line = (label, result) => box.append(element('p', label + ' · ' + result));
+      if (receipt.name === 'citation-verification.json') {
+        const check = value.comparison;
+        const status = citationStatus(check?.status);
+        if (value.schema_version !== 1 || value.authority !== 'Crossref' || typeof value.doi !== 'string' ||
+          !scopedEdition(value.source) || !discoveryEdition(value.source) || !status || check.claim_support_assessed !== false) return null;
+        box.append(element('h3', 'Citation metadata verification'));
+        line('DOI', value.doi);
+        line('Saved discovery edition', editionTitle(value.source));
+        line('Crossref', status);
+        for (const [key, label] of [['title', 'Title'], ['year', 'Year'], ['ordered_author_names', 'Ordered author names']]) {
+          const matched = check.fields?.[key];
+          if (typeof matched === 'boolean' || matched === null) line(label, matched === null ? 'Unavailable' : matched ? 'Matches' : 'Differs');
+        }
+        line('Scope', 'Bibliographic metadata only');
+        return box;
+      }
       if (receipt.name === 'experiment-plan.json') {
         const plan = value.input;
         if (typeof plan?.goal !== 'string' || typeof plan.units !== 'string' ||
@@ -302,5 +321,5 @@
       hide() { active = false; }
     });
   }
-  window.AthenaNativeResults = Object.freeze({ mount, validEdition });
+  window.AthenaNativeResults = Object.freeze({ mount, validEdition, citationStatus });
 })();

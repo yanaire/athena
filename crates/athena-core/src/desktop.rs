@@ -53,6 +53,8 @@ pub struct NativeCapabilities {
     pub paper_discovery: bool,
     #[serde(rename = "researchBoard")]
     pub research_board: bool,
+    #[serde(rename = "citationVerification")]
+    pub citation_verification: bool,
     pub publications: bool,
     pub system_web_links: bool,
 }

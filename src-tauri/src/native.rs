@@ -122,6 +122,7 @@ fn native_snapshot(selection: Selection) -> Snapshot {
             mention_routing: true,
             paper_discovery: true,
             research_board: true,
+            citation_verification: true,
             publications: true,
             system_web_links: browser::AVAILABLE,
         },
