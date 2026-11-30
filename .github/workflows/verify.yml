@@ -34,6 +34,16 @@ jobs:
         with:
           upload: never
           output: codeql-results
+      - name: Summarize findings by rule
+        run: |
+          python3 - <<'PY'
+          import collections, json, pathlib
+          counts = collections.Counter()
+          for report in pathlib.Path('codeql-results').glob('*.sarif'):
+              for run in json.loads(report.read_text())['runs']:
+                  counts.update(result['ruleId'] for result in run.get('results', []))
+          print(json.dumps({'reportedResults': sum(counts.values()), 'rules': dict(counts)}))
+          PY
       - name: Preserve the candidate scan for review
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
