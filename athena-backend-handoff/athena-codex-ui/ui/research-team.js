@@ -106,15 +106,48 @@
     return bots.find(b => b.id === 'data-analyst') || bots[0];
   }
 
-  function computeBotState(bot, snapshot) {
+  function getCapabilities(snapshot) {
+    if (typeof window.AthenaEngineAdapter?.resolveCapabilities === 'function') {
+      return window.AthenaEngineAdapter.resolveCapabilities(snapshot);
+    }
+    const runtime = snapshot?.mode === 'runtime';
+    return {
+      engineKind: runtime ? 'legacy-pi' : 'disconnected',
+      engineLabel: runtime ? 'Athena Host' : 'Disconnected preview',
+      connected: runtime,
+      singleAgent: runtime,
+      multiBotDelegation: runtime,
+      botRegistry: false,
+      mentionRouting: false,
+      steering: false,
+      approvals: Boolean(snapshot?.capabilities?.decideApproval),
+      numericTool: runtime,
+      mcp: runtime,
+      plugins: runtime,
+      skills: runtime,
+      browserLinks: runtime,
+      files: false,
+      device: false,
+      computerUse: false,
+      codeMode: false
+    };
+  }
+
+  function computeBotState(bot, snapshot, caps) {
     const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
     const runStatus = snapshot?.run?.status || 'idle';
     if (bot.id === 'chief') {
-      if (runStatus === 'running') return { status: 'working', label: 'Coordinating' };
-      if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting for approval' };
+      if (runStatus === 'running') return { status: 'working', label: caps?.multiBotDelegation ? 'Coordinating' : 'Running' };
+      if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting' };
       if (runStatus === 'failed') return { status: 'stopped', label: 'Needs attention' };
-      if (runStatus === 'succeeded' && tasks.length) return { status: 'done', label: 'Coordinated' };
+      if (runStatus === 'cancelled') return { status: 'stopped', label: 'Cancelled' };
+      if (runStatus === 'interrupted') return { status: 'stopped', label: 'Interrupted' };
+      if (runStatus === 'succeeded' && tasks.length) return { status: 'done', label: caps?.multiBotDelegation ? 'Coordinated' : 'Completed' };
       return { status: 'waiting', label: bot.caption };
+    }
+    // Per PR #40: On single-agent Native M1, never infer specialist bot execution from task titles.
+    if (caps?.engineKind === 'native-m1' && !caps.multiBotDelegation) {
+      return { status: 'waiting', label: 'Single-agent mode (M1)' };
     }
     const matching = tasks.filter(task => task.parentTaskId && matchBotForTask(task, BUILTIN_BOTS)?.id === bot.id);
     if (!matching.length) {
@@ -156,9 +189,12 @@
     let destroyed = false;
 
     const allBots = () => [...BUILTIN_BOTS, ...customBots];
+    const currentCaps = () => getCapabilities(lastSnapshot);
 
     function syncRootDataset() {
+      const caps = currentCaps();
       root.dataset.researchMode = mode;
+      root.dataset.engineKind = caps.engineKind;
       root.dataset.panelExpanded = String(expanded);
       if (activeBotId) root.dataset.activeBot = activeBotId;
       else delete root.dataset.activeBot;
@@ -166,20 +202,28 @@
 
     function renderModeSwitcher() {
       if (!modeHost) return;
+      const caps = currentCaps();
+      const singleOnly = caps.connected && !caps.multiBotDelegation;
+      const effectiveMode = singleOnly ? 'single' : mode;
       modeHost.innerHTML = '<label class="ac-sr-only" for="ac-mode-select">Execution mode</label>'
         + '<select id="ac-mode-select" class="art-mode-select cursor-interaction" aria-label="Execution mode">'
-        + MODES.map(m => '<option value="' + m.id + '"' + (m.id === mode ? ' selected' : '') + '>' + esc(m.label) + '</option>').join('')
+        + MODES.map(m => {
+          const unavailable = singleOnly && m.id !== 'single';
+          return '<option value="' + m.id + '"' + (m.id === effectiveMode ? ' selected' : '') + (unavailable ? ' disabled' : '') + '>'
+            + esc(m.label + (unavailable ? ' (multi-agent required)' : '')) + '</option>';
+        }).join('')
         + '</select>';
     }
 
     function renderSidebar() {
       if (!sidebarHost) return;
       const bots = allBots();
+      const caps = currentCaps();
       sidebarHost.innerHTML = '<div class="ac-sidebar-label art-team-heading"><span>Research Team</span>'
         + '<button type="button" class="ac-icon-button cursor-interaction" data-art-action="create-bot" aria-label="Create or configure research bot" title="Create or configure bot">' + icon('plus') + '</button></div>'
         + '<div class="art-bot-list" role="list" aria-label="Research bots">'
         + bots.map(bot => {
-          const st = computeBotState(bot, lastSnapshot);
+          const st = computeBotState(bot, lastSnapshot, caps);
           const selected = activeBotId === bot.id;
           return '<button type="button" role="listitem" class="art-bot-item cursor-interaction' + (selected ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '" aria-pressed="' + selected + '" title="' + esc(bot.name + ' · ' + st.label) + '">'
             + '<span class="art-bot-avatar">' + avatarHTML(bot, st.status, 24) + '</span>'
@@ -200,13 +244,18 @@
       }
       const bot = allBots().find(b => b.id === activeBotId);
       if (!bot) { activeBotId = null; directBanner.hidden = true; return; }
-      const st = computeBotState(bot, lastSnapshot);
-      const isRuntime = lastSnapshot?.mode === 'runtime';
+      const caps = currentCaps();
+      const st = computeBotState(bot, lastSnapshot, caps);
+      const routingNote = caps.mentionRouting
+        ? 'Direct routing active via connected host.'
+        : caps.connected
+          ? 'Display focus only · Bot routing is not connected yet; prompts are handled by Chief.'
+          : 'Local workspace preview · Bot routing requires a connected host.';
       directBanner.hidden = false;
       directBanner.innerHTML = '<div class="art-direct-inner">'
         + '<span class="art-bot-avatar">' + avatarHTML(bot, st.status, 26) + '</span>'
         + '<div class="art-direct-copy"><strong>Direct focus · ' + esc(bot.name) + '</strong>'
-        + '<small>' + esc(st.label) + (isRuntime ? ' · Messages route through the active host coordinator until backend Bot Registry & Mention Routing are enabled.' : ' · Local workspace preview') + '</small></div>'
+        + '<small>' + esc(st.label + ' · ' + routingNote) + '</small></div>'
         + '<div class="art-direct-actions">'
         + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="bot-settings">' + icon('sliders-horizontal') + '<span>Configure role</span></button>'
         + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="exit-direct">' + icon('users') + '<span>Team chat</span></button>'
@@ -217,11 +266,12 @@
     function renderTeamInspector() {
       if (!teamSlot) return;
       const snapshot = lastSnapshot || {};
+      const caps = currentCaps();
       const bots = allBots();
       const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
       const artifacts = Array.isArray(snapshot.artifacts) ? snapshot.artifacts : [];
       const approvals = (Array.isArray(snapshot.approvals) ? snapshot.approvals : []).filter(a => a.status === 'pending');
-      const botStates = bots.map(bot => ({ bot, state: computeBotState(bot, snapshot) }));
+      const botStates = bots.map(bot => ({ bot, state: computeBotState(bot, snapshot, caps) }));
       const runningCount = botStates.filter(entry => entry.state.status === 'working').length;
       const doneCount = tasks.filter(t => t.status === 'succeeded').length;
       const hasQuestion = Boolean(q('#ac-research-question') && !q('#ac-research-question').hidden);
@@ -232,7 +282,7 @@
       for (const task of tasks) {
         if (!task?.id || seenTasks.has(task.id)) continue;
         seenTasks.add(task.id);
-        const owner = matchBotForTask(task, BUILTIN_BOTS);
+        const owner = caps.engineKind === 'native-m1' ? BUILTIN_BOTS[0] : matchBotForTask(task, BUILTIN_BOTS);
         const title = window.AthenaActivityLabels?.task?.(task, tasks, 'Research task') || 'Research task';
         const taskArtifacts = artifacts.filter(a => a.taskId === task.id);
         collabRows.push({ task, owner, title, taskArtifacts });
@@ -240,7 +290,7 @@
 
       teamSlot.innerHTML = '<div class="art-inspector-scroll">'
         + '<section class="art-inspector-section">'
-        + '<header class="art-inspector-head"><div><h2>Research team</h2><p>' + bots.length + ' roles · ' + runningCount + ' active</p></div>'
+        + '<header class="art-inspector-head"><div><h2>Research team</h2><p>' + esc(caps.engineLabel) + ' · ' + bots.length + ' roles · ' + runningCount + ' active</p></div>'
         + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="create-bot">' + icon('plus') + '<span>Add bot</span></button></header>'
         + '<div class="art-team-cards">'
         + botStates.map(({ bot, state }) => '<button type="button" class="art-team-card cursor-interaction' + (activeBotId === bot.id ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '">'
@@ -260,7 +310,7 @@
             + (taskArtifacts.length ? '<div class="art-inline-files">' + taskArtifacts.map(a => '<button type="button" class="art-file-pill cursor-interaction" data-art-artifact="' + esc(a.id) + '" data-art-version="' + esc(a.version || '') + '">' + icon('file-text') + '<span>' + esc(a.file?.name || a.title || 'Result') + '</span></button>').join('') + '</div>' : '')
             + '</div><span class="art-status-pill" data-state="' + (task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting') + '">' + esc(task.status || 'recorded') + '</span></div>'
           ).join('') + '</div>'
-          : '<p class="art-empty-note">No delegated tasks in this session yet. Send a research prompt to see live coordination between Chief and specialist roles.</p>')
+          : '<p class="art-empty-note">No delegated tasks in this session yet. Send a research prompt to see live execution status.</p>')
         + (tasks.length ? '<p class="art-mini-meta">' + doneCount + ' / ' + tasks.length + ' recorded tasks complete</p>' : '')
         + '</section>'
 
@@ -281,20 +331,27 @@
 
     function renderToolsInspector() {
       if (!toolsSlot) return;
-      const runtime = lastSnapshot?.mode === 'runtime';
+      const caps = currentCaps();
+      const isNativeM1 = caps.engineKind === 'native-m1';
       const tools = [
-        { id: 'browser', label: 'Browser', icon: 'globe', status: runtime ? 'Web links only' : 'Preview', tone: 'warn', desc: 'Open HTTP(S) links in system browser or copy address. Agent browsing unavailable.', action: 'surface:browser' },
-        { id: 'files', label: 'Files', icon: 'files', status: runtime ? 'Unavailable' : 'Preview', tone: 'idle', desc: 'Workspace folder explorer is not connected. Use attachments, Knowledge, and Artifacts.', action: 'surface:files' },
-        { id: 'device', label: 'Device', icon: 'smartphone', status: 'Unavailable', tone: 'idle', desc: 'Device pairing and remote desktop control are not connected.', action: 'surface:device' },
-        { id: 'computer-use', label: 'Computer Use', icon: 'mouse-pointer-click', status: 'Not merged', tone: 'idle', desc: 'App-scoped desktop control is tracked separately (PR #28) and not active in this runtime.', action: 'none' },
-        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', status: 'Not merged', tone: 'idle', desc: 'Read-only JavaScript code mode is tracked separately (PR #31) and not active in this runtime.', action: 'none' },
-        { id: 'mcp', label: 'MCP Servers', icon: 'plug', status: 'Connected', tone: 'ok', desc: 'Built-in CSV/RC workers and approved Streamable HTTP external MCP servers.', action: 'settings:tools' },
-        { id: 'plugins', label: 'Plugins', icon: 'package', status: 'Connected', tone: 'ok', desc: 'Project-scoped declarative research packages and revisions.', action: 'settings:tools' },
-        { id: 'skills', label: 'Skills', icon: 'sparkles', status: 'Connected', tone: 'ok', desc: '12 version-pinned research skills selectable per project ($skill in composer).', action: 'settings:tools' }
+        ...(isNativeM1 ? [{
+          id: 'numeric-tool', label: 'Numeric Statistics Tool', icon: 'calculator',
+          status: caps.numericTool ? 'Enabled' : 'Disabled', tone: caps.numericTool ? 'ok' : 'idle',
+          desc: caps.activeModel ? 'Active model: ' + caps.activeModel + '. Produces structured tool receipts (not downloadable files).' : 'Bounded M1 numeric statistics tool.',
+          action: 'none'
+        }] : []),
+        { id: 'browser', label: 'Browser', icon: 'globe', status: caps.browserLinks ? 'Web links only' : isNativeM1 ? 'Unavailable on M1' : 'Preview', tone: caps.browserLinks ? 'warn' : 'idle', desc: 'Open HTTP(S) links in system browser or copy address. Agent browsing unavailable.', action: isNativeM1 ? 'none' : 'surface:browser' },
+        { id: 'files', label: 'Files', icon: 'files', status: caps.files ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : caps.connected ? 'Unavailable' : 'Preview', tone: caps.files ? 'ok' : 'idle', desc: 'Workspace folder explorer is not connected. Use attachments, Knowledge, and Artifacts.', action: isNativeM1 ? 'none' : 'surface:files' },
+        { id: 'device', label: 'Device', icon: 'smartphone', status: caps.device ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Unavailable', tone: caps.device ? 'ok' : 'idle', desc: 'Device pairing and remote desktop control are not connected.', action: isNativeM1 ? 'none' : 'surface:device' },
+        { id: 'computer-use', label: 'Computer Use', icon: 'mouse-pointer-click', status: caps.computerUse ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Not merged', tone: caps.computerUse ? 'ok' : 'idle', desc: 'App-scoped desktop control is tracked separately (PR #28) and not active in this runtime.', action: 'none' },
+        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', status: caps.codeMode ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Not merged', tone: caps.codeMode ? 'ok' : 'idle', desc: 'Read-only JavaScript code mode is tracked separately (PR #31) and not active in this runtime.', action: 'none' },
+        { id: 'mcp', label: 'MCP Servers', icon: 'plug', status: caps.mcp ? 'Connected' : 'Unavailable on M1', tone: caps.mcp ? 'ok' : 'idle', desc: caps.mcp ? 'Built-in CSV/RC workers and approved Streamable HTTP external MCP servers.' : 'Per-project MCP grants arrive in Native Engine M2.', action: caps.mcp ? 'settings:tools' : 'none' },
+        { id: 'plugins', label: 'Plugins', icon: 'package', status: caps.plugins ? 'Connected' : 'Unavailable on M1', tone: caps.plugins ? 'ok' : 'idle', desc: caps.plugins ? 'Project-scoped declarative research packages and revisions.' : 'Per-project plugin grants arrive in Native Engine M2.', action: caps.plugins ? 'settings:tools' : 'none' },
+        { id: 'skills', label: 'Skills', icon: 'sparkles', status: caps.skills ? 'Connected' : 'Unavailable on M1', tone: caps.skills ? 'ok' : 'idle', desc: caps.skills ? '12 version-pinned research skills selectable per project ($skill in composer).' : 'Per-project skill grants arrive in Native Engine M2.', action: caps.skills ? 'settings:tools' : 'none' }
       ];
 
       toolsSlot.innerHTML = '<div class="art-inspector-scroll">'
-        + '<header class="art-inspector-head"><div><h2>Research tools</h2><p>Connected capabilities and honest runtime boundaries.</p></div></header>'
+        + '<header class="art-inspector-head"><div><h2>Research tools</h2><p>' + esc(caps.engineLabel) + ' · capability-gated grants.</p></div></header>'
         + '<div class="art-tools-grid">'
         + tools.map(tool => '<button type="button" class="art-tool-card cursor-interaction" data-art-tool-nav="' + esc(tool.action) + '"' + (tool.action === 'none' ? ' disabled' : '') + '>'
           + '<span class="art-tool-icon">' + icon(tool.icon) + '</span>'
@@ -460,6 +517,8 @@
       update(snapshot) {
         if (destroyed) return;
         lastSnapshot = snapshot || {};
+        syncRootDataset();
+        renderModeSwitcher();
         renderSidebar();
         renderDirectBanner();
         renderTeamInspector();
@@ -470,6 +529,7 @@
         destroyed = true;
         controller.abort();
         delete root.dataset.researchMode;
+        delete root.dataset.engineKind;
         delete root.dataset.panelExpanded;
         delete root.dataset.activeBot;
         sidebarHost?.replaceChildren();
