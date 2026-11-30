@@ -41,3 +41,5 @@ A CLI skill can describe the host's pinned edition-read and literature-search co
 The CLI integration tests verify the legacy revision digest, Korean catalog search, the project approval and update lifecycle across process restarts, historical pin isolation, and rejection of external execution or permission fields. A fixture provider verifies the instructions and original tool list that reach project, directed, and isolated runs.
 
 A synthetic acceptance run exported the approved numeric method edition, installed and enabled it in a fresh native project, then loaded the exact pin in a fixture-backed CLI conversation. The native statistics tool returned a count of 3 and mean of 4 for the inputs 2, 4, and 6. [Recorded method and tool receipts](evidence/generated-method-extension.json).
+
+The native CLI also has a separate operator-approved Streamable HTTP registry. [Register and call an MCP tool](streamable-http-mcp.md).

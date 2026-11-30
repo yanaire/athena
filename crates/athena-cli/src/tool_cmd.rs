@@ -1,4 +1,6 @@
 //! Operator-approved input editions and the bundled native research tool worker.
+mod http_mcp;
+
 use super::write_json;
 use athena_core::EngineError;
 use athena_runtime::CancellationToken;
@@ -62,6 +64,11 @@ pub(super) enum AnalysisLanguage {
 
 #[derive(Subcommand)]
 pub(super) enum ToolCommand {
+    /// Register and invoke explicitly approved Streamable HTTP MCP tools.
+    Mcp {
+        #[command(subcommand)]
+        command: http_mcp::Command,
+    },
     /// List the bundled MCP identity and pinned read-only evidence contract.
     Catalog,
     /// Freeze a bounded local input as an immutable project edition.
@@ -170,6 +177,7 @@ fn signal_cancellation() -> (CancellationToken, tokio::task::JoinHandle<()>) {
 
 pub(super) async fn execute(command: ToolCommand) -> Result<(), EngineError> {
     match command {
+        ToolCommand::Mcp { command } => http_mcp::execute(command).await,
         ToolCommand::Catalog => {
             write_json(&json!({"mcp":[csv_catalog()],"read":[read_contract()]}))
         }

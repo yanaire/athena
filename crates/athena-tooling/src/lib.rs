@@ -4,6 +4,7 @@
 mod analysis;
 mod csv;
 mod engineering;
+pub mod http_mcp;
 mod matlab;
 mod mcp;
 
