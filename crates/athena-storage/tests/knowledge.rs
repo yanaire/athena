@@ -112,3 +112,36 @@ fn operator_notebooks_scope_sources_memory_and_pins_across_restart() {
         .is_empty());
     assert!(store.journal().project_memory("other").unwrap().is_empty());
 }
+
+#[test]
+fn archive_notebooks_are_read_only() {
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir().unwrap();
+    let store = DesktopStore::open(&dir.path().join("private/notebook.db"), None).unwrap();
+    store.create_project("p", "Lab").unwrap();
+    let tree=br#"{"type":"session","version":3,"cwd":"/project","id":"source","timestamp":"2025-02-01T00:00:00Z"}
+{"type":"message","message":{"role":"user","content":"sample"},"parentId":null,"id":"u","timestamp":"2025-02-01T01:00:00Z"}
+"#;
+    let digest = format!("{:x}", Sha256::digest(tree));
+    store.import_pi_tree("p", &digest, tree.as_slice()).unwrap();
+    let branch = &store
+        .import_pi_archive("p", "source", &digest)
+        .unwrap()
+        .branches[0];
+    store.select_session("p", &branch.session_id).unwrap();
+    assert!(store.knowledge("p", &branch.session_id, None).is_ok());
+    let failure = store
+        .change_knowledge(
+            "p",
+            &branch.session_id,
+            None,
+            Change::Memory {
+                expected: String::new(),
+                body: "blocked".into(),
+            },
+        )
+        .err()
+        .unwrap();
+    assert_eq!(failure.code, "pi_archive_read_only");
+    assert!(store.journal().project_memory("p").unwrap().is_empty());
+}

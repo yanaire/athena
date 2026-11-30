@@ -174,6 +174,9 @@ impl DesktopStore {
             source: Some(pin), ..
         } = &change
         {
+            // Validate the selected scope before reading source bytes. The write transaction
+            // checks it again in case the user switched conversations in the meantime.
+            scoped(&self.journal().state()?.db, project, session, bot)?;
             // Immutable published bytes must match their complete original receipt.
             if pin.project != project
                 || self.publication(project, &pin.name, pin.version)?.0 != *pin
