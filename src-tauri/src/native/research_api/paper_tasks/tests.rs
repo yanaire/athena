@@ -1,7 +1,7 @@
 use super::*;
 use crate::native::{
     open_test_store,
-    tests::{reply, request},
+    test_http::{reply, request},
 };
 use athena_providers::Ollama;
 use athena_research::{trial, writing};

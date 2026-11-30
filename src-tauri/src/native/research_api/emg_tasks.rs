@@ -440,21 +440,17 @@ mod tests {
     #[test]
     fn internal_worker_sessions_stay_out_of_public_replay_and_selection_after_reopening() {
         use crate::native::NativeHost;
-        use athena_providers::{ConfiguredProvider, Ollama};
-        use std::path::Path;
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("private/workspace.sqlite");
         let open = || {
-            let helper = cfg!(windows).then(|| {
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/windows-private-storage.exe")
-            });
-            NativeHost::with_provider(
+            NativeHost::open(
                 &db,
-                helper,
-                ConfiguredProvider::Ollama(Ollama::new("http://127.0.0.1:11434").unwrap()),
+                crate::native::test_storage_helper(),
+                "http://127.0.0.1:11434",
             )
             .unwrap()
         };
+
         let host = open();
         host.store.create_project("p", "Study").unwrap();
         host.store

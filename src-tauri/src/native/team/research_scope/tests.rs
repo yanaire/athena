@@ -1,15 +1,12 @@
 use super::*;
 use athena_storage::{BotDraft, BotRole};
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 fn fixture() -> (tempfile::TempDir, Arc<NativeHost>) {
     let directory = tempfile::tempdir().unwrap();
-    let helper = cfg!(windows).then(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/windows-private-storage.exe")
-    });
     let host = NativeHost::open(
         &directory.path().join("private/test.sqlite"),
-        helper,
+        crate::native::test_storage_helper(),
         "http://127.0.0.1:11434",
     )
     .unwrap();
