@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { captureInstalledWindow } from './capture-installed-window.mjs';
-import { controlledOllama, prepareRestartFixture, runWindowsNativeUi, verifyClosedDebugPort, webViewTestEnvironment } from './windows-native-ui-smoke.mjs';
+import { runNativeRestartPair, prepareRestartFixture, runWindowsNativeUi, verifyClosedDebugPort, webViewTestEnvironment } from './windows-native-ui-smoke.mjs';
 import { isolatedRuntimeEnvironment, resolveDesktopPlatform } from './desktop-platform.mjs';
 
 const exec = promisify(execFile);
@@ -101,15 +100,9 @@ async function closeWindow(pid) {
   }`, String(pid)], { timeout: 8000 });
 }
 
-// The native page subscribes, completes its Tauri capability handshake and
-// invokes list_models before it can ask Ollama for this catalog. A new
-// ephemeral listener per launch also distinguishes the restart from a retry.
-async function verifyNativeLaunch(home, database, launch) {
-  const provider = controlledOllama();
-  const catalog = createServer(provider.handle);
+async function verifyNativeLaunch(home, database, launch, endpoint, witness) {
   const profile = join(home, 'windows-native-webview-' + launch);
   let debugPort;
-  await new Promise((ready, reject) => catalog.once('error', reject).listen(0, '127.0.0.1', ready));
   let child;
   let stopped;
   let launchError;
@@ -117,18 +110,18 @@ async function verifyNativeLaunch(home, database, launch) {
     child = spawn(application, [], {
       cwd: home, stdio: ['ignore', 'ignore', 'inherit'],
       env: { ...isolatedRuntimeEnvironment(home), ...(!macOS && webViewTestEnvironment(profile)), ATHENA_DESKTOP_ENGINE: 'native',
-        ATHENA_NATIVE_DATA_DIR: database, ATHENA_OLLAMA_ENDPOINT: `http://127.0.0.1:${catalog.address().port}` },
+        ATHENA_NATIVE_DATA_DIR: database, ATHENA_OLLAMA_ENDPOINT: endpoint },
     });
     child.once('error', error => { launchError = error; });
     child.once('exit', (code, signal) => { stopped = { code, signal }; });
     await waitFor(() => {
       if (launchError) throw launchError;
       assert.ok(!stopped, 'Installed native host exited before model discovery.');
-      return provider.witness.models > 0;
+      return witness.models > 0;
     }, 45000, 'installed native WebView bootstrap and model catalog request');
     if (!macOS) {
       await runWindowsNativeUi({
-        launch, profile, pid: child.pid, powershell, waitFor, provider: provider.witness,
+        launch, profile, pid: child.pid, powershell, waitFor, provider: witness,
         evidence: process.env.ATHENA_RELEASE_EVIDENCE, onPort: port => { debugPort = port; },
       });
     }
@@ -138,7 +131,11 @@ async function verifyNativeLaunch(home, database, launch) {
     await recordIdle('native', launch, child.pid);
     await closeWindow(child.pid);
     assert.deepEqual(await waitFor(() => stopped, 18000, 'native host shutdown'), { code: 0, signal: null });
-    if (!macOS && launch === 1) await prepareRestartFixture(database);
+    if (!macOS) {
+      assert.equal(witness.chatRequests, launch === 1 ? 2 : 0, 'Unexpected inference requests during this native launch.');
+      if (launch === 1) await prepareRestartFixture(database);
+    }
+    console.log(JSON.stringify({nativeLaunch:launch, providerOrigin:endpoint, providerRequests:witness}));
     const store = new DatabaseSync(join(database, 'athena-core.sqlite'), { readOnly: true });
     try {
       assert.equal(store.prepare('PRAGMA quick_check').get().quick_check, 'ok');
@@ -152,8 +149,6 @@ async function verifyNativeLaunch(home, database, launch) {
       });
       await waitFor(() => stopped, 10000, 'isolated native host termination');
     }
-    catalog.closeAllConnections();
-    await new Promise(resolve => catalog.close(resolve));
     if (debugPort) await verifyClosedDebugPort(debugPort);
   }
 }
@@ -192,8 +187,8 @@ try {
   await waitFor(() => !alive(sidecarPid), 10000, 'the installed desktop sidecar to stop');
   console.log(`Installed desktop startup and shutdown verified (${platform} ${arch}, ${macOS ? ready.webview : `WebView2 ${ready.webview}`}).`);
   const nativeData = join(home, 'native workspace');
-  await verifyNativeLaunch(home, nativeData, 1);
-  await verifyNativeLaunch(home, nativeData, 2);
+  await runNativeRestartPair((launch, endpoint, witness) =>
+    verifyNativeLaunch(home, nativeData, launch, endpoint, witness));
   console.log(`Installed opt-in native WebView negotiated its Rust host, queried a loopback catalog, reopened its private SQLite database and quit cleanly twice (${platform} ${arch}).`);
 } finally {
   if (desktop?.pid && !exit) {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -22,10 +23,11 @@ export function webViewTestEnvironment(profile) {
 }
 
 export function controlledOllama() {
-  const witness = {models:0,shows:0,completed:0,held:0,disconnected:0};
+  const witness = {models:0,shows:0,chatRequests:0,completed:0,held:0,disconnected:0};
   const frame = (content,done) => JSON.stringify({model,created_at:new Date().toISOString(),message:{role:'assistant',content},done,
     ...(done ? {done_reason:'stop',prompt_eval_count:10,eval_count:8} : {})})+'\n';
   async function handle(request,response) {
+    if (request.method==='POST' && request.url==='/api/chat') witness.chatRequests++;
     if (request.method==='GET' && request.url==='/api/tags') {
       witness.models++;
       response.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({models:[{name:model,model}]}));
@@ -57,6 +59,24 @@ export function controlledOllama() {
     } else response.writeHead(422).end();
   }
   return {handle:(request,response)=>void handle(request,response).catch(()=>response.destroy()),witness};
+}
+
+// A selected model belongs to this provider origin. Keep its listener alive
+// across process restarts while capturing each launch's HTTP requests separately.
+export async function runNativeRestartPair(verifyLaunch) {
+  let provider = controlledOllama();
+  const server = createServer((request, response) => provider.handle(request, response));
+  await new Promise((ready, reject) => server.once('error', reject).listen(0, '127.0.0.1', ready));
+  try {
+    const endpoint = `http://127.0.0.1:${server.address().port}`;
+    await verifyLaunch(1, endpoint, provider.witness);
+    provider = controlledOllama();
+    await verifyLaunch(2, endpoint, provider.witness);
+  } finally {
+    const closed = new Promise(resolve => server.close(resolve));
+    server.closeAllConnections();
+    await closed;
+  }
 }
 
 async function debuggerAddress(profile, appPid, powershell, waitFor) {
@@ -108,6 +128,10 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
     const results = page.locator('#ac-workbench-slot');
     const transcript = page.locator('#ac-pi-transcript');
     const runState = state => page.waitForFunction(state=>document.querySelector('#athena-codex')?.dataset.runStatus===state,state);
+    const waitForSelectedModel = () => page.waitForFunction(tag => {
+      const select = document.querySelector('#ac-native-model');
+      return select && !select.disabled && [...select.options].some(option => option.value === tag) && select.value === tag;
+    }, model);
     const screenshot = async key => evidence && page.screenshot({path:join(evidence,'windows-native-'+key+'.png'),animations:'disabled'});
     async function create(kind,name) {
       await page.getByRole('button',{name:kind==='Project'?'Add project':'New conversation',exact:true}).click();
@@ -126,8 +150,7 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
       await create('Conversation','Windows native acceptance');
       const chooser=page.locator('#ac-native-model');
       await chooser.selectOption(model);
-      await page.waitForFunction(tag=>!document.querySelector('#ac-native-model')?.disabled &&
-        document.querySelector('#ac-native-model')?.value===tag,model);
+      await waitForSelectedModel();
       const mode=page.locator('#ac-mode-select');
       if (await mode.isEnabled()) await mode.selectOption('single');
       const prompt=page.getByRole('textbox',{name:'Research question or task'});
@@ -150,6 +173,7 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
     } else {
       await runState('cancelled');
       await transcript.getByText(answer,{exact:false}).first().waitFor();
+      await waitForSelectedModel();
       assert.equal(await page.locator('#ac-native-model').inputValue(),model);
       for (const bot of expectedRoster) await page.locator('[data-art-bot="'+bot+'"]').first().waitFor();
       await openResults();
@@ -171,7 +195,9 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
       const provenance=JSON.parse(await readFile(new URL('provenance.json',bytesDir),'utf8'));
       record.replayed=true; record.pdf={sha256:provenance.files['manuscript.pdf'].sha256,pages:3,secondPageInkPixels:ink,
         source:'Checked-in synthetic EMG report seeded as an immutable QA edition between launches'};
-      assert.equal(provider.completed+provider.held,0,'Replay must reopen stored messages without a new inference request');
+      assert.ok(provider.models > 0, 'Restart must discover the model catalog again');
+      assert.equal(provider.chatRequests,0,'Replay must reopen stored messages without a new inference request');
+      record.provider = {...provider};
     }
     if(evidence) await writeFile(join(evidence,'windows-native-ui-'+launch+'.json'),JSON.stringify(record,null,2)+'\n');
     console.log(JSON.stringify(record));

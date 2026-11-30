@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { runNativeRestartPair } from '../scripts/windows-native-ui-smoke.mjs';
 import { desktopBuildPlan } from '../scripts/build-desktop.mjs';
 import { detachMacOSImage, isolatedRuntimeEnvironment, macOSEjectTarget, macOSImageAttachment, resolveDesktopPlatform, runPackagingCommand } from '../scripts/desktop-platform.mjs';
 
@@ -251,4 +252,33 @@ test('Windows installer keeps per-user installation and an actual WebView2 insta
   assert.equal(icon.readUInt16LE(0), 0);
   assert.equal(icon.readUInt16LE(2), 1);
   assert.ok(icon.readUInt16LE(4) >= 6);
+});
+
+test('installed native restarts preserve the catalog origin and count each launch independently', async () => {
+  const origins = [];
+  const witnesses = [];
+  await runNativeRestartPair(async (launch, origin, witness) => {
+    origins.push(origin);
+    witnesses.push(witness);
+    assert.equal(witness.models, 0);
+    assert.equal(witness.chatRequests, 0);
+    const catalog = await (await fetch(origin + '/api/tags')).json();
+    const model = catalog.models[0].name;
+    assert.equal(witness.models, 1);
+    if (launch === 1) {
+      const response = await fetch(origin + '/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({ model, stream: true, messages: [{role:'user', content:'Reply with the installed acceptance phrase.'}] }),
+      });
+      assert.equal(response.status, 200);
+      await response.text();
+      // Even a rejected inference request must be counted if replay sends one.
+      const invalid = await fetch(origin + '/api/chat', {method:'POST', body:'{}'});
+      assert.equal(invalid.status, 400);
+      await invalid.text();
+    }
+  });
+  assert.equal(origins.length, 2);
+  assert.equal(origins[0], origins[1]);
+  assert.deepEqual(witnesses.map(w => [w.models, w.chatRequests, w.completed]), [[1, 2, 1], [1, 0, 0]]);
 });
