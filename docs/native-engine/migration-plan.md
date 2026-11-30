@@ -35,6 +35,27 @@ athena-native migration validate --snapshot "$staging_dir/workspace.backup.sqlit
 
 The command captures one committed SQLite view, including WAL changes from an active writer. It accepts the original workspace layout at `de1b590` and the subsequent layout with the `records_project_kind` lookup index. The captured file retains its original indexes. It checks the legacy schema and row counts against the captured view before publishing a standalone database. Validation checks the file digest, integrity and foreign keys. This step covers `workspace.sqlite` only. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
 
+### Import selected analysis results
+
+Download the desired result from the legacy Results view. Use the artifact ID from its download URI (`/api/artifacts/<session>/<artifact>`) and the original project ID. The source is a standalone, validated `workspace.sqlite` snapshot. The command reads the exported result from standard input and verifies its byte length and SHA-256 against the selected project, session, task, attempt and immutable artifact version. It supports completed UTF-8 analysis CSV, JSON, Markdown and `.txt` results up to 1 MiB. Executable scripts and credentials stay outside this transfer. SQLite record values are never interpreted as filesystem paths.
+
+```sh
+athena-native migration import-artifact --db "$native_db" \
+  --snapshot "$snapshot" --snapshot-sha256 "$snapshot_sha" \
+  --source-project "$legacy_project" --artifact-id "$artifact_id" --approve < "$exported_file"
+```
+
+The receipt identifies the original session and version and the destination publication. Results from the same snapshot and legacy project share an isolated native project with the original project name. A retry returns the same edition. Distinct selected results with the same name receive distinct native editions. The import leaves the current desktop selection in place. Select the imported project and open Results to inspect the publications.
+
+To undo an unused import, first select another project. This command removes all transferred editions for that source project and snapshot. It refuses the entire transaction if the imported project is selected, has native conversations, settings, notebooks, independent editions or other dependent records. The desktop may initialize its default team when the project is opened. These native profiles also prevent project removal. To exercise immediate rollback, inspect the import receipt before opening the project. The original legacy workspace, its snapshot and exported files remain available.
+
+```sh
+athena-native migration undo-artifact-project --db "$native_db" \
+  --snapshot-sha256 "$snapshot_sha" --source-project "$legacy_project" --approve
+```
+
+The acceptance script uses the original Node `Storage` and `AnalysisFiles` APIs and the release CLI. Run `node scripts/accept-legacy-artifact.mjs target/release/athena-native` to reproduce the transfer, digest checks, limited undo and retained source data. [Acceptance receipt](evidence/legacy-analysis-artifact.json)
+
 ### Recover a pinned Pi session tree
 
 The operator selects a backed-up Pi v3 JSONL file, its recorded SHA-256 and the destination project. The native CLI imports its original bytes in a single transaction and records its entry, message and leaf counts. Invalid digests, duplicate entry IDs, missing parents and unsupported versions fail before publication. Each project has a private recovery table. The raw tree can include model reasoning and extension metadata and has no publication or chat endpoint.

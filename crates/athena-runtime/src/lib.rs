@@ -272,7 +272,11 @@ async fn run_internal(
             )?
         }
         Actor::Chief(_) | Actor::Team(_) => {
-            store.preflight_pi_continuation(input.session, input.prompt, limits.max_context_bytes)?;
+            store.preflight_pi_continuation(
+                input.session,
+                input.prompt,
+                limits.max_context_bytes,
+            )?;
             store.begin_run(input.session, input.run, input.prompt)?
         }
     };

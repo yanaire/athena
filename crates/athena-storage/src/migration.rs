@@ -1,5 +1,6 @@
 //! Read-only capture and verification of the legacy workspace SQLite database.
 
+pub mod artifact;
 pub(crate) mod pi_archive;
 pub mod pi_tree;
 
@@ -241,6 +242,13 @@ fn copy_database(source: &Connection, output: &mut Connection) -> Result<()> {
 }
 
 fn inspect_snapshot(path: &Path) -> Result<Receipt> {
+    inspect_snapshot_with(path, |_, receipt| Ok(receipt))
+}
+
+fn inspect_snapshot_with<T>(
+    path: &Path,
+    read: impl FnOnce(&Connection, Receipt) -> Result<T>,
+) -> Result<T> {
     let path = sqlite_file(path)?;
     check_sidecars(&path, false)?;
     let mut db = Connection::open_with_flags(&path, read_flags()).map_err(sql_error)?;
@@ -267,13 +275,16 @@ fn inspect_snapshot(path: &Path) -> Result<Receipt> {
 
     // Hash these bytes while the read transaction excludes SQLite writers.
     let (sha256, bytes) = digest(File::open(&path).map_err(io_error)?)?;
-    Ok(Receipt {
-        format: FORMAT,
-        version: 1,
-        sha256,
-        bytes,
-        schema,
-    })
+    read(
+        &tx,
+        Receipt {
+            format: FORMAT,
+            version: 1,
+            sha256,
+            bytes,
+            schema,
+        },
+    )
 }
 
 fn digest(mut file: impl Read) -> Result<(String, u64)> {

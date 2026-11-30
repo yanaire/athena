@@ -5,6 +5,32 @@ use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub enum MigrationCommand {
+    /// Import one selected legacy analysis result. Supply its original downloaded bytes on stdin.
+    ImportArtifact {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        snapshot_sha256: String,
+        #[arg(long)]
+        source_project: String,
+        #[arg(long)]
+        artifact_id: String,
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Remove all imported editions from a still-unused isolated import project.
+    UndoArtifactProject {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        snapshot_sha256: String,
+        #[arg(long)]
+        source_project: String,
+        #[arg(long)]
+        approve: bool,
+    },
     /// Copy committed legacy workspace records into a fresh standalone database.
     Snapshot {
         /// Existing legacy workspace.sqlite.
@@ -101,6 +127,44 @@ pub enum MigrationCommand {
 
 pub fn execute(command: MigrationCommand) -> Result<(), EngineError> {
     let receipt = match command {
+        MigrationCommand::ImportArtifact {
+            db,
+            snapshot,
+            snapshot_sha256,
+            source_project,
+            artifact_id,
+            approve,
+        } => {
+            if !approve {
+                return Err(EngineError::new(
+                    "legacy_import_approval_required",
+                    "Approve importing the selected legacy result.",
+                ));
+            }
+            return super::write_json(&DesktopStore::open(&db, None)?.import_legacy_artifact(
+                &snapshot,
+                &snapshot_sha256,
+                &source_project,
+                &artifact_id,
+                std::io::stdin().lock(),
+            )?);
+        }
+        MigrationCommand::UndoArtifactProject {
+            db,
+            snapshot_sha256,
+            source_project,
+            approve,
+        } => {
+            if !approve {
+                return Err(EngineError::new(
+                    "legacy_import_approval_required",
+                    "Approve removing the unused imported project and its imported editions.",
+                ));
+            }
+            let project = DesktopStore::open_existing(&db)?
+                .undo_legacy_artifact_project(&source_project, &snapshot_sha256)?;
+            return super::write_json(&serde_json::json!({"removedProject":project}));
+        }
         MigrationCommand::ImportPiTree {
             db,
             project,

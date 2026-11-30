@@ -330,6 +330,14 @@ jobs:
         run: cargo +1.99.1 test --locked --workspace
       - name: Build the release engine
         run: cargo +1.99.1 build --locked --release --workspace
+      - name: Prepare Node for the original legacy analysis exporter
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+      - name: Verify scoped legacy result import and rollback
+        if: runner.os == 'Linux'
+        run: node scripts/accept-legacy-artifact.mjs target/release/athena-native
       - name: Stage the release storage helper
         if: runner.os == 'Windows'
         shell: pwsh
@@ -338,8 +346,27 @@ jobs:
       - name: Prepare the offline TeX compiler for candidate research acceptance
         if: runner.os == 'Linux' && github.head_ref == 'feat/athena-native-release-integration'
         run: |
-          # The export uses article.cls and the built-in picture environment.
-          # Fall back to a second signed Ubuntu mirror when the runner's regional mirror is down.
+          if command -v pdflatex && kpsewhich article.cls; then exit 0; fi
+          # Stage the official TeX distribution in the runner temp directory when available.
+          # The asset digest comes directly from the named upstream release.
+          tiny="$RUNNER_TEMP/athena-tinytex"
+          mkdir -p "$tiny"
+          release=https://api.github.com/repos/rstudio/tinytex-releases/releases/tags/v2026.11
+          asset=TinyTeX-1-linux-x86_64.tar.xz
+          download=(curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 120)
+          if "${download[@]}" "$release" -o "$tiny/release.json" &&
+             digest=$(jq -er --arg name "$asset" '.assets[] | select(.name==$name) | .digest | select(test("^sha256:[a-f0-9]{64}$"))' "$tiny/release.json") &&
+             "${download[@]}" "https://github.com/rstudio/tinytex-releases/releases/download/v2026.11/$asset" -o "$tiny/$asset" &&
+             echo "${digest#sha256:}  $tiny/$asset" | sha256sum --check &&
+             tar -xJf "$tiny/$asset" -C "$tiny" --no-same-owner; then
+            for bin in "$tiny/TinyTeX/bin/x86_64-linux" "$tiny/.TinyTeX/bin/x86_64-linux"; do
+              if "$bin/pdflatex" --version && "$bin/kpsewhich" article.cls; then
+                echo "$bin" >> "$GITHUB_PATH"
+                exit 0
+              fi
+            done
+          fi
+          # The manuscript uses the base article class and picture environment.
           for mirror in https://archive.ubuntu.com/ubuntu https://mirrors.edge.kernel.org/ubuntu; do
             echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] $mirror noble main universe" > "$RUNNER_TEMP/athena-tex.list"
             apt_options=(-o "Dir::Etc::sourcelist=$RUNNER_TEMP/athena-tex.list" -o Dir::Etc::sourceparts=- -o Acquire::Retries=2)

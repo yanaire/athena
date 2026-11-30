@@ -55,7 +55,7 @@ fn invalid() -> EngineError {
     )
 }
 
-fn validate(edition: &Publication<'_>) -> Result<()> {
+pub(super) fn validate(edition: &Publication<'_>) -> Result<()> {
     let &Publication {
         name,
         media_type,

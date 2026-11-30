@@ -1,0 +1,39 @@
+{
+  "fixture": "Real Node Storage and AnalysisFiles in a temporary project",
+  "platform": "linux",
+  "node": "v24.22.3",
+  "nativeBinarySha256": "0e64dac2f4cdb93468fd8ac98ca7141cdd5837b07ca45749e9b196b957adf981",
+  "snapshotSha256": "6d4af8e1742e1ed196aecc199cd0feef8919c233eb9fd447fe5a9e13e66f03f6",
+  "artifactSha256": "25802913c42e4b27ffb63c02fd8d91abfc063aa7aace6bea2945e6bac6991e20",
+  "bytes": 38,
+  "nativeReceipt": {
+    "sourceProject": "instrument-study",
+    "sourceSession": "operator",
+    "artifactId": "e0aec921-4fa0-4a6c-8ce7-cbc0a856e16c",
+    "sourceVersion": "6fca4103-4d18-45cd-b5e4-f07911b6d911",
+    "snapshotSha256": "6d4af8e1742e1ed196aecc199cd0feef8919c233eb9fd447fe5a9e13e66f03f6",
+    "publication": {
+      "project": "legacy-project-f4ff827639082cc03ea4d64c6ce3951fd1623e1b4202109d54b108f434e85f15",
+      "name": "score.csv",
+      "version": 1,
+      "media_type": "text/csv",
+      "session": null,
+      "run": null,
+      "sha256": "25802913c42e4b27ffb63c02fd8d91abfc063aa7aace6bea2945e6bac6991e20",
+      "size": 38
+    }
+  },
+  "checks": [
+    "approval",
+    "wrong project",
+    "wrong file",
+    "wrong snapshot",
+    "repeat import",
+    "byte-exact native publication",
+    "two selected results with the same name",
+    "unused project undo",
+    "repeat after undo",
+    "refuse undo with native session",
+    "source snapshot and original download retained"
+  ]
+}
