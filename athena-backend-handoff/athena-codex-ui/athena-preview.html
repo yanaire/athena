@@ -5032,6 +5032,500 @@ html[data-athena-theme="dark"] body {
   color: var(--ac-text-secondary, var(--ac-muted));
 }
 
+/* U4: Hyra 2.0 Research Workspace styles */
+#athena-codex .ahy-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--ac-text);
+}
+
+#athena-codex .ahy-header {
+  padding: 12px 14px 8px;
+  border-bottom: 1px solid var(--ac-line);
+}
+
+#athena-codex .ahy-header h2 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+#athena-codex .ahy-header p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ahy-subtabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  overflow-x: auto;
+}
+
+#athena-codex .ahy-subtab {
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--ac-radius-sm, 6px);
+  background: transparent;
+  color: var(--ac-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#athena-codex .ahy-subtab:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+
+#athena-codex .ahy-subtab.is-active {
+  background: var(--ac-surface);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+}
+
+#athena-codex .ahy-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px 20px;
+}
+
+#athena-codex .ahy-section {
+  display: grid;
+  gap: 12px;
+}
+
+#athena-codex .ahy-control-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#athena-codex .ahy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-border);
+  background: var(--ac-button-bg);
+  color: var(--ac-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#athena-codex .ahy-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+#athena-codex .ahy-btn:hover:not(:disabled) {
+  background: var(--ac-button-hover);
+}
+
+#athena-codex .ahy-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+#athena-codex .ahy-btn-primary {
+  background: var(--ac-button-primary-bg);
+  color: var(--ac-button-primary-text);
+  border-color: transparent;
+}
+
+#athena-codex .ahy-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+#athena-codex .ahy-kpi {
+  padding: 8px 10px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+#athena-codex .ahy-kpi span {
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ahy-kpi strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+
+#athena-codex .ahy-card {
+  padding: 11px 12px;
+  border-radius: var(--ac-radius-md, 8px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+  display: grid;
+  gap: 8px;
+}
+
+#athena-codex .ahy-card h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#athena-codex .ahy-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ac-text-secondary, var(--ac-text));
+}
+
+#athena-codex .ahy-note {
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ahy-empty {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+  padding: 8px 0;
+}
+
+#athena-codex .ahy-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+#athena-codex .ahy-tree li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: var(--ac-radius-sm, 6px);
+  background: var(--ac-surface-subtle);
+  border: 1px solid var(--ac-line);
+  font-size: 11.5px;
+}
+
+#athena-codex .ahy-tree strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+#athena-codex .ahy-tier {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--ac-status-idle-bg);
+  color: var(--ac-status-idle);
+  flex-shrink: 0;
+}
+
+#athena-codex .ahy-tier[data-tier="independent"] {
+  background: var(--ac-status-ok-bg);
+  color: var(--ac-status-ok);
+}
+
+#athena-codex .ahy-status {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ahy-status[data-status="succeeded"] { color: var(--ac-status-ok); }
+#athena-codex .ahy-status[data-status="running"] { color: var(--ac-status-run); }
+#athena-codex .ahy-status[data-status="failed"] { color: var(--ac-status-err); }
+
+#athena-codex .ahy-table-wrap {
+  overflow-x: auto;
+}
+
+#athena-codex .ahy-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+#athena-codex .ahy-table th,
+#athena-codex .ahy-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ac-line);
+  text-align: left;
+}
+
+#athena-codex .ahy-table th {
+  font-size: 10.5px;
+  color: var(--ac-muted);
+  font-weight: 600;
+}
+
+#athena-codex .ahy-link {
+  border: 0;
+  background: none;
+  color: var(--ac-accent);
+  padding: 0;
+  font-size: 11.5px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+#athena-codex .ahy-books-toolbar {
+  display: flex;
+  gap: 6px;
+}
+
+#athena-codex .ahy-search {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-input-border);
+  background: var(--ac-input-bg);
+  color: var(--ac-text);
+  font-size: 12px;
+}
+
+#athena-codex .ahy-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#athena-codex .ahy-pill {
+  padding: 3px 8px;
+  border-radius: var(--ac-radius-xs, 4px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#athena-codex .ahy-pill.is-active {
+  background: var(--ac-surface-active);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+  font-weight: 500;
+}
+
+#athena-codex .ahy-book-list {
+  display: grid;
+  gap: 6px;
+}
+
+#athena-codex .ahy-book-item {
+  padding: 8px 10px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  display: grid;
+  gap: 4px;
+}
+
+#athena-codex .ahy-book-item > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#athena-codex .ahy-book-item strong {
+  font-size: 12px;
+}
+
+#athena-codex .ahy-book-item p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ac-muted);
+}
+
+/* U5: PaperOrchestra 10-Stage Pipeline & 3-Pane Manuscript Studio styles */
+#athena-codex .aps-studio {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--ac-radius-md, 8px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  display: grid;
+  gap: 10px;
+}
+
+#athena-codex .aps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#athena-codex .aps-head h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+
+#athena-codex .aps-head p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .aps-studio-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-border);
+  background: var(--ac-button-bg);
+  color: var(--ac-text);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#athena-codex .aps-studio-toggle svg {
+  width: 13px;
+  height: 13px;
+}
+
+#athena-codex .aps-stages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+#athena-codex .aps-stage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: var(--ac-radius-xs, 4px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+  font-size: 11px;
+  color: var(--ac-text-secondary, var(--ac-muted));
+}
+
+#athena-codex .aps-stage[data-state="done"] {
+  border-color: var(--ac-status-ok);
+  background: var(--ac-status-ok-bg);
+  color: var(--ac-status-ok);
+}
+
+#athena-codex .aps-stage[data-state="tex-only"] {
+  border-color: var(--ac-status-warn);
+  background: var(--ac-status-warn-bg);
+  color: var(--ac-status-warn);
+}
+
+#athena-codex .aps-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ac-surface-subtle);
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+#athena-codex .aps-discovery summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ac-text);
+  cursor: pointer;
+}
+
+#athena-codex .aps-discovery summary svg {
+  width: 13px;
+  height: 13px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .aps-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 8px;
+}
+
+#athena-codex .aps-provider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: var(--ac-radius-xs, 4px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+  font-size: 11px;
+}
+
+#athena-codex .aps-provider strong {
+  font-weight: 500;
+  color: var(--ac-text);
+}
+
+#athena-codex .aps-provider span {
+  font-size: 10px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .aps-provider[data-ok="true"] span {
+  color: var(--ac-status-ok);
+  font-weight: 600;
+}
+
+#athena-codex .aps-note {
+  margin: 7px 0 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ac-muted);
+}
+
+/* 3-Pane Expanded Manuscript IDE Layout */
+#athena-codex[data-manuscript-studio="true"] .ac-conversation {
+  display: none;
+}
+
+#athena-codex[data-manuscript-studio="true"] .ac-research-panel {
+  flex: 1 1 100%;
+  width: 100% !important;
+  max-width: none !important;
+}
+
+#athena-codex[data-manuscript-studio="true"] .aps-stages {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
 </style>
 </head>
 <body>
@@ -5149,6 +5643,7 @@ html[data-athena-theme="dark"] body {
         </nav>
         <div id="ac-inspector-team-slot" class="ac-inspector-slot" hidden></div>
         <div id="ac-inspector-tools-slot" class="ac-inspector-slot" hidden></div>
+        <div id="ac-inspector-hyra-slot" class="ac-inspector-slot" hidden></div>
         <div id="ac-surface-slot" class="ac-surface-slot"></div>
         <div id="ac-workbench-slot" class="ac-workbench-slot" hidden></div>
         <div id="ac-knowledge-slot" class="ac-knowledge-slot" hidden></div>
@@ -5174,6 +5669,7 @@ html[data-athena-theme="dark"] body {
           <button class="ac-button cursor-interaction" data-open="manuscript"><i data-lucide="file-pen-line" aria-hidden="true"></i>View linked manuscript</button>
         </section>
         <section class="ac-panel-body" id="ac-view-manuscript" role="tabpanel" aria-labelledby="ac-tab-manuscript" hidden>
+          <div id="ac-paper-studio-slot"></div>
           <section id="ac-research-flow" class="ac-paper-project" hidden aria-label="Research workflow">
             <div data-flow-body></div><p data-flow-notice role="status"></p>
           </section>
@@ -18166,6 +18662,357 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
 </script>
 <script>
+/* U4: Hyra 2.0 Research Workspace UI
+ * Visualizes Overall -> Mission -> Worker hierarchy, Experiment Comparison,
+ * Independent Verification (strictly separated from Author Self-Check),
+ * Research Books (Observation / Verified Knowledge / Convention / Methods / Evidence),
+ * and capability-gated Research Controls. Never fabricates backend state or mock runs.
+ */
+(() => {
+  'use strict';
+
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+  const icon = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
+
+  const SUBVIEWS = Object.freeze([
+    { id: 'board', label: 'Research Board' },
+    { id: 'experiments', label: 'Experiments' },
+    { id: 'verification', label: 'Verification' },
+    { id: 'books', label: 'Research Books' }
+  ]);
+
+  const BOOK_CATEGORIES = Object.freeze([
+    { id: 'all', label: 'All' },
+    { id: 'observation', label: 'Observation' },
+    { id: 'verified', label: 'Verified Knowledge' },
+    { id: 'convention', label: 'Convention' },
+    { id: 'methods', label: 'Research Methods' },
+    { id: 'evidence', label: 'Evidence' }
+  ]);
+
+  function mount(host, options = {}) {
+    if (!host) return null;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let activeTab = 'board';
+    let bookFilter = 'all';
+    let bookSearch = '';
+    let snapshot = options.getSnapshot?.() || {};
+    let destroyed = false;
+
+    function getCaps() {
+      return window.AthenaEngineAdapter?.resolveCapabilities
+        ? window.AthenaEngineAdapter.resolveCapabilities(snapshot)
+        : { engineKind: snapshot?.mode === 'runtime' ? 'legacy-pi' : 'disconnected', engineLabel: 'Athena Host', connected: snapshot?.mode === 'runtime', steering: false };
+    }
+
+    function renderBoard(caps) {
+      const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+      const artifacts = Array.isArray(snapshot?.artifacts) ? snapshot.artifacts : [];
+      const overall = tasks.filter(t => !t.parentTaskId);
+      const workers = tasks.filter(t => Boolean(t.parentTaskId));
+      const running = workers.filter(t => ['running', 'queued'].includes(t.status));
+      const completed = workers.filter(t => t.status === 'succeeded');
+      const failed = workers.filter(t => ['failed', 'timed_out'].includes(t.status));
+      const project = Array.isArray(snapshot?.projects) ? snapshot.projects.find(p => p.id === snapshot.projectId) : null;
+
+      return '<div class="ahy-section">'
+        + '<div class="ahy-control-bar" aria-label="Research controls">'
+        + '<button type="button" class="ahy-btn ahy-btn-primary cursor-interaction" data-ahy-action="open-flow">' + icon('workflow') + '<span>Inspect DAG</span></button>'
+        + '<button type="button" class="ahy-btn cursor-interaction" data-ahy-action="open-paper">' + icon('file-pen-line') + '<span>PaperOrchestra</span></button>'
+        + '<button type="button" class="ahy-btn" disabled title="Requires M4 Hyra Mission Scheduler & Steering API">' + icon('pause') + '<span>Pause Mission (M4)</span></button>'
+        + '<button type="button" class="ahy-btn" disabled title="Requires M4 Hard Budget Reservation">' + icon('gauge') + '<span>Token Budget (M4)</span></button>'
+        + '</div>'
+        + '<div class="ahy-kpi-grid">'
+        + '<div class="ahy-kpi"><span>Overall / Missions</span><strong>' + overall.length + '</strong></div>'
+        + '<div class="ahy-kpi"><span>Active Workers</span><strong>' + running.length + '</strong></div>'
+        + '<div class="ahy-kpi"><span>Completed</span><strong>' + completed.length + '</strong></div>'
+        + '<div class="ahy-kpi"><span>Failed / Attention</span><strong>' + failed.length + '</strong></div>'
+        + '</div>'
+        + '<article class="ahy-card">'
+        + '<h4>Research objective &amp; strategy</h4>'
+        + '<p>' + esc(project?.name ? 'Active project: ' + project.name + (project.researchWorkflow ? ' (Autonomous Research workflow enabled)' : ' (Standard research project)') : 'Connected session workspace · Send a research objective in chat to initialize an Overall -> Mission -> Worker run.') + '</p>'
+        + '<p class="ahy-note">Engine: <strong>' + esc(caps.engineLabel) + '</strong> · Steering &amp; iteration caps activate when the host advertises M4 Hyra capabilities.</p>'
+        + '</article>'
+        + '<article class="ahy-card">'
+        + '<h4>Overall → Mission → Worker hierarchy</h4>'
+        + (tasks.length
+          ? '<ul class="ahy-tree">' + tasks.slice(0, 10).map(t => {
+            const tier = !t.parentTaskId ? 'Overall' : /verif|review/i.test(String(t.title || t.role || '')) ? 'Independent Reviewer' : /mission/i.test(String(t.title || t.role || '')) ? 'Mission' : 'Worker';
+            const title = window.AthenaActivityLabels?.task?.(t, tasks, t.title || 'Task') || t.title || 'Task';
+            return '<li><span class="ahy-tier" data-tier="' + tier.toLowerCase().split(' ')[0] + '">' + esc(tier) + '</span><strong>' + esc(title) + '</strong><span class="ahy-status" data-status="' + esc(t.status || 'unknown') + '">' + esc(t.status || 'recorded') + '</span></li>';
+          }).join('') + '</ul>'
+          : '<p class="ahy-empty">No live Missions or Worker tasks recorded in this session yet.</p>')
+        + (artifacts.length ? '<p class="ahy-meta">' + artifacts.length + ' published session artifact(s) linked to this run.</p>' : '')
+        + '</article>'
+        + '</div>';
+    }
+
+    function renderExperiments() {
+      const artifacts = Array.isArray(snapshot?.artifacts) ? snapshot.artifacts : [];
+      const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+      const expTasks = tasks.filter(t => t.parentTaskId);
+      return '<div class="ahy-section">'
+        + '<article class="ahy-card">'
+        + '<h4>Experiment comparison workspace</h4>'
+        + '<p class="ahy-note">Compares recorded experimental conditions, inputs, outputs, and reproducibility status from actual host runs. Never fabricates unexecuted trials.</p>'
+        + (expTasks.length
+          ? '<div class="ahy-table-wrap"><table class="ahy-table"><thead><tr><th>Experiment / Worker</th><th>Status</th><th>Linked Outputs</th><th>Reproducibility</th></tr></thead><tbody>'
+            + expTasks.map(t => {
+              const title = window.AthenaActivityLabels?.task?.(t, tasks, t.title || 'Experiment') || 'Experiment';
+              const linked = artifacts.filter(a => a.taskId === t.id);
+              const repro = t.status === 'succeeded' ? 'Awaiting independent check' : t.status === 'failed' ? 'Failed run' : 'In progress';
+              return '<tr><td>' + esc(title) + '</td><td><span class="ahy-status" data-status="' + esc(t.status || 'unknown') + '">' + esc(t.status || 'recorded') + '</span></td><td>'
+                + (linked.length ? linked.map(a => '<button type="button" class="ahy-link" data-ahy-artifact="' + esc(a.id) + '">' + esc(a.file?.name || a.title || 'Artifact') + '</button>').join(', ') : '<span class="ahy-muted">Tool receipt / none</span>')
+                + '</td><td>' + esc(repro) + '</td></tr>';
+            }).join('') + '</tbody></table></div>'
+          : '<p class="ahy-empty">No experiment runs recorded in this session. Upload a dataset (CSV/circuit) and run an analysis in chat to compare trials here.</p>')
+        + '</article>'
+        + '</div>';
+    }
+
+    function renderVerification() {
+      const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+      const verifiers = tasks.filter(t => /verif|review|audit/i.test(String((t.role || '') + ' ' + (t.workerRole || '') + ' ' + (t.title || ''))));
+      return '<div class="ahy-section">'
+        + '<article class="ahy-card ahy-verify-policy">'
+        + '<h4>Independent Verification boundary</h4>'
+        + '<p>Athena separates <strong>Author Self-Check</strong> (an experimenter checking their own run) from <strong>Independent Verifier Reproduction</strong> (a separate verifier agent reproducing conditions independently). Verified facts require an explicit independent review receipt.</p>'
+        + '</article>'
+        + '<article class="ahy-card">'
+        + '<h4>Recorded verification runs</h4>'
+        + (verifiers.length
+          ? '<ul class="ahy-tree">' + verifiers.map(v => {
+            const title = window.AthenaActivityLabels?.task?.(v, tasks, v.title || 'Independent Verification') || 'Independent Verification';
+            return '<li><span class="ahy-tier" data-tier="independent">Independent Verifier</span><strong>' + esc(title) + '</strong><span class="ahy-status" data-status="' + esc(v.status || 'unknown') + '">' + esc(v.status || 'recorded') + '</span></li>';
+          }).join('') + '</ul>'
+          : '<p class="ahy-empty">No independent verification runs recorded in this session yet. Enable Research Workflow on a project or trigger Research Verifier to audit an experiment.</p>')
+        + '<div class="ahy-verify-actions">'
+        + '<button type="button" class="ahy-btn cursor-interaction" data-ahy-action="open-results">' + icon('file-check-2') + '<span>Open Results &amp; Review Receipts</span></button>'
+        + '</div>'
+        + '</article>'
+        + '</div>';
+    }
+
+    function renderBooks() {
+      const knowledgeState = options.getKnowledgeState?.() || {};
+      const items = Array.isArray(knowledgeState.items) ? knowledgeState.items : [];
+      const q = bookSearch.trim().toLocaleLowerCase();
+      const filtered = items.filter(item => {
+        const cat = item.bookCategory || (item.kind === 'documents' ? 'evidence' : item.kind === 'datasets' ? 'observation' : 'methods');
+        if (bookFilter !== 'all' && cat !== bookFilter) return false;
+        if (!q) return true;
+        return [item.title, item.description, item.format, cat].join(' ').toLocaleLowerCase().includes(q);
+      });
+
+      return '<div class="ahy-section">'
+        + '<div class="ahy-books-toolbar">'
+        + '<input type="search" class="ahy-search" data-ahy-book-search value="' + esc(bookSearch) + '" placeholder="Search Research Books (observations, verified knowledge, methods)…" aria-label="Search Research Books">'
+        + '<button type="button" class="ahy-btn cursor-interaction" data-ahy-action="open-knowledge">' + icon('library') + '<span>Manage in Knowledge</span></button>'
+        + '</div>'
+        + '<div class="ahy-filter-row" role="group" aria-label="Research Book category">'
+        + BOOK_CATEGORIES.map(c => '<button type="button" class="ahy-pill cursor-interaction' + (bookFilter === c.id ? ' is-active' : '') + '" data-ahy-book-cat="' + c.id + '" aria-pressed="' + (bookFilter === c.id) + '">' + esc(c.label) + '</button>').join('')
+        + '</div>'
+        + '<p class="ahy-note">Promoting an <strong>Observation</strong> to <strong>Verified Knowledge</strong> or <strong>Convention</strong> requires explicit human review &amp; approval (project-scoped isolation enforced).</p>'
+        + (filtered.length
+          ? '<div class="ahy-book-list">' + filtered.map(item => {
+            const cat = item.bookCategory || (item.kind === 'documents' ? 'Evidence' : item.kind === 'datasets' ? 'Observation' : 'Research Methods');
+            return '<article class="ahy-book-item"><div><strong>' + esc(item.title || 'Untitled entry') + '</strong><span class="ahy-tier" data-tier="book">' + esc(cat) + '</span></div><p>' + esc(item.description || 'Project-scoped record') + '</p></article>';
+          }).join('') + '</div>'
+          : '<p class="ahy-empty">No matching Research Book entries in the active project.</p>')
+        + '</div>';
+    }
+
+    function render() {
+      if (destroyed) return;
+      const caps = getCaps();
+      host.innerHTML = '<div class="ahy-shell">'
+        + '<header class="ahy-header"><div><h2>Hyra 2.0 Research Workspace</h2><p>Overall · Mission · Worker · Independent Verification · Research Books</p></div></header>'
+        + '<nav class="ahy-subtabs" role="tablist" aria-label="Hyra 2.0 sections">'
+        + SUBVIEWS.map(tab => '<button type="button" role="tab" class="ahy-subtab cursor-interaction' + (activeTab === tab.id ? ' is-active' : '') + '" data-ahy-tab="' + tab.id + '" aria-selected="' + (activeTab === tab.id) + '">' + esc(tab.label) + '</button>').join('')
+        + '</nav>'
+        + '<div class="ahy-body">'
+        + (activeTab === 'board' ? renderBoard(caps) : activeTab === 'experiments' ? renderExperiments() : activeTab === 'verification' ? renderVerification() : renderBooks())
+        + '</div></div>';
+      options.icons?.();
+    }
+
+    host.addEventListener('click', event => {
+      if (destroyed) return;
+      const tabBtn = event.target.closest('[data-ahy-tab]');
+      if (tabBtn) { activeTab = tabBtn.dataset.ahyTab; render(); return; }
+      const catBtn = event.target.closest('[data-ahy-book-cat]');
+      if (catBtn) { bookFilter = catBtn.dataset.ahyBookCat; render(); return; }
+      const artBtn = event.target.closest('[data-ahy-artifact]');
+      if (artBtn) { options.openArtifact?.(artBtn.dataset.ahyArtifact); return; }
+      const actBtn = event.target.closest('[data-ahy-action]');
+      if (actBtn) {
+        const act = actBtn.dataset.ahyAction;
+        if (act === 'open-flow') options.openFlow?.();
+        else if (act === 'open-paper') options.openPaper?.();
+        else if (act === 'open-results') options.openResults?.();
+        else if (act === 'open-knowledge') options.openKnowledge?.();
+      }
+    }, { signal });
+
+    host.addEventListener('input', event => {
+      if (destroyed) return;
+      if (event.target.matches('[data-ahy-book-search]')) {
+        bookSearch = event.target.value;
+        render();
+        const input = host.querySelector('[data-ahy-book-search]');
+        if (input) { input.focus(); input.setSelectionRange(bookSearch.length, bookSearch.length); }
+      }
+    }, { signal });
+
+    render();
+
+    return Object.freeze({
+      setTab(tab) { if (SUBVIEWS.some(t => t.id === tab)) { activeTab = tab; render(); } },
+      update(nextSnapshot) { snapshot = nextSnapshot || {}; render(); },
+      getState: () => ({ activeTab, bookFilter }),
+      destroy() { destroyed = true; controller.abort(); host.replaceChildren(); }
+    });
+  }
+
+  window.AthenaHyraWorkspace = Object.freeze({ mount, SUBVIEWS, BOOK_CATEGORIES });
+})();
+
+</script>
+<script>
+/* U5: Paper Discovery & PaperOrchestra 10-Stage Studio
+ * Renders the 10-stage PaperOrchestra pipeline, multi-provider literature
+ * capability banner (Crossref connected vs M5 target adapters), LaTeX vs PDF
+ * compilation distinction, and 3-pane expanded Manuscript IDE toggle.
+ */
+(() => {
+  'use strict';
+
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+  const icon = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
+
+  const STAGES = Object.freeze([
+    { id: 'materials', num: 1, label: 'Research Materials' },
+    { id: 'outline', num: 2, label: 'Outline' },
+    { id: 'literature', num: 3, label: 'Literature Review' },
+    { id: 'plotting', num: 4, label: 'Plotting' },
+    { id: 'writing', num: 5, label: 'Section Writing' },
+    { id: 'refinement', num: 6, label: 'Content Refinement' },
+    { id: 'citations', num: 7, label: 'Citation Verification' },
+    { id: 'review', num: 8, label: 'Independent Review' },
+    { id: 'latex', num: 9, label: 'LaTeX Compilation' },
+    { id: 'final', num: 10, label: 'Final Manuscript' }
+  ]);
+
+  const DISCOVERY_PROVIDERS = Object.freeze([
+    { id: 'crossref', label: 'Crossref', legacyStatus: 'Connected', nativeStatus: 'M5 Pending' },
+    { id: 'arxiv', label: 'arXiv', legacyStatus: 'DOI PDF only', nativeStatus: 'M5 Pending' },
+    { id: 'europe-pmc', label: 'Europe PMC', legacyStatus: 'DOI full-text', nativeStatus: 'M5 Pending' },
+    { id: 'semantic-scholar', label: 'Semantic Scholar', legacyStatus: 'M5 Pending', nativeStatus: 'M5 Pending' },
+    { id: 'openalex', label: 'OpenAlex', legacyStatus: 'M5 Pending', nativeStatus: 'M5 Pending' },
+    { id: 'pubmed', label: 'PubMed', legacyStatus: 'M5 Pending', nativeStatus: 'M5 Pending' },
+    { id: 'unpaywall', label: 'Unpaywall', legacyStatus: 'M5 Pending', nativeStatus: 'M5 Pending' }
+  ]);
+
+  function mount(host, options = {}) {
+    if (!host) return null;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let studioExpanded = false;
+    let snapshot = options.getSnapshot?.() || {};
+    let destroyed = false;
+
+    function resolveStageStates() {
+      const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+      const artifacts = Array.isArray(snapshot?.artifacts) ? snapshot.artifacts : [];
+      const textBlob = tasks.map(t => String(t.title || '') + ' ' + String(t.status || '')).join(' ').toLowerCase();
+      const hasOutline = /outline/.test(textBlob);
+      const hasLit = /literature|crossref|citation/.test(textBlob);
+      const hasPlot = /plot|chart|figure|csv|rc/.test(textBlob) || artifacts.length > 0;
+      const hasDraft = /write|manuscript|draft|section/.test(textBlob);
+      const hasReview = /review|verif/.test(textBlob);
+      const hasPdf = artifacts.some(a => /\.pdf$/i.test(String(a.file?.name || '')));
+      const hasTex = artifacts.some(a => /\.tex$/i.test(String(a.file?.name || '')));
+
+      return {
+        materials: artifacts.length > 0 || tasks.length > 0 ? 'done' : 'ready',
+        outline: hasOutline ? 'done' : 'ready',
+        literature: hasLit ? 'done' : 'ready',
+        plotting: hasPlot ? 'done' : 'ready',
+        writing: hasDraft ? 'done' : 'ready',
+        refinement: hasDraft && hasReview ? 'done' : 'ready',
+        citations: hasLit && hasReview ? 'done' : 'ready',
+        review: hasReview ? 'done' : 'ready',
+        latex: hasPdf ? 'done' : hasTex ? 'tex-only' : 'ready',
+        final: hasPdf && hasReview ? 'done' : 'ready',
+        hasPdf,
+        hasTex
+      };
+    }
+
+    function render() {
+      if (destroyed) return;
+      const caps = window.AthenaEngineAdapter?.resolveCapabilities
+        ? window.AthenaEngineAdapter.resolveCapabilities(snapshot)
+        : { engineKind: snapshot?.mode === 'runtime' ? 'legacy-pi' : 'disconnected' };
+      const isNative = caps.engineKind === 'native-m1';
+      const states = resolveStageStates();
+
+      host.innerHTML = '<div class="aps-studio">'
+        + '<div class="aps-head">'
+        + '<div><h3>PaperOrchestra Pipeline</h3><p>10-stage evidence-backed manuscript workflow · ' + (states.hasPdf ? 'PDF compiled' : states.hasTex ? 'LaTeX source generated (PDF not compiled)' : 'No compiled PDF yet') + '</p></div>'
+        + '<button type="button" class="aps-studio-toggle cursor-interaction" data-aps-action="toggle-studio" aria-pressed="' + studioExpanded + '">' + icon(studioExpanded ? 'minimize-2' : 'columns-3') + '<span>' + (studioExpanded ? 'Split Chat View' : '3-Pane IDE') + '</span></button>'
+        + '</div>'
+        + '<ol class="aps-stages" aria-label="PaperOrchestra 10 stages">'
+        + STAGES.map(s => '<li class="aps-stage" data-state="' + esc(states[s.id]) + '"><span class="aps-num">' + s.num + '</span><span>' + esc(s.label) + '</span></li>').join('')
+        + '</ol>'
+        + '<details class="aps-discovery">'
+        + '<summary class="cursor-interaction">' + icon('book-search') + '<span>Paper Discovery Adapters (Crossref active · M5 multi-source status)</span></summary>'
+        + '<div class="aps-provider-grid">'
+        + DISCOVERY_PROVIDERS.map(p => {
+          const st = isNative ? p.nativeStatus : p.legacyStatus;
+          const ok = st === 'Connected';
+          return '<div class="aps-provider" data-ok="' + ok + '"><strong>' + esc(p.label) + '</strong><span>' + esc(st) + '</span></div>';
+        }).join('')
+        + '</div>'
+        + '<p class="aps-note">Only retrieved bibliographic records with verified DOIs or provider IDs enter citations. Suggested search terms are kept separate from real results.</p>'
+        + '</details>'
+        + '</div>';
+      options.icons?.();
+    }
+
+    function setStudioExpanded(next) {
+      studioExpanded = Boolean(next);
+      options.onStudioToggle?.(studioExpanded);
+      render();
+    }
+
+    host.addEventListener('click', event => {
+      if (destroyed) return;
+      if (event.target.closest('[data-aps-action="toggle-studio"]')) {
+        setStudioExpanded(!studioExpanded);
+      }
+    }, { signal });
+
+    render();
+
+    return Object.freeze({
+      update(nextSnapshot) { snapshot = nextSnapshot || {}; render(); },
+      setStudioExpanded,
+      isStudioExpanded: () => studioExpanded,
+      destroy() { destroyed = true; setStudioExpanded(false); controller.abort(); host.replaceChildren(); }
+    });
+  }
+
+  window.AthenaPaperStudio = Object.freeze({ mount, STAGES, DISCOVERY_PROVIDERS });
+})();
+
+</script>
+<script>
 (()=>{'use strict';
  const root=document.getElementById('athena-codex');if(!root)return;
  const hosted=window.AthenaHosted===true||(/^https?:$/.test(window.location?.protocol||'')&&window.location?.pathname==='/');
@@ -18182,7 +19029,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
  const piManualTools=new Map(), sessionDrafts=new Map();
  let piTaskManagerSessionId=null;
  const failedDrafts=[];
- let paperPanel, researchFlow, researchTeam, commandPalette, shownResearchSession=null,currentResearchStage='';
+ let paperPanel, researchFlow, researchTeam, commandPalette, hyraWorkspace, paperStudio, shownResearchSession=null,currentResearchStage='';
  let researchQuestion, researchReplyId, researchReplyPending=false;
  let projectSignature='', activeProjectId='project-rc', activeDocumentId='research-note', requestedDocumentVersion=null, lifecyclePending=false, nativeSessionTransition=null;
  const activityHome=q('#aw-activity').parentElement,activityBefore=q('#aw-activity').nextElementSibling;
@@ -18260,15 +19107,21 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   q('#ac-research-panel').hidden=false;syncPanelToggle(true);
  }
  function selectSideView(view,title){
-  const slotMap={research:'#ac-research-slot',surface:'#ac-surface-slot',workbench:'#ac-workbench-slot',knowledge:'#ac-knowledge-slot',team:'#ac-inspector-team-slot',tools:'#ac-inspector-tools-slot'};
+  const slotMap={research:'#ac-research-slot',surface:'#ac-surface-slot',workbench:'#ac-workbench-slot',knowledge:'#ac-knowledge-slot',team:'#ac-inspector-team-slot',tools:'#ac-inspector-tools-slot',hyra:'#ac-inspector-hyra-slot'};
   const focusWillHide=Object.entries(slotMap).some(([key,sel])=>key!==view&&q(sel)?.contains(document.activeElement));
   state.sideView=view;root.dataset.sideView=view;q('#ac-research-panel').dataset.sideView=view;
+  if(view!=='research')paperStudio?.setStudioExpanded(false);
   for(const [key,sel] of Object.entries(slotMap)){const el=q(sel);if(el)el.hidden=view!==key;}
   q('#ac-side-title').textContent=title;
   q('#ac-knowledge-nav').setAttribute('aria-expanded',String(state.panelOpen&&view==='knowledge'));
   qa('.aw-side-nav [data-workspace-view]').forEach(button=>button.setAttribute('aria-pressed',String(view==='knowledge'?button.dataset.workspaceView==='knowledge':view==='workbench'&&button.dataset.workspaceView===state.workspaceView)));
   researchTeam?.syncInspectorTabs(view,state.workspaceView);
   return focusWillHide;
+ }
+ function openHyraWorkspace(tab='board',from=null){
+  showPanel(from);selectSideView('hyra','Hyra 2.0');
+  hyraWorkspace?.setTab(tab);hyraWorkspace?.update(workspaceStore?.getState());
+  layout?.refresh();overlay();announce('Hyra 2.0 research workspace opened.');
  }
  function openInspectorTab(tab,from=null){
   if(tab==='team'){showPanel(from);selectSideView('team','Team');researchTeam?.update(workspaceStore?.getState());layout?.refresh();overlay();announce('Team inspector opened.');return;}
@@ -18489,7 +19342,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
    if(!piSession)q('#ac-pi-session-status').textContent=snapshot.taskManagerConnected?'TaskManager connected · model session not connected':'Workspace service is not connected';
    if(snapshot.sessionBound===false){q('#ac-pi-session-status').textContent='Connect the model to this conversation';preservePendingSubmission('The selected conversation is no longer bound to the model connection.');if(piEngaged)resetPiActivity();}
   }
-  piView?.refresh();piManualView?.refresh();settings?.refresh?.();extensions?.setWorkspace();researchTeam?.update(snapshot);icons();
+  piView?.refresh();piManualView?.refresh();settings?.refresh?.();extensions?.setWorkspace();researchTeam?.update(snapshot);hyraWorkspace?.update(snapshot);paperStudio?.update(snapshot);icons();
  }
  function resolvedNewSessionModel(workspace,projectId){const projectModel=projectId===workspace.projectId?workspace.modelScopes?.projectDefault:workspace.projects.find(project=>project.id===projectId)?.defaultModel;return projectModel||connectionManager.getDefaultModel()||null;}
  function canCreateSession(){return !nativeSessionTransition&&Boolean(workspaceStore.getState().capabilities?.createSession||connectionManager.getState().capabilities.createSession||piRuntime.available('new_session'));}
@@ -19041,13 +19894,26 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   onBotsChange:bots=>composer.setTeamBots?.(bots)
  });
  if(researchTeam)composer.setTeamBots?.(researchTeam.getBots());
+ hyraWorkspace=window.AthenaHyraWorkspace?.mount(q('#ac-inspector-hyra-slot'),{
+  icons,getSnapshot:()=>workspaceStore?.getState(),
+  getKnowledgeState:()=>knowledge?.getState(),
+  openFlow:()=>openInspectorTab('flow'),
+  openPaper:()=>openPanel('manuscript'),
+  openResults:()=>openInspectorTab('results'),
+  openKnowledge:()=>openWorkspace('knowledge'),
+  openArtifact:id=>openWorkspace('artifacts',{artifactId:id})
+ });
+ paperStudio=window.AthenaPaperStudio?.mount(q('#ac-paper-studio-slot'),{
+  icons,getSnapshot:()=>workspaceStore?.getState(),
+  onStudioToggle:expanded=>{if(expanded)root.dataset.manuscriptStudio='true';else delete root.dataset.manuscriptStudio;layout?.refresh();overlay();}
+ });
  commandPalette=window.AthenaCommandPalette?.mount(root,{
   icons,getSnapshot:()=>workspaceStore?.getState(),
   getBots:()=>researchTeam?.getBots()||[],
   newResearch:()=>requestResearch(),
   newProject:()=>requestProject(),
   openInspectorTab:(tab)=>openInspectorTab(tab),
-  openHyraWorkspace:()=>openInspectorTab('results'),
+  openHyraWorkspace:()=>openHyraWorkspace('board'),
   openPaperStudio:()=>openPanel('manuscript'),
   openKnowledge:()=>openWorkspace('knowledge'),
   openSettings:(section)=>openSettings(section),
@@ -19066,7 +19932,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
  root.dispatchEvent(new CustomEvent('ac:settings-change',{detail:{settings:settings.getState(),key:'restore'}}));
  icons();panelTab('results');setArtifact('response');overlay();
  window.AthenaApp={
-  openPanel:(tab,artifact)=>openPanel(tab,artifact),openSurface:(id)=>openSurface(id),openWorkspace:(view,selection)=>openWorkspace(view,selection),openInspectorTab:(tab)=>openInspectorTab(tab),openCommandPalette:()=>commandPalette?.open(),closePanel:()=>closePanel(),openAgents:(id)=>openAgents(id),
+  openPanel:(tab,artifact)=>openPanel(tab,artifact),openSurface:(id)=>openSurface(id),openWorkspace:(view,selection)=>openWorkspace(view,selection),openInspectorTab:(tab)=>openInspectorTab(tab),openHyraWorkspace:(tab)=>openHyraWorkspace(tab),openCommandPalette:()=>commandPalette?.open(),closePanel:()=>closePanel(),openAgents:(id)=>openAgents(id),
   openApproval,startDemo:()=>workspaceStore.start(),pauseDemo:()=>workspaceStore.pause(),resumeDemo:()=>workspaceStore.resume(),cancelDemo:()=>workspaceStore.cancel(),retryTask:id=>workspaceStore.retryTask(id),resetDemo:()=>workspaceStore.reset(),setScenario:scenario=>workspaceStore.setScenario(scenario),
   handlePiEvent,attachPiSession,attachPiTransport:(transport,options={})=>attachPiSession(transport,{...options,mode:options.mode||transport.mode||'rpc'}),detachPiSession,resetPiActivity,previewPiActivity,
   attachTaskManager:adapter=>workspaceStore.attach(adapter),detachTaskManager:()=>workspaceStore.detach(),
@@ -19083,7 +19949,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   attachExtensions:adapter=>{extensionService=adapter||null;extensions?.setService(extensionService);extensions?.setWorkspace();workspaceViews?.setResearchService(extensionService);},
   openSettings,closeSettings:()=>settings?.close(),openModelPicker:(kind='model')=>chatModelPicker?.open(kind),
   getState:()=>({...state,piActivity:piActivity?.getState(),reply:reply.getState(),piConnected:Boolean(piSession),piRuntime:piRuntime?.getState(),piWorkbench:piWorkbench?.getState(),modelPicker:chatModelPicker?.getState(),workspace:workspaceStore?.getState(),workspaceView:workspaceViews?.getState(),knowledge:knowledge?.getState(),records:records?.getState(),connections:connectionManager?.getState(),models:modelSettings?.getState(),extensions:extensions?.getState(),approval:workspaceChrome?.getState(),settings:settings?.getState(),settingsOpen:Boolean(settings?.isOpen()),surface:surfaces?.getState(),layout:layout?.getState(),document:q('#ac-document-editor').value,prompt:composer.getValue(),researchMode:researchTeam?.getMode(),activeBot:researchTeam?.getActiveBot()?.id||null}),submit,search,
-  destroy(){appDestroyed=true;clearPiPreview();piSessionUnsubscribe?.();piSubscription?.();piRuntimeSubscription?.();piEventSubscription?.();workspaceOff?.();connectionOff?.();recordsOff?.();recordToolbar?.destroy();paperPanel?.destroy();researchFlow?.destroy();commandPalette?.destroy();researchTeam?.destroy();records?.destroy();connectionManager?.destroy();chatModelPicker?.destroy();piWorkbench?.destroy();piRuntime?.destroy();piManualView?.destroy();piManualTools.clear();piView?.destroy();piActivity?.destroy();workspaceChrome?.destroy();workspaceViews?.destroy();knowledge?.destroy();modelSettings?.destroy();providerProfiles?.destroy();extensions?.destroy();workspaceStore?.destroy();demoStore?.destroy();settings?.destroy();controller.abort();resize?.disconnect();layout?.destroy();surfaces?.destroy();clearTimeout(toastTimer);clearTimeout(reconcileTimer);composer.destroy();reply.destroy();taskList.destroy();command?.destroy();tooltips.destroy()}
+  destroy(){appDestroyed=true;delete root.dataset.manuscriptStudio;clearPiPreview();piSessionUnsubscribe?.();piSubscription?.();piRuntimeSubscription?.();piEventSubscription?.();workspaceOff?.();connectionOff?.();recordsOff?.();recordToolbar?.destroy();paperPanel?.destroy();researchFlow?.destroy();paperStudio?.destroy();hyraWorkspace?.destroy();commandPalette?.destroy();researchTeam?.destroy();records?.destroy();connectionManager?.destroy();chatModelPicker?.destroy();piWorkbench?.destroy();piRuntime?.destroy();piManualView?.destroy();piManualTools.clear();piView?.destroy();piActivity?.destroy();workspaceChrome?.destroy();workspaceViews?.destroy();knowledge?.destroy();modelSettings?.destroy();providerProfiles?.destroy();extensions?.destroy();workspaceStore?.destroy();demoStore?.destroy();settings?.destroy();controller.abort();resize?.disconnect();layout?.destroy();surfaces?.destroy();clearTimeout(toastTimer);clearTimeout(reconcileTimer);composer.destroy();reply.destroy();taskList.destroy();command?.destroy();tooltips.destroy()}
  };
  window.dispatchEvent(new CustomEvent('athena:ready'));
 })();

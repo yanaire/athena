@@ -1,0 +1,324 @@
+/* U4: Hyra 2.0 Research Workspace styles */
+#athena-codex .ahy-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--ac-text);
+}
+
+#athena-codex .ahy-header {
+  padding: 12px 14px 8px;
+  border-bottom: 1px solid var(--ac-line);
+}
+
+#athena-codex .ahy-header h2 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+#athena-codex .ahy-header p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ahy-subtabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  overflow-x: auto;
+}
+
+#athena-codex .ahy-subtab {
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--ac-radius-sm, 6px);
+  background: transparent;
+  color: var(--ac-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#athena-codex .ahy-subtab:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+
+#athena-codex .ahy-subtab.is-active {
+  background: var(--ac-surface);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+}
+
+#athena-codex .ahy-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px 20px;
+}
+
+#athena-codex .ahy-section {
+  display: grid;
+  gap: 12px;
+}
+
+#athena-codex .ahy-control-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#athena-codex .ahy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-border);
+  background: var(--ac-button-bg);
+  color: var(--ac-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#athena-codex .ahy-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+#athena-codex .ahy-btn:hover:not(:disabled) {
+  background: var(--ac-button-hover);
+}
+
+#athena-codex .ahy-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+#athena-codex .ahy-btn-primary {
+  background: var(--ac-button-primary-bg);
+  color: var(--ac-button-primary-text);
+  border-color: transparent;
+}
+
+#athena-codex .ahy-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+#athena-codex .ahy-kpi {
+  padding: 8px 10px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+#athena-codex .ahy-kpi span {
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ahy-kpi strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+
+#athena-codex .ahy-card {
+  padding: 11px 12px;
+  border-radius: var(--ac-radius-md, 8px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+  display: grid;
+  gap: 8px;
+}
+
+#athena-codex .ahy-card h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#athena-codex .ahy-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ac-text-secondary, var(--ac-text));
+}
+
+#athena-codex .ahy-note {
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ahy-empty {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+  padding: 8px 0;
+}
+
+#athena-codex .ahy-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+#athena-codex .ahy-tree li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: var(--ac-radius-sm, 6px);
+  background: var(--ac-surface-subtle);
+  border: 1px solid var(--ac-line);
+  font-size: 11.5px;
+}
+
+#athena-codex .ahy-tree strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+#athena-codex .ahy-tier {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--ac-status-idle-bg);
+  color: var(--ac-status-idle);
+  flex-shrink: 0;
+}
+
+#athena-codex .ahy-tier[data-tier="independent"] {
+  background: var(--ac-status-ok-bg);
+  color: var(--ac-status-ok);
+}
+
+#athena-codex .ahy-status {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ahy-status[data-status="succeeded"] { color: var(--ac-status-ok); }
+#athena-codex .ahy-status[data-status="running"] { color: var(--ac-status-run); }
+#athena-codex .ahy-status[data-status="failed"] { color: var(--ac-status-err); }
+
+#athena-codex .ahy-table-wrap {
+  overflow-x: auto;
+}
+
+#athena-codex .ahy-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+#athena-codex .ahy-table th,
+#athena-codex .ahy-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ac-line);
+  text-align: left;
+}
+
+#athena-codex .ahy-table th {
+  font-size: 10.5px;
+  color: var(--ac-muted);
+  font-weight: 600;
+}
+
+#athena-codex .ahy-link {
+  border: 0;
+  background: none;
+  color: var(--ac-accent);
+  padding: 0;
+  font-size: 11.5px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+#athena-codex .ahy-books-toolbar {
+  display: flex;
+  gap: 6px;
+}
+
+#athena-codex .ahy-search {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-input-border);
+  background: var(--ac-input-bg);
+  color: var(--ac-text);
+  font-size: 12px;
+}
+
+#athena-codex .ahy-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#athena-codex .ahy-pill {
+  padding: 3px 8px;
+  border-radius: var(--ac-radius-xs, 4px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#athena-codex .ahy-pill.is-active {
+  background: var(--ac-surface-active);
+  border-color: var(--ac-border);
+  color: var(--ac-text);
+  font-weight: 500;
+}
+
+#athena-codex .ahy-book-list {
+  display: grid;
+  gap: 6px;
+}
+
+#athena-codex .ahy-book-item {
+  padding: 8px 10px;
+  border-radius: var(--ac-radius-sm, 6px);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  display: grid;
+  gap: 4px;
+}
+
+#athena-codex .ahy-book-item > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#athena-codex .ahy-book-item strong {
+  font-size: 12px;
+}
+
+#athena-codex .ahy-book-item p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ac-muted);
+}
