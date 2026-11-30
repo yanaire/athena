@@ -83,7 +83,7 @@ try {
     assert.ok(seen.some(c=>c.name==='native_conversation_send' && c.args.prompt===question));
   }
   assert.ok(!seen.some(c=>c.name==='native_attachment_import'));
-  await input.fill('첨부 EMG 데이터를 분석하고 논문을 검색해 주세요.');
+  await input.fill('첨부 EMG 데이터를 분석하고 결과를 설명해 주세요. 관련 논문도 찾아주세요.');
   await input.press('Enter');
   await page.getByText('Dataset provenance',{exact:false}).waitFor();
   assert.ok(seen.some(c=>c.name==='native_attachment_import'&&c.args.sessionId===session));

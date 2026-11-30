@@ -6730,8 +6730,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const runActor = run => run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
   function asksForExplanation(value) {
+    // An explicit instruction to perform the work can be followed by a request
+    // to explain its results in the same Korean sentence.
+    if (/(?:분석|비교|검증|계산|측정)하고\s+(?:그\s*)?결과[를도]?\s*(?:설명|알려)/.test(value)) return false;
     return /^\s*(?:(?:please\s+)?(?:explain|define|describe)\b|(?:what|why|when|where|how)\b|(?:can|could|would)\s+you\s+(?:explain|describe|tell me)\b)/i.test(value) ||
-      /무엇|뭐(?:야|예요|에요|죠)|뭔가요|어떻게|(?:방법|원리|개념|차이|의미|뜻)(?:을|를|가|이|는)?\s*(?:설명|알려|뭐|무엇|궁금)|설명해/.test(value);
+      /무엇|뭐(?:야|예요|에요|죠)|뭔가요|어떻게|(?:방법|절차|원리|개념|차이|의미|뜻)(?:을|를|가|이|는)?\s*(?:설명|알려|뭐|무엇|궁금)|설명해/.test(value);
   }
   function isEmgRequest(value) {
     if (/^\/emg(?:\s|$)/i.test(value)) return true;
