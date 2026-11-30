@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod bot_cmd;
+mod engineering_cmd;
 mod migration_cmd;
 mod research_cmd;
 mod schedule_cmd;
@@ -140,6 +141,11 @@ enum Command {
     },
     /// Print JSON Schema for a native v1 event envelope.
     Schema,
+    /// Run an explicitly approved local engineering measurement.
+    Engineering {
+        #[command(subcommand)]
+        command: engineering_cmd::EngineeringCommand,
+    },
     /// Create and check a rollback copy of a legacy Athena workspace database.
     Migration {
         #[command(subcommand)]
@@ -212,6 +218,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
     };
     match cli.command {
         Command::Schema => write_json(&schemars::schema_for!(Event)),
+        Command::Engineering { command } => engineering_cmd::execute(command).await,
         Command::Migration { command } => migration_cmd::execute(command),
         Command::Schedule { command } => schedule_cmd::execute(command),
         Command::Research { command } => {

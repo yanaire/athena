@@ -184,7 +184,7 @@ fn installed(runtime: &Path, language: Language) -> Result<(PathBuf, PathBuf), E
     Ok((runtime, binary))
 }
 
-async fn bounded_stream(
+pub(crate) async fn bounded_stream(
     stream: impl AsyncRead + Unpin,
     cap: usize,
 ) -> Result<Vec<u8>, EngineError> {
@@ -197,7 +197,7 @@ async fn bounded_stream(
     if output.len() > cap {
         return Err(EngineError::new(
             "tool_output_limit",
-            "The WASI job exceeded a stream limit.",
+            "The tool process exceeded a stream limit.",
         ));
     }
     Ok(output)
