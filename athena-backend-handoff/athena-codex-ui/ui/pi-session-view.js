@@ -49,7 +49,7 @@
         q('.ap-tool-target').hidden = !presentation.detail;
         q('[data-ap-name]').textContent = tool.toolName;
         q('[data-ap-call-id]').textContent = tool.toolCallId || tool.id;
-        q('[data-ap-state]').textContent = ({ running: 'Running', queued: 'Waiting', succeeded: 'Complete', failed: 'Needs attention', stopped: 'Stopped' })[tool.status] || tool.status;
+        q('[data-ap-state]').textContent = ({ running: 'Running', queued: 'Waiting', succeeded: 'Complete', failed: 'Needs attention', stopped: 'Stopped', cancelled: 'Cancelled', interrupted: 'Interrupted' })[tool.status] || tool.status;
         if (tool.nativeReceipt) {
           const receipt = tool.nativeReceipt;
           q('[data-aw-diagnostics]').hidden = true;
@@ -68,7 +68,7 @@
             ? returned + ' of ' + receipt.members.length + ' delegated members returned a result.'
             : receipt.status === 'succeeded' && values.length && receipt.name === 'descriptive_stats'
             ? values.map(key => ({ count: 'Count', min: 'Minimum', max: 'Maximum', mean: 'Mean' })[key] + ' ' + receipt.result[key]).join(' · ')
-            : receipt.status === 'stopped' ? 'No completion receipt was recorded.'
+            : ['cancelled','interrupted','stopped'].includes(receipt.status) ? 'No completion receipt was recorded.'
               : receipt.status === 'failed' ? 'The tool reported a failure.'
                 : receipt.status === 'running' ? 'Waiting for a tool receipt…' : 'Tool completion recorded.';
           iconsChanged ||= isNew;

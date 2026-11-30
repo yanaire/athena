@@ -19,3 +19,8 @@ CREATE TABLE IF NOT EXISTS desktop_selection (
     project TEXT REFERENCES desktop_projects(id)
 ) STRICT;
 INSERT OR IGNORE INTO desktop_selection(singleton) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS desktop_model_bindings (
+    project TEXT PRIMARY KEY REFERENCES desktop_projects(id),
+    binding TEXT NOT NULL
+) STRICT;

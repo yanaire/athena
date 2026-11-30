@@ -1,7 +1,8 @@
 // Opens the packaged Tauri entry with a controlled invoke/listen boundary.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
 
 const frontend = new URL('../../../src-tauri/frontend/', import.meta.url);
@@ -10,7 +11,16 @@ const assets = new Map(await Promise.all([
   ['native.html', 'text/html'], ['native-assets/workspace.js', 'text/javascript'], ['native-assets/workspace.css', 'text/css']
 ].map(async ([name, type]) => ['/' + name, { type, bytes: await readFile(new URL(name, frontend)) }])));
 const entry = 'https://athena-native.test/native.html';
-const browser = await chromium.launch();
+const evidence = process.env.ATHENA_NATIVE_BROWSER_EVIDENCE;
+const captures = [];
+const browser = await chromium.launch(process.env.ATHENA_TEST_CHROMIUM ? { executablePath: process.env.ATHENA_TEST_CHROMIUM } : {});
+async function capture(page, name) {
+  if (!evidence) return;
+  await mkdir(evidence, { recursive: true });
+  const file = name + '.png';
+  const bytes = await page.screenshot({ path: join(evidence, file), animations: 'disabled' });
+  captures.push({ file, viewport: page.viewportSize(), sha256: createHash('sha256').update(bytes).digest('hex') });
+}
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   await page.route('https://athena-native.test/**', async route => {
@@ -283,6 +293,29 @@ try {
         Object.assign(bot, args.draft, { model, modelTools: model === 'Athena Stats', revision: bot.revision + 1 });
         return bot;
       }
+      case 'native_bot_open_session': {
+        const bot = botProfiles.find(item => item.project === args.projectId && item.id === args.botId);
+        assert.equal(bot?.revision, args.revision);
+        let session = sessions.find(item => item.projectId === args.projectId && item.botId === bot.id);
+        if (!session) {
+          session = { id: 'direct-' + bot.id, name: 'Chat with ' + bot.name, projectId: args.projectId, botId: bot.id };
+          sessions.push(session);
+          journals.set(session.id, []);
+        }
+        selectedSessionId = session.id;
+        return snapshot();
+      }
+      case 'native_conversation_send': {
+        sessionFor(args.projectId, args.sessionId);
+        const lead = args.scope.lead;
+        const bot = botProfiles.find(item => item.project === args.projectId && item.id === lead?.botId);
+        if (lead) assert.equal(bot?.revision, lead.revision);
+        assert.ok(args.scope.members.every(member => member.botId !== lead?.botId));
+        active = { ...args, runId: 'scoped-run-' + ++runCount, botId: bot?.id || 'chief', taskId: 'scoped-task-' + runCount };
+        await emit('run.started', { message: { role: 'user', content: args.prompt } });
+        await emit('model.requested', { round: 1, provider: 'ollama', model: bot?.model || 'Athena Stats' });
+        return { runId: active.runId };
+      }
       case 'native_send':
       case 'native_bot_send':
       case 'native_team_send': {
@@ -343,7 +376,7 @@ try {
   const runStatus = value => waitFor(value => document.querySelector('#athena-codex').dataset.runStatus === value, value);
   const waitText = (locator, text) => locator.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 6500 });
   const create = async (kind, name) => {
-    await page.getByRole('button', { name: kind === 'Project' ? 'Add project' : 'New research' }).click();
+    await page.getByRole('button', { name: kind === 'Project' ? 'Add project' : 'New conversation' }).click();
     await page.getByRole('textbox', { name: kind + ' name' }).fill(name);
     await page.getByRole('button', { name: 'Create', exact: true }).click();
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
@@ -354,8 +387,8 @@ try {
   await waitText(page.locator('#ac-live-projects'), 'No projects yet.');
   assert.equal(await page.locator('#ac-example-projects').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Mention a research bot' }).isVisible(), false);
-  const paperSearch = page.getByRole('button', { name: 'Paper discovery', exact: true });
-  assert.equal(await paperSearch.isEnabled(), false);
+  const paperSearch = page.getByRole('button', { name: 'Literature', exact: true });
+  assert.equal(await paperSearch.isVisible(), false);
   await create('Project', 'Signal lab');
   await page.getByRole('button', { name: 'Create or configure research bot' }).waitFor({ state: 'visible' });
   await page.getByRole('button', { name: 'Reminders', exact: true }).click();
@@ -365,6 +398,7 @@ try {
   await remindersDialog.getByLabel('Repeat every (minutes)').fill('15');
   await remindersDialog.getByRole('button', { name: 'Schedule reminder' }).click();
   await waitText(remindersDialog, 'Every 15 min');
+  await capture(page, 'reminders');
   assert.equal(reminders[0].intervalSeconds, 900);
   await remindersDialog.getByRole('button', { name: 'Stop Recheck calibration' }).click();
   await waitText(remindersDialog, 'Stopped');
@@ -377,18 +411,19 @@ try {
 
   await openInspector();
   assert.equal(await page.getByRole('navigation', { name: 'Research workspace views' }).count(), 0);
+  assert.deepEqual(await inspector.getByRole('button').allTextContents(), ['Team','Flow','Results','Tools']);
   await inspector.getByRole('button', { name: 'Tools', exact: true }).click();
-  await waitText(page.locator('#ac-inspector-tools-slot'), 'Active model: Athena Stats.');
-  assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Numeric Statistics ToolEnabled/);
+  assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Descriptive statisticsAvailable/);
   const toolNavigation = page.locator('#ac-inspector-tools-slot [data-art-tool-nav]:not([disabled])');
-  assert.deepEqual(await toolNavigation.evaluateAll(items => items.map(item => item.dataset.artToolNav)), ['surface:browser']);
-  await toolNavigation.click();
+  assert.deepEqual(await toolNavigation.evaluateAll(items => items.map(item => item.dataset.artToolNav)), ['surface:browser','extensions']);
+  await toolNavigation.filter({ hasText: 'Browser' }).click();
   await page.getByRole('textbox', { name: 'DOI or public reference URL' }).waitFor();
   await page.getByRole('button', { name: 'Back to inspector' }).click();
   assert.equal(await page.locator('#ac-mode-select option[value="team"]').isDisabled(), false);
-  assert.equal(await page.locator('#ac-mode-select option[value="autonomous"]').isDisabled(), true);
+  assert.deepEqual(await page.locator('#ac-mode-select option').allTextContents(), ['This bot only', 'Allow team delegation']);
   assert.equal(await page.locator('#ac-mode-select').inputValue(), 'single');
-  await inspector.getByRole('button', { name: 'Skills', exact: true }).click();
+  await inspector.getByRole('button', { name: 'Tools', exact: true }).click();
+  await page.locator('[data-art-tool-nav="extensions"]').click();
   const extensions = page.locator('.ac-native-extensions');
   await extensions.getByRole('heading', { name: '데이터 품질 검사' }).waitFor();
   const builtinSkill = extensions.locator('[data-aex-skill="athena-data-quality"]');
@@ -439,6 +474,7 @@ try {
   await waitText(page.locator('#ac-workbench-slot'), 'Descriptive statistics · Completed');
   await page.getByRole('button', { name: 'Descriptive statistics · Completed' }).click();
   await waitText(transcript, 'Count 3 · Minimum 10 · Maximum 14 · Mean 12');
+  await capture(page, 'native-tool-result');
 
   append('model.requested', { round: 2, provider: 'ollama', model: 'Athena Stats' });
   append('model.text_delta', { round: 2, text: 'Final' });
@@ -452,7 +488,8 @@ try {
   await waitText(page.locator('#ac-workbench-slot'), 'Input tokens 120 · Output tokens 32');
   assert.ok(commands.some(([name, args]) => name === 'native_replay' && args.through !== undefined));
   assert.equal(await transcript.locator('[data-role="user"]').count(), 1);
-  await inspector.getByRole('button', { name: 'Skills', exact: true }).click();
+  await inspector.getByRole('button', { name: 'Tools', exact: true }).click();
+  await page.locator('[data-art-tool-nav="extensions"]').click();
   await waitText(extensions, 'Limited capabilities');
   await inspector.getByRole('button', { name: 'Results', exact: true }).click();
   const results = page.locator('#ac-workbench-slot');
@@ -483,7 +520,7 @@ try {
   await runStatus('cancelled');
   assert.equal((await transcript.locator('[data-role="assistant"]').first().getAttribute('data-partial')), 'true');
   await inspector.getByRole('button', { name: 'Flow', exact: true }).click();
-  await page.getByRole('button', { name: 'Descriptive statistics · Stopped' }).click();
+  await page.getByRole('button', { name: 'Descriptive statistics · Cancelled' }).click();
   await waitText(transcript, 'No completion receipt was recorded.');
 
   await prompt.fill('draft in follow-up');
@@ -502,8 +539,7 @@ try {
   await model.selectOption('Athena Text');
   await waitFor(() => document.querySelector('#ac-pi-session-status').textContent === 'Local desktop engine');
   await inspector.getByRole('button', { name: 'Tools', exact: true }).click();
-  await waitText(page.locator('#ac-inspector-tools-slot'), 'Active model: Athena Text.');
-  assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Numeric Statistics ToolDisabled/);
+  assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Descriptive statisticsUnavailable/);
   assert.doesNotMatch(await transcript.textContent(), /Partial answer|Final answer/);
   await publish('wrong-project', { version: 1, session_id: selectedSessionId, run_id: 'fake', task_id: 'fake', bot_id: 'chief', seq: 1, kind: 'run.started', payload: { message: 'Wrong scope' } });
   await waitText(page.locator('.ac-native-empty'), 'No messages yet.');
@@ -525,35 +561,37 @@ try {
   await results.getByRole('button', { name: 'Read experiment-plan.json · v1' }).click();
   await waitText(results, 'Registered experiment');
   await waitText(results, 'Expected mean · 5 V');
-  const boardButton = results.getByRole('button', { name: 'Research board for experiment-plan.json · v1' });
+  const boardButton = results.getByRole('button', { name: 'Research Plan for experiment-plan.json · v1' });
   rejectBoardPin = true;
   await boardButton.click();
   await waitText(results.getByRole('alert'), 'invalid edition receipt');
-  assert.equal(await results.getByRole('heading', { name: 'Research board' }).count(), 0);
+  assert.equal(await results.getByRole('heading', { name: 'Research Plan' }).count(), 0);
   rejectBoardPin = false;
   await boardButton.click();
   const board = results.locator('.ac-native-edition-preview');
-  await waitText(board, 'Research board');
+  await waitText(board, 'Research Plan');
   await waitText(board, 'Worker');
   await waitText(board, 'Completed');
   await waitText(board, 'No attempt recorded.');
   await waitText(board, 'Has a registered prerequisite.');
   await waitText(board, 'Observed mean · 5.2 V');
   await waitText(board, 'Operator recorded a measurement.');
+  await capture(page, 'research-board');
   assert.deepEqual(commands.filter(([command]) => command === 'native_research_board').at(-1),
     ['native_research_board', { projectId: selectedProjectId, version: plan.version, sha256: plan.sha256 }]);
   await results.getByRole('button', { name: 'Next page' }).click();
   await results.getByRole('button', { name: 'Read ' + paperId + '-receipt.json · v1' }).click();
-  await waitText(results, 'PaperOrchestra outcome');
+  await waitText(results, 'Manuscript Progress');
   await waitText(results, 'Status · Rejected');
   await waitText(results, 'Draft claims are unverified.');
   await results.getByRole('button', { name: 'Next page' }).click();
   await results.getByRole('button', { name: 'Read verification.json · v1' }).click();
-  await waitText(results, 'Research verification');
+  await waitText(results, 'Verification');
+  await capture(page, 'verification');
   await waitText(results, 'Hypothesis supported · No');
 
   await results.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await results.getByRole('button', { name: 'Research board for experiment-plan.json · v1' }).click();
+  await results.getByRole('button', { name: 'Research Plan for experiment-plan.json · v1' }).click();
   await results.locator('.ac-native-edition-preview').getByRole('button', { name: 'Measurement schedules', exact: true }).click();
   const measurementDialog = page.getByRole('dialog', { name: 'Measurement schedules' });
   const approveMeasurement = measurementDialog.getByRole('button', { name: 'Approve recurring measurement' });
@@ -598,8 +636,9 @@ try {
   await measurementDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   rejectMeasurementPin = false;
 
+  await inspector.getByRole('button', { name: 'Results', exact: true }).click();
   await paperSearch.click();
-  const paperDialog = page.getByRole('dialog', { name: 'Paper discovery' });
+  const paperDialog = page.getByRole('dialog', { name: 'Literature' });
   const paperIndex = paperDialog.getByLabel('Literature index');
   const paperQuery = paperDialog.getByRole('searchbox', { name: 'Search query' });
   const search = paperDialog.getByRole('button', { name: 'Search', exact: true });
@@ -621,6 +660,7 @@ try {
   const paperPreview = results.locator('.ac-native-edition-preview');
   await waitText(paperPreview, 'discovery-pubmed.json · v1');
   await waitText(paperPreview, 'Verified SHA-256');
+  await capture(page, 'literature-result');
   const paperReceipt = publications.find(({ receipt }) => receipt.name === 'discovery-pubmed.json').receipt;
   const paperPin = { projectId: selectedProjectId, name: paperReceipt.name, version: paperReceipt.version, sha256: paperReceipt.sha256 };
   assert.deepEqual(commands.filter(([command]) => command === 'native_publication_read').at(-1), ['native_publication_read', paperPin]);
@@ -713,6 +753,7 @@ try {
   await waitText(page.locator('#ac-bot-direct-banner'), 'Send this message to Stats reviewer · Athena Stats');
   await page.getByRole('button', { name: 'Configure role' }).click();
   await page.getByRole('textbox', { name: 'Bot name' }).fill('Measurement <reviewer> & readings');
+  await capture(page, 'bot-studio');
   assert.equal(await page.getByLabel('Bot model').inputValue(), 'Athena Stats');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
@@ -722,6 +763,7 @@ try {
   await emit('model.text_delta', { round: 1, text: 'Verified directed response.' });
   await emit('run.completed', { round: 1, tool_calls: 0 });
   await waitText(transcript, 'Verified directed response.');
+  await capture(page, 'direct-bot');
   await waitText(transcript, 'Measurement <reviewer> & readings');
   const [botSend] = commands.filter(([name]) => name === 'native_bot_send');
   assert.deepEqual(botSend[1],
@@ -765,7 +807,7 @@ try {
   await waitFor(() => document.querySelector('#ac-pi-session-status').textContent === 'Local desktop engine');
   await addMember('Methods teammate', 'Athena Stats');
   await addMember('Different model teammate', 'Athena Text');
-  await page.getByLabel('Execution mode').selectOption('team');
+  await page.getByLabel('Delegation scope').selectOption('team');
   const members = page.getByRole('group', { name: 'Team members' });
   await members.waitFor({ state: 'visible' });
   assert.equal(await members.getByRole('checkbox', { name: /Different model teammate/ }).isDisabled(), true);
@@ -796,17 +838,23 @@ try {
   await emit('model.text_delta', { round: 2, text: 'One available review informed the final response.' });
   await emit('run.completed', { round: 2, tool_calls: 0 });
   await waitText(teamInspector, 'A recorded Team member response.');
+  const attributedReviews = transcript.locator('[data-role="assistant"][data-bot-id]').filter({hasText:'A recorded Team member response.'});
+  assert.equal(await attributedReviews.count(), 1);
+  await waitText(attributedReviews, 'Measurement <reviewer> & readings');
   await waitText(teamInspector, 'Methods teammate · Failed');
   await waitText(teamInspector, 'provider_timeout');
+  await capture(page, 'team-inspector');
   await waitText(transcript, 'One available review informed the final response.');
   await page.reload();
   await waitText(transcript, 'One available review informed the final response.');
-  assert.equal(await page.getByLabel('Execution mode').inputValue(), 'single');
+  assert.equal(await page.getByLabel('Delegation scope').inputValue(), 'single');
+  assert.equal(await attributedReviews.count(), 1);
   await openInspector();
   await inspector.getByRole('button', { name: 'Team', exact: true }).click();
   await waitText(teamInspector, 'A recorded Team member response.');
   await waitText(teamInspector, 'Methods teammate · Failed');
 
+  await inspector.getByRole('button', { name: 'Results', exact: true }).click();
   await paperSearch.click();
   await paperIndex.selectOption('pubmed');
   await paperQuery.fill('signal reproducibility');
@@ -817,9 +865,10 @@ try {
   await paperDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await page.getByRole('button', { name: 'Signal lab', exact: true }).click();
   await waitText(transcript, 'Partial answer remains visible.');
+  await inspector.getByRole('button', { name: 'Results', exact: true }).click();
   await paperSearch.click();
   finishAbandoned();
-  await page.waitForFunction(() => document.querySelector('#ac-dialog-title').textContent === 'Paper discovery');
+  await page.waitForFunction(() => document.querySelector('#ac-dialog-title').textContent === 'Literature');
   assert.doesNotMatch(await paperDialog.textContent(), /Measurement <method>|discovery-pubmed\.json/);
   await paperDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   assert.doesNotMatch(await page.locator('#ac-sidebar-team').textContent(), /Measurement <reviewer> & readings/);
@@ -831,7 +880,8 @@ try {
   await openInspector();
   await inspector.getByRole('button', { name: 'Flow', exact: true }).click();
   await waitText(page.locator('#ac-workbench-slot'), 'Latest Chief run · Cancelled');
-  await inspector.getByRole('button', { name: 'Skills', exact: true }).click();
+  await inspector.getByRole('button', { name: 'Tools', exact: true }).click();
+  await page.locator('[data-art-tool-nav="extensions"]').click();
   await page.locator('.ac-native-extensions').getByRole('heading', { name: '데이터 품질 검사' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('button', { name: 'Open side view' }).isVisible(), true);
@@ -872,6 +922,43 @@ try {
   await waitText(transcript, 'Partial answer remains visible.');
   assert.equal(await page.locator('#ac-composer-slot').isVisible(), true);
   assert.equal(await transcript.locator('[data-pi-archive]').count(), 0);
+  // The upgraded host supplies its own versioned roster. A direct lead persists
+  // through scope changes; only other members may appear as delegates.
+  caps.scopedRouting = true;
+  for (const [id, name] of [['paper-explorer','Paper Explorer'],['data-analyst','Data Analyst'],
+    ['engineering-bot','Engineering Bot'],['research-verifier','Research Verifier']]) {
+    botProfiles.push({id,name,project:selectedProjectId,role:'worker',model:null,modelTools:false,enabled:true,revision:3});
+  }
+  await page.reload();
+  await waitText(page.locator('#ac-sidebar-team'), 'Data Analyst');
+  const delegation = page.getByLabel('Delegation scope');
+  assert.equal(await delegation.inputValue(),'team');
+  await page.locator('#ac-sidebar-team [data-art-bot="data-analyst"]').click();
+  await page.getByRole('button',{name:'Configure role'}).click();
+  await page.getByRole('button',{name:'Open direct conversation'}).click();
+  await waitText(page.locator('#ac-thread-title'),'Chat with Data Analyst');
+  await page.getByRole('button',{name:'Run limits',exact:true}).click();
+  const limits = page.getByRole('dialog',{name:'Run limits'});
+  await limits.getByLabel('Time limit (seconds)').fill('42');
+  await limits.getByLabel('Reported token budget').fill('2048');
+  await limits.getByRole('button',{name:'Apply',exact:true}).click();
+  for (const [scope, allow] of [['single',false],['team',true]]) {
+    await delegation.selectOption(scope);
+    await doSend('Scoped question for ' + scope);
+    await runStatus('running');
+    const args = commands.filter(([name]) => name === 'native_conversation_send').at(-1)[1];
+    assert.deepEqual(args.scope.lead,{botId:'data-analyst',revision:3});
+    assert.equal(args.scope.allowDelegation,allow);
+    assert.equal(args.scope.timeoutSeconds,42);
+    assert.equal(args.scope.maxTokens,2048);
+    assert.deepEqual(args.scope.members.map(member=>member.botId),allow ? ['paper-explorer','engineering-bot','research-verifier'] : []);
+    await emit('model.text_delta',{round:1,text:'Direct answer for ' + scope});
+    await emit('run.completed',{round:1,tool_calls:0});
+    await waitText(transcript,'Direct answer for ' + scope);
+  }
+  await page.reload();
+  await waitText(transcript,'Direct answer for team');
+  assert.match(await page.locator('#ac-bot-direct-banner').textContent(),/Data Analyst/);
   assert.deepEqual(failures, []);
   const legacy = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   const preview = await readFile(new URL('../athena-preview.html', import.meta.url));
@@ -888,6 +975,13 @@ try {
   await attachments.locator('canvas').waitFor({ state: 'visible' });
   assert.equal(await attachments.locator('img, .acm-chip-name a').count(), 0);
   assert.equal(await attachments.count(), 2);
+  if (evidence) {
+    await writeFile(join(evidence, 'report.json'), JSON.stringify({
+      source: 'native.html', host: 'controlled invoke/listen boundary in Chromium', browser: browser.version(),
+      assetHashes: Object.fromEntries([...assets].map(([name, asset]) => [name, createHash('sha256').update(asset.bytes).digest('hex')])),
+      captures
+    }, null, 2) + '\n');
+  }
   console.log('Native desktop browser verified Team receipts, publications, research, measurement schedules, project skills, and read-only Pi archives.');
 } finally {
   await browser.close();

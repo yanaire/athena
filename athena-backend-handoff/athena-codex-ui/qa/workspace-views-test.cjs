@@ -185,8 +185,16 @@ for(const startEmpty of [false,true])test('CSV artifacts '+(startEmpty?'clear wh
  const e=env(startEmpty?empty:full,async(url,options)=>{requests.push({url,credentials:options.credentials});return{ok:true,json:async()=>saved}});
  try{
   e.api.open('artifacts');
+  let selected = false;
   for(const snapshot of startEmpty?[empty,full,empty]:[full,empty,full,empty]){
-   e.put(snapshot);await new Promise(resolve=>setImmediate(resolve));
+   e.put(snapshot);
+   if(snapshot===full&&!selected){
+    assert.match(e.q('[data-awv-artifact-view]').textContent,/Choose a result/);
+    assert.equal(requests.length,0);
+    e.api.open('artifacts',{artifactId:artifact.id});
+    selected = true;
+   }
+   await new Promise(resolve=>setImmediate(resolve));
    const view=e.q('[data-awv-artifact-view]');
    if(snapshot===empty){assert.equal(Boolean(view.querySelector('table')),false,'An empty conversation must not retain another conversation\'s table.');assert.equal(Boolean(view.querySelector('a[download]')),false,'An empty conversation must not retain another conversation\'s download.');assert.match(view.textContent,/No artifacts reported/);}
    else{assert.ok(view.querySelector('table'),'The saved CSV table must return with its conversation.');assert.deepEqual([...view.querySelector('tbody tr').children].map(cell=>cell.textContent),['measurement_mV','4','1','0','7','19','35']);assert.equal(view.querySelector('a[download]').getAttribute('href'),artifact.location.uri);}

@@ -198,8 +198,10 @@ dependencies = [
  "athena-research",
  "athena-runtime",
  "athena-storage",
+ "athena-tooling",
  "getrandom 0.4.3",
  "hex",
+ "libc",
  "security-framework",
  "serde",
  "serde_json",
@@ -230,6 +232,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "uuid",
 ]
@@ -276,6 +279,23 @@ dependencies = [
  "tempfile",
  "url",
  "winapi-util",
+]
+
+[[package]]
+name = "athena-tooling"
+version = "0.1.0"
+dependencies = [
+ "athena-core",
+ "png",
+ "reqwest 0.12.28",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "url",
 ]
 
 [[package]]
@@ -4494,6 +4514,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

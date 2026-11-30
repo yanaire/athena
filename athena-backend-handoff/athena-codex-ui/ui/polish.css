@@ -7,6 +7,24 @@
  * 1. Semantic Design Tokens (Light default + Dark override)
  * -------------------------------------------------------------------------- */
 #athena-codex {
+  --ac-font-sans: 'Inter', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', 'Segoe UI', sans-serif;
+  --ac-font-mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --ac-space-1: 4px;
+  --ac-space-2: 8px;
+  --ac-space-3: 12px;
+  --ac-space-4: 16px;
+  --ac-space-5: 20px;
+  --ac-space-6: 24px;
+  --ac-radius-xs: 4px;
+  --ac-radius-sm: 6px;
+  --ac-radius-md: 8px;
+  --ac-radius-lg: 10px;
+  --ac-motion-fast: 120ms;
+  --ac-motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --ac-elevated: #ffffff;
+  --ac-text-primary: #1f1e1b;
+  --ac-text-secondary: #53524b;
+  --ac-text-muted: #76746b;
   --ac-focus-ring: #7a8370;
   --ac-surface-subtle: #faf9f5;
   --ac-surface-hover: #eeece3;
@@ -34,13 +52,18 @@
   --ac-button-primary-bg: #262624;
   --ac-button-primary-hover: #3c3b37;
   --ac-button-primary-text: #faf9f5;
+  font-family: var(--ac-font-sans);
 }
 
 #athena-codex[data-theme="dark"] {
   --ac-canvas: #171715;
   --ac-surface: #1e1e1b;
+  --ac-elevated: #23231f;
   --ac-sidebar: #131311;
   --ac-text: #ecebe4;
+  --ac-text-primary: #ecebe4;
+  --ac-text-secondary: #bdbbb0;
+  --ac-text-muted: #9c9a90;
   --ac-muted: #9c9a90;
   --ac-accent: #d97757;
   --ac-line: #2a2a26;
@@ -74,6 +97,56 @@
   --ac-button-primary-hover: #ffffff;
   --ac-button-primary-text: #171715;
   color-scheme: dark;
+}
+
+#athena-codex .ac-nav-kbd {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: var(--ac-radius-xs);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-text-muted);
+  font: 500 10px/1.3 var(--ac-font-mono);
+}
+
+#athena-codex .art-status-strip {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  padding: 0 2px 8px;
+}
+
+#athena-codex .art-status-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: var(--ac-radius-sm);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#athena-codex .art-status-tile:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text-primary);
+}
+
+#athena-codex .art-status-tile strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ac-text-primary);
+}
+
+#athena-codex .art-status-tile[data-active="true"] strong {
+  color: var(--ac-status-run);
+}
+
+#athena-codex .art-status-tile[data-review="true"] strong {
+  color: var(--ac-status-warn);
 }
 
 html[data-athena-theme="dark"],

@@ -221,9 +221,8 @@ impl Store {
         let tx = state.db.transaction().map_err(sql_error)?;
         let bytes: i64 = tx
             .query_row(
-                "SELECT COALESCE(SUM(octet_length(m.body)),0) FROM messages m
-                 JOIN runs r ON r.run=m.run LEFT JOIN run_actors a ON a.run=r.run
-                 WHERE r.session=?1 AND r.state IN ('running','run.completed') AND a.bot IS ?2",
+                "SELECT COALESCE(SUM(octet_length(body)),0) FROM native_model_context
+                 WHERE session=?1 AND bot IS ?2",
                 params![session, bot],
                 |r| r.get(0),
             )
@@ -235,8 +234,7 @@ impl Store {
             ));
         }
         let mut stmt = tx
-            .prepare("SELECT m.body FROM messages m JOIN runs r ON r.run=m.run LEFT JOIN run_actors a ON a.run=r.run
-                      WHERE r.session=?1 AND r.state IN ('running','run.completed') AND a.bot IS ?2 ORDER BY m.seq")
+            .prepare("SELECT body FROM native_model_context WHERE session=?1 AND bot IS ?2 ORDER BY phase,seq")
             .map_err(sql_error)?;
         let rows = stmt
             .query_map(params![session, bot], |r| r.get::<_, String>(0))

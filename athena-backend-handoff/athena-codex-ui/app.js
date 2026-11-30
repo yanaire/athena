@@ -14,7 +14,7 @@
  const piManualTools=new Map(), sessionDrafts=new Map();
  let piTaskManagerSessionId=null;
  const failedDrafts=[];
- let paperPanel, researchFlow, researchTeam, shownResearchSession=null,currentResearchStage='';
+ let paperPanel, researchFlow, researchTeam, commandPalette, hyraWorkspace, paperStudio, workspaceHub, shownResearchSession=null,currentResearchStage='';
  let researchQuestion, researchReplyId, researchReplyPending=false;
  let projectSignature='', activeProjectId='project-rc', activeDocumentId='research-note', requestedDocumentVersion=null, lifecyclePending=false, nativeSessionTransition=null;
  const activityHome=q('#aw-activity').parentElement,activityBefore=q('#aw-activity').nextElementSibling;
@@ -92,15 +92,41 @@
   q('#ac-research-panel').hidden=false;syncPanelToggle(true);
  }
  function selectSideView(view,title){
-  const slotMap={research:'#ac-research-slot',surface:'#ac-surface-slot',workbench:'#ac-workbench-slot',knowledge:'#ac-knowledge-slot',team:'#ac-inspector-team-slot',tools:'#ac-inspector-tools-slot'};
+  const slotMap={research:'#ac-research-slot',surface:'#ac-surface-slot',workbench:'#ac-workbench-slot',knowledge:'#ac-knowledge-slot',team:'#ac-inspector-team-slot',tools:'#ac-inspector-tools-slot',hyra:'#ac-inspector-hyra-slot'};
   const focusWillHide=Object.entries(slotMap).some(([key,sel])=>key!==view&&q(sel)?.contains(document.activeElement));
   state.sideView=view;root.dataset.sideView=view;q('#ac-research-panel').dataset.sideView=view;
+  if(view!=='research')paperStudio?.setStudioExpanded(false);
   for(const [key,sel] of Object.entries(slotMap)){const el=q(sel);if(el)el.hidden=view!==key;}
   q('#ac-side-title').textContent=title;
   q('#ac-knowledge-nav').setAttribute('aria-expanded',String(state.panelOpen&&view==='knowledge'));
   qa('.aw-side-nav [data-workspace-view]').forEach(button=>button.setAttribute('aria-pressed',String(view==='knowledge'?button.dataset.workspaceView==='knowledge':view==='workbench'&&button.dataset.workspaceView===state.workspaceView)));
   researchTeam?.syncInspectorTabs(view,state.workspaceView);
+  if(workspaceStore)updateResearchLinks(workspaceStore.getState());
   return focusWillHide;
+ }
+ function updateResearchLinks(snapshot){
+  const nav=q('.ac-research-context');
+  const scoped=researchFlow?.getReport?.();
+  const board=workspaceViews?.getResearchState?.();
+  const report=scoped?.projectId===snapshot.projectId&&scoped?.sessionId===snapshot.sessionId?scoped.report:null;
+  const research=board?.projectId===snapshot.projectId&&board?.sessionId===snapshot.sessionId?board.snapshot:null;
+  const onFlow=state.sideView==='workbench'&&state.workspaceView==='workflow'||state.sideView==='hyra';
+  const onResults=state.sideView==='workbench'&&state.workspaceView==='artifacts';
+  const enabled={
+   plan:onFlow&&Boolean(report?.plan||research?.missions?.length),
+   experiments:onFlow&&Boolean(report?.experimentMission?.trials?.length||report?.previousExperiments?.length),
+   verification:onFlow&&Boolean(report?.verifications?.length||research?.reviews?.length),
+   books:onFlow&&Boolean(research?.books?.length),
+   literature:onResults&&Boolean(report?.sources?.length||snapshot.projects?.find(p=>p.id===snapshot.projectId)?.researchWorkflow),
+   manuscript:onResults&&Boolean(report?.documentId||report?.version)
+  };
+  for(const button of nav.querySelectorAll('[data-context-action]'))button.hidden=!enabled[button.dataset.contextAction];
+  nav.hidden=!Object.values(enabled).some(Boolean);
+ }
+ function openResearchContext(tab='board',from=null){
+  showPanel(from);selectSideView('hyra',({board:'Research Plan',experiments:'Experiments',verification:'Verification',books:'Research Knowledge'})[tab]||'Research Plan');
+  hyraWorkspace?.setTab(tab);hyraWorkspace?.update(workspaceStore?.getState());
+  layout?.refresh();overlay();announce('Research Inspector updated.');
  }
  function openInspectorTab(tab,from=null){
   if(tab==='team'){showPanel(from);selectSideView('team','Team');researchTeam?.update(workspaceStore?.getState());layout?.refresh();overlay();announce('Team inspector opened.');return;}
@@ -165,7 +191,7 @@
   return workspaceChrome?.openApproval(id);
  }
  function syncPanelToggle(open){const button=q('#ac-panel-toggle'),label=open?'Close side view':'Open side view';button.setAttribute('aria-expanded',String(open));button.setAttribute('aria-pressed',String(open));button.setAttribute('aria-label',label);button.dataset.morphTooltip=label;button.innerHTML='<i data-lucide="'+(open?'panel-right-close':'panel-right-open')+'" aria-hidden="true"></i>';icons();}
- function closePanel(focusBack=true){if(!state.panelOpen)return;const hadFocus=q('#ac-research-panel').contains(document.activeElement);state.panelOpen=false;root.dataset.panelOpen='false';q('#ac-research-panel').hidden=true;researchTeam?.setExpanded(false);syncPanelToggle(false);q('#ac-knowledge-nav').setAttribute('aria-expanded','false');overlay();layout?.refresh();announce('Side view closed. The conversation now has more space.');if(focusBack||hadFocus){const target=opener&&opener.isConnected&&!opener.closest('[hidden]')?opener:q('#ac-panel-toggle');target.focus({preventScroll:true})}}
+ function closePanel(focusBack=true){if(!state.panelOpen)return;const hadFocus=q('#ac-research-panel').contains(document.activeElement);state.panelOpen=false;root.dataset.panelOpen='false';q('#ac-research-panel').hidden=true;paperStudio?.setStudioExpanded(false);delete root.dataset.manuscriptStudio;researchTeam?.setExpanded(false);syncPanelToggle(false);q('#ac-knowledge-nav').setAttribute('aria-expanded','false');overlay();layout?.refresh();announce('Side view closed. The conversation now has more space.');if(focusBack||hadFocus){const target=opener&&opener.isConnected&&!opener.closest('[hidden]')?opener:q('#ac-panel-toggle');target.focus({preventScroll:true})}}
  function setLeftOpen(open,focusBack=false){
   composer.closeMenu?.();state.leftOpen=Boolean(open);
   try{window.localStorage.setItem(LEFT_VISIBILITY_KEY,String(state.leftOpen))}catch(_){}
@@ -208,12 +234,17 @@
   if(selection.documentId)activeDocumentId=selection.documentId;
   requestedDocumentVersion=selection.version||selection.documentVersion||null;mountDocumentToolbar();
   try{
-   const id=activeDocumentId, version=requestedDocumentVersion, project=activeProjectId;
+   const id=activeDocumentId, version=requestedDocumentVersion, project=activeProjectId, session=workspaceStore.getState().sessionId;
    const doc=records.getDocument(id);
    if(!doc && !selection.documentId)return;
    if(!doc||requestedDocumentVersion&&!doc.versions.some(item=>item.version===requestedDocumentVersion))await records.loadDocument(activeDocumentId,requestedDocumentVersion||undefined);
-   if(id!==activeDocumentId||version!==requestedDocumentVersion||project!==activeProjectId)return;
+   if(id!==activeDocumentId||version!==requestedDocumentVersion||project!==activeProjectId||session!==workspaceStore.getState().sessionId)return;
    if(requestedDocumentVersion)records.selectVersion(activeDocumentId,requestedDocumentVersion);
+   const loaded=records.getDocument(id),edition=loaded?.versions.find(item=>item.version===loaded.selectedVersion);
+   if(selection.documentId&&edition?.persistence==='host'){
+    paperStudio?.selectEdition?.({projectId:project,sessionId:session,documentId:id,version:edition.version,
+     title:loaded.title||id,text:edition.text,evidence:edition.evidence,review:edition.review});
+   }
   }catch(error){toast(String(error.message||error));}
   renderDocumentRecord();
  }
@@ -255,8 +286,9 @@
   const guided=live && !!snapshot.projectId && !!snapshot.sessionId;
   q('#ac-flow-nav').hidden=!guided;
   q('#ac-view-manuscript').dataset.guided=String(!!guided);
-  if(guided&&shownResearchSession!==snapshot.sessionId){
-    shownResearchSession=snapshot.sessionId;openPanel('workflow');
+  const researchScope=guided?JSON.stringify([snapshot.projectId,snapshot.sessionId]):null;
+  if(shownResearchSession!==researchScope){
+    shownResearchSession=researchScope;paperStudio?.selectEdition?.(null);
   }
   if(live){q('#ac-doc-evidence').hidden=true;q('[data-action="export-manuscript"]').hidden=true;}
   surfaces?.setRuntimeMode?.(live);
@@ -321,7 +353,7 @@
    if(!piSession)q('#ac-pi-session-status').textContent=snapshot.taskManagerConnected?'TaskManager connected · model session not connected':'Workspace service is not connected';
    if(snapshot.sessionBound===false){q('#ac-pi-session-status').textContent='Connect the model to this conversation';preservePendingSubmission('The selected conversation is no longer bound to the model connection.');if(piEngaged)resetPiActivity();}
   }
-  piView?.refresh();piManualView?.refresh();settings?.refresh?.();extensions?.setWorkspace();researchTeam?.update(snapshot);icons();
+  piView?.refresh();piManualView?.refresh();settings?.refresh?.();extensions?.setWorkspace();researchTeam?.update(snapshot);hyraWorkspace?.update(snapshot);paperStudio?.update(snapshot);workspaceHub?.update(snapshot);updateResearchLinks(snapshot);icons();
  }
  function resolvedNewSessionModel(workspace,projectId){const projectModel=projectId===workspace.projectId?workspace.modelScopes?.projectDefault:workspace.projects.find(project=>project.id===projectId)?.defaultModel;return projectModel||connectionManager.getDefaultModel()||null;}
  function canCreateSession(){return !nativeSessionTransition&&Boolean(workspaceStore.getState().capabilities?.createSession||connectionManager.getState().capabilities.createSession||piRuntime.available('new_session'));}
@@ -376,6 +408,7 @@
   if(sessionId===workspace.sessionId&&workspace.sessionBound!==false&&pi.connected)return;
   const canBrowseWhileRunning=workspace.capabilities?.backgroundSessions&&workspace.sessionId&&piTaskManagerSessionId===workspace.sessionId;
   if(lifecyclePending||piSubmitting||piSubmittedContext||nativeSessionTransition||(!canBrowseWhileRunning&&(state.busy||pi.session.isStreaming))){toast('Wait for the current operation to finish.');return;}
+  paperStudio?.setStudioExpanded(false);
   lifecyclePending=true;rememberDraft();
   try{activateSession(await workspaceStore.openSession(sessionId));}catch(error){toast(String(error.message||error));}finally{lifecyclePending=false;}
  }
@@ -393,7 +426,7 @@
     q('#ac-project-name').disabled=q('#ac-project-folder').disabled=q('#ac-research-mode').disabled=true;
     q('#ac-dialog-primary').textContent='Retry opening conversation';
     await createResearch('Research',created.id,true);
-    if(created.researchWorkflow)openPanel('manuscript');composer.focus();
+    composer.focus();
    }
    catch(error){const message=q('[data-lifecycle-error]');if(message){message.hidden=false;message.textContent=String(error.message||error);}}
    finally{q('#ac-dialog-primary').disabled=!enabled;}
@@ -765,6 +798,18 @@
    toast(finished?'Preview: the existing run is complete.':'Preview: the existing run was checked. No new calculation was submitted.');
   },800);
  }
+ listen(q('.ac-research-context'),'click',event=>{
+  const button=event.target.closest('[data-context-action]');
+  if(!button||button.hidden)return;
+  const target=button.dataset.contextAction;
+  if(target==='manuscript'){openPanel('manuscript',null,button);return;}
+  if(target==='literature'){
+   openPanel('manuscript',null,button);q('#ac-view-manuscript').dataset.editorOpen='true';
+   const panel=q('#ac-paper-project');panel.querySelector('details')?.setAttribute('open','');
+   panel.querySelector('[data-paper="term"]')?.focus();return;
+  }
+  openResearchContext(target==='plan'?'board':target,button);
+ });
  listen(root,'click',e=>{const b=e.target.closest('button');if(!b||!root.contains(b)||b.disabled)return;if(b.dataset.flowTab){openPanel(({progress:'workflow',results:'results',preview:'manuscript'})[b.dataset.flowTab],null,b);return;}if(b.dataset.openSession){researchTeam?.clearBotSelection();openResearchSession(b.dataset.openSession);return;}if(b.dataset.open){if(b.hasAttribute('data-search-result'))closeDialog();openPanel(b.dataset.open,b.dataset.artifact||null,b);return}if(b.dataset.panelTab){if(b.dataset.panelTab==='workflow')openWorkspace('workflow',null,b);else panelTab(b.dataset.panelTab);return}if(b.dataset.workspaceView){openWorkspace(b.dataset.workspaceView,null,b);return}if(b.dataset.workspaceArtifact){openWorkspace('artifacts',{artifactId:b.dataset.workspaceArtifact},b);return}const action=b.dataset.action;if(!action)return;
   if(action==='toggle-panel'){if(state.panelOpen)closePanel(false);else if(!q('#ac-flow-nav').hidden){q('#ac-flow-nav [aria-pressed="true"]').click();}else{const view=settings?.getState().defaultSideView||'home';view==='research'?openPanel(state.panelTab,null,b):openSurface(view,b)}return}if(action==='surface-home'){openSurface('home',b);return}if(action==='toggle-left'){toggleLeft();return}if(action==='open-file'){openSurface('files',b);surfaces?.openFile?.(b.dataset.file);return}if(action==='close-dialog'){closeDialog();return}if(action==='reconcile'){reconcile();return}
   if(action==='open-claim'){openPanel('results','response',b);return}
@@ -785,6 +830,7 @@
   if(action==='pi-resources'){openPi('resources');return}
   if(action==='pi-send-queued'){sendQueuedDraft();return}
   if(action==='pi-use-draft'){usePiDraft(piDraftOffer);return}
+  if(action==='command-palette'){commandPalette?.open(b);return}
   if(action==='marketplace'){openSettings('tools');return}
   if(action==='programs'){openSettings('connections');return}
   if(action==='settings'){openSettings('general');return}
@@ -798,14 +844,19 @@
    composer.restoreDraft({value:failed.value+(current.value?'\n\n'+current.value:''),attachments:[...failed.attachments,...current.attachments],mentions:[...failed.mentions,...current.mentions]});
    renderUnsent(sessionId);return;
   }
-  if(action==='notes'){openPanel('manuscript',null,b);return}if(action==='copy-response'){const text=q('.ac-response').innerText;if(navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(()=>toast('Response copied.')).catch(()=>toast('Clipboard access is unavailable in this environment.'));else toast('Clipboard access is unavailable in this environment.');return}
+  if(action==='notes'){openPanel('manuscript',null,b);q('#ac-view-manuscript').dataset.editorOpen='true';return}if(action==='copy-response'){const text=q('.ac-response').innerText;if(navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(()=>toast('Response copied.')).catch(()=>toast('Clipboard access is unavailable in this environment.'));else toast('Clipboard access is unavailable in this environment.');return}
   if(action==='current-thread'){researchTeam?.clearBotSelection();return}
   const descriptions={'sample-thread':'The RC filter validation conversation is available in this preview.'};if(descriptions[action])dialog(b.textContent.trim(),'<p>'+descriptions[action]+'</p>');
  });
  listen(q('#ac-dialog-primary'),'click',()=>dialogAction?.());listen(q('#ac-artifact-select'),'change',e=>setArtifact(e.target.value));listen(q('#ac-document-editor'),'input',()=>{if(records?.getDocument(activeDocumentId))records.updateDraft(activeDocumentId,q('#ac-document-editor').value)});listen(q('#ac-overlay-scrim'),'click',()=>{if(!state.leftDrawer)closePanel()});listen(q('#ac-dialog-backdrop'),'click',e=>{if(e.target===q('#ac-dialog-backdrop'))closeDialog()});
  listen(root,'keydown',e=>{if(e.defaultPrevented||e.isComposing)return;
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){
+   if(commandPalette?.isOpen()){e.preventDefault();commandPalette.close(true);return}
+   if(settings?.isOpen()||workspaceChrome?.isApprovalOpen()||piWorkbench?.isDialogOpen()||!q('#ac-dialog-backdrop').hidden)return;
+   e.preventDefault();commandPalette?.open(document.activeElement);return;
+  }
   if((e.metaKey||e.ctrlKey)&&e.key===','){e.preventDefault();openSettings();return}
-  if(settings?.isOpen()||workspaceChrome?.isApprovalOpen()||piWorkbench?.isDialogOpen())return;
+  if(commandPalette?.isOpen()||settings?.isOpen()||workspaceChrome?.isApprovalOpen()||piWorkbench?.isDialogOpen())return;
   const selectedTab=e.target.closest('.ac-panel-tab[role="tab"]');
   if(selectedTab&&['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
    const tabs=qa('.ac-panel-tab');const i=tabs.indexOf(selectedTab);const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
@@ -859,7 +910,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
  chatModelPicker=window.AthenaChatModelPicker.mount(q('#ac-model-picker-slot'),{runtime:piRuntime,preferences:modelConfig,icons,announce,isBusy:()=>state.busy||piSubmitting||lifecyclePending||Boolean(nativeSessionTransition),isSessionBound:()=>workspaceStore.getState().sessionBound!==false,isUnavailable:()=>q('#ac-conversation').inert,beforeOpen(){composer.closeMenu?.();command?.close?.(false)},onOpenSettings(){piSession?openPi('model'):openSettings('models')}});
  workspaceStore.configure?.({parallelLimit:modelConfig.parallelLimit});
  piWorkbench=window.AthenaPiWorkbench.mount(q('#ast-pi-workbench-slot'),{runtime:piRuntime,icons,toast,onDraft:usePiDraft,onSectionChange:section=>settings?.routeRuntime(section),onModalChange(){overlay()}});
- researchFlow=window.AthenaResearchFlow?.mount(q('#ac-research-flow'),{nav:q('#ac-flow-nav'),open:openWorkspace,question:showResearchQuestion,editor:async id=>{q('#ac-view-manuscript').dataset.editorOpen='true';await paperPanel?.select(id);q('#ac-paper-project').scrollIntoView({block:'start'});},stage:text=>{currentResearchStage=text;const e=q('#ac-flow-stage');if(e)e.textContent=text;}});
+ researchFlow=window.AthenaResearchFlow?.mount(q('#ac-research-flow'),{nav:q('#ac-flow-nav'),open:openWorkspace,onReport:()=>{const current=workspaceStore.getState();updateResearchLinks(current);hyraWorkspace?.update(current);paperStudio?.update(current);},question:showResearchQuestion,editor:async id=>{q('#ac-view-manuscript').dataset.editorOpen='true';await paperPanel?.select(id);q('#ac-paper-project').scrollIntoView({block:'start'});},stage:text=>{currentResearchStage=text;const e=q('#ac-flow-stage');if(e)e.textContent=text;}});
  paperPanel=window.AthenaManuscripts?.mount(q('#ac-paper-project'),{open:(documentId,version)=>openDocument({documentId,version}),cancel:id=>workspaceStore.cancel(id)});
  researchTeam=window.AthenaResearchTeam?.mount(root,{
   icons,toast,getSnapshot:()=>workspaceStore?.getState(),
@@ -871,6 +922,39 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   onBotsChange:bots=>composer.setTeamBots?.(bots)
  });
  if(researchTeam)composer.setTeamBots?.(researchTeam.getBots());
+ hyraWorkspace=window.AthenaHyraWorkspace?.mount(q('#ac-inspector-hyra-slot'),{
+  icons,getSnapshot:()=>workspaceStore?.getState(),
+  getResearchState:()=>workspaceViews?.getResearchState?.(),getResearchFlow:()=>researchFlow?.getReport?.(),
+  getKnowledgeState:()=>knowledge?.getState(),
+  openFlow:()=>openInspectorTab('flow'),
+  openPaper:()=>openPanel('manuscript'),
+  openResults:()=>openInspectorTab('results'),
+  openKnowledge:()=>openWorkspace('knowledge'),
+  openArtifact:id=>openWorkspace('artifacts',{artifactId:id})
+ });
+ paperStudio=window.AthenaPaperStudio?.mount(q('#ac-paper-studio-slot'),{
+  icons,getSnapshot:()=>workspaceStore?.getState(),getResearchFlow:()=>researchFlow?.getReport?.(),
+  onStudioToggle:expanded=>{if(expanded)root.dataset.manuscriptStudio='true';else delete root.dataset.manuscriptStudio;layout?.refresh();overlay();}
+ });
+ workspaceHub=window.AthenaWorkspaceHub?.mount(root,{
+  icons,toast,getSnapshot:()=>workspaceStore?.getState(),
+  getKnowledgeState:()=>knowledge?.getState(),
+  getBots:()=>researchTeam?.getBots()||[]
+ });
+ commandPalette=window.AthenaCommandPalette?.mount(root,{
+  icons,getSnapshot:()=>workspaceStore?.getState(),
+  getBots:()=>researchTeam?.getBots()||[],
+  newResearch:()=>requestResearch(),
+  newProject:()=>requestProject(),
+  openInspectorTab:(tab)=>openInspectorTab(tab),
+  openKnowledge:()=>openWorkspace('knowledge'),
+  openSettings:(section)=>openSettings(section),
+  openSession:(id)=>{researchTeam?.clearBotSelection();openResearchSession(id);},
+  selectBot:(id)=>researchTeam?.selectBot?.(id),
+  toggleLeft:()=>toggleLeft(),
+  toggleExpand:()=>{if(!state.panelOpen)openInspectorTab('team');researchTeam?.setExpanded(!researchTeam.isExpanded());},
+  toggleTheme:()=>{const cur=root.dataset.theme==='dark'?'light':'dark';q('[data-ast-theme="'+cur+'"]')?.click();}
+ });
  mountDocumentToolbar();
  recordsOff=records.subscribe(renderDocumentRecord);
  workspaceOff=workspaceStore.subscribe(renderWorkspace);
@@ -880,7 +964,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
  root.dispatchEvent(new CustomEvent('ac:settings-change',{detail:{settings:settings.getState(),key:'restore'}}));
  icons();panelTab('results');setArtifact('response');overlay();
  window.AthenaApp={
-  openPanel:(tab,artifact)=>openPanel(tab,artifact),openSurface:(id)=>openSurface(id),openWorkspace:(view,selection)=>openWorkspace(view,selection),openInspectorTab:(tab)=>openInspectorTab(tab),closePanel:()=>closePanel(),openAgents:(id)=>openAgents(id),
+  openPanel:(tab,artifact)=>openPanel(tab,artifact),openSurface:(id)=>openSurface(id),openWorkspace:(view,selection)=>openWorkspace(view,selection),openInspectorTab:(tab)=>openInspectorTab(tab),openCommandPalette:()=>commandPalette?.open(),closePanel:()=>closePanel(),openAgents:(id)=>openAgents(id),
   openApproval,startDemo:()=>workspaceStore.start(),pauseDemo:()=>workspaceStore.pause(),resumeDemo:()=>workspaceStore.resume(),cancelDemo:()=>workspaceStore.cancel(),retryTask:id=>workspaceStore.retryTask(id),resetDemo:()=>workspaceStore.reset(),setScenario:scenario=>workspaceStore.setScenario(scenario),
   handlePiEvent,attachPiSession,attachPiTransport:(transport,options={})=>attachPiSession(transport,{...options,mode:options.mode||transport.mode||'rpc'}),detachPiSession,resetPiActivity,previewPiActivity,
   attachTaskManager:adapter=>workspaceStore.attach(adapter),detachTaskManager:()=>workspaceStore.detach(),
@@ -897,7 +981,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   attachExtensions:adapter=>{extensionService=adapter||null;extensions?.setService(extensionService);extensions?.setWorkspace();workspaceViews?.setResearchService(extensionService);},
   openSettings,closeSettings:()=>settings?.close(),openModelPicker:(kind='model')=>chatModelPicker?.open(kind),
   getState:()=>({...state,piActivity:piActivity?.getState(),reply:reply.getState(),piConnected:Boolean(piSession),piRuntime:piRuntime?.getState(),piWorkbench:piWorkbench?.getState(),modelPicker:chatModelPicker?.getState(),workspace:workspaceStore?.getState(),workspaceView:workspaceViews?.getState(),knowledge:knowledge?.getState(),records:records?.getState(),connections:connectionManager?.getState(),models:modelSettings?.getState(),extensions:extensions?.getState(),approval:workspaceChrome?.getState(),settings:settings?.getState(),settingsOpen:Boolean(settings?.isOpen()),surface:surfaces?.getState(),layout:layout?.getState(),document:q('#ac-document-editor').value,prompt:composer.getValue(),researchMode:researchTeam?.getMode(),activeBot:researchTeam?.getActiveBot()?.id||null}),submit,search,
-  destroy(){appDestroyed=true;clearPiPreview();piSessionUnsubscribe?.();piSubscription?.();piRuntimeSubscription?.();piEventSubscription?.();workspaceOff?.();connectionOff?.();recordsOff?.();recordToolbar?.destroy();paperPanel?.destroy();researchFlow?.destroy();researchTeam?.destroy();records?.destroy();connectionManager?.destroy();chatModelPicker?.destroy();piWorkbench?.destroy();piRuntime?.destroy();piManualView?.destroy();piManualTools.clear();piView?.destroy();piActivity?.destroy();workspaceChrome?.destroy();workspaceViews?.destroy();knowledge?.destroy();modelSettings?.destroy();providerProfiles?.destroy();extensions?.destroy();workspaceStore?.destroy();demoStore?.destroy();settings?.destroy();controller.abort();resize?.disconnect();layout?.destroy();surfaces?.destroy();clearTimeout(toastTimer);clearTimeout(reconcileTimer);composer.destroy();reply.destroy();taskList.destroy();command?.destroy();tooltips.destroy()}
+  destroy(){appDestroyed=true;delete root.dataset.manuscriptStudio;clearPiPreview();piSessionUnsubscribe?.();piSubscription?.();piRuntimeSubscription?.();piEventSubscription?.();workspaceOff?.();connectionOff?.();recordsOff?.();recordToolbar?.destroy();paperPanel?.destroy();researchFlow?.destroy();workspaceHub?.destroy();paperStudio?.destroy();hyraWorkspace?.destroy();commandPalette?.destroy();researchTeam?.destroy();records?.destroy();connectionManager?.destroy();chatModelPicker?.destroy();piWorkbench?.destroy();piRuntime?.destroy();piManualView?.destroy();piManualTools.clear();piView?.destroy();piActivity?.destroy();workspaceChrome?.destroy();workspaceViews?.destroy();knowledge?.destroy();modelSettings?.destroy();providerProfiles?.destroy();extensions?.destroy();workspaceStore?.destroy();demoStore?.destroy();settings?.destroy();controller.abort();resize?.disconnect();layout?.destroy();surfaces?.destroy();clearTimeout(toastTimer);clearTimeout(reconcileTimer);composer.destroy();reply.destroy();taskList.destroy();command?.destroy();tooltips.destroy()}
  };
  window.dispatchEvent(new CustomEvent('athena:ready'));
 })();

@@ -70,6 +70,7 @@ pub(super) fn verified_edition(
     version: u64,
     sha256: &str,
 ) -> Result<(Receipt, Vec<u8>)> {
+    require_selected(store, project)?;
     let (receipt, bytes) = store.publication(project, name, version)?;
     if receipt.sha256 != sha256 {
         return Err(EngineError::new(
@@ -80,15 +81,47 @@ pub(super) fn verified_edition(
     Ok((receipt, bytes))
 }
 
+fn require_selected(store: &DesktopStore, project: &str) -> Result<()> {
+    if store.selection()?.selected_project_id.as_deref() != Some(project) {
+        return Err(EngineError::new(
+            "publication_project_changed",
+            "Open the publication’s project before continuing.",
+        ));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn native_publication_pdf(
+    app: AppHandle,
+    project_id: String,
+    name: String,
+    version: u64,
+    sha256: String,
+) -> Result<tauri::ipc::Response> {
+    let (receipt, bytes) =
+        verified_edition(&host(&app)?.store, &project_id, &name, version, &sha256)?;
+    if receipt.media_type != "application/pdf"
+        || !bytes.starts_with(b"%PDF-")
+        || bytes.len() > 8 * 1024 * 1024
+    {
+        return Err(EngineError::new(
+            "unsupported_pdf_preview",
+            "The selected edition cannot be previewed as a PDF.",
+        ));
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 pub(crate) async fn native_publication_list(
     app: AppHandle,
     project_id: String,
     after: Option<PublicationCursor>,
 ) -> Result<PublicationPage> {
-    host(&app)?
-        .store
-        .publications_page(&project_id, after.as_ref())
+    let host = host(&app)?;
+    require_selected(&host.store, &project_id)?;
+    host.store.publications_page(&project_id, after.as_ref())
 }
 
 #[tauri::command]
@@ -129,6 +162,7 @@ pub(crate) async fn native_publication_save(
     let Some(destination) = receiver.await.map_err(|_| export_error())? else {
         return Ok(false);
     };
+    require_selected(&host(&app)?.store, &project_id)?;
     let path = destination.into_path().map_err(|_| export_error())?;
     tauri::async_runtime::spawn_blocking(move || export(&path, &bytes))
         .await
@@ -136,6 +170,116 @@ pub(crate) async fn native_publication_save(
     Ok(true)
 }
 
+const MAX_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
+
+fn import_text(store: &DesktopStore, project: &str, path: &Path) -> Result<Receipt> {
+    use std::io::Read;
+    let invalid = || {
+        EngineError::new(
+            "invalid_attachment",
+            "Select a regular UTF-8 CSV, Markdown or text file of at most 2 MiB.",
+        )
+    };
+    let (suffix, media) = match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("csv") => ("csv", "text/csv"),
+        Some("txt") => ("txt", "text/plain"),
+        Some("md") => ("md", "text/markdown"),
+        _ => return Err(invalid()),
+    };
+    if !std::fs::symlink_metadata(path)
+        .map_err(|_| invalid())?
+        .is_file()
+    {
+        return Err(invalid());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = options.open(path).map_err(|_| invalid())?;
+    let meta = file.metadata().map_err(|_| invalid())?;
+    if !meta.is_file() || meta.len() > MAX_ATTACHMENT_BYTES as u64 {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_ATTACHMENT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| invalid())?;
+    if bytes.len() > MAX_ATTACHMENT_BYTES
+        || bytes.is_empty()
+        || bytes.contains(&0)
+        || std::str::from_utf8(&bytes).is_err()
+    {
+        return Err(invalid());
+    }
+    let stem: String = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("attachment")
+        .chars()
+        .take(80)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    store.publish(
+        project,
+        &format!("attachment-{stem}.{suffix}"),
+        media,
+        None,
+        &bytes,
+    )
+}
+
+/// The trusted OS picker supplies the input path. Renderers and models can supply
+/// only an existing project/session and later pass its immutable publication pin.
+#[tauri::command]
+pub(crate) async fn native_attachment_import(
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+) -> Result<Option<Receipt>> {
+    let host = host(&app)?;
+    host.store
+        .require_writable_session(&project_id, &session_id)?;
+    let (send, receive) = oneshot::channel();
+    let dialog = app
+        .dialog()
+        .file()
+        .set_title("Attach research data")
+        .add_filter("Research text", &["csv", "txt", "md"]);
+    #[cfg(not(target_os = "macos"))]
+    let dialog = dialog.set_parent(&app.get_webview_window(WINDOW).ok_or_else(unavailable)?);
+    dialog.pick_file(move |selection| {
+        let _ = send.send(selection);
+    });
+    let Some(selection) = receive.await.map_err(|_| export_error())? else {
+        return Ok(None);
+    };
+    let path = selection.into_path().map_err(|_| export_error())?;
+    let receipt =
+        tauri::async_runtime::spawn_blocking(move || import_text(&host.store, &project_id, &path))
+            .await
+            .map_err(|_| export_error())??;
+    Ok(Some(receipt))
+}
 #[cfg(test)]
 mod tests {
     use super::*;

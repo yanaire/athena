@@ -25,25 +25,7 @@ const CHILD_SOURCE: &str = "ATHENA_MIGRATION_TEST_SOURCE";
 const CHILD_DESTINATION: &str = "ATHENA_MIGRATION_TEST_DESTINATION";
 const RECEIPT: &str = "SNAPSHOT_RECEIPT=";
 
-const LEGACY: &str = r#"
-    PRAGMA foreign_keys=ON;
-    PRAGMA journal_mode=WAL;
-    PRAGMA wal_autocheckpoint=0;
-    CREATE TABLE projects (id TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT;
-    CREATE TABLE sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
-        body TEXT NOT NULL, UNIQUE(id, project_id)) STRICT;
-    CREATE TABLE records (sequence INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
-        id TEXT NOT NULL, project_id TEXT NOT NULL, session_id TEXT NOT NULL, run_id TEXT,
-        body TEXT NOT NULL, UNIQUE(kind,id),
-        FOREIGN KEY(session_id,project_id) REFERENCES sessions(id,project_id)) STRICT;
-    CREATE INDEX records_scope ON records(session_id,kind,sequence);
-    CREATE INDEX records_project_kind ON records(project_id,kind,sequence);
-    CREATE TABLE receipts (session_id TEXT NOT NULL REFERENCES sessions(id), request_id TEXT NOT NULL,
-        fingerprint TEXT NOT NULL, state TEXT NOT NULL, response TEXT NOT NULL,
-        PRIMARY KEY(session_id,request_id)) STRICT;
-    CREATE TABLE metadata (key TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT;
-    INSERT INTO metadata VALUES('revision','0');
-"#;
+const LEGACY: &str = include_str!("fixtures/workspace-de1b590.sql");
 
 fn private_fixture() -> (tempfile::TempDir, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
@@ -68,9 +50,14 @@ fn source_bytes(directory: &Path) -> [Vec<u8>; 3] {
     ]
 }
 
+// The original schema above is from de1b590, before project-wide record lookups.
+const PROJECT_KIND_INDEX: &str =
+    "CREATE INDEX records_project_kind ON records(project_id,kind,sequence);";
+
 fn legacy(path: &Path) -> Connection {
     let db = Connection::open(path).unwrap();
     db.execute_batch(LEGACY).unwrap();
+    db.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
     db
 }
 
@@ -252,4 +239,50 @@ fn closed_workspace_is_supported_and_fresh_destination_and_hash_are_enforced() {
         "unsupported_legacy_schema"
     );
     assert!(!unpublished.exists());
+}
+
+#[test]
+fn snapshots_known_pre_upgrade_and_indexed_layouts_without_upgrading_the_source() {
+    let (_temp, directory) = private_fixture();
+    let mut digests = Vec::new();
+    for (case, indexed) in [("parent", false), ("indexed", true)] {
+        let path = directory.join(format!("{case}.sqlite"));
+        let archive = directory.join(format!("{case}.backup.sqlite"));
+        let db = legacy(&path);
+        if indexed {
+            db.execute_batch(PROJECT_KIND_INDEX).unwrap();
+        }
+        insert_scope(&db, "original");
+        drop(db);
+        let original = fs::read(&path).unwrap();
+        let receipt = serde_json::to_value(snapshot(&path, &archive).unwrap()).unwrap();
+        let verified =
+            serde_json::to_value(validate(&archive, receipt["sha256"].as_str().unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(receipt, verified);
+        assert_eq!(original, fs::read(&path).unwrap());
+        assert_eq!(receipt["counts"]["sessions"], 1);
+        let restored = Connection::open(&archive).unwrap();
+        let has_index: bool = restored
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='records_project_kind')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_index, indexed);
+        digests.push(receipt["schemaSha256"].clone());
+    }
+    assert_ne!(digests[0], digests[1]);
+    let db = directory.join("unknown.sqlite");
+    let conn = legacy(&db);
+    conn.execute_batch("CREATE INDEX unrelated ON records(id)")
+        .unwrap();
+    drop(conn);
+    assert_eq!(
+        snapshot(&db, &directory.join("unknown.backup"))
+            .unwrap_err()
+            .code,
+        "unsupported_legacy_schema"
+    );
 }

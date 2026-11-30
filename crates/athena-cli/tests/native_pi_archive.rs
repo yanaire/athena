@@ -355,3 +355,170 @@ fn preserves_unanswered_and_unsuccessful_history_without_inventing_runs() {
         .to_string()
         .contains("SYNTHETIC"));
 }
+
+#[test]
+fn approved_complete_text_branch_can_continue_or_undo_without_reviving_side_effects() {
+    use athena_core::{Message, Role};
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("private/native.sqlite");
+    let store = DesktopStore::open(&db, None).unwrap();
+    store.create_project("p", "First").unwrap();
+    store.create_project("q", "Second").unwrap();
+    let when = "2026-01-01T00:00:00.000Z";
+    let user = "Our control sample is cobalt.";
+    let answer = "The control sample is cobalt.";
+    let rows = [
+        json!({"type":"session","version":3,"id":"original","cwd":"/private-fixture","timestamp":when}),
+        json!({"type":"model_change","id":"model","parentId":null,"provider":"old","modelId":"old","timestamp":when}),
+        json!({"type":"message","id":"a","parentId":"model","timestamp":when,"message":{"role":"user","content":[{"type":"text","text":user}],"timestamp":1}}),
+        json!({"type":"message","id":"good","parentId":"a","timestamp":when,"message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":answer}],"model":"old","api":"old","timestamp":2}}),
+        json!({"type":"message","id":"tool","parentId":"a","timestamp":when,"message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"toolCall","name":"legacy","arguments":{}}]}}),
+        json!({"type":"message","id":"image","parentId":"a","timestamp":when,"message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"image"},{"type":"image","data":"fixture"}]}}),
+        json!({"type":"message","id":"auth","parentId":"a","timestamp":when,"message":{"role":"assistant","stopReason":"stop","content":"password=synthetic-secret-value"}}),
+        json!({"type":"message","id":"hidden","parentId":"a","timestamp":when,"message":{"role":"assistant","stopReason":"stop","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"answer"}]}}),
+        json!({"type":"message","id":"pending","parentId":"a","timestamp":when,"message":{"role":"assistant","stopReason":"aborted","content":"unfinished"}}),
+    ];
+    let original = rows
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let sha = format!("{:x}", Sha256::digest(original.as_bytes()));
+    output(invoke(
+        &db,
+        "p",
+        "import-pi-tree",
+        &["--sha256", &sha],
+        Some(&original),
+    ));
+    let mapping = output(invoke(
+        &db,
+        "p",
+        "import-pi-archive",
+        &[
+            "--source-session-id",
+            "original",
+            "--sha256",
+            &sha,
+            "--approve",
+        ],
+        None,
+    ));
+    let choices = mapping["continuationEligibility"].as_array().unwrap();
+    assert_eq!(mapping["project"], "p");
+    assert_eq!(choices.len(), 6);
+    let good = choices.iter().find(|b| b["supported"] == true).unwrap()["archiveSession"]
+        .as_str()
+        .unwrap();
+    for blocked in choices.iter().filter(|b| b["supported"] == false) {
+        assert!(blocked["unsupportedEntries"].as_u64().unwrap() > 0);
+        denied(
+            invoke(
+                &db,
+                "p",
+                "continue-pi-archive",
+                &[
+                    "--session-id",
+                    blocked["archiveSession"].as_str().unwrap(),
+                    "--sha256",
+                    &sha,
+                    "--approve",
+                ],
+                None,
+            ),
+            "pi_continuation_unsupported",
+        );
+    }
+    let opts = ["--session-id", good, "--sha256", &sha];
+    denied(
+        invoke(&db, "p", "continue-pi-archive", &opts, None),
+        "pi_continuation_approval_required",
+    );
+    let approve = [opts.as_slice(), &["--approve"]].concat();
+    denied(
+        invoke(&db, "q", "continue-pi-archive", &approve, None),
+        "session_not_found",
+    );
+    denied(
+        invoke(
+            &db,
+            "p",
+            "continue-pi-archive",
+            &[
+                "--session-id",
+                good,
+                "--sha256",
+                &"0".repeat(64),
+                "--approve",
+            ],
+            None,
+        ),
+        "pi_archive_not_found",
+    );
+    let receipt = output(invoke(&db, "p", "continue-pi-archive", &approve, None));
+    let fork = receipt["session"].as_str().unwrap();
+    assert_ne!(good, fork);
+    assert_eq!(receipt["messages"], 2);
+    assert_eq!(
+        receipt,
+        output(invoke(&db, "p", "continue-pi-archive", &approve, None))
+    );
+    let scope = ["--session-id", fork, "--sha256", &sha, "--approve"];
+    let journal = store.journal();
+    assert_eq!(journal.last_seq(fork).unwrap(), 0);
+    assert!(journal
+        .bot_history_bounded(fork, "worker", 8192)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        journal.history_bounded(fork, 1).unwrap_err().code,
+        "context_limit"
+    );
+    output(invoke(&db, "p", "undo-pi-continuation", &scope, None));
+    assert!(store.require_session("p", fork).is_err());
+    assert_eq!(
+        store
+            .read_pi_archive("p", good, 0, 8)
+            .unwrap()
+            .entries
+            .len(),
+        2
+    );
+    assert_eq!(
+        receipt,
+        output(invoke(&db, "p", "continue-pi-archive", &approve, None))
+    );
+    drop(store);
+    let reopened = DesktopStore::open_existing(&db).unwrap();
+    let journal = reopened.journal();
+    journal
+        .begin_run(fork, "new", "What was the control?")
+        .unwrap();
+    assert_eq!(
+        journal.history(fork).unwrap(),
+        [
+            Message::text(Role::User, user),
+            Message::text(Role::Assistant, answer),
+            Message::text(Role::User, "What was the control?")
+        ]
+    );
+    journal
+        .complete(
+            fork,
+            "new",
+            &[Message::text(Role::Assistant, "Cobalt.")],
+            &json!({}),
+        )
+        .unwrap();
+    assert_eq!(journal.replay(fork, 0).unwrap().len(), 2);
+    denied(
+        invoke(&db, "p", "undo-pi-continuation", &scope, None),
+        "pi_continuation_in_use",
+    );
+    assert_eq!(
+        receipt,
+        output(invoke(&db, "p", "continue-pi-archive", &approve, None))
+    );
+    assert_eq!(journal.history(fork).unwrap().len(), 4);
+}

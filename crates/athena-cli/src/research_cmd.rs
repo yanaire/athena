@@ -17,6 +17,24 @@ pub enum ResearchCommand {
         #[command(subcommand)]
         command: mission_cmd::MissionCommand,
     },
+    /// Analyze an explicitly supplied condition,time_s,amplitude_mv CSV from stdin.
+    AnalyzeEmg {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long, value_parser = ["synthetic","measured"])]
+        provenance: String,
+    },
+    /// Freeze one measured condition, its raw dataset and a user-specified RMS hypothesis from JSON stdin.
+    PlanEmg {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        model: String,
+    },
     /// Create a project and return its persistent identifier.
     Project {
         #[arg(long)]
@@ -228,6 +246,47 @@ pub async fn execute(command: ResearchCommand, endpoint: Option<&str>) -> Result
             )
             .await?;
             super::write_json(&serde_json::json!({"receipt":receipt,"count":data.papers.len()}))
+        }
+        ResearchCommand::AnalyzeEmg {
+            db,
+            project,
+            provenance,
+        } => {
+            use athena_research::emg;
+            use std::io::Read;
+            let store = DesktopStore::open_existing(&db)?;
+            store.require_project(&project)?;
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .lock()
+                .take(4 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| EngineError::new("invalid_emg", "Could not read the EMG CSV."))?;
+            if bytes.len() > 4 * 1024 * 1024 {
+                return Err(EngineError::new("invalid_emg", "CSV exceeds 4 MiB."));
+            }
+            let input = store.publish(&project, "emg-input.csv", "text/csv", None, &bytes)?;
+            super::write_json(&emg::analyze(
+                &store,
+                &project,
+                &emg::Pin::from(&input),
+                provenance == "synthetic",
+            )?)
+        }
+        ResearchCommand::PlanEmg { db, project, model } => {
+            let hypothesis =
+                serde_json::from_str(&super::read_prompt(None, 16 * 1024)?).map_err(|_| {
+                    EngineError::new(
+                        "invalid_emg",
+                        "Supply a condition hypothesis, source pin and assigned bots as JSON.",
+                    )
+                })?;
+            super::write_json(&athena_research::emg::make_plan(
+                &DesktopStore::open_existing(&db)?,
+                &project,
+                &model,
+                hypothesis,
+            )?)
         }
         ResearchCommand::Plan { db, project } => {
             let input: PlanInput = serde_json::from_str(&super::read_prompt(None, 16 * 1024)?)

@@ -148,8 +148,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const isAvailable = id => (snapshot.artifacts || []).some(item => item.id === id && (!live() || state.artifactVersion == null || artifactVersion(item) === String(state.artifactVersion)) && (live() ? item.status !== 'unavailable' : item.status === 'available'));
     const can = capability => !live() || snapshot.capabilities?.[capability] === true;
     const scopeKey = value => [value.mode, value.projectId, value.sessionId].join('\u241f');
+    const selectedEditions = new Map();
     let lastScope = scopeKey(snapshot);
-    if (live()) { state.artifactId = artifactList()[0]?.id || null; state.artifactVersion = artifactList()[0] ? artifactVersion(artifactList()[0]) : null; }
+    if (live()) state.artifactId = null;
     function canonicalDocument(item = artifact()) {
       if (!options.records || !item?.documentId && item?.id !== 'research-note') return null;
       if (live() && (!snapshot.projectId || options.records.getState().projectId !== snapshot.projectId)) return null;
@@ -577,16 +578,15 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
     function updateArtifacts(force = false) {
       const items = artifactList();
-      if (!state.artifactId && items.length) { state.artifactId = items[0].id; state.artifactVersion = live() ? artifactVersion(items[0]) : null; }
       const item = artifact();
       const values = items.map(entry => [live() ? artifactKey(entry) : entry.id, artifactTitle(entry) + (live() ? ' · ' + (artifactVersion(entry) || 'Version not reported') : '')]);
-      if (!item) values.unshift(['', state.artifactId ? 'Requested version unavailable' : 'No artifacts reported']);
+      if (!item) values.unshift(['', state.artifactId ? 'Requested version unavailable' : items.length ? 'Choose a result' : 'No artifacts reported']);
       syncSelect('[data-awv-artifact-select]', values, item ? live() ? artifactKey(item) : item.id : '');
       const select = q('[data-awv-artifact-select]'); if (select) select.disabled = !items.length;
       const holder = q('[data-awv-artifact-view]');
       // Empty and populated views invalidate each other's render cache.
       if (!item) delete holder.dataset.awvArtifact;
-      if (!item) { setHTML('[data-awv-provenance]', '<span class="awv-provenance-label">' + icon('files') + 'Runtime artifacts</span><p>No example output is substituted for a missing runtime artifact.</p>'); setHTML('[data-awv-artifact-view]', '<div class="awv-empty"><h3>' + (state.artifactId ? 'Artifact version unavailable' : 'No artifacts reported') + '</h3><p>' + (state.artifactId ? 'The requested artifact version is not available in this conversation.' : snapshot.taskManagerConnected ? 'Outputs will appear when tasks produce results.' : 'Connect TaskManager to link output artifacts to tasks.') + '</p>' + (state.artifactId ? labels.diagnostics([['Artifact ID', state.artifactId], ['Version', state.artifactVersion]], 'unavailable-artifact') : '') + '</div>'); return; }
+      if (!item) { setHTML('[data-awv-provenance]', '<span class="awv-provenance-label">' + icon('files') + 'Runtime artifacts</span><p>No example output is substituted for a missing runtime artifact.</p>'); setHTML('[data-awv-artifact-view]', '<div class="awv-empty"><h3>' + (state.artifactId ? 'Artifact version unavailable' : items.length ? 'Choose a result' : 'No artifacts reported') + '</h3><p>' + (state.artifactId ? 'The requested artifact version is not available in this conversation.' : items.length ? 'Select a recorded result to open its preview.' : snapshot.taskManagerConnected ? 'Outputs will appear when tasks produce results.' : 'Connect TaskManager to link output artifacts to tasks.') + '</p>' + (state.artifactId ? labels.diagnostics([['Artifact ID', state.artifactId], ['Version', state.artifactVersion]], 'unavailable-artifact') : '') + '</div>'); return; }
       const available = isAvailable(item.id);
       const canonical = canonicalDocument(item);
       setHTML('[data-awv-provenance]', live() ? '<span class="awv-provenance-label">' + icon('file-text') + 'Runtime artifact</span><p>' + esc(artifactTitle(item)) + ' · v' + esc(artifactVersion(item) || 'not reported') + '</p>' : canonical ? '<span class="awv-provenance-label">' + icon('file-text') + 'Document revision</span><p>' + esc(canonical.doc.documentId) + ' · v' + esc(canonical.version.version) + ' · ' + (canonical.version.persistence === 'host' ? 'Project storage confirmed' : 'Session revision') + '</p>' : '<span class="awv-provenance-label">' + icon(available ? 'circle-check' : 'book-open') + (available ? 'Local demo output' : 'Example library') + '</span><p>' + (available ? 'The matching demo task completed. This remains an authored, synthetic example.' : 'Preview available before the run. This is authored sample material, not a completed run output.') + '</p>');
@@ -708,7 +708,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       if (toolId) { state.taskId = (snapshot.tools || []).find(item => item.id === toolId)?.taskId || state.taskId; }
       if (view === 'workflow' && (chosen.taskId || tasks().some(item => item.id === id) || toolId)) { const selected = task(state.taskId); if (selected?.runId) { state.workflowRunId = selected.runId; state.workflowFollowLatest = false; } }
       const artifactId = chosen.artifactId || (artifactList().some(item => item.id === id) ? id : null);
-      if (artifactId) { state.artifactId = artifactId; state.artifactVersion = chosen.version ?? chosen.artifactVersion ?? null; state.documentVersion = chosen.documentVersion ?? (!live() ? chosen.version : null) ?? null; state.referenceOpen = false; }
+      if (artifactId) { state.artifactId = artifactId; state.artifactVersion = chosen.version ?? chosen.artifactVersion ?? (live() ? artifactVersion(artifactList().find(item => item.id === artifactId)) : null); state.documentVersion = chosen.documentVersion ?? (!live() ? chosen.version : null) ?? null; state.referenceOpen = false; }
       if (chosen.page) state.notePage = clamp(Number(chosen.page) || 1, 1, PAGES.length);
       if (chosen.citation !== undefined) state.citation = chosen.citation;
       else if (view === 'artifacts') state.citation = null;
@@ -878,10 +878,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       resizeObserver = new window.ResizeObserver(() => { if (!destroyed) { redrawPlot(); updateGraphViewport(); } });
       resizeObserver.observe(host);
     }
-    unsubscribe = store.subscribe(next => { snapshot = next || store.getState(); const scope = scopeKey(snapshot); if (scope !== lastScope) { qa('[data-aw-diagnostics]').forEach(detail => { detail.open = false; }); diagnosticState.clear(); lastScope = scope; state.workflowRunId = null; state.workflowFollowLatest = true; state.graphZoom = 100; state.graphFit = false; const first = artifactList()[0]; state.artifactId = first?.id || null; state.artifactVersion = live() && first ? artifactVersion(first) : null; state.documentVersion = null; state.referenceOpen = false; state.taskId = tasks()[0]?.id || null; state.agentSessionId = ''; history = { key: '', messages: [], status: '', error: '' }; state.timelineTask = 'all'; state.timelineType = 'all'; } update(); });
+    unsubscribe = store.subscribe(next => { snapshot = next || store.getState(); const scope = scopeKey(snapshot); if (scope !== lastScope) { if (state.artifactId) selectedEditions.set(lastScope, [state.artifactId, state.artifactVersion]); qa('[data-aw-diagnostics]').forEach(detail => { detail.open = false; }); diagnosticState.clear(); lastScope = scope; state.workflowRunId = null; state.workflowFollowLatest = true; state.graphZoom = 100; state.graphFit = false; [state.artifactId, state.artifactVersion] = selectedEditions.get(scope) || [live() ? null : ARTIFACTS[0]?.id, null]; state.documentVersion = null; state.referenceOpen = false; state.taskId = tasks()[0]?.id || null; state.agentSessionId = ''; history = { key: '', messages: [], status: '', error: '' }; state.timelineTask = 'all'; state.timelineType = 'all'; } update(); });
     recordUnsubscribe = options.records?.subscribe(() => { if (!destroyed && state.view === 'artifacts') { updateArtifacts(true); refreshIcons(); } });
     return {
       open,
+      getResearchState: () => researchBoard?.getState() || null,
       setResearchService(service) { researchService = service || null; researchBoard?.setService(researchService); },
       focus: () => {
         if (destroyed || !host.isConnected || host.hidden || host.closest('[hidden],[inert],[aria-hidden="true"]')) return;

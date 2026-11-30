@@ -53,6 +53,20 @@ test('AthenaMarkdown safely renders headings, code, tables, math, images, and bl
   assert.ok(!html.includes('javascript:alert'), 'javascript: URLs must be blocked');
 });
 
+test('nested quotes bound DOM depth, retain escaped text and inherit the conversation media policy', () => {
+  const win = parseHTML('<html><body></body></html>').window;
+  loadScript(win, 'ui/markdown.js');
+  const render = win.AthenaMarkdown.render;
+  const ordinary = render('> > **answer** ![figure](https://example.org/image) [source](https://example.org)', { externalMedia: false });
+  assert.equal((ordinary.match(/<blockquote /g) || []).length, 2);
+  assert.match(ordinary, /<strong>answer<\/strong>/);
+  assert.doesNotMatch(ordinary, /<(?:img|a) /);
+  const nested = render('>'.repeat(10_000) + ' <quoted>\n\nnext paragraph');
+  assert.equal((nested.match(/<blockquote /g) || []).length, 16);
+  assert.match(nested, /&lt;quoted&gt;/);
+  assert.match(nested, /next paragraph/);
+});
+
 test('AthenaSettings persists Light/Dark/System theme without losing existing preferences', () => {
   const dom = parseHTML('<!doctype html><html><body><div id="athena-codex"></div></body></html>');
   const win = dom.window;
@@ -108,7 +122,7 @@ test('AthenaSettings persists Light/Dark/System theme without losing existing pr
   api.destroy();
 });
 
-test('AthenaResearchTeam renders bots with real runtime states, switches modes, and cleans up on destroy', () => {
+test('AthenaResearchTeam uses recorded actor IDs for attribution and cleans up on destroy', () => {
   const dom = parseHTML(`<!doctype html><html><body>
     <div id="athena-codex">
       <section id="ac-sidebar-team"></section>
@@ -143,7 +157,8 @@ test('AthenaResearchTeam renders bots with real runtime states, switches modes, 
       run: { status: 'running' },
       tasks: [
         { id: 't1', parentTaskId: null, title: 'Coordinate EMG study', status: 'running' },
-        { id: 't2', parentTaskId: 't1', title: 'Analyze EMG dataset', status: 'running' }
+        { id: 't2', parentTaskId: 't1', title: 'Analyze EMG dataset', botId: 'data-analyst', status: 'running' },
+        { id: 't3', parentTaskId: 't1', title: 'Verify the research', status: 'running' }
       ],
       artifacts: [],
       approvals: []
@@ -155,6 +170,9 @@ test('AthenaResearchTeam renders bots with real runtime states, switches modes, 
   assert.equal(botButtons.length, 5);
   assert.ok(root.querySelector('#ac-sidebar-team [data-art-bot="chief"]').textContent.includes('Coordinating'));
   assert.ok(root.querySelector('#ac-sidebar-team [data-art-bot="data-analyst"]').textContent.includes('Running'));
+
+  assert.equal(root.querySelector('#ac-sidebar-team [data-art-bot="research-verifier"]').textContent.includes('Running'), false);
+  assert.equal(root.querySelector('#ac-mode-switcher').hidden, true);
 
   // Clicking a bot enters Direct Bot Focus mode
   root.querySelector('#ac-sidebar-team [data-art-bot="paper-explorer"]').click();
@@ -170,7 +188,7 @@ test('AthenaResearchTeam renders bots with real runtime states, switches modes, 
   root.querySelector('[data-inspector-tab="tools"]').click();
   assert.equal(selectedTab, 'tools');
   assert.ok(root.querySelector('#ac-inspector-tools-slot').textContent.includes('Computer Use'));
-  assert.ok(root.querySelector('#ac-inspector-tools-slot').textContent.includes('Not merged'));
+  assert.ok(root.querySelector('#ac-inspector-tools-slot').textContent.includes('Unavailable'));
 
   // Fullscreen expand toggle
   root.querySelector('#ac-panel-expand').click();

@@ -1,4 +1,5 @@
 //! Research actions exposed to the operator in the project's native desktop.
+pub(crate) mod workflow;
 use super::{browser::selected_project, host, publications::verified_edition, Result};
 use athena_core::EngineError;
 use athena_research::{
@@ -25,6 +26,7 @@ pub(crate) async fn native_paper_search(
         ));
     }
     let host = host(&app)?;
+    selected_project(&host.store, &project_id)?;
     let (receipt, records) = discovery::search_and_publish(
         &host.store,
         &project_id,
@@ -54,6 +56,7 @@ pub(crate) async fn native_research_board(
     sha256: String,
 ) -> Result<Value> {
     let host = host(&app)?;
+    selected_project(&host.store, &project_id)?;
     let board = trial::board(&host.store, &project_id, version)?;
     if board["plan"]["sha256"].as_str() != Some(sha256.as_str()) {
         return Err(EngineError::new(

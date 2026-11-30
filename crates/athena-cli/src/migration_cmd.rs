@@ -37,6 +37,33 @@ pub enum MigrationCommand {
         #[arg(long)]
         approve: bool,
     },
+    /// Start a writable conversation from the approved public text of a complete Pi branch.
+    ContinuePiArchive {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        session_id: String,
+        #[arg(long)]
+        sha256: String,
+        /// Allow the chosen native model to receive the archived dialogue on subsequent turns.
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Remove an unused continuation. Keeps the archived branch and private backup.
+    UndoPiContinuation {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        session_id: String,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long)]
+        approve: bool,
+    },
     /// Read one page from an imported Pi archive branch in its own project.
     ReadPiArchive {
         #[arg(long)]
@@ -103,6 +130,47 @@ pub fn execute(command: MigrationCommand) -> Result<(), EngineError> {
                 &source_session_id,
                 &sha256,
             )?);
+        }
+        MigrationCommand::ContinuePiArchive {
+            db,
+            project,
+            session_id,
+            sha256,
+            approve,
+        } => {
+            if !approve {
+                return Err(EngineError::new(
+                    "pi_continuation_approval_required",
+                    "Approve use of the archived public dialogue as context for the chosen model.",
+                ));
+            }
+            return super::write_json(&DesktopStore::open_existing(&db)?.continue_pi_archive(
+                &project,
+                &session_id,
+                &sha256,
+            )?);
+        }
+        MigrationCommand::UndoPiContinuation {
+            db,
+            project,
+            session_id,
+            sha256,
+            approve,
+        } => {
+            if !approve {
+                return Err(EngineError::new(
+                    "pi_continuation_approval_required",
+                    "Approve removing the unused continuation.",
+                ));
+            }
+            DesktopStore::open_existing(&db)?.undo_pi_continuation(
+                &project,
+                &session_id,
+                &sha256,
+            )?;
+            return super::write_json(
+                &serde_json::json!({"project":project,"removedSession":session_id,"sourceSha256":sha256}),
+            );
         }
         MigrationCommand::ReadPiArchive {
             db,

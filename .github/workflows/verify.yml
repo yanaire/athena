@@ -41,15 +41,25 @@ jobs:
             echo "Git history scan reported findings or an error; inspect locally without exposing secrets." >&2
             exit "$status"
           fi
-  apple-silicon:
-    runs-on: macos-15
-    timeout-minutes: 35
+  mac-desktop:
+    name: desktop-${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac-arm64, os: macos-15, arch: arm64, target: aarch64-apple-darwin }
+          - { name: mac-intel, os: macos-15-intel, arch: x86_64, target: x86_64-apple-darwin }
+    env:
+      ATHENA_DESKTOP_TARGET: ${{ matrix.target }}
+      ATHENA_RELEASE_EVIDENCE: ${{ github.workspace }}/release-evidence
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Require the native Apple Silicon runner
-        run: test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
+      - name: Require the native Mac architecture
+        run: test "$(uname -s)" = Darwin && test "$(uname -m)" = "${{ matrix.arch }}"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24.22.3'
@@ -59,7 +69,7 @@ jobs:
             athena-backend-handoff/athena-codex-ui/qa/package-lock.json
       - name: Install locked toolchain and packages
         run: |
-          rustup toolchain install 1.99.1 --profile minimal --target aarch64-apple-darwin
+          rustup toolchain install 1.99.1 --profile minimal --target "$ATHENA_DESKTOP_TARGET"
           rustup override set 1.99.1
           npm ci --ignore-scripts --no-audit --no-fund
       - name: Check types
@@ -97,13 +107,24 @@ jobs:
           cd qa
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
-          node --test pi-host-adapter-test.mjs runtime-integrity-test.cjs workspace-session-test.cjs connection-manager-test.cjs research-records-test.cjs workspace-views-test.cjs model-profiles-test.cjs
-      - name: Build and verify the arm64 app bundle
+          node --test ui-polish-test.cjs native-engine-contract-test.cjs pi-host-adapter-test.mjs runtime-integrity-test.cjs workspace-session-test.cjs connection-manager-test.cjs research-records-test.cjs workspace-views-test.cjs model-profiles-test.cjs
+      - name: Build and verify the Mac app bundle
         run: npm run desktop:build
       - name: Test desktop startup safeguards
-        run: cargo test --release --target aarch64-apple-darwin --manifest-path src-tauri/Cargo.toml --locked --bin athena-desktop
+        run: cargo test --release --target "$ATHENA_DESKTOP_TARGET" --manifest-path src-tauri/Cargo.toml --locked --bin athena-desktop
       - name: Build the DMG and test Athena installed from it
         run: node scripts/check-macos-dmg.mjs
+
+      - name: Record the verified installer and checkout
+        run: node scripts/record-release-candidate.mjs
+      - name: Upload the verified release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: athena-0.0.1-${{ matrix.name }}-${{ github.sha }}
+          path: release-evidence/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
 
   browser-chat:
     runs-on: ubuntu-24.04
@@ -131,7 +152,14 @@ jobs:
           python3 athena-backend-handoff/athena-codex-ui/build.py
           python3 athena-backend-handoff/athena-codex-ui/build.py --check-native
           node scripts/native-desktop-types.mjs --check
+      - name: Capture workspace themes, viewports and product surfaces
+        working-directory: athena-backend-handoff/athena-codex-ui
+        env:
+          ATHENA_VISUAL_EVIDENCE: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence/surfaces
+        run: node qa/workspace-visual-test.mjs
       - name: Exercise the native desktop event contract and bundled entry
+        env:
+          ATHENA_NATIVE_BROWSER_EVIDENCE: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence/native-entry
         working-directory: athena-backend-handoff/athena-codex-ui
         run: |
           node --test qa/native-engine-contract-test.cjs
@@ -167,6 +195,7 @@ jobs:
       run:
         shell: bash
     env:
+      ATHENA_RELEASE_EVIDENCE: ${{ github.workspace }}/release-evidence
       ATHENA_EXPECT_PLATFORM: ${{ matrix.platform }}
       ATHENA_EXPECT_ARCH: ${{ matrix.arch }}
       ATHENA_DESKTOP_TARGET: ${{ matrix.target }}
@@ -212,6 +241,17 @@ jobs:
       - name: Install the Windows package in an isolated runner directory
         shell: pwsh
         run: ./scripts/check-windows-installer.ps1
+
+      - name: Record the verified installer and checkout
+        run: node scripts/record-release-candidate.mjs
+      - name: Upload the verified release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: athena-0.0.1-${{ matrix.name }}-${{ github.sha }}
+          path: release-evidence/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
 
   native-engine:
     name: native-engine (${{ matrix.os }})

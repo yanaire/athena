@@ -2,10 +2,10 @@
   <aside class="ac-sidebar" id="ac-sidebar" aria-label="Projects and conversations">
     <div class="ac-brand"><img class="ac-brand-icon" src="assets/athena-icon-128.png" width="28" height="28" alt="" aria-hidden="true"><strong>Athena</strong><button type="button" class="ac-icon-button ac-sidebar-collapse cursor-interaction" id="ac-sidebar-collapse" data-action="toggle-left" aria-label="Collapse projects" aria-expanded="true" aria-controls="ac-sidebar" data-morph-tooltip="Collapse projects"><i data-lucide="panel-left-close" aria-hidden="true"></i></button><span class="ac-brand-caption">Research workspace</span></div>
     <nav class="ac-primary-nav" aria-label="Workspace">
-      <button class="ac-nav-button cursor-interaction" data-action="new-research"><i data-lucide="square-pen" aria-hidden="true"></i>New research</button>
-<!-- legacy-only -->      <button class="ac-nav-button cursor-interaction" data-action="search"><i data-lucide="search" aria-hidden="true"></i>Search research</button>
-      <button class="ac-nav-button cursor-interaction" data-action="notes"><i data-lucide="book-open" aria-hidden="true"></i>Research notes</button>
-      <button class="ac-nav-button cursor-interaction" id="ac-knowledge-nav" data-workspace-view="knowledge" aria-controls="ac-knowledge-slot" aria-expanded="false"><i data-lucide="library" aria-hidden="true"></i>Knowledge</button>
+      <button class="ac-nav-button cursor-interaction" data-action="new-research"><i data-lucide="square-pen" aria-hidden="true"></i>New conversation</button>
+<!-- legacy-only -->      <button class="ac-nav-button cursor-interaction" data-action="search"><i data-lucide="search" aria-hidden="true"></i>Find resources</button>
+      <button class="ac-nav-button cursor-interaction" data-action="notes"><i data-lucide="book-open" aria-hidden="true"></i>Manuscripts</button>
+      <button class="ac-nav-button cursor-interaction" id="ac-knowledge-nav" data-workspace-view="knowledge" aria-controls="ac-knowledge-slot" aria-expanded="false"><i data-lucide="library" aria-hidden="true"></i>Research Knowledge</button>
 <!-- /legacy-only -->    </nav>
     <div class="ac-sidebar-content">
     <section class="ac-sidebar-team" id="ac-sidebar-team" aria-label="Research team"></section>
@@ -33,6 +33,7 @@
       <button class="ac-icon-button cursor-interaction" id="ac-left-toggle" data-action="toggle-left" aria-label="Expand projects" aria-expanded="false" aria-controls="ac-sidebar" data-morph-tooltip="Expand projects" hidden><i data-lucide="panel-left-open" aria-hidden="true"></i></button>
       <div class="ac-header-title"><strong id="ac-thread-title">RC filter validation</strong><span>Biosignal circuits</span></div>
       <div class="ac-mode-switcher" id="ac-mode-switcher"></div>
+      <button type="button" class="ac-icon-button ac-cmd-trigger cursor-interaction" id="ac-command-palette-trigger" data-action="command-palette" aria-label="Open command palette (Ctrl+K)" data-morph-tooltip="Command palette (⌘K)"><i data-lucide="command" aria-hidden="true"></i></button>
       <button type="button" class="ac-icon-button ac-panel-toggle cursor-interaction" id="ac-panel-toggle" aria-controls="ac-research-panel" aria-expanded="false" aria-pressed="false" aria-label="Open side view" data-morph-tooltip="Open side view" data-action="toggle-panel"><i data-lucide="panel-right-open" aria-hidden="true"></i></button>
     </header>
     <div class="ac-workspace">
@@ -99,9 +100,9 @@
           <button type="button" class="ac-icon-button ac-panel-expand cursor-interaction" id="ac-panel-expand" data-action="toggle-panel-expand" aria-label="Expand inspector" aria-pressed="false" title="Expand inspector"><i data-lucide="maximize-2" aria-hidden="true"></i></button>
         </div>
 <!-- legacy-only -->        <nav id="ac-flow-nav" aria-label="Research views" hidden>
-          <button type="button" data-flow-tab="progress" aria-pressed="true">Workflow</button>
-          <button type="button" data-flow-tab="results" aria-pressed="false">Experiment results</button>
-          <button type="button" data-flow-tab="preview" aria-pressed="false">Paper</button>
+          <button type="button" data-flow-tab="progress" aria-pressed="true">Research Plan</button>
+          <button type="button" data-flow-tab="results" aria-pressed="false">Experiments</button>
+          <button type="button" data-flow-tab="preview" aria-pressed="false">Manuscript Progress</button>
         </nav>
         <nav class="aw-side-nav" aria-label="Research workspace views">
           <button type="button" class="ac-icon-button cursor-interaction" data-workspace-view="workflow" aria-label="Workflow" data-morph-tooltip="Workflow"><i data-lucide="workflow" aria-hidden="true"></i></button>
@@ -111,6 +112,15 @@
         </nav>
 <!-- /legacy-only -->        <div id="ac-inspector-team-slot" class="ac-inspector-slot" hidden></div>
         <div id="ac-inspector-tools-slot" class="ac-inspector-slot" hidden></div>
+<!-- legacy-only -->        <nav class="ac-research-context" aria-label="Related research" hidden>
+          <button type="button" data-context-action="plan" hidden>Research Plan</button>
+          <button type="button" data-context-action="experiments" hidden>Experiments</button>
+          <button type="button" data-context-action="verification" hidden>Verification</button>
+          <button type="button" data-context-action="books" hidden>Research Knowledge</button>
+          <button type="button" data-context-action="literature" hidden>Literature</button>
+          <button type="button" data-context-action="manuscript" hidden>Manuscript Progress</button>
+        </nav>
+<!-- /legacy-only -->        <div id="ac-inspector-hyra-slot" class="ac-inspector-slot" hidden></div>
         <div id="ac-surface-slot" class="ac-surface-slot"></div>
         <div id="ac-workbench-slot" class="ac-workbench-slot" hidden></div>
 <!-- legacy-only -->        <div id="ac-knowledge-slot" class="ac-knowledge-slot" hidden></div>
@@ -136,6 +146,7 @@
           <button class="ac-button cursor-interaction" data-open="manuscript"><i data-lucide="file-pen-line" aria-hidden="true"></i>View linked manuscript</button>
         </section>
         <section class="ac-panel-body" id="ac-view-manuscript" role="tabpanel" aria-labelledby="ac-tab-manuscript" hidden>
+          <div id="ac-paper-studio-slot"></div>
           <section id="ac-research-flow" class="ac-paper-project" hidden aria-label="Research workflow">
             <div data-flow-body></div><p data-flow-notice role="status"></p>
           </section>

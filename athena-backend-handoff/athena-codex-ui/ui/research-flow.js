@@ -316,7 +316,7 @@ window.AthenaResearchFlow={mount(root,options){
     const g=generation;requesting=true;
     try{
       const r=await call('researchFlow',selectedRun?{runId:selectedRun}:{});if(g!==generation)return;
-      report=r;
+      report=r;options.onReport?.();
       options.question?.(r?.researchQuestion);
       if(tab==='preview')void graph.refresh(true);
       const fresh=lastStream && r?.runId===lastStream.runId && performance.now()-lastStream.received<1900;
@@ -348,7 +348,7 @@ window.AthenaResearchFlow={mount(root,options){
     if(changed){render();if(tab==='preview')graph.refresh();}
   }
   if(!options.nav)root.addEventListener('click',e=>{const b=e.target.closest('[data-flow-tab]');if(b)select(b.dataset.flowTab);},{signal:listeners.signal});
-  return {select,async answer(question,decision,answer){
+  return {select,getReport:()=>({projectId:snapshot?.projectId,sessionId:scope,report}),async answer(question,decision,answer){
     const result=await call('answerResearch',{runId:question.runId,questionId:question.id,decision,...(answer?{answer}:{})});
     if(report?.researchQuestion?.id===question.id){
       report={...report,researchQuestion:{...question,decision,answer:answer||'Finish with verified results.',canAnswer:false}};

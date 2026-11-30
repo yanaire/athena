@@ -1,0 +1,4 @@
+Mozilla PDF.js (pdfjs-dist 6.5.438)
+https://github.com/mozilla/pdf.js
+Apache License, Version 2.0. See LICENSE and the headers in each module.
+Unmodified legacy builds from the npm distribution (sha512-vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==).

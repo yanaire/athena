@@ -16,6 +16,9 @@
   let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
   let bots = [], botsError = '', botRequest = 0, focusedBotId = null, chosenMention = null, mentionSignature = '';
   let teamMode = 'single', teamMembers = [];
+  const defaultBotIds = ['paper-explorer','data-analyst','engineering-bot','research-verifier'];
+  let maxTokens = 16384, timeoutSeconds = 120;
+  const attachments = new Map();
   let connecting = false, changing = false, listing = false, listening = false;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
   let browserReturnTab = 'tools';
@@ -30,17 +33,21 @@
   const latest = () => binding?.projector.getState() || empty;
   const botProfile = botId => bots.find(bot => bot.id === botId);
   const teamAvailable = () => capabilities().team_mode === true;
-  const teamEligible = bot => Boolean(bot?.enabled && project?.model && (!bot.model || bot.model === project.model));
+  const scopedRouting = () => capabilities().scopedRouting === true;
+  const modelFor = bot => bot?.model || (scopedRouting() || !bot ? project?.model : null);
+  const teamEligible = bot => Boolean(bot?.enabled && (scopedRouting() ? models.includes(modelFor(bot)) : project?.model && (!bot.model || bot.model === project.model)));
+  const delegates = () => teamMembers.filter(pin => pin.botId !== routeBot()?.id);
+  const leadTools = () => routeBot()?.model ? routeBot().modelTools : project?.modelTools;
   const teamIssue = () => !teamAvailable() ? 'Team execution is unavailable.'
-    : project?.modelTools !== true || !models.includes(project?.model) ? 'Choose a project model with tool support for Team mode.'
+    : leadTools() !== true || !models.includes(modelFor(routeBot())) ? 'Choose a lead model with tool support for delegation.'
       : !teamMembers.length ? 'Select one to four bots in the Team inspector.'
-        : teamMembers.some(pin => {
+        : delegates().some(pin => {
           const bot = botProfile(pin.botId);
           return !teamEligible(bot) || bot.revision !== pin.revision;
         }) ? 'A selected Team profile changed. Remove it and select the current profile.' : null;
   const mentionsAvailable = () => capabilities().bot_direct === true && capabilities().mention_routing === true;
   const routeBot = () => {
-    if (teamMode === 'team' || !capabilities().bot_direct) return null;
+    if ((!scopedRouting() && teamMode === 'team') || !capabilities().bot_direct) return null;
     if (!chosenMention) return botProfile(focusedBotId);
     const bot = botProfile(chosenMention.id);
     return mentionsAvailable() && chosenMention.projectId === project?.id && bot?.revision === chosenMention.revision ? bot : null;
@@ -49,9 +56,10 @@
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
   const canSend = () => {
     if (!capabilities().streaming || !binding || binding.loading || binding.archive || binding.error || changing) return false;
-    if (teamMode === 'team') return !teamIssue();
+    if (chosenMention && !routeBot()) return false;
+    if (teamMode === 'team' && (!scopedRouting() || delegates().length)) return !teamIssue();
     const target = routeBot();
-    const model = target ? target.model : project?.model;
+    const model = modelFor(target);
     return !!((!chosenMention || target) && (!target || target.enabled) && model && models.includes(model));
   };
   const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
@@ -90,13 +98,14 @@
   const papersButton = button('', 'ac-nav-button cursor-interaction');
   papersButton.dataset.action = 'paper-discovery';
   papersButton.setAttribute('aria-haspopup', 'dialog');
-  papersButton.innerHTML = '<i data-lucide="search" aria-hidden="true"></i>Paper discovery';
+  papersButton.innerHTML = '<i data-lucide="search" aria-hidden="true"></i>Literature';
   papersButton.hidden = true;
   const browserButton = button('', 'ac-nav-button cursor-interaction');
   browserButton.dataset.action = 'browser';
   browserButton.innerHTML = '<i data-lucide="globe" aria-hidden="true"></i>Browser';
   browserButton.hidden = true;
-  q('.ac-primary-nav').append(papersButton, browserButton, remindersButton);
+  q('.ac-primary-nav').append(browserButton, remindersButton);
+  q('#ac-workbench-slot').before(papersButton);
 
   const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), {
     hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop,
@@ -105,6 +114,24 @@
       if (mention) team.clearBotSelection();
       scheduleRender();
     }
+  });
+  const attachButton = button('Attach file', 'ac-text-button cursor-interaction');
+  const removeAttachment = button('Remove attachment', 'ac-text-button cursor-interaction');
+  const runLimits = button('Run limits', 'ac-text-button cursor-interaction');
+  const controls = q('.ac-composer-caption');
+  controls.append(attachButton,removeAttachment,runLimits);
+  attachButton.addEventListener('click',()=>void pickAttachment(binding));
+  removeAttachment.addEventListener('click',()=>{attachments.delete(binding?.sessionId);scheduleRender();});
+  runLimits.addEventListener('click',()=> {
+    const tokens=node('input','','ac-select'), seconds=node('input','','ac-select');
+    tokens.type=seconds.type='number'; tokens.min='256';tokens.max='32768';tokens.value=maxTokens;
+    seconds.min='1';seconds.max='600';seconds.value=timeoutSeconds;
+    const tokenLabel=node('label','Reported token budget'),timeLabel=node('label','Time limit (seconds)');
+    tokenLabel.append(tokens);timeLabel.append(seconds);
+    openEditor('Run limits',[tokenLabel,timeLabel,node('p','Token usage is checked at each completed model turn. Currency estimates are unavailable.')],'Apply',async()=>{
+      if (![tokens,seconds].every(field=>field.checkValidity()&&Number.isSafeInteger(Number(field.value)))) return false;
+      maxTokens=Number(tokens.value);timeoutSeconds=Number(seconds.value);return true;
+    });
   });
   const modelSlot = q('#ac-model-picker-slot');
   modelSlot.classList.add('ac-native-model');
@@ -121,6 +148,7 @@
   let scrollAnchor = null;
   const transcript = window.AthenaConversationStream.mount(q('#ac-pi-transcript'), {
     icons, localOnly: true,
+    onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
     onBeforeLayout() { scrollAnchor = { top: scroller.scrollTop, atEnd: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 90 }; },
     onAfterLayout() {
       if (scrollAnchor) scroller.scrollTop = scrollAnchor.atEnd ? scroller.scrollHeight : scrollAnchor.top;
@@ -133,10 +161,11 @@
     invoke, failure, icons, currentProject: () => project?.id,
     onClose: () => openPanel(browserReturnTab),
     onSave: (projectId, { name, version, sha256 }) => invoke('publication_save', { projectId, name, version, sha256 }),
-    onOpenEdition(edition) { openPanel('results'); results.openEdition(edition); },
+    onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
   });
   const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), {
     invoke, failure, onBrowse: edition => openBrowser(null, edition), onMeasurements: openMeasurementSchedules,
+    getContext, onCommitted:refreshWorkflow,
   });
   const extensions = window.AthenaNativeExtensions.mount(root, {
     invoke, icons,
@@ -162,15 +191,15 @@
   const leftToggle = q('#ac-left-toggle');
   const layout = window.AthenaResize.mount(root, { onResize: syncOverlay });
   const team = window.AthenaResearchTeam.mount(root, {
-    icons, nativeDesktop: true, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
+    icons, nativeDesktop: true, getSnapshot: () => nativeEngine, onInspectorTab: openPanel, openExtensions:()=>openPanel('skills'), openEngineering,
     openSurface: (surface, from) => { if (surface === 'browser') openBrowser(from); },
     canChangeMode: () => !runActive(latest()) && !changing,
     onModeChange(mode, from) {
       teamMode = mode;
+      if (from && binding) binding.scopeChosen = true;
       if (mode === 'team') {
-        team.clearBotSelection();
-        composer.clearBotMention();
-        openPanel('team', from);
+        if (!scopedRouting()) { team.clearBotSelection(); composer.clearBotMention(); }
+        if (from) openPanel('team', from);
       }
       scheduleRender();
     },
@@ -193,6 +222,13 @@
     },
     onCreateBot() { showBotEditor(); },
     onConfigureBot(id) { const bot = botProfile(id); if (bot) showBotEditor(bot); }
+  });
+  const palette = window.AthenaCommandPalette?.mount(root,{
+    getSnapshot:()=>({...snapshot,...latest(),sessionId:binding?.sessionId}),
+    getBots:()=>team.getBots(),selectBot:id=>team.selectBot(id),openEngineering,
+    openInspectorTab:tab=>openPanel(tab),newProject:()=>showDialog('project'),newResearch:()=>showDialog('session'),
+    openSession:id=>project && changeSelection('select_session',{projectId:project.id,sessionId:id}),
+    toggleLeft:()=>toggleSidebar(!leftOpen),toggleExpand:()=>{openPanel(panelTab);team.setExpanded(!team.isExpanded());},icons
   });
   window.AthenaControls.tooltip(root);
   const theme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -236,7 +272,7 @@
     q('#ac-inspector-team-slot').hidden = tab !== 'team';
     q('#ac-inspector-tools-slot').hidden = tab !== 'tools';
     q('#ac-workbench-slot').hidden = !workbench;
-    team.syncInspectorTabs(workbench ? 'workbench' : tab === 'browser' ? 'surface' : tab, tab === 'results' ? 'artifacts' : 'workflow');
+    team.syncInspectorTabs(workbench ? 'workbench' : tab === 'browser' ? 'surface' : tab === 'skills' ? 'tools' : tab, tab === 'results' ? 'artifacts' : 'workflow');
     renderWorkbench(latest());
     layout.refresh();
     syncOverlay();
@@ -441,7 +477,7 @@
     status.setAttribute('role', 'status');
     const matches = node('div');
     const visible = () => !dialog.hidden && q('#ac-dialog-content').contains(matches) && project?.id === projectId;
-    openEditor('Paper discovery', [sourceLabel, source, queryLabel, query, status, matches], 'Search', async () => {
+    openEditor('Literature', [sourceLabel, source, queryLabel, query, status, matches], 'Search', async () => {
       const selected = source.value;
       const value = query.value.trim();
       status.textContent = '';
@@ -512,8 +548,18 @@
     const [enabledLabel, enabled] = field('input', 'Bot enabled');
     enabled.type = 'checkbox';
     enabled.checked = bot?.enabled ?? true;
+    const more=[];
+    if(bot && scopedRouting()){
+      const direct=button('Open direct conversation'), remove=button('Remove bot');
+      direct.addEventListener('click',async()=>{if(await changeSelection('bot_open_session',{projectId:project.id,botId:bot.id,revision:bot.revision})) closeDialog();});
+      remove.addEventListener('click',()=>openEditor('Remove '+bot.name,[node('p','Existing conversations and receipts stay in the project.')],'Remove',async()=>{
+        try{await invoke('bot_delete',{projectId:project.id,botId:bot.id,revision:bot.revision});await loadBots(project.id);return true;}
+        catch(error){workspaceError=failure(error);return false;}
+      },true,true));
+      more.push(direct,remove);
+    }
     openEditor(bot ? 'Configure bot' : 'New bot', [
-      nameLabel, name, roleLabel, role, modelLabel, model, instructionsLabel, instructions, enabledLabel, enabled
+      nameLabel, name, roleLabel, role, modelLabel, model, instructionsLabel, instructions, enabledLabel, enabled,...more
     ], bot ? 'Save changes' : 'Create bot', async () => {
       if (!name.value.trim()) return false;
       const draft = { name: name.value.trim(), role: role.value, instructions: instructions.value, enabled: enabled.checked,
@@ -538,7 +584,7 @@
     q('[data-action="new-research"]').disabled = busy || !project || !capabilities().sessions;
     remindersButton.hidden = capabilities().reminderManagement !== true;
     remindersButton.disabled = busy || !project;
-    papersButton.hidden = capabilities().paperDiscovery !== true;
+    papersButton.hidden = capabilities().paperDiscovery !== true || panel.hidden || panelTab !== 'results';
     papersButton.disabled = busy || !project;
     browserButton.hidden = capabilities().system_web_links !== true;
     browserButton.disabled = busy || !project;
@@ -595,7 +641,16 @@
     refreshModels.disabled = listing || !capabilities().modelSelection;
   }
 
+  function getContext() {
+    return {projectId:project?.id,sessionId:binding?.sessionId,model:modelFor(routeBot()),bots,capabilities:capabilities()};
+  }
+  function refreshWorkflow() { if(binding) return replay(binding); }
+  function openEngineering() {
+    if(!binding || binding.archive || !capabilities().engineeringRuns || isBlocked()) return;
+    window.AthenaNativeEngineering?.open({invoke,getContext,openEditor,node,failure,onCommitted:refreshWorkflow});
+  }
   function renderWorkbench(state) {
+    papersButton.hidden = capabilities().paperDiscovery !== true || panel.hidden || panelTab !== 'results';
     syncExtensions();
     if (panel.hidden || panelTab !== 'results') results.hide();
     if (panel.hidden) return;
@@ -658,8 +713,8 @@
                 : state.run?.status === 'cancelled' ? 'Run cancelled'
                   : state.run?.status === 'interrupted' ? 'Run interrupted'
                     : teamMode === 'team' ? teamIssue() || 'Team · ' + teamMembers.length + (teamMembers.length === 1 ? ' member selected' : ' members selected')
-                    : target ? !target.enabled ? 'This bot is disabled.' : !target.model ? 'Choose a local model for ' + target.name
-                      : !models.includes(target.model) ? 'The bot model is unavailable.' : 'Direct to ' + target.name + ' · ' + target.model
+                    : target ? !target.enabled ? 'This bot is disabled.' : !modelFor(target) ? 'Choose a local model for ' + target.name
+                      : !models.includes(modelFor(target)) ? 'The bot model is unavailable.' : 'Direct to ' + target.name + ' · ' + modelFor(target)
                     : !project.model ? 'Choose a local model to send a message.'
                       : !models.includes(project.model) ? 'The project model is unavailable.'
                         : 'Local desktop engine';
@@ -678,12 +733,12 @@
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
-    const canMention = !!binding && !binding.archive && teamMode !== 'team' && mentionsAvailable();
-    const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(bot.model)) : [];
+    const canMention = !!binding && !binding.archive && (scopedRouting() || teamMode !== 'team') && mentionsAvailable();
+    const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(modelFor(bot))) : [];
     const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
     if (nextMentions !== mentionSignature) {
       mentionSignature = nextMentions;
-      composer.setBotMentions(mentionable.map(bot => ({ ...bot, caption: bot.model })), canMention);
+      composer.setBotMentions(mentionable.map(bot => ({ ...bot, caption: modelFor(bot) })), canMention);
     }
     const canStop = capabilities().cancellation === true && (state.run?.botId === 'chief' || capabilities().bot_direct) && state.run?.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
     const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : runActor(state.run) + ' is working';
@@ -693,7 +748,7 @@
       composer.setBusy(active, active ? busyLabel : undefined, { canStop, retryStop: binding?.retryStop });
       if (binding) binding.retryStop = false;
     }
-    const modelScope = target || project;
+    const modelScope = target ? {model:modelFor(target), modelTools:leadTools()} : project;
     const teamLocked = active || changing;
     const teamOptions = bots.map(bot => {
       const pin = teamMembers.find(member => member.botId === bot.id);
@@ -715,9 +770,19 @@
     const signature = JSON.stringify([view.capabilities, view.projectId, view.activeModel, view.modelTools,
       view.run?.id, view.run?.status, view.tasks, bots, teamMode, teamOptions, teamResults, teamLocked]);
     if (signature !== teamSignature) { teamSignature = signature; team.update(view); }
+    if (binding?.directBot && !binding.directRestored && botProfile(binding.directBot)) {
+      binding.directRestored = true;
+      team.selectBot(binding.directBot);
+    }
+    attachButton.hidden = capabilities().attachmentImport !== true || !binding || !!binding.archive;
+    attachButton.disabled = changing || active;
+    const attachment = attachments.get(binding?.sessionId);
+    attachButton.textContent = attachment ? 'Replace ' + attachment.name : 'Attach file';
+    removeAttachment.hidden = !attachment || attachButton.hidden;
+    runLimits.hidden = !scopedRouting() || !binding || !!binding.archive;
     q('#ac-composer-slot').hidden = !!binding?.archive;
     if (binding?.archive) transcript.archive(binding.archive.entries);
-    else transcript.native({ ...state, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
+    else transcript.native({ ...state,bots, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
     renderWorkbench(state);
     icons();
     if (active && !pollTimer && binding && !binding.loading) {
@@ -741,12 +806,13 @@
       clearTimeout(pollTimer);
       pollTimer = 0;
       binding = nextSession ? {
-        projectId: nextProject.id, sessionId: nextSession.id, projector: projector(nextProject.id, nextSession.id),
+        projectId: nextProject.id, sessionId: nextSession.id, directBot:nextSession.botId, projector: projector(nextProject.id, nextSession.id),
         pending: new Map(), loading: true, error: '', operationError: ''
       } : null;
       transcript.clear();
       team.clearBotSelection();
       team.setMode('single');
+      teamMode = 'single';
       teamMembers = [];
       composer.restoreDraft(nextSession ? drafts.get(nextSession.id) : undefined);
     }
@@ -755,7 +821,10 @@
       projects: value.projects.filter(item => id(item?.id) && id(item.name)),
       sessions: value.sessions.filter(item => id(item?.id) && id(item.name) && nextProject && item.projectId === nextProject.id)
     };
+    const firstToolModel = !project?.modelTools && !!nextProject?.modelTools;
     project = nextProject;
+    initializeRoster();
+    if (firstToolModel && scopedRouting() && binding?.rosterInitialized && !binding.scopeChosen && teamMembers.length) teamMode='team';
     if (changedProject) {
       browser.clear();
       if (panelTab === 'browser' && !panel.hidden) {
@@ -893,6 +962,13 @@
     }
   }
 
+  function initializeRoster() {
+    if (!binding || !scopedRouting() || !bots.length || binding.rosterInitialized) return;
+    binding.rosterInitialized = true;
+    teamMembers = defaultBotIds.map(botProfile).filter(bot => bot?.enabled).map(bot => ({botId:bot.id,revision:bot.revision}));
+    teamMode = teamMembers.length && project?.modelTools ? 'team' : 'single';
+  }
+
   async function loadBots(projectId) {
     const request = ++botRequest;
     try {
@@ -904,6 +980,7 @@
       bots = records;
       botsError = '';
       if (focusedBotId && !botProfile(focusedBotId)) team.clearBotSelection();
+      initializeRoster();
     } catch (error) {
       if (request === botRequest) botsError = failure(error);
     } finally {
@@ -971,6 +1048,9 @@
   async function send(value) {
     const scope = binding;
     if (!scope || !canSend() || runActive(latest()) || !value.trim()) return;
+    if (capabilities().emgAnalysis === true && (/^\/emg(?:\s|$)/i.test(value) || (/(?:\bEMG\b|electromyogra|근전도)/i.test(value) && /analy|research|compar|verif|paper|compute|분석|비교|검증|논문|연구/i.test(value)))) {
+      await openEmg(value,scope); return;
+    }
     scope.admitting = true;
     scope.operationError = '';
     workspaceError = '';
@@ -980,10 +1060,14 @@
     scheduleRender();
     try {
       const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
-      const reply = members ? await invoke('team_send', { ...args, members })
+      const scoped = {lead:target ? {botId:target.id,revision:target.revision}:null,
+        members:members ? delegates():[],allowDelegation:!!members,maxTokens,timeoutSeconds,
+        attachment:attachments.get(scope.sessionId) || null};
+      const reply = scopedRouting() ? await invoke('conversation_send',{...args,scope:scoped}) : members ? await invoke('team_send', { ...args, members })
         : target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision })
           : await invoke('send', args);
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
+      attachments.delete(scope.sessionId);
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
       if (binding === scope && composer.getValue() === value && submittedMention === chosenMention) {
@@ -1000,6 +1084,42 @@
         void replay(scope);
       }
     }
+  }
+
+  async function pickAttachment(scope) {
+    if (!scope || scope !== binding || scope.archive || isBlocked() || capabilities().attachmentImport !== true) return null;
+    try {
+      const receipt = await invoke('attachment_import',{projectId:scope.projectId,sessionId:scope.sessionId});
+      if (!receipt || binding !== scope) return null;
+      if (receipt.project !== scope.projectId || !id(receipt.name) || !Number.isSafeInteger(receipt.version) || !/^[a-f0-9]{64}$/.test(receipt.sha256)) throw Error('The file receipt is invalid.');
+      const pin={name:receipt.name,version:receipt.version,sha256:receipt.sha256};
+      attachments.set(scope.sessionId,pin);scheduleRender();return pin;
+    } catch(e) {scope.operationError=failure(e);scheduleRender();return null;}
+  }
+
+  async function openEmg(value,scope) {
+    const pin=attachments.get(scope.sessionId) || await pickAttachment(scope);
+    if (!pin || binding!==scope) return;
+    if (!pin.name.toLowerCase().endsWith('.csv')) {scope.operationError='Attach a CSV to analyze EMG.';scheduleRender();return;}
+    const provenance=node('select','','ac-select');
+    provenance.append(new Option('Choose provenance',''),new Option('Synthetic dataset','synthetic'),new Option('Measured dataset','measured'));
+    const label=node('label','Dataset provenance');label.append(provenance);
+    const query=node('input','','ac-select');query.maxLength=180;
+    if(/literature|papers?|publications?|연구\s*문헌|논문|선행\s*연구/i.test(value)) query.value='surface electromyography RMS amplitude experimental conditions';
+    const queryLabel=node('label','Optional public Crossref query');queryLabel.append(query);
+    openEditor('Analyze EMG data',[node('p',pin.name+' · edition '+pin.version),label,queryLabel,
+      node('p','The input stays in this workspace. If you provide a public search phrase, Athena sends that phrase to Crossref alongside the local analysis.')],'Analyze',async()=>{
+      if (binding!==scope || !provenance.value) {workspaceError='Choose the provenance of the selected CSV.';return false;}
+      changing=true;
+      try {
+        const outcome=await invoke('emg_analyze',{projectId:scope.projectId,sessionId:scope.sessionId,source:pin,synthetic:provenance.value==='synthetic',literatureQuery:query.value.trim()||null});
+        if (binding!==scope) return true;
+        if (composer.getValue()===value) composer.setValue('');
+        attachments.delete(scope.sessionId);await replay(scope);
+        if (outcome?.metrics) {openPanel('results');results.openEdition(outcome.metrics);}
+        return true;
+      } catch(e) {workspaceError=failure(e);return false;} finally {changing=false;scheduleRender();}
+    },true,true);
   }
 
   async function stop() {
@@ -1043,6 +1163,7 @@
     const control = event.target.closest('button');
     if (!control || control.disabled) return;
     const action = control.dataset.action;
+    if (action === 'command-palette' && dialog.hidden) {palette?.open(control);return;}
     if (control.dataset.selectProject && control.dataset.selectProject !== project?.id) {
       if (await changeSelection('select_project', { projectId: control.dataset.selectProject }) && root.clientWidth <= 600) toggleSidebar(false);
     } else if (control.dataset.selectSession && control.dataset.selectSession !== binding?.sessionId && project) {
@@ -1073,6 +1194,7 @@
   });
 
   root.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k' && dialog.hidden && palette) {event.preventDefault();palette.open(document.activeElement);return;}
     if (event.key === 'Escape' && !event.defaultPrevented) {
       if (!dialog.hidden) closeDialog();
       else if (root.dataset.leftDrawer === 'true') { toggleSidebar(false); leftToggle.focus(); }

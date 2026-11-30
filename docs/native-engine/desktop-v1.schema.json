@@ -88,6 +88,9 @@
     "NativeCapabilities": {
       "type": "object",
       "properties": {
+        "attachmentImport": {
+          "type": "boolean"
+        },
         "bot_direct": {
           "type": "boolean"
         },
@@ -103,6 +106,12 @@
         "descriptiveStats": {
           "type": "boolean"
         },
+        "emgAnalysis": {
+          "type": "boolean"
+        },
+        "engineeringRuns": {
+          "type": "boolean"
+        },
         "extensions": {
           "type": "boolean"
         },
@@ -115,7 +124,19 @@
         "modelSelection": {
           "type": "boolean"
         },
+        "numericMission": {
+          "type": "boolean"
+        },
         "paperDiscovery": {
+          "type": "boolean"
+        },
+        "paperExport": {
+          "type": "boolean"
+        },
+        "paperWriting": {
+          "type": "boolean"
+        },
+        "pdfPreview": {
           "type": "boolean"
         },
         "projects": {
@@ -136,6 +157,9 @@
         "scheduledReminders": {
           "type": "boolean"
         },
+        "scopedRouting": {
+          "type": "boolean"
+        },
         "sessions": {
           "type": "boolean"
         },
@@ -150,6 +174,14 @@
         }
       },
       "required": [
+        "scopedRouting",
+        "engineeringRuns",
+        "attachmentImport",
+        "emgAnalysis",
+        "numericMission",
+        "paperWriting",
+        "paperExport",
+        "pdfPreview",
         "projects",
         "sessions",
         "modelSelection",
@@ -356,6 +388,12 @@
     "Session": {
       "type": "object",
       "properties": {
+        "botId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },
@@ -387,6 +425,9 @@
             "$ref": "#/$defs/Project"
           }
         },
+        "providerId": {
+          "type": "string"
+        },
         "selectedProjectId": {
           "type": [
             "string",
@@ -407,6 +448,7 @@
         }
       },
       "required": [
+        "providerId",
         "engineKind",
         "capabilities",
         "projects",

@@ -2,10 +2,14 @@
  * Removes Pi-only frontend assumptions by normalizing capabilities across
  * legacy Node/Pi hosts and future Native Rust Engine bridges (PR #38 / PR #40).
  *
- * Honesty invariants (per docs/native-engine/frontend-contract.md):
+ * Honesty & Safety Invariants (per docs/native-engine/frontend-contract.md
+ * and crates/athena-runtime/src/lib.rs):
  * - Never synthesize bot handoffs from text deltas, tool calls, or user @mentions.
  * - Never fabricate artifact download handles from tool.completed without a publication receipt.
- * - Keep missing usage/price unknown (null), never coerced to zero.
+ * - Keep missing usage/price unknown (null), never coerced to zero, and never double-counted per round.
+ * - Reject events with missing session_id or mismatched project_id.
+ * - Transition in-flight running tools to terminal status when the enclosing run fails, cancels, or interrupts.
+ * - Strip hidden reasoning tags (<think>/<reasoning>) and redact credential tokens from public display text.
  * - Handle unknown event version/kind explicitly without crashing or inventing state.
  */
 (() => {
@@ -37,6 +41,35 @@
       for (const [key, val] of Object.entries(input)) if (val === true) out.add(key);
     }
     return out;
+  }
+
+  /**
+   * Strip private model reasoning tags and redact credential tokens from public text.
+   */
+  function redactCredentials(text) {
+    return text.replace(/\b(sk-[A-Za-z0-9_-]+|AIza[A-Za-z0-9_-]+)/g, '[redacted-key]')
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted-token]');
+  }
+
+  function sanitizePublicText(input) {
+    const draft = { message: { text: '' }, pending: '', hidden: [], tail: null };
+    appendPublicText(draft, String(input ?? ''));
+    return redactCredentials(draft.message.text);
+  }
+
+  /**
+   * Honest Native Desktop Bridge readiness status.
+   * Never claims live Rust Native Engine bridge connectivity unless attached.
+   */
+  function getBridgeStatus(attachedTransport = null) {
+    const tauriIpcAvailable = typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+    const connected = Boolean(attachedTransport && typeof attachedTransport.subscribe === 'function');
+    return Object.freeze({
+      nativeBridgeConnected: connected,
+      tauriIpcAvailable,
+      status: connected ? 'connected' : 'backend_pending',
+      reason: connected ? 'Native bridge transport attached.' : 'Native desktop transport is unavailable.'
+    });
   }
 
   /**
@@ -173,7 +206,7 @@
         const draft = { message: { text: '' }, pending: '', hidden: [], tail: null };
         appendPublicText(draft, child.result.text);
         if (!draft.message.text.trim()) continue;
-        member.text = draft.message.text;
+        member.text = redactCredentials(draft.message.text);
       } else if (['run.failed', 'run.cancelled', 'run.interrupted', 'not_started', 'result_unavailable'].includes(child.state)) {
         if (typeof child.result?.code === 'string' && /^[a-z0-9_]{1,80}$/.test(child.result.code)) member.code = child.result.code;
       } else continue;
@@ -187,10 +220,12 @@
     let sessionId = hasId(options.sessionId) ? options.sessionId : null;
     let lastAppliedSeq = Number.isSafeInteger(options.afterSeq) && options.afterSeq >= 0 ? options.afterSeq : 0;
     let needsReplayFrom = null;
+    let gapTarget = 0;
     const messages = [];
     const runs = new Map();
     const tools = new Map();
     const diagnostics = [];
+    const publications = [];
 
     function reject(event, code, details = {}) {
       diagnostics.push({ level: 'warn', code, seq: event?.seq, ...details });
@@ -199,6 +234,8 @@
 
     function apply(event) {
       if (!event || typeof event !== 'object') return reject(event, 'malformed_event');
+      if (event.session_id === '') return reject(event, 'missing_session_id');
+      if (projectId && event.project_id != null && event.project_id !== projectId) return reject(event, 'wrong_project');
       if (!hasId(event.session_id) || !hasId(event.run_id) || !hasId(event.task_id) ||
         !hasId(event.bot_id) || !botIdPattern.test(event.bot_id) || (event.bot_id === 'chief' && event.task_id !== event.run_id)) {
         return reject(event, 'invalid_identity');
@@ -208,14 +245,15 @@
       if (event.seq <= lastAppliedSeq) return { applied: false, reason: 'duplicate' };
       if (event.version !== 1) return reject(event, 'unknown_version', { version: event.version });
       if (event.seq > lastAppliedSeq + 1) {
-        needsReplayFrom = lastAppliedSeq;
+        needsReplayFrom ??= lastAppliedSeq;
+        gapTarget = Math.max(gapTarget, event.seq);
         reject(event, 'sequence_gap', { expected: lastAppliedSeq + 1, received: event.seq });
         return { applied: false, reason: 'gap', needsReplayFrom };
       }
 
       sessionId ||= event.session_id;
       lastAppliedSeq = event.seq;
-      needsReplayFrom = null;
+      if (lastAppliedSeq >= gapTarget) needsReplayFrom = null;
       if (!NATIVE_V1_KINDS.includes(event.kind)) return reject(event, 'unknown_kind', { kind: event.kind });
       const payload = event.payload;
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return reject(event, 'invalid_payload');
@@ -273,7 +311,7 @@
       switch (event.kind) {
         case 'model.requested':
           if (!hasId(payload.provider) || !hasId(payload.model)) return reject(event, 'invalid_model');
-          if (run.botId === 'chief' && payload.context_policy === 'team-v1') run.mode = 'team';
+          if (payload.context_policy === 'team-v1') run.mode = 'team';
           if (!run.rounds.has(round)) run.rounds.set(round, { round, provider: payload.provider, model: payload.model, toolCalls: 0, completed: false });
           break;
         case 'model.text_delta': {
@@ -310,7 +348,10 @@
               if (payload.result == null) return reject(event, 'missing_tool_result');
               current.status = 'succeeded';
               if (current.name !== 'delegate_team') current.result = payload.result;
-              else if (current.members) settleTeam(current.members, payload.result);
+              else if (current.members) {
+                settleTeam(current.members, payload.result);
+                current.completedSeq = event.seq;
+              }
             } else {
               current.status = 'failed';
               current.errorCode = hasId(payload.code) ? payload.code : 'tool_failed';
@@ -326,6 +367,21 @@
         case 'run.cancelled':
         case 'run.interrupted': {
           run.status = terminalStates[event.kind];
+          const editions = payload.workflowReceipt?.editions;
+          if (run.status === 'succeeded' && Array.isArray(editions) && editions.length <= 32) {
+            for (const receipt of editions) {
+              if (!projectId || receipt?.project !== projectId || typeof receipt.name !== 'string' ||
+                !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,179}$/.test(receipt.name) || !isRound(receipt.version) ||
+                typeof receipt.media_type !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.sha256) ||
+                !Number.isSafeInteger(receipt.size) || receipt.size < 0 || receipt.size > 8 * 1024 * 1024) continue;
+              publications.push({ receipt: { ...receipt }, runId, taskId, seq: event.seq });
+            }
+          }
+          if (typeof payload.summary === 'string' && (editions || run.status !== 'succeeded')) {
+            const text = sanitizePublicText(payload.summary);
+            if (text.trim()) messages.push({ id: 'native-outcome-' + runId, role: 'assistant', speakerBotId: run.botId,
+              runId, taskId, seq: event.seq, text, partial: false });
+          }
           if (run.status === 'succeeded') {
             finishRound(isRound(round) ? round : Math.max(1, ...run.rounds.keys(), ...run.drafts.keys(), ...run.usageByRound.keys()));
             for (const draft of run.drafts.values()) draft.message.partial = false;
@@ -335,7 +391,10 @@
           }
           for (const key of run.tools) {
             const tool = tools.get(key);
-            if (tool.status === 'running') tool.status = 'stopped';
+            if (tool.status === 'running') {
+              tool.status = run.status === 'succeeded' ? 'stopped' : run.status;
+              tool.errorCode = run.errorCode || run.interruptedReason;
+            }
             for (const member of tool.members || []) if (member.state === 'delegated') member.state = 'unreported';
           }
           break;
@@ -366,23 +425,48 @@
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
         tasks: runList.map(run => ({
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
-          title: run.mode === 'team' ? 'Chief Team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
+          title: run.mode === 'team' ? (run.botId === 'chief' ? 'Chief Team run' : 'Research team run') : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
           status: run.status, mode: run.mode, dependencies: []
         })),
-        messages: messages.filter(message => message.text.trim()).map(message => ({ ...message })),
+        messages: messages.filter(message => message.text.trim()).map(message => ({ ...message, text: redactCredentials(message.text) })),
         tools: [...tools.values()].map(tool => ({ ...tool, members: tool.members?.map(member => ({ ...member })) || null })),
-        artifacts: [],
+        teamResults: [...tools.values()].filter(tool => tool.completedSeq).flatMap(tool => (tool.members || [])
+          .filter(child => child.state === 'run.completed' && child.text)
+          .map(child => ({ runId: tool.runId, childRunId: child.runId, taskId: child.taskId, botId: child.botId,
+            sessionId: child.sessionId, seq: tool.completedSeq, status: 'completed', text: child.text }))),
+        artifacts: publications.map(item => ({ ...item, receipt: { ...item.receipt } })),
         approvals: [],
         diagnostics: diagnostics.map(diagnostic => ({ ...diagnostic }))
       };
     }
 
-    return Object.freeze({ apply, getState, getCursor: () => lastAppliedSeq });
+    function applyReplayBatch(batch) {
+      let appliedCount = 0;
+      for (const event of [...batch].sort((a, b) => a.seq - b.seq)) {
+        if (apply(event).applied) appliedCount++;
+      }
+      return { appliedCount, lastAppliedSeq, needsReplayFrom };
+    }
+
+    function applyNdjson(ndjson) {
+      let appliedCount = 0;
+      for (const line of String(ndjson).split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        let event;
+        try { event = JSON.parse(line); }
+        catch { reject(null, 'invalid_json_line'); continue; }
+        if (apply(event).applied) appliedCount++;
+      }
+      return { appliedCount, lastAppliedSeq, needsReplayFrom };
+    }
+    return Object.freeze({ apply, applyNdjson, applyReplayBatch, getState, getCursor: () => lastAppliedSeq });
   }
 
   window.AthenaEngineAdapter = Object.freeze({
     NATIVE_V1_KINDS,
     resolveCapabilities,
+    sanitizePublicText,
+    getBridgeStatus,
     createNativeV1Projector
   });
 })();

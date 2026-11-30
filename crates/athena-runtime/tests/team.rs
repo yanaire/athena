@@ -368,3 +368,119 @@ async fn a_stale_member_revision_is_rejected_before_admission() {
     assert!(store.journal().replay(SESSION, 0).unwrap().is_empty());
     assert_eq!(provider.child_requests.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_selected_bot_can_answer_or_delegate_under_its_own_identity() {
+    use athena_runtime::team::{run_actor_team, TeamRoute};
+    use athena_storage::BotDispatch;
+
+    let (_temp, store, bots) = setup();
+    let members = members(&bots[1..]);
+    let draft = BotDraft {
+        name: "Beta",
+        role: BotRole::Worker,
+        instructions: "",
+        enabled: true,
+    };
+    store
+        .revise_bot_with_model(PROJECT, "beta", 1, draft, Some(("worker-model", false)))
+        .unwrap();
+    let mut members = members;
+    members[0].revision = Some(2);
+    for (id, delegate) in [("plain", false), ("delegated", true)] {
+        let task = format!("{id}-lead");
+        store
+            .dispatch_bot_revision(
+                BotDispatch {
+                    project: PROJECT,
+                    session: SESSION,
+                    bot: "alpha",
+                    task: &task,
+                    body: "Please answer",
+                    source_run: None,
+                },
+                Some(1),
+            )
+            .unwrap();
+        let provider = SelectivelyDelegate {
+            delegate,
+            models: Mutex::new(Vec::new()),
+        };
+        let input = RunInput {
+            session: SESSION,
+            run: id,
+            model: "lead-model",
+            prompt: "Please answer",
+        };
+        run_actor_team(
+            &store,
+            TeamRoute {
+                project: PROJECT,
+                lead_task: Some(&task),
+            },
+            &provider,
+            input,
+            &limits(&members),
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let models = provider.models.lock().unwrap();
+        assert_eq!(
+            *models,
+            if delegate {
+                vec!["lead-model", "worker-model", "lead-model"]
+            } else {
+                vec!["lead-model"]
+            }
+        );
+        assert_eq!(store.bot_run(PROJECT, SESSION, id).unwrap().bot_id, "alpha");
+        assert_eq!(
+            store
+                .journal()
+                .replay(SESSION, 0)
+                .unwrap()
+                .iter()
+                .filter(|e| e.run_id == id && e.kind == "tool.started")
+                .count(),
+            usize::from(delegate)
+        );
+    }
+}
+
+struct SelectivelyDelegate {
+    delegate: bool,
+    models: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl Provider for SelectivelyDelegate {
+    fn id(&self) -> &str {
+        "fixture"
+    }
+    async fn stream(
+        &self,
+        req: &ModelRequest,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
+        self.models.lock().unwrap().push(req.model.clone());
+        if self.delegate && !req.tools.is_empty() {
+            assert!(req.messages[0].content.contains("alpha"));
+            Ok(TurnEnd {
+                usage: usage(),
+                tool_calls: vec![ToolCall {
+                    id: "one".into(),
+                    name: "delegate_team".into(),
+                    arguments: json!({"tasks":[{"bot_id":"beta","instruction":"Compute the requested result."}]}),
+                }],
+            })
+        } else {
+            emit(ModelDelta::Text("Done.".into()))?;
+            Ok(TurnEnd {
+                usage: usage(),
+                tool_calls: vec![],
+            })
+        }
+    }
+}

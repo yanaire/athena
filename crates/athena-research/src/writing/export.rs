@@ -265,6 +265,86 @@ pub fn render(
     )
 }
 
+/// Render under a host-owned temporary directory and publish one atomic result set.
+/// Only files from the renderer’s verified inventory are admitted. Caller paths
+/// never reach the compiler, filesystem writer or publication names.
+pub fn publish_bundle(
+    store: &DesktopStore,
+    project: &str,
+    decision: &crate::emg::Pin,
+    compile: bool,
+) -> Result<Vec<Receipt>, EngineError> {
+    use athena_storage::publication::{Publication, MAX_PUBLICATION_BYTES};
+    use sha2::{Digest, Sha256};
+    let (decision, _) = decision.open(store, project)?;
+    let tmp = tempfile::tempdir().map_err(|_| invalid())?;
+    let out = render(
+        store,
+        project,
+        &decision.name,
+        decision.version,
+        tmp.path(),
+        compile,
+    )?;
+    let stem = decision
+        .name
+        .strip_suffix("-receipt.json")
+        .ok_or_else(invalid)?;
+    let manifest = std::fs::read(out.directory.join("provenance.json")).map_err(|_| invalid())?;
+    if format!("{:x}", Sha256::digest(&manifest)) != out.provenance_sha256 {
+        return Err(invalid());
+    }
+    let record: Value = serde_json::from_slice(&manifest).map_err(|_| invalid())?;
+    let entries = record["files"].as_object().ok_or_else(invalid)?;
+    let mut owned = Vec::new();
+    for (name, expected) in entries {
+        let path = std::path::Path::new(name);
+        if path
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+            || name.contains('\\')
+        {
+            return Err(invalid());
+        }
+        let mime = match path.extension().and_then(|ext| ext.to_str()) {
+            Some("json") => "application/json",
+            Some("bib") => "application/x-bibtex",
+            Some("tex") => "application/x-tex",
+            Some("pdf") => "application/pdf",
+            Some("csv") => "text/csv",
+            Some("svg") => "image/svg+xml",
+            Some("md") => "text/markdown",
+            Some("txt") => "text/plain",
+            _ => return Err(invalid()),
+        };
+        let size = expected["bytes"].as_u64().ok_or_else(invalid)?;
+        if size > MAX_PUBLICATION_BYTES as u64 {
+            return Err(invalid());
+        }
+        let bytes = std::fs::read(out.directory.join(path)).map_err(|_| invalid())?;
+        if bytes.len() as u64 != size
+            || Some(format!("{:x}", Sha256::digest(&bytes)).as_str()) != expected["sha256"].as_str()
+        {
+            return Err(invalid());
+        }
+        owned.push((format!("{stem}-{}", name.replace('/', "-")), mime, bytes));
+    }
+    owned.push((
+        format!("{stem}-provenance.json"),
+        "application/json",
+        manifest,
+    ));
+    let publications = owned
+        .iter()
+        .map(|(name, media_type, bytes)| Publication {
+            name,
+            media_type,
+            bytes,
+        })
+        .collect::<Vec<_>>();
+    store.publish_bundle(project, None, &publications)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

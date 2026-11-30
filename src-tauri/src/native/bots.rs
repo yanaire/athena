@@ -69,10 +69,8 @@ impl NativeHost {
         if !profile.enabled {
             return Err(EngineError::new("bot_disabled", "The bot is disabled."));
         }
-        let model = profile.model.ok_or_else(|| {
-            EngineError::new("model_not_selected", "Choose a local model for this bot.")
-        })?;
-        let tools_enabled = self.model_tools(&model).await? && profile.model_tools;
+        let (model, granted_tools) = self.bot_model(&project,&session,profile.model,profile.model_tools)?;
+        let tools_enabled = self.model_tools(&model).await? && granted_tools;
         let limits = Limits {
             max_rounds: 4,
             max_context_bytes: 256 * 1024,
@@ -110,7 +108,9 @@ impl NativeHost {
 
 #[tauri::command]
 pub(crate) async fn native_bot_list(app: AppHandle, project_id: String) -> Result<Vec<BotProfile>> {
-    host(&app)?.store.bots(&project_id)
+    let host = host(&app)?;
+    host.store.ensure_default_team(&project_id)?;
+    host.store.bots(&project_id)
 }
 
 #[tauri::command]
@@ -154,4 +154,31 @@ pub(crate) async fn native_bot_send(
             emit_to_native(app),
         )
         .await
+}
+
+#[tauri::command]
+pub(crate) async fn native_bot_delete(
+    app: AppHandle,
+    project_id: String,
+    bot_id: String,
+    revision: i64,
+) -> Result<()> {
+    host(&app)?.store.retire_bot(&project_id, &bot_id, revision)
+}
+
+#[tauri::command]
+pub(crate) async fn native_bot_open_session(
+    app: AppHandle,
+    project_id: String,
+    bot_id: String,
+    revision: i64,
+) -> Result<super::Snapshot> {
+    let owner=host(&app)?;
+    let selection = owner.store.open_bot_session(
+        &project_id,
+        &bot_id,
+        revision,
+        &Uuid::new_v4().to_string(),
+    )?;
+    owner.snapshot(selection)
 }

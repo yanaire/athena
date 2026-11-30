@@ -204,6 +204,10 @@ fn is_loopback(host: &str) -> bool {
 }
 
 impl OpenAiCompatible {
+    pub(crate) fn endpoint(&self) -> &str {
+        self.base.as_str()
+    }
+
     pub fn new(base_url: &str, bearer: Option<BoundBearer<'_>>) -> Result<Self, EngineError> {
         let invalid = || {
             EngineError::new(

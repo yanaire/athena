@@ -15,6 +15,8 @@ pub struct Project {
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
     pub id: String,
     pub project_id: String,
     pub name: String,
@@ -31,6 +33,22 @@ pub struct Selection {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct NativeCapabilities {
+    #[serde(rename = "scopedRouting")]
+    pub scoped_routing: bool,
+    #[serde(rename = "engineeringRuns")]
+    pub engineering_runs: bool,
+    #[serde(rename = "attachmentImport")]
+    pub attachment_import: bool,
+    #[serde(rename = "emgAnalysis")]
+    pub emg_analysis: bool,
+    #[serde(rename = "numericMission")]
+    pub numeric_mission: bool,
+    #[serde(rename = "paperWriting")]
+    pub paper_writing: bool,
+    #[serde(rename = "paperExport")]
+    pub paper_export: bool,
+    #[serde(rename = "pdfPreview")]
+    pub pdf_preview: bool,
     pub projects: bool,
     pub sessions: bool,
     #[serde(rename = "modelSelection")]
@@ -70,6 +88,7 @@ pub enum EngineKind {
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub provider_id: String,
     pub engine_kind: EngineKind,
     pub capabilities: NativeCapabilities,
     #[serde(flatten)]

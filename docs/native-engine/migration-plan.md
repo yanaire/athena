@@ -33,7 +33,7 @@ athena-native migration validate --snapshot "$staging_dir/workspace.backup.sqlit
   --sha256 "$recorded_sha256"
 ```
 
-The command captures one committed SQLite view, including WAL changes from an active writer. It checks the legacy schema and row counts against the captured view before publishing a standalone database. Validation checks the file digest, integrity and foreign keys. This step covers `workspace.sqlite` only. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
+The command captures one committed SQLite view, including WAL changes from an active writer. It accepts the original workspace layout at `de1b590` and the subsequent layout with the `records_project_kind` lookup index. The captured file retains its original indexes. It checks the legacy schema and row counts against the captured view before publishing a standalone database. Validation checks the file digest, integrity and foreign keys. This step covers `workspace.sqlite` only. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
 
 ### Recover a pinned Pi session tree
 
@@ -63,7 +63,27 @@ A branch follows its original ancestor path and retains public user and assistan
 
 The original backup remains separately recoverable byte for byte. The display projection excludes private thinking, tool calls and results, attachments and custom metadata. It masks recognized credential patterns in public text. Review the selected backup before approval if it can contain secrets written as ordinary prose.
 
-Retrying the same project, source session and digest returns the same branch IDs without replacing the active conversation. Projection is atomic and capped at 256 leaves, 16,384 displayed entries, 64 KiB per message and 32 MiB displayed across branches. Bulk project mapping, live conversation conversion, credential grants and older Pi formats remain open. [Native archive proof](evidence/pi-native-archive.json)
+Retrying the same project, source session and digest returns the same branch IDs without replacing the active conversation. Projection is atomic and capped at 256 leaves, 16,384 displayed entries, 64 KiB per message and 32 MiB displayed across branches. The writable continuation below covers eligible branches. Bulk project mapping, external artifact reconciliation, delegated/tool histories, credential grants and older Pi formats remain open. [Native archive proof](evidence/pi-native-archive.json)
+
+### Continue a supported Pi branch
+
+After projecting the verified archive, inspect `continuationEligibility` in its receipt. Each row names the archived branch, counts unsupported entries and reports whether it contains complete alternating user and assistant turns. Review its public text and select the target project's model before approving the fork. The next model call will send those prior turns to the selected provider. A person can write a secret in ordinary prose that a token-pattern check cannot identify.
+
+```sh
+athena-native migration continue-pi-archive --db "$native_db" --project "$project" \
+  --session-id "$archive_branch_id" --sha256 "$tree_sha" --approve
+```
+
+The receipt binds the new writable session to the destination project, archive branch, original tree digest and leaf digest. The fork supports plain public text and completed assistant turns. Historical model and reasoning-level selections are ignored. Attachments, tools, compaction, unknown entries, detected credentials, private reasoning and incomplete replies require operator review and remain available in the original backup. The provider receives the approved dialogue through the normal bounded chief context. Named workers retain their own histories. The archive displays the earlier turns, and the writable session's journal begins with its first native run. A retry returns the same fork without overwriting later work.
+
+An unused fork can be removed explicitly. Select a different conversation first. The transaction verifies the project and tree digest, and refuses a fork with a native run or delegated task. Retain and reconcile any new native work before a project rollback. The original Pi tree and read-only branch remain recoverable in either case.
+
+```sh
+athena-native migration undo-pi-continuation --db "$native_db" --project "$project" \
+  --session-id "$continued_session_id" --sha256 "$tree_sha" --approve
+```
+
+In a Linux run, Pi 1.6.0 created a two-turn fixture, the native CLI imported it, and a local Ollama model recalled its specimen code on a new turn. A new CLI process replayed the ten native events byte for byte, and the recovered Pi file matched its source. [Continuation receipt](evidence/pi-native-continuation.json)
 
 ## Regression and release evidence
 

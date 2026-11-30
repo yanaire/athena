@@ -113,7 +113,13 @@
       + '<pre class="ac-md-pre"><code>' + esc(code) + '</code></pre></div>';
   }
 
+  const MAX_QUOTE_DEPTH = 16;
+
   function render(markdown, options) {
+    return renderBlocks(markdown, options, 0);
+  }
+
+  function renderBlocks(markdown, options, quoteDepth) {
     const inline = text => formatInline(text, options);
     const source = String(markdown ?? '').replace(/\r\n?/g, '\n');
     if (!source.trim()) return '';
@@ -201,7 +207,12 @@
           quoteLines.push(lines[i].replace(/^\s*>\s?/, ''));
           i++;
         }
-        blocks.push('<blockquote class="ac-md-quote">' + render(quoteLines.join('\n')) + '</blockquote>');
+        const quoted = quoteLines.join('\n');
+        if (quoteDepth >= MAX_QUOTE_DEPTH) {
+          blocks.push('<p class="ac-md-p">' + quoteLines.map(text => esc('> ' + text)).join('<br>') + '</p>');
+        } else {
+          blocks.push('<blockquote class="ac-md-quote">' + renderBlocks(quoted, options, quoteDepth + 1) + '</blockquote>');
+        }
         continue;
       }
 

@@ -388,6 +388,69 @@ impl DesktopStore {
         Ok(result)
     }
 
+    /// Provision the native desktop roster once. Existing identities, profile
+    /// revisions and user-defined profiles are never replaced.
+    pub fn ensure_default_team(&self, project: &str) -> Result<()> {
+        self.require_project(project)?;
+        self.bot_transaction(|tx| {
+            let inserted = tx.execute("INSERT INTO bot_roster_initialized(project) VALUES (?1) ON CONFLICT DO NOTHING", [project]).map_err(sql_error)?;
+            if inserted == 0 { return Ok(()); }
+            let mut count: i64 = tx.query_row("SELECT COUNT(*) FROM bots WHERE project=?1", [project],|row|row.get(0)).map_err(sql_error)?;
+            for (id,name,role,instructions) in [
+                ("paper-explorer","Paper Explorer",BotRole::Worker,"Check literature and source evidence. Cite only records that were actually supplied or retrieved."),
+                ("data-analyst","Data Analyst",BotRole::Worker,"Analyze the supplied data and report measured results, methods and uncertainty."),
+                ("engineering-bot","Engineering Bot",BotRole::Mission,"Design and evaluate engineering tasks. Distinguish predictions from executed experiments."),
+                ("research-verifier","Research Verifier",BotRole::Reviewer,"Independently verify claims against the available evidence and report discrepancies."),
+            ] {
+                if count >= MAX_BOTS { break; }
+                let created=tx.execute("INSERT INTO bots(project,id) VALUES (?1,?2) ON CONFLICT DO NOTHING",params![project,id]).map_err(sql_error)?;
+                if created > 0 {
+                    write_profile(tx,project,id,1,BotDraft{name,role,instructions,enabled:true},None)?;
+                    count+=1;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Preserve historical run identities and receipts when removing a profile.
+    pub fn retire_bot(&self, project: &str, bot: &str, revision: i64) -> Result<()> {
+        self.bot_transaction(|tx| {
+            let current = profile(tx, project, bot)?;
+            if revision != current.revision {
+                return Err(EngineError::new(
+                    "bot_revision_changed",
+                    "The bot profile has changed.",
+                ));
+            }
+            let created = tx
+                .execute(
+                    "INSERT INTO bot_retirements(project,bot) VALUES(?1,?2) ON CONFLICT DO NOTHING",
+                    params![project, bot],
+                )
+                .map_err(sql_error)?;
+            if created > 0 {
+                let next = revision.checked_add(1).ok_or_else(|| {
+                    EngineError::new("bot_limit", "The profile revision limit was reached.")
+                })?;
+                write_profile(
+                    tx,
+                    project,
+                    bot,
+                    next,
+                    BotDraft {
+                        name: &current.name,
+                        role: current.role,
+                        instructions: &current.instructions,
+                        enabled: false,
+                    },
+                    None,
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn create_bot(&self, project: &str, bot: &str, draft: BotDraft<'_>) -> Result<BotProfile> {
         self.create_bot_with_model(project, bot, draft, None)
     }
@@ -455,6 +518,19 @@ impl DesktopStore {
         model: Option<(&str, bool)>,
     ) -> Result<BotProfile> {
         self.bot_transaction(|tx| {
+            let retired: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM bot_retirements WHERE project=?1 AND bot=?2)",
+                    params![project, bot],
+                    |r| r.get(0),
+                )
+                .map_err(sql_error)?;
+            if retired {
+                return Err(EngineError::new(
+                    "bot_removed",
+                    "This bot has been removed.",
+                ));
+            }
             let current = profile(tx, project, bot)?;
             if current.revision != expected {
                 return Err(EngineError::new(
@@ -479,7 +555,7 @@ impl DesktopStore {
         let mut stmt = state.db.prepare(
             "SELECT p.project,p.bot,p.revision,p.name,p.role,p.instructions,p.enabled,m.model,COALESCE(m.tools,0)
              FROM bot_profiles p LEFT JOIN bot_models m ON m.project=p.project AND m.bot=p.bot
-             WHERE p.project=?1 AND p.revision=(SELECT MAX(r.revision) FROM bot_profiles r
+             WHERE p.project=?1 AND NOT EXISTS(SELECT 1 FROM bot_retirements x WHERE x.project=p.project AND x.bot=p.bot) AND p.revision=(SELECT MAX(r.revision) FROM bot_profiles r
                WHERE r.project=p.project AND r.bot=p.bot) ORDER BY p.bot",
         ).map_err(sql_error)?;
         let rows = stmt.query_map([project], profile_row).map_err(sql_error)?;

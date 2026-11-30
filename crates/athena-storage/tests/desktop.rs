@@ -93,3 +93,52 @@ fn scoped_recovery_preserves_a_live_writer_and_finishes_a_dead_one_once() {
     assert_eq!(events[1].kind, "run.interrupted");
     assert!(reader.journal().history("session").unwrap().is_empty());
 }
+
+#[test]
+fn provisioning_is_idempotent_and_direct_sessions_survive_profile_removal() {
+    use athena_storage::{BotDraft, BotRole};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("private/workspace.sqlite");
+    let store = DesktopStore::open(&path, None).unwrap();
+    store.create_project("first", "One").unwrap();
+    store.create_project("second", "Two").unwrap();
+    store
+        .create_bot(
+            "first",
+            "data-analyst",
+            BotDraft {
+                name: "My analyst",
+                role: BotRole::Worker,
+                instructions: "",
+                enabled: false,
+            },
+        )
+        .unwrap();
+    store.ensure_default_team("first").unwrap();
+    assert!(!store.bot("first", "data-analyst").unwrap().enabled);
+    assert_eq!(
+        store.bot("first", "data-analyst").unwrap().name,
+        "My analyst"
+    );
+    let first = store
+        .open_bot_session("first", "paper-explorer", 1, "direct-a")
+        .unwrap();
+    assert_eq!(first.selected_session_id.as_deref(), Some("direct-a"));
+    assert_eq!(first.sessions[0].bot_id.as_deref(), Some("paper-explorer"));
+    let again = store
+        .open_bot_session("first", "paper-explorer", 1, "unused")
+        .unwrap();
+    assert_eq!(again.sessions.len(), 1);
+    store.retire_bot("first", "paper-explorer", 1).unwrap();
+    drop(store);
+    let store = DesktopStore::open_existing(&path).unwrap();
+    store.ensure_default_team("first").unwrap();
+    assert_eq!(store.bots("first").unwrap().len(), 3);
+    assert!(store
+        .open_bot_session("first", "paper-explorer", 2, "unused")
+        .is_err());
+    store.require_session("first", "direct-a").unwrap();
+    store.ensure_default_team("second").unwrap();
+    assert_eq!(store.bots("second").unwrap().len(), 4);
+    assert!(store.require_session("second", "direct-a").is_err());
+}

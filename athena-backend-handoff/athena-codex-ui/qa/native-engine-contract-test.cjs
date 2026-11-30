@@ -28,12 +28,23 @@ function createWindow(html = '<!doctype html><html><body><div id="athena-codex">
       set(v) { this._val = String(v); }
     });
   }
+  let activeEl = win.document.body;
+  Object.defineProperty(win.document, 'activeElement', { configurable: true, get: () => activeEl });
+  const origFocus = win.HTMLElement?.prototype?.focus;
+  if (win.HTMLElement) {
+    win.HTMLElement.prototype.focus = function focus() {
+      activeEl = this;
+      if (typeof origFocus === 'function') origFocus.call(this);
+      this.dispatchEvent(new win.Event('focusin', { bubbles: true }));
+    };
+  }
   return win;
 }
 
 function loadScript(win, relPath) {
   const code = fs.readFileSync(path.join(UI_ROOT, relPath), 'utf8');
-  vm.runInContext(code, vm.createContext(win), { filename: relPath });
+  const ctx = vm.isContext(win) ? win : vm.createContext(win);
+  vm.runInContext(code, ctx, { filename: relPath });
 }
 
 function makeEvent(seq, kind, payload = {}, overrides = {}) {
@@ -390,43 +401,308 @@ test('AthenaResearchTeam gates modes, tools, specialist attribution, and Direct 
     })
   });
 
-  // Engine dataset & mode gating on Native M1
   assert.equal(root.dataset.engineKind, 'native-m1');
-  const options = Array.from(root.querySelectorAll('#ac-mode-select option'));
-  assert.equal(options.find(o => o.getAttribute('value') === 'single').hasAttribute('disabled'), false);
-  assert.equal(options.find(o => o.getAttribute('value') === 'team').hasAttribute('disabled'), true);
-  assert.equal(options.find(o => o.getAttribute('value') === 'autonomous').hasAttribute('disabled'), true);
-
-  // Tools tab reflects M1 capabilities honestly
-  const toolsText = root.querySelector('#ac-inspector-tools-slot').textContent;
-  assert.match(toolsText, /Numeric Statistics Tool/);
-  assert.match(toolsText, /Enabled/);
-  assert.match(toolsText, /openai\/gpt-5-mini/);
-  assert.match(toolsText, /Unavailable on M1/);
-  const enabledToolButtons = Array.from(root.querySelectorAll('#ac-inspector-tools-slot button:not([disabled])'));
-  assert.equal(enabledToolButtons.length, 0);
-
-  // Specialist bots do not claim execution on M1
-  const analystLabel = root.querySelector('[data-art-bot="data-analyst"] small').textContent;
-  assert.equal(analystLabel, 'Single-agent mode (M1)');
-
-  // Selecting a bot discloses that mention routing is not connected yet
-  root.querySelector('[data-art-bot="data-analyst"]').click();
-  const banner = root.querySelector('#ac-bot-direct-banner');
-  assert.equal(banner.hidden, false);
-  assert.match(banner.textContent, /Display focus only/);
-  assert.match(banner.textContent, /Bot routing is not connected yet; prompts are handled by Chief/);
-
-  // When a future host advertises mention_routing, banner updates accordingly
-  api.update({
-    mode: 'runtime',
-    engineKind: 'native-m1',
-    capabilities: ['native_v1', 'numeric_tool', 'mention_routing'],
-    run: { status: 'idle' },
-    tasks: []
-  });
-  assert.match(root.querySelector('#ac-bot-direct-banner').textContent, /Direct routing active via connected host/);
-
+  assert.equal(root.querySelector('#ac-mode-switcher').hidden, true);
+  assert.equal(root.querySelectorAll('#ac-sidebar-team [data-art-bot]').length, 1);
+  assert.match(root.querySelector('#ac-inspector-tools-slot').textContent, /Descriptive statisticsAvailable/);
+  assert.equal(root.querySelectorAll('#ac-inspector-tools-slot button:not([disabled])').length, 0);
   api.destroy();
   assert.equal(root.dataset.engineKind, undefined);
+});
+
+test('native bot focus stays independent of delegation scope, member choices and replay', () => {
+  const win = createWindow('<div id="athena-codex"><section id="ac-sidebar-team"></section><div id="ac-mode-switcher"></div><div id="ac-bot-direct-banner"></div><div id="ac-inspector-team-slot"></div></div>');
+  loadScript(win, 'ui/engine-adapter.js');
+  loadScript(win, 'ui/research-team.js');
+  const root = win.document.querySelector('#athena-codex');
+  const alice = { id: 'persisted-analyst', name: 'Data Analyst', role: 'worker', revision: 4, enabled: true, model: 'analysis-v4' };
+  let snapshot = { mode: 'runtime', engineKind: 'native-m1', projectId: 'p', teamMode: 'team',
+    capabilities: ['native_v1','team_mode','bot_registry','bot_direct'], bots: [alice],
+    teamOptions: [{ id: alice.id, name: alice.name, selected: false }] };
+  const membership = [];
+  const api = win.AthenaResearchTeam.mount(root, {
+    nativeDesktop: true, getSnapshot: () => snapshot,
+    onTeamMemberChange: (id, checked) => membership.push([id, checked]),
+    onModeChange: value => { snapshot = { ...snapshot, teamMode: value }; api.update(snapshot); }
+  });
+  api.update(snapshot);
+  const select = root.querySelector('#ac-mode-select');
+  assert.deepEqual(Array.from(select.options, option => option.textContent), ['This bot only', 'Allow team delegation']);
+  assert.equal(select.value, 'team');
+  root.querySelector('[data-art-bot="persisted-analyst"]').click();
+  assert.equal(api.getActiveBot().id, alice.id);
+  assert.deepEqual(membership, []);
+  assert.match(root.querySelector('#ac-bot-direct-banner').textContent, /Messages go to Data Analyst/);
+  const check = root.querySelector('[data-art-team-member]');
+  check.checked = true;
+  check.dispatchEvent(new win.Event('change', { bubbles: true }));
+  assert.deepEqual(membership, [[alice.id, true]]);
+  api.setMode('single');
+  api.update({ ...snapshot, run: { status: 'succeeded' } });
+  assert.equal(api.getActiveBot().id, alice.id);
+  assert.equal(root.querySelector('[data-art-team-member]'), null);
+  api.update({ ...snapshot, projectId: 'other', bots: [] });
+  assert.equal(api.getActiveBot(), null);
+  api.destroy();
+});
+
+test('U8 PR #41 defect remediation: authentic Rust M1 NDJSON trace, usage dedupe, missing session_id, project isolation, cancel tool settlement, full gap recovery, and reasoning/secret redaction', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const adapter = win.AthenaEngineAdapter;
+
+  // Honest bridge status: never claims live Tauri Native Bridge until attached
+  const bridge = adapter.getBridgeStatus();
+  assert.equal(bridge.nativeBridgeConnected, false);
+  assert.equal(bridge.status, 'backend_pending');
+
+  // Authentic Rust crates/athena-runtime/src/lib.rs NDJSON event stream (2 rounds: tool + final answer)
+  const rustNdjson = [
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 1, kind: 'run.started', payload: { message: 'Compute stats for [2, 4, 6]' } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 2, kind: 'model.requested', payload: { round: 1, provider: 'ollama', model: 'qwen2.5:7b' } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 3, kind: 'tool.started', payload: { round: 1, id: 'call_0', name: 'numeric_stats' } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 4, kind: 'tool.completed', payload: { round: 1, id: 'call_0', name: 'numeric_stats', result: { count: 3, mean: 4, variance: 2.666667 } } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 5, kind: 'model.turn_completed', payload: { round: 1, usage: { input_tokens: 110, output_tokens: 30 }, tool_calls: 1 } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 6, kind: 'model.requested', payload: { round: 2, provider: 'ollama', model: 'qwen2.5:7b' } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 7, kind: 'model.text_delta', payload: { round: 2, text: '<think>private chain</think>Mean is 4. Key sk-live1234567890abcdef hidden.' } }),
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 8, kind: 'model.turn_completed', payload: { round: 2, usage: { input_tokens: 150, output_tokens: 20 }, tool_calls: 0 } }),
+    // Same round 2 usage repeated on run.completed must NOT double-count tokens!
+    JSON.stringify({ version: 1, session_id: 's-rust-1', run_id: 'r-rust-1', bot_id: 'chief', task_id: 'r-rust-1', seq: 9, kind: 'run.completed', payload: { round: 2, usage: { input_tokens: 150, output_tokens: 20 }, tool_calls: 0 } })
+  ].join('\n');
+
+  const p1 = adapter.createNativeV1Projector({ dbId: 'rust-db', projectId: 'proj-1', sessionId: 's-rust-1' });
+  const res = p1.applyNdjson(rustNdjson);
+  assert.equal(res.appliedCount, 9);
+  const st1 = p1.getState();
+  assert.equal(st1.run.usage.inputTokens, 260, 'Round 2 usage must not be double counted');
+  assert.equal(st1.run.usage.outputTokens, 50);
+  assert.equal(st1.messages[1].text.includes('private chain'), false, 'Hidden <think> block must be stripped');
+  assert.equal(st1.messages[1].text.includes('sk-live1234567890abcdef'), false, 'API key must be redacted');
+  assert.match(st1.messages[1].text, /Mean is 4\./);
+  assert.equal(st1.artifacts.length, 0);
+
+  // Missing session_id & wrong project_id rejected explicitly
+  assert.equal(p1.apply({ version: 1, session_id: '', run_id: 'r', bot_id: 'chief', task_id: 'r', seq: 10, kind: 'run.started', payload: {} }).reason, 'missing_session_id');
+  assert.equal(p1.apply({ version: 1, project_id: 'other-proj', session_id: 's-rust-1', run_id: 'r', bot_id: 'chief', task_id: 'r', seq: 10, kind: 'run.started', payload: {} }).reason, 'wrong_project');
+
+  // Cancel settles still-running tool (no zombie spinner)
+  const p2 = adapter.createNativeV1Projector({ sessionId: 's-cancel' });
+  p2.apply({ version: 1, session_id: 's-cancel', run_id: 'r-c', bot_id: 'chief', task_id: 'r-c', seq: 1, kind: 'run.started', payload: { message: 'Run' } });
+  p2.apply({ version: 1, session_id: 's-cancel', run_id: 'r-c', bot_id: 'chief', task_id: 'r-c', seq: 2, kind: 'tool.started', payload: { round: 1, id: 'call_x', name: 'numeric_stats' } });
+  p2.apply({ version: 1, session_id: 's-cancel', run_id: 'r-c', bot_id: 'chief', task_id: 'r-c', seq: 3, kind: 'run.cancelled', payload: { code: 'user_cancelled' } });
+  assert.equal(p2.getState().tools[0].status, 'cancelled');
+  assert.equal(p2.getState().tools[0].errorCode, 'user_cancelled');
+
+  // Full multi-event gap recovery via applyReplayBatch
+  const p3 = adapter.createNativeV1Projector({ sessionId: 's-gap' });
+  p3.apply({ version: 1, session_id: 's-gap', run_id: 'r-g', bot_id: 'chief', task_id: 'r-g', seq: 1, kind: 'run.started', payload: { message: 'Gap test' } });
+  // Seq 4 arrives early -> gap from 1 to target 4
+  assert.equal(p3.apply({ version: 1, session_id: 's-gap', run_id: 'r-g', bot_id: 'chief', task_id: 'r-g', seq: 4, kind: 'run.completed', payload: {} }).reason, 'gap');
+  assert.equal(p3.getState().needsReplayFrom, 1);
+  // Partial replay (seq 2 only) MUST NOT clear needsReplayFrom before target seq 4 is reached
+  p3.apply({ version: 1, session_id: 's-gap', run_id: 'r-g', bot_id: 'chief', task_id: 'r-g', seq: 2, kind: 'model.requested', payload: { round: 1, provider: 'ollama', model: 'm' } });
+  assert.equal(p3.getState().needsReplayFrom, 1);
+  // Full replay batch fills 3 & 4 -> clears needsReplayFrom cleanly
+  const replay = p3.applyReplayBatch([
+    { version: 1, session_id: 's-gap', run_id: 'r-g', bot_id: 'chief', task_id: 'r-g', seq: 4, kind: 'run.completed', payload: {} },
+    { version: 1, session_id: 's-gap', run_id: 'r-g', bot_id: 'chief', task_id: 'r-g', seq: 3, kind: 'model.text_delta', payload: { round: 1, text: 'Recovered.' } }
+  ]);
+  assert.equal(replay.appliedCount, 2);
+  assert.equal(replay.needsReplayFrom, null);
+  assert.equal(p3.getState().run.status, 'succeeded');
+  assert.equal(p3.getState().messages[1].text, 'Recovered.');
+});
+
+test('Scoped research evidence, selected manuscript editions, palette focus and schedule draft preservation', () => {
+  const win = createWindow(`<!doctype html><html><body><div id="athena-codex">
+    <div id="knowledge-slot"></div><div id="hyra-slot"></div><div id="paper-slot"></div>
+    </div></body></html>`);
+  win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  for (const file of ['knowledge','settings','command-palette','hyra-workspace','paper-studio','workspace-hub'])
+    loadScript(win, 'ui/' + file + '.js');
+  const root = win.document.getElementById('athena-codex');
+  const scope = {projectId:'project-rc',sessionId:'session-a'};
+  const knowledge = win.AthenaKnowledge.mount(root.querySelector('#knowledge-slot'), { projectId: scope.projectId });
+  const unrelated = {createdBy:{projectId:'other'},title:'Unrelated work'};
+  const book = {createdBy:scope,title:'Windowing method',level:'observation'};
+  const report = {plan:{objective:'Analyze selected signal',stages:['Measure RMS']}};
+  const hyra = win.AthenaHyraWorkspace.mount(root.querySelector('#hyra-slot'), {
+    getSnapshot: () => scope, getResearchFlow: () => ({...scope,report}),
+    getResearchState: () => ({...scope,snapshot:{schemaVersion:1,projectId:scope.projectId,books:[unrelated,book]}})
+  });
+  assert.match(root.querySelector('#hyra-slot').textContent,/Analyze selected signal/);
+  hyra.setTab('books');
+  assert.match(root.querySelector('#hyra-slot').textContent,/Windowing method/);
+  assert.doesNotMatch(root.querySelector('#hyra-slot').textContent,/Unrelated work/);
+  hyra.update({...scope,sessionId:'session-b'});
+  assert.doesNotMatch(root.querySelector('#hyra-slot').textContent,/Windowing method/);
+  hyra.destroy();
+
+  let expanded = false;
+  const paper = win.AthenaPaperStudio.mount(root.querySelector('#paper-slot'), {
+    getSnapshot: () => scope, onStudioToggle: v => { expanded = v; }
+  });
+  const toggle = root.querySelector('[data-aps-action="toggle-studio"]');
+  paper.setStudioExpanded(true);
+  assert.equal(expanded,false);
+  const edition = {...scope,documentId:'ms-1',title:'Motor activity',version:'3',text:'Observed signal.',
+    evidence:[{sourceId:'emg-csv',version:1}],review:{status:'in_review'}};
+  paper.selectEdition(edition);
+  assert.equal(expanded,false);
+  toggle.click();
+  assert.equal(expanded,true);
+  const panes = root.querySelector('#paper-slot .aps-three-pane');
+  assert.equal(panes.childElementCount,3);
+  assert.match(panes.textContent,/Observed signal/);
+  assert.match(panes.textContent,/emg-csv · v1/);
+  paper.update({...scope,events:[{kind:'model.text_delta'}]});
+  assert.equal(expanded,true);
+  assert.equal(root.querySelector('#paper-slot .aps-three-pane'),panes);
+  paper.selectEdition({...edition,version:'4'});
+  assert.equal(expanded,false);
+  paper.setStudioExpanded(true);
+  paper.update({...scope,sessionId:'session-b'});
+  assert.equal(expanded,false);
+  assert.equal(toggle.disabled,true);
+  paper.destroy();
+
+  // Defect 3: Command Palette focus works while Settings modal is open (Settings focusin trap yields)
+  const settings = win.AthenaSettings.mount(root);
+  const palette = win.AthenaCommandPalette.mount(root, {
+    getSnapshot: () => ({ mode: 'runtime' }),
+    getBots: () => [{ id: 'chief', name: 'Chief', caption: 'Coordinator' }]
+  });
+  settings.open('models');
+  assert.equal(settings.isOpen(), true);
+  palette.open();
+  assert.equal(palette.isOpen(), true);
+  assert.equal(root.dataset.commandPaletteOpen, 'true');
+  const paletteInput = root.querySelector('#acp-search-input');
+  paletteInput.focus();
+  // Dispatch focusin on document to exercise settings.js focusin trap
+  win.document.dispatchEvent(new win.Event('focusin', { bubbles: true }));
+  assert.equal(win.document.activeElement, paletteInput, 'Settings focus trap must not steal focus from Command Palette input');
+  palette.close(false);
+  assert.equal(root.dataset.commandPaletteOpen, undefined);
+  palette.destroy();
+
+  // Defect 1 + Defect 4: WorkspaceHub reads real knowledge.sources AND preserves Scheduler draft across snapshots
+  const hub = win.AthenaWorkspaceHub.mount(root, {
+    getSnapshot: () => ({ mode: 'runtime' }),
+    getKnowledgeState: () => knowledge.getState(),
+    getBots: () => [{ id: 'chief', name: 'Chief' }, { id: 'paper-explorer', name: 'Paper Explorer' }]
+  });
+  assert.doesNotMatch(root.querySelector('#awh-memory-slot').textContent, /[0-9]+ sources/);
+
+  root.dataset.settingsOpen = 'true';
+  const titleInput = root.querySelector('[data-awh-sched-form] [name="title"]');
+  titleInput.value = 'Weekly EMG literature digest';
+  titleInput.focus();
+  // Fire multiple streaming workspace snapshot updates while Settings is open
+  hub.update({ mode: 'runtime', run: { status: 'running' }, tasks: [{ id: 't1', status: 'running' }] });
+  hub.update({ mode: 'runtime', run: { status: 'succeeded' }, tasks: [{ id: 't1', status: 'succeeded' }] });
+  const afterInput = root.querySelector('[data-awh-sched-form] [name="title"]');
+  assert.equal(afterInput, titleInput, 'Scheduler input element must not be destroyed on snapshot update');
+  assert.equal(afterInput.value, 'Weekly EMG literature digest', 'Scheduler draft text must survive snapshots');
+  assert.equal(win.document.activeElement, titleInput, 'Scheduler input focus must survive snapshots');
+
+  hub.destroy();
+  settings.destroy();
+  knowledge.destroy();
+});
+
+
+test('Native publication actions bind measurements, mission approval, writing and export to exact editions and active conversation', async () => {
+  const win = createWindow(), host = win.document.querySelector('#athena-codex');
+  loadScript(win,'ui/native-research-actions.js');
+  loadScript(win,'ui/native-results.js');
+  const projectId = 'lab', sessionId = 'chat', calls = [];
+  const edition = (name, media_type = 'application/json') => ({name,project:projectId,version:1,sha256:'a'.repeat(64),media_type,size:234});
+  const csv = edition('signal.csv','text/csv'), metrics = edition('emg-metrics.json'), plan = edition('experiment-plan.json');
+  const mission = '12345678-abcd-4abc-8abc-123456789abc', paper = 'paper-' + mission;
+  const manifest = edition('mission-'+mission+'-manifest.json'), proposal = edition('mission-'+mission+'-1-proposal.json');
+  const checkpoint = edition('mission-'+mission+'-1-checkpoint.json');
+  const received = edition(paper+'-receipt.json'), draft = edition(paper+'-refine.txt','text/plain'), source = edition('discovery-crossref.json');
+  const assessed = {input:plan,worker:{bot:'a',result:{mean:2}},reviewer:{bot:'r',result:{mean:2}},reproduced:true,hypothesis_supported:true};
+  const status = phase => ({phase,manifest:{receipt:manifest,data:{id:mission,title:'Review signal'}},
+    iterations:[{number:1,proposal:{receipt:proposal,data:{note:{text:'Compare the registered target.'}}},checkpoint:phase==='goal_met'?{receipt:checkpoint}:null}]});
+  const catalog = [
+    [csv,'condition,time_s,amplitude_mv\nA,0,1'],
+    [metrics,{schema_version:1,input:csv,synthetic:true,window_samples:32,conditions:{A:{samples:32,rms_mv:2,window_rms_mv:[2]}}}],
+    [plan,{input:{goal:'Compare RMS',units:'mV',expected_mean:2,tolerance:0.1}}],
+    [checkpoint,{approval:edition('approved.json'),assessed}],
+    [received,{id:paper,status:'human_review_required',draft_claims_verified:false,frozen_inputs:edition(paper+'-inputs.json'),
+      evidence:edition(paper+'-evidence.json'),latest_draft:draft,reviewed_draft:draft,decisions:[{draft,review:edition(paper+'-review.txt','text/plain')}],stages:[]}],
+    [source,{papers:[]}]
+  ];
+  const capabilities = {numericMission:true,emgAnalysis:true,paperWriting:true,paperExport:true};
+  const bots = ['overall','mission','worker','reviewer'].map(role => ({project:projectId,id:role,name:role,role,enabled:true}));
+  let selected = sessionId, changes = 0;
+  const result = win.AthenaNativeResults.mount(host,{
+    getContext:() => ({projectId,sessionId:selected,bots,capabilities}),failure:e=>e.message,onCommitted:()=>changes++,
+    invoke:async (name,args) => {
+      calls.push({name,args});
+      if (name === 'publication_list') return {editions:catalog.map(([r])=>r)};
+      if (name === 'publication_read') {
+        const [receipt,body] = catalog.find(([r])=>r.name===args.name);
+        return {receipt,text:typeof body === 'string' ? body : JSON.stringify(body),truncated:false};
+      }
+      assert.equal(args.projectId,projectId); assert.equal(args.sessionId,sessionId);
+      if (name === 'emg_analyze') return {input:csv,metrics,figure:edition('emg-condition-rms.svg','image/svg+xml'),
+        windows:edition('emg-windows.csv','text/csv'),verification:edition('emg-computation-check.json'),summary:edition('emg-summary.txt','text/plain')};
+      if (name === 'numeric_mission') return args.action.kind==='plan_emg' ? plan :
+        status({propose:'approval_required',approve:'approved',run:'goal_met'}[args.action.kind]);
+      if (name === 'paper_write') return {receipt:received};
+      if (name === 'paper_export') return {files:[edition('reviewed.tex','text/plain')]};
+      throw new Error(name);
+    }
+  });
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  const field = label => [...host.querySelectorAll('.ac-research-actions label')].find(n => n.firstElementChild.textContent===label)?.lastElementChild;
+  const click = async name => {
+    const b = [...host.querySelectorAll('button')].find(btn=>btn.textContent===name);
+    assert.ok(b,'Missing button '+name); b.click(); await turn();
+  };
+  result.show(projectId,true,true,false,false);
+  await turn();
+  result.openEdition(csv); await turn();
+  await click('Analyze selected CSV');
+  assert.equal(calls.filter(c=>c.name==='emg_analyze').length,0);
+  field('Sample provenance').value='synthetic';
+  await click('Analyze selected CSV');
+  assert.equal(calls.at(-1).args.synthetic,true);
+  assert.equal(calls.at(-1).args.source.sha256,csv.sha256);
+  await click('Open emg-metrics.json · v1');
+  field('Condition').value='A'; field('Research goal').value='Compare RMS';
+  field('Expected mean window RMS (mV)').value='2'; field('Tolerance (mV)').value='0.1';
+  field('Worker').value='worker'; field('Independent reviewer').value='reviewer';
+  await click('Register hypothesis');
+  assert.equal(calls.at(-1).args.action.source.name,metrics.name);
+  await click('Open experiment-plan.json · v1');
+  field('Mission title').value='Review signal'; field('Overall coordinator').value='overall'; field('Mission planner').value='mission';
+  await click('Request mission proposal');
+  assert.equal(calls.at(-1).args.action.kind,'propose');
+  assert.ok(![...host.querySelectorAll('button')].some(b=>b.textContent==='Run approved experiment'));
+  field('Reason for approval').value='Review the registered condition';
+  await click('Approve this proposal');
+  assert.equal(calls.at(-1).args.action.proposal_sha256,proposal.sha256);
+  await click('Run approved experiment');
+  assert.equal(calls.at(-1).args.action.kind,'run');
+  await click('Open recorded checkpoint');
+  field('Manuscript title').value='EMG results'; field('Planner').value='mission'; field('Writer').value='worker'; field('Reviewer').value='reviewer';
+  await click('Load project editions');
+  field('discovery-crossref.json · v1').checked = true;
+  await click('Write and review manuscript');
+  assert.equal(calls.at(-1).args.plan.name,plan.name);
+  assert.equal(calls.at(-1).args.sources[0].sha256,source.sha256);
+  await click('Open '+received.name+' · v1');
+  await click('Export reviewed edition');
+  assert.equal(calls.at(-1).args.receipt.name,received.name);
+  assert.equal(changes,7);
+  selected='different';
+  await click('Export reviewed edition');
+  assert.equal(changes,7);
+  result.show(projectId,true,true,false,false);
+  await turn();
+  assert.equal(host.querySelector('.ac-research-actions'),null);
 });

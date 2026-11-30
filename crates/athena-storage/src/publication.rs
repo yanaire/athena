@@ -70,6 +70,8 @@ fn validate(edition: &Publication<'_>) -> Result<()> {
         || !matches!(
             media_type,
             "application/json"
+                | "application/x-extension-fcstd"
+                | "model/step"
                 | "application/pdf"
                 | "text/csv"
                 | "text/plain"

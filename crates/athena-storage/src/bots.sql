@@ -45,3 +45,18 @@ CREATE TABLE IF NOT EXISTS bot_deliveries (
 CREATE INDEX IF NOT EXISTS bot_inbox ON bot_deliveries(project, session, target, seq);
 
 CREATE INDEX IF NOT EXISTS bot_delivery_parent ON bot_deliveries(project,source_run);
+
+CREATE TABLE IF NOT EXISTS bot_roster_initialized (
+    project TEXT PRIMARY KEY REFERENCES desktop_projects(id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS bot_retirements (
+    project TEXT NOT NULL, bot TEXT NOT NULL,
+    PRIMARY KEY(project,bot),
+    FOREIGN KEY(project,bot) REFERENCES bots(project,id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS bot_sessions (
+    project TEXT NOT NULL, bot TEXT NOT NULL, session TEXT NOT NULL UNIQUE,
+    PRIMARY KEY(project,bot),
+    FOREIGN KEY(project,bot) REFERENCES bots(project,id),
+    FOREIGN KEY(project,session) REFERENCES desktop_sessions(project,session)
+) STRICT;

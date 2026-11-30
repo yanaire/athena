@@ -261,6 +261,16 @@ async fn run_internal(
             &task.delivery.task_id,
             input.prompt,
         )?,
+        Actor::Team(plan) if plan.lead.is_some() => {
+            let task = &plan.lead.as_ref().expect("matched team lead").delivery;
+            store.begin_bot_run(
+                &task.project,
+                input.session,
+                input.run,
+                &task.task_id,
+                input.prompt,
+            )?
+        }
         Actor::Chief(_) | Actor::Team(_) => {
             store.begin_run(input.session, input.run, input.prompt)?
         }
@@ -337,6 +347,12 @@ async fn execute(
             Message::text(Role::User, input.prompt),
         ],
         Actor::Directed(task) => bot_context(lease, task, instructions, limits.max_context_bytes)?,
+        Actor::Team(plan) if plan.lead.is_some() => bot_context(
+            lease,
+            plan.lead.as_ref().expect("matched team lead"),
+            instructions,
+            limits.max_context_bytes,
+        )?,
         Actor::Chief(_) | Actor::Team(_) => {
             let mut messages = lease
                 .store

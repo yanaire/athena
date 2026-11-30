@@ -25,6 +25,23 @@
     }
     const rawTextCache = new WeakMap();
     const copyFeedbackTimers = new WeakMap();
+    const exportUrls = new Set();
+
+    function exportMarkdown(value, label = 'athena-response') {
+      try {
+        const blob = new Blob([String(value ?? '')], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        exportUrls.add(url);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = label.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase() + '.md';
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(url); exportUrls.delete(url); }, 1000);
+        options.toast?.('Exported Markdown response.');
+      } catch (_) {
+        options.toast?.('Export is unavailable in this environment.');
+      }
+    }
 
     async function copyText(value, button) {
       try {
@@ -47,6 +64,12 @@
     }
 
     const onHostClick = event => {
+      const editionButton = event.target?.closest?.('[data-stream-edition]');
+      if (editionButton) {
+        const entry = entries.find(item => item.key === editionButton.dataset.streamEdition);
+        if (entry?.receipt) options.onOpenEdition?.(entry.receipt);
+        return;
+      }
       const copyCode = event.target?.closest?.('[data-ac-copy-code]');
       if (copyCode) {
         const code = copyCode.closest('.ac-md-code-block')?.querySelector('pre code')?.textContent ?? '';
@@ -58,6 +81,13 @@
         const article = copyMsg.closest('.ac-stream-message');
         const raw = rawTextCache.get(article) ?? article?.querySelector('.ac-stream-text')?.textContent ?? '';
         copyText(raw, copyMsg);
+        return;
+      }
+      const exportMsg = event.target?.closest?.('[data-ac-export-message]');
+      if (exportMsg) {
+        const article = exportMsg.closest('.ac-stream-message');
+        const raw = rawTextCache.get(article) ?? article?.querySelector('.ac-stream-text')?.textContent ?? '';
+        exportMarkdown(raw);
       }
     };
     host.addEventListener('click', onHostClick);
@@ -66,7 +96,14 @@
       const article = document.createElement(entry.kind === 'handoff' ? 'details' : entry.kind === 'tool' ? 'div' : 'article');
       article.className = entry.kind === 'tool' ? 'ac-stream-tool' : 'ac-pi-history-message ac-stream-message';
       article.dataset.streamKey = entry.key;
-      if (entry.kind === 'handoff') {
+      if (entry.kind === 'edition') {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.streamEdition = entry.key;
+        button.className = 'art-chip-btn cursor-interaction';
+        button.textContent = 'Open ' + entry.receipt.name + ' · v' + entry.receipt.version;
+        article.append(button);
+      } else if (entry.kind === 'handoff') {
         article.className = 'ac-stream-handoff';
         const label = document.createElement('summary'); label.className = 'cursor-interaction'; label.textContent = entry.handoff;
         const body = document.createElement('p'); body.className = 'ac-stream-text';
@@ -115,7 +152,13 @@
           copyBtn.dataset.acCopyMessage = '';
           copyBtn.setAttribute('aria-label', 'Copy response');
           copyBtn.innerHTML = '<i data-lucide="copy" aria-hidden="true"></i><span>Copy</span>';
-          actions.appendChild(copyBtn);
+          const exportBtn = document.createElement('button');
+          exportBtn.type = 'button';
+          exportBtn.className = 'ac-stream-action-btn cursor-interaction';
+          exportBtn.dataset.acExportMessage = '';
+          exportBtn.setAttribute('aria-label', 'Export response as Markdown');
+          exportBtn.innerHTML = '<i data-lucide="download" aria-hidden="true"></i><span>Export .md</span>';
+          actions.append(copyBtn, exportBtn);
           article.appendChild(actions);
         }
       }
@@ -204,7 +247,7 @@
     }
     function layout() {
       if (destroyed) return;
-      const arranged = entries.filter(entry => entry.kind === 'tool' || entry.text !== '' || entry.attachments?.length || (entry.archived && entry.stopReason)).map(entry => ({ entry, node: nodes.get(entry.key) })).filter(item => item.node);
+      const arranged = entries.filter(entry => entry.kind === 'tool' || entry.kind === 'edition' || entry.text !== '' || entry.attachments?.length || (entry.archived && entry.stopReason)).map(entry => ({ entry, node: nodes.get(entry.key) })).filter(item => item.node);
       // A child attempt belongs to an exact run supplied by the host. Use
       // recorded timestamps only for placement within that run; unmatched
       // legacy records stay in the workspace fallback instead of being guessed.
@@ -236,6 +279,8 @@
       for (const entry of entries) {
         const node = nodes.get(entry.key) || makeNode(entry);
         assign(node, entry.athena);
+        if (entry.speakerBotId) node.dataset.botId = entry.speakerBotId;
+        if (entry.kind === 'edition') continue;
         if (entry.kind === 'tool') {
           const row = view.getToolElement(entry.toolId);
           if (row && row.parentElement !== node) node.appendChild(row);
@@ -400,6 +445,31 @@
         botRequest: message.role === 'user' && message.botId !== 'chief',
         partial: message.partial, order: message.seq, athena: owner(message)
       }));
+      if (options.onOpenEdition) {
+        const editionKeys = new Set();
+        for (const item of snapshot.artifacts || []) {
+          if (!window.AthenaNativeResults?.validEdition(item.receipt, snapshot.projectId) || !item.runId || !Number.isSafeInteger(item.seq)) continue;
+          const { name, version, sha256 } = item.receipt;
+          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256]);
+          if (editionKeys.has(key)) continue;
+          editionKeys.add(key);
+          entries.push({ key, kind: 'edition', receipt: item.receipt, order: item.seq, athena: owner(item) });
+        }
+      }
+      const childKeys = new Set();
+      for (const member of snapshot.teamResults || []) {
+        if (member.status !== 'completed' || !member.runId || !member.taskId || !member.botId ||
+            !Number.isSafeInteger(member.seq) || typeof member.text !== 'string' || !member.text.trim()) continue;
+        const key = 'team-message:' + JSON.stringify([member.runId, member.taskId]);
+        if (childKeys.has(key)) continue;
+        childKeys.add(key);
+        const profile = (snapshot.bots || []).find(bot => bot.id === member.botId);
+        entries.push({
+          key, kind: 'message', role: 'assistant', text: member.text, partial: false,
+          speakerBotId: member.botId, speakerBotName: profile?.name || 'Research bot',
+          order: member.seq, athena: owner(member)
+        });
+      }
       for (const tool of snapshot.tools || []) {
         tools.set(tool.key, {
           id: tool.key, toolName: tool.name, status: tool.status, active: tool.status === 'running',
@@ -423,7 +493,7 @@
       revealTool: view.revealTool, hasTool: id => tools.has(id),
       removeActivity(id) { return withLayout(() => { const item = activities.get(id); item?.node.remove(); activities.delete(id); }); },
       placeActivity(node, details) { return withLayout(() => { const key = details.attemptId || details.key, previous = activities.get(key); if (previous && previous.node !== node) previous.node.remove(); const item = { node, ...details, at: timestamp(details.at) }; activities.set(key, item); layout(); return entries.some(entry => entry.athena?.runId === details.runId); }); },
-      destroy() { if (destroyed) return; host.removeEventListener('click', onHostClick); clear(); view.destroy(); destroyed = true; }
+      destroy() { if (destroyed) return; for (const url of exportUrls) URL.revokeObjectURL(url); exportUrls.clear(); host.removeEventListener('click', onHostClick); clear(); view.destroy(); destroyed = true; }
     });
   }
   window.AthenaConversationStream = Object.freeze({ mount });

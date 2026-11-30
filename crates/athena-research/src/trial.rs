@@ -26,6 +26,8 @@ pub struct PlanInput {
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emg_origin: Option<crate::emg::Origin>,
     pub id: String,
     pub input: PlanInput,
     pub worker_revision: i64,
@@ -50,6 +52,14 @@ pub struct Review {
     pub hypothesis_supported: bool,
 }
 pub fn plan(store: &DesktopStore, project: &str, input: PlanInput) -> Result<Receipt> {
+    plan_with_origin(store, project, input, None)
+}
+pub(crate) fn plan_with_origin(
+    store: &DesktopStore,
+    project: &str,
+    input: PlanInput,
+    emg_origin: Option<crate::emg::Origin>,
+) -> Result<Receipt> {
     if input.worker == input.reviewer
         || input.values.is_empty()
         || input.values.len() > 128
@@ -80,6 +90,7 @@ pub fn plan(store: &DesktopStore, project: &str, input: PlanInput) -> Result<Rec
         ));
     }
     let spec = Plan {
+        emg_origin,
         id: Uuid::new_v4().to_string(),
         input,
         worker_revision: worker.revision,
@@ -244,7 +255,7 @@ async fn perform(
     }
     match store.require_session(project, &session) {
         Err(e) if e.code == "session_not_found" => {
-            store.create_session(
+            store.create_detached_session(
                 project,
                 &session,
                 if reviewer {

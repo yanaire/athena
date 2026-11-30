@@ -64,15 +64,58 @@ fn put(dir: &Path, files: &mut BTreeMap<String, Value>, name: &str, bytes: &[u8]
     );
     Ok(())
 }
-fn compile_tex(dir: &Path) -> Result<Vec<u8>> {
-    let mut child = Command::new("tectonic")
-        .args([
+/// Compiler selection belongs to the host process. Only fixed commands and
+/// approved, generated TeX are admitted.
+pub fn compiler_name() -> Result<&'static str> {
+    match std::env::var("ATHENA_PDF_ENGINE").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("tectonic") => Ok("tectonic"),
+        Ok("pdflatex") => Ok("pdflatex"),
+        _ => Err(EngineError::new(
+            "invalid_compiler",
+            "Select tectonic or pdflatex in the host configuration.",
+        )),
+    }
+}
+
+fn compile_tex(dir: &Path, engine: &str) -> Result<Vec<u8>> {
+    let mut command = Command::new(engine);
+    if engine == "tectonic" {
+        command.args([
             "-X",
             "compile",
             "--only-cached",
             "--untrusted",
             "manuscript.tex",
-        ])
+        ]);
+    } else {
+        // TeX Live reads only its installed packages and the staged report.
+        // Disable shell escapes and ignore user-controlled package search paths.
+        command.env_clear();
+        for key in [
+            "PATH",
+            "SystemRoot",
+            "WINDIR",
+            "LANG",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        command
+            .env("openin_any", "p")
+            .env("openout_any", "p")
+            .args([
+                "-no-shell-escape",
+                "-no-parse-first-line",
+                "-interaction=nonstopmode",
+                "-halt-on-error",
+                "manuscript.tex",
+            ]);
+    }
+    let mut child = command
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -81,7 +124,7 @@ fn compile_tex(dir: &Path) -> Result<Vec<u8>> {
         .map_err(|_| {
             EngineError::new(
                 "compiler_unavailable",
-                "Install Tectonic and its cached text bundle to compile this report.",
+                "The configured local TeX compiler could not be started.",
             )
         })?;
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -91,7 +134,7 @@ fn compile_tex(dir: &Path) -> Result<Vec<u8>> {
             Ok(Some(_)) => {
                 return Err(EngineError::new(
                     "compile_failed",
-                    "Tectonic failed. Check the cached TeX bundle.",
+                    "The local compiler failed. Check its installed packages or cached bundle.",
                 ))
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(40)),
@@ -167,6 +210,21 @@ pub(crate) fn render_with_draft(
     fs::create_dir(dir.join("figures")).map_err(io)?;
     fs::create_dir(dir.join("experimental_results")).map_err(io)?;
     let mut files = BTreeMap::new();
+    if let Some(origin) = &plan.emg_origin {
+        let (dataset, raw) = crate::emg::Pin::from(&origin.dataset).open(store, project)?;
+        let (metrics, metrics_json) =
+            crate::emg::Pin::from(&origin.analysis).open(store, project)?;
+        if dataset != origin.dataset || metrics != origin.analysis {
+            return Err(invalid());
+        }
+        put(dir, &mut files, "experimental_results/emg-input.csv", &raw)?;
+        put(
+            dir,
+            &mut files,
+            "experimental_results/emg-metrics.json",
+            &metrics_json,
+        )?;
+    }
     let enc = |v: &Value| serde_json::to_vec_pretty(v).map_err(|_| invalid());
     let metadata: Vec<_> = batches.iter().map(|batch| {
         let papers: Vec<_> = batch.papers.iter().map(|p|json!({"id":p.id,"doi":p.doi,"title":p.title,"year":p.year,"authors":p.authors,"oa_url":p.oa_url})).collect();
@@ -352,14 +410,18 @@ This reproduces execution of the same numerical method on identical inputs. It d
         report
     };
     put(dir, &mut files, "verification_report.md", report.as_bytes())?;
-    if compile {
-        let pdf = compile_tex(dir)?;
+    let compiler = compile.then(compiler_name).transpose()?;
+    if let Some(engine) = compiler {
+        let pdf = compile_tex(dir, engine)?;
         files.insert(
             "manuscript.pdf".into(),
             json!({"sha256":format!("{:x}",Sha256::digest(&pdf)),"bytes":pdf.len()}),
         );
     }
-    let mut manifest = json!({"version":1,"project":project,"plan":review.input,"worker":review.worker,"reviewer":review.reviewer,"sources":refs,"synthetic":plan.input.synthetic,"compiled":compile,"files":files,"generator":"athena-research numeric reproduction report"});
+    let mut manifest = json!({"version":1,"project":project,"plan":review.input,"worker":review.worker,"reviewer":review.reviewer,"sources":refs,"synthetic":plan.input.synthetic,"compiled":compile,"compiler":compiler,"files":files,"generator":"athena-research numeric reproduction report"});
+    if let Some(origin) = &plan.emg_origin {
+        manifest["emg_origin"] = json!(origin);
+    }
     if draft.is_some() {
         manifest["generator"] = "athena-research reviewed model draft export".into();
         manifest["writing"] = draft_provenance;

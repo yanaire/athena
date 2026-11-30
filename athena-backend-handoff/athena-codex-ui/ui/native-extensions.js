@@ -3,16 +3,6 @@
   'use strict';
 
   function mount(root, { invoke, icons, onUseSkill }) {
-    const nav = root.querySelector('#ac-inspector-nav');
-    const tab = document.createElement('button');
-    tab.type = 'button';
-    tab.className = 'cursor-interaction';
-    tab.dataset.inspectorTab = 'skills';
-    tab.setAttribute('aria-pressed', 'false');
-    tab.textContent = 'Skills';
-    tab.hidden = true;
-    nav.append(tab);
-
     const slot = document.createElement('div');
     slot.className = 'ac-inspector-slot ac-native-extensions';
     slot.hidden = true;
@@ -35,7 +25,6 @@
 
     return {
       sync({ available, open, project, sessionId, role: nextRole }) {
-        tab.hidden = !available;
         slot.hidden = !available || !open;
         const accessChanged = access !== (available && open);
         const roleChanged = role !== nextRole;

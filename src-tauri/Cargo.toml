@@ -16,6 +16,7 @@ athena-providers = { path = "../crates/athena-providers" }
 athena-research = { path = "../crates/athena-research" }
 athena-runtime = { path = "../crates/athena-runtime" }
 athena-storage = { path = "../crates/athena-storage" }
+athena-tooling = { path = "../crates/athena-tooling" }
 getrandom = "0.4"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
@@ -33,6 +34,9 @@ tokio = { version = "1", features = ["sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
 url = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

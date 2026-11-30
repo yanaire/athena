@@ -1,6 +1,9 @@
 //! Read-only display projection of a verified Pi v3 backup.
 
+mod continuation;
 mod redact;
+
+pub use continuation::{PiBranchEligibility, PiContinuationReceipt};
 
 use super::pi_tree::{id, PiTreeReceipt};
 use crate::{decode_error, desktop::insert_session, sql_error, DesktopStore, Result};
@@ -30,6 +33,8 @@ pub struct PiArchiveReceipt {
     pub source_session_sha256: String,
     pub source_sha256: String,
     pub branches: Vec<PiArchiveBranch>,
+    pub project: String,
+    pub continuation_eligibility: Vec<PiBranchEligibility>,
 }
 
 struct Node {
@@ -37,11 +42,13 @@ struct Node {
     parent: Option<usize>,
     is_tip: bool,
     message: Option<PiArchiveMessage>,
+    continuation_safe: bool,
 }
 
 struct Branch {
     receipt: PiArchiveBranch,
     path: Vec<usize>,
+    eligibility: PiBranchEligibility,
 }
 
 fn invalid() -> EngineError {
@@ -183,6 +190,7 @@ fn tree(bytes: &[u8]) -> Result<Vec<Node>> {
             key,
             parent,
             is_tip: true,
+            continuation_safe: continuation::safe_entry(&entry, message.as_ref()),
             message,
         });
     }
@@ -202,6 +210,7 @@ fn project_branches(project: &str, source: &PiTreeReceipt, nodes: &[Node]) -> Re
         let path_key = json!([project, source.session_id, source.sha256, tip.key]);
         let session_id = format!("pi-archive-{}", hash(path_key.to_string().as_bytes()));
         let mut path = Vec::new();
+        let mut unsupported_entries = 0;
         let mut at = Some(index);
         while let Some(index) = at {
             walks += 1;
@@ -209,6 +218,7 @@ fn project_branches(project: &str, source: &PiTreeReceipt, nodes: &[Node]) -> Re
                 return Err(limit());
             }
             let node = &nodes[index];
+            unsupported_entries += usize::from(!node.continuation_safe);
             if let Some(message) = &node.message {
                 messages += 1;
                 bytes += message.text.len();
@@ -220,13 +230,19 @@ fn project_branches(project: &str, source: &PiTreeReceipt, nodes: &[Node]) -> Re
             at = node.parent;
         }
         path.reverse();
+        let eligibility =
+            PiBranchEligibility::from_path(&session_id, &path, nodes, unsupported_entries);
         let receipt = PiArchiveBranch {
             session_id,
             ordinal,
             messages: path.len(),
             leaf_sha256: hash(tip.key.as_bytes()),
         };
-        branches.push(Branch { receipt, path });
+        branches.push(Branch {
+            receipt,
+            path,
+            eligibility,
+        });
     }
     Ok(branches)
 }
@@ -312,6 +328,11 @@ impl DesktopStore {
         Ok(PiArchiveReceipt {
             source_session_sha256: hash(source.session_id.as_bytes()),
             source_sha256: source.sha256,
+            project: project.to_owned(),
+            continuation_eligibility: branches
+                .iter()
+                .map(|branch| branch.eligibility.clone())
+                .collect(),
             branches: branches.into_iter().map(|branch| branch.receipt).collect(),
         })
     }

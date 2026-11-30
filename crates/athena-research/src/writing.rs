@@ -329,7 +329,7 @@ impl Workflow<'_> {
             receipt.error = Some("writing_context_limit");
             return Ok((receipt, None));
         }
-        self.store.create_session(
+        self.store.create_detached_session(
             self.input.project,
             &receipt.session,
             &format!("Paper {}", stage.key()),
@@ -519,7 +519,7 @@ pub async fn orchestrate(
     let sources = sources(store, input.project, input.sources)?;
     let id = format!("paper-{}", Uuid::new_v4());
     let facts = json!({
-        "goal":plan.input.goal,"units":plan.input.units,"synthetic":plan.input.synthetic,
+        "goal":plan.input.goal,"units":plan.input.units,"synthetic":plan.input.synthetic,"emg_origin":plan.emg_origin,
         "count":review.worker.result["count"],"mean":review.worker.result["mean"],
         "minimum":review.worker.result["min"],"maximum":review.worker.result["max"],
         "expected_mean":plan.input.expected_mean,"tolerance":plan.input.tolerance,

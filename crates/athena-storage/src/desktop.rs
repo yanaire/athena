@@ -85,6 +85,31 @@ impl DesktopStore {
         })
     }
 
+    /// Pin a dedicated conversation per project and persistent actor.
+    pub fn open_bot_session(
+        &self,
+        project: &str,
+        bot: &str,
+        revision: i64,
+        new_session: &str,
+    ) -> Result<Selection> {
+        self.change(|tx|{
+            let (name,saved,enabled):(String,i64,bool)=tx.query_row(
+                "SELECT name,revision,enabled FROM bot_profiles WHERE project=?1 AND bot=?2 ORDER BY revision DESC LIMIT 1",
+                params![project,bot],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(sql_error)?
+                .ok_or_else(||EngineError::new("bot_not_found","The selected bot is unavailable."))?;
+            if revision!=saved{return Err(EngineError::new("bot_revision_changed","The bot profile has changed."));}
+            if !enabled{return Err(EngineError::new("bot_disabled","The bot is disabled."));}
+            let existing:Option<String>=tx.query_row("SELECT session FROM bot_sessions WHERE project=?1 AND bot=?2",params![project,bot],|r|r.get(0)).optional().map_err(sql_error)?;
+            if existing.is_none(){
+                insert_session(tx,project,new_session,&name)?;
+                tx.execute("INSERT INTO bot_sessions(project,bot,session) VALUES (?1,?2,?3)",params![project,bot,new_session]).map_err(sql_error)?;
+            }
+            select_session(tx,project,existing.as_deref().unwrap_or(new_session))?;
+            select_project(tx,project)
+        })
+    }
+
     /// Create a scoped child conversation without changing the desktop selection.
     pub fn create_detached_session(&self, project: &str, session: &str, name: &str) -> Result<()> {
         let name = checked_name(name)?;
@@ -145,6 +170,16 @@ impl DesktopStore {
     }
 
     pub fn select_model(&self, project: &str, model: &str, tools: bool) -> Result<Selection> {
+        self.select_bound_model(project, model, tools, None)
+    }
+
+    pub fn select_bound_model(
+        &self,
+        project: &str,
+        model: &str,
+        tools: bool,
+        binding: Option<&str>,
+    ) -> Result<Selection> {
         self.change(|tx| {
             let updated = tx
                 .execute(
@@ -155,26 +190,81 @@ impl DesktopStore {
             if updated == 0 {
                 return Err(missing_project());
             }
+            tx.execute(
+                "DELETE FROM desktop_model_bindings WHERE project=?1",
+                [project],
+            )
+            .map_err(sql_error)?;
+            if let Some(binding) = binding {
+                tx.execute(
+                    "INSERT INTO desktop_model_bindings(project,binding) VALUES(?1,?2)",
+                    params![project, binding],
+                )
+                .map_err(sql_error)?;
+            }
             Ok(())
         })
     }
 
     pub fn session_model(&self, project: &str, session: &str) -> Result<(String, bool)> {
-        let state = self.0.state()?;
-        let (model, tools): (Option<String>, bool) = state
+        self.read_model(project, session, None)
+    }
+
+    pub fn bound_session_model(
+        &self,
+        project: &str,
+        session: &str,
+        binding: &str,
+        accept_legacy: bool,
+    ) -> Result<(String, bool)> {
+        self.read_model(project, session, Some((binding, accept_legacy)))
+    }
+
+    pub fn project_model_binding(&self, project: &str) -> Result<Option<String>> {
+        self.0
+            .state()?
             .db
             .query_row(
-                "SELECT p.model,p.model_tools FROM desktop_sessions s
-                 JOIN desktop_projects p ON p.id=s.project WHERE s.project=?1 AND s.session=?2",
+                "SELECT binding FROM desktop_model_bindings WHERE project=?1",
+                [project],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql_error)
+    }
+
+    fn read_model(
+        &self,
+        project: &str,
+        session: &str,
+        expected: Option<(&str, bool)>,
+    ) -> Result<(String, bool)> {
+        let state = self.0.state()?;
+        let (model, tools, binding): (Option<String>, bool, Option<String>) = state
+            .db
+            .query_row(
+                "SELECT p.model,p.model_tools,b.binding FROM desktop_sessions s
+                 JOIN desktop_projects p ON p.id=s.project LEFT JOIN desktop_model_bindings b ON b.project=p.id WHERE s.project=?1 AND s.session=?2",
                 params![project, session],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(sql_error)?
             .ok_or_else(missing_session)?;
         super::migration::pi_archive::require_writable(&state.db, session)?;
+        if let Some((required, accept_legacy)) = expected {
+            if !binding
+                .as_deref()
+                .map_or(accept_legacy, |bound| bound == required)
+            {
+                return Err(EngineError::new(
+                    "model_binding_changed",
+                    "Choose a model from the configured provider before sending this project.",
+                ));
+            }
+        }
         Ok((
-            model.ok_or_else(|| EngineError::new("no_model", "Select an Ollama model first."))?,
+            model.ok_or_else(|| EngineError::new("no_model", "Select a model first."))?,
             tools,
         ))
     }
@@ -299,7 +389,7 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
         .collect::<rusqlite::Result<_>>()
         .map_err(sql_error)?;
     let mut sessions = tx
-        .prepare("SELECT session,project,name FROM desktop_sessions WHERE project=?1 ORDER BY seq")
+        .prepare("SELECT s.session,s.project,s.name,b.bot FROM desktop_sessions s LEFT JOIN bot_sessions b ON b.project=s.project AND b.session=s.session WHERE s.project=?1 ORDER BY s.seq")
         .map_err(sql_error)?;
     let sessions = sessions
         .query_map([&selected_project_id], |row| {
@@ -307,6 +397,7 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
                 id: row.get(0)?,
                 project_id: row.get(1)?,
                 name: row.get(2)?,
+                bot_id: row.get(3)?,
             })
         })
         .map_err(sql_error)?

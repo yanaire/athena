@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { captureInstalledWindow } from './capture-installed-window.mjs';
 import { isolatedRuntimeEnvironment, resolveDesktopPlatform } from './desktop-platform.mjs';
 
 const exec = promisify(execFile);
@@ -129,6 +130,9 @@ async function verifyNativeLaunch(home, database, launch) {
       assert.ok(!stopped, 'Installed native host exited before model discovery.');
       return catalogRead;
     }, 45000, 'installed native WebView bootstrap and model catalog request');
+    if (launch === 2 && process.env.ATHENA_RELEASE_EVIDENCE) {
+      await captureInstalledWindow(child.pid, process.env.ATHENA_RELEASE_EVIDENCE);
+    }
     await recordIdle('native', launch, child.pid);
     await closeWindow(child.pid);
     assert.deepEqual(await waitFor(() => stopped, 18000, 'native host shutdown'), { code: 0, signal: null });

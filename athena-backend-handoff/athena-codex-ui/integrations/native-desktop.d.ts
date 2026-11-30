@@ -19,22 +19,30 @@ export type LiveEvent = {
 };
 
 export type NativeCapabilities = {
+  readonly "attachmentImport": boolean;
   readonly "bot_direct": boolean;
   readonly "bot_registry": boolean;
   readonly "cancellation": boolean;
   readonly "citationVerification": boolean;
   readonly "descriptiveStats": boolean;
+  readonly "emgAnalysis": boolean;
+  readonly "engineeringRuns": boolean;
   readonly "extensions": boolean;
   readonly "measurementScheduling": boolean;
   readonly "mention_routing": boolean;
   readonly "modelSelection": boolean;
+  readonly "numericMission": boolean;
   readonly "paperDiscovery": boolean;
+  readonly "paperExport": boolean;
+  readonly "paperWriting": boolean;
+  readonly "pdfPreview": boolean;
   readonly "projects": boolean;
   readonly "publications": boolean;
   readonly "reminderManagement": boolean;
   readonly "replay": boolean;
   readonly "researchBoard": boolean;
   readonly "scheduledReminders": boolean;
+  readonly "scopedRouting": boolean;
   readonly "sessions": boolean;
   readonly "streaming": boolean;
   readonly "system_web_links": boolean;
@@ -84,6 +92,7 @@ export type ReplayPage = {
 };
 
 export type Session = {
+  readonly "botId"?: string | null;
   readonly "id": string;
   readonly "name": string;
   readonly "projectId": string;
@@ -93,6 +102,7 @@ export type Snapshot = {
   readonly "capabilities": NativeCapabilities;
   readonly "engineKind": EngineKind;
   readonly "projects": ReadonlyArray<Project>;
+  readonly "providerId": string;
   readonly "selectedProjectId": string | null;
   readonly "selectedSessionId": string | null;
   readonly "sessions": ReadonlyArray<Session>;

@@ -2,8 +2,8 @@ use athena_core::desktop::{
     EngineKind, LiveEvent, NativeCapabilities, ReplayPage, Snapshot, Started,
 };
 use athena_core::{EngineError, Event};
-use athena_providers::Ollama;
-use athena_runtime::team::{run_team, TeamLimits, TeamMember};
+use athena_providers::{ConfiguredProvider, Ollama};
+use athena_runtime::team::{run_actor_team, TeamLimits, TeamMember, TeamRoute};
 use athena_runtime::{run_bot, run_project, BotRunInput, CancellationToken, Limits, RunInput};
 use athena_storage::{DesktopStore, Selection};
 #[cfg(all(test, unix))]
@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 pub(crate) mod bots;
 pub(crate) mod browser;
+pub(crate) mod engineering;
 pub(crate) mod extensions;
 pub(crate) mod publications;
 pub(crate) mod research_api;
@@ -44,7 +45,8 @@ fn open_test_store(root: &Path) -> DesktopStore {
 
 pub struct NativeHost {
     store: DesktopStore,
-    ollama: Ollama,
+    provider: ConfiguredProvider,
+    provider_binding: String,
     activity: Mutex<Activity>,
     drained: Notify,
 }
@@ -78,6 +80,7 @@ enum RunTarget {
     Team {
         prompt: String,
         members: Vec<team::MemberInput>,
+        lead_task: Option<String>,
     },
 }
 
@@ -110,24 +113,34 @@ impl Drop for Reservation {
     }
 }
 
-fn native_snapshot(selection: Selection) -> Snapshot {
+fn native_snapshot(selection: Selection, provider_id: &str) -> Snapshot {
+    let local_research = provider_id == "ollama";
     Snapshot {
         engine_kind: EngineKind::Native,
+        provider_id: provider_id.to_owned(),
         selection,
         capabilities: NativeCapabilities {
+            scoped_routing: true,
+            engineering_runs: true,
+            attachment_import: true,
+            emg_analysis: true,
+            numeric_mission: local_research,
+            paper_writing: local_research,
+            paper_export: true,
+            pdf_preview: true,
             projects: true,
             sessions: true,
             model_selection: true,
             streaming: true,
             replay: true,
             cancellation: true,
-            descriptive_stats: true,
+            descriptive_stats: local_research,
             scheduled_reminders: true,
             reminder_management: true,
             measurement_scheduling: true,
             bot_registry: true,
             bot_direct: true,
-            team_mode: true,
+            team_mode: local_research,
             extensions: true,
             mention_routing: true,
             paper_discovery: true,
@@ -140,13 +153,51 @@ fn native_snapshot(selection: Selection) -> Snapshot {
 }
 
 impl NativeHost {
+    #[cfg(test)]
     pub fn open(path: &Path, helper: Option<PathBuf>, endpoint: &str) -> Result<Arc<Self>> {
+        Self::with_provider(path, helper, ConfiguredProvider::Ollama(Ollama::new(endpoint)?))
+    }
+
+    pub fn with_provider(path:&Path, helper:Option<PathBuf>, provider:ConfiguredProvider)->Result<Arc<Self>> {
         Ok(Arc::new(Self {
-            ollama: Ollama::new(endpoint)?,
-            store: DesktopStore::open(path, helper)?,
-            activity: Mutex::default(),
-            drained: Notify::new(),
+            provider_binding:provider.binding_id(),provider,
+            store:DesktopStore::open(path,helper)?,activity:Mutex::default(),drained:Notify::new()
         }))
+    }
+
+    fn snapshot(&self, mut selection:Selection)->Result<Snapshot> {
+        let local = matches!(self.provider,ConfiguredProvider::Ollama(_));
+        for project in &mut selection.projects {
+            let binding=self.store.project_model_binding(&project.id)?;
+            if !binding.as_deref().map_or(local, |binding| binding==self.provider_binding) {
+                project.model=None;
+                project.model_tools=false;
+            }
+        }
+        Ok(native_snapshot(selection,self.provider.adapter().id()))
+    }
+
+    fn local_research(&self)->Result<&Ollama> {
+        match &self.provider {
+            ConfiguredProvider::Ollama(ollama)=>Ok(ollama),
+            _=>Err(EngineError::new("unsupported_provider","This research workflow requires the desktop's local Ollama provider.")),
+        }
+    }
+
+    fn session_model(&self,project:&str,session:&str)->Result<(String,bool)> {
+        self.store.bound_session_model(project,session,&self.provider_binding,matches!(self.provider, ConfiguredProvider::Ollama(_)))
+    }
+
+    fn bot_model(&self,project:&str,session:&str,profile_model:Option<String>,profile_tools:bool)->Result<(String,bool)> {
+        if let Some(model)=profile_model {
+            // Legacy bot overrides are unbound local tags. On a hosted provider
+            // the current project's explicitly approved model is the authority.
+            if !matches!(self.provider,ConfiguredProvider::Ollama(_)) && self.session_model(project,session)?.0!=model {
+                return Err(EngineError::new("model_binding_changed","Select this model for the project or remove the bot's prior model override."));
+            }
+            return Ok((model,profile_tools));
+        }
+        self.session_model(project,session)
     }
 
     fn activity(&self) -> Result<MutexGuard<'_, Activity>> {
@@ -200,7 +251,7 @@ impl NativeHost {
     }
 
     async fn models(&self) -> Result<Vec<String>> {
-        let mut models = self.ollama.models().await?;
+        let mut models = self.provider.models().await?;
         models.sort_unstable();
         models.dedup();
         Ok(models)
@@ -209,24 +260,24 @@ impl NativeHost {
     async fn select_model(&self, project: &str, model: &str) -> Result<Selection> {
         self.store.require_project(project)?;
         self.store
-            .select_model(project, model, self.model_tools(model).await?)
+            .select_bound_model(project, model, self.model_tools(model).await?,Some(&self.provider_binding))
     }
 
     async fn model_tools(&self, model: &str) -> Result<bool> {
-        if !self.ollama.models().await?.iter().any(|tag| tag == model) {
+        if !self.provider.models().await?.iter().any(|tag| tag == model) {
             return Err(EngineError::new(
                 "model_not_found",
-                "Select an installed local Ollama model.",
+                "Select a model from the configured provider's catalog.",
             ));
         }
-        let caps = self.ollama.capabilities(model).await?;
-        if !caps.streaming {
+        let caps = self.provider.capabilities(model).await?;
+        if !caps.streaming() {
             return Err(EngineError::new(
                 "unsupported_capability",
-                "The selected Ollama model does not support chat.",
+                "The selected model does not support chat.",
             ));
         }
-        Ok(caps.tools)
+        Ok(caps.model_tools_verified())
     }
 
     async fn send(
@@ -236,7 +287,7 @@ impl NativeHost {
         prompt: String,
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
-        let (model, tools_enabled) = self.store.session_model(&project, &session)?;
+        let (model, tools_enabled) = self.session_model(&project, &session)?;
         let limits = Limits {
             tools_enabled,
             ..Limits::default()
@@ -298,7 +349,7 @@ impl NativeHost {
                     run_project(
                         &host.store,
                         &project,
-                        &host.ollama,
+                        host.provider.adapter(),
                         RunInput {
                             session,
                             run: &reservation.run,
@@ -314,7 +365,7 @@ impl NativeHost {
                 RunTarget::Bot { task } => {
                     run_bot(
                         &host.store,
-                        &host.ollama,
+                        host.provider.adapter(),
                         BotRunInput {
                             project: &project,
                             session,
@@ -328,7 +379,11 @@ impl NativeHost {
                     )
                     .await
                 }
-                RunTarget::Team { prompt, members } => {
+                RunTarget::Team {
+                    prompt,
+                    members,
+                    lead_task,
+                } => {
                     let members: Vec<_> = members
                         .iter()
                         .map(|member| TeamMember {
@@ -336,10 +391,13 @@ impl NativeHost {
                             revision: Some(member.revision),
                         })
                         .collect();
-                    run_team(
+                    run_actor_team(
                         &host.store,
-                        &project,
-                        &host.ollama,
+                        TeamRoute {
+                            project: &project,
+                            lead_task: lead_task.as_deref(),
+                        },
+                        host.provider.adapter(),
                         RunInput {
                             session,
                             run: &reservation.run,
@@ -367,7 +425,12 @@ impl NativeHost {
             }
             reservation.release();
             if let Some(tx) = reply {
-                if let RunTarget::Bot { task } = &spec.target {
+                let task = match &spec.target {
+                    RunTarget::Bot { task } => Some(task),
+                    RunTarget::Team { lead_task, .. } => lead_task.as_ref(),
+                    RunTarget::Chief { .. } => None,
+                };
+                if let Some(task) = task {
                     if let Err(error) = host
                         .store
                         .discard_unadmitted_direct_bot_delivery(&project, session, task)
@@ -482,23 +545,26 @@ fn host(app: &AppHandle) -> Result<Arc<NativeHost>> {
 
 #[tauri::command]
 pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
-    host(&app)?.store.selection().map(native_snapshot)
+    let owner=host(&app)?;
+    owner.snapshot(owner.store.selection()?)
 }
 
 #[tauri::command]
 pub async fn native_create_project(app: AppHandle, name: String) -> Result<Snapshot> {
-    host(&app)?
+    let owner = host(&app)?;
+    owner
         .store
         .create_project(&Uuid::new_v4().to_string(), &name)
-        .map(native_snapshot)
+        .and_then(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
 pub async fn native_select_project(app: AppHandle, project_id: String) -> Result<Snapshot> {
-    host(&app)?
+    let owner = host(&app)?;
+    owner
         .store
         .select_project(&project_id)
-        .map(native_snapshot)
+        .and_then(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -507,10 +573,11 @@ pub async fn native_create_session(
     project_id: String,
     name: String,
 ) -> Result<Snapshot> {
-    host(&app)?
+    let owner = host(&app)?;
+    owner
         .store
         .create_session(&project_id, &Uuid::new_v4().to_string(), &name)
-        .map(native_snapshot)
+        .and_then(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -519,10 +586,11 @@ pub async fn native_select_session(
     project_id: String,
     session_id: String,
 ) -> Result<Snapshot> {
-    host(&app)?
+    let owner = host(&app)?;
+    owner
         .store
         .select_session(&project_id, &session_id)
-        .map(native_snapshot)
+        .and_then(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -536,10 +604,11 @@ pub async fn native_select_model(
     project_id: String,
     model: String,
 ) -> Result<Snapshot> {
-    host(&app)?
+    let owner = host(&app)?;
+    owner
         .select_model(&project_id, &model)
         .await
-        .map(native_snapshot)
+        .and_then(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]

@@ -11,14 +11,14 @@ mod schedule_cmd;
 mod team_cmd;
 mod tool_cmd;
 
-use athena_core::{EngineError, Event, Provider};
-use athena_providers::{
-    Anthropic, BoundBearer, ChatCompletionsPreset, Gemini, Ollama, OpenAiCompatible,
-    OpenAiResponses,
-};
+use athena_core::{EngineError, Event};
+use athena_providers::{ConfiguredProvider, ProviderKind};
 use athena_runtime::{run, run_project, CancellationToken, Limits, RunInput};
 use athena_storage::{DesktopStore, Store};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{
+    builder::{PossibleValuesParser, TypedValueParser},
+    Parser, Subcommand,
+};
 use serde::Serialize;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -31,7 +31,8 @@ use uuid::Uuid;
 #[command(version, about = "Athena native research runtime")]
 struct Cli {
     /// Provider protocol for model discovery and runs.
-    #[arg(long, global = true, value_enum, default_value = "ollama")]
+    #[arg(long, global = true, default_value = "ollama",
+        value_parser = PossibleValuesParser::new(ProviderKind::NAMES.iter().copied()).try_map(|value: String| value.parse::<ProviderKind>()))]
     provider: ProviderKind,
     /// Explicit API base for Ollama, local, generic, or Azure Chat Completions.
     #[arg(long, global = true)]
@@ -44,173 +45,6 @@ struct Cli {
     api_key_origin: Option<String>,
     #[command(subcommand)]
     command: Command,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum ProviderKind {
-    Ollama,
-    #[value(name = "openai-compatible")]
-    OpenAiCompatible,
-    #[value(name = "openai-chat-completions", alias = "openai")]
-    OpenAiChatCompletions,
-    #[value(name = "openai-responses")]
-    OpenAiResponses,
-    Azure,
-    #[value(name = "openrouter")]
-    OpenRouter,
-    #[value(name = "deepseek")]
-    DeepSeek,
-    Xai,
-    Groq,
-    LlamaCpp,
-    LmStudio,
-    #[value(alias = "mlx")]
-    MlxLm,
-    Anthropic,
-    Gemini,
-}
-
-enum ConfiguredProvider {
-    Ollama(Ollama),
-    OpenAiCompatible(OpenAiCompatible),
-    OpenAiResponses(OpenAiResponses),
-    Anthropic(Anthropic),
-    Gemini(Gemini),
-}
-
-impl ConfiguredProvider {
-    fn new(
-        kind: ProviderKind,
-        endpoint: Option<&str>,
-        api_key_env: Option<&str>,
-        api_key_origin: Option<&str>,
-    ) -> Result<Self, EngineError> {
-        let compatible = |preset: ChatCompletionsPreset| {
-            let key = if preset.official_base().is_some() {
-                if endpoint.is_some() || api_key_origin.is_some() {
-                    return Err(EngineError::new(
-                        "invalid_endpoint",
-                        "This provider uses its fixed official HTTPS API base",
-                    ));
-                }
-                Some(read_key(api_key_env.ok_or_else(|| {
-                    EngineError::new(
-                        "invalid_credentials",
-                        "Choose the provider API key explicitly with --api-key-env",
-                    )
-                })?)?)
-            } else {
-                if api_key_env.is_some() || api_key_origin.is_some() {
-                    return Err(EngineError::new(
-                        "invalid_credentials",
-                        "Local Chat Completions providers use unauthenticated loopback HTTP",
-                    ));
-                }
-                None
-            };
-            OpenAiCompatible::for_preset(preset, endpoint, key.as_deref())
-                .map(Self::OpenAiCompatible)
-        };
-        match kind {
-            ProviderKind::Ollama => {
-                if api_key_env.is_some() || api_key_origin.is_some() {
-                    return Err(EngineError::new(
-                        "invalid_credentials",
-                        "The Ollama provider uses local unauthenticated HTTP",
-                    ));
-                }
-                Ok(Self::Ollama(Ollama::new(
-                    endpoint.unwrap_or("http://127.0.0.1:11434"),
-                )?))
-            }
-            ProviderKind::OpenAiCompatible => {
-                let endpoint = endpoint.ok_or_else(|| {
-                    EngineError::new(
-                        "invalid_endpoint",
-                        "Specify the Chat Completions API base with --endpoint",
-                    )
-                })?;
-                if api_key_env.is_some() != api_key_origin.is_some() {
-                    return Err(EngineError::new(
-                        "invalid_credentials",
-                        "Provide both --api-key-env and --api-key-origin to authorize a compatible bearer token.",
-                    ));
-                }
-                let token = api_key_env.map(read_key).transpose()?;
-                let bearer = api_key_origin
-                    .zip(token.as_deref())
-                    .map(|(origin, token)| BoundBearer { origin, token });
-                Ok(Self::OpenAiCompatible(OpenAiCompatible::new(
-                    endpoint, bearer,
-                )?))
-            }
-            ProviderKind::OpenAiChatCompletions => compatible(ChatCompletionsPreset::OpenAi),
-            ProviderKind::Azure => {
-                let endpoint = endpoint.ok_or_else(|| {
-                    EngineError::new(
-                        "invalid_endpoint",
-                        "Specify the Azure resource origin or /openai/v1 base with --endpoint",
-                    )
-                })?;
-                let Some((key_env, origin)) = api_key_env.zip(api_key_origin) else {
-                    return Err(EngineError::new(
-                        "invalid_credentials",
-                        "Provide --api-key-env and --api-key-origin for the Azure resource API key",
-                    ));
-                };
-                OpenAiCompatible::for_azure(endpoint, origin, &read_key(key_env)?)
-                    .map(Self::OpenAiCompatible)
-            }
-            ProviderKind::OpenRouter => compatible(ChatCompletionsPreset::OpenRouter),
-            ProviderKind::DeepSeek => compatible(ChatCompletionsPreset::DeepSeek),
-            ProviderKind::Xai => compatible(ChatCompletionsPreset::Xai),
-            ProviderKind::Groq => compatible(ChatCompletionsPreset::Groq),
-            ProviderKind::LlamaCpp => compatible(ChatCompletionsPreset::LlamaCpp),
-            ProviderKind::LmStudio => compatible(ChatCompletionsPreset::LmStudio),
-            ProviderKind::MlxLm => compatible(ChatCompletionsPreset::MlxLm),
-            ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::OpenAiResponses => {
-                if endpoint.is_some() || api_key_origin.is_some() {
-                    return Err(EngineError::new(
-                        "invalid_endpoint",
-                        "This provider's API key is bound to its built-in official origin.",
-                    ));
-                }
-                let key = read_key(api_key_env.ok_or_else(|| {
-                    EngineError::new(
-                        "invalid_credentials",
-                        "Choose the provider API key explicitly with --api-key-env.",
-                    )
-                })?)?;
-                match kind {
-                    ProviderKind::Anthropic => Anthropic::new(&key).map(Self::Anthropic),
-                    ProviderKind::Gemini => Gemini::new(&key).map(Self::Gemini),
-                    ProviderKind::OpenAiResponses => {
-                        OpenAiResponses::new(&key).map(Self::OpenAiResponses)
-                    }
-                    _ => unreachable!(),
-                }
-            }
-        }
-    }
-
-    fn adapter(&self) -> &dyn Provider {
-        match self {
-            Self::Ollama(provider) => provider,
-            Self::OpenAiCompatible(provider) => provider,
-            Self::OpenAiResponses(provider) => provider,
-            Self::Anthropic(provider) => provider,
-            Self::Gemini(provider) => provider,
-        }
-    }
-}
-
-fn read_key(name: &str) -> Result<String, EngineError> {
-    std::env::var(name).map_err(|_| {
-        EngineError::new(
-            "invalid_credentials",
-            "The selected API key variable is missing or invalid.",
-        )
-    })
 }
 
 #[derive(Subcommand)]
@@ -377,26 +211,8 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
         Command::InternalCsvMcp => {
             athena_tooling::serve_csv_worker(io::stdin().lock(), io::stdout().lock())
         }
-        Command::Models => match configure()? {
-            ConfiguredProvider::Ollama(provider) => write_json(&provider.models().await?),
-            ConfiguredProvider::OpenAiCompatible(provider) => write_json(&provider.models().await?),
-            ConfiguredProvider::OpenAiResponses(provider) => write_json(&provider.models().await?),
-            ConfiguredProvider::Anthropic(provider) => write_json(&provider.models().await?),
-            ConfiguredProvider::Gemini(provider) => write_json(&provider.models().await?),
-        },
-        Command::Capabilities { model } => match configure()? {
-            ConfiguredProvider::Ollama(provider) => {
-                write_json(&provider.capabilities(&model).await?)
-            }
-            ConfiguredProvider::OpenAiCompatible(provider) => {
-                write_json(&provider.capabilities(&model)?)
-            }
-            ConfiguredProvider::OpenAiResponses(provider) => {
-                write_json(&provider.capabilities(&model)?)
-            }
-            ConfiguredProvider::Anthropic(provider) => write_json(&provider.capabilities(&model)?),
-            ConfiguredProvider::Gemini(provider) => write_json(&provider.capabilities(&model)?),
-        },
+        Command::Models => write_json(&configure()?.models().await?),
+        Command::Capabilities { model } => write_json(&configure()?.capabilities(&model).await?),
         Command::Replay { db, session, after } => {
             let store = Store::open_existing(&db)?;
             let end = store.last_seq(&session)?;

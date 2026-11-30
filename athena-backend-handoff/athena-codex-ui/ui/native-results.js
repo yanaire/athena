@@ -11,10 +11,40 @@
   const citationStatuses = new Map([['metadata_match', 'Metadata match'], ['partial_metadata_match', 'Partial metadata match'],
     ['metadata_difference', 'Metadata differences'], ['not_found_at_crossref', 'DOI not found at Crossref']]);
   const citationStatus = key => citationStatuses.get(key);
-  function mount(host, { invoke, failure, onBrowse, onMeasurements }) {
+  function mount(host, { invoke, failure, onBrowse, onMeasurements, onCommitted, getContext = () => ({}) }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
     let active = false, state = null;
+    let pdfView;
+    function clearPdf() {
+      if (!pdfView) return;
+      pdfView.dispose?.();
+      pdfView = null;
+    }
+    function pdfPreview(edition) {
+      const key = JSON.stringify(editionArgs(edition));
+      if (pdfView?.key === key) return pdfView.node;
+      clearPdf();
+      const view = { key, node: element('div', 'Loading verified PDF…') };
+      pdfView = view;
+      (async () => {
+        const payload = await invoke('publication_pdf', editionArgs(edition));
+        if (view !== pdfView) return;
+        // WebView transports may deliver binary IPC as an ArrayBuffer or a byte list.
+        const bytes = payload instanceof ArrayBuffer || ArrayBuffer.isView(payload) || Array.isArray(payload)
+          ? new Uint8Array(payload) : null;
+        if (!bytes || bytes.length !== edition.size || bytes.length > 8 * 1024 * 1024) throw new Error('Invalid PDF edition');
+        const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+        const digest = Array.from(hash, byte => byte.toString(16).padStart(2,'0')).join('');
+        if (view !== pdfView) return;
+        if (digest !== edition.sha256) throw new Error('Invalid PDF content digest');
+        const renderer = await import(new URL('./native-assets/pdf-viewer.mjs', document.baseURI).href);
+        if (view === pdfView) view.dispose = renderer.mountPdf(view.node, bytes);
+      })().catch(() => {
+        if (view === pdfView) view.node.textContent = 'PDF preview unavailable. Save this edition to open the original file.';
+      });
+      return view.node;
+    }
     const element = (tag, label, className) => {
       const node = document.createElement(tag);
       if (label != null) node.textContent = label;
@@ -89,7 +119,7 @@
           !scopedEdition(value.input) || value.input.name !== 'experiment-plan.json' ||
           typeof value.reproduced !== 'boolean' || typeof value.hypothesis_supported !== 'boolean' ||
           !Number.isFinite(value.worker?.result?.mean) || !Number.isFinite(producer?.result?.mean)) return null;
-        box.append(element('h3', 'Research verification'));
+        box.append(element('h3', 'Verification'));
         line('Registered plan', editionTitle(value.input));
         line('Reproduced', value.reproduced ? 'Yes' : 'No');
         line('Hypothesis supported', value.hypothesis_supported ? 'Yes' : 'No');
@@ -100,14 +130,14 @@
       const paperName = /^paper-[a-f0-9-]{36}-receipt\.json$/;
       const outcomes = new Map([['human_review_required', 'Human review required'], ['rejected', 'Rejected'], ['incomplete', 'Incomplete']]);
       if (!paperName.test(receipt.name) || receipt.name !== value.id + '-receipt.json' || !outcomes.has(value.status) ||
-        !scopedEdition(value.frozen_inputs) || !scopedEdition(value.evidence) || !Array.isArray(value.stages) || value.stages.length > 7) return null;
-      box.append(element('h3', 'PaperOrchestra outcome'));
+        !scopedEdition(value.frozen_inputs) || !scopedEdition(value.evidence) || !Array.isArray(value.stages) || value.stages.length > 8) return null;
+      box.append(element('h3', 'Manuscript Progress'));
       line('Status', outcomes.get(value.status));
       if (typeof value.reason === 'string' && /^[a-z0-9_]+$/.test(value.reason)) line('Reason', value.reason.replaceAll('_', ' '));
       if (value.draft_claims_verified === false) box.append(element('p', 'Draft claims are unverified.'));
       line('Frozen inputs', editionTitle(value.frozen_inputs));
       line('Evidence', editionTitle(value.evidence));
-      const stages = new Map([['outline', 'Outline'], ['literature', 'Literature'], ['draft', 'Draft'], ['refine', 'Refinement'], ['review', 'Review'], ['revision', 'Revision after review'], ['review_revision', 'Review of revision']]);
+      const stages = new Map([['outline', 'Outline'], ['plot', 'Figure'], ['literature', 'Literature'], ['draft', 'Draft'], ['refine', 'Refinement'], ['review', 'Review'], ['revision', 'Revision after review'], ['review_revision', 'Review of revision']]);
       for (const stage of value.stages) {
         if (!stages.has(stage?.stage)) continue;
         if (scopedEdition(stage.artifact) && stage.run && stage.artifact.run === stage.run && stage.artifact.session === stage.session)
@@ -120,7 +150,7 @@
 
     function researchBoard(board) {
       const section = element('section', null, 'ac-native-edition-preview');
-      section.append(element('h3', 'Research board'), element('p', editionTitle(board.plan), 'art-mini-meta'),
+      section.append(element('h3', 'Research Plan'), element('p', editionTitle(board.plan), 'art-mini-meta'),
         element('p', board.goal), element('p', 'Expected mean · ' + board.expected_mean + ' ' + board.units),
         element('p', 'Tolerance · ' + board.tolerance + ' ' + board.units));
       if (state.measurementEnabled) section.append(control('Measurement schedules', 'board-measurements', () => onMeasurements(board.plan)));
@@ -160,7 +190,7 @@
           }
           books.append(row);
         }
-        if (books.childElementCount) section.append(element('h3', 'Recorded knowledge decisions'), books);
+        if (books.childElementCount) section.append(element('h3', 'Research Knowledge'), books);
       }
       return section;
     }
@@ -188,8 +218,8 @@
           saver.setAttribute('aria-label', 'Save ' + editionTitle(edition));
           actions.append(reader, saver);
           if (state.boardEnabled && edition.name === 'experiment-plan.json' && edition.media_type === 'application/json') {
-            const board = control('Research board', 'board:' + key, () => void read(edition, true), state.reading === key || state.loading);
-            board.setAttribute('aria-label', 'Research board for ' + editionTitle(edition));
+            const board = control('Research Plan', 'board:' + key, () => void read(edition, true), state.reading === key || state.loading);
+            board.setAttribute('aria-label', 'Research Plan for ' + editionTitle(edition));
             actions.append(board);
           }
           if (state.measurementEnabled && edition.name === 'experiment-plan.json' && edition.media_type === 'application/json') {
@@ -217,10 +247,23 @@
         const { receipt, text, truncated } = state.preview;
         const preview = element('section', null, 'ac-native-edition-preview');
         preview.append(element('h3', editionTitle(receipt)));
+        const scope = state, selection = scope.preview;
+        if (scope.actionSelection !== selection) {
+          scope.actionSelection = selection;
+          const isCurrent = () => {
+            const context = getContext();
+            return active && scope === state && selection === state.preview && context.sessionId === scope.sessionId &&
+              (!context.projectId || context.projectId === scope.projectId);
+          };
+          scope.actions = window.AthenaNativeResearchActions?.create({preview:selection,projectId:scope.projectId, sessionId:scope.sessionId,
+            getContext,isCurrent,invoke,failure,validEdition,onCommitted,open:edition => { if (isCurrent()) void read(edition); }});
+        }
         const summary = researchSummary(state.preview);
         if (summary) preview.append(summary);
+        if (scope.actions) preview.append(scope.actions);
         preview.append(element('p', 'Verified SHA-256', 'art-mini-meta'), element('code', receipt.sha256));
         if (typeof text === 'string') preview.append(element('pre', text));
+        else if (receipt.media_type === 'application/pdf' && window.AthenaApp?.getState?.().capabilities?.pdfPreview) preview.append(pdfPreview(receipt));
         else preview.append(element('p', 'Edition verified. Save a copy to open this format.', 'art-empty-note'));
         if (truncated) preview.append(element('p', 'Preview limited to 64 KiB.', 'art-mini-meta'));
         preview.append(control('Save open edition…', 'save-preview', () => void save(receipt), state.saving));
@@ -246,10 +289,6 @@
       const scope = state;
       if (!scope.projectId || !scope.enabled || scope.loading) return;
       scope.loading = true;
-      scope.readRequest++;
-      scope.reading = null;
-      scope.preview = null;
-      scope.board = null;
       scope.error = '';
       scope.message = '';
       render();
@@ -275,6 +314,7 @@
       const request = ++scope.readRequest;
       scope.reading = editionKey(edition);
       scope.loadingBoard = board;
+      clearPdf();
       scope.preview = null;
       scope.board = null;
       scope.message = '';
@@ -320,7 +360,8 @@
 
     return Object.freeze({
       show(projectId, enabled, boardEnabled, browserEnabled, measurementEnabled) {
-        const changed = !state || state.projectId !== projectId || state.enabled !== enabled || state.boardEnabled !== boardEnabled || state.browserEnabled !== browserEnabled || state.measurementEnabled !== measurementEnabled;
+        const sessionId = getContext().sessionId || null;
+        const changed = !state || state.sessionId !== sessionId || state.projectId !== projectId || state.enabled !== enabled || state.boardEnabled !== boardEnabled || state.browserEnabled !== browserEnabled || state.measurementEnabled !== measurementEnabled;
         const wasActive = active;
         active = true;
         if (host.firstElementChild !== container) {
@@ -328,7 +369,8 @@
           delete host.dataset.signature;
         }
         if (changed) {
-          state = { projectId, enabled, boardEnabled, browserEnabled, measurementEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
+          clearPdf();
+          state = { projectId, sessionId, enabled, boardEnabled, browserEnabled, measurementEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
           if (enabled && projectId) { void list(null, []); return; }
         }
         if (changed || !wasActive || !container.firstElementChild) render();
@@ -339,7 +381,11 @@
           void read(edition);
         }
       },
-      hide() { active = false; }
+      hide() {
+        active = false;
+        clearPdf();
+        state?.actions?.querySelector('dialog[open]')?.close();
+      }
     });
   }
   window.AthenaNativeResults = Object.freeze({ mount, validEdition, citationStatus });

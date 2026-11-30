@@ -3,7 +3,7 @@
 pub(crate) mod pi_archive;
 pub mod pi_tree;
 
-pub use pi_archive::PiArchiveReceipt;
+pub use pi_archive::{PiArchiveReceipt, PiBranchEligibility, PiContinuationReceipt};
 
 use crate::{files, Result};
 use athena_core::EngineError;
@@ -24,8 +24,8 @@ use std::{
 use url::Url;
 
 const FORMAT: &str = "athena-legacy-workspace-snapshot";
-const OBJECTS: &[(&str, &str)] = &[
-    ("index", "records_project_kind"),
+const PROJECT_KIND_INDEX: (&str, &str) = ("index", "records_project_kind");
+const REQUIRED_OBJECTS: &[(&str, &str)] = &[
     ("index", "records_scope"),
     ("table", "metadata"),
     ("table", "projects"),
@@ -313,7 +313,10 @@ fn inspect(db: &Connection) -> Result<Schema> {
     if !objects
         .iter()
         .map(|(kind, name, _)| (kind.as_str(), name.as_str()))
-        .eq(OBJECTS.iter().copied())
+        // The parent workspace predates the optional lookup index. Its tables,
+        // constraints and records have the same format as the indexed layout.
+        .filter(|object| *object != PROJECT_KIND_INDEX)
+        .eq(REQUIRED_OBJECTS.iter().copied())
     {
         return Err(unsupported_schema());
     }

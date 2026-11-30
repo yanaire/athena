@@ -24,3 +24,9 @@ Retain the matching license texts and notices for source, standalone HTML and ap
 
 
 The Athena measurement MCP client and server (1.0.0) are repository-authored under Apache-2.0 and use Node built-ins. They implement the stdio, lifecycle and tools subset of the [2025-06-18 MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/tree/f5ccad944fdf2b7d9cc70cf817f66ca5a8aa03a4). The [specification repository license](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/f5ccad944fdf2b7d9cc70cf817f66ca5a8aa03a4/LICENSE) is MIT, copyright 2024–2025 Anthropic, PBC and contributors. Athena ships its own protocol implementation without vendored specification text or third-party MCP server or SDK code.
+
+## Research workflow references and document preview
+
+Athena implements the Overall, Mission, Worker and Reviewer roles with reference to Tencent Hunyuan Hyra 2.0. Its paper workflow draws on Google Research PaperOrchestra. The native implementation and source revisions are described in [Research workflow migration](docs/native-engine/research-workflows.md).
+
+The desktop PDF preview ships Mozilla PDF.js 6.5.438 under Apache-2.0. The bundled source headers, license, upstream URL and distribution integrity are in [the PDF.js notice](src-tauri/frontend/native-assets/pdfjs/NOTICE.txt).

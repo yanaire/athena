@@ -186,11 +186,6 @@ fn startup_native(app: &tauri::App) -> Result<()> {
         data.is_absolute(),
         "ATHENA_NATIVE_DATA_DIR must be absolute"
     );
-    let endpoint = match env::var("ATHENA_OLLAMA_ENDPOINT") {
-        Ok(endpoint) => endpoint,
-        Err(env::VarError::NotPresent) => "http://127.0.0.1:11434".into(),
-        Err(error) => return Err(error.into()),
-    };
     #[cfg(target_os = "windows")]
     let helper = Some(
         app.path()
@@ -199,7 +194,7 @@ fn startup_native(app: &tauri::App) -> Result<()> {
     );
     #[cfg(not(target_os = "windows"))]
     let helper = None;
-    let host = native::NativeHost::open(&data.join("athena-core.sqlite"), helper, &endpoint)?;
+    let host = native::NativeHost::with_provider(&data.join("athena-core.sqlite"), helper, athena_providers::desktop_provider()?)?;
     app.manage(Arc::clone(&host));
     WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
         .title("Athena")
@@ -334,17 +329,27 @@ fn main() -> Result<()> {
             native::bots::native_bot_list,
             native::bots::native_bot_create,
             native::bots::native_bot_configure,
+            native::bots::native_bot_delete,
+            native::bots::native_bot_open_session,
             native::bots::native_bot_send,
             native::team::native_team_send,
+            native::team::native_conversation_send,
             native::extensions::native_extension_snapshot,
             native::extensions::native_extension_change,
+            native::engineering::native_engineering_run,
             native::research_api::native_paper_search,
             native::research_api::native_research_board,
+            native::research_api::workflow::native_emg_analyze,
+            native::research_api::workflow::native_numeric_mission,
+            native::research_api::workflow::native_paper_write,
+            native::research_api::workflow::native_paper_export,
             native::research_api::native_verify_citation,
             native::browser::native_browser_references,
             native::browser::native_browser_open,
             native::publications::native_publication_list,
             native::publications::native_publication_read,
+            native::publications::native_publication_pdf,
+            native::publications::native_attachment_import,
             native::publications::native_publication_save
         ])
         .setup(|app| {

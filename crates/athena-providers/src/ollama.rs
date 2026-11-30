@@ -104,6 +104,12 @@ pub struct Ollama {
 }
 
 impl Ollama {
+    /// Validated loopback origin used for scoped local research workers.
+    pub fn endpoint(&self) -> &str {
+        self.base.as_str()
+    }
+
+
     pub fn new(base_url: &str) -> Result<Self, EngineError> {
         let invalid = || {
             EngineError::new(
