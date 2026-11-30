@@ -5,6 +5,7 @@ mod event_stream;
 mod gemini;
 mod ollama;
 mod openai_compatible;
+mod retry;
 mod sse;
 mod stream;
 mod vendor;

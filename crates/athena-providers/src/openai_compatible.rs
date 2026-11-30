@@ -200,7 +200,7 @@ impl OpenAiCompatible {
     }
 
     async fn send(request: RequestBuilder) -> Result<Response, EngineError> {
-        let response = request.send().await.map_err(transport)?;
+        let response = crate::retry::send(request).await.map_err(transport)?;
         if response.status().is_success() {
             Ok(response)
         } else {

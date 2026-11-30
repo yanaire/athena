@@ -67,8 +67,7 @@ impl Vendor {
     }
 
     async fn successful(&self, request: reqwest::RequestBuilder) -> Result<Response, EngineError> {
-        let response = request
-            .send()
+        let response = crate::retry::send(request)
             .await
             .map_err(|error| transport(self.name, error))?;
         let status = response.status();
