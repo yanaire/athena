@@ -5,6 +5,7 @@
 mod public_text;
 mod skills;
 mod stats;
+pub use stats::execute as descriptive_stats;
 pub mod team;
 
 use athena_core::{
@@ -493,7 +494,9 @@ async fn execute(
                 )
                 .await
             } else {
-                arguments.unwrap().map(|numbers| stats::execute(&numbers))
+                arguments
+                    .unwrap()
+                    .and_then(|numbers| descriptive_stats(&numbers))
             };
             let result =
                 match evaluated {

@@ -7,6 +7,7 @@ mod desktop;
 pub mod extensions;
 mod files;
 pub mod http_mcp;
+pub mod measurement;
 pub mod migration;
 pub mod publication;
 pub mod reminder;

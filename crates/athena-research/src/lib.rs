@@ -3,5 +3,6 @@
 pub mod discovery;
 pub mod manuscript;
 pub mod mission;
+pub mod scheduled_measurement;
 pub mod trial;
 pub mod writing;

@@ -1,7 +1,7 @@
 use super::{files, interrupt, running, sql_error, OptionalExtension, Result, Store};
+pub use athena_core::desktop::{Project, Selection, Session};
 use athena_core::EngineError;
 use rusqlite::{params, Transaction, TransactionBehavior};
-pub use athena_core::desktop::{Project, Selection, Session};
 use std::path::{Path, PathBuf};
 
 pub struct DesktopStore(Store);
@@ -26,6 +26,8 @@ impl DesktopStore {
             tx.execute_batch(include_str!("desktop.sql"))
                 .map_err(sql_error)?;
             tx.execute_batch(include_str!("reminder.sql"))
+                .map_err(sql_error)?;
+            tx.execute_batch(include_str!("measurement.sql"))
                 .map_err(sql_error)?;
             tx.execute_batch(include_str!("bots.sql"))
                 .map_err(sql_error)?;

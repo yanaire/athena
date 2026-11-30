@@ -1,4 +1,4 @@
-//! The app-running scheduler supports one local operation: recording a project reminder.
+//! Local project reminder schedules and shared scheduler timing.
 
 use crate::{sql_error, DesktopStore, Result};
 use athena_core::EngineError;
@@ -169,9 +169,7 @@ impl DesktopStore {
         };
         let mut receipts = Vec::with_capacity(schedules.len());
         for job in schedules {
-            let interval = i64::from(job.interval_seconds);
-            let until_next = interval - (now - job.next_due_at) % interval;
-            let next = now.checked_add(until_next).ok_or_else(invalid_time)?;
+            let next = next_deadline(now, job.next_due_at, job.interval_seconds)?;
             let seq = tx
                 .query_row(
                     "INSERT INTO native_reminder_occurrences(schedule,due_at,recorded_at)
@@ -199,6 +197,15 @@ impl DesktopStore {
     }
 }
 
+pub(super) fn next_deadline(now: i64, due: i64, interval: u32) -> Result<i64> {
+    if due < 0 || now < due || interval == 0 {
+        return Err(invalid_time());
+    }
+    let interval = i64::from(interval);
+    let until_next = interval - (now - due) % interval;
+    now.checked_add(until_next).ok_or_else(invalid_time)
+}
+
 fn schedule(row: &Row<'_>) -> rusqlite::Result<Schedule> {
     Ok(Schedule {
         id: row.get(0)?,
@@ -221,9 +228,9 @@ fn reminder(row: &Row<'_>) -> rusqlite::Result<Reminder> {
     })
 }
 
-fn invalid_time() -> EngineError {
+pub(super) fn invalid_time() -> EngineError {
     EngineError::new(
         "invalid_time",
-        "The reminder time is outside the supported range.",
+        "The schedule time is outside the supported range.",
     )
 }

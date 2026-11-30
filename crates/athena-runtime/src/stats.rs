@@ -40,11 +40,17 @@ pub(crate) fn parse(call: &ToolCall) -> Result<Vec<f64>, EngineError> {
         .collect()
 }
 
-pub(crate) fn execute(numbers: &[f64]) -> Value {
+pub fn execute(numbers: &[f64]) -> Result<Value, EngineError> {
+    if !(1..=MAX_VALUES).contains(&numbers.len()) || !numbers.iter().all(|n| n.is_finite()) {
+        return Err(EngineError::new(
+            "invalid_arguments",
+            "Expected a nonempty, bounded array of finite numbers",
+        ));
+    }
     let min = numbers.iter().copied().fold(f64::INFINITY, f64::min);
     let max = numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let mean = mean(numbers, min, max);
-    json!({"count":numbers.len(), "min":min, "max":max, "mean":mean})
+    Ok(json!({"count":numbers.len(), "min":min, "max":max, "mean":mean}))
 }
 
 // Compensated summation retains small residuals when positive and negative
