@@ -149,7 +149,9 @@ test('changed bytes and cancellation during review verification prevent a receip
 
 test('supported review without actual independent reproduction remains an observation', async t => {
   const f = setup(t); const { evidence, review } = await f.review();
-  await f.ledger.submitReview(f.reviewer, { reviewId: review.id, verdict: 'supported', checks: ['Read result'], findings: [] }, f.resolve);
+  const verdict={reviewId:review.id,verdict:'supported',checks:['Read result'],findings:[]};
+  await assert.rejects(f.ledger.submitReview(f.reviewer,verdict,f.resolve,true),/independently published reproduction/);
+  await f.ledger.submitReview(f.reviewer,verdict,f.resolve);
   f.saveAttempt(f.reviewer, 'succeeded');
   const book = f.knowledge(evidence.id, [review.id]);
   assert.equal(book.level, 'observation');

@@ -217,7 +217,7 @@ export class Papers {
     }
     return undefined;
   }
-  save(project:string,id:string,args:Record<string,unknown>,generated?:{artifact:ResearchTarget;links:unknown;runId:string}) {
+  save(project:string,id:string,args:Record<string,unknown>,generated?:{artifact:ResearchTarget;links:unknown;runId:string;continuous?:boolean}) {
     const body=bounded(args.text,'manuscript text',120000),title=bounded(args.title,'title',256);
     let version='';
     this.update(project,id,d=>{
@@ -225,7 +225,7 @@ export class Papers {
       if(base!==args.expectedCurrentVersion)fail('VERSION_CONFLICT','The current revision changed. Your draft is preserved.');
       const evidence=this.refs(project,args.evidence),sources=evidence.map(r=>this.source(project,r.sourceId));
       const {links,issues}=inspectLinks(generated?.links??[],body,sources);
-      if(d.versions.length>=128)fail('PAPER_LIMIT','Version limit reached.');
+      if(!generated?.continuous && d.versions.length>=128)fail('PAPER_LIMIT','Version limit reached.');
       version=randomUUID();const sha256=hash(body);
       if(generated&&generated.artifact.sha256!==sha256)fail('ARTIFACT_DENIED','Published manuscript bytes differ.');
       const v:PaperVersion={projectId:project,documentId:id,title,text:body,evidence,baseVersion:base,version,sha256,

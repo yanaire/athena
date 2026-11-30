@@ -5,7 +5,7 @@ import type { Project, Session, Scope } from '../athena-backend-handoff/athena-c
 
 export type StoredSession = Session & { readonly sessionFile: string; readonly sessionDir: string };
 export type RecordKind = 'run' | 'task' | 'agent' | 'agent_session' | 'attempt' | 'spawn' | 'send' | 'retry' |
-  'process' | 'artifact' | 'tool' | 'event' | 'pi_event' | 'file';
+  'process' | 'artifact' | 'tool' | 'event' | 'pi_event' | 'file' | 'verification' | 'mission_trial' | 'research_input' | 'research_evidence' | 'research_review' | 'research_receipt';
 export type Receipt = {
   readonly sessionId: string;
   readonly requestId: string;
@@ -47,6 +47,7 @@ export class Storage {
         FOREIGN KEY(session_id,project_id) REFERENCES sessions(id,project_id)
       ) STRICT;
       CREATE INDEX IF NOT EXISTS records_scope ON records(session_id,kind,sequence);
+      CREATE INDEX IF NOT EXISTS records_project_kind ON records(project_id,kind,sequence);
       CREATE TABLE IF NOT EXISTS receipts (
         session_id TEXT NOT NULL REFERENCES sessions(id), request_id TEXT NOT NULL,
         fingerprint TEXT NOT NULL, state TEXT NOT NULL, response TEXT NOT NULL,
@@ -58,6 +59,7 @@ export class Storage {
   }
 
   transaction<T>(action: () => T): T {
+    if(this.#db.isTransaction)return action();
     this.#db.exec('BEGIN IMMEDIATE');
     try {
       const result = action();
@@ -100,6 +102,11 @@ export class Storage {
   records<T>(kind: RecordKind, sessionId: string): T[] {
     return this.#db.prepare('SELECT body FROM records WHERE kind=? AND session_id=? ORDER BY sequence')
       .all(kind, sessionId).map(row => decode<T>(row.body));
+  }
+
+  projectRecords<T>(kind:RecordKind,projectId:string):T[] {
+    return this.#db.prepare('SELECT body FROM records WHERE project_id=? AND kind=? ORDER BY sequence')
+      .all(projectId,kind).map(row=>decode<T>(row.body));
   }
 
   record<T>(kind: RecordKind, id: string): T | undefined {

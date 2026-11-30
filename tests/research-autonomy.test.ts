@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
 import { TaskManager, type PiSessionFactory } from '../runtime/manager.ts';
 import type { ResearchAutonomy } from '../runtime/research-continuation.ts';
-import { analysisAccess } from '../runtime/analysis-sandbox.ts';
+import { JobRunner } from '../runtime/jobs.ts';
 import { Storage } from '../runtime/storage.ts';
 import { privateTestDirectory } from './platform-test-helpers.ts';
 
@@ -17,9 +17,9 @@ type Flow = {
   documentId?:string;
   compilationReceipt?:string;
   autonomy?:ResearchAutonomy & {canStop:boolean};
+  researchQuestion?:{id:string;canAnswer:boolean;answer?:string};
 };
-const enabled=(await analysisAccess()).available;
-const options={skip:enabled?false:'Prepare the local WASI runtime to admit research workflows.'};
+const options={timeout:30_000};
 const prompt='Measure the response, have the result verified and typeset the reviewed manuscript.';
 
 async function waitFor<T>(read:()=>T|Promise<T>,check:(value:T)=>boolean) {
@@ -36,6 +36,9 @@ async function waitFor<T>(read:()=>T|Promise<T>,check:(value:T)=>boolean) {
 // The scripted Pi coordinator finishes its message without creating a paper.
 // TaskManager, its timer, SQLite, budget, stop and restart paths are real.
 async function setup(t:TestContext) {
+  t.mock.method(JobRunner.prototype, 'analysisAccess', async () => ({ available:true as const,
+    engine:'Wasmtime 51.0.0' as const, node:{path:'qjs.wasm',version:'QuickJS-ng 0.18.0'},
+    python:{path:'python.wasm',version:'CPython 3.15.2'} }));
   const dataDir=privateTestDirectory(join(tmpdir(),'research-autonomy-'));
   const db=new Storage(dataDir);
   const prompts:string[]=[];
@@ -142,20 +145,55 @@ test('stopping while a recovery opens the pinned model prevents the pending admi
   assert.deepEqual(f.prompts,[prompt]);
 });
 
-test('a summary without reviewed artifacts cannot complete the study or exceed its recovery budget',options,async t=>{
+test('a summary without reviewed artifacts pauses for a decision when recovery makes no progress',options,async t=>{
   const f=await setup(t);
   const first=await f.start();
   const blocked=await waitFor(f.flow,r=>r.autonomy?.state==='blocked');
-  assert.match(blocked.autonomy!.reason,/limit/i);
-  assert.equal(blocked.autonomy?.attempts,first.autonomy!.limit);
+  assert.match(blocked.autonomy!.reason,/decision/i);
+  assert.equal(blocked.autonomy?.attempts,1);
+  assert.equal(first.autonomy?.limit,undefined);
+  assert.ok(blocked.researchQuestion?.canAnswer);
   assert.equal(blocked.documentId,undefined);
   assert.equal(blocked.compilationReceipt,undefined);
-  assert.equal(f.prompts.length,1+first.autonomy!.limit);
+  assert.equal(f.prompts.length,2);
   assert.equal(f.manager.getSnapshot().attempts.filter(a=>a.runId===first.runId).length,f.prompts.length);
   await f.restart();
   await delay(1100);
   assert.equal((await f.flow()).checkpoint,blocked.checkpoint);
-  assert.equal(f.prompts.length,1+first.autonomy!.limit);
+  assert.equal(f.prompts.length,2);
+});
+
+test('a chat decision closes the existing research and deduplicates replies',options,async t=>{
+  const f=await setup(t);
+  await f.start();
+  const blocked=await waitFor(f.flow,r=>r.researchQuestion?.canAnswer===true);
+  const args={...f.scope,runId:blocked.runId,questionId:blocked.researchQuestion!.id,decision:'finish'};
+  const accepted=await f.manager.paperRequest('answerResearch',args);
+  assert.deepEqual(await f.manager.paperRequest('answerResearch',args),accepted);
+  await assert.rejects(f.manager.paperRequest('answerResearch',{...args,decision:'continue',answer:'Try another method.'}),/different answer/);
+  await f.restart();
+  const finished=await f.flow();
+  assert.equal(finished.runId,blocked.runId);
+  assert.equal(finished.autonomy?.state,'completed');
+  assert.equal(finished.researchQuestion?.canAnswer,false);
+  assert.equal(f.prompts.length,2);
+});
+
+test('a chat reply resumes the same research with the user’s decision',options,async t=>{
+  const f=await setup(t);
+  await f.start();
+  const blocked=await waitFor(f.flow,r=>r.researchQuestion?.canAnswer===true);
+  const answer='Keep all valid zero values and treat blanks as missing.';
+  const args={...f.scope,runId:blocked.runId,questionId:blocked.researchQuestion!.id,decision:'continue',answer};
+  const accepted=await f.manager.paperRequest('answerResearch',args);
+  assert.deepEqual(await f.manager.paperRequest('answerResearch',args),accepted);
+  await waitFor(()=>f.prompts.length,count=>count===3);
+  assert.ok(f.prompts.at(-1)?.includes(answer));
+  const after=await f.flow();
+  assert.equal(after.runId,blocked.runId);
+  assert.notEqual(after.checkpoint,blocked.checkpoint);
+  assert.equal(after.researchQuestion?.answer,answer);
+  await f.stop(after.runId);
 });
 
 test('a pre-upgrade checkpoint remains readable and joins autonomous recovery on explicit resume',options,async t=>{

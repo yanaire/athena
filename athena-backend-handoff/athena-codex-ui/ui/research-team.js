@@ -1,0 +1,545 @@
+/* Phase 2: Collaborative Research Team sidebar, Direct Bot Focus,
+ * Header Execution Mode switcher, and 4-tab Research Inspector (Team / Flow / Results / Tools).
+ * All execution states come strictly from real workspaceStore snapshots; unimplemented
+ * backend contracts are disclosed transparently without mock execution or fake messages.
+ */
+(() => {
+  'use strict';
+
+  const BOTS_STORAGE_KEY = 'athena.ui.team-bots.v1';
+  const MODE_STORAGE_KEY = 'athena.ui.mode.v1';
+  const MODES = Object.freeze([
+    { id: 'single', label: 'Single Agent', short: 'Single', desc: 'Direct conversation with one active agent.' },
+    { id: 'team', label: 'Team mode', short: 'Team', desc: 'Chief coordinates specialist research bots in one shared thread.' },
+    { id: 'autonomous', label: 'Autonomous Research', short: 'Autonomous', desc: 'Continuous experiment, verification, and paper workflow in research projects.' }
+  ]);
+
+  const BUILTIN_BOTS = Object.freeze([
+    { id: 'chief', name: 'Chief', role: 'researcher', workerRoles: ['coordinator'], seed: 'bot-chief-coordinator', caption: 'Research coordinator', builtIn: true },
+    { id: 'paper-explorer', name: 'Paper Explorer', role: 'researcher', workerRoles: ['literature'], seed: 'bot-paper-explorer', caption: 'Literature & Crossref', builtIn: true },
+    { id: 'data-analyst', name: 'Data Analyst', role: 'analyst', workerRoles: ['experiment', 'worker'], seed: 'bot-data-analyst', caption: 'Datasets & statistics', builtIn: true },
+    { id: 'engineering-bot', name: 'Engineering Bot', role: 'writer', workerRoles: ['mission', 'writer', 'editor'], seed: 'bot-engineering', caption: 'Modeling & manuscripts', builtIn: true },
+    { id: 'research-verifier', name: 'Research Verifier', role: 'reviewer', workerRoles: ['verification', 'reviewer'], seed: 'bot-verifier', caption: 'Evidence verification', builtIn: true }
+  ]);
+
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+  const icon = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
+
+  function loadCustomBots() {
+    try {
+      const raw = window.localStorage.getItem(BOTS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter(item => item && typeof item.id === 'string' && typeof item.name === 'string' && item.name.trim())
+        .slice(0, 12)
+        .map(item => ({
+          id: item.id,
+          name: item.name.trim().slice(0, 48),
+          role: ['researcher', 'analyst', 'reviewer', 'writer'].includes(item.role) ? item.role : 'analyst',
+          workerRoles: Array.isArray(item.workerRoles) ? item.workerRoles : ['worker'],
+          seed: String(item.seed || item.id),
+          caption: String(item.caption || 'Local role preset').slice(0, 64),
+          builtIn: false
+        }));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveCustomBots(list) {
+    try { window.localStorage.setItem(BOTS_STORAGE_KEY, JSON.stringify(list)); } catch (_) { /* ignore */ }
+  }
+
+  function loadMode() {
+    try {
+      const saved = window.localStorage.getItem(MODE_STORAGE_KEY);
+      if (MODES.some(m => m.id === saved)) return saved;
+    } catch (_) { /* ignore */ }
+    return 'team';
+  }
+
+  const BOT_SHAPES = Object.freeze({
+    chief: { shape: 'circle', color: '#469e8a' },
+    'paper-explorer': { shape: 'circle', color: '#d99335' },
+    'data-analyst': { shape: 'triangle', color: '#7e6bc4' },
+    'engineering-bot': { shape: 'squircle', color: '#4d82c4' },
+    'research-verifier': { shape: 'circle', color: '#c96442' }
+  });
+  const ROLE_SHAPES = Object.freeze({
+    researcher: { shape: 'circle', color: '#469e8a' },
+    analyst: { shape: 'triangle', color: '#7e6bc4' },
+    writer: { shape: 'squircle', color: '#4d82c4' },
+    reviewer: { shape: 'diamond', color: '#c96442' }
+  });
+
+  function botMarkHTML(bot, status = 'waiting', size = 24) {
+    const spec = BOT_SHAPES[bot?.id] || ROLE_SHAPES[bot?.role] || { shape: 'circle', color: '#6b7064' };
+    const s = Math.max(16, Math.min(40, Math.round(size)));
+    const shapeSvg = spec.shape === 'triangle'
+      ? '<path d="M12 2.5 L21.5 19.5 Q22 20.5 21 20.5 L3 20.5 Q2 20.5 2.5 19.5 Z" fill="' + spec.color + '"/>'
+      : spec.shape === 'squircle'
+        ? '<rect x="3" y="3" width="18" height="18" rx="5.5" fill="' + spec.color + '"/>'
+        : spec.shape === 'diamond'
+          ? '<path d="M12 2.5 L21.5 12 L12 21.5 L2.5 12 Z" fill="' + spec.color + '"/>'
+          : '<circle cx="12" cy="12" r="9.5" fill="' + spec.color + '"/>';
+    const barsY = spec.shape === 'triangle' ? 12.2 : 9.4;
+    return '<span class="art-bot-mark" data-bot-status="' + esc(status) + '" style="width:' + s + 'px;height:' + s + 'px" aria-hidden="true">'
+      + '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" focusable="false" aria-hidden="true">'
+      + shapeSvg
+      + '<rect x="9.3" y="' + barsY + '" width="1.8" height="5.2" rx="0.9" fill="#ffffff" opacity="0.92"/>'
+      + '<rect x="12.9" y="' + barsY + '" width="1.8" height="5.2" rx="0.9" fill="#ffffff" opacity="0.92"/>'
+      + '</svg></span>';
+  }
+  const avatarHTML = botMarkHTML;
+
+  function matchBotForTask(task, bots) {
+    if (!task) return bots[0];
+    if (!task.parentTaskId) return bots[0]; // Coordinator -> Chief
+    const text = String((task.role || '') + ' ' + (task.workerRole || '') + ' ' + (task.title || '')).toLowerCase();
+    if (/verif|review|audit|check/.test(text)) return bots.find(b => b.id === 'research-verifier') || bots[4];
+    if (/paper|literature|crossref|biblio|citation/.test(text)) return bots.find(b => b.id === 'paper-explorer') || bots[1];
+    if (/rc|circuit|cad|spacer|model|manuscript|draft|write|mission/.test(text)) return bots.find(b => b.id === 'engineering-bot') || bots[3];
+    if (/csv|stat|data|voltage|emg|signal|analy/.test(text)) return bots.find(b => b.id === 'data-analyst') || bots[2];
+    return bots.find(b => b.id === 'data-analyst') || bots[0];
+  }
+
+  function getCapabilities(snapshot) {
+    if (typeof window.AthenaEngineAdapter?.resolveCapabilities === 'function') {
+      return window.AthenaEngineAdapter.resolveCapabilities(snapshot);
+    }
+    const runtime = snapshot?.mode === 'runtime';
+    return {
+      engineKind: runtime ? 'legacy-pi' : 'disconnected',
+      engineLabel: runtime ? 'Athena Host' : 'Disconnected preview',
+      connected: runtime,
+      singleAgent: runtime,
+      multiBotDelegation: runtime,
+      botRegistry: false,
+      mentionRouting: false,
+      steering: false,
+      approvals: Boolean(snapshot?.capabilities?.decideApproval),
+      numericTool: runtime,
+      mcp: runtime,
+      plugins: runtime,
+      skills: runtime,
+      browserLinks: runtime,
+      files: false,
+      device: false,
+      computerUse: false,
+      codeMode: false
+    };
+  }
+
+  function computeBotState(bot, snapshot, caps) {
+    const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+    const runStatus = snapshot?.run?.status || 'idle';
+    if (bot.id === 'chief') {
+      if (runStatus === 'running') return { status: 'working', label: caps?.multiBotDelegation ? 'Coordinating' : 'Running' };
+      if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting' };
+      if (runStatus === 'failed') return { status: 'stopped', label: 'Needs attention' };
+      if (runStatus === 'cancelled') return { status: 'stopped', label: 'Cancelled' };
+      if (runStatus === 'interrupted') return { status: 'stopped', label: 'Interrupted' };
+      if (runStatus === 'succeeded' && tasks.length) return { status: 'done', label: caps?.multiBotDelegation ? 'Coordinated' : 'Completed' };
+      return { status: 'waiting', label: bot.caption };
+    }
+    // Per PR #40: On single-agent Native M1, never infer specialist bot execution from task titles.
+    if (caps?.engineKind === 'native-m1' && !caps.multiBotDelegation) {
+      return { status: 'waiting', label: 'Single-agent mode (M1)' };
+    }
+    const matching = tasks.filter(task => task.parentTaskId && matchBotForTask(task, BUILTIN_BOTS)?.id === bot.id);
+    if (!matching.length) {
+      return { status: 'waiting', label: bot.builtIn ? 'Available' : bot.caption };
+    }
+    const active = matching.find(t => ['running', 'queued'].includes(t.status));
+    if (active) {
+      const label = window.AthenaActivityLabels?.task?.(active, tasks, 'Running') || 'Running';
+      return { status: 'working', label: 'Running · ' + label, taskId: active.id };
+    }
+    const failed = matching.find(t => ['failed', 'timed_out'].includes(t.status));
+    if (failed) return { status: 'stopped', label: 'Needs attention', taskId: failed.id };
+    const done = matching.filter(t => t.status === 'succeeded');
+    if (done.length) return { status: 'done', label: 'Completed (' + done.length + ')', taskId: done[done.length - 1].id };
+    return { status: 'waiting', label: 'Available' };
+  }
+
+  function mount(root, options = {}) {
+    if (!root) return null;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const q = sel => root.querySelector(sel);
+    const qa = sel => Array.from(root.querySelectorAll(sel));
+
+    const sidebarHost = q('#ac-sidebar-team');
+    const modeHost = q('#ac-mode-switcher');
+    const directBanner = q('#ac-bot-direct-banner');
+    const inspectorNav = q('#ac-inspector-nav');
+    const expandBtn = q('#ac-panel-expand');
+    const teamSlot = q('#ac-inspector-team-slot');
+    const toolsSlot = q('#ac-inspector-tools-slot');
+
+    let customBots = loadCustomBots();
+    let activeBotId = null;
+    let mode = loadMode();
+    let expanded = false;
+    let activeInspectorTab = null;
+    let lastSnapshot = options.getSnapshot?.() || {};
+    let destroyed = false;
+
+    const allBots = () => [...BUILTIN_BOTS, ...customBots];
+    const currentCaps = () => getCapabilities(lastSnapshot);
+
+    function syncRootDataset() {
+      const caps = currentCaps();
+      root.dataset.researchMode = mode;
+      root.dataset.engineKind = caps.engineKind;
+      root.dataset.panelExpanded = String(expanded);
+      if (activeBotId) root.dataset.activeBot = activeBotId;
+      else delete root.dataset.activeBot;
+    }
+
+    function renderModeSwitcher() {
+      if (!modeHost) return;
+      const caps = currentCaps();
+      const singleOnly = caps.connected && !caps.multiBotDelegation;
+      const effectiveMode = singleOnly ? 'single' : mode;
+      modeHost.innerHTML = '<label class="ac-sr-only" for="ac-mode-select">Execution mode</label>'
+        + '<select id="ac-mode-select" class="art-mode-select cursor-interaction" aria-label="Execution mode">'
+        + MODES.map(m => {
+          const unavailable = singleOnly && m.id !== 'single';
+          return '<option value="' + m.id + '"' + (m.id === effectiveMode ? ' selected' : '') + (unavailable ? ' disabled' : '') + '>'
+            + esc(m.label + (unavailable ? ' (multi-agent required)' : '')) + '</option>';
+        }).join('')
+        + '</select>';
+    }
+
+    function renderSidebar() {
+      if (!sidebarHost) return;
+      const bots = allBots();
+      const caps = currentCaps();
+      sidebarHost.innerHTML = '<div class="ac-sidebar-label art-team-heading"><span>Research Team</span>'
+        + '<button type="button" class="ac-icon-button cursor-interaction" data-art-action="create-bot" aria-label="Create or configure research bot" title="Create or configure bot">' + icon('plus') + '</button></div>'
+        + '<div class="art-bot-list" role="list" aria-label="Research bots">'
+        + bots.map(bot => {
+          const st = computeBotState(bot, lastSnapshot, caps);
+          const selected = activeBotId === bot.id;
+          return '<button type="button" role="listitem" class="art-bot-item cursor-interaction' + (selected ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '" aria-pressed="' + selected + '" title="' + esc(bot.name + ' · ' + st.label) + '">'
+            + '<span class="art-bot-avatar">' + avatarHTML(bot, st.status, 24) + '</span>'
+            + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small data-art-state="' + st.status + '">' + esc(st.label) + '</small></span>'
+            + (st.status === 'working' ? '<span class="art-live-dot" aria-hidden="true"></span>' : '')
+            + '</button>';
+        }).join('')
+        + '</div>';
+      options.icons?.();
+    }
+
+    function renderDirectBanner() {
+      if (!directBanner) return;
+      if (!activeBotId) {
+        directBanner.hidden = true;
+        directBanner.replaceChildren();
+        return;
+      }
+      const bot = allBots().find(b => b.id === activeBotId);
+      if (!bot) { activeBotId = null; directBanner.hidden = true; return; }
+      const caps = currentCaps();
+      const st = computeBotState(bot, lastSnapshot, caps);
+      const routingNote = caps.mentionRouting
+        ? 'Direct routing active via connected host.'
+        : caps.connected
+          ? 'Display focus only · Bot routing is not connected yet; prompts are handled by Chief.'
+          : 'Local workspace preview · Bot routing requires a connected host.';
+      directBanner.hidden = false;
+      directBanner.innerHTML = '<div class="art-direct-inner">'
+        + '<span class="art-bot-avatar">' + avatarHTML(bot, st.status, 26) + '</span>'
+        + '<div class="art-direct-copy"><strong>Direct focus · ' + esc(bot.name) + '</strong>'
+        + '<small>' + esc(st.label + ' · ' + routingNote) + '</small></div>'
+        + '<div class="art-direct-actions">'
+        + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="bot-settings">' + icon('sliders-horizontal') + '<span>Configure role</span></button>'
+        + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="exit-direct">' + icon('users') + '<span>Team chat</span></button>'
+        + '</div></div>';
+      options.icons?.();
+    }
+
+    function renderTeamInspector() {
+      if (!teamSlot) return;
+      const snapshot = lastSnapshot || {};
+      const caps = currentCaps();
+      const bots = allBots();
+      const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
+      const artifacts = Array.isArray(snapshot.artifacts) ? snapshot.artifacts : [];
+      const approvals = (Array.isArray(snapshot.approvals) ? snapshot.approvals : []).filter(a => a.status === 'pending');
+      const botStates = bots.map(bot => ({ bot, state: computeBotState(bot, snapshot, caps) }));
+      const runningCount = botStates.filter(entry => entry.state.status === 'working').length;
+      const doneCount = tasks.filter(t => t.status === 'succeeded').length;
+      const hasQuestion = Boolean(q('#ac-research-question') && !q('#ac-research-question').hidden);
+
+      // Deduplicated recent collaboration items from real tasks
+      const seenTasks = new Set();
+      const collabRows = [];
+      for (const task of tasks) {
+        if (!task?.id || seenTasks.has(task.id)) continue;
+        seenTasks.add(task.id);
+        const owner = caps.engineKind === 'native-m1' ? BUILTIN_BOTS[0] : matchBotForTask(task, BUILTIN_BOTS);
+        const title = window.AthenaActivityLabels?.task?.(task, tasks, 'Research task') || 'Research task';
+        const taskArtifacts = artifacts.filter(a => a.taskId === task.id);
+        collabRows.push({ task, owner, title, taskArtifacts });
+      }
+
+      teamSlot.innerHTML = '<div class="art-inspector-scroll">'
+        + '<section class="art-inspector-section">'
+        + '<header class="art-inspector-head"><div><h2>Research team</h2><p>' + esc(caps.engineLabel) + ' · ' + bots.length + ' roles · ' + runningCount + ' active</p></div>'
+        + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="create-bot">' + icon('plus') + '<span>Add bot</span></button></header>'
+        + '<div class="art-team-cards">'
+        + botStates.map(({ bot, state }) => '<button type="button" class="art-team-card cursor-interaction' + (activeBotId === bot.id ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '">'
+          + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 26) + '</span>'
+          + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small>' + esc(state.label) + '</small></span>'
+          + '<span class="art-status-pill" data-state="' + state.status + '">' + (state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
+          + '</button>').join('')
+        + '</div></section>'
+
+        + '<section class="art-inspector-section">'
+        + '<header class="art-inspector-subhead"><h3>Workflow overview</h3><button type="button" class="art-link-btn cursor-interaction" data-inspector-tab="flow">Open DAG' + icon('arrow-up-right') + '</button></header>'
+        + (collabRows.length
+          ? '<div class="art-collab-list">' + collabRows.slice(0, 6).map(({ task, owner, title, taskArtifacts }) =>
+            '<div class="art-collab-item">'
+            + '<span class="art-bot-avatar">' + avatarHTML(owner, task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting', 18) + '</span>'
+            + '<div class="art-collab-copy"><strong>' + esc(owner.name) + '</strong><span>' + esc(title) + '</span>'
+            + (taskArtifacts.length ? '<div class="art-inline-files">' + taskArtifacts.map(a => '<button type="button" class="art-file-pill cursor-interaction" data-art-artifact="' + esc(a.id) + '" data-art-version="' + esc(a.version || '') + '">' + icon('file-text') + '<span>' + esc(a.file?.name || a.title || 'Result') + '</span></button>').join('') + '</div>' : '')
+            + '</div><span class="art-status-pill" data-state="' + (task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting') + '">' + esc(task.status || 'recorded') + '</span></div>'
+          ).join('') + '</div>'
+          : '<p class="art-empty-note">No delegated tasks in this session yet. Send a research prompt to see live execution status.</p>')
+        + (tasks.length ? '<p class="art-mini-meta">' + doneCount + ' / ' + tasks.length + ' recorded tasks complete</p>' : '')
+        + '</section>'
+
+        + '<section class="art-inspector-section">'
+        + '<header class="art-inspector-subhead"><h3>Pending approvals</h3></header>'
+        + (approvals.length
+          ? '<div class="art-approval-list">' + approvals.map(req =>
+            '<div class="art-approval-card"><div><strong>' + esc(req.title || 'Permission request') + '</strong><p>' + esc(req.description || 'Review this action before continuing.') + '</p></div>'
+            + '<button type="button" class="art-chip-btn cursor-interaction" data-art-approval="' + esc(req.id) + '">Review</button></div>'
+          ).join('') + '</div>'
+          : hasQuestion
+            ? '<p class="art-empty-note">A research decision prompt is waiting in the conversation.</p>'
+            : '<p class="art-empty-note">No approval required.</p>')
+        + '</section>'
+        + '</div>';
+      options.icons?.();
+    }
+
+    function renderToolsInspector() {
+      if (!toolsSlot) return;
+      const caps = currentCaps();
+      const isNativeM1 = caps.engineKind === 'native-m1';
+      const tools = [
+        ...(isNativeM1 ? [{
+          id: 'numeric-tool', label: 'Numeric Statistics Tool', icon: 'calculator',
+          status: caps.numericTool ? 'Enabled' : 'Disabled', tone: caps.numericTool ? 'ok' : 'idle',
+          desc: caps.activeModel ? 'Active model: ' + caps.activeModel + '. Produces structured tool receipts (not downloadable files).' : 'Bounded M1 numeric statistics tool.',
+          action: 'none'
+        }] : []),
+        { id: 'browser', label: 'Browser', icon: 'globe', status: caps.browserLinks ? 'Web links only' : isNativeM1 ? 'Unavailable on M1' : 'Preview', tone: caps.browserLinks ? 'warn' : 'idle', desc: 'Open HTTP(S) links in system browser or copy address. Agent browsing unavailable.', action: isNativeM1 ? 'none' : 'surface:browser' },
+        { id: 'files', label: 'Files', icon: 'files', status: caps.files ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : caps.connected ? 'Unavailable' : 'Preview', tone: caps.files ? 'ok' : 'idle', desc: 'Workspace folder explorer is not connected. Use attachments, Knowledge, and Artifacts.', action: isNativeM1 ? 'none' : 'surface:files' },
+        { id: 'device', label: 'Device', icon: 'smartphone', status: caps.device ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Unavailable', tone: caps.device ? 'ok' : 'idle', desc: 'Device pairing and remote desktop control are not connected.', action: isNativeM1 ? 'none' : 'surface:device' },
+        { id: 'computer-use', label: 'Computer Use', icon: 'mouse-pointer-click', status: caps.computerUse ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Not merged', tone: caps.computerUse ? 'ok' : 'idle', desc: 'App-scoped desktop control is tracked separately (PR #28) and not active in this runtime.', action: 'none' },
+        { id: 'code-mode', label: 'Code Mode', icon: 'code-2', status: caps.codeMode ? 'Connected' : isNativeM1 ? 'Unavailable on M1' : 'Not merged', tone: caps.codeMode ? 'ok' : 'idle', desc: 'Read-only JavaScript code mode is tracked separately (PR #31) and not active in this runtime.', action: 'none' },
+        { id: 'mcp', label: 'MCP Servers', icon: 'plug', status: caps.mcp ? 'Connected' : 'Unavailable on M1', tone: caps.mcp ? 'ok' : 'idle', desc: caps.mcp ? 'Built-in CSV/RC workers and approved Streamable HTTP external MCP servers.' : 'Per-project MCP grants arrive in Native Engine M2.', action: caps.mcp ? 'settings:tools' : 'none' },
+        { id: 'plugins', label: 'Plugins', icon: 'package', status: caps.plugins ? 'Connected' : 'Unavailable on M1', tone: caps.plugins ? 'ok' : 'idle', desc: caps.plugins ? 'Project-scoped declarative research packages and revisions.' : 'Per-project plugin grants arrive in Native Engine M2.', action: caps.plugins ? 'settings:tools' : 'none' },
+        { id: 'skills', label: 'Skills', icon: 'sparkles', status: caps.skills ? 'Connected' : 'Unavailable on M1', tone: caps.skills ? 'ok' : 'idle', desc: caps.skills ? '12 version-pinned research skills selectable per project ($skill in composer).' : 'Per-project skill grants arrive in Native Engine M2.', action: caps.skills ? 'settings:tools' : 'none' }
+      ];
+
+      toolsSlot.innerHTML = '<div class="art-inspector-scroll">'
+        + '<header class="art-inspector-head"><div><h2>Research tools</h2><p>' + esc(caps.engineLabel) + ' · capability-gated grants.</p></div></header>'
+        + '<div class="art-tools-grid">'
+        + tools.map(tool => '<button type="button" class="art-tool-card cursor-interaction" data-art-tool-nav="' + esc(tool.action) + '"' + (tool.action === 'none' ? ' disabled' : '') + '>'
+          + '<span class="art-tool-icon">' + icon(tool.icon) + '</span>'
+          + '<span class="art-tool-copy"><strong>' + esc(tool.label) + '<span class="art-status-pill" data-tone="' + tool.tone + '">' + esc(tool.status) + '</span></strong>'
+          + '<small>' + esc(tool.desc) + '</small></span>'
+          + (tool.action !== 'none' ? icon('arrow-up-right') : '')
+          + '</button>').join('')
+        + '</div></div>';
+      options.icons?.();
+    }
+
+    function syncInspectorTabs(sideView, workspaceView) {
+      if (!inspectorNav) return;
+      let tab = activeInspectorTab;
+      if (sideView === 'team') tab = 'team';
+      else if (sideView === 'tools') tab = 'tools';
+      else if (sideView === 'surface') tab = 'tools';
+      else if (sideView === 'workbench') tab = workspaceView === 'artifacts' ? 'results' : 'flow';
+      else if (sideView === 'research') {
+        const activeFlow = q('#ac-flow-nav [aria-pressed="true"]')?.dataset.flowTab;
+        tab = activeFlow === 'progress' ? 'flow' : 'results';
+      } else if (sideView === 'knowledge') tab = 'results';
+      activeInspectorTab = tab;
+      for (const btn of qa('#ac-inspector-nav [data-inspector-tab]')) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.inspectorTab === tab));
+      }
+    }
+
+    function setExpanded(next) {
+      expanded = Boolean(next);
+      syncRootDataset();
+      if (expandBtn) {
+        expandBtn.setAttribute('aria-pressed', String(expanded));
+        expandBtn.setAttribute('aria-label', expanded ? 'Restore inspector width' : 'Expand inspector');
+        expandBtn.title = expanded ? 'Restore inspector width' : 'Expand inspector';
+        expandBtn.innerHTML = icon(expanded ? 'minimize-2' : 'maximize-2');
+        options.icons?.();
+      }
+      options.onLayoutChange?.();
+    }
+
+    function openCreateBotDialog() {
+      const html = '<p>Built-in specialist roles map directly to Athena\'s runtime worker roles. Assign their models in <strong>Settings → Models &amp; connections</strong>.</p>'
+        + '<form id="art-create-bot-form" class="art-bot-form">'
+        + '<label>Bot name<input type="text" id="art-bot-name" maxlength="48" placeholder="e.g. Spectroscopy Bot" required></label>'
+        + '<label>Role &amp; geometric identity<select id="art-bot-role">'
+        + '<option value="researcher">Researcher (literature &amp; discovery)</option>'
+        + '<option value="analyst">Data Analyst (statistics &amp; signals)</option>'
+        + '<option value="reviewer">Verifier (evidence &amp; methodology)</option>'
+        + '<option value="writer">Engineer / Writer (modeling &amp; paper)</option>'
+        + '</select></label>'
+        + '<label>Short description<input type="text" id="art-bot-caption" maxlength="64" placeholder="e.g. Raman spectrum baseline analysis"></label>'
+        + '<p class="art-form-note">Saved locally as a workspace preset. Server-side Bot Registry &amp; Mention Routing require the Phase 2 backend contract.</p>'
+        + '<div class="art-form-links"><button type="button" class="ac-text-button cursor-interaction" data-art-action="open-model-settings">' + icon('cpu') + 'Assign worker models in Settings</button></div>'
+        + '</form>';
+      options.openDialog?.('Research team bot', html, 'Add local preset', () => {
+        const name = q('#art-bot-name')?.value?.trim();
+        if (!name) { options.toast?.('Enter a bot name.'); return false; }
+        const role = q('#art-bot-role')?.value || 'analyst';
+        const caption = q('#art-bot-caption')?.value?.trim() || 'Local role preset';
+        const id = 'custom-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Date.now().toString(36);
+        customBots = [...customBots, { id, name, role, workerRoles: ['worker'], seed: id, caption, builtIn: false }];
+        saveCustomBots(customBots);
+        renderSidebar();
+        renderTeamInspector();
+        options.onBotsChange?.(allBots());
+        options.toast?.(name + ' added to Research Team.');
+        return true;
+      });
+    }
+
+    function selectBot(botId) {
+      if (activeBotId === botId) activeBotId = null;
+      else activeBotId = botId;
+      syncRootDataset();
+      renderSidebar();
+      renderDirectBanner();
+      renderTeamInspector();
+      if (activeBotId) {
+        const bot = allBots().find(b => b.id === activeBotId);
+        if (bot) options.onSelectBot?.(bot);
+      }
+    }
+
+    function clearBotSelection() {
+      if (!activeBotId) return;
+      activeBotId = null;
+      syncRootDataset();
+      renderSidebar();
+      renderDirectBanner();
+      renderTeamInspector();
+    }
+
+    root.addEventListener('click', event => {
+      if (destroyed) return;
+      const botBtn = event.target.closest('[data-art-bot]');
+      if (botBtn && root.contains(botBtn)) {
+        selectBot(botBtn.dataset.artBot);
+        return;
+      }
+      const actionBtn = event.target.closest('[data-art-action]');
+      if (actionBtn && root.contains(actionBtn)) {
+        const act = actionBtn.dataset.artAction;
+        if (act === 'create-bot') { openCreateBotDialog(); return; }
+        if (act === 'exit-direct') { clearBotSelection(); return; }
+        if (act === 'bot-settings' || act === 'open-model-settings') { options.closeDialog?.(); options.openSettings?.('models'); return; }
+      }
+      const inspectorBtn = event.target.closest('[data-inspector-tab]');
+      if (inspectorBtn && root.contains(inspectorBtn)) {
+        const tab = inspectorBtn.dataset.inspectorTab;
+        activeInspectorTab = tab;
+        options.onInspectorTab?.(tab, inspectorBtn);
+        return;
+      }
+      const toolBtn = event.target.closest('[data-art-tool-nav]');
+      if (toolBtn && !toolBtn.disabled && root.contains(toolBtn)) {
+        const target = toolBtn.dataset.artToolNav;
+        if (target.startsWith('surface:')) options.openSurface?.(target.slice(8), toolBtn);
+        else if (target.startsWith('settings:')) options.openSettings?.(target.slice(9));
+        return;
+      }
+      const artifactBtn = event.target.closest('[data-art-artifact]');
+      if (artifactBtn && root.contains(artifactBtn)) {
+        options.openWorkspace?.('artifacts', { artifactId: artifactBtn.dataset.artArtifact, version: artifactBtn.dataset.artVersion || undefined }, artifactBtn);
+        return;
+      }
+      const approvalBtn = event.target.closest('[data-art-approval]');
+      if (approvalBtn && root.contains(approvalBtn)) {
+        options.openApproval?.(approvalBtn.dataset.artApproval);
+        return;
+      }
+      if (event.target.closest('[data-action="toggle-panel-expand"]')) {
+        setExpanded(!expanded);
+      }
+    }, { signal });
+
+    root.addEventListener('change', event => {
+      if (destroyed) return;
+      if (event.target?.id === 'ac-mode-select') {
+        const next = event.target.value;
+        if (MODES.some(m => m.id === next)) {
+          mode = next;
+          try { window.localStorage.setItem(MODE_STORAGE_KEY, mode); } catch (_) { /* ignore */ }
+          syncRootDataset();
+          options.toast?.('Switched to ' + MODES.find(m => m.id === mode).label + '.');
+        }
+      }
+    }, { signal });
+
+    syncRootDataset();
+    renderModeSwitcher();
+    renderSidebar();
+    renderTeamInspector();
+    renderToolsInspector();
+
+    return Object.freeze({
+      getBots: allBots,
+      getActiveBot: () => allBots().find(b => b.id === activeBotId) || null,
+      getMode: () => mode,
+      clearBotSelection,
+      syncInspectorTabs,
+      setExpanded,
+      update(snapshot) {
+        if (destroyed) return;
+        lastSnapshot = snapshot || {};
+        syncRootDataset();
+        renderModeSwitcher();
+        renderSidebar();
+        renderDirectBanner();
+        renderTeamInspector();
+        renderToolsInspector();
+      },
+      destroy() {
+        if (destroyed) return;
+        destroyed = true;
+        controller.abort();
+        delete root.dataset.researchMode;
+        delete root.dataset.engineKind;
+        delete root.dataset.panelExpanded;
+        delete root.dataset.activeBot;
+        sidebarHost?.replaceChildren();
+        modeHost?.replaceChildren();
+        if (directBanner) { directBanner.hidden = true; directBanner.replaceChildren(); }
+        teamSlot?.replaceChildren();
+        toolsSlot?.replaceChildren();
+      }
+    });
+  }
+
+  window.AthenaResearchTeam = Object.freeze({ mount, BUILTIN_BOTS, MODES, botMarkHTML });
+})();

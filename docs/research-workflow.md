@@ -23,7 +23,7 @@ The research sidebar has three tabs. **Workflow** shows the plan, assignments, c
 
 TaskManager supervises each new research request across process restarts. When a coordinator finishes without a verified handoff, it receives the original brief, outstanding findings and saved receipts to delegate the remaining work. An independent manuscript review can send a draft back to the editor, or return the study to its research coordinator to obtain new evidence. A compiled PDF and an independent approval for the same edition complete the flow. Restoring a missing compiler or a disconnected pinned plugin can unblock work. Connection checks use the existing verified configuration and back off to one check per minute while the host is running.
 
-Each request permits six automatic corrective admissions. Connection probes use no model attempts. Using **Stop research** also stops automatic continuation between attempts. If a remote call was dispatched but its result was lost, check the remote outcome before resuming. The original result and review records remain available. Older studies begin supervised continuation when the user resumes their checkpoint.
+New requests continue with another eligible method or revision whenever one is available. When the research needs a decision, the main conversation shows the blocker and the verified results available so far. The user can change the conditions or finish with the available results. Using **Stop research** also stops automatic continuation between attempts. If a remote call was dispatched but its result was lost, check the remote outcome before resuming. The original result and review records remain available. Older studies begin supervised continuation when the user resumes their checkpoint.
 
 The coordinator can search public Crossref using the project's research permission. A verified external MCP with a `browser` or `computer` capability can read pages or operate a GUI using its declared tools. Enable and check that connection in Settings. System-browser navigation has its own history. A citation to a visited page needs the URL and quoted text in the returned tool receipt. The host records the retrieval time and scope. Crossref citations retain the DOI and the metadata or abstract actually received.
 
@@ -40,7 +40,7 @@ Once the experimental reviewer supports exact output versions, the coordinator h
 For a quantitative question with a stopping criterion, the main coordinator can call
 `run_experiment_mission` after saving its research plan. It supplies the plan ID,
 fixed protocol and units, a result filename and JSON path, threshold and direction,
-explicit input grants and a budget of one to eight trials. A plugin measurement
+and explicit input grants. A plugin measurement
 can specify an enabled server and tool. The host checks the producing invocation
 on every trial. Each research run supports one fixed contract.
 
@@ -53,10 +53,7 @@ A selected parent trial can grant its pinned result to the next worker.
 
 TaskManager reads the numeric metric from exactly one matching artifact produced
 by the accepted worker attempt. It stores the version, digest, process identity,
-input versions and evidence ID. Missing or ambiguous outputs count as trials.
-The planner can change course after a miss. The host stops at the threshold or
-trial limit. A separate reviewer checks the scientific method and the original
-evidence before the manuscript handoff. Expand **Experiment** in the research
+input versions and evidence ID. The experiment worker requests verification of each published measurement with `request_verification`. A fresh verifier checks the exact inputs, output and research criteria. The planner can choose another method after a miss or a failed check. A verified measurement can satisfy the threshold. When available methods run out, Athena asks the user how to proceed in the main conversation. Expand **Experiment** in the research
 panel to see the decisions, parent trials, results and best measurement.
 
 The SQLite checkpoint includes the accepted planner and worker attempts. Opening
@@ -166,8 +163,7 @@ or paused attempts retain their own states. A manual retry calls host-only
 `retryReviewer(previous, next)` before scheduling: it creates a new review ID,
 records `previousReviewId`, pins the new attempt and preserves the earlier
 receipt. The frozen input package is not silently replaced. The host directs the
-retried child to submit to the new review ID. Restart does not automatically
-rerun an interrupted review.
+retried child to submit to the new review ID. Bot-managed verification resumes a paused review from its saved request and reuses previously completed verdicts.
 
 ## Books levels and history
 

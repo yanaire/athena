@@ -4,13 +4,14 @@ export type ResearchAutonomy = {
   state:'active'|'recovering'|'waiting'|'blocked'|'stopped'|'completed';
   reason:string;
   attempts:number;
-  limit:number;
+  limit?:number;
+  checkpoint?:string;
   nextAttemptAt?:number;
   failures?:number;
   uncertainProcessIds?:string[];
 };
-export const newAutonomy = ():ResearchAutonomy => ({
-  state:'active',reason:'The research coordinator is carrying out the plan.',attempts:0,limit:6
+export const newAutonomy = (continuous = false):ResearchAutonomy => ({
+  state:'active',reason:'The research coordinator is carrying out the plan.',attempts:0,...(!continuous ? {limit:6} : {})
 });
 export const autonomous = (s:ResearchAutonomy) =>
   s.state==='active' || s.state==='recovering' || s.state==='waiting';

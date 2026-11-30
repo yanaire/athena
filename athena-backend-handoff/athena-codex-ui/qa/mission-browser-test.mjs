@@ -20,9 +20,9 @@ const example=new URL('../../../examples/cad-spacer/',import.meta.url);
 const manifest=JSON.parse(await readFile(new URL('plugin.json',example)));
 const contract={protocol:'Hold outside diameter at 30 mm and height at 6 mm. Start at 8 mm bore, vary only its integer diameter. Measure one re-imported STEP solid per trial in cubic millimetres.',
   resultFile:'mcp-result.json',metricPath:['result','structuredContent','rows','0','volume_mm3'],
-  measurementTool:{serverId:'cad-spacer/kernel',tool:'model_spacers'},direction:'at_most',target:3200,maxTrials:variant==='budget'?1:3};
+  measurementTool:{serverId:'cad-spacer/kernel',tool:'model_spacers'},direction:'at_most',target:3200};
 if(variant==='missing')contract.metricPath=['result','undefined_metric'];
-const expectedStatus={budget:'exhausted',missing:'stopped'}[variant]||'reached';
+const expectedStatus={budget:'stopped',missing:'stopped'}[variant]||'reached';
 const hasPaper=expectedStatus==='reached';
 const call=(name,args)=>({name,args});
 const line=(msg,prefix)=>JSON.parse(msg.split(prefix)[1].split('\n')[0]);
@@ -39,7 +39,7 @@ async function respond({coordinator,input,outputs,model}) {
     return n?'The manuscript run has finished.':call('compose_manuscript',{});
   if(coordinator){
     const resumed=input.startsWith('Continue this research request');
-    if(!resumed && n===0)return call('plan_research',{objective:title,stages:['Set the volume threshold','Model one bore at a time','Verify both STEP volumes','Write up the result'],acceptanceCriteria:['Measured STEP volume ≤ 3200 cubic mm with height and outside diameter fixed.']});
+    if(!resumed && n===0)return call('plan_research',{objective:title,stages:['Set the volume threshold','Model one bore at a time','Verify both STEP volumes','Write up the result'],acceptanceCriteria:['Measured STEP volume ≤ 3200 cubic mm with height and outside diameter fixed.'],deliverable:hasPaper?'manuscript':'results'});
     if(!resumed && n===1){plan=JSON.parse(outputs[0]).id;
       contract.fileIds=[input.match(/\{"fileId":"([^"]+)","name":"protocol.json"\}/)[1]];return call('run_experiment_mission',{missionId:plan,contract});}
     if(resumed && !n)return call('run_experiment_mission',{missionId:plan});
@@ -63,7 +63,8 @@ async function respond({coordinator,input,outputs,model}) {
     if(variant==='routing')assert.equal(model,'paper-reader');
     const history=line(input,'Trial history: '), prior=history.at(-1);
     if(variant==='restart' && prior && !interrupted){interrupted=true;await delay(2200);}
-    if(prior?.outcome.error)return JSON.stringify({action:'stop',reason:'The configured result path is missing in the CAD output. Correct the metric specification before further experiments.'});
+    if(prior?.outcome?.error)return JSON.stringify({action:'stop',reason:'The configured result path is missing in the CAD output. Correct the metric specification before further experiments.'});
+    if(variant==='budget' && prior)return JSON.stringify({action:'stop',reason:'The fixture has no remaining approved condition. Choose whether to finish or change the protocol.'});
     const bore=prior?Math.ceil(Math.sqrt(8**2+4*(prior.outcome.value-contract.target)/(6*Math.PI))):8;
     return JSON.stringify({action:'experiment',instruction:'Run model_spacers at bore '+bore+' mm with the fixed dimensions.',
       reason:prior?'Use the observed excess volume to calculate the next whole-millimetre bore.':'Measure the baseline spacer.',
@@ -72,6 +73,7 @@ async function respond({coordinator,input,outputs,model}) {
   if(input.includes('Experiment instruction: ')){
     if(!n)return call('read_file',{fileId:contract.fileIds[0]});
     const spec=JSON.parse(outputs[0]);assert.deepEqual(spec,dimensions);
+    if(n===2 && variant!=='missing')return call('request_verification',{missionId:plan,artifactIds:[JSON.parse(outputs[1]).artifact.id]});
     if(n>1)return variant==='budget'?'I claim the volume was zero and the target was reached.':'Published the measured STEP result.';
     const bore=Number(input.match(/Experiment instruction: .*?bore (\d+) mm/)[1]);
     measuredBores.push(bore);
@@ -86,7 +88,7 @@ async function respond({coordinator,input,outputs,model}) {
         assert.equal(hash(outputs[i]),t.sha256);
         try{const json=JSON.parse(outputs[i]);if(json.result?.structuredContent)data.push(json.result.structuredContent);}catch{}
       }
-      assert.equal(data.length,2);assert.ok(outputs.includes(JSON.stringify(dimensions)));
+      assert.ok(data.length>=1 && data.length<=2);assert.ok(outputs.includes(JSON.stringify(dimensions)));
       for(const d of data){
         const row=d.rows[0];assert.equal(d.outer_mm,30);assert.equal(d.height_mm,6);assert.equal(row.solid_count,1);
         assert.ok(Math.abs(row.volume_mm3-Math.PI*(30**2-row.bore_mm**2)*6/4)<1e-6);
@@ -202,9 +204,16 @@ try{
     await writeFile(join(evidence,'trial-'+trial.number+'.json'),bytes);
   }
   const stage=final.stages.find(s=>s.title==='Experiment');
-  assert.equal(stage.status,variant==='missing'?'Stopped':variant==='budget'?'Waiting for input':'Succeeded');
+  assert.equal(stage.status,hasPaper?'Succeeded':'Stopped');
+  if(!hasPaper){
+    const card=page.getByRole('region',{name:'Research decision'});
+    await card.getByRole('button',{name:'Finish with verified results'}).waitFor();
+    await card.getByRole('button',{name:'Finish with verified results'}).click();
+    await card.getByText('Research decision saved').waitFor();
+    assert.equal((await report()).autonomy.state,'completed');
+  }
   await details.evaluate(d=>{d.open=true;d.scrollIntoView({block:'center'});});
-  if(variant!=='missing')await page.getByText(/Best measured value:/).waitFor();
+  if(variant!=='missing')await page.getByText(/Best (measured|verified) value:/).waitFor();
   await delay(1500);
   await page.screenshot({path:join(evidence,'trials.png')});
   if(hasPaper){
