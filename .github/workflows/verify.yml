@@ -122,7 +122,13 @@ jobs:
           ATHENA_TEST_ANALYSIS_RUNTIME: ${{ github.workspace }}/.analysis-runtime/staged
         run: cargo test --locked -p athena-cli --test native_tools --test native_code_mode -- --ignored
       - name: Run host and controlled provider tests
-        run: npm test
+        run: |
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            # Isolate host process starts and the genuine 500ms worker deadline on Intel.
+            node --test --test-concurrency=1 tests/*.test.*
+          else
+            npm test
+          fi
       - name: Audit production npm dependencies
         run: npm audit --omit=dev
       - name: Check declared production npm licenses

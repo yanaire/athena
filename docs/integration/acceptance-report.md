@@ -21,6 +21,8 @@
 | Existing benchmarks | Matched Pi and Rust process, resident-session, tool and installed-app observations identify their original hardware and commit. [Measurement details](../native-engine/implementation-status.md#matched-fixture-benchmark) |
 | Candidate installers | CI builds for Apple Silicon, Intel macOS and Windows x64. Each successful packaging job produces a downloadable installer and hash manifest. An installed application launch, a browser bridge fixture, a CLI model run and an interactive desktop model session are reported separately. |
 
+The Intel runner at `fa4807c` completed native WASI verification, then exceeded the aggregate deadlines for fifteen invalid startup frames and a three-host restart. The healthy worker queued behind a deliberately stopped process also exceeded the fixture's shared 500 ms deadline. CI now runs the complete Intel host suite one test file at a time. Each invalid frame has its own 15-second deadline. Both workers use their actual 500 ms watchdogs. The stopped worker must exit through a confirmed SIGKILL before the queued worker starts and succeeds. [Intel failure and test output](https://github.com/yanaire/athena/actions/runs/46433978069/job/141901103871)
+
 ## Linux engine comparison
 
 Both engines used the same `4d8250d7` source archive on Linux x86-64. The first three rows measure fresh processes against a loopback model with a 25 ms response delay. The live inference trials use a resident Qwen3-0.6B Q4_K_M model in Ollama 0.12.3. Values are medians across three paired trials. Background workloads varied on this shared host. [Environment and model configuration](evidence/linux-candidate/environment.json)

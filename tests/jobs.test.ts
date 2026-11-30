@@ -223,8 +223,13 @@ test('concurrency, queue capacity and cancellation are enforced on an owned live
 });
 
 test('a stopped child times out and releases its process slot after confirmed termination', { timeout: 5_000, skip: posixSignalsOnly }, async t => {
-  const { runner } = await fixture(t, { timeoutMs: 500, onEvent(event) {
-    if (event.type === 'process_started' && event.attempt.attemptId === match.attemptId && event.attempt.pid) {
+  const shortDeadline = 500;
+  const events: string[] = [];
+  const { runner } = await fixture(t, { timeoutMs: shortDeadline, onEvent(event) {
+    if (event.type === 'process_output') return;
+    events.push(event.type + ':' + event.attempt.attemptId);
+    if (event.attempt.attemptId !== match.attemptId) return;
+    if (event.type === 'process_started' && event.attempt.pid) {
       process.kill(event.attempt.pid, 'SIGSTOP');
     }
   } });
@@ -239,6 +244,14 @@ test('a stopped child times out and releases its process slot after confirmed te
   assert.equal(timed.artifact, undefined);
   const next = await second.result;
   assert.equal(next.status, 'succeeded', next.stderr || next.error);
+  assert.equal(timed.limits.timeoutMs, shortDeadline);
+  assert.equal(next.limits.timeoutMs, shortDeadline);
+  assert.ok(timed.pid && next.pid && timed.pid !== next.pid);
+  assert.deepEqual(events, [
+    'process_queued:' + match.attemptId, 'process_queued:attempt-next',
+    'process_started:' + match.attemptId, 'process_finished:' + match.attemptId,
+    'process_started:attempt-next', 'process_finished:attempt-next',
+  ]);
   assert.notEqual(timed.cwd, next.cwd);
 });
 
