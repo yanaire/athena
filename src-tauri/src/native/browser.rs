@@ -406,7 +406,7 @@ mod tests {
     #[test]
     fn selected_project_verified_edition_and_confirmation_gate_dispatch() {
         let tmp = tempfile::tempdir().unwrap();
-        let store = DesktopStore::open(&tmp.path().join("browser.db"), None).unwrap();
+        let store = crate::native::open_test_store(tmp.path());
         store.create_project("project-a", "Project A").unwrap();
         let name = "discovery-pubmed.json";
         let receipt = store.publish("project-a", name, "application/json", None, &serde_json::to_vec(&json!({

@@ -33,6 +33,15 @@ const REPLAY_PAGE_SIZE: usize = 128;
 const MAX_ACTIVE_RUNS: usize = 4;
 type Result<T> = std::result::Result<T, EngineError>;
 
+#[cfg(test)]
+fn open_test_store(root: &Path) -> DesktopStore {
+    let helper = cfg!(windows).then(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/windows-private-storage.exe")
+    });
+    DesktopStore::open(&root.join("private/workspace.sqlite"), helper)
+        .expect("create a private native desktop test workspace")
+}
+
 pub struct NativeHost {
     store: DesktopStore,
     ollama: Ollama,

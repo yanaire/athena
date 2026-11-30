@@ -168,7 +168,7 @@ mod tests {
     fn citation_verification_rejects_wrong_project_digest_or_doi_before_crossref() {
         tauri::async_runtime::block_on(async {
             let directory = tempfile::tempdir().unwrap();
-            let store = DesktopStore::open(&directory.path().join("citation.db"), None).unwrap();
+            let store = crate::native::open_test_store(directory.path());
             store.create_project("study", "Study").unwrap();
             store.create_project("other", "Other study").unwrap();
             let name = "discovery-crossref.json";
