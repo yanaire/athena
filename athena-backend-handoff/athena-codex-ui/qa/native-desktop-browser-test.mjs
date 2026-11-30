@@ -45,9 +45,13 @@ try {
   };
   const journals = new Map();
   let selectedProjectId = null, selectedSessionId = null, active = null, runCount = 0, denyCancelOnce = false;
-  let eventCallbackCount = 0;
+  let eventCallbackCount = 0, rejectBoardPin = false;
+  let startSearch;
+  const nextSearch = () => new Promise(resolve => { startSearch = resolve; });
+  const paperTitle = 'Measurement <method> & reproducibility';
   const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true,
-    bot_registry: true, bot_direct: true, mention_routing: true, publications: true, reminderManagement: true, extensions: true, team_mode: true };
+    bot_registry: true, bot_direct: true, mention_routing: true, publications: true, reminderManagement: true, extensions: true, team_mode: true,
+    paperDiscovery: true, researchBoard: true };
   const publishEdition = (project, name, version, text, meta = {}) => {
     const receipt = { project, name, version, media_type: 'text/plain', session: null, run: null,
       sha256: createHash('sha256').update(text).digest('hex'), size: Buffer.byteLength(text), ...meta };
@@ -139,6 +143,31 @@ try {
         assert.ok(edition && edition.receipt.sha256 === args.sha256);
         if (command === 'native_publication_save') return true;
         return { receipt: edition.receipt, text: edition.text, truncated: false };
+      }
+      case 'native_paper_search': {
+        assert.equal(args.projectId, selectedProjectId);
+        assert.equal(args.source, 'pubmed');
+        if (args.query === 'unavailable service') throw new Error('Literature service was unreachable.');
+        assert.equal(args.query, 'signal reproducibility');
+        await new Promise(resolve => startSearch(resolve));
+        const papers = [{ id: 'reported-id', title: paperTitle, year: 2024, doi: '10.1234/fixture' }];
+        const name = 'discovery-pubmed.json';
+        const version = publications.filter(({ receipt }) => receipt.project === args.projectId && receipt.name === name).length + 1;
+        const receipt = publishEdition(args.projectId, name, version, JSON.stringify({ provider: args.source, query: args.query, papers }),
+          { media_type: 'application/json' });
+        return { receipt, papers };
+      }
+      case 'native_research_board': {
+        assert.equal(args.projectId, selectedProjectId);
+        const edition = publications.find(({ receipt }) => receipt.project === args.projectId && receipt.name === 'experiment-plan.json' && receipt.version === args.version);
+        assert.ok(edition && edition.receipt.sha256 === args.sha256);
+        const plan = rejectBoardPin ? { ...edition.receipt, sha256: '0'.repeat(64) } : edition.receipt;
+        return { plan, goal: 'Does the control mean match the registered target?', units: 'V', expected_mean: 5, tolerance: 0.1,
+          tasks: [{ session: 'worker-session', task: 'worker-task', depends_on: null,
+            attempt: { bot_id: 'measure', bot_revision: 1, project: args.projectId, role: 'worker', run_id: 'worker-run',
+              session: 'worker-session', state: 'run.completed', task_id: 'worker-task' } },
+          { session: 'review-session', task: 'review-task', depends_on: 'worker-task', attempt: null }],
+          books: [{ level: 'observation', note: 'Operator recorded a measurement.', evidence: { worker: { result: { mean: 5.2 } } } }] };
       }
       case 'native_extension_snapshot':
         assert.equal(args.projectId, selectedProjectId);
@@ -263,6 +292,8 @@ try {
   await waitText(page.locator('#ac-live-projects'), 'No projects yet.');
   assert.equal(await page.locator('#ac-example-projects').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Mention a research bot' }).isVisible(), false);
+  const paperSearch = page.getByRole('button', { name: 'Paper discovery', exact: true });
+  assert.equal(await paperSearch.isEnabled(), false);
   await create('Project', 'Signal lab');
   await page.getByRole('button', { name: 'Create or configure research bot' }).waitFor({ state: 'visible' });
   await page.getByRole('button', { name: 'Reminders', exact: true }).click();
@@ -428,6 +459,23 @@ try {
   await results.getByRole('button', { name: 'Read experiment-plan.json · v1' }).click();
   await waitText(results, 'Registered experiment');
   await waitText(results, 'Expected mean · 5 V');
+  const boardButton = results.getByRole('button', { name: 'Research board for experiment-plan.json · v1' });
+  rejectBoardPin = true;
+  await boardButton.click();
+  await waitText(results.getByRole('alert'), 'invalid edition receipt');
+  assert.equal(await results.getByRole('heading', { name: 'Research board' }).count(), 0);
+  rejectBoardPin = false;
+  await boardButton.click();
+  const board = results.locator('.ac-native-edition-preview');
+  await waitText(board, 'Research board');
+  await waitText(board, 'Worker');
+  await waitText(board, 'Completed');
+  await waitText(board, 'No attempt recorded.');
+  await waitText(board, 'Has a registered prerequisite.');
+  await waitText(board, 'Observed mean · 5.2 V');
+  await waitText(board, 'Operator recorded a measurement.');
+  assert.deepEqual(commands.filter(([command]) => command === 'native_research_board').at(-1),
+    ['native_research_board', { projectId: selectedProjectId, version: plan.version, sha256: plan.sha256 }]);
   await results.getByRole('button', { name: 'Next page' }).click();
   await results.getByRole('button', { name: 'Read ' + paperId + '-receipt.json · v1' }).click();
   await waitText(results, 'PaperOrchestra outcome');
@@ -437,6 +485,36 @@ try {
   await results.getByRole('button', { name: 'Read verification.json · v1' }).click();
   await waitText(results, 'Research verification');
   await waitText(results, 'Hypothesis supported · No');
+
+  await paperSearch.click();
+  const paperDialog = page.getByRole('dialog', { name: 'Paper discovery' });
+  const paperIndex = paperDialog.getByLabel('Literature index');
+  const paperQuery = paperDialog.getByRole('searchbox', { name: 'Search query' });
+  const search = paperDialog.getByRole('button', { name: 'Search', exact: true });
+  await paperIndex.selectOption('pubmed');
+  await paperQuery.fill('unavailable service');
+  await search.click();
+  await waitText(paperDialog.getByRole('alert'), 'Literature service was unreachable.');
+  await paperQuery.fill('signal reproducibility');
+  const pendingSearch = nextSearch();
+  await search.click();
+  const finishSearch = await pendingSearch;
+  await waitText(paperDialog, 'Searching PubMed…');
+  assert.equal(await search.isEnabled(), false);
+  finishSearch();
+  await waitText(paperDialog, '1 paper found.');
+  await paperDialog.getByText(paperTitle, { exact: true }).waitFor();
+  assert.equal(await paperDialog.locator('method').count(), 0);
+  await paperDialog.getByRole('button', { name: 'Open published edition' }).click();
+  const paperPreview = results.locator('.ac-native-edition-preview');
+  await waitText(paperPreview, 'discovery-pubmed.json · v1');
+  await waitText(paperPreview, 'Verified SHA-256');
+  const paperReceipt = publications.find(({ receipt }) => receipt.name === 'discovery-pubmed.json').receipt;
+  const paperPin = { projectId: selectedProjectId, name: paperReceipt.name, version: paperReceipt.version, sha256: paperReceipt.sha256 };
+  assert.deepEqual(commands.filter(([command]) => command === 'native_publication_read').at(-1), ['native_publication_read', paperPin]);
+  await paperPreview.getByRole('button', { name: 'Save open edition…' }).click();
+  await waitText(results, 'discovery-pubmed.json · v1 saved.');
+  assert.deepEqual(commands.filter(([command]) => command === 'native_publication_save').at(-1), ['native_publication_save', paperPin]);
 
   const bot = { projectId: selectedProjectId, sessionId: selectedSessionId, botId: 'native.reviewer',
     taskId: '3c8961c1-8a37-4189-80d2-4fd30a2ae164', runId: '2446aa95-1525-4566-8e10-6d12638838e6' };
@@ -554,8 +632,21 @@ try {
   await waitText(teamInspector, 'A recorded Team member response.');
   await waitText(teamInspector, 'Methods teammate · Failed');
 
+  await paperSearch.click();
+  await paperIndex.selectOption('pubmed');
+  await paperQuery.fill('signal reproducibility');
+  const abandonedSearch = nextSearch();
+  await search.click();
+  const finishAbandoned = await abandonedSearch;
+  await waitText(paperDialog, 'Searching PubMed…');
+  await paperDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await page.getByRole('button', { name: 'Signal lab', exact: true }).click();
   await waitText(transcript, 'Partial answer remains visible.');
+  await paperSearch.click();
+  finishAbandoned();
+  await page.waitForFunction(() => document.querySelector('#ac-dialog-title').textContent === 'Paper discovery');
+  assert.doesNotMatch(await paperDialog.textContent(), /Measurement <method>|discovery-pubmed\.json/);
+  await paperDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   assert.doesNotMatch(await page.locator('#ac-sidebar-team').textContent(), /Measurement <reviewer> & readings/);
   await page.setViewportSize({ width: 430, height: 820 });
   await page.reload();
@@ -585,7 +676,7 @@ try {
   await attachments.locator('canvas').waitFor({ state: 'visible' });
   assert.equal(await attachments.locator('img, .acm-chip-name a').count(), 0);
   assert.equal(await attachments.count(), 2);
-  console.log('Native desktop browser verified pinned Team selection and child receipt replay, mentions, publications, and project skills.');
+  console.log('Native desktop browser verified Team receipt replay, mentions, scoped publications, Paper discovery, the pinned research board, and project skills.');
 } finally {
   await browser.close();
 }

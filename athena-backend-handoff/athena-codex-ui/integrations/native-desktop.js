@@ -82,7 +82,12 @@
   remindersButton.setAttribute('aria-haspopup', 'dialog');
   remindersButton.innerHTML = '<i data-lucide="bell" aria-hidden="true"></i>Reminders';
   remindersButton.hidden = true;
-  q('.ac-primary-nav').append(remindersButton);
+  const papersButton = button('', 'ac-nav-button cursor-interaction');
+  papersButton.dataset.action = 'paper-discovery';
+  papersButton.setAttribute('aria-haspopup', 'dialog');
+  papersButton.innerHTML = '<i data-lucide="search" aria-hidden="true"></i>Paper discovery';
+  papersButton.hidden = true;
+  q('.ac-primary-nav').append(papersButton, remindersButton);
 
   const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), {
     hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop,
@@ -263,6 +268,7 @@
     const input = q('#ac-dialog-content input');
     const submit = async () => {
       workspaceError = '';
+      error.textContent = '';
       primary.disabled = true;
       const saved = await save();
       if (dialog.hidden || !q('#ac-dialog-content').contains(error)) return;
@@ -359,6 +365,73 @@
     void read();
   }
 
+  function openPaperDiscovery() {
+    if (isBlocked() || !project || capabilities().paperDiscovery !== true) return;
+    const projectId = project.id;
+    dialogOpener = document.activeElement;
+    if (root.clientWidth <= 600) toggleSidebar(false);
+    const providers = new Map([['crossref', 'Crossref'], ['pubmed', 'PubMed'], ['europe-pmc', 'Europe PMC']]);
+    const source = node('select', '', 'ac-select');
+    source.id = 'ac-native-paper-index';
+    for (const [key, name] of providers) source.append(new Option(name, key));
+    const sourceLabel = node('label', 'Literature index', 'ac-field-label');
+    sourceLabel.htmlFor = source.id;
+    const query = node('input', '', 'ac-select');
+    query.type = 'search';
+    query.id = 'ac-native-paper-query';
+    query.maxLength = 500;
+    const queryLabel = node('label', 'Search query', 'ac-field-label');
+    queryLabel.htmlFor = query.id;
+    const status = node('p', '', 'art-mini-meta');
+    status.setAttribute('role', 'status');
+    const matches = node('div');
+    const visible = () => !dialog.hidden && q('#ac-dialog-content').contains(matches) && project?.id === projectId;
+    openEditor('Paper discovery', [sourceLabel, source, queryLabel, query, status, matches], 'Search', async () => {
+      const selected = source.value;
+      const value = query.value.trim();
+      status.textContent = '';
+      matches.replaceChildren();
+      if (!providers.has(selected) || !value) { workspaceError = 'Choose a literature index and enter a query.'; return false; }
+      status.textContent = 'Searching ' + providers.get(selected) + '…';
+      source.disabled = query.disabled = true;
+      try {
+        const response = await invoke('paper_search', { projectId, source: selected, query: value });
+        if (!visible()) return true;
+        if (!window.AthenaNativeResults.validEdition(response?.receipt, projectId) || response.receipt.media_type !== 'application/json' ||
+          !Array.isArray(response.papers) || response.papers.length > 5 || !response.papers.every(paper =>
+            typeof paper?.title === 'string' && id(paper.id) && (paper.year == null || Number.isSafeInteger(paper.year)) &&
+            (paper.doi == null || typeof paper.doi === 'string'))) throw new Error('The desktop engine returned invalid literature results.');
+        const list = node('ul', '', 'ac-native-edition-list');
+        for (const paper of response.papers) {
+          const item = node('li');
+          const metadata = [paper.year, paper.doi ? 'DOI ' + paper.doi : null].filter(value => value != null).join(' · ');
+          item.append(node('strong', paper.title || 'Untitled record'));
+          if (metadata) item.append(node('p', metadata, 'art-mini-meta'));
+          list.append(item);
+        }
+        status.textContent = (response.papers.length === 1 ? '1 paper found.' : response.papers.length + ' papers found.') +
+          ' Search results saved as ' + response.receipt.name + ' · v' + response.receipt.version + '.';
+        if (list.childElementCount) matches.append(list);
+        if (capabilities().publications === true) {
+          const view = button('Open published edition', 'ac-text-button cursor-interaction');
+          view.addEventListener('click', () => {
+            if (!visible()) return;
+            closeDialog();
+            openPanel('results', papersButton);
+            results.openEdition(response.receipt);
+          });
+          matches.append(view);
+        }
+        return true;
+      } catch (error) {
+        if (visible()) { status.textContent = ''; workspaceError = failure(error); }
+        return false;
+      } finally {
+        source.disabled = query.disabled = false;
+      }
+    }, false);
+  }
+
   function showBotEditor(bot = null) {
     if (isBlocked() || !project || !capabilities().bot_registry) return;
     dialogOpener = document.activeElement;
@@ -410,6 +483,8 @@
     q('[data-action="new-research"]').disabled = busy || !project || !capabilities().sessions;
     remindersButton.hidden = capabilities().reminderManagement !== true;
     remindersButton.disabled = busy || !project;
+    papersButton.hidden = capabilities().paperDiscovery !== true;
+    papersButton.disabled = busy || !project;
     if (signature === navSignature) return;
     navSignature = signature;
     const focused = document.activeElement?.dataset;
@@ -468,7 +543,7 @@
     if (panel.hidden || panelTab !== 'results') results.hide();
     if (panel.hidden) return;
     if (panelTab === 'results') {
-      results.show(project?.id || null, capabilities().publications === true);
+      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true);
       return;
     }
     if (panelTab !== 'flow') return;
@@ -887,6 +962,8 @@
       showDialog(action === 'new-project' ? 'project' : 'session');
     } else if (action === 'reminders') {
       openReminders();
+    } else if (action === 'paper-discovery') {
+      openPaperDiscovery();
     } else if (action === 'close-dialog') {
       closeDialog();
     } else if (control === scrim) {

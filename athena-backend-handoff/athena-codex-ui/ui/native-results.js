@@ -1,6 +1,11 @@
 /* Published editions returned by the desktop host. A tool receipt does not supply an edition. */
 (() => {
   'use strict';
+  const validCursor = cursor => typeof cursor?.name === 'string' && cursor.name.length > 0 &&
+    Number.isSafeInteger(cursor.version) && cursor.version > 0;
+  const validEdition = (entry, projectId) => validCursor(entry) && entry.project === projectId &&
+    typeof entry.media_type === 'string' && typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.sha256) &&
+    Number.isSafeInteger(entry.size) && entry.size >= 0;
   function mount(host, { invoke, failure }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
@@ -19,11 +24,6 @@
       button.addEventListener('click', action);
       return button;
     };
-    const validCursor = cursor => typeof cursor?.name === 'string' && cursor.name.length > 0 &&
-      Number.isSafeInteger(cursor.version) && cursor.version > 0;
-    const validEdition = (entry, projectId) => validCursor(entry) && entry.project === projectId &&
-      typeof entry.media_type === 'string' && typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.sha256) &&
-      Number.isSafeInteger(entry.size) && entry.size >= 0;
     const editionKey = edition => edition.name + '@' + edition.version;
     const editionArgs = edition => ({ projectId: edition.project, name: edition.name, version: edition.version, sha256: edition.sha256 });
     const editionTitle = edition => edition.name + ' · v' + edition.version;
@@ -82,6 +82,52 @@
       return box;
     }
 
+    function researchBoard(board) {
+      const section = element('section', null, 'ac-native-edition-preview');
+      section.append(element('h3', 'Research board'), element('p', editionTitle(board.plan), 'art-mini-meta'),
+        element('p', board.goal), element('p', 'Expected mean · ' + board.expected_mean + ' ' + board.units),
+        element('p', 'Tolerance · ' + board.tolerance + ' ' + board.units));
+      const statuses = new Map([['running', 'Running'], ['run.completed', 'Completed'], ['run.failed', 'Failed'],
+        ['run.cancelled', 'Cancelled'], ['run.interrupted', 'Interrupted']]);
+      const roles = new Map([['worker', 'Worker'], ['reviewer', 'Reviewer'], ['mission', 'Mission'], ['overall', 'Overall']]);
+      const tasks = element('ul', null, 'ac-native-edition-list');
+      for (const task of board.tasks) {
+        const item = element('li');
+        const attempt = task.attempt;
+        const bound = attempt?.project === board.plan.project && attempt.session === task.session && attempt.task_id === task.task;
+        if (bound) {
+          item.append(element('strong', roles.get(attempt.role) || 'Recorded attempt'),
+            element('p', statuses.get(attempt.state) || 'State unavailable', 'art-mini-meta'));
+          if (typeof attempt.bot_id === 'string' && Number.isSafeInteger(attempt.bot_revision))
+            item.append(element('p', attempt.bot_id + ' · rev ' + attempt.bot_revision, 'art-mini-meta'));
+        } else item.append(element('p', attempt == null ? 'No attempt recorded.' : 'Attempt receipt unavailable.', 'art-mini-meta'));
+        if (board.tasks.some(other => other.task === task.depends_on)) item.append(element('p', 'Has a registered prerequisite.', 'art-mini-meta'));
+        tasks.append(item);
+      }
+      section.append(element('h3', 'Recorded attempts'), tasks);
+      if (board.books.length) {
+        const labels = new Map([['observation', 'Observation'], ['verified', 'Verified'], ['convention', 'Convention']]);
+        const books = element('ul', null, 'ac-native-edition-list');
+        for (const entry of board.books) {
+          if (!labels.has(entry?.level)) continue;
+          const row = element('li');
+          row.append(element('strong', labels.get(entry.level)));
+          if (typeof entry.note === 'string' && entry.note.trim()) row.append(element('p', entry.note));
+          const evidence = entry.evidence;
+          if (entry.level === 'observation' && Number.isFinite(evidence?.worker?.result?.mean))
+            row.append(element('p', 'Observed mean · ' + evidence.worker.result.mean + ' ' + board.units));
+          if (entry.level === 'verified') {
+            if (typeof evidence?.reproduced === 'boolean') row.append(element('p', 'Reproduced · ' + (evidence.reproduced ? 'Yes' : 'No')));
+            if (typeof evidence?.hypothesis_supported === 'boolean')
+              row.append(element('p', 'Hypothesis supported · ' + (evidence.hypothesis_supported ? 'Yes' : 'No')));
+          }
+          books.append(row);
+        }
+        if (books.childElementCount) section.append(element('h3', 'Recorded knowledge decisions'), books);
+      }
+      return section;
+    }
+
     function render() {
       if (!active || !state) return;
       const focused = document.activeElement?.dataset.editionAction;
@@ -104,6 +150,11 @@
           const saver = control('Save…', 'save:' + key, () => void save(edition), state.saving || state.loading);
           saver.setAttribute('aria-label', 'Save ' + editionTitle(edition));
           actions.append(reader, saver);
+          if (state.boardEnabled && edition.name === 'experiment-plan.json' && edition.media_type === 'application/json') {
+            const board = control('Research board', 'board:' + key, () => void read(edition, true), state.reading === key || state.loading);
+            board.setAttribute('aria-label', 'Research board for ' + editionTitle(edition));
+            actions.append(board);
+          }
           item.append(element('strong', editionTitle(edition)), element('p', meta, 'art-mini-meta'), actions);
           list.append(item);
         }
@@ -125,7 +176,14 @@
         if (typeof text === 'string') preview.append(element('pre', text));
         else preview.append(element('p', 'Edition verified. Save a copy to open this format.', 'art-empty-note'));
         if (truncated) preview.append(element('p', 'Preview limited to 64 KiB.', 'art-mini-meta'));
+        preview.append(control('Save open edition…', 'save-preview', () => void save(receipt), state.saving));
         body.push(preview);
+      }
+      if (state.board) body.push(researchBoard(state.board));
+      if (state.reading) {
+        const pending = element('p', state.loadingBoard ? 'Loading research board…' : 'Reading published edition…', 'art-mini-meta');
+        pending.setAttribute('role', 'status');
+        body.push(pending);
       }
       if (state.error || state.message) {
         const status = element('p', state.error || state.message, 'art-empty-note');
@@ -143,6 +201,7 @@
       scope.readRequest++;
       scope.reading = null;
       scope.preview = null;
+      scope.board = null;
       scope.error = '';
       scope.message = '';
       render();
@@ -163,20 +222,29 @@
       }
     }
 
-    async function read(edition) {
+    async function read(edition, board = false) {
       const scope = state;
       const request = ++scope.readRequest;
       scope.reading = editionKey(edition);
+      scope.loadingBoard = board;
       scope.preview = null;
+      scope.board = null;
       scope.message = '';
       scope.error = '';
       render();
       try {
-        const preview = await invoke('publication_read', editionArgs(edition));
-        if (!validEdition(preview?.receipt, scope.projectId) || editionKey(preview.receipt) !== editionKey(edition) ||
-          preview.receipt.sha256 !== edition.sha256 || preview.receipt.size !== edition.size ||
-          (preview.text !== null && typeof preview.text !== 'string')) throw new Error('The desktop engine returned an invalid verified edition.');
-        if (scope.readRequest === request) scope.preview = preview;
+        const args = editionArgs(edition);
+        const result = board ? await invoke('research_board', { projectId: args.projectId, version: args.version, sha256: args.sha256 })
+          : await invoke('publication_read', args);
+        const receipt = board ? result?.plan : result?.receipt;
+        if (!validEdition(receipt, scope.projectId) || editionKey(receipt) !== editionKey(edition) || receipt.media_type !== edition.media_type ||
+          receipt.sha256 !== edition.sha256 || receipt.size !== edition.size) throw new Error('The desktop engine returned an invalid edition receipt.');
+        if (board) {
+          if (typeof result.goal !== 'string' || typeof result.units !== 'string' || !Number.isFinite(result.expected_mean) || !Number.isFinite(result.tolerance) ||
+            !Array.isArray(result.tasks) || result.tasks.some(task => typeof task?.task !== 'string' || typeof task?.session !== 'string') ||
+            !Array.isArray(result.books)) throw new Error('The desktop engine returned an invalid research board.');
+        } else if (result.text !== null && typeof result.text !== 'string') throw new Error('The desktop engine returned an invalid edition preview.');
+        if (scope.readRequest === request) scope[board ? 'board' : 'preview'] = result;
       } catch (error) {
         if (scope.readRequest === request) scope.error = failure(error);
       } finally {
@@ -203,8 +271,8 @@
     }
 
     return Object.freeze({
-      show(projectId, enabled) {
-        const changed = !state || state.projectId !== projectId || state.enabled !== enabled;
+      show(projectId, enabled, boardEnabled) {
+        const changed = !state || state.projectId !== projectId || state.enabled !== enabled || state.boardEnabled !== boardEnabled;
         const wasActive = active;
         active = true;
         if (host.firstElementChild !== container) {
@@ -212,13 +280,19 @@
           delete host.dataset.signature;
         }
         if (changed) {
-          state = { projectId, enabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
+          state = { projectId, enabled, boardEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
           if (enabled && projectId) { void list(null, []); return; }
         }
         if (changed || !wasActive || !container.firstElementChild) render();
       },
+      openEdition(edition) {
+        if (active && state?.enabled && validEdition(edition, state.projectId)) {
+          void list(null, []);
+          void read(edition);
+        }
+      },
       hide() { active = false; }
     });
   }
-  window.AthenaNativeResults = Object.freeze({ mount });
+  window.AthenaNativeResults = Object.freeze({ mount, validEdition });
 })();
