@@ -1,11 +1,9 @@
-use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    sync::Mutex,
-};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use async_trait::async_trait;
 use athena_core::{
-    EngineError, ModelDelta, ModelRequest, Provider, Role, ToolCall, TurnEnd, Usage,
+    public_text::PublicText, EngineError, Message, ModelDelta, ModelRequest, Provider,
+    ProviderRunState, Role, ToolCall, TurnEnd, Usage,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -23,7 +21,6 @@ const MAX_CACHE_BYTES: usize = 2 << 20;
 
 pub struct Gemini {
     vendor: Vendor,
-    continuations: Mutex<Continuations>,
 }
 
 #[derive(Deserialize)]
@@ -49,7 +46,6 @@ impl Gemini {
     fn connect(origin: &str, api_key: &str) -> Result<Self, EngineError> {
         Ok(Self {
             vendor: Vendor::new("Gemini", origin, "x-goog-api-key", api_key, None)?,
-            continuations: Mutex::default(),
         })
     }
 
@@ -96,7 +92,16 @@ fn model_name(model: &str) -> Result<&str, EngineError> {
 #[derive(Default)]
 struct Continuations {
     bytes: usize,
-    entries: VecDeque<Continuation>,
+    turns: VecDeque<PrivateTurn>,
+}
+
+struct PrivateTurn {
+    model: String,
+    prefix: Vec<Message>,
+    calls: Vec<ToolCall>,
+    assistant_text: String,
+    entries: Vec<Continuation>,
+    bytes: usize,
 }
 
 struct Continuation {
@@ -114,20 +119,38 @@ impl Continuation {
 }
 
 impl Continuations {
-    fn get(&self, id: &str) -> Option<&Continuation> {
-        self.entries.iter().find(|value| value.id == id)
-    }
-
-    fn record(&mut self, values: Vec<Continuation>) {
-        for value in values {
-            self.bytes += value.size();
-            self.entries.push_back(value);
+    fn record(
+        &mut self,
+        request: &ModelRequest,
+        calls: &[ToolCall],
+        assistant_text: String,
+        entries: Vec<Continuation>,
+    ) -> Result<(), EngineError> {
+        let public =
+            serde_json::to_vec(&(&request.model, &request.messages, calls, &assistant_text))
+                .map_err(|_| invalid_stream())?;
+        let bytes = public.len() + entries.iter().map(Continuation::size).sum::<usize>();
+        if bytes > MAX_CACHE_BYTES {
+            return Err(EngineError::new(
+                "provider_limit",
+                "Gemini continuation exceeded its private byte limit.",
+            ));
         }
-        while self.entries.len() > 512 || self.bytes > MAX_CACHE_BYTES {
-            if let Some(old) = self.entries.pop_front() {
-                self.bytes -= old.size();
+        self.bytes += bytes;
+        self.turns.push_back(PrivateTurn {
+            model: request.model.clone(),
+            prefix: request.messages.clone(),
+            calls: calls.to_vec(),
+            assistant_text,
+            entries,
+            bytes,
+        });
+        while self.turns.len() > MAX_CALLS || self.bytes > MAX_CACHE_BYTES {
+            if let Some(old) = self.turns.pop_front() {
+                self.bytes -= old.bytes;
             }
         }
+        Ok(())
     }
 }
 
@@ -148,8 +171,8 @@ fn request_body(
 ) -> Result<Value, EngineError> {
     let mut messages = Vec::new();
     let mut system = Vec::new();
-    let mut calls = HashMap::<&str, &str>::new();
-    for message in &request.messages {
+    let mut calls = HashMap::<&str, (&str, Option<&str>)>::new();
+    for (index, message) in request.messages.iter().enumerate() {
         if message.role == Role::System {
             system.push(json!({"text":message.content}));
             continue;
@@ -161,7 +184,7 @@ fn request_body(
                     .tool_call_id
                     .as_deref()
                     .ok_or_else(invalid_request)?;
-                let name = calls.remove(id).ok_or_else(invalid_request)?;
+                let (name, wire_id) = calls.remove(id).ok_or_else(invalid_request)?;
                 if message
                     .tool_name
                     .as_deref()
@@ -174,10 +197,7 @@ fn request_body(
                     .filter(Value::is_object)
                     .unwrap_or_else(|| json!({"result":message.content}));
                 let mut response = json!({"name":name,"response":result});
-                if let Some(wire_id) = continuations
-                    .get(id)
-                    .and_then(|entry| entry.wire_id.as_ref())
-                {
+                if let Some(wire_id) = wire_id {
                     response["id"] = json!(wire_id);
                 }
                 parts.push(json!({"functionResponse":response}));
@@ -187,18 +207,27 @@ fn request_body(
                 if !message.content.is_empty() {
                     parts.push(json!({"text":message.content}));
                 }
+                let continued = continuations.turns.iter().rev().find(|turn| {
+                    turn.model == request.model
+                        && turn.prefix == request.messages[..index]
+                        && turn.calls == message.tool_calls
+                        && turn.assistant_text == message.content
+                });
                 for call in &message.tool_calls {
-                    if !call.arguments.is_object() || calls.insert(&call.id, &call.name).is_some() {
+                    let entry = continued
+                        .and_then(|turn| turn.entries.iter().find(|entry| entry.id == call.id));
+                    let wire_id = entry.and_then(|entry| entry.wire_id.as_deref());
+                    if !call.arguments.is_object()
+                        || calls.insert(&call.id, (&call.name, wire_id)).is_some()
+                    {
                         return Err(invalid_request());
                     }
                     let mut part = json!({"functionCall":{"name":call.name,"args":call.arguments}});
-                    if let Some(entry) = continuations.get(&call.id) {
-                        if let Some(wire_id) = &entry.wire_id {
-                            part["functionCall"]["id"] = json!(wire_id);
-                        }
-                        if let Some(signature) = &entry.signature {
-                            part["thoughtSignature"] = json!(signature);
-                        }
+                    if let Some(wire_id) = wire_id {
+                        part["functionCall"]["id"] = json!(wire_id);
+                    }
+                    if let Some(signature) = entry.and_then(|entry| entry.signature.as_deref()) {
+                        part["thoughtSignature"] = json!(signature);
                     }
                     parts.push(part);
                 }
@@ -241,28 +270,40 @@ impl Provider for Gemini {
         request: &ModelRequest,
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
+        self.stream_in_run(request, &mut ProviderRunState::default(), emit)
+            .await
+    }
+
+    async fn stream_in_run(
+        &self,
+        request: &ModelRequest,
+        state: &mut ProviderRunState,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
         let model = model_name(&request.model)?;
-        let body = {
-            let history = self.continuations.lock().map_err(|_| invalid_request())?;
-            request_body(request, &history)?
-        };
+        let history = state.state::<Continuations>()?;
+        let body = request_body(request, history)?;
+        let mut text = String::new();
+        let mut filter = PublicText::default();
         let mut events = Events::default();
         self.vendor
             .sse(
                 &format!("v1beta/models/{model}:streamGenerateContent?alt=sse"),
                 &body,
                 |bytes| {
-                    events.accept(bytes, emit)?;
+                    events.accept(bytes, &mut |ModelDelta::Text(fragment)| {
+                        text.push_str(&filter.push(&fragment));
+                        emit(ModelDelta::Text(fragment))
+                    })?;
                     // Gemini may append usage metadata after the candidate finish reason.
                     Ok(false)
                 },
             )
             .await?;
         let (turn, continued) = events.finish()?;
-        self.continuations
-            .lock()
-            .map_err(|_| invalid_request())?
-            .record(continued);
+        if !continued.is_empty() {
+            history.record(request, &turn.tool_calls, text, continued)?;
+        }
         Ok(turn)
     }
 }
@@ -435,12 +476,6 @@ impl Events {
             }
             _ => return Err(invalid_stream()),
         }
-        if self.continued.iter().map(Continuation::size).sum::<usize>() > MAX_CACHE_BYTES {
-            return Err(EngineError::new(
-                "provider_limit",
-                "Gemini continuation exceeded its private byte limit.",
-            ));
-        }
         Ok((
             TurnEnd {
                 tool_calls: self.calls,
@@ -482,9 +517,10 @@ mod tests {
         let gemini = Gemini::connect(&origin, "synthetic-fixture").unwrap();
         assert_eq!(gemini.models().await.unwrap(), ["models/gemini-fixture"]);
         let mut request = model("models/gemini-fixture");
+        let mut state = ProviderRunState::default();
         let mut public = Vec::new();
         let turn = gemini
-            .stream(&request, &mut |ModelDelta::Text(fragment)| {
+            .stream_in_run(&request, &mut state, &mut |ModelDelta::Text(fragment)| {
                 public.push(fragment);
                 Ok(())
             })
@@ -505,7 +541,7 @@ mod tests {
             .unwrap()
             .contains("opaque"));
         gemini
-            .stream(&request, &mut |ModelDelta::Text(fragment)| {
+            .stream_in_run(&request, &mut state, &mut |ModelDelta::Text(fragment)| {
                 public.push(fragment);
                 Ok(())
             })
@@ -543,6 +579,97 @@ mod tests {
             json!({
                 "functionResponse":{"name":"double","response":{"value":4},"id":"vendor-call"}
             })
+        );
+    }
+
+    #[tokio::test]
+    async fn repeated_wire_ids_do_not_reuse_gemini_signatures_across_runs() {
+        let signed = |signature: &str| {
+            event(json!({"candidates":[{"content":{"role":"model","parts":[
+            {"thought":true,"text":"private thought"}, {"text":"Checking."},
+            {"functionCall":{"name":"double","args":{"value":2},"id":"repeated-call"},"thoughtSignature":signature}
+        ]},"finishReason":"STOP"}]}))
+        };
+        let final_response = event(
+            json!({"candidates":[{"content":{"role":"model","parts":[{"text":"Four."}]},"finishReason":"STOP"}]}),
+        );
+        let (origin, server) = fixture(vec![
+            response("200 OK", "text/event-stream", signed("signature-first")),
+            response("200 OK", "text/event-stream", signed("signature-second")),
+            response("200 OK", "text/event-stream", final_response.clone()),
+            response("200 OK", "text/event-stream", final_response.clone()),
+            response("200 OK", "text/event-stream", final_response),
+        ]);
+        let gemini = Gemini::connect(&origin, "synthetic-fixture").unwrap();
+        let mut a = model("gemini-fixture");
+        let mut b = a.clone();
+        let (mut state_a, mut state_b) = (ProviderRunState::default(), ProviderRunState::default());
+        let mut emit_a = |ModelDelta::Text(text): ModelDelta| {
+            assert_eq!(text, "Checking.");
+            Ok(())
+        };
+        let mut emit_b = emit_a;
+        let (first_a, first_b) = tokio::join!(
+            gemini.stream_in_run(&a, &mut state_a, &mut emit_a),
+            gemini.stream_in_run(&b, &mut state_b, &mut emit_b),
+        );
+        let a_call = first_a.unwrap().tool_calls.remove(0);
+        let b_call = first_b.unwrap().tool_calls.remove(0);
+        assert_ne!(a_call.id, b_call.id);
+        assert_eq!(a_call.arguments, b_call.arguments);
+        history(&mut a, a_call);
+        history(&mut b, b_call);
+        let signature = |state: &mut ProviderRunState| {
+            state.state::<Continuations>().unwrap().turns[0].entries[0]
+                .signature
+                .as_deref()
+                .unwrap()
+                .to_owned()
+        };
+        let (signature_a, signature_b) = (signature(&mut state_a), signature(&mut state_b));
+        assert_ne!(signature_a, signature_b);
+
+        let mut altered = a.clone();
+        altered.messages[2].tool_calls[0].arguments = json!({"value":8});
+        let body = request_body(&altered, state_a.state::<Continuations>().unwrap()).unwrap();
+        assert!(body["contents"][1]["parts"][1]
+            .get("thoughtSignature")
+            .is_none());
+        assert!(body["contents"][2]["parts"][0]["functionResponse"]
+            .get("id")
+            .is_none());
+
+        for (request, state) in [(&a, &mut state_a), (&b, &mut state_b)] {
+            gemini
+                .stream_in_run(request, state, &mut |_| Ok(()))
+                .await
+                .unwrap();
+        }
+        gemini
+            .stream_in_run(&a, &mut state_b, &mut |_| Ok(()))
+            .await
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(
+            requests[2].body["contents"][1]["parts"][1]["thoughtSignature"],
+            signature_a
+        );
+        assert_eq!(
+            requests[3].body["contents"][1]["parts"][1]["thoughtSignature"],
+            signature_b
+        );
+        assert_eq!(
+            requests[2].body["contents"][2]["parts"][0]["functionResponse"]["id"],
+            "repeated-call"
+        );
+        let public = &requests[4].body["contents"];
+        assert_eq!(
+            public[1]["parts"][1],
+            json!({"functionCall":{"name":"double","args":{"value":2}}})
+        );
+        assert_eq!(
+            public[2]["parts"][0],
+            json!({"functionResponse":{"name":"double","response":{"value":4}}})
         );
     }
 

@@ -1,11 +1,9 @@
-use std::{
-    collections::{HashSet, VecDeque},
-    sync::Mutex,
-};
+use std::collections::{HashSet, VecDeque};
 
 use async_trait::async_trait;
 use athena_core::{
-    EngineError, ModelDelta, ModelRequest, Provider, Role, ToolCall, TurnEnd, Usage,
+    public_text::PublicText, EngineError, Message, ModelDelta, ModelRequest, Provider,
+    ProviderRunState, Role, ToolCall, TurnEnd, Usage,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -22,7 +20,6 @@ const MAX_PRIVATE_BYTES: usize = 2 << 20;
 
 pub struct Anthropic {
     vendor: Vendor,
-    thinking: Mutex<Thinking>,
 }
 
 #[derive(Deserialize)]
@@ -51,7 +48,6 @@ impl Anthropic {
                 key,
                 Some(("anthropic-version", ANTHROPIC_VERSION)),
             )?,
-            thinking: Mutex::default(),
         })
     }
 
@@ -98,37 +94,70 @@ struct Thinking {
 }
 
 struct PrivateTurn {
+    model: String,
+    prefix: Vec<Message>,
     calls: Vec<ToolCall>,
+    assistant_text: String,
     blocks: Vec<Value>,
     bytes: usize,
 }
 
 impl Thinking {
-    fn record(&mut self, turn: PrivateTurn) {
-        self.bytes += turn.bytes;
-        self.turns.push_back(turn);
+    fn record(
+        &mut self,
+        request: &ModelRequest,
+        calls: &[ToolCall],
+        assistant_text: String,
+        blocks: Vec<Value>,
+    ) -> Result<(), EngineError> {
+        let bytes = serde_json::to_vec(&(
+            &request.model,
+            &request.messages,
+            calls,
+            &assistant_text,
+            &blocks,
+        ))
+        .map_err(|_| invalid_stream())?
+        .len();
+        if bytes > MAX_PRIVATE_BYTES {
+            return Err(EngineError::new(
+                "provider_limit",
+                "Anthropic continuation exceeded its private byte limit.",
+            ));
+        }
+        self.bytes += bytes;
+        self.turns.push_back(PrivateTurn {
+            model: request.model.clone(),
+            prefix: request.messages.clone(),
+            calls: calls.to_vec(),
+            assistant_text,
+            blocks,
+            bytes,
+        });
         while self.bytes > MAX_PRIVATE_BYTES || self.turns.len() > 64 {
             if let Some(prior) = self.turns.pop_front() {
                 self.bytes -= prior.bytes;
             }
         }
+        Ok(())
     }
 }
 
 fn request_body(request: &ModelRequest, thinking: &Thinking) -> Result<Value, EngineError> {
     let mut messages = Vec::new();
     let mut system = Vec::new();
-    for message in &request.messages {
+    for (index, message) in request.messages.iter().enumerate() {
         if message.role == Role::System {
             system.push(message.content.as_str());
             continue;
         }
         if message.role == Role::Assistant && !message.tool_calls.is_empty() {
-            if let Some(turn) = thinking
-                .turns
-                .iter()
-                .find(|turn| turn.calls == message.tool_calls)
-            {
+            if let Some(turn) = thinking.turns.iter().rev().find(|turn| {
+                turn.model == request.model
+                    && turn.prefix == request.messages[..index]
+                    && turn.calls == message.tool_calls
+                    && turn.assistant_text == message.content
+            }) {
                 insert_blocks(&mut messages, "assistant", turn.blocks.clone());
                 continue;
             }
@@ -192,21 +221,33 @@ impl Provider for Anthropic {
         request: &ModelRequest,
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
+        self.stream_in_run(request, &mut ProviderRunState::default(), emit)
+            .await
+    }
+
+    async fn stream_in_run(
+        &self,
+        request: &ModelRequest,
+        state: &mut ProviderRunState,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
         check_model(&request.model)?;
-        let body = {
-            let thinking = self.thinking.lock().map_err(|_| invalid_request())?;
-            request_body(request, &thinking)?
-        };
+        let thinking = state.state::<Thinking>()?;
+        let body = request_body(request, thinking)?;
+        let mut text = String::new();
+        let mut filter = PublicText::default();
         let mut events = Events::default();
         self.vendor
-            .sse("v1/messages", &body, |bytes| events.accept(bytes, emit))
+            .sse("v1/messages", &body, |bytes| {
+                events.accept(bytes, &mut |ModelDelta::Text(fragment)| {
+                    text.push_str(&filter.push(&fragment));
+                    emit(ModelDelta::Text(fragment))
+                })
+            })
             .await?;
-        let (turn, thinking) = events.finish()?;
-        if let Some(thinking) = thinking {
-            self.thinking
-                .lock()
-                .map_err(|_| invalid_request())?
-                .record(thinking);
+        let (turn, blocks) = events.finish()?;
+        if let Some(blocks) = blocks {
+            thinking.record(request, &turn.tool_calls, text, blocks)?;
         }
         Ok(turn)
     }
@@ -429,7 +470,7 @@ impl Events {
         Ok(false)
     }
 
-    fn finish(self) -> Result<(TurnEnd, Option<PrivateTurn>), EngineError> {
+    fn finish(self) -> Result<(TurnEnd, Option<Vec<Value>>), EngineError> {
         if !self.terminal {
             return Err(invalid_stream());
         }
@@ -450,24 +491,7 @@ impl Events {
             }
             _ => return Err(invalid_stream()),
         }
-        let thinking = if self.has_thinking && !self.calls.is_empty() {
-            let bytes = serde_json::to_vec(&self.blocks)
-                .map_err(|_| invalid_stream())?
-                .len();
-            if bytes > MAX_PRIVATE_BYTES {
-                return Err(EngineError::new(
-                    "provider_limit",
-                    "Anthropic continuation exceeded its private byte limit.",
-                ));
-            }
-            Some(PrivateTurn {
-                calls: self.calls.clone(),
-                blocks: self.blocks,
-                bytes,
-            })
-        } else {
-            None
-        };
+        let thinking = (self.has_thinking && !self.calls.is_empty()).then_some(self.blocks);
         Ok((
             TurnEnd {
                 tool_calls: self.calls,
@@ -535,8 +559,9 @@ mod tests {
         let anthropic = Anthropic::connect(&origin, "synthetic-fixture").unwrap();
         assert_eq!(anthropic.models().await.unwrap(), ["claude-fixture"]);
         let mut request = model("claude-fixture");
+        let mut state = ProviderRunState::default();
         let first = anthropic
-            .stream(&request, &mut |ModelDelta::Text(text)| {
+            .stream_in_run(&request, &mut state, &mut |ModelDelta::Text(text)| {
                 assert_eq!(text, "Checking.");
                 seen.send(()).unwrap();
                 Ok(())
@@ -554,7 +579,7 @@ mod tests {
         history(&mut request, first.tool_calls.into_iter().next().unwrap());
         let mut public = String::new();
         let second = anthropic
-            .stream(&request, &mut |ModelDelta::Text(text)| {
+            .stream_in_run(&request, &mut state, &mut |ModelDelta::Text(text)| {
                 public.push_str(&text);
                 Ok(())
             })
@@ -583,6 +608,96 @@ mod tests {
         assert_eq!(
             requests[2].body["messages"][1]["content"][0],
             json!({"type":"thinking","thinking":"private","signature":"opaque"})
+        );
+    }
+
+    #[tokio::test]
+    async fn repeated_tool_ids_cannot_share_anthropic_thinking_across_runs() {
+        fn signed(signature: &str) -> String {
+            [
+                start(),
+                event(json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"private thought"}})),
+                event(json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":signature}})),
+                event(json!({"type":"content_block_stop","index":0})),
+                event(json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":"Checking."}})),
+                event(json!({"type":"content_block_stop","index":1})),
+                event(json!({"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"repeated-call","name":"double","input":{"value":2}}})),
+                event(json!({"type":"content_block_stop","index":2})),
+                finish("tool_use"),
+            ].concat()
+        }
+        let final_response = [
+            start(),
+            event(json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":"Four."}})),
+            event(json!({"type":"content_block_stop","index":0})),
+            finish("end_turn")
+        ].concat();
+        let (origin, server) = fixture(vec![
+            response("200 OK", "text/event-stream", signed("signature-first")),
+            response("200 OK", "text/event-stream", signed("signature-second")),
+            response("200 OK", "text/event-stream", final_response.clone()),
+            response("200 OK", "text/event-stream", final_response.clone()),
+            response("200 OK", "text/event-stream", final_response),
+        ]);
+        let anthropic = Anthropic::connect(&origin, "synthetic-fixture").unwrap();
+        let mut a = model("claude-fixture");
+        let mut b = a.clone();
+        let (mut state_a, mut state_b) = (ProviderRunState::default(), ProviderRunState::default());
+        let mut emit_a = |ModelDelta::Text(text): ModelDelta| {
+            assert_eq!(text, "Checking.");
+            Ok(())
+        };
+        let mut emit_b = emit_a;
+        let (first_a, first_b) = tokio::join!(
+            anthropic.stream_in_run(&a, &mut state_a, &mut emit_a),
+            anthropic.stream_in_run(&b, &mut state_b, &mut emit_b),
+        );
+        history(&mut a, first_a.unwrap().tool_calls.remove(0));
+        history(&mut b, first_b.unwrap().tool_calls.remove(0));
+        assert_eq!(a.messages, b.messages);
+        let signature = |state: &mut ProviderRunState| {
+            state.state::<Thinking>().unwrap().turns[0].blocks[0]["signature"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let (signature_a, signature_b) = (signature(&mut state_a), signature(&mut state_b));
+        assert_ne!(signature_a, signature_b);
+
+        let mut altered = a.clone();
+        altered.messages[1].content = "New context".into();
+        let a_state = state_a.state::<Thinking>().unwrap();
+        assert!(!request_body(&altered, a_state)
+            .unwrap()
+            .to_string()
+            .contains("signature"));
+        altered.messages[1] = a.messages[1].clone();
+        altered.messages[2].content = "Different public assistant text".into();
+        assert!(!request_body(&altered, a_state)
+            .unwrap()
+            .to_string()
+            .contains("signature"));
+
+        for (request, state) in [(&a, &mut state_a), (&b, &mut state_b)] {
+            anthropic
+                .stream_in_run(request, state, &mut |_| Ok(()))
+                .await
+                .unwrap();
+        }
+        anthropic.stream(&a, &mut |_| Ok(())).await.unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(
+            requests[2].body["messages"][1]["content"][0]["signature"],
+            signature_a
+        );
+        assert_eq!(
+            requests[3].body["messages"][1]["content"][0]["signature"],
+            signature_b
+        );
+        assert!(!requests[4].body.to_string().contains("private thought"));
+        assert_eq!(
+            requests[4].body["messages"][2]["content"][0]["tool_use_id"],
+            "repeated-call"
         );
     }
 
