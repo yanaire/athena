@@ -654,8 +654,10 @@ test('Native publication actions bind measurements, mission approval, writing an
   const bots = [['chief','overall'],['engineering-bot','mission'],['data-analyst','worker'],['research-verifier','reviewer'],['paper-explorer','worker']].map(([id,role])=>({project:projectId,id,name:id,role,enabled:true,revision:1}));
   let workflowBots;
   let selected = sessionId, changes = 0, timeoutSeconds = 45, maxTokens = 1024;
+  const executionScope = () => ({lead:null,members:(workflowBots || bots).filter(b=>b.id!=='chief').map(b=>({botId:b.id,revision:b.revision})),
+    allowDelegation:true,timeoutSeconds,maxTokens,costLimit:'local_only'});
   const result = win.AthenaNativeResults.mount(host,{
-    getContext:() => ({projectId,sessionId:selected,bots,workflowBots,capabilities,timeoutSeconds,maxTokens}),failure:e=>e.message,onCommitted:()=>changes++,
+    getContext:() => ({projectId,sessionId:selected,bots,workflowBots,capabilities,timeoutSeconds,maxTokens,executionScope}),failure:e=>e.message,onCommitted:()=>changes++,
     invoke:async (name,args) => {
       calls.push({name,args});
       if (name === 'publication_list') return {editions:catalog.map(([r])=>r)};
@@ -664,6 +666,7 @@ test('Native publication actions bind measurements, mission approval, writing an
         return {receipt,text:typeof body === 'string' ? body : JSON.stringify(body),truncated:false};
       }
       assert.equal(args.projectId,projectId); assert.equal(args.sessionId,sessionId);
+      assert.deepEqual(args.scope,executionScope());
       if (name === 'numeric_mission' || name === 'paper_write') {
         assert.equal(args.timeoutSeconds,timeoutSeconds);
         assert.equal(args.maxTokens,maxTokens);
@@ -773,4 +776,148 @@ test('workflow continuation requires the exact edition and keeps the originating
     assert.equal(follow(invalid).artifacts[2].next,undefined);
   }
   assert.equal(follow(next,'run.cancelled').artifacts.length,2);
+});
+
+test('research task lifecycle binds producer identities, revisions and project publications across replay', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const projector = () => win.AthenaEngineAdapter.createNativeV1Projector({projectId:'p',sessionId:'sess-m1-001'});
+  const receipt = {project:'p',name:'emg-metrics.json',version:1,sha256:'a'.repeat(64),size:3,media_type:'application/json',session:null,run:null};
+  const analyst = {operation:'emg_analysis',botId:'analyst',botRevision:2,sessionId:'analysis-session',runId:'analysis-run',taskId:'analysis-task',delegated:true};
+  const lead = {operation:'literature_search',botId:'chief',botRevision:1,sessionId:'sess-m1-001',runId:'run-m1-001',taskId:'literature-task',delegated:false};
+  const journal = [
+    makeEvent(1,'run.started',{message:'EMG and relevant literature'}),
+    makeEvent(2,'workflow.started',{stage:'emg_analysis',source:receipt}),
+    makeEvent(3,'workflow.task_started',analyst),
+    makeEvent(4,'workflow.task_started',lead),
+    makeEvent(5,'workflow.task_completed',{...analyst,editions:[receipt]}),
+    makeEvent(6,'workflow.task_failed',{...lead,code:'paper_source_unavailable'}),
+    makeEvent(7,'run.completed',{workflowReceipt:{editions:[receipt]}})
+  ];
+  const p = projector();
+  journal.slice(0,3).forEach(event => assert.equal(p.apply(event).applied,true));
+  assert.equal(p.apply(journal[5]).reason,'gap');
+  assert.equal(p.getState().tasks.length,2);
+  journal.slice(3).forEach(event => assert.equal(p.apply(event).applied,true));
+  assert.equal(p.apply(journal[4]).reason,'duplicate');
+  const state = p.getState();
+  const [direct,worker,lookup] = state.tasks;
+  assert.equal(direct.status,'succeeded');
+  assert.equal(worker.status,'succeeded');
+  assert.equal(worker.parentTaskId,direct.id);
+  assert.equal(worker.botId,'analyst');
+  assert.equal(worker.editions[0].sha256,receipt.sha256);
+  assert.equal(worker.terminalSeq,5);
+  assert.equal(lookup.status,'failed');
+  assert.equal(lookup.delegated,false);
+  assert.equal(lookup.errorCode,'paper_source_unavailable');
+  assert.equal(state.messages.length,1);
+  assert.equal(state.teamResults.length,0);
+  assert.equal(state.artifacts.length,1);
+  const replayed = projector();
+  journal.forEach(event => replayed.apply(event));
+  assert.deepEqual(JSON.parse(JSON.stringify(replayed.getState().tasks)),JSON.parse(JSON.stringify(state.tasks)));
+
+  const bad = projector();
+  let seq = 0;
+  const apply = (kind,payload) => bad.apply(makeEvent(++seq,kind,payload));
+  apply('run.started',{message:'EMG'});
+  assert.equal(apply('workflow.task_started',analyst).applied,false);
+  apply('workflow.started',{stage:'emg_analysis',source:receipt});
+  assert.equal(apply('workflow.task_started',{...analyst,delegated:false}).applied,false);
+  assert.equal(apply('workflow.task_started',{...analyst,sessionId:lead.sessionId}).applied,false);
+  assert.equal(apply('workflow.task_started',{...lead,botId:'analyst'}).applied,false);
+  assert.equal(apply('workflow.task_started',analyst).applied,true);
+  assert.equal(apply('workflow.task_started',{...analyst,taskId:'other'}).applied,false);
+  assert.equal(apply('workflow.task_started',{...analyst,operation:'literature_search',taskId:'other'}).applied,false);
+  for (const change of [{botId:'another'}, {botRevision:1}, {sessionId:'foreign'}, {runId:'wrong'}, {taskId:'another'},
+    {editions:[{...receipt,project:'foreign'}]}, {editions:[{...receipt,sha256:'invalid'}]},
+    {editions:[{...receipt,run:'foreign'}]}, {editions:[]}, {editions:[receipt,receipt]}]) {
+    assert.equal(apply('workflow.task_completed',{...analyst,editions:[receipt],...change}).applied,false);
+  }
+  assert.equal(apply('workflow.task_failed',{...analyst,code:'unexpected private detail'}).applied,false);
+  assert.equal(apply('workflow.task_cancelled',{...analyst,code:'cancelled'}).applied,true);
+  assert.equal(apply('workflow.task_completed',{...analyst,editions:[receipt]}).applied,false);
+  assert.equal(apply('workflow.task_started',lead).applied,true);
+  apply('run.interrupted',{reason:'writer_lost'});
+  assert.equal(bad.getState().tasks[1].status,'cancelled');
+  assert.equal(bad.getState().tasks[2].status,'unreported');
+  assert.equal(bad.getState().artifacts.length,0);
+});
+
+test('actual Rust EMG registry, measured editions and cancelled literature task replay into the native Inspector', () => {
+  const win = createWindow();
+  loadScript(win,'ui/engine-adapter.js');
+  const events = JSON.parse(fs.readFileSync(path.join(UI_ROOT,'../../docs/integration/evidence/emg-delegated-tool-events.json'),'utf8'));
+  const p = win.AthenaEngineAdapter.createNativeV1Projector({projectId:'p',sessionId:'s'});
+  for (const event of events) assert.equal(p.apply(event).applied,true);
+  const state = p.getState();
+  assert.equal(state.tasks.length,3);
+  const [,analysis,literature] = state.tasks;
+  assert.equal(analysis.status,'succeeded');
+  assert.equal(analysis.editions.length,5);
+  assert.equal(analysis.botId,'data-analyst');
+  assert.equal(analysis.editions.find(receipt => receipt.name === 'emg-condition-rms.svg').sha256,'c9cce74f7ef596feeafa47f4fa9acc307498f52576b48f6bc67cbc7d9460f5b6');
+  assert.equal(literature.status,'cancelled');
+  assert.equal(literature.botId,'paper-explorer');
+  assert.equal(literature.editions.length,0);
+  assert.equal(state.messages.at(-1).role,'status');
+  assert.equal(state.messages.at(-1).speakerBotId,null);
+  assert.equal(state.messages.some(entry => entry.speakerBotId === literature.botId || entry.speakerBotId === analysis.botId),false);
+});
+
+test('manuscript model stages bind real child sessions and keep editorial disposition distinct from successful execution', () => {
+  const win = createWindow();
+  loadScript(win,'ui/engine-adapter.js');
+  const p = win.AthenaEngineAdapter.createNativeV1Projector({projectId:'p',sessionId:'sess-m1-001'});
+  const plan = {name:'experiment-plan.json',version:1,sha256:'a'.repeat(64)};
+  const lead = {operation:'paper_outline',botId:'chief',botRevision:1,sessionId:'outline-s',runId:'outline-r',taskId:'outline-task',delegated:false};
+  const review = {operation:'paper_review',botId:'research-verifier',botRevision:3,sessionId:'review-s',runId:'review-r',taskId:'review-task',delegated:true};
+  const revision = {...review,operation:'paper_review_revision',sessionId:'revision-s',runId:'revision-r',taskId:'revision-task'};
+  const edition = task => ({project:'p',name:task.operation+'.txt',version:1,sha256:'f'.repeat(64),size:6,media_type:'text/plain',run:task.runId,session:task.sessionId});
+  const actors = [{id:'research-verifier',revision:3,name:'Research Verifier'}];
+  let seq = 0;
+  const apply = (kind,payload) => p.apply(makeEvent(++seq,kind,payload)).applied;
+  apply('run.started',{message:'Draft a paper.'});
+  assert.equal(apply('workflow.started',{stage:'paper_writing',source:plan}),true);
+  assert.equal(apply('workflow.task_started',{...lead,operation:'emg_analysis'}),false);
+  assert.equal(apply('workflow.task_started',{...lead,runId:'run-m1-001',sessionId:'sess-m1-001'}),false);
+  assert.equal(apply('workflow.task_started',lead),true);
+  assert.equal(apply('workflow.task_completed',{...lead,editions:[edition(lead)]}),true);
+  assert.equal(apply('workflow.task_started',{...review,inputEditions:[{...edition(lead),sha256:'a'.repeat(64)}]}),false);
+  assert.equal(apply('workflow.task_started',{...review,inputEditions:[{...edition(lead),project:'foreign'}]}),false);
+  assert.equal(apply('workflow.task_started',{...review,inputEditions:[edition(lead)]}),true);
+  assert.equal(apply('workflow.task_completed',{...review,editions:[edition(review)],editorialStatus:'accepted'}),false);
+  assert.equal(apply('workflow.task_completed',{...review,editions:[edition(lead)],editorialStatus:'rejected'}),false);
+  assert.equal(apply('workflow.task_completed',{...review,editions:[edition(review)],editorialStatus:'rejected'}),true);
+  assert.equal(apply('workflow.task_started',{...revision,inputEditions:[edition(lead),edition(review)]}),true);
+  assert.equal(apply('workflow.task_completed',{...revision,editions:[edition(revision)],editorialStatus:'human_review_required'}),true);
+  const [,outline,initial,final] = p.getState().tasks;
+  assert.deepEqual([...initial.dependencies],[lead.taskId]);
+  assert.deepEqual([...final.dependencies],[lead.taskId,review.taskId]);
+  assert.equal(win.AthenaEngineAdapter.describeWorkflowTask(outline,actors).participants,'Chief');
+  assert.equal(win.AthenaEngineAdapter.describeWorkflowTask(initial,actors).status,'Completed · Draft rejected');
+  assert.equal(win.AthenaEngineAdapter.describeWorkflowTask(final,actors).status,'Completed · Human review required');
+  assert.equal(win.AthenaEngineAdapter.describeWorkflowTask(final,actors).title,'Revised manuscript review');
+  assert.equal(p.getState().messages.length,1);
+});
+
+test('reopened native manuscript journal projects each actual producer, dependency and rejected review', () => {
+  const win = createWindow();
+  loadScript(win,'ui/engine-adapter.js');
+  const events = JSON.parse(fs.readFileSync(path.join(UI_ROOT,'../../docs/integration/evidence/manuscript-stage-events.json'),'utf8'));
+  const p = win.AthenaEngineAdapter.createNativeV1Projector({projectId:'study',sessionId:'study-chat'});
+  for (const event of events) assert.equal(p.apply(event).applied,true,event.kind);
+  const tasks = p.getState().tasks.filter(task => task.operation);
+  assert.equal(tasks.length,8);
+  assert.deepEqual(Array.from(tasks,task => task.dependencies.length),[0,1,2,3,3,2,3,2]);
+  for (const task of tasks) {
+    assert.equal(task.status,'succeeded');
+    assert.ok(task.editions.every(file => file.session === task.workerSessionId && file.run === task.workerRunId));
+  }
+  const review = tasks.find(task => task.operation === 'paper_review');
+  const revision = tasks.find(task => task.operation === 'paper_revision');
+  assert.ok(revision.dependencies.includes(review.id));
+  assert.equal(tasks.at(-1).editorialStatus,'rejected');
+  assert.equal(review.editorialStatus,'rejected');
 });

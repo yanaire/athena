@@ -27,9 +27,10 @@
     const command = async (key, args) => {
       if (!isCurrent()) throw new Error('The selected project, conversation or edition changed.');
       try {
+        const {executionScope,timeoutSeconds,maxTokens} = getContext();
         const payload = {projectId, sessionId, ...args};
+        if (executionScope) payload.scope = executionScope();
         if (key === 'numeric_mission' || key === 'paper_write') {
-          const {timeoutSeconds,maxTokens} = getContext();
           if (timeoutSeconds != null) payload.timeoutSeconds = timeoutSeconds;
           if (maxTokens != null) payload.maxTokens = maxTokens;
         }
@@ -125,22 +126,27 @@
       if (!Number.isFinite(value) || value < min || value > max) throw new Error('Enter a valid ' + label + '.');
       return value;
     }
-    function picker(label, accepts, limit) {
+    function picker(label, accepts, limit, selected = []) {
       const list = make('fieldset'), controls = make('div');
       list.append(make('legend',label));
       card.append(list, controls);
       let after = null;
       const choices = [];
+      function add(item, checked) {
+        if (!valid(item) || !accepts(item) || choices.some(entry => samePin(entry.item,item))) return;
+        const checkbox = make('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = checked;
+        field(title(item),checkbox,list);
+        choices.push({item,checkbox});
+      }
+      selected.forEach(item=>add(item,true));
       const load = button('Load project editions', async () => {
         const page = await invoke('publication_list',{projectId, after});
         if (!isCurrent()) return;
         if (!Array.isArray(page?.editions) || page.editions.length > 32 || !page.editions.every(valid))
           throw new Error('Invalid publication page.');
-        for (const item of page.editions.filter(accepts)) {
-          if (choices.some(entry => samePin(entry.item,item))) continue;
-          const checkbox = make('input'); checkbox.type = 'checkbox';
-          field(title(item),checkbox,list); choices.push({item,checkbox});
-        }
+        for (const item of page.editions) add(item,false);
         after = page.nextAfter || null;
         load.hidden = !after;
         if (after) load.textContent = 'Load more project editions';
@@ -276,7 +282,7 @@
       const name = input('Manuscript title'), planner = people('Planner',['overall','mission'],'chief'), writer = people('Writer',['worker'],'paper-explorer'), reviewer = people('Reviewer',['reviewer'],'research-verifier');
       const plotter = people('Figure author',['worker'],null,{optional:true,exclude:()=>writer.value});
       const sources = picker('Source editions (up to eight)', e => e.media_type === 'application/json' && e.name.startsWith('discovery-') ||
-        ['text/plain','text/markdown'].includes(e.media_type),8);
+        ['text/plain','text/markdown'].includes(e.media_type),8,context.studySources?.(receipt,context.userGoal) || []);
       const revise = input('Revise once after a rejected review','checkbox');
       button('Write and review manuscript',async () => {
         plotter.refreshActors();

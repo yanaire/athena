@@ -99,7 +99,12 @@
       const article = document.createElement(entry.kind === 'handoff' ? 'details' : entry.kind === 'tool' ? 'div' : 'article');
       article.className = entry.kind === 'tool' ? 'ac-stream-tool' : 'ac-pi-history-message ac-stream-message';
       article.dataset.streamKey = entry.key;
-      if (entry.kind === 'edition') {
+      if (entry.kind === 'workflow-task') {
+        article.className = 'ac-stream-workflow-task';
+        article.setAttribute('aria-label','Research task');
+        article.append(document.createElement('strong'),document.createElement('div'));
+        article.lastElementChild.className = 'art-mini-meta';
+      } else if (entry.kind === 'edition') {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.streamEdition = entry.key;
@@ -126,6 +131,8 @@
         if (entry.archived) {
           article.dataset.piArchive = '';
           label.textContent = entry.role === 'user' ? 'User' : 'Pi assistant';
+        } else if (entry.role === 'status') {
+          label.textContent = 'Run outcome';
         } else if (entry.botRequest) {
           label.textContent = 'Bot request';
         } else if (entry.speakerBotId && entry.speakerBotId !== 'chief') {
@@ -292,6 +299,12 @@
         const node = nodes.get(entry.key) || makeNode(entry);
         assign(node, entry.athena);
         if (entry.speakerBotId) node.dataset.botId = entry.speakerBotId;
+        if (entry.kind === 'workflow-task') {
+          node.dataset.botId = entry.botId;
+          node.firstElementChild.textContent = entry.participants;
+          node.lastElementChild.textContent = entry.title + ' · ' + entry.status;
+          continue;
+        }
         if (entry.kind === 'edition') continue;
         if (entry.kind === 'tool') {
           const row = view.getToolElement(entry.toolId);
@@ -457,14 +470,24 @@
         botRequest: message.role === 'user' && message.botId !== 'chief',
         partial: message.partial, order: message.seq, athena: owner(message)
       }));
+      const operationEditions = [];
+      for (const task of snapshot.tasks || []) {
+        if (!task.operation) continue;
+        const activity = window.AthenaEngineAdapter?.describeWorkflowTask(task,snapshot.bots || []);
+        if (!activity) continue;
+        entries.push({key:'workflow-task:' + JSON.stringify([task.runId,task.id]), kind:'workflow-task', ...activity,
+          order:task.seq, botId:task.botId, athena:{runId:task.runId,taskId:task.id,attemptId:task.workerRunId}});
+        for (const receipt of task.editions) operationEditions.push({receipt,runId:task.runId,taskId:task.id,seq:task.terminalSeq});
+      }
       if (options.onOpenEdition) {
         const editionKeys = new Set();
-        for (const item of snapshot.artifacts || []) {
+        for (const item of [...(snapshot.artifacts || []), ...operationEditions]) {
           if (!window.AthenaNativeResults?.validEdition(item.receipt, snapshot.projectId) || !item.runId || !Number.isSafeInteger(item.seq)) continue;
           const { name, version, sha256 } = item.receipt;
-          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256,item.actionLabel || '']);
-          if (editionKeys.has(key)) continue;
-          editionKeys.add(key);
+          const identity = JSON.stringify([item.runId, name, version, sha256]);
+          if (editionKeys.has(identity)) continue;
+          editionKeys.add(identity);
+          const key = 'edition:' + identity + ':' + (item.actionLabel || '');
           entries.push({ key, kind: 'edition', receipt: item.receipt, actionLabel:item.actionLabel, order: item.seq, athena: owner(item) });
         }
       }

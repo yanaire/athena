@@ -353,6 +353,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     'run.started',
     'skill.loaded',
     'workflow.started',
+    'workflow.task_started',
+    'workflow.task_completed',
+    'workflow.task_failed',
+    'workflow.task_cancelled',
     'model.requested',
     'model.text_delta',
     'tool.started',
@@ -522,15 +526,102 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     ['continue_manuscript', /^mission-[a-f0-9-]{36}-[1-4]-checkpoint\.json$/], ['review_manuscript', /^paper-[a-f0-9-]{36}-receipt\.json$/],
   ]);
 
+  const sameEdition = (a,b) => ['project','name','version','sha256','size','media_type','session','run']
+    .every(key => (a[key] ?? null) === (b[key] ?? null));
+
   function nextForEdition(next, receipt) {
     if (!continuationNames.get(next?.kind)?.test(receipt.name) || receipt.media_type !== 'application/json') return null;
     const target = next.receipt;
-    if (!publicationInProject(target,receipt.project) ||
-      ['name','version','sha256','size','media_type','session','run'].some(key => (target[key] ?? null) !== (receipt[key] ?? null))) return null;
+    if (!publicationInProject(target,receipt.project) || !sameEdition(target,receipt)) return null;
     if (next.analysis != null && (next.kind !== 'continue_manuscript' ||
       !publicationInProject(next.analysis,receipt.project) || next.analysis.name !== 'emg-metrics.json' ||
       next.analysis.media_type !== 'application/json')) return null;
     return {kind:next.kind, receipt:{...receipt}, ...(next.analysis ? {analysis:{...next.analysis}} : {})};
+  }
+
+  const studyOperations = {emg_analysis:'EMG analysis', literature_search:'Literature search'};
+  const paperOperations = {
+    paper_outline:'Manuscript outline', paper_plot:'Figure preparation', paper_literature:'Literature synthesis',
+    paper_draft:'Manuscript draft', paper_refine:'Manuscript refinement', paper_review:'Manuscript review',
+    paper_revision:'Manuscript revision', paper_review_revision:'Revised manuscript review'
+  };
+  const operationGroups = new Map([['emg_analysis',studyOperations], ['paper_writing',paperOperations]]);
+  const reviewDecisions = new Map([['rejected','Draft rejected'],['human_review_required','Human review required']]);
+  const workflowTerminal = new Map([
+    ['workflow.task_completed', 'succeeded'], ['workflow.task_failed', 'failed'], ['workflow.task_cancelled', 'cancelled']
+  ]);
+
+  function describeWorkflowTask(task, bots) {
+    const title = task.title;
+    if (!title) return null;
+    const statuses = {running:'Running', succeeded:'Completed', failed:'Failed', cancelled:'Cancelled', unreported:'No terminal receipt'};
+    const status = statuses[task.status];
+    if (!status) return null;
+    const name = (id,revision) => bots.find(bot => bot.id === id && (!revision || bot.revision === revision))?.name ||
+      (id === 'chief' ? 'Chief' : 'Research bot');
+    const actor = name(task.botId,task.botRevision);
+    const participants = task.delegated ? name(task.leadBotId) + ' → ' + actor : actor;
+    return {title, status:reviewDecisions.has(task.editorialStatus) ? status + ' · ' + reviewDecisions.get(task.editorialStatus) : status, participants};
+  }
+
+  function applyWorkflowTask(run, event, projectId) {
+    const p = event.payload;
+    const operations = operationGroups.get(run.workflow);
+    if (!operations || !projectId || !Object.hasOwn(operations,p.operation) || !isRound(p.botRevision) ||
+        ![p.taskId, p.botId, p.runId, p.sessionId].every(id => hasId(id) && botIdPattern.test(id)) ||
+        p.taskId === run.taskId || typeof p.delegated !== 'boolean') return 'invalid_workflow_task';
+    const detached = p.delegated || run.workflow === 'paper_writing';
+    if (p.delegated !== (p.botId !== run.botId) || detached !== (p.runId !== event.run_id) ||
+        detached !== (p.sessionId !== event.session_id)) return 'invalid_workflow_task_scope';
+
+    const task = run.workflowTasks.get(p.taskId);
+    if (event.kind === 'workflow.task_started') {
+      if (task || [...run.workflowTasks.values()].some(other => other.operation === p.operation ||
+          (detached && (other.workerRunId === p.runId || other.workerSessionId === p.sessionId)))) {
+        return 'duplicate_workflow_task';
+      }
+      const dependencies = new Set();
+      if (p.inputEditions !== undefined) {
+        if (run.workflow !== 'paper_writing' || !Array.isArray(p.inputEditions) || p.inputEditions.length > 32) return 'invalid_workflow_inputs';
+        for (const input of p.inputEditions) {
+          if (!publicationInProject(input,projectId)) return 'invalid_workflow_inputs';
+          const producer = [...run.workflowTasks.values()].find(prior =>
+            prior.status === 'succeeded' && prior.editions.some(edition => sameEdition(edition,input)));
+          if (!producer) return 'unmatched_workflow_input';
+          dependencies.add(producer.id);
+        }
+      }
+      run.workflowTasks.set(p.taskId, {
+        id:p.taskId, runId:run.runId, parentTaskId:run.taskId, leadBotId:run.botId, botId:p.botId, botRevision:p.botRevision,
+        workerSessionId:p.sessionId, workerRunId:p.runId, operation:p.operation, delegated:p.delegated,
+        title:operations[p.operation], seq:event.seq, status:'running', editions:[], dependencies:[...dependencies]
+      });
+      return null;
+    }
+    if (!task || task.status !== 'running' || task.botId !== p.botId || task.botRevision !== p.botRevision ||
+        task.workerSessionId !== p.sessionId || task.workerRunId !== p.runId || task.delegated !== p.delegated ||
+        task.operation !== p.operation) return 'unmatched_workflow_task';
+    if (event.kind === 'workflow.task_completed') {
+      const isPaper = run.workflow === 'paper_writing';
+      const isReview = p.operation === 'paper_review' || p.operation === 'paper_review_revision';
+      if (isReview && !reviewDecisions.has(p.editorialStatus)) return 'invalid_editorial_status';
+      const editions = p.editions;
+      if (!Array.isArray(editions) || !editions.length || editions.length > 32 ||
+          !editions.every(receipt => publicationInProject(receipt,projectId) &&
+            receipt.session === (isPaper ? p.sessionId : null) && receipt.run === (isPaper ? p.runId : null)) ||
+          new Set(editions.map(receipt => JSON.stringify([receipt.name, receipt.version]))).size !== editions.length) {
+        return 'invalid_workflow_publications';
+      }
+      if (isReview) task.editorialStatus = p.editorialStatus;
+      task.editions = editions.map(({project,name,version,sha256,size,media_type,run,session}) =>
+        ({project,name,version,sha256,size,media_type,run,session}));
+    } else {
+      if (typeof p.code !== 'string' || !/^[a-z0-9_]{1,80}$/.test(p.code)) return 'invalid_workflow_task_error';
+      task.errorCode = p.code;
+    }
+    task.status = workflowTerminal.get(event.kind);
+    task.terminalSeq = event.seq;
+    return null;
   }
 
   function teamMembers(receipt) {
@@ -626,7 +717,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         runs.set(runId, {
           runId, taskId, botId: event.bot_id, status: 'running', mode: 'single',
           goal: sanitizePublicText(prompt).slice(0, 180),
-          rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
+          workflowTasks: new Map(), rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
         messages.push({
@@ -646,10 +737,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       if (event.kind === 'workflow.started') {
         const source = payload.source;
-        if (payload.stage !== 'emg_analysis' || !validPublicationPin(source)) return reject(event,'invalid_workflow_start');
+        if (run.workflow || !operationGroups.has(payload.stage) || !validPublicationPin(source) || (source.project != null && source.project !== projectId)) return reject(event,'invalid_workflow_start');
+        run.workflow = payload.stage;
         const prompt = messages.find(item => item.role === 'user' && item.runId === runId);
-        if (prompt) prompt.workflow = {stage:'emg_analysis', source:{name:source.name,version:source.version,sha256:source.sha256}};
+        if (prompt) prompt.workflow = {stage:payload.stage, source:{name:source.name,version:source.version,sha256:source.sha256}};
         return {applied:true,seq:event.seq};
+      }
+      if (event.kind.startsWith('workflow.task_')) {
+        const error = applyWorkflowTask(run, event, projectId);
+        return error ? reject(event,error) : {applied:true,seq:event.seq};
       }
       if (!event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
       if (event.kind.startsWith('tool.') && (!hasId(payload.id) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
@@ -742,7 +838,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           }
           if (typeof payload.summary === 'string' && (editions || run.status !== 'succeeded')) {
             const text = sanitizePublicText(payload.summary);
-            if (text.trim()) messages.push({ id: 'native-outcome-' + runId, role: 'assistant', speakerBotId: run.botId,
+            if (text.trim()) messages.push({ id: 'native-outcome-' + runId, role: 'status', speakerBotId: null,
               runId, taskId, seq: event.seq, text, partial: false });
           }
           if (run.status === 'succeeded') {
@@ -751,6 +847,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           } else {
             if (run.status === 'interrupted') run.interruptedReason = hasId(payload.reason) ? payload.reason : 'writer_lost';
             else run.errorCode = hasId(payload.code) ? payload.code : run.status;
+          }
+          for (const task of run.workflowTasks.values()) {
+            if (task.status === 'running') task.status = 'unreported';
           }
           for (const key of run.tools) {
             const tool = tools.get(key);
@@ -787,11 +886,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         engineKind: 'native-m1', dbId, projectId, sessionId, lastAppliedSeq, needsReplayFrom,
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
         runs: runList.map(summarizeRun),
-        tasks: runList.map(run => ({
+        tasks: runList.flatMap(run => [{
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
           title: [...run.tools].some(key => tools.get(key)?.members?.length) ? 'Research team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
           status: run.status, mode: run.mode, dependencies: []
-        })),
+        }, ...[...run.workflowTasks.values()].map(task => ({
+          ...task, dependencies: [...task.dependencies], editions:task.editions.map(receipt => ({...receipt}))
+        }))]),
         messages: messages.filter(message => message.text.trim()).map(message => ({ ...message, text: redactCredentials(message.text) })),
         tools: [...tools.values()].map(tool => ({ ...tool, members: tool.members?.map(member => ({ ...member })) || null })),
         teamResults: [...tools.values()].filter(tool => tool.completedSeq).flatMap(tool => (tool.members || [])
@@ -831,6 +932,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     NATIVE_V1_KINDS,
     resolveCapabilities,
     sanitizePublicText,
+    describeWorkflowTask,
     getBridgeStatus,
     createNativeV1Projector
   });
@@ -2504,7 +2606,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const article = document.createElement(entry.kind === 'handoff' ? 'details' : entry.kind === 'tool' ? 'div' : 'article');
       article.className = entry.kind === 'tool' ? 'ac-stream-tool' : 'ac-pi-history-message ac-stream-message';
       article.dataset.streamKey = entry.key;
-      if (entry.kind === 'edition') {
+      if (entry.kind === 'workflow-task') {
+        article.className = 'ac-stream-workflow-task';
+        article.setAttribute('aria-label','Research task');
+        article.append(document.createElement('strong'),document.createElement('div'));
+        article.lastElementChild.className = 'art-mini-meta';
+      } else if (entry.kind === 'edition') {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.streamEdition = entry.key;
@@ -2531,6 +2638,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (entry.archived) {
           article.dataset.piArchive = '';
           label.textContent = entry.role === 'user' ? 'User' : 'Pi assistant';
+        } else if (entry.role === 'status') {
+          label.textContent = 'Run outcome';
         } else if (entry.botRequest) {
           label.textContent = 'Bot request';
         } else if (entry.speakerBotId && entry.speakerBotId !== 'chief') {
@@ -2697,6 +2806,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const node = nodes.get(entry.key) || makeNode(entry);
         assign(node, entry.athena);
         if (entry.speakerBotId) node.dataset.botId = entry.speakerBotId;
+        if (entry.kind === 'workflow-task') {
+          node.dataset.botId = entry.botId;
+          node.firstElementChild.textContent = entry.participants;
+          node.lastElementChild.textContent = entry.title + ' · ' + entry.status;
+          continue;
+        }
         if (entry.kind === 'edition') continue;
         if (entry.kind === 'tool') {
           const row = view.getToolElement(entry.toolId);
@@ -2862,14 +2977,24 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         botRequest: message.role === 'user' && message.botId !== 'chief',
         partial: message.partial, order: message.seq, athena: owner(message)
       }));
+      const operationEditions = [];
+      for (const task of snapshot.tasks || []) {
+        if (!task.operation) continue;
+        const activity = window.AthenaEngineAdapter?.describeWorkflowTask(task,snapshot.bots || []);
+        if (!activity) continue;
+        entries.push({key:'workflow-task:' + JSON.stringify([task.runId,task.id]), kind:'workflow-task', ...activity,
+          order:task.seq, botId:task.botId, athena:{runId:task.runId,taskId:task.id,attemptId:task.workerRunId}});
+        for (const receipt of task.editions) operationEditions.push({receipt,runId:task.runId,taskId:task.id,seq:task.terminalSeq});
+      }
       if (options.onOpenEdition) {
         const editionKeys = new Set();
-        for (const item of snapshot.artifacts || []) {
+        for (const item of [...(snapshot.artifacts || []), ...operationEditions]) {
           if (!window.AthenaNativeResults?.validEdition(item.receipt, snapshot.projectId) || !item.runId || !Number.isSafeInteger(item.seq)) continue;
           const { name, version, sha256 } = item.receipt;
-          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256,item.actionLabel || '']);
-          if (editionKeys.has(key)) continue;
-          editionKeys.add(key);
+          const identity = JSON.stringify([item.runId, name, version, sha256]);
+          if (editionKeys.has(identity)) continue;
+          editionKeys.add(identity);
+          const key = 'edition:' + identity + ':' + (item.actionLabel || '');
           entries.push({ key, kind: 'edition', receipt: item.receipt, actionLabel:item.actionLabel, order: item.seq, athena: owner(item) });
         }
       }
@@ -3785,12 +3910,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
   function computeBotState(bot, snapshot, caps) {
     const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
-    const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
+    const ownTasks = tasks.filter(task => task.botId === bot.id && (!task.operation || task.botRevision === bot.revision));
+    const actorRun = caps.engineKind === 'native-m1' ? ownTasks.findLast(task => task.status === 'running') || ownTasks.at(-1) : snapshot?.run;
     const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
       if (runStatus === 'running') {
         const workingWithOthers = caps.engineKind === 'native-m1'
-          ? snapshot.tools?.some(tool => tool.runId === actorRun.runId && tool.name === 'delegate_team' && tool.members?.length)
+          ? tasks.some(task => task.runId === actorRun.runId && task.delegated && task.status === 'running') ||
+            snapshot.tools?.some(tool => tool.runId === actorRun.runId && tool.name === 'delegate_team' && tool.members?.length)
           : tasks.some(task => task.parentTaskId && ['queued','running'].includes(task.status));
         return {status:'working', label:workingWithOthers ? 'Coordinating' : 'Running'};
       }
@@ -3805,6 +3932,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const delegated = snapshot?.teamResults?.findLast(member => member.botId === bot.id);
       if (delegated?.state === 'run.completed') return { status: 'done', label: 'Completed' };
       if (delegated) return { status: delegated.state === 'delegated' ? 'waiting' : 'stopped', label: memberStatus(delegated.state) };
+      if (actorRun?.operation && runStatus === 'unreported') return {status:'stopped',label:'No terminal receipt'};
+      if (actorRun?.operation && runStatus === 'succeeded') return {status:'done',label:'Completed'};
       if (runStatus === 'running') return { status: 'working', label: 'Running' };
       if (runStatus === 'failed' || runStatus === 'cancelled' || runStatus === 'interrupted') return { status: 'stopped', label: runStatus === 'failed' ? 'Needs attention' : runStatus === 'cancelled' ? 'Cancelled' : 'Interrupted' };
       if (!bot.enabled) return { status: 'waiting', label: 'Disabled' };
@@ -3988,13 +4117,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       // Deduplicated recent collaboration items from real tasks
       const seenTasks = new Set();
       const collabRows = [];
-      for (const task of tasks) {
+      for (const task of isNative ? tasks.slice().reverse() : tasks) {
         if (!task?.id || seenTasks.has(task.id)) continue;
         seenTasks.add(task.id);
         const owner = caps.engineKind === 'native-m1'
-          ? bots.find(bot => bot.id === task.botId) || (task.botId ? { name: 'Research bot', role: 'researcher' } : BUILTIN_BOTS[0])
+          ? bots.find(bot => bot.id === task.botId && (!task.operation || task.botRevision === bot.revision)) || (task.botId ? { name: 'Research bot', role: 'researcher' } : BUILTIN_BOTS[0])
           : matchBotForTask(task, bots) || { name: task.agentName || task.workerRole || task.role || 'Assigned worker', role: 'worker' };
-        const title = window.AthenaActivityLabels?.task?.(task, tasks, 'Research task') || 'Research task';
+        const title = task.operation ? task.title : window.AthenaActivityLabels?.task?.(task, tasks, 'Research task') || 'Research task';
         const taskArtifacts = artifacts.filter(a => a.taskId === task.id);
         collabRows.push({ task, owner, title, taskArtifacts });
       }
@@ -4041,7 +4170,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           ? '<div class="art-collab-list">' + collabRows.slice(0, 6).map(({ task, owner, title, taskArtifacts }) =>
             '<div class="art-collab-item">'
             + '<span class="art-bot-avatar">' + avatarHTML(owner, task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting', 18) + '</span>'
-            + '<div class="art-collab-copy"><strong>' + esc(owner.name) + '<em class="art-scope-tag">' + (task.parentTaskId ? 'Subagent' : 'Coordinator') + '</em></strong><span>' + esc(title) + '</span>'
+            + '<div class="art-collab-copy"><strong>' + esc(owner.name) + '<em class="art-scope-tag">' + (task.operation ? (task.delegated ? 'Delegated task' : 'Direct task') : task.parentTaskId ? 'Subagent' : 'Coordinator') + '</em></strong><span>' + esc(title) + '</span>'
             + (taskArtifacts.length ? '<div class="art-inline-files">' + taskArtifacts.map(a => '<button type="button" class="art-file-pill cursor-interaction" data-art-artifact="' + esc(a.id) + '" data-art-version="' + esc(a.version || '') + '">' + icon('file-text') + '<span>' + esc(a.file?.name || a.title || 'Result') + '</span></button>').join('') + '</div>' : '')
             + '</div><span class="art-status-pill" data-state="' + (task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting') + '">' + esc(task.status || 'recorded') + '</span></div>'
           ).join('') + '</div>'
@@ -5324,9 +5453,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const command = async (key, args) => {
       if (!isCurrent()) throw new Error('The selected project, conversation or edition changed.');
       try {
+        const {executionScope,timeoutSeconds,maxTokens} = getContext();
         const payload = {projectId, sessionId, ...args};
+        if (executionScope) payload.scope = executionScope();
         if (key === 'numeric_mission' || key === 'paper_write') {
-          const {timeoutSeconds,maxTokens} = getContext();
           if (timeoutSeconds != null) payload.timeoutSeconds = timeoutSeconds;
           if (maxTokens != null) payload.maxTokens = maxTokens;
         }
@@ -5422,22 +5552,27 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (!Number.isFinite(value) || value < min || value > max) throw new Error('Enter a valid ' + label + '.');
       return value;
     }
-    function picker(label, accepts, limit) {
+    function picker(label, accepts, limit, selected = []) {
       const list = make('fieldset'), controls = make('div');
       list.append(make('legend',label));
       card.append(list, controls);
       let after = null;
       const choices = [];
+      function add(item, checked) {
+        if (!valid(item) || !accepts(item) || choices.some(entry => samePin(entry.item,item))) return;
+        const checkbox = make('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = checked;
+        field(title(item),checkbox,list);
+        choices.push({item,checkbox});
+      }
+      selected.forEach(item=>add(item,true));
       const load = button('Load project editions', async () => {
         const page = await invoke('publication_list',{projectId, after});
         if (!isCurrent()) return;
         if (!Array.isArray(page?.editions) || page.editions.length > 32 || !page.editions.every(valid))
           throw new Error('Invalid publication page.');
-        for (const item of page.editions.filter(accepts)) {
-          if (choices.some(entry => samePin(entry.item,item))) continue;
-          const checkbox = make('input'); checkbox.type = 'checkbox';
-          field(title(item),checkbox,list); choices.push({item,checkbox});
-        }
+        for (const item of page.editions) add(item,false);
         after = page.nextAfter || null;
         load.hidden = !after;
         if (after) load.textContent = 'Load more project editions';
@@ -5573,7 +5708,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const name = input('Manuscript title'), planner = people('Planner',['overall','mission'],'chief'), writer = people('Writer',['worker'],'paper-explorer'), reviewer = people('Reviewer',['reviewer'],'research-verifier');
       const plotter = people('Figure author',['worker'],null,{optional:true,exclude:()=>writer.value});
       const sources = picker('Source editions (up to eight)', e => e.media_type === 'application/json' && e.name.startsWith('discovery-') ||
-        ['text/plain','text/markdown'].includes(e.media_type),8);
+        ['text/plain','text/markdown'].includes(e.media_type),8,context.studySources?.(receipt,context.userGoal) || []);
       const revise = input('Revise once after a rejected review','checkbox');
       button('Write and review manuscript',async () => {
         plotter.refreshActors();
@@ -6750,13 +6885,27 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const asksForFreshMeasurements = /첨부|재분석|분석해|분석하|분석하고|\bCSV\b|dataset|analy[sz]e|new measurement/i.test(value);
     return wantsDraft && paper && earlier && !asksForFreshMeasurements;
   }
+  function actorSelectionValid() {
+    const lead = routeBot();
+    return !(lead?.enabled === false || chosenMention && !lead ||
+      binding?.directBot && lead?.id !== binding.directBot);
+  }
+  function executionScope() {
+    const lead = routeBot();
+    const members = teamMode === 'team' ? delegates() : [];
+    if (!actorSelectionValid() || members.some(pin => {
+      const bot = botProfile(pin.botId);
+      return !bot?.enabled || bot.revision !== pin.revision;
+    })) throw Error('A selected research bot changed. Review the team before continuing.');
+    return {lead:lead ? {botId:lead.id,revision:lead.revision} : null, members,
+      allowDelegation:teamMode === 'team',maxTokens,timeoutSeconds,costLimit};
+  }
   const canSend = () => {
     if (!capabilities().streaming || !binding || binding.loading || binding.archive || binding.error || changing) return false;
+    if (!actorSelectionValid()) return false;
     const prompt = q('#ac-prompt-input')?.value || '';
     if (capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
     if (isManuscriptFollowup(prompt) && scopedRouting()) return true;
-    if (routeBot()?.enabled === false || (binding.directBot && routeBot()?.id !== binding.directBot)) return false;
-    if (chosenMention && !routeBot()) return false;
     if (teamMode === 'team' && (!scopedRouting() || delegates().length)) return !teamIssue();
     const target = routeBot();
     const model = modelFor(target);
@@ -7422,6 +7571,20 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return binding && window.AthenaNativeResults.validEdition(receipt,binding.projectId) ?
       researchSteps(latest()).get(researchKey(receipt)) : null;
   }
+  function studySources(checkpoint, goal) {
+    const state = latest(), matches = state.artifacts.filter(item =>
+      item.next?.kind === 'continue_manuscript' && researchKey(item.receipt) === researchKey(checkpoint));
+    const analyses = new Set(matches.filter(item=>item.next.analysis).map(item=>researchKey(item.next.analysis)));
+    if (analyses.size !== 1) return [];
+    const origins = new Set(state.artifacts.filter(item => item.next?.kind === 'register_hypothesis' &&
+      analyses.has(researchKey(item.receipt))).map(item=>item.runId));
+    const prompts = state.messages.filter(m=>m.role === 'user' && m.workflow?.stage === 'emg_analysis' && origins.has(m.runId));
+    const exact = goal ? prompts.filter(m=>m.text === goal) : [];
+    const candidates = exact.length ? exact : prompts;
+    if (candidates.length !== 1) return [];
+    return state.artifacts.filter(item=>item.runId === candidates[0].runId &&
+      item.receipt.media_type === 'application/json' && item.receipt.name === 'discovery-crossref.json').map(item=>item.receipt);
+  }
   function openResearchStep(receipt) {
     const scope = binding, step = researchStep(receipt);
     if (!step || scope.archive || runActive(latest())) return;
@@ -7443,11 +7606,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
   function getContext() {
     const focused = routeBot(), lead = focused?.id || 'chief';
-    const unavailableLead = focused?.enabled === false || chosenMention && !focused || binding?.directBot && focused?.id !== binding.directBot;
     const pins = teamMode === 'team' ? delegates() : [];
-    const workflowBots = unavailableLead ? [] : scopedRouting() ? bots.filter(bot => bot.id === lead || pins.some(pin => pin.botId === bot.id && pin.revision === bot.revision)) : bots;
+    const workflowBots = !actorSelectionValid() ? [] : scopedRouting() ? bots.filter(bot => bot.id === lead || pins.some(pin => pin.botId === bot.id && pin.revision === bot.revision)) : bots;
     return {projectId:project?.id,sessionId:binding?.sessionId,model:modelFor(routeBot()),researchModel:project?.model,bots,workflowBots,
-      capabilities:capabilities(),timeoutSeconds,maxTokens,costLimit,researchStep,openResearchStep,refreshWorkflow};
+      executionScope:scopedRouting() ? executionScope : undefined,
+      capabilities:capabilities(),timeoutSeconds,maxTokens,costLimit,researchStep,studySources,openResearchStep,refreshWorkflow};
   }
   function refreshWorkflow() { if(binding) return replay(binding); }
   function openEngineering() {
@@ -7501,7 +7664,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const run = selected || state.run;
     const graphTools = state.tools.filter(tool => tool.runId === run?.id);
     const outputs = state.artifacts.filter(item => item.runId === run?.id);
-    const signature = JSON.stringify([panelTab, run, runActor(run), state.tasks, outputs,
+    const operations = state.tasks.filter(task => task.runId === run?.id && task.operation);
+    const signature = JSON.stringify([panelTab, run, runActor(run), state.tasks, outputs, operations.map(task =>
+      window.AthenaEngineAdapter.describeWorkflowTask(task,bots)),
       graphTools.map(tool => [tool.key, tool.status, tool.members?.map(child => [child.botId, child.state, botProfile(child.botId)?.name])])]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
@@ -7540,6 +7705,24 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         rounds.append(row);
       }
       area.append(rounds);
+      if (operations.length) {
+        const tasks = node('ul', '', 'ac-native-flow-branches');
+        tasks.setAttribute('aria-label','Recorded research tasks');
+        for (const task of operations) {
+          const {title,participants,status} = window.AthenaEngineAdapter.describeWorkflowTask(task,bots);
+          const row = node('li');
+          row.append(node('strong',title),node('p',participants + ' · ' + status,'art-mini-meta'));
+          const inputs = task.dependencies.map(id => operations.find(prior => prior.id === id)?.title).filter(Boolean);
+          if (inputs.length) row.append(node('p','Inputs from ' + inputs.join(', '),'art-mini-meta'));
+          for (const receipt of task.editions) {
+            const open = button(receipt.name + ' · v' + receipt.version,'ac-text-button cursor-interaction');
+            open.addEventListener('click',() => { openPanel('results'); results.openEdition(receipt); });
+            row.append(open);
+          }
+          tasks.append(row);
+        }
+        area.append(tasks);
+      }
       if (outputs.length) {
         const group = node('div', '', 'ac-native-edition-actions');
         group.setAttribute('aria-label', 'Published by this run');
@@ -7552,7 +7735,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       const usage = run.usage;
       area.append(node('p', 'Input tokens ' + (usage.inputTokens ?? 'unknown') + ' · Output tokens ' + (usage.outputTokens ?? 'unknown'), 'art-mini-meta'));
-      if (state.tasks.length > 1) area.append(node('p', state.tasks.length + ' recorded runs', 'art-mini-meta'));
+      if (state.runs.length > 1) area.append(node('p', state.runs.length + ' recorded runs', 'art-mini-meta'));
     }
     host.replaceChildren(area);
   }
@@ -7937,10 +8120,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     scheduleRender();
     try {
       const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
-      const scoped = {lead:target ? {botId:target.id,revision:target.revision}:null,
-        members:members ? delegates():[],allowDelegation:!!members,maxTokens,timeoutSeconds,costLimit,
-        attachment:attachments.get(scope.sessionId) || null};
-      const reply = scopedRouting() ? await invoke('conversation_send',{...args,scope:scoped}) : members ? await invoke('team_send', { ...args, members })
+      const reply = scopedRouting() ? await invoke('conversation_send',{...args,
+        scope:{...executionScope(),attachment:attachments.get(scope.sessionId) || null}}) : members ? await invoke('team_send', { ...args, members })
         : target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision })
           : await invoke('send', args);
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
@@ -8010,7 +8191,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       throw Error('The selected evidence has changed.');
     }
     const card = window.AthenaNativeResearchActions.create({
-      preview, projectId:scope.projectId, sessionId:scope.sessionId, getContext, isCurrent:()=>binding === scope,
+      preview, projectId:scope.projectId, sessionId:scope.sessionId, getContext:()=>({...getContext(),userGoal:prompt}), isCurrent:()=>binding === scope,
       invoke(key, args) { return invoke(key, key === 'paper_write' ? {...args, userGoal:prompt} : args); },
       failure, validEdition:window.AthenaNativeResults.validEdition, onCommitted:refreshWorkflow,
       open(edition){ closeDialog(); openPanel('results'); results.openEdition(edition); },
@@ -8047,7 +8228,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (binding!==scope || !provenance.value) {workspaceError='Choose the provenance of the selected CSV.';return false;}
       changing=true;
       try {
-        const outcome=await invoke('emg_analyze',{projectId:scope.projectId,sessionId:scope.sessionId,userGoal:value,source:pin,synthetic:provenance.value==='synthetic',literatureQuery:query.value.trim()||null});
+        const outcome=await invoke('emg_analyze',{projectId:scope.projectId,sessionId:scope.sessionId,userGoal:value,source:pin,
+          synthetic:provenance.value==='synthetic',literatureQuery:query.value.trim()||null,
+          ...(scopedRouting() ? {scope:executionScope()} : {})});
         if (binding!==scope) return true;
         if (composer.getValue()===value) composer.setValue('');
         attachments.delete(scope.sessionId);await replay(scope);

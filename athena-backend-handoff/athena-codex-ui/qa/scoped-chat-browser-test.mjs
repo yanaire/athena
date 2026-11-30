@@ -18,9 +18,10 @@ try {
   const plan = receipt('experiment-plan.json');
   const trialId = '11111111-2222-4333-8444-555555555555';
   const metrics = receipt('emg-metrics.json'), source = receipt('attachment-recording.csv');
+  const literature = receipt('discovery-crossref.json');
   const checkpoint = receipt('mission-'+trialId+'-1-checkpoint.json');
   const approval = receipt('mission-'+trialId+'-1-approval.json');
-  const originalGoal = 'EMG 데이터를 분석하고 검증한 결과를 바탕으로 논문 초안을 작성해 주세요.';
+  const originalGoal = 'EMG 데이터셋을 분석하고 관련 논문을 찾아 실험 결과를 독립적으로 검증한 뒤 논문 초안을 작성해 줘.';
   const roles = [['chief','overall'],['engineering-bot','mission'],['data-analyst','worker'],['research-verifier','reviewer'],['paper-explorer','worker']];
   const records = roles.map(([id,role])=>({project,id,name:id,role,revision:1,enabled:true,model:null,modelTools:false,instructions:''}));
   const events = [
@@ -50,6 +51,7 @@ try {
         return {runId};
       }
       case 'native_attachment_import': return {...receipt('attachment-measurements.csv'),media_type:'text/csv'};
+      case 'native_emg_analyze': return {metrics};
       case 'native_publication_read': {
         if (args.name === checkpoint.name) {
           assert.deepEqual(args,{projectId:project,name:checkpoint.name,version:1,sha256:checkpoint.sha256});
@@ -88,6 +90,21 @@ try {
   await page.getByText('Dataset provenance',{exact:false}).waitFor();
   assert.ok(seen.some(c=>c.name==='native_attachment_import'&&c.args.sessionId===session));
   await page.keyboard.press('Escape');
+  for (const mode of ['single','team']) {
+    await page.getByLabel('Delegation scope').selectOption(mode);
+    await input.fill(originalGoal);
+    await input.press('Enter');
+    await page.getByLabel('Dataset provenance').selectOption('synthetic');
+    await page.getByRole('button',{name:'Analyze',exact:true}).click();
+    await page.getByRole('dialog',{name:'Analyze EMG data'}).waitFor({state:'hidden'});
+    const analysis = seen.filter(c => c.name === 'native_emg_analyze').at(-1);
+    assert.equal(analysis.args.userGoal,originalGoal);
+    assert.ok(analysis.args.literatureQuery);
+    assert.equal(analysis.args.scope.allowDelegation,mode === 'team');
+    assert.equal(analysis.args.scope.costLimit,'local_only');
+    assert.deepEqual(analysis.args.scope.members,mode === 'single' ? [] :
+      ['paper-explorer','data-analyst','engineering-bot','research-verifier'].map(botId=>({botId,revision:1})));
+  }
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.locator('[data-ast-theme=dark]').click();
   await page.keyboard.press('Escape');
@@ -97,7 +114,7 @@ try {
     run_id:runId,task_id:runId,seq:events.length+1,kind,payload});
   append('emg','run.started',{message:{role:'user',content:originalGoal}});
   append('emg','workflow.started',{stage:'emg_analysis',source:{name:source.name,version:source.version,sha256:source.sha256}});
-  append('emg','run.completed',{summary:'Published measurements.',workflowReceipt:{editions:[metrics],next:{kind:'register_hypothesis',receipt:metrics}}});
+  append('emg','run.completed',{summary:'Published measurements.',workflowReceipt:{editions:[metrics,literature],next:{kind:'register_hypothesis',receipt:metrics}}});
   append('trial','run.started',{message:{role:'user',content:'Research mission action'}});
   append('trial','run.completed',{summary:'Goal met.',workflowReceipt:{editions:[checkpoint,plan],
     next:{kind:'continue_manuscript',receipt:checkpoint,analysis:metrics}}});
@@ -105,7 +122,7 @@ try {
   const otherCheck = {...checkpoint,name:checkpoint.name.replace('-1-checkpoint','-2-checkpoint')};
   append('other','run.started',{message:{role:'user',content:'EMG 기록을 분석하고 문헌을 검색해 주세요.'}});
   append('other','workflow.started',{stage:'emg_analysis',source:{name:source.name,version:source.version,sha256:source.sha256}});
-  append('other','run.completed',{summary:'Published measurements.',workflowReceipt:{editions:[unrelated],next:{kind:'register_hypothesis',receipt:unrelated}}});
+  append('other','run.completed',{summary:'Published measurements.',workflowReceipt:{editions:[unrelated,{...literature,version:2}],next:{kind:'register_hypothesis',receipt:unrelated}}});
   append('other-trial','run.started',{message:{role:'user',content:'Second experiment'}});
   append('other-trial','run.completed',{summary:'Completed.',workflowReceipt:{editions:[otherCheck],
     next:{kind:'continue_manuscript',receipt:otherCheck,analysis:unrelated}}});
@@ -118,12 +135,16 @@ try {
   assert.equal(await page.getByLabel('Writer',{exact:true}).inputValue(),'paper-explorer');
   assert.equal(await page.getByLabel('Reviewer',{exact:true}).inputValue(),'research-verifier');
   assert.equal(await page.getByLabel('Figure author',{exact:true}).inputValue(),'');
+  assert.equal(await page.getByLabel('discovery-crossref.json · v1',{exact:true}).isChecked(),true);
+  assert.equal(await page.getByLabel('discovery-crossref.json · v2',{exact:true}).count(),0);
   await page.getByLabel('Manuscript title',{exact:true}).fill('Verified EMG findings');
   await page.getByRole('button',{name:'Write and review manuscript',exact:true}).click();
   await page.getByRole('button',{name:'Open paper-'+trialId+'-receipt.json · v1',exact:true}).waitFor();
   const writing = seen.find(c=>c.name==='native_paper_write');
   assert.equal(writing.args.userGoal,originalGoal);
   assert.deepEqual(writing.args.plan,{name:plan.name,version:plan.version,sha256:plan.sha256});
+  assert.deepEqual(writing.args.sources,[{name:literature.name,version:literature.version,sha256:literature.sha256}]);
+  assert.deepEqual(writing.args.scope,seen.filter(c=>c.name==='native_emg_analyze').at(-1).args.scope);
   assert.deepEqual(failures,[]);
   console.log('Packaged chat restored the exact EMG writing request and verified checkpoint, selected scoped roles, and preserved the other experiment and theme.');
 } finally {

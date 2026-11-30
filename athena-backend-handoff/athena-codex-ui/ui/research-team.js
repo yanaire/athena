@@ -147,12 +147,14 @@
 
   function computeBotState(bot, snapshot, caps) {
     const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
-    const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
+    const ownTasks = tasks.filter(task => task.botId === bot.id && (!task.operation || task.botRevision === bot.revision));
+    const actorRun = caps.engineKind === 'native-m1' ? ownTasks.findLast(task => task.status === 'running') || ownTasks.at(-1) : snapshot?.run;
     const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
       if (runStatus === 'running') {
         const workingWithOthers = caps.engineKind === 'native-m1'
-          ? snapshot.tools?.some(tool => tool.runId === actorRun.runId && tool.name === 'delegate_team' && tool.members?.length)
+          ? tasks.some(task => task.runId === actorRun.runId && task.delegated && task.status === 'running') ||
+            snapshot.tools?.some(tool => tool.runId === actorRun.runId && tool.name === 'delegate_team' && tool.members?.length)
           : tasks.some(task => task.parentTaskId && ['queued','running'].includes(task.status));
         return {status:'working', label:workingWithOthers ? 'Coordinating' : 'Running'};
       }
@@ -167,6 +169,8 @@
       const delegated = snapshot?.teamResults?.findLast(member => member.botId === bot.id);
       if (delegated?.state === 'run.completed') return { status: 'done', label: 'Completed' };
       if (delegated) return { status: delegated.state === 'delegated' ? 'waiting' : 'stopped', label: memberStatus(delegated.state) };
+      if (actorRun?.operation && runStatus === 'unreported') return {status:'stopped',label:'No terminal receipt'};
+      if (actorRun?.operation && runStatus === 'succeeded') return {status:'done',label:'Completed'};
       if (runStatus === 'running') return { status: 'working', label: 'Running' };
       if (runStatus === 'failed' || runStatus === 'cancelled' || runStatus === 'interrupted') return { status: 'stopped', label: runStatus === 'failed' ? 'Needs attention' : runStatus === 'cancelled' ? 'Cancelled' : 'Interrupted' };
       if (!bot.enabled) return { status: 'waiting', label: 'Disabled' };
@@ -350,13 +354,13 @@
       // Deduplicated recent collaboration items from real tasks
       const seenTasks = new Set();
       const collabRows = [];
-      for (const task of tasks) {
+      for (const task of isNative ? tasks.slice().reverse() : tasks) {
         if (!task?.id || seenTasks.has(task.id)) continue;
         seenTasks.add(task.id);
         const owner = caps.engineKind === 'native-m1'
-          ? bots.find(bot => bot.id === task.botId) || (task.botId ? { name: 'Research bot', role: 'researcher' } : BUILTIN_BOTS[0])
+          ? bots.find(bot => bot.id === task.botId && (!task.operation || task.botRevision === bot.revision)) || (task.botId ? { name: 'Research bot', role: 'researcher' } : BUILTIN_BOTS[0])
           : matchBotForTask(task, bots) || { name: task.agentName || task.workerRole || task.role || 'Assigned worker', role: 'worker' };
-        const title = window.AthenaActivityLabels?.task?.(task, tasks, 'Research task') || 'Research task';
+        const title = task.operation ? task.title : window.AthenaActivityLabels?.task?.(task, tasks, 'Research task') || 'Research task';
         const taskArtifacts = artifacts.filter(a => a.taskId === task.id);
         collabRows.push({ task, owner, title, taskArtifacts });
       }
@@ -403,7 +407,7 @@
           ? '<div class="art-collab-list">' + collabRows.slice(0, 6).map(({ task, owner, title, taskArtifacts }) =>
             '<div class="art-collab-item">'
             + '<span class="art-bot-avatar">' + avatarHTML(owner, task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting', 18) + '</span>'
-            + '<div class="art-collab-copy"><strong>' + esc(owner.name) + '<em class="art-scope-tag">' + (task.parentTaskId ? 'Subagent' : 'Coordinator') + '</em></strong><span>' + esc(title) + '</span>'
+            + '<div class="art-collab-copy"><strong>' + esc(owner.name) + '<em class="art-scope-tag">' + (task.operation ? (task.delegated ? 'Delegated task' : 'Direct task') : task.parentTaskId ? 'Subagent' : 'Coordinator') + '</em></strong><span>' + esc(title) + '</span>'
             + (taskArtifacts.length ? '<div class="art-inline-files">' + taskArtifacts.map(a => '<button type="button" class="art-file-pill cursor-interaction" data-art-artifact="' + esc(a.id) + '" data-art-version="' + esc(a.version || '') + '">' + icon('file-text') + '<span>' + esc(a.file?.name || a.title || 'Result') + '</span></button>').join('') + '</div>' : '')
             + '</div><span class="art-status-pill" data-state="' + (task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting') + '">' + esc(task.status || 'recorded') + '</span></div>'
           ).join('') + '</div>'

@@ -2585,6 +2585,7 @@ html[data-athena-hosted="true"] #athena-codex:not([data-workspace-mode]) #ac-pi-
 #athena-codex .aw-attempt-results { margin-top: 8px; }
 #athena-codex .aw-attempt-results:empty { display: none; }
 
+#athena-codex .ac-stream-workflow-task { padding-inline-start: 12px; border-inline-start: 2px solid var(--ac-border); font-size: 13px; }
 #athena-codex .ac-stream-handoff { font-size: 13px; color: var(--ac-muted); }
 #athena-codex .ac-stream-handoff > summary { padding: 5px 0; }
 #athena-codex .ac-stream-handoff > .ac-stream-text { margin: 8px 0; }
@@ -7366,6 +7367,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     'run.started',
     'skill.loaded',
     'workflow.started',
+    'workflow.task_started',
+    'workflow.task_completed',
+    'workflow.task_failed',
+    'workflow.task_cancelled',
     'model.requested',
     'model.text_delta',
     'tool.started',
@@ -7535,15 +7540,102 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     ['continue_manuscript', /^mission-[a-f0-9-]{36}-[1-4]-checkpoint\.json$/], ['review_manuscript', /^paper-[a-f0-9-]{36}-receipt\.json$/],
   ]);
 
+  const sameEdition = (a,b) => ['project','name','version','sha256','size','media_type','session','run']
+    .every(key => (a[key] ?? null) === (b[key] ?? null));
+
   function nextForEdition(next, receipt) {
     if (!continuationNames.get(next?.kind)?.test(receipt.name) || receipt.media_type !== 'application/json') return null;
     const target = next.receipt;
-    if (!publicationInProject(target,receipt.project) ||
-      ['name','version','sha256','size','media_type','session','run'].some(key => (target[key] ?? null) !== (receipt[key] ?? null))) return null;
+    if (!publicationInProject(target,receipt.project) || !sameEdition(target,receipt)) return null;
     if (next.analysis != null && (next.kind !== 'continue_manuscript' ||
       !publicationInProject(next.analysis,receipt.project) || next.analysis.name !== 'emg-metrics.json' ||
       next.analysis.media_type !== 'application/json')) return null;
     return {kind:next.kind, receipt:{...receipt}, ...(next.analysis ? {analysis:{...next.analysis}} : {})};
+  }
+
+  const studyOperations = {emg_analysis:'EMG analysis', literature_search:'Literature search'};
+  const paperOperations = {
+    paper_outline:'Manuscript outline', paper_plot:'Figure preparation', paper_literature:'Literature synthesis',
+    paper_draft:'Manuscript draft', paper_refine:'Manuscript refinement', paper_review:'Manuscript review',
+    paper_revision:'Manuscript revision', paper_review_revision:'Revised manuscript review'
+  };
+  const operationGroups = new Map([['emg_analysis',studyOperations], ['paper_writing',paperOperations]]);
+  const reviewDecisions = new Map([['rejected','Draft rejected'],['human_review_required','Human review required']]);
+  const workflowTerminal = new Map([
+    ['workflow.task_completed', 'succeeded'], ['workflow.task_failed', 'failed'], ['workflow.task_cancelled', 'cancelled']
+  ]);
+
+  function describeWorkflowTask(task, bots) {
+    const title = task.title;
+    if (!title) return null;
+    const statuses = {running:'Running', succeeded:'Completed', failed:'Failed', cancelled:'Cancelled', unreported:'No terminal receipt'};
+    const status = statuses[task.status];
+    if (!status) return null;
+    const name = (id,revision) => bots.find(bot => bot.id === id && (!revision || bot.revision === revision))?.name ||
+      (id === 'chief' ? 'Chief' : 'Research bot');
+    const actor = name(task.botId,task.botRevision);
+    const participants = task.delegated ? name(task.leadBotId) + ' → ' + actor : actor;
+    return {title, status:reviewDecisions.has(task.editorialStatus) ? status + ' · ' + reviewDecisions.get(task.editorialStatus) : status, participants};
+  }
+
+  function applyWorkflowTask(run, event, projectId) {
+    const p = event.payload;
+    const operations = operationGroups.get(run.workflow);
+    if (!operations || !projectId || !Object.hasOwn(operations,p.operation) || !isRound(p.botRevision) ||
+        ![p.taskId, p.botId, p.runId, p.sessionId].every(id => hasId(id) && botIdPattern.test(id)) ||
+        p.taskId === run.taskId || typeof p.delegated !== 'boolean') return 'invalid_workflow_task';
+    const detached = p.delegated || run.workflow === 'paper_writing';
+    if (p.delegated !== (p.botId !== run.botId) || detached !== (p.runId !== event.run_id) ||
+        detached !== (p.sessionId !== event.session_id)) return 'invalid_workflow_task_scope';
+
+    const task = run.workflowTasks.get(p.taskId);
+    if (event.kind === 'workflow.task_started') {
+      if (task || [...run.workflowTasks.values()].some(other => other.operation === p.operation ||
+          (detached && (other.workerRunId === p.runId || other.workerSessionId === p.sessionId)))) {
+        return 'duplicate_workflow_task';
+      }
+      const dependencies = new Set();
+      if (p.inputEditions !== undefined) {
+        if (run.workflow !== 'paper_writing' || !Array.isArray(p.inputEditions) || p.inputEditions.length > 32) return 'invalid_workflow_inputs';
+        for (const input of p.inputEditions) {
+          if (!publicationInProject(input,projectId)) return 'invalid_workflow_inputs';
+          const producer = [...run.workflowTasks.values()].find(prior =>
+            prior.status === 'succeeded' && prior.editions.some(edition => sameEdition(edition,input)));
+          if (!producer) return 'unmatched_workflow_input';
+          dependencies.add(producer.id);
+        }
+      }
+      run.workflowTasks.set(p.taskId, {
+        id:p.taskId, runId:run.runId, parentTaskId:run.taskId, leadBotId:run.botId, botId:p.botId, botRevision:p.botRevision,
+        workerSessionId:p.sessionId, workerRunId:p.runId, operation:p.operation, delegated:p.delegated,
+        title:operations[p.operation], seq:event.seq, status:'running', editions:[], dependencies:[...dependencies]
+      });
+      return null;
+    }
+    if (!task || task.status !== 'running' || task.botId !== p.botId || task.botRevision !== p.botRevision ||
+        task.workerSessionId !== p.sessionId || task.workerRunId !== p.runId || task.delegated !== p.delegated ||
+        task.operation !== p.operation) return 'unmatched_workflow_task';
+    if (event.kind === 'workflow.task_completed') {
+      const isPaper = run.workflow === 'paper_writing';
+      const isReview = p.operation === 'paper_review' || p.operation === 'paper_review_revision';
+      if (isReview && !reviewDecisions.has(p.editorialStatus)) return 'invalid_editorial_status';
+      const editions = p.editions;
+      if (!Array.isArray(editions) || !editions.length || editions.length > 32 ||
+          !editions.every(receipt => publicationInProject(receipt,projectId) &&
+            receipt.session === (isPaper ? p.sessionId : null) && receipt.run === (isPaper ? p.runId : null)) ||
+          new Set(editions.map(receipt => JSON.stringify([receipt.name, receipt.version]))).size !== editions.length) {
+        return 'invalid_workflow_publications';
+      }
+      if (isReview) task.editorialStatus = p.editorialStatus;
+      task.editions = editions.map(({project,name,version,sha256,size,media_type,run,session}) =>
+        ({project,name,version,sha256,size,media_type,run,session}));
+    } else {
+      if (typeof p.code !== 'string' || !/^[a-z0-9_]{1,80}$/.test(p.code)) return 'invalid_workflow_task_error';
+      task.errorCode = p.code;
+    }
+    task.status = workflowTerminal.get(event.kind);
+    task.terminalSeq = event.seq;
+    return null;
   }
 
   function teamMembers(receipt) {
@@ -7639,7 +7731,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         runs.set(runId, {
           runId, taskId, botId: event.bot_id, status: 'running', mode: 'single',
           goal: sanitizePublicText(prompt).slice(0, 180),
-          rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
+          workflowTasks: new Map(), rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
         messages.push({
@@ -7659,10 +7751,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       if (event.kind === 'workflow.started') {
         const source = payload.source;
-        if (payload.stage !== 'emg_analysis' || !validPublicationPin(source)) return reject(event,'invalid_workflow_start');
+        if (run.workflow || !operationGroups.has(payload.stage) || !validPublicationPin(source) || (source.project != null && source.project !== projectId)) return reject(event,'invalid_workflow_start');
+        run.workflow = payload.stage;
         const prompt = messages.find(item => item.role === 'user' && item.runId === runId);
-        if (prompt) prompt.workflow = {stage:'emg_analysis', source:{name:source.name,version:source.version,sha256:source.sha256}};
+        if (prompt) prompt.workflow = {stage:payload.stage, source:{name:source.name,version:source.version,sha256:source.sha256}};
         return {applied:true,seq:event.seq};
+      }
+      if (event.kind.startsWith('workflow.task_')) {
+        const error = applyWorkflowTask(run, event, projectId);
+        return error ? reject(event,error) : {applied:true,seq:event.seq};
       }
       if (!event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
       if (event.kind.startsWith('tool.') && (!hasId(payload.id) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
@@ -7755,7 +7852,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           }
           if (typeof payload.summary === 'string' && (editions || run.status !== 'succeeded')) {
             const text = sanitizePublicText(payload.summary);
-            if (text.trim()) messages.push({ id: 'native-outcome-' + runId, role: 'assistant', speakerBotId: run.botId,
+            if (text.trim()) messages.push({ id: 'native-outcome-' + runId, role: 'status', speakerBotId: null,
               runId, taskId, seq: event.seq, text, partial: false });
           }
           if (run.status === 'succeeded') {
@@ -7764,6 +7861,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           } else {
             if (run.status === 'interrupted') run.interruptedReason = hasId(payload.reason) ? payload.reason : 'writer_lost';
             else run.errorCode = hasId(payload.code) ? payload.code : run.status;
+          }
+          for (const task of run.workflowTasks.values()) {
+            if (task.status === 'running') task.status = 'unreported';
           }
           for (const key of run.tools) {
             const tool = tools.get(key);
@@ -7800,11 +7900,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         engineKind: 'native-m1', dbId, projectId, sessionId, lastAppliedSeq, needsReplayFrom,
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
         runs: runList.map(summarizeRun),
-        tasks: runList.map(run => ({
+        tasks: runList.flatMap(run => [{
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
           title: [...run.tools].some(key => tools.get(key)?.members?.length) ? 'Research team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
           status: run.status, mode: run.mode, dependencies: []
-        })),
+        }, ...[...run.workflowTasks.values()].map(task => ({
+          ...task, dependencies: [...task.dependencies], editions:task.editions.map(receipt => ({...receipt}))
+        }))]),
         messages: messages.filter(message => message.text.trim()).map(message => ({ ...message, text: redactCredentials(message.text) })),
         tools: [...tools.values()].map(tool => ({ ...tool, members: tool.members?.map(member => ({ ...member })) || null })),
         teamResults: [...tools.values()].filter(tool => tool.completedSeq).flatMap(tool => (tool.members || [])
@@ -7844,6 +7946,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     NATIVE_V1_KINDS,
     resolveCapabilities,
     sanitizePublicText,
+    describeWorkflowTask,
     getBridgeStatus,
     createNativeV1Projector
   });
@@ -16753,7 +16856,12 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const article = document.createElement(entry.kind === 'handoff' ? 'details' : entry.kind === 'tool' ? 'div' : 'article');
       article.className = entry.kind === 'tool' ? 'ac-stream-tool' : 'ac-pi-history-message ac-stream-message';
       article.dataset.streamKey = entry.key;
-      if (entry.kind === 'edition') {
+      if (entry.kind === 'workflow-task') {
+        article.className = 'ac-stream-workflow-task';
+        article.setAttribute('aria-label','Research task');
+        article.append(document.createElement('strong'),document.createElement('div'));
+        article.lastElementChild.className = 'art-mini-meta';
+      } else if (entry.kind === 'edition') {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.streamEdition = entry.key;
@@ -16780,6 +16888,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         if (entry.archived) {
           article.dataset.piArchive = '';
           label.textContent = entry.role === 'user' ? 'User' : 'Pi assistant';
+        } else if (entry.role === 'status') {
+          label.textContent = 'Run outcome';
         } else if (entry.botRequest) {
           label.textContent = 'Bot request';
         } else if (entry.speakerBotId && entry.speakerBotId !== 'chief') {
@@ -16946,6 +17056,12 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         const node = nodes.get(entry.key) || makeNode(entry);
         assign(node, entry.athena);
         if (entry.speakerBotId) node.dataset.botId = entry.speakerBotId;
+        if (entry.kind === 'workflow-task') {
+          node.dataset.botId = entry.botId;
+          node.firstElementChild.textContent = entry.participants;
+          node.lastElementChild.textContent = entry.title + ' · ' + entry.status;
+          continue;
+        }
         if (entry.kind === 'edition') continue;
         if (entry.kind === 'tool') {
           const row = view.getToolElement(entry.toolId);
@@ -17111,14 +17227,24 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         botRequest: message.role === 'user' && message.botId !== 'chief',
         partial: message.partial, order: message.seq, athena: owner(message)
       }));
+      const operationEditions = [];
+      for (const task of snapshot.tasks || []) {
+        if (!task.operation) continue;
+        const activity = window.AthenaEngineAdapter?.describeWorkflowTask(task,snapshot.bots || []);
+        if (!activity) continue;
+        entries.push({key:'workflow-task:' + JSON.stringify([task.runId,task.id]), kind:'workflow-task', ...activity,
+          order:task.seq, botId:task.botId, athena:{runId:task.runId,taskId:task.id,attemptId:task.workerRunId}});
+        for (const receipt of task.editions) operationEditions.push({receipt,runId:task.runId,taskId:task.id,seq:task.terminalSeq});
+      }
       if (options.onOpenEdition) {
         const editionKeys = new Set();
-        for (const item of snapshot.artifacts || []) {
+        for (const item of [...(snapshot.artifacts || []), ...operationEditions]) {
           if (!window.AthenaNativeResults?.validEdition(item.receipt, snapshot.projectId) || !item.runId || !Number.isSafeInteger(item.seq)) continue;
           const { name, version, sha256 } = item.receipt;
-          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256,item.actionLabel || '']);
-          if (editionKeys.has(key)) continue;
-          editionKeys.add(key);
+          const identity = JSON.stringify([item.runId, name, version, sha256]);
+          if (editionKeys.has(identity)) continue;
+          editionKeys.add(identity);
+          const key = 'edition:' + identity + ':' + (item.actionLabel || '');
           entries.push({ key, kind: 'edition', receipt: item.receipt, actionLabel:item.actionLabel, order: item.seq, athena: owner(item) });
         }
       }
@@ -19619,12 +19745,14 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
   function computeBotState(bot, snapshot, caps) {
     const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
-    const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
+    const ownTasks = tasks.filter(task => task.botId === bot.id && (!task.operation || task.botRevision === bot.revision));
+    const actorRun = caps.engineKind === 'native-m1' ? ownTasks.findLast(task => task.status === 'running') || ownTasks.at(-1) : snapshot?.run;
     const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
       if (runStatus === 'running') {
         const workingWithOthers = caps.engineKind === 'native-m1'
-          ? snapshot.tools?.some(tool => tool.runId === actorRun.runId && tool.name === 'delegate_team' && tool.members?.length)
+          ? tasks.some(task => task.runId === actorRun.runId && task.delegated && task.status === 'running') ||
+            snapshot.tools?.some(tool => tool.runId === actorRun.runId && tool.name === 'delegate_team' && tool.members?.length)
           : tasks.some(task => task.parentTaskId && ['queued','running'].includes(task.status));
         return {status:'working', label:workingWithOthers ? 'Coordinating' : 'Running'};
       }
@@ -19639,6 +19767,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const delegated = snapshot?.teamResults?.findLast(member => member.botId === bot.id);
       if (delegated?.state === 'run.completed') return { status: 'done', label: 'Completed' };
       if (delegated) return { status: delegated.state === 'delegated' ? 'waiting' : 'stopped', label: memberStatus(delegated.state) };
+      if (actorRun?.operation && runStatus === 'unreported') return {status:'stopped',label:'No terminal receipt'};
+      if (actorRun?.operation && runStatus === 'succeeded') return {status:'done',label:'Completed'};
       if (runStatus === 'running') return { status: 'working', label: 'Running' };
       if (runStatus === 'failed' || runStatus === 'cancelled' || runStatus === 'interrupted') return { status: 'stopped', label: runStatus === 'failed' ? 'Needs attention' : runStatus === 'cancelled' ? 'Cancelled' : 'Interrupted' };
       if (!bot.enabled) return { status: 'waiting', label: 'Disabled' };
@@ -19822,13 +19952,13 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       // Deduplicated recent collaboration items from real tasks
       const seenTasks = new Set();
       const collabRows = [];
-      for (const task of tasks) {
+      for (const task of isNative ? tasks.slice().reverse() : tasks) {
         if (!task?.id || seenTasks.has(task.id)) continue;
         seenTasks.add(task.id);
         const owner = caps.engineKind === 'native-m1'
-          ? bots.find(bot => bot.id === task.botId) || (task.botId ? { name: 'Research bot', role: 'researcher' } : BUILTIN_BOTS[0])
+          ? bots.find(bot => bot.id === task.botId && (!task.operation || task.botRevision === bot.revision)) || (task.botId ? { name: 'Research bot', role: 'researcher' } : BUILTIN_BOTS[0])
           : matchBotForTask(task, bots) || { name: task.agentName || task.workerRole || task.role || 'Assigned worker', role: 'worker' };
-        const title = window.AthenaActivityLabels?.task?.(task, tasks, 'Research task') || 'Research task';
+        const title = task.operation ? task.title : window.AthenaActivityLabels?.task?.(task, tasks, 'Research task') || 'Research task';
         const taskArtifacts = artifacts.filter(a => a.taskId === task.id);
         collabRows.push({ task, owner, title, taskArtifacts });
       }
@@ -19875,7 +20005,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           ? '<div class="art-collab-list">' + collabRows.slice(0, 6).map(({ task, owner, title, taskArtifacts }) =>
             '<div class="art-collab-item">'
             + '<span class="art-bot-avatar">' + avatarHTML(owner, task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting', 18) + '</span>'
-            + '<div class="art-collab-copy"><strong>' + esc(owner.name) + '<em class="art-scope-tag">' + (task.parentTaskId ? 'Subagent' : 'Coordinator') + '</em></strong><span>' + esc(title) + '</span>'
+            + '<div class="art-collab-copy"><strong>' + esc(owner.name) + '<em class="art-scope-tag">' + (task.operation ? (task.delegated ? 'Delegated task' : 'Direct task') : task.parentTaskId ? 'Subagent' : 'Coordinator') + '</em></strong><span>' + esc(title) + '</span>'
             + (taskArtifacts.length ? '<div class="art-inline-files">' + taskArtifacts.map(a => '<button type="button" class="art-file-pill cursor-interaction" data-art-artifact="' + esc(a.id) + '" data-art-version="' + esc(a.version || '') + '">' + icon('file-text') + '<span>' + esc(a.file?.name || a.title || 'Result') + '</span></button>').join('') + '</div>' : '')
             + '</div><span class="art-status-pill" data-state="' + (task.status === 'running' ? 'working' : task.status === 'succeeded' ? 'done' : task.status === 'failed' ? 'stopped' : 'waiting') + '">' + esc(task.status || 'recorded') + '</span></div>'
           ).join('') + '</div>'

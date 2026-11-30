@@ -11,7 +11,7 @@ function environment(options = {}) {
   const { window, document } = parseHTML('<html><body><main id="root"><section id="transcript"></section><section id="aw-activity"></section></main></body></html>');
   Object.defineProperty(window.HTMLElement.prototype, 'open', { configurable: true, get() { return this.hasAttribute('open'); }, set(value) { this.toggleAttribute('open', Boolean(value)); } });
   const copied = [], context = vm.createContext({ window, document, AbortController, URL, Blob, Date, setTimeout, clearTimeout, navigator: { clipboard: { writeText: async value => copied.push(value) } } });
-  for (const name of ['activity-labels', 'pi-activity', 'pi-session-view', 'conversation-stream', 'native-results', 'result-files', 'workspace-chrome']) vm.runInContext(fs.readFileSync(path.join(base, 'ui', name + '.js'), 'utf8'), context, { filename: name });
+  for (const name of ['engine-adapter','activity-labels', 'pi-activity', 'pi-session-view', 'conversation-stream', 'native-results', 'result-files', 'workspace-chrome']) vm.runInContext(fs.readFileSync(path.join(base, 'ui', name + '.js'), 'utf8'), context, { filename: name });
   window.AthenaAvatars = { html: () => '<span></span>' };
   let state = { mode: 'runtime', revision: 1, sessionId: 'session-one', run: { id: 'run-one', status: 'running' }, tasks: [], agents: [], attempts: [], tools: [], processes: [], artifacts: [], approvals: [], events: [], capabilities: { retryTask: true } };
   const host = document.querySelector('#transcript'), fallback = document.querySelector('#aw-activity');
@@ -318,5 +318,40 @@ test('native chat opens only exact project publications and replays public child
   assert.doesNotMatch(e.host.textContent,/Incomplete work/);
   e.click(buttons[0]);
   assert.deepEqual(opened,[receipt]);
+  e.close();
+});
+
+
+test('native research tasks show an attributed activity, retain published partial results and never manufacture bot speech', () => {
+  const opened = [];
+  const e = environment({onOpenEdition: receipt => opened.push(receipt)});
+  const p = e.window.AthenaEngineAdapter.createNativeV1Projector({projectId:'p',sessionId:'s'});
+  const event = (seq,kind,payload) => ({version:1,session_id:'s',run_id:'r',task_id:'r',bot_id:'chief',seq,kind,payload});
+  const receipt = {project:'p',name:'emg-metrics.json',version:1,sha256:'f'.repeat(64),size:2,media_type:'application/json',session:null,run:null};
+  const op = {taskId:'t',botId:'analyst',botRevision:2,sessionId:'ws',runId:'wr',operation:'emg_analysis',delegated:true};
+  const bots = [{id:'chief',name:'Chief'},{id:'analyst',revision:2,name:'Data Analyst'}];
+  const show = () => e.view.native({...p.getState(),bots});
+  p.apply(event(1,'run.started',{message:'Analyze the attached EMG'}));
+  p.apply(event(2,'workflow.started',{stage:'emg_analysis',source:receipt}));
+  p.apply(event(3,'workflow.task_started',op));
+  show();
+  const activity = e.host.querySelector('[aria-label="Research task"]');
+  assert.match(activity.textContent,/Chief → Data AnalystEMG analysis · Running/);
+  assert.equal(e.host.querySelectorAll('[data-role="assistant"]').length,0);
+  const result = event(4,'workflow.task_completed',{...op,editions:[receipt],text:'fabricated answer'});
+  p.apply(result);
+  p.apply(result);
+  p.apply(event(5,'run.failed',{code:'other_operation_failed',summary:'Literature unavailable.'}));
+  show();
+  show();
+  assert.equal(e.host.querySelector('[aria-label="Research task"]'),activity);
+  assert.match(activity.textContent,/EMG analysis · Completed/);
+  assert.match(e.host.querySelector('[data-role="status"]').textContent,/Run outcomeLiterature unavailable/);
+  assert.equal(e.host.querySelectorAll('[data-role="assistant"]').length,0);
+  assert.doesNotMatch(e.host.textContent,/fabricated|ws|analyst|t ·/);
+  assert.equal(e.host.querySelectorAll('[data-stream-edition]').length,1);
+  assert.deepEqual(opened,[]);
+  e.click(e.host.querySelector('[data-stream-edition]'));
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)),[receipt]);
   e.close();
 });

@@ -76,13 +76,27 @@
     const asksForFreshMeasurements = /첨부|재분석|분석해|분석하|분석하고|\bCSV\b|dataset|analy[sz]e|new measurement/i.test(value);
     return wantsDraft && paper && earlier && !asksForFreshMeasurements;
   }
+  function actorSelectionValid() {
+    const lead = routeBot();
+    return !(lead?.enabled === false || chosenMention && !lead ||
+      binding?.directBot && lead?.id !== binding.directBot);
+  }
+  function executionScope() {
+    const lead = routeBot();
+    const members = teamMode === 'team' ? delegates() : [];
+    if (!actorSelectionValid() || members.some(pin => {
+      const bot = botProfile(pin.botId);
+      return !bot?.enabled || bot.revision !== pin.revision;
+    })) throw Error('A selected research bot changed. Review the team before continuing.');
+    return {lead:lead ? {botId:lead.id,revision:lead.revision} : null, members,
+      allowDelegation:teamMode === 'team',maxTokens,timeoutSeconds,costLimit};
+  }
   const canSend = () => {
     if (!capabilities().streaming || !binding || binding.loading || binding.archive || binding.error || changing) return false;
+    if (!actorSelectionValid()) return false;
     const prompt = q('#ac-prompt-input')?.value || '';
     if (capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
     if (isManuscriptFollowup(prompt) && scopedRouting()) return true;
-    if (routeBot()?.enabled === false || (binding.directBot && routeBot()?.id !== binding.directBot)) return false;
-    if (chosenMention && !routeBot()) return false;
     if (teamMode === 'team' && (!scopedRouting() || delegates().length)) return !teamIssue();
     const target = routeBot();
     const model = modelFor(target);
@@ -748,6 +762,20 @@
     return binding && window.AthenaNativeResults.validEdition(receipt,binding.projectId) ?
       researchSteps(latest()).get(researchKey(receipt)) : null;
   }
+  function studySources(checkpoint, goal) {
+    const state = latest(), matches = state.artifacts.filter(item =>
+      item.next?.kind === 'continue_manuscript' && researchKey(item.receipt) === researchKey(checkpoint));
+    const analyses = new Set(matches.filter(item=>item.next.analysis).map(item=>researchKey(item.next.analysis)));
+    if (analyses.size !== 1) return [];
+    const origins = new Set(state.artifacts.filter(item => item.next?.kind === 'register_hypothesis' &&
+      analyses.has(researchKey(item.receipt))).map(item=>item.runId));
+    const prompts = state.messages.filter(m=>m.role === 'user' && m.workflow?.stage === 'emg_analysis' && origins.has(m.runId));
+    const exact = goal ? prompts.filter(m=>m.text === goal) : [];
+    const candidates = exact.length ? exact : prompts;
+    if (candidates.length !== 1) return [];
+    return state.artifacts.filter(item=>item.runId === candidates[0].runId &&
+      item.receipt.media_type === 'application/json' && item.receipt.name === 'discovery-crossref.json').map(item=>item.receipt);
+  }
   function openResearchStep(receipt) {
     const scope = binding, step = researchStep(receipt);
     if (!step || scope.archive || runActive(latest())) return;
@@ -769,11 +797,11 @@
   }
   function getContext() {
     const focused = routeBot(), lead = focused?.id || 'chief';
-    const unavailableLead = focused?.enabled === false || chosenMention && !focused || binding?.directBot && focused?.id !== binding.directBot;
     const pins = teamMode === 'team' ? delegates() : [];
-    const workflowBots = unavailableLead ? [] : scopedRouting() ? bots.filter(bot => bot.id === lead || pins.some(pin => pin.botId === bot.id && pin.revision === bot.revision)) : bots;
+    const workflowBots = !actorSelectionValid() ? [] : scopedRouting() ? bots.filter(bot => bot.id === lead || pins.some(pin => pin.botId === bot.id && pin.revision === bot.revision)) : bots;
     return {projectId:project?.id,sessionId:binding?.sessionId,model:modelFor(routeBot()),researchModel:project?.model,bots,workflowBots,
-      capabilities:capabilities(),timeoutSeconds,maxTokens,costLimit,researchStep,openResearchStep,refreshWorkflow};
+      executionScope:scopedRouting() ? executionScope : undefined,
+      capabilities:capabilities(),timeoutSeconds,maxTokens,costLimit,researchStep,studySources,openResearchStep,refreshWorkflow};
   }
   function refreshWorkflow() { if(binding) return replay(binding); }
   function openEngineering() {
@@ -827,7 +855,9 @@
     const run = selected || state.run;
     const graphTools = state.tools.filter(tool => tool.runId === run?.id);
     const outputs = state.artifacts.filter(item => item.runId === run?.id);
-    const signature = JSON.stringify([panelTab, run, runActor(run), state.tasks, outputs,
+    const operations = state.tasks.filter(task => task.runId === run?.id && task.operation);
+    const signature = JSON.stringify([panelTab, run, runActor(run), state.tasks, outputs, operations.map(task =>
+      window.AthenaEngineAdapter.describeWorkflowTask(task,bots)),
       graphTools.map(tool => [tool.key, tool.status, tool.members?.map(child => [child.botId, child.state, botProfile(child.botId)?.name])])]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
@@ -866,6 +896,24 @@
         rounds.append(row);
       }
       area.append(rounds);
+      if (operations.length) {
+        const tasks = node('ul', '', 'ac-native-flow-branches');
+        tasks.setAttribute('aria-label','Recorded research tasks');
+        for (const task of operations) {
+          const {title,participants,status} = window.AthenaEngineAdapter.describeWorkflowTask(task,bots);
+          const row = node('li');
+          row.append(node('strong',title),node('p',participants + ' · ' + status,'art-mini-meta'));
+          const inputs = task.dependencies.map(id => operations.find(prior => prior.id === id)?.title).filter(Boolean);
+          if (inputs.length) row.append(node('p','Inputs from ' + inputs.join(', '),'art-mini-meta'));
+          for (const receipt of task.editions) {
+            const open = button(receipt.name + ' · v' + receipt.version,'ac-text-button cursor-interaction');
+            open.addEventListener('click',() => { openPanel('results'); results.openEdition(receipt); });
+            row.append(open);
+          }
+          tasks.append(row);
+        }
+        area.append(tasks);
+      }
       if (outputs.length) {
         const group = node('div', '', 'ac-native-edition-actions');
         group.setAttribute('aria-label', 'Published by this run');
@@ -878,7 +926,7 @@
       }
       const usage = run.usage;
       area.append(node('p', 'Input tokens ' + (usage.inputTokens ?? 'unknown') + ' · Output tokens ' + (usage.outputTokens ?? 'unknown'), 'art-mini-meta'));
-      if (state.tasks.length > 1) area.append(node('p', state.tasks.length + ' recorded runs', 'art-mini-meta'));
+      if (state.runs.length > 1) area.append(node('p', state.runs.length + ' recorded runs', 'art-mini-meta'));
     }
     host.replaceChildren(area);
   }
@@ -1263,10 +1311,8 @@
     scheduleRender();
     try {
       const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
-      const scoped = {lead:target ? {botId:target.id,revision:target.revision}:null,
-        members:members ? delegates():[],allowDelegation:!!members,maxTokens,timeoutSeconds,costLimit,
-        attachment:attachments.get(scope.sessionId) || null};
-      const reply = scopedRouting() ? await invoke('conversation_send',{...args,scope:scoped}) : members ? await invoke('team_send', { ...args, members })
+      const reply = scopedRouting() ? await invoke('conversation_send',{...args,
+        scope:{...executionScope(),attachment:attachments.get(scope.sessionId) || null}}) : members ? await invoke('team_send', { ...args, members })
         : target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision })
           : await invoke('send', args);
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
@@ -1336,7 +1382,7 @@
       throw Error('The selected evidence has changed.');
     }
     const card = window.AthenaNativeResearchActions.create({
-      preview, projectId:scope.projectId, sessionId:scope.sessionId, getContext, isCurrent:()=>binding === scope,
+      preview, projectId:scope.projectId, sessionId:scope.sessionId, getContext:()=>({...getContext(),userGoal:prompt}), isCurrent:()=>binding === scope,
       invoke(key, args) { return invoke(key, key === 'paper_write' ? {...args, userGoal:prompt} : args); },
       failure, validEdition:window.AthenaNativeResults.validEdition, onCommitted:refreshWorkflow,
       open(edition){ closeDialog(); openPanel('results'); results.openEdition(edition); },
@@ -1373,7 +1419,9 @@
       if (binding!==scope || !provenance.value) {workspaceError='Choose the provenance of the selected CSV.';return false;}
       changing=true;
       try {
-        const outcome=await invoke('emg_analyze',{projectId:scope.projectId,sessionId:scope.sessionId,userGoal:value,source:pin,synthetic:provenance.value==='synthetic',literatureQuery:query.value.trim()||null});
+        const outcome=await invoke('emg_analyze',{projectId:scope.projectId,sessionId:scope.sessionId,userGoal:value,source:pin,
+          synthetic:provenance.value==='synthetic',literatureQuery:query.value.trim()||null,
+          ...(scopedRouting() ? {scope:executionScope()} : {})});
         if (binding!==scope) return true;
         if (composer.getValue()===value) composer.setValue('');
         attachments.delete(scope.sessionId);await replay(scope);

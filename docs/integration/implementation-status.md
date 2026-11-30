@@ -1,6 +1,6 @@
 # Native desktop integration
 
-Athena 0.0.1 opens its shared research workspace with the legacy engine by default. To exercise the isolated Rust desktop, quit the app, set `ATHENA_DESKTOP_ENGINE=native` and launch its executable. Pick a project, a conversation and an installed model. New native projects have a Chief and four persistent specialist profiles. A chat request can use a selected bot alone or let the lead delegate. The model's tool choice determines whether workers actually run.
+Athena 0.0.1 opens its shared research workspace with the legacy engine by default. To exercise the isolated Rust desktop, quit the app, set `ATHENA_DESKTOP_ENGINE=native` and launch its executable. Pick a project, a conversation and an installed model. New native projects have a Chief and four persistent specialist profiles. A chat request can use a selected bot alone or let the lead delegate. In ordinary conversation the model can call the delegation tool. For an approved EMG study, the host assigns its measurement and optional literature lookup to the permitted specialists. The selected lead handles an operation directly when its specialist is outside the execution scope.
 
 ## Source branches
 
@@ -35,6 +35,8 @@ Users start in the main conversation. Team and Flow show admitted runs and their
 The default cost policy permits local inference. Using a metered host requires an explicit change to that policy. Time limits interrupt in-flight research requests. The token limit uses the provider's reported input and output usage after a turn and prevents further calls once spent. A single model response can exceed the remaining token allowance. Currency-denominated reservations for hosted providers still require implementation.
 
 The operator stages a condition-labelled EMG CSV through the native file picker, labels its provenance, registers the experimental target and approves a proposed mission. Independent numeric checks, a model-authored paper review, citation metadata comparison and compiler success each have distinct outcomes. The PDF viewer reads the SHA-256-pinned edition from SQLite and renders its pages locally. An explicit engineering operation runs a fixed ngspice measurement or creates a parametric FreeCAD part and reopens both the document and its STEP export. Each external process requires host confirmation. Generated publications stay scoped to the selected project.
+
+The research commands carry the selected lead, permitted delegates, profile revisions and run limits across the native bridge. Chat and Flow identify the actor that ran each EMG operation and open its saved editions. A paper handoff uses the exact verified experiment and preselects the literature edition from its originating analysis when that association is unambiguous. The operator can inspect or remove that source before writing. Independent roles require distinct eligible profiles in the approved scope.
 
 ## Parity and cutover
 
