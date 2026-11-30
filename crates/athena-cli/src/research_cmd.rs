@@ -7,8 +7,16 @@ use clap::Subcommand;
 use std::{io::Write, path::PathBuf};
 use uuid::Uuid;
 
+#[path = "mission_cmd.rs"]
+mod mission_cmd;
+
 #[derive(Subcommand)]
 pub enum ResearchCommand {
+    /// Propose and advance an operator-approved bounded numeric mission.
+    Mission {
+        #[command(subcommand)]
+        command: mission_cmd::MissionCommand,
+    },
     /// Create a project and return its persistent identifier.
     Project {
         #[arg(long)]
@@ -132,6 +140,7 @@ fn reference(value: &str) -> Result<(&str, u64), EngineError> {
 }
 pub async fn execute(command: ResearchCommand, endpoint: Option<&str>) -> Result<(), EngineError> {
     match command {
+        ResearchCommand::Mission { command } => mission_cmd::execute(command, endpoint).await,
         ResearchCommand::Method {
             db,
             project,

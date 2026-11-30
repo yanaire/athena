@@ -2,5 +2,6 @@
 #![forbid(unsafe_code)]
 pub mod discovery;
 pub mod manuscript;
+pub mod mission;
 pub mod trial;
 pub mod writing;
