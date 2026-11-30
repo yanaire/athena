@@ -300,27 +300,34 @@ test('desktop fails closed with a structured frame for invalid startup input', a
   }
 });
 
-// The owner, its contender and the restarted host each load the full runtime.
-test('desktop owns the workspace before requesting a private session token and shuts down through its parent pipe', { timeout: 45_000 }, async t => {
+test('desktop owns the workspace before requesting a private session token and shuts down through its parent pipe', async t => {
   const directory = await workspace(t);
   const first = launch(t, directory);
-  assert.equal((await first.lines.next()).value, marker);
-  await assert.rejects(stat(authPath(directory)), { code: 'ENOENT' });
-  const contender = launch(t, directory);
-  assert.deepEqual(await contender.exited, { code: 1, signal: null });
-  assert.deepEqual(contender.output, ['ATHENA_DESKTOP_ERROR WORKSPACE_BUSY']);
   const startup = { token: hex() };
-  const line = JSON.stringify(startup);
-  first.child.stdin.write(line.slice(0, 45));
-  first.child.stdin.write(line.slice(45));
-  first.child.stdin.write('\n');
-  await ready(first);
-  first.child.stdin.end();
-  assert.deepEqual(await first.exited, { code: 0, signal: null });
-
-  const restarted = await start(t, directory, startup);
-  restarted.child.stdin.end();
-  assert.deepEqual(await restarted.exited, { code: 0, signal: null });
+  // Each process loads the runtime separately on the native Intel runner.
+  await t.test('owner reaches the private token request', { timeout: 15_000 }, async () => {
+    assert.equal((await first.lines.next()).value, marker);
+    await assert.rejects(stat(authPath(directory)), { code: 'ENOENT' });
+  });
+  await t.test('contender exits while the owner holds the workspace', { timeout: 15_000 }, async contenderCase => {
+    const contender = launch(contenderCase, directory);
+    assert.deepEqual(await contender.exited, { code: 1, signal: null });
+    assert.deepEqual(contender.output, ['ATHENA_DESKTOP_ERROR WORKSPACE_BUSY']);
+  });
+  await t.test('owner stops when its parent closes the pipe', { timeout: 15_000 }, async () => {
+    const line = JSON.stringify(startup);
+    first.child.stdin.write(line.slice(0, 45));
+    first.child.stdin.write(line.slice(45));
+    first.child.stdin.write('\n');
+    await ready(first);
+    first.child.stdin.end();
+    assert.deepEqual(await first.exited, { code: 0, signal: null });
+  });
+  await t.test('restarted host opens the same workspace', { timeout: 15_000 }, async restartCase => {
+    const restarted = await start(restartCase, directory, startup);
+    restarted.child.stdin.end();
+    assert.deepEqual(await restarted.exited, { code: 0, signal: null });
+  });
 });
 
 test('desktop also handles POSIX SIGTERM and SIGINT with a graceful exit', {
