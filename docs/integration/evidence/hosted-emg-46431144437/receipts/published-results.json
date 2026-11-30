@@ -1,0 +1,155 @@
+{
+  "returncode": 0,
+  "result": [
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-citation-map.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "fc66388b6641df7dde66a807e7023b78e69d369d7fee3740f2d89ea1d5d9a364",
+      "size": 2369
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-experimental_results-emg-input.csv",
+      "version": 1,
+      "media_type": "text/csv",
+      "session": null,
+      "run": null,
+      "sha256": "ac3f3a413e480370b3c539c944f12dc49272e470a5aa0485e61fbba72f046d64",
+      "size": 3390
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-experimental_results-emg-metrics.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "db75e972c45e96c9ba7afb3eba7d247f3c852b4a2951279ec64df2ac5ce78c74",
+      "size": 608
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-experimental_results-plan.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "46240a60911297458fef8d6dae2ceab563345a56db6dd8a90ccd7246472aca5a",
+      "size": 1162
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-experimental_results-receipts.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "c3fe4ddec257e1e82b969faa2cf1b97c5162cc91492e9aa6b06492cf64258384",
+      "size": 1115
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-experimental_results-samples.csv",
+      "version": 1,
+      "media_type": "text/csv",
+      "session": null,
+      "run": null,
+      "sha256": "4e793ea661e3f7ce1dc907c9d93a83bc81d0b58a3ae646ecd858b019d35b848b",
+      "size": 33
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-figures-observations.tex",
+      "version": 1,
+      "media_type": "application/x-tex",
+      "session": null,
+      "run": null,
+      "sha256": "9bff0156f39689aaec0796ff54e6de72e88984037f8ecbbcbd08929880367ce0",
+      "size": 215
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-independent-review.txt",
+      "version": 1,
+      "media_type": "text/plain",
+      "session": null,
+      "run": null,
+      "sha256": "5caf659c4fbd6896029324122fb2afc7e5ea352bfbc0763c613d7fa6ebc68eaf",
+      "size": 285
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-literature.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "d7a26e6338ca2e7ca53c97f8a540bf9ba67934d9bc35b5f2d90a5bc06cabae46",
+      "size": 777
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-manuscript.pdf",
+      "version": 1,
+      "media_type": "application/pdf",
+      "session": null,
+      "run": null,
+      "sha256": "8e1e7ad44b3f58b26a4b33f8ac7bd38c1e74f42610184d16c51e5edd405c6999",
+      "size": 78442
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-manuscript.tex",
+      "version": 1,
+      "media_type": "application/x-tex",
+      "session": null,
+      "run": null,
+      "sha256": "497a51c02190f25ca2208741c52ccb9d03d1c97a2c91151952a3a929ffa0ca71",
+      "size": 3048
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-model-draft.txt",
+      "version": 1,
+      "media_type": "text/plain",
+      "session": null,
+      "run": null,
+      "sha256": "ed0e3e572586c788e21f74cb84839722a753ebe41fe54da99a80f6e1a4030ebd",
+      "size": 703
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-references.bib",
+      "version": 1,
+      "media_type": "application/x-bibtex",
+      "session": null,
+      "run": null,
+      "sha256": "152fd509da10593592a334d6406927cf8f1721ca0f72eab29b08ec234a8bf529",
+      "size": 366
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-verification_report.md",
+      "version": 1,
+      "media_type": "text/markdown",
+      "session": null,
+      "run": null,
+      "sha256": "3d0dd618cbf03f65d359effe17b540d002f611ecd8de53c7659dd11543e506e7",
+      "size": 813
+    },
+    {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-provenance.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "ee55f37a1c670767e5f1c5a2bb4af89ba601f62cfe49d63fd81265e1b0b1710e",
+      "size": 6077
+    }
+  ]
+}

@@ -1,0 +1,188 @@
+{
+  "returncode": 0,
+  "result": {
+    "phase": "goal_met",
+    "manifest": {
+      "receipt": {
+        "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+        "name": "mission-dc828a7f-e625-4322-958f-5284fb1f3b63-manifest.json",
+        "version": 1,
+        "media_type": "application/json",
+        "session": null,
+        "run": null,
+        "sha256": "2c70eb1011c7a378ebde7280d6d68dd59526213d4f60acc7451e37c4949b1807",
+        "size": 532
+      },
+      "data": {
+        "id": "dc828a7f-e625-4322-958f-5284fb1f3b63",
+        "title": "Reproduce the active calibration signal",
+        "model": "athena-acceptance:latest",
+        "overall": {
+          "id": "study-lead",
+          "revision": 1
+        },
+        "planner": {
+          "id": "planner",
+          "revision": 1
+        },
+        "candidates": [
+          {
+            "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+            "name": "experiment-plan.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": null,
+            "run": null,
+            "sha256": "a32cfe501d75954501a8bb17625f20e733315c5b4b14a68e8649325ff30eb0a4",
+            "size": 899
+          }
+        ],
+        "max_iterations": 1,
+        "opened_at": 1796046433,
+        "expires_at": 1796047033
+      }
+    },
+    "iterations": [
+      {
+        "number": 1,
+        "proposal": {
+          "receipt": {
+            "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+            "name": "mission-dc828a7f-e625-4322-958f-5284fb1f3b63-1-proposal.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": null,
+            "run": null,
+            "sha256": "74b020701beb7e7b57aa9f1dda1d6b5be30b51e90e3d5ebbfaefc59f433c5d11",
+            "size": 639
+          },
+          "data": {
+            "input": {
+              "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+              "name": "experiment-plan.json",
+              "version": 1,
+              "media_type": "application/json",
+              "session": null,
+              "run": null,
+              "sha256": "a32cfe501d75954501a8bb17625f20e733315c5b4b14a68e8649325ff30eb0a4",
+              "size": 899
+            },
+            "note": {
+              "bot": {
+                "id": "planner",
+                "revision": 1
+              },
+              "session": "dc828a7f-e625-4322-958f-5284fb1f3b63-1-propose",
+              "run": "dc828a7f-e625-4322-958f-5284fb1f3b63-1-propose-run",
+              "text": "\n\nThe frozen numeric plan evaluates the mean criterion of the 32-sample window RMS of the synthetic active EMG calibration signal. A failed outcome would trigger a blinded review of the data to ensure reproducibility."
+            }
+          }
+        },
+        "approval": {
+          "receipt": {
+            "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+            "name": "mission-dc828a7f-e625-4322-958f-5284fb1f3b63-1-approval.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": null,
+            "run": null,
+            "sha256": "d88abfef3ca7089def3f3449f145826699241aad7ffc381070bd4cfb2cd19bb2",
+            "size": 362
+          },
+          "data": {
+            "proposal": {
+              "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+              "name": "mission-dc828a7f-e625-4322-958f-5284fb1f3b63-1-proposal.json",
+              "version": 1,
+              "media_type": "application/json",
+              "session": null,
+              "run": null,
+              "sha256": "74b020701beb7e7b57aa9f1dda1d6b5be30b51e90e3d5ebbfaefc59f433c5d11",
+              "size": 639
+            },
+            "note": "Accept this fixed synthetic calibration trial.",
+            "at": 1796046435
+          }
+        },
+        "checkpoint": {
+          "receipt": {
+            "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+            "name": "mission-dc828a7f-e625-4322-958f-5284fb1f3b63-1-checkpoint.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": null,
+            "run": null,
+            "sha256": "b20c9907c6fd3060f01b73701a4615547258c17d59ffbe2cc1e847c4b198858a",
+            "size": 1586
+          },
+          "data": {
+            "approval": {
+              "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+              "name": "mission-dc828a7f-e625-4322-958f-5284fb1f3b63-1-approval.json",
+              "version": 1,
+              "media_type": "application/json",
+              "session": null,
+              "run": null,
+              "sha256": "d88abfef3ca7089def3f3449f145826699241aad7ffc381070bd4cfb2cd19bb2",
+              "size": 362
+            },
+            "assessed": {
+              "input": {
+                "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+                "name": "experiment-plan.json",
+                "version": 1,
+                "media_type": "application/json",
+                "session": null,
+                "run": null,
+                "sha256": "a32cfe501d75954501a8bb17625f20e733315c5b4b14a68e8649325ff30eb0a4",
+                "size": 899
+              },
+              "worker": {
+                "bot": "analyst",
+                "revision": 1,
+                "session": "997e7e60-b63c-4ac4-a145-c92789897186-measure",
+                "run": "997e7e60-b63c-4ac4-a145-c92789897186-measure-run",
+                "task": "997e7e60-b63c-4ac4-a145-c92789897186-measure-task",
+                "call": "ollama-call-0-0",
+                "result": {
+                  "count": 3,
+                  "max": 0.75,
+                  "mean": 0.75,
+                  "min": 0.75
+                }
+              },
+              "reviewer": {
+                "bot": "reviewer",
+                "revision": 1,
+                "session": "997e7e60-b63c-4ac4-a145-c92789897186-review",
+                "run": "997e7e60-b63c-4ac4-a145-c92789897186-review-run",
+                "task": "997e7e60-b63c-4ac4-a145-c92789897186-review-task",
+                "call": "ollama-call-0-0",
+                "result": {
+                  "count": 3,
+                  "max": 0.75,
+                  "mean": 0.75,
+                  "min": 0.75
+                }
+              },
+              "reproduced": true,
+              "hypothesis_supported": true
+            },
+            "books": [],
+            "synthesis": {
+              "bot": {
+                "id": "study-lead",
+                "revision": 1
+              },
+              "session": "dc828a7f-e625-4322-958f-5284fb1f3b63-1-synthesize",
+              "run": "dc828a7f-e625-4322-958f-5284fb1f3b63-1-synthesize-run",
+              "text": "\n\nThe numeric result is 0.75 mV RMS per 32-sample window, satisfying the criterion. The next check involves verifying consistency across multiple windows or analyzing data anomalies."
+            },
+            "synthesis_error": null
+          }
+        }
+      }
+    ],
+    "stop": null
+  }
+}

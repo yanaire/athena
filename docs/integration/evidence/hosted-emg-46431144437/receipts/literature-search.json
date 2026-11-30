@@ -1,0 +1,16 @@
+{
+  "returncode": 0,
+  "result": {
+    "count": 2,
+    "receipt": {
+      "media_type": "application/json",
+      "name": "discovery-crossref.json",
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "run": null,
+      "session": null,
+      "sha256": "f8582d7720134300782edac8be46e56e3729d594b065dd8fad107149701ffcbe",
+      "size": 3804,
+      "version": 1
+    }
+  }
+}

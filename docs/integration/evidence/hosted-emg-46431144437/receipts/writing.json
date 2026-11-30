@@ -1,0 +1,47 @@
+{
+  "returncode": 0,
+  "result": {
+    "id": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7",
+    "status": "rejected",
+    "frozen_inputs": {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-inputs.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "b1ef598b3d3c883312c0e8d8c6172bb207978ffc179a400daee40130dc86b287",
+      "size": 2535
+    },
+    "evidence": {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-evidence.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "0e4c792d44fada00cd1693ef753b4fcf2b4a9c80c0dee01e06ccbb46f9199b74",
+      "size": 4131
+    },
+    "latest_draft": {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-revision.txt",
+      "version": 1,
+      "media_type": "text/plain",
+      "session": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-revision",
+      "run": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-revision-run",
+      "sha256": "ed0e3e572586c788e21f74cb84839722a753ebe41fe54da99a80f6e1a4030ebd",
+      "size": 703
+    },
+    "receipt": {
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "name": "paper-e52307be-f1f3-49d4-9584-6b7d8efd00e7-receipt.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "ca0f7080fa5ffce06e264f9aaacf9337f584c5eab4304f20995668a1f84c491c",
+      "size": 10997
+    }
+  }
+}

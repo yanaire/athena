@@ -1,0 +1,16 @@
+
+
+```json
+{
+  "verdict": "reject",
+  "checked": [
+    "E1",
+    "E3",
+    "E4"
+  ],
+  "issues": [
+    "The lack of baseline adjustment in [E2] may affect the accuracy of the measured values.",
+    "The scope of [E4] may not fully address the limitations of the data sources."
+  ]
+}
+```

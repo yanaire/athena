@@ -1,0 +1,43 @@
+{
+  "emg_origin": {
+    "analysis": {
+      "media_type": "application/json",
+      "name": "emg-metrics.json",
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "run": null,
+      "session": null,
+      "sha256": "db75e972c45e96c9ba7afb3eba7d247f3c852b4a2951279ec64df2ac5ce78c74",
+      "size": 608,
+      "version": 1
+    },
+    "condition": "active",
+    "dataset": {
+      "media_type": "text/csv",
+      "name": "emg-input.csv",
+      "project": "3da0f624-2ba3-4769-b8ac-0b27f5a82841",
+      "run": null,
+      "session": null,
+      "sha256": "ac3f3a413e480370b3c539c944f12dc49272e470a5aa0485e61fbba72f046d64",
+      "size": 3390,
+      "version": 1
+    }
+  },
+  "id": "997e7e60-b63c-4ac4-a145-c92789897186",
+  "input": {
+    "expected_mean": 0.75,
+    "goal": "Reproduce the 32-sample window RMS of the synthetic active EMG calibration signal.",
+    "model": "athena-acceptance:latest",
+    "reviewer": "reviewer",
+    "synthetic": true,
+    "tolerance": 1e-6,
+    "units": "mV RMS per 32-sample window",
+    "values": [
+      0.75,
+      0.75,
+      0.75
+    ],
+    "worker": "analyst"
+  },
+  "reviewer_revision": 1,
+  "worker_revision": 1
+}

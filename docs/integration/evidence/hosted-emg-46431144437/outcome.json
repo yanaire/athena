@@ -1,0 +1,72 @@
+{
+  "mission_phase": "goal_met",
+  "writing_status": "rejected",
+  "registered_literature": true,
+  "board_reread": true,
+  "synthetic": true,
+  "published_results_count": 15,
+  "compiled": true,
+  "compiler": "pdflatex",
+  "scope": "local_synthetic_experiment",
+  "literature_state": "retrieved",
+  "acceptance": "executed",
+  "files": {
+    "citation-map.json": {
+      "bytes": 2369,
+      "sha256": "fc66388b6641df7dde66a807e7023b78e69d369d7fee3740f2d89ea1d5d9a364"
+    },
+    "experimental_results/emg-input.csv": {
+      "bytes": 3390,
+      "sha256": "ac3f3a413e480370b3c539c944f12dc49272e470a5aa0485e61fbba72f046d64"
+    },
+    "experimental_results/emg-metrics.json": {
+      "bytes": 608,
+      "sha256": "db75e972c45e96c9ba7afb3eba7d247f3c852b4a2951279ec64df2ac5ce78c74"
+    },
+    "experimental_results/plan.json": {
+      "bytes": 1162,
+      "sha256": "46240a60911297458fef8d6dae2ceab563345a56db6dd8a90ccd7246472aca5a"
+    },
+    "experimental_results/receipts.json": {
+      "bytes": 1115,
+      "sha256": "c3fe4ddec257e1e82b969faa2cf1b97c5162cc91492e9aa6b06492cf64258384"
+    },
+    "experimental_results/samples.csv": {
+      "bytes": 33,
+      "sha256": "4e793ea661e3f7ce1dc907c9d93a83bc81d0b58a3ae646ecd858b019d35b848b"
+    },
+    "figures/observations.tex": {
+      "bytes": 215,
+      "sha256": "9bff0156f39689aaec0796ff54e6de72e88984037f8ecbbcbd08929880367ce0"
+    },
+    "independent-review.txt": {
+      "bytes": 285,
+      "sha256": "5caf659c4fbd6896029324122fb2afc7e5ea352bfbc0763c613d7fa6ebc68eaf"
+    },
+    "literature.json": {
+      "bytes": 777,
+      "sha256": "d7a26e6338ca2e7ca53c97f8a540bf9ba67934d9bc35b5f2d90a5bc06cabae46"
+    },
+    "manuscript.pdf": {
+      "bytes": 78442,
+      "sha256": "8e1e7ad44b3f58b26a4b33f8ac7bd38c1e74f42610184d16c51e5edd405c6999"
+    },
+    "manuscript.tex": {
+      "bytes": 3048,
+      "sha256": "497a51c02190f25ca2208741c52ccb9d03d1c97a2c91151952a3a929ffa0ca71"
+    },
+    "model-draft.txt": {
+      "bytes": 703,
+      "sha256": "ed0e3e572586c788e21f74cb84839722a753ebe41fe54da99a80f6e1a4030ebd"
+    },
+    "references.bib": {
+      "bytes": 366,
+      "sha256": "152fd509da10593592a334d6406927cf8f1721ca0f72eab29b08ec234a8bf529"
+    },
+    "verification_report.md": {
+      "bytes": 813,
+      "sha256": "3d0dd618cbf03f65d359effe17b540d002f611ecd8de53c7659dd11543e506e7"
+    }
+  },
+  "report_directory": "athena-manuscript-PM60vP"
+}
