@@ -35,5 +35,28 @@
       "assistant_stop_reason": "stop"
     }
   ],
-  "private_fixture_markers_visible": false
+  "private_fixture_markers_visible": false,
+  "installed_macos": {
+    "captured_on": "2026-11-30",
+    "platform": { "os": "macOS 27.2", "build": "26B123", "architecture": "arm64" },
+    "surface": "Native Tauri WKWebView in Athena.app copied from the verified final read-only DMG",
+    "dmg_sha256": "ca277abf9f3b2e4485d8c0d5b6b4f5c8e7914bfb07bc345335fa7bc99e3ef63d",
+    "installed_desktop_sha256": "71f13297edc8b17d9187f0d0389604ede82dfa2b92bc4a2232f8bd67b9356f58",
+    "installed_bundle_signature_verified": true,
+    "fixture": "Isolated Pi SessionManager tree extended with a synthetic tool result and imported by the native CLI",
+    "fixture_source_sha256": "635a5bdb5634b09142d87b749a2d598ad74ea911fa5f1212783cbb48251c1219",
+    "fixture_source_bytes": 1800,
+    "shared_question_visible_on_both_branches": "Compare the two archived branches.",
+    "branches": [
+      { "ordinal": 1, "answer_visible": "Right branch answer.", "response_error_shown": false },
+      { "ordinal": 2, "answer_visible": "Left branch partial answer.", "response_error_shown": true }
+    ],
+    "read_only_status_visible_on_both_branches": true,
+    "composer_or_send_visible": false,
+    "cross_branch_text_visible": false,
+    "markers_absent_from_both_accessibility_trees": ["private reasoning", "provider error details", "tool arguments", "tool result output"],
+    "new_native_runs": 0,
+    "sqlite_quick_check": "ok",
+    "test_application_exit_code": 0
+  }
 }
