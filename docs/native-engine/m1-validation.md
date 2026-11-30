@@ -15,6 +15,18 @@ target/release/athena-native schema
 
 Select a locally installed model from `models`. Tool runs require the model to advertise both completion and tools. For text-only sessions use `--no-tools`. The default base URL is the local Ollama HTTP origin at port 11434. Use the global `--endpoint` option for another loopback port. Trusted local database paths may use an existing private directory or one new child directory. Model output and user text are part of the local journal; for sensitive prompts prefer stdin to shell arguments.
 
+## Explicit Chat Completions provider
+
+```sh
+target/release/athena-native --provider openai-compatible \
+  --endpoint http://127.0.0.1:1234/v1 models
+target/release/athena-native --provider openai-compatible \
+  --endpoint http://127.0.0.1:1234/v1 run --db ./native-data/session.db \
+  --session compatible --model MODEL_ID --no-tools
+```
+
+Use the exact API base and an ID from the server or service configuration. Use `--api-key-env VAR` with an HTTPS endpoint when bearer authorization is required. A loopback fixture verifies model discovery, text emitted before the terminal event, fragmented function calls, the correlated result sent back in a second request, usage, cancellation, timeout, and replay of the projected public text. The 43 legacy provider IDs and their wire families are tracked separately. [Provider compatibility](provider-matrix.md)
+
 ## Live vertical slice
 
 Linux x86-64, CPU inference, Ollama 0.12.3 and Qwen3-0.6B Q4_K_M. The locally imported model was named `athena-qwen-toolcheck:latest`. Its 396,705,472-byte GGUF had SHA-256 `ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a`. The per-model configuration used the Ollama Qwen3 tool template, temperature 0 and an active context of 2,048 tokens. The model's architectural maximum reported by `show` was 40,960. [GGUF distribution](https://github.com/wuliao00/PriceLens/releases/tag/model-qwen3-0.6b-q4km-v1) · [Ollama Qwen3 template reference](https://github.com/ollama/ollama/blob/v0.12.3/thinking/template_test.go)
@@ -28,9 +40,9 @@ The release binary received the prompt “Use the descriptive_stats tool for the
 | Second turn | The model received the assistant call and tool result. It ended with “The mean is 5.0.” Ollama reported 270 input and 121 output tokens. |
 | Restart | A separate CLI invocation replayed all 131 committed events in sequence. Live and replay NDJSON were byte-identical, SHA-256 `d5d08c50105b6041d0cd8b2a6e177e152b55caef59466b2bdfbccafce873aa4d` for this run. Fresh runs allocate new IDs and can yield different text and digests. |
 
-The imported model template emitted inline thinking markup in its content stream. The CLI preserved the provider text in its private journal. The UI bridge needs a tested public-text projection before exposing such model streams in shared chat.
+The historical Ollama run above predates public-text projection. New native runs discard inline thinking markup across arbitrary provider text boundaries before persisting either deltas or assistant messages. Separate provider reasoning fields are ignored. The native projection recognizes case-insensitive `think`, `thinking`, `reasoning`, and `analysis` tags, including incomplete tag prefixes at turn end. Existing CLI journals preserve their original recorded payloads.
 
-The native path currently covers model discovery, per-model capabilities, streamed text, calls, result correlation, usage, cancellation, timeout and limited pre-stream retry. Context and cumulative model output have byte limits. The optional token cutoff uses actual counts at the end of a model turn and can be exceeded within an in-flight request. The adapter requests disabled automatic truncation/context shifting; older Ollama versions can ignore options. No price is inferred. Hosted API auth/OAuth, multimodal input, structured output, adjustable reasoning, semantic context compression, per-project tool grants, steering and cost reservation remain open.
+The native Ollama path covers model discovery, per-model capabilities, streamed text, calls, result correlation, usage, cancellation, timeout and limited pre-stream retry. Context and cumulative model output have byte limits. The optional token cutoff uses actual counts at the end of a model turn and can be exceeded within an in-flight request. The Ollama adapter requests disabled automatic truncation and context shifting. Older Ollama versions can ignore these options. Provider-specific OAuth, multimodal input, structured output, adjustable reasoning, semantic context compression, per-project tool grants, steering and cost reservation remain open.
 
 ## Reproduced checks
 
@@ -45,6 +57,6 @@ The native path currently covers model discovery, per-model capabilities, stream
 
 ## Outstanding acceptance
 
-The only live native adapter in this run was Ollama. The 43 registered Pi providers, dynamic compatible endpoints, auth data and the 1,698-entry static catalog are tracked for parity. Claude/ChatGPT account login does not imply API authorization. M1 performs no credential discovery or mutation. Native Tauri UI integration, tool ecosystem, persistent bots, researcher/reviewer independence, paper discovery, manuscript/PDF production, scheduling and legacy-data import are later stages. The supplied study brief contained no EMG samples. No EMG analysis, academic validation or paper acceptance is claimed.
+The recorded M1 live run used Ollama. The 43 registered Pi providers, credential migration and the 1,698-entry static catalog are tracked for parity. The CLI reads an API bearer credential for the explicitly selected endpoint only when instructed. Native tool ecosystem, persistent bots, researcher/reviewer independence, paper discovery, scheduling and legacy-data import have separate release gates. The supplied study brief contained no EMG samples.
 
 The fixture benchmark and measurement boundaries are documented separately. [Benchmark results](benchmarks.md) · [Architecture](architecture.md) · [Frontend contract](frontend-contract.md) · [Implementation milestones](migration-plan.md)

@@ -23,7 +23,7 @@ pub struct ModelCapabilities {
     pub image_input: bool,
     pub reasoning_effort: bool,
     pub cost_tracking: bool,
-    /// Model maximum reported by Ollama. The active server context may be smaller.
+    /// Model maximum reported by the provider. The active server context may be smaller.
     pub model_context_window: Option<u64>,
 }
 

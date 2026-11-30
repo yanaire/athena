@@ -1,11 +1,13 @@
-//! Standalone native host. The desktop continues to select its legacy engine.
+//! Standalone command-line host for the native runtime.
 #![forbid(unsafe_code)]
 
-use athena_core::{EngineError, Event};
-use athena_providers::Ollama;
+mod research_cmd;
+
+use athena_core::{EngineError, Event, Provider};
+use athena_providers::{Ollama, OpenAiCompatible};
 use athena_runtime::{run, CancellationToken, Limits, RunInput};
 use athena_storage::Store;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -17,18 +19,87 @@ use uuid::Uuid;
 #[derive(Parser)]
 #[command(version, about = "Athena native research runtime")]
 struct Cli {
-    /// Address of the local Ollama service.
-    #[arg(long, global = true, default_value = "http://127.0.0.1:11434")]
-    endpoint: String,
+    /// Provider protocol for model discovery and runs.
+    #[arg(long, global = true, value_enum, default_value = "ollama")]
+    provider: ProviderKind,
+    /// Loopback Ollama origin or explicit Chat Completions API base, including its path prefix.
+    #[arg(long, global = true)]
+    endpoint: Option<String>,
+    /// Name of the environment variable holding a bearer token for this HTTPS API base.
+    #[arg(long, global = true, value_name = "VAR")]
+    api_key_env: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum ProviderKind {
+    Ollama,
+    #[value(name = "openai-compatible")]
+    OpenAiCompatible,
+}
+
+enum ConfiguredProvider {
+    Ollama(Ollama),
+    OpenAiCompatible(OpenAiCompatible),
+}
+
+impl ConfiguredProvider {
+    fn new(
+        kind: ProviderKind,
+        endpoint: Option<&str>,
+        api_key_env: Option<&str>,
+    ) -> Result<Self, EngineError> {
+        match kind {
+            ProviderKind::Ollama => {
+                if api_key_env.is_some() {
+                    return Err(EngineError::new(
+                        "invalid_credentials",
+                        "The Ollama provider uses local unauthenticated HTTP",
+                    ));
+                }
+                Ok(Self::Ollama(Ollama::new(
+                    endpoint.unwrap_or("http://127.0.0.1:11434"),
+                )?))
+            }
+            ProviderKind::OpenAiCompatible => {
+                let endpoint = endpoint.ok_or_else(|| {
+                    EngineError::new(
+                        "invalid_endpoint",
+                        "Specify the Chat Completions API base with --endpoint",
+                    )
+                })?;
+                let token = api_key_env
+                    .map(|name| {
+                        std::env::var(name).map_err(|_| {
+                            EngineError::new(
+                                "invalid_credentials",
+                                "Bearer token variable is missing or invalid",
+                            )
+                        })
+                    })
+                    .transpose()?;
+                Ok(Self::OpenAiCompatible(OpenAiCompatible::new(
+                    endpoint,
+                    token.as_deref(),
+                )?))
+            }
+        }
+    }
+
+    fn adapter(&self) -> &dyn Provider {
+        match self {
+            Self::Ollama(provider) => provider,
+            Self::OpenAiCompatible(provider) => provider,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
-    /// List model names installed on the local service.
+    /// List model IDs returned by the configured provider.
     Models,
-    /// Report adapter features supported for this installed model.
+    /// Report protocol features and available model capability metadata.
     Capabilities {
         #[arg(long)]
         model: String,
@@ -65,6 +136,11 @@ enum Command {
     },
     /// Print JSON Schema for a native v1 event envelope.
     Schema,
+    /// Prepare and inspect native research artifacts.
+    Research {
+        #[command(subcommand)]
+        command: research_cmd::ResearchCommand,
+    },
 }
 
 fn output_failed() -> EngineError {
@@ -101,12 +177,28 @@ fn read_prompt(value: Option<String>, limit: usize) -> Result<String, EngineErro
 }
 
 async fn execute(cli: Cli) -> Result<(), EngineError> {
+    let configure = || {
+        ConfiguredProvider::new(
+            cli.provider,
+            cli.endpoint.as_deref(),
+            cli.api_key_env.as_deref(),
+        )
+    };
     match cli.command {
         Command::Schema => write_json(&schemars::schema_for!(Event)),
-        Command::Models => write_json(&Ollama::new(&cli.endpoint)?.models().await?),
-        Command::Capabilities { model } => {
-            write_json(&Ollama::new(&cli.endpoint)?.capabilities(&model).await?)
-        }
+        Command::Research { command } => research_cmd::execute(command).await,
+        Command::Models => match configure()? {
+            ConfiguredProvider::Ollama(provider) => write_json(&provider.models().await?),
+            ConfiguredProvider::OpenAiCompatible(provider) => write_json(&provider.models().await?),
+        },
+        Command::Capabilities { model } => match configure()? {
+            ConfiguredProvider::Ollama(provider) => {
+                write_json(&provider.capabilities(&model).await?)
+            }
+            ConfiguredProvider::OpenAiCompatible(provider) => {
+                write_json(&provider.capabilities(&model)?)
+            }
+        },
         Command::Replay { db, session, after } => {
             let store = Store::open_existing(&db)?;
             let end = store.last_seq(&session)?;
@@ -156,7 +248,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
                 ..Limits::default()
             };
             let prompt = read_prompt(prompt, limits.max_context_bytes)?;
-            let provider = Ollama::new(&cli.endpoint)?;
+            let provider = configure()?;
             let store = Store::open(&db)?;
             let cancel = CancellationToken::new();
             let signal_cancel = cancel.clone();
@@ -184,7 +276,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
             let mut output_error = None;
             let result = run(
                 &store,
-                &provider,
+                provider.adapter(),
                 RunInput {
                     session: &session,
                     run: &run_id,
