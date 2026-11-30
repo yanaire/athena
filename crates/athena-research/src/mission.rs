@@ -3,7 +3,10 @@ use crate::trial;
 use athena_core::{EngineError, Role};
 use athena_providers::Ollama;
 use athena_runtime::{run_bot_isolated, BotRunInput, CancellationToken, Limits};
-use athena_storage::{publication::Receipt, BotDispatch, BotProfile, BotRole, DesktopStore};
+use athena_storage::{
+    publication::{Publication, Receipt},
+    BotDispatch, BotProfile, BotRole, DesktopStore,
+};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -175,6 +178,45 @@ fn publish<T: Serialize>(
     let bytes =
         serde_json::to_vec(data).map_err(|_| invalid("A mission edition could not be encoded."))?;
     store.publish(project, name, "application/json", None, &bytes)
+}
+
+fn publish_initial_unless<T: Serialize>(
+    store: &DesktopStore,
+    project: &str,
+    name: &str,
+    blocker: &str,
+    data: &T,
+) -> Result<bool> {
+    let bytes =
+        serde_json::to_vec(data).map_err(|_| invalid("A mission edition could not be encoded."))?;
+    store.publish_initial_unless(
+        project,
+        Publication {
+            name,
+            media_type: "application/json",
+            bytes: &bytes,
+        },
+        blocker,
+    )
+}
+
+fn publish_active<T: Serialize>(
+    store: &DesktopStore,
+    project: &str,
+    id: &str,
+    edition_name: &str,
+    data: &T,
+) -> Result<()> {
+    let stop = name(id, "stop");
+    if publish_initial_unless(store, project, edition_name, &stop, data)? {
+        Ok(())
+    } else if edition::<Stop>(store, project, &stop)?.is_some() {
+        Err(stopped())
+    } else {
+        Err(invalid(
+            "A conflicting mission edition is already recorded.",
+        ))
+    }
 }
 
 fn actor(bot: BotProfile, role: BotRole, model: &str) -> Result<Actor> {
@@ -387,16 +429,17 @@ impl Drop for Lease<'_> {
 
 fn ensure_active(store: &DesktopStore, project: &str, manifest: &Manifest) -> Result<Duration> {
     if edition::<Stop>(store, project, &name(&manifest.id, "stop"))?.is_some() {
-        return Err(error(
-            "mission_stopped",
-            "An operator stopped this mission.",
-        ));
+        return Err(stopped());
     }
     let remaining = manifest.expires_at.saturating_sub(now()?);
     if remaining == 0 {
         return Err(error("mission_timeout", "The mission time budget expired."));
     }
     Ok(Duration::from_secs(remaining.min(MAX_BUDGET_SECONDS)))
+}
+
+fn stopped() -> EngineError {
+    error("mission_stopped", "An operator stopped this mission.")
 }
 
 async fn governed<T>(
@@ -589,9 +632,10 @@ pub async fn propose(
     )
     .await?;
     ensure_active(store, project, manifest)?;
-    publish(
+    publish_active(
         store,
         project,
+        id,
         &round_name(id, number, "proposal"),
         &Proposal {
             input: candidate,
@@ -638,9 +682,10 @@ pub fn approve(
         ));
     }
     ensure_active(store, project, &state.manifest.data)?;
-    publish(
+    publish_active(
         store,
         project,
+        id,
         &round_name(id, current.number, "approval"),
         &Auth {
             proposal: current.proposal.receipt.clone(),
@@ -658,20 +703,36 @@ pub fn stop(store: &DesktopStore, project: &str, id: &str, note: &str) -> Result
             "Supply a bounded rationale for stopping the mission.",
         ));
     }
-    let state = status(store, project, id)?;
-    if state.stop.is_some() || matches!(state.phase, Phase::GoalMet | Phase::IterationLimit) {
-        return Ok(state);
+    for _ in 0..=MAX_ITERATIONS {
+        let state = status(store, project, id)?;
+        if state.stop.is_some() || matches!(state.phase, Phase::GoalMet | Phase::IterationLimit) {
+            return Ok(state);
+        }
+        if try_stop(store, project, &state, note)? {
+            return status(store, project, id);
+        }
+        // A new checkpoint may be terminal. Re-read before trying the next one.
     }
-    publish(
+    Err(invalid(
+        "A conflicting mission checkpoint is already recorded.",
+    ))
+}
+
+fn try_stop(store: &DesktopStore, project: &str, state: &Status, note: &str) -> Result<bool> {
+    let id = state.id();
+    let next_checkpoint = state.iterations.last().map_or(1, |round| {
+        round.number + usize::from(round.checkpoint.is_some())
+    });
+    publish_initial_unless(
         store,
         project,
         &name(id, "stop"),
+        &round_name(id, next_checkpoint, "checkpoint"),
         &Stop {
             note: note.into(),
             at: now()?,
         },
-    )?;
-    status(store, project, id)
+    )
 }
 
 pub async fn advance(
@@ -755,15 +816,10 @@ pub async fn advance(
         Ok(note) => (Some(note), None),
         Err(error) => (None, Some(error.code.to_owned())),
     };
-    if edition::<Stop>(store, project, &name(id, "stop"))?.is_some() {
-        return Err(error(
-            "mission_stopped",
-            "An operator stopped this mission.",
-        ));
-    }
-    publish(
+    publish_active(
         store,
         project,
+        id,
         &round_name(id, current.number, "checkpoint"),
         &Checkpoint {
             approval: approval.receipt.clone(),
@@ -793,7 +849,7 @@ mod tests {
     use super::*;
     use athena_storage::BotDraft;
 
-    fn fixture() -> (tempfile::TempDir, DesktopStore, String) {
+    fn fixture(max_iterations: usize) -> (tempfile::TempDir, DesktopStore, String) {
         let root = tempfile::tempdir().unwrap();
         let store = DesktopStore::open(&root.path().join("private/mission.db"), None).unwrap();
         store.create_project("study", "Study").unwrap();
@@ -817,22 +873,27 @@ mod tests {
                 )
                 .unwrap();
         }
-        let candidate = trial::plan(
-            &store,
-            "study",
-            trial::PlanInput {
-                goal: "Compute registered mean".into(),
-                units: "units".into(),
-                synthetic: true,
-                values: vec![2.0, 4.0, 6.0],
-                expected_mean: 4.0,
-                tolerance: 0.0,
-                worker: "worker".into(),
-                reviewer: "reviewer".into(),
-                model: "fixture".into(),
-            },
-        )
-        .unwrap();
+        let candidates: Vec<_> = (0..max_iterations)
+            .map(|_| {
+                trial::plan(
+                    &store,
+                    "study",
+                    trial::PlanInput {
+                        goal: "Compute registered mean".into(),
+                        units: "units".into(),
+                        synthetic: true,
+                        values: vec![2.0, 4.0, 6.0],
+                        expected_mean: 4.0,
+                        tolerance: 0.0,
+                        worker: "worker".into(),
+                        reviewer: "reviewer".into(),
+                        model: "fixture".into(),
+                    },
+                )
+                .unwrap()
+                .version
+            })
+            .collect();
         let id = create(
             &store,
             "study",
@@ -840,8 +901,8 @@ mod tests {
                 title: "Study",
                 overall: "lead",
                 planner: "planner",
-                candidates: &[candidate.version],
-                max_iterations: 1,
+                candidates: &candidates,
+                max_iterations,
                 budget_seconds: 30,
             },
         )
@@ -849,9 +910,65 @@ mod tests {
         (root, store, id)
     }
 
+    fn record_proposal(store: &DesktopStore, id: &str, state: &Status) -> Receipt {
+        let spec = &state.manifest.data;
+        publish_active(
+            store,
+            "study",
+            id,
+            &round_name(id, 1, "proposal"),
+            &Proposal {
+                input: spec.candidates[0].clone(),
+                note: ModelNote {
+                    bot: spec.planner.clone(),
+                    session: "fixture".into(),
+                    run: "fixture".into(),
+                    text: "Registered plan".into(),
+                },
+            },
+        )
+        .unwrap();
+        edition::<Proposal>(store, "study", &round_name(id, 1, "proposal"))
+            .unwrap()
+            .unwrap()
+            .receipt
+    }
+
+    fn approved_round(store: &DesktopStore, id: &str) -> Status {
+        let state = status(store, "study", id).unwrap();
+        let proposal = record_proposal(store, id, &state);
+        approve(store, "study", id, &proposal.sha256, "Operator approval").unwrap()
+    }
+
+    fn checkpoint(state: &Status, supported: bool) -> Checkpoint {
+        let round = &state.iterations[0];
+        let attempt = |bot: &str| trial::Attempt {
+            bot: bot.to_owned(),
+            revision: 1,
+            session: format!("{bot}-session"),
+            run: format!("{bot}-run"),
+            task: format!("{bot}-task"),
+            call: format!("{bot}-call"),
+            result: json!({"count":3,"mean":if supported { 4 } else { 0 }}),
+        };
+        Checkpoint {
+            approval: round.approval.as_ref().unwrap().receipt.clone(),
+            assessed: trial::Review {
+                input: round.proposal.data.input.clone(),
+                worker: attempt("worker"),
+                reviewer: attempt("reviewer"),
+                reproduced: true,
+                hypothesis_supported: supported,
+            },
+            books: json!([]),
+            synthesis: None,
+            synthesis_error: None,
+        }
+    }
+
     #[tokio::test]
     async fn no_trial_runs_before_exact_approval_and_approved_edition_is_idempotent() {
-        let (_root, store, id) = fixture();
+        let (_root, store, id) = fixture(1);
         let stopped_endpoint = "https://invalid.example/";
         let error = advance(
             &store,
@@ -869,17 +986,7 @@ mod tests {
             status(&store, "other", &id).unwrap_err().code,
             "mission_not_found"
         );
-        let spec = &state.manifest.data;
-        let proposal = Proposal {
-            input: spec.candidates[0].clone(),
-            note: ModelNote {
-                bot: spec.planner.clone(),
-                session: "fixture".into(),
-                run: "fixture".into(),
-                text: "Registered plan".into(),
-            },
-        };
-        let receipt = publish(&store, "study", &round_name(&id, 1, "proposal"), &proposal).unwrap();
+        let receipt = record_proposal(&store, &id, &state);
         assert_eq!(
             approve(&store, "study", &id, "wrong", "Operator note")
                 .unwrap_err()
@@ -913,7 +1020,10 @@ mod tests {
 
     #[tokio::test]
     async fn durable_stop_interrupts_an_active_wait_and_prevents_new_work() {
-        let (_root, store, id) = fixture();
+        let (root, store, id) = fixture(1);
+        let other_store =
+            DesktopStore::open_existing(&root.path().join("private/mission.db")).unwrap();
+        let _lease = Lease::take(&store, "study", &id, "Active trial").unwrap();
         let state = status(&store, "study", &id).unwrap();
         let token = CancellationToken::new();
         let wait = governed::<()>(
@@ -925,7 +1035,7 @@ mod tests {
         );
         let write_stop = async {
             tokio::time::sleep(Duration::from_millis(10)).await;
-            stop(&store, "study", &id, "Stop test").unwrap()
+            stop(&other_store, "study", &id, "Stop test").unwrap()
         };
         let (interrupted, state) = tokio::join!(wait, write_stop);
         assert_eq!(interrupted.unwrap_err().code, "mission_stopped");
@@ -937,9 +1047,82 @@ mod tests {
         assert!(done.iterations.is_empty());
     }
 
+    #[test]
+    fn stale_stop_cannot_mask_a_terminal_checkpoint() {
+        for (supported, terminal) in [(true, Phase::GoalMet), (false, Phase::IterationLimit)] {
+            let (root, runner, id) = fixture(1);
+            let operator =
+                DesktopStore::open_existing(&root.path().join("private/mission.db")).unwrap();
+            let state = approved_round(&runner, &id);
+            let stale = status(&operator, "study", &id).unwrap();
+            assert_eq!(stale.phase, Phase::Approved);
+
+            publish_active(
+                &runner,
+                "study",
+                &id,
+                &round_name(&id, 1, "checkpoint"),
+                &checkpoint(&state, supported),
+            )
+            .unwrap();
+            assert!(!try_stop(&operator, "study", &stale, "Stale operator request").unwrap());
+            let result = stop(&operator, "study", &id, "Retried operator request").unwrap();
+            assert_eq!(result.phase, terminal);
+            assert!(result.stop.is_none());
+            assert!(result.iterations[0].checkpoint.is_some());
+        }
+    }
+
+    #[test]
+    fn a_nonterminal_checkpoint_preserves_the_option_to_stop() {
+        let (_root, store, id) = fixture(2);
+        let state = approved_round(&store, &id);
+
+        publish_active(
+            &store,
+            "study",
+            &id,
+            &round_name(&id, 1, "checkpoint"),
+            &checkpoint(&state, false),
+        )
+        .unwrap();
+        assert!(!try_stop(&store, "study", &state, "Stale operator request").unwrap());
+        assert_eq!(
+            status(&store, "study", &id).unwrap().phase,
+            Phase::NextAvailable
+        );
+        let outcome = stop(&store, "study", &id, "Stop between rounds").unwrap();
+        assert_eq!(outcome.phase, Phase::Stopped);
+        assert!(outcome.iterations[0].checkpoint.is_some());
+    }
+
+    #[test]
+    fn admitted_stop_prevents_a_prepared_checkpoint_from_committing() {
+        let (root, runner, id) = fixture(1);
+        let operator =
+            DesktopStore::open_existing(&root.path().join("private/mission.db")).unwrap();
+        let state = approved_round(&runner, &id);
+        let prepared = checkpoint(&state, true);
+
+        let stopped = stop(&operator, "study", &id, "Stop before checkpoint").unwrap();
+        let blocked = publish_active(
+            &runner,
+            "study",
+            &id,
+            &round_name(&id, 1, "checkpoint"),
+            &prepared,
+        )
+        .unwrap_err();
+        assert_eq!(blocked.code, "mission_stopped");
+        let result = stop(&runner, "study", &id, "Second stop request").unwrap();
+        assert_eq!(result.phase, Phase::Stopped);
+        assert_eq!(result.stop.unwrap().receipt, stopped.stop.unwrap().receipt);
+        assert!(result.iterations[0].checkpoint.is_none());
+    }
+
     #[tokio::test]
     async fn expired_budget_never_polls_an_operation() {
-        let (_root, store, id) = fixture();
+        let (_root, store, id) = fixture(1);
         let mut manifest = status(&store, "study", &id).unwrap().manifest.data;
         manifest.expires_at = now().unwrap();
         let error = governed::<()>(

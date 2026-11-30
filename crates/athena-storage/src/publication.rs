@@ -55,6 +55,37 @@ fn invalid() -> EngineError {
     )
 }
 
+fn validate(edition: &Publication<'_>) -> Result<()> {
+    let &Publication {
+        name,
+        media_type,
+        bytes,
+    } = edition;
+    if name.is_empty()
+        || name.len() > 180
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        || !matches!(
+            media_type,
+            "application/json"
+                | "application/pdf"
+                | "text/csv"
+                | "text/plain"
+                | "text/markdown"
+                | "application/x-tex"
+                | "application/x-bibtex"
+                | "image/png"
+                | "image/svg+xml"
+        )
+        || bytes.len() > MAX_PUBLICATION_BYTES
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 impl DesktopStore {
     /// Returns exact edition receipts without allocating their published bytes.
     pub fn publications_page(
@@ -157,34 +188,8 @@ impl DesktopStore {
         if !(1..=32).contains(&editions.len()) {
             return Err(invalid());
         }
-        for Publication {
-            name,
-            media_type,
-            bytes,
-        } in editions
-        {
-            if name.is_empty()
-                || name.len() > 180
-                || name.starts_with('.')
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-                || !matches!(
-                    *media_type,
-                    "application/json"
-                        | "application/pdf"
-                        | "text/csv"
-                        | "text/plain"
-                        | "text/markdown"
-                        | "application/x-tex"
-                        | "application/x-bibtex"
-                        | "image/png"
-                        | "image/svg+xml"
-                )
-                || bytes.len() > MAX_PUBLICATION_BYTES
-            {
-                return Err(invalid());
-            }
+        for edition in editions {
+            validate(edition)?;
         }
         self.require_project(project)?;
         let (session, run) = producer.unzip();
@@ -221,6 +226,42 @@ impl DesktopStore {
         }
         tx.commit().map_err(sql_error)?;
         Ok(receipts)
+    }
+
+    /// Commit an initial host edition only if neither name exists in the project.
+    /// The absence checks and insertion share an immediate write transaction.
+    pub fn publish_initial_unless(
+        &self,
+        project: &str,
+        edition: Publication<'_>,
+        blocker: &str,
+    ) -> Result<bool> {
+        validate(&edition)?;
+        self.require_project(project)?;
+        let mut state = self.journal().state()?;
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        tx.execute_batch(SCHEMA).map_err(sql_error)?;
+        let changed: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM native_publications WHERE project=?1 AND name IN (?2,?3))",
+            params![project, edition.name, blocker],
+            |row| row.get(0),
+        ).map_err(sql_error)?;
+        if changed {
+            return Ok(false);
+        }
+        insert_publication(
+            &tx,
+            project,
+            edition.name,
+            edition.media_type,
+            (None, None),
+            edition.bytes,
+        )?;
+        tx.commit().map_err(sql_error)?;
+        Ok(true)
     }
 
     pub fn publication(
