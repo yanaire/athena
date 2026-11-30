@@ -261,9 +261,12 @@ version = "0.1.0"
 dependencies = [
  "athena-core",
  "athena-storage",
+ "athena-tooling",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]

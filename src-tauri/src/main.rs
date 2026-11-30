@@ -337,6 +337,11 @@ fn main() -> Result<()> {
             native::extensions::native_extension_snapshot,
             native::extensions::native_extension_change,
             native::engineering::native_engineering_run,
+            native::engineering::native_engineering_catalog,
+            native::engineering::native_engineering_configure,
+            native::engineering::native_engineering_status,
+            native::engineering::native_engineering_submit,
+            native::engineering::native_engineering_chat,
             native::research_api::native_paper_search,
             native::research_api::native_research_board,
             native::research_api::workflow::native_emg_analyze,
@@ -349,6 +354,7 @@ fn main() -> Result<()> {
             native::publications::native_publication_list,
             native::publications::native_publication_read,
             native::publications::native_publication_pdf,
+            native::publications::native_publication_png,
             native::publications::native_attachment_import,
             native::publications::native_publication_save
         ])

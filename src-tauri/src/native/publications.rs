@@ -114,6 +114,25 @@ pub(crate) async fn native_publication_pdf(
 }
 
 #[tauri::command]
+pub(crate) async fn native_publication_png(
+    app: AppHandle,
+    project_id: String,
+    name: String,
+    version: u64,
+    sha256: String,
+) -> Result<tauri::ipc::Response> {
+    let (receipt, bytes) =
+        verified_edition(&host(&app)?.store, &project_id, &name, version, &sha256)?;
+    if receipt.media_type != "image/png" || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(EngineError::new(
+            "unsupported_png_preview",
+            "The selected edition cannot be previewed as a PNG.",
+        ));
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
 pub(crate) async fn native_publication_list(
     app: AppHandle,
     project_id: String,

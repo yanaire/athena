@@ -1,9 +1,19 @@
 //! Operator-approved, fixed local engineering operations.
 use super::{host, research_api::workflow, Result};
+use athena_core::{
+    desktop::Started,
+    engineering::{ExecutionRequest, ExecutionResult, ExecutionStatus, Invocation, PluginInfo, PluginPin, Policy},
+    EngineError,
+};
+use athena_runtime::{
+    engineering::{self, bot::Approver, ApprovalPreview, Preparation},
+    Limits,
+};
 use athena_storage::publication::{Publication, Receipt};
 use athena_tooling::{freecad, measure_rc_low_pass, RcInput};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::{future::Future, pin::Pin};
 use tauri::AppHandle;
 
 #[derive(Deserialize)]
@@ -63,4 +73,114 @@ pub(crate) async fn native_engineering_run(
         Ok(Published{files})
     }.await;
     workflow::finish(&app, &project_id, &task, label, result)
+}
+
+#[tauri::command]
+pub(crate) fn native_engineering_catalog(
+    app: AppHandle, project_id: String, session_id: String, query: Option<String>,
+) -> Result<Vec<PluginInfo>> {
+    let owner = host(&app)?;
+    workflow::require_selection(&owner.store, &project_id, &session_id)?;
+    engineering::list(&owner.store, &project_id, query.as_deref())
+}
+
+#[tauri::command]
+pub(crate) async fn native_engineering_configure(
+    app: AppHandle, project_id: String, session_id: String, plugin: PluginPin, revision: u64, enabled: bool,
+) -> Result<Policy> {
+    let owner = host(&app)?;
+    workflow::require_selection(&owner.store, &project_id, &session_id)?;
+    let current = engineering::inspect(&owner.store, &project_id, &plugin.id)?;
+    if current.manifest.plugin != plugin {
+        return Err(EngineError::new("engineering_plugin_changed", "Review the current plugin before enabling it."));
+    }
+    if enabled {
+        workflow::confirm(&app, format!("Enable {} {} for this project? Each local process will require separate approval.",
+            current.manifest.name, plugin.version)).await?;
+        workflow::require_selection(&owner.store, &project_id, &session_id)?;
+    }
+    engineering::configure(&owner.store, &project_id, &plugin, revision, enabled)
+}
+
+#[tauri::command]
+pub(crate) fn native_engineering_status(
+    app: AppHandle, project_id: String, session_id: String,
+) -> Result<Vec<ExecutionResult>> {
+    let owner = host(&app)?;
+    workflow::require_selection(&owner.store, &project_id, &session_id)?;
+    owner.store.engineering_executions(&project_id, &session_id)
+}
+
+#[tauri::command]
+pub(crate) async fn native_engineering_submit(
+    app: AppHandle, project_id: String, session_id: String, invocation: Invocation,
+) -> Result<ExecutionResult> {
+    let owner = host(&app)?;
+    workflow::require_selection(&owner.store, &project_id, &session_id)?;
+    let task = owner.reserve(&session_id)?;
+    let request = ExecutionRequest {
+        project_id: project_id.clone(), session_id: session_id.clone(), run_id:task.run.clone(),
+        bot_id:None, invocation,
+    };
+    let prepared = match engineering::prepare(&owner.store, request)? {
+        Preparation::Recorded(result) => return Ok(*result),
+        Preparation::Approval(prepared) => prepared,
+    };
+    let approver = DesktopApprover(app.clone());
+    approver.confirm(prepared.preview()).await?;
+    let approval = prepared.approve();
+    let label = "Run the approved engineering tool";
+    let journal = owner.store.journal();
+    let mut emit = super::emit_to_native(app.clone());
+    emit(&project_id, &journal.begin_run(&session_id, &task.run, label)?);
+    let result = engineering::execute(&owner.store, *prepared, approval, &task.cancel).await;
+    match result {
+        Ok(result) if result.status != ExecutionStatus::Completed => {
+            let kind = if result.status == ExecutionStatus::Cancelled { "run.cancelled" } else { "run.failed" };
+            emit(&project_id, &journal.finish(&session_id, &task.run, kind, &json!({"code":result.error_code}))?);
+            Ok(result)
+        }
+        result => workflow::finish(&app, &project_id, &task, label, result),
+    }
+}
+
+pub(super) struct DesktopApprover(AppHandle);
+
+impl Approver for DesktopApprover {
+    fn confirm(&self, preview: ApprovalPreview<'_>) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
+        let request = preview.request;
+        let project = request.project_id.clone();
+        let session = request.session_id.clone();
+        let invocation = &request.invocation;
+        let inputs = preview.inputs.iter().map(|receipt| format!("{} v{} SHA-256 {}", receipt.name, receipt.version, receipt.sha256))
+            .collect::<Vec<_>>().join("\n");
+        let message = format!("{} / {} v{}\nPlugin SHA-256 {}\nParameters: {}\nInputs: {}\nRuntime: {} ({})\nDeadline: {} ms\nRequest SHA-256 {}\n\nRun this local process and publish its verified outputs in the selected project?",
+            invocation.tool_id, invocation.plugin.id, invocation.plugin.version, invocation.plugin.sha256,
+            invocation.parameters, inputs, preview.environment.executable_version, preview.environment.process_policy,
+            preview.timeout_ms, preview.approval_sha256);
+        Box::pin(async move {
+            let owner = host(&self.0)?;
+            workflow::require_selection(&owner.store, &project, &session)?;
+            workflow::confirm(&self.0, message).await?;
+            workflow::require_selection(&owner.store, &project, &session)
+        })
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn native_engineering_chat(
+    app: AppHandle, project_id: String, session_id: String, prompt: String,
+) -> Result<Started> {
+    let owner = host(&app)?;
+    workflow::require_selection(&owner.store, &project_id, &session_id)?;
+    owner.local_research()?;
+    let (model, tools_enabled) = owner.session_model(&project_id, &session_id)?;
+    let limits = Limits { tools_enabled, ..Limits::default() };
+    if !tools_enabled || prompt.trim().is_empty() || prompt.len() > limits.max_context_bytes {
+        return Err(EngineError::new("engineering_chat_input", "Select a local tool-capable model and provide a bounded research request."));
+    }
+    let task = owner.reserve(&session_id)?;
+    owner.start_run(project_id, task, super::RunSpec {
+        model, limits, target:super::RunTarget::Engineering {prompt, approver:DesktopApprover(app.clone())},
+    }, super::emit_to_native(app)).await
 }
