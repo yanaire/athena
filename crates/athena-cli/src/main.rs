@@ -4,6 +4,7 @@
 mod bot_cmd;
 mod migration_cmd;
 mod research_cmd;
+mod schedule_cmd;
 
 use athena_core::{EngineError, Event, Provider};
 use athena_providers::{Ollama, OpenAiCompatible};
@@ -143,6 +144,11 @@ enum Command {
         #[command(subcommand)]
         command: migration_cmd::MigrationCommand,
     },
+    /// Manage local project reminders processed by an open native desktop host.
+    Schedule {
+        #[command(subcommand)]
+        command: schedule_cmd::ScheduleCommand,
+    },
     /// Prepare and inspect native research artifacts.
     Research {
         #[command(subcommand)]
@@ -199,6 +205,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
     match cli.command {
         Command::Schema => write_json(&schemars::schema_for!(Event)),
         Command::Migration { command } => migration_cmd::execute(command),
+        Command::Schedule { command } => schedule_cmd::execute(command),
         Command::Research { command } => research_cmd::execute(command).await,
         Command::Bot { command } => bot_cmd::execute(command, configure).await,
         Command::Models => match configure()? {

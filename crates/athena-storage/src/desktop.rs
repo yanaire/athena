@@ -34,7 +34,15 @@ pub struct Selection {
 
 impl DesktopStore {
     pub fn open(path: &Path, windows_acl_helper: Option<PathBuf>) -> Result<Self> {
-        let store = Store::open_path(path, true, windows_acl_helper)?;
+        Self::open_path(path, true, windows_acl_helper)
+    }
+
+    pub fn open_existing(path: &Path) -> Result<Self> {
+        Self::open_path(path, false, None)
+    }
+
+    fn open_path(path: &Path, create: bool, windows_acl_helper: Option<PathBuf>) -> Result<Self> {
+        let store = Store::open_path(path, create, windows_acl_helper)?;
         {
             let mut state = store.state()?;
             let tx = state
@@ -42,6 +50,8 @@ impl DesktopStore {
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(sql_error)?;
             tx.execute_batch(include_str!("desktop.sql"))
+                .map_err(sql_error)?;
+            tx.execute_batch(include_str!("reminder.sql"))
                 .map_err(sql_error)?;
             tx.execute_batch(include_str!("bots.sql"))
                 .map_err(sql_error)?;

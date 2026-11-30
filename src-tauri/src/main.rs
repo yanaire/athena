@@ -195,7 +195,7 @@ fn startup_native(app: &tauri::App) -> Result<()> {
     #[cfg(not(target_os = "windows"))]
     let helper = None;
     let host = native::NativeHost::open(&data.join("athena-core.sqlite"), helper, &endpoint)?;
-    app.manage(host);
+    app.manage(Arc::clone(&host));
     WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
         .title("Athena")
         .inner_size(1340.0, 900.0)
@@ -207,6 +207,7 @@ fn startup_native(app: &tauri::App) -> Result<()> {
         .on_navigation(|url| is_local_app_asset(url) && url.path() == "/native.html")
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
+    host.start_scheduler(app.handle().clone());
     Ok(())
 }
 
@@ -311,7 +312,8 @@ fn main() -> Result<()> {
             native::native_select_model,
             native::native_send,
             native::native_cancel,
-            native::native_replay
+            native::native_replay,
+            native::scheduler::native_list_reminders
         ])
         .setup(|app| {
             if let Err(error) = startup(app) {

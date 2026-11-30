@@ -12,4 +12,5 @@ commands.allow = [
   "native_send",
   "native_cancel",
   "native_replay",
+  "native_list_reminders",
 ]

@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter as _, EventTarget, Manager as _};
 use tokio::sync::{oneshot, Notify};
 use uuid::Uuid;
 
+pub(crate) mod scheduler;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -85,7 +86,8 @@ impl From<Selection> for Snapshot {
                 "streaming": true,
                 "replay": true,
                 "cancellation": true,
-                "descriptiveStats": true
+                "descriptiveStats": true,
+                "scheduledReminders": true
             }),
             selection,
         }

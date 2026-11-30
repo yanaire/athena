@@ -161,3 +161,22 @@ fn replay_keeps_its_first_high_water_when_a_session_continues() {
     let latest = host.replay("p", "s", 129, None).unwrap();
     assert_eq!(latest.events[0].kind, "run.cancelled");
 }
+
+#[test]
+fn reminder_ticks_stop_with_the_native_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private/workspace.sqlite");
+    let host = NativeHost::open(&path, None, "http://127.0.0.1:11434").unwrap();
+    host.store.create_project("p", "Project").unwrap();
+    host.store
+        .create_reminder("p", "schedule", "Review notes", 10, 0)
+        .unwrap();
+    assert_eq!(host.tick_reminders(10).unwrap().unwrap().len(), 1);
+    host.stop();
+    assert!(host.tick_reminders(20).unwrap().is_none());
+    let reopened = NativeHost::open(&path, None, "http://127.0.0.1:11434").unwrap();
+    let receipts = reopened.tick_reminders(45).unwrap().unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].due_at, 20);
+    assert!(reopened.tick_reminders(45).unwrap().unwrap().is_empty());
+}
