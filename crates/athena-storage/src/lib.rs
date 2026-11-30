@@ -5,6 +5,7 @@ mod bots;
 mod desktop;
 mod files;
 pub mod migration;
+pub mod publication;
 pub mod reminder;
 
 pub use bots::{BotDelivery, BotDispatch, BotDraft, BotProfile, BotRole, BotRunReceipt, BotTask};
