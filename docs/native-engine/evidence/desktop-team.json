@@ -1,0 +1,58 @@
+{
+  "capturedOn": "2026-11-30",
+  "surface": "Bundled Athena.app, native Tauri WKWebView, operated with macOS accessibility controls",
+  "platform": { "os": "macOS 27.2", "build": "26B123", "architecture": "arm64" },
+  "desktopBinarySha256": "a48d1f616352b5d5d3c8ac1d761ef77f39e81f74dc561b0f35393288df1c86c1",
+  "provider": { "adapter": "ollama", "model": "qwen3:0.6b", "endpoint": "loopback", "paidApiUsed": false },
+  "scope": { "isolatedSyntheticWorkspace": true, "conversation": "Live Team GUI acceptance" },
+  "uiSetup": {
+    "botProfilesCreated": ["Live Team Alpha", "Live Team Beta"],
+    "bothProfileRevisions": 1,
+    "mode": "Team mode",
+    "selectedMembers": 2
+  },
+  "earlierAttempts": [
+    { "runId": "51ea1a64-5c88-4f8f-aa04-74b17fa93fb3", "terminalSeq": 4, "state": "run.failed", "code": "empty_response", "delegationReceipt": false },
+    { "runId": "41aafcf9-feb8-4a98-a783-3759f5e63941", "terminalSeq": 8, "state": "run.failed", "code": "tool_limit", "delegationReceipt": false }
+  ],
+  "completed": {
+    "runId": "6b61918c-e33b-4a3f-823e-fa00e772aa06",
+    "delegationStartedSeq": 12,
+    "delegationCompletedSeq": 13,
+    "terminalSeq": 77,
+    "state": "run.completed",
+    "tool": "delegate_team",
+    "children": [
+      { "profile": "Live Team Beta", "state": "run.completed", "publicTextTrimmed": "2 + 3 = 5" },
+      { "profile": "Live Team Alpha", "state": "run.completed", "publicTextTrimmed": "5" }
+    ],
+    "chiefSummary": "Both tasks were completed successfully. The first bot calculated 2 + 3 = 5 and the second bot calculated 7 - 2 = 5. The results confirm the correctness of the calculations.",
+    "chiefUsageAcrossTwoRounds": { "inputTokens": 1207, "outputTokens": 694 },
+    "observedInspector": ["Both member rows marked Completed", "Latest Team run · Completed"]
+  },
+  "cancelled": {
+    "runId": "21e45ac4-b6f6-45e6-ad94-4d7a044d5764",
+    "delegationStartedSeq": 81,
+    "terminalSeq": 82,
+    "state": "run.cancelled",
+    "beforeStop": ["Stop response enabled", "Latest Team run · Running", "Team delegation · Running"],
+    "afterStop": ["Run cancelled", "Latest Team run · Cancelled", "Team delegation · Stopped"],
+    "childStatesInTheirOwnJournals": [
+      { "profile": "Live Team Beta", "state": "run.cancelled" },
+      { "profile": "Live Team Alpha", "state": "run.completed" }
+    ],
+    "parentCompletionReceipt": false,
+    "parentInspectorMemberState": "No result receipt"
+  },
+  "restart": {
+    "quitAndRelaunchedSameIsolatedWorkspace": true,
+    "restoredConversation": "Live Team GUI acceptance",
+    "executionMode": "Single Agent",
+    "restoredEarlierChiefSummary": true,
+    "expandedPriorReceiptText": "2 of 2 delegated members returned a result.",
+    "restoredLatestStatus": "Run cancelled",
+    "detachedChildSessionsVisible": 4,
+    "parentJournalEventCount": 82,
+    "sqliteQuickCheck": "ok"
+  }
+}
