@@ -205,7 +205,7 @@ fn windows_acl(path: &Path, operation: &str, installed_helper: Option<&Path>) ->
             ));
         }
     }
-    let mut command = Command::new(helper);
+    let mut command = Command::new(&helper);
     command.arg(operation).current_dir(dir).env_clear();
     for name in [
         "SystemRoot",
