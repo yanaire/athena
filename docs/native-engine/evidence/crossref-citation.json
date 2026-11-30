@@ -1,0 +1,36 @@
+{
+  "receipt": {
+    "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+    "name": "citation-verification.json",
+    "version": 1,
+    "media_type": "application/json",
+    "session": null,
+    "run": null,
+    "sha256": "744a3d3eda1017ab55715d714da3347cd12727a3f5e034317e5a6857328f4f28",
+    "size": 3345
+  },
+  "source": {
+    "media_type": "application/json",
+    "name": "discovery-crossref.json",
+    "project": "39661a15-395b-4ae0-baeb-c6df164810bb",
+    "run": null,
+    "session": null,
+    "sha256": "490aab0bfb6ce92af101cfc070b095382fd55ab8885ebe1be6ae798fce4020dd",
+    "size": 5250,
+    "version": 1
+  },
+  "authority": "Crossref",
+  "doi": "10.7490/f1000research.1113332.1",
+  "retrieved_unix": 1796031882,
+  "comparison": {
+    "claim_support_assessed": false,
+    "fields": {
+      "ordered_author_names": true,
+      "title": true,
+      "year": true
+    },
+    "registered_reference_dois": [],
+    "status": "metadata_match"
+  },
+  "export_hash_verified": true
+}

@@ -9,6 +9,17 @@ use std::{path::PathBuf, time::Duration};
 
 #[derive(Subcommand)]
 pub(super) enum PaperCommand {
+    /// Compare one pinned citation to its registered Crossref record.
+    VerifyCitation {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        source_edition: String,
+        #[arg(long)]
+        doi: String,
+    },
     /// Run outline, evidence index, draft, refinement and independent review.
     Write {
         #[arg(long)]
@@ -53,6 +64,18 @@ pub(super) async fn execute(
     endpoint: Option<&str>,
 ) -> Result<(), EngineError> {
     match command {
+        PaperCommand::VerifyCitation {
+            db,
+            project,
+            source_edition,
+            doi,
+        } => {
+            let (name, version) = reference(&source_edition)?;
+            let store = DesktopStore::open(&db, None)?;
+            let receipt =
+                athena_research::citations::verify(&store, &project, name, version, &doi).await?;
+            super::write_json(&receipt)
+        }
         PaperCommand::Write {
             db,
             project,

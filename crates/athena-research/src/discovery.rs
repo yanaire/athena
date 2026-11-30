@@ -20,6 +20,15 @@ fn malformed() -> EngineError {
         "The literature service returned an invalid record set.",
     )
 }
+fn client() -> Result<Client> {
+    Client::builder()
+        .user_agent("AthenaResearch/0.1 (https://github.com/yanaire/athena)")
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|_| malformed())
+}
 pub fn doi(value: &str) -> Option<String> {
     let mut v = value.trim().to_ascii_lowercase();
     for prefix in ["https://doi.org/", "http://doi.org/", "doi:"] {
@@ -74,6 +83,7 @@ async fn bytes(request: RequestBuilder) -> Result<Vec<u8>> {
         return Err(error(
             match response.status().as_u16() {
                 401 | 403 => "discovery_auth",
+                404 => "discovery_not_found",
                 429 => "rate_limited",
                 _ => "discovery_http",
             },
@@ -291,13 +301,7 @@ pub async fn search(
             "Enter a query of 1 to 500 bytes and a limit of 1 to 20.",
         ));
     }
-    let client = Client::builder()
-        .user_agent("AthenaResearch/0.1 (https://github.com/yanaire/athena)")
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(25))
-        .build()
-        .map_err(|_| malformed())?;
+    let client = client()?;
     let count = limit.to_string();
     let (response, path) = match provider {
         "crossref" => {
@@ -439,6 +443,27 @@ pub async fn search(
         .map(|v| from_json(provider, v))
         .collect::<Result<Vec<_>>>()?;
     Ok(batch(provider, term, records))
+}
+
+/// Look up one registered DOI at the fixed Crossref origin. No URLs returned
+/// in metadata are fetched, and a transport failure cannot become a 404.
+pub(crate) async fn registered_work(id: &str) -> Result<Option<Paper>> {
+    let mut url =
+        reqwest::Url::parse("https://api.crossref.org/works/").map_err(|_| malformed())?;
+    url.path_segments_mut()
+        .map_err(|_| malformed())?
+        .pop_if_empty()
+        .push(id);
+    let response = match json_body(client()?.get(url)).await {
+        Ok(response) => response,
+        Err(err) if err.code == "discovery_not_found" => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let paper = from_json("crossref", &response["message"])?;
+    if paper.doi.as_deref() != Some(id) {
+        return Err(malformed());
+    }
+    Ok(Some(paper))
 }
 fn batch(provider: &str, term: &str, papers: Vec<Paper>) -> Search {
     Search {
