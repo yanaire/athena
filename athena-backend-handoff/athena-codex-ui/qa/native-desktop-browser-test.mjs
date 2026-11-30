@@ -47,7 +47,7 @@ try {
   let selectedProjectId = null, selectedSessionId = null, active = null, runCount = 0, denyCancelOnce = false;
   let eventCallbackCount = 0;
   const caps = { projects: true, sessions: true, modelSelection: true, streaming: true, replay: true, cancellation: true, descriptiveStats: true,
-    bot_registry: true, bot_direct: true, mention_routing: true, publications: true, reminderManagement: true, extensions: true };
+    bot_registry: true, bot_direct: true, mention_routing: true, publications: true, reminderManagement: true, extensions: true, team_mode: true };
   const publishEdition = (project, name, version, text, meta = {}) => {
     const receipt = { project, name, version, media_type: 'text/plain', session: null, run: null,
       sha256: createHash('sha256').update(text).digest('hex'), size: Buffer.byteLength(text), ...meta };
@@ -193,7 +193,8 @@ try {
         return bot;
       }
       case 'native_send':
-      case 'native_bot_send': {
+      case 'native_bot_send':
+      case 'native_team_send': {
         sessionFor(args.projectId, args.sessionId);
         assert.equal(args.projectId, selectedProjectId);
         assert.equal(args.sessionId, selectedSessionId);
@@ -201,12 +202,20 @@ try {
         active = { ...args, runId: 'run-' + ++runCount };
         const project = projects.find(item => item.id === selectedProjectId);
         const bot = command === 'native_bot_send' ? botProfiles.find(item => item.id === args.botId && item.project === selectedProjectId) : null;
+        const team = command === 'native_team_send';
         if (command === 'native_bot_send') {
           assert.ok(bot?.enabled && bot.model && bot.revision === args.revision);
           active.taskId = 'bot-task-' + runCount;
         }
+        if (team) {
+          assert.equal(project.modelTools, true);
+          assert.ok(args.members.length >= 1 && args.members.length <= 4);
+          assert.equal(new Set(args.members.map(member => member.botId)).size, args.members.length);
+          assert.ok(args.members.every(pin => botProfiles.some(member => member.project === args.projectId && member.id === pin.botId &&
+            member.revision === pin.revision && member.enabled && (!member.model || member.model === project.model))));
+        }
         await emit('run.started', { message: { role: 'user', content: args.prompt } });
-        await emit('model.requested', { round: 1, provider: 'ollama', model: bot?.model || project.model });
+        await emit('model.requested', { round: 1, provider: 'ollama', model: bot?.model || project.model, context_policy: team ? 'team-v1' : 'conversation-v1' });
         return { runId: active.runId };
       }
       case 'native_cancel':
@@ -279,7 +288,9 @@ try {
   await waitText(page.locator('#ac-inspector-tools-slot'), 'Active model: Athena Stats.');
   assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Numeric Statistics ToolEnabled/);
   assert.equal(await page.locator('#ac-inspector-tools-slot [data-art-tool-nav]:not([disabled])').count(), 0);
-  assert.equal(await page.locator('#ac-mode-select option[value="team"]').isDisabled(), true);
+  assert.equal(await page.locator('#ac-mode-select option[value="team"]').isDisabled(), false);
+  assert.equal(await page.locator('#ac-mode-select option[value="autonomous"]').isDisabled(), true);
+  assert.equal(await page.locator('#ac-mode-select').inputValue(), 'single');
   await inspector.getByRole('button', { name: 'Skills', exact: true }).click();
   const extensions = page.locator('.ac-native-extensions');
   await extensions.getByRole('heading', { name: '데이터 품질 검사' }).waitFor();
@@ -490,6 +501,59 @@ try {
   await waitText(transcript, 'Measurement <reviewer> & readings');
   await waitText(page.locator('#ac-sidebar-team'), 'Measurement <reviewer> & readings');
 
+  const addMember = async (name, tag) => {
+    await page.getByRole('button', { name: 'Create or configure research bot' }).click();
+    await page.getByRole('textbox', { name: 'Bot name' }).fill(name);
+    await page.getByLabel('Bot model').selectOption(tag);
+    await page.getByRole('button', { name: 'Create bot', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  };
+  await model.selectOption('Athena Stats');
+  await waitFor(() => document.querySelector('#ac-pi-session-status').textContent === 'Local desktop engine');
+  await addMember('Methods teammate', 'Athena Stats');
+  await addMember('Different model teammate', 'Athena Text');
+  await page.getByLabel('Execution mode').selectOption('team');
+  const members = page.getByRole('group', { name: 'Team members' });
+  await members.waitFor({ state: 'visible' });
+  assert.equal(await members.getByRole('checkbox', { name: /Different model teammate/ }).isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'Mention a research bot' }).isVisible(), false);
+  await prompt.fill('Combine these two research reviews.');
+  assert.equal(await send.isDisabled(), true);
+  await members.getByRole('checkbox', { name: /Measurement <reviewer> & readings/ }).check();
+  await members.getByRole('checkbox', { name: 'Methods teammate' }).check();
+  await send.click();
+  await waitText(transcript, 'Combine these two research reviews.');
+  const teamCommand = commands.find(([name]) => name === 'native_team_send');
+  const expectedMembers = botProfiles.slice(0, 2).map(bot => ({ botId: bot.id, revision: bot.revision }));
+  assert.deepEqual(teamCommand[1], { projectId: selectedProjectId, sessionId: selectedSessionId,
+    prompt: 'Combine these two research reviews.', members: expectedMembers });
+  const children = expectedMembers.map(({ botId, revision }, i) => ({
+    bot_id: botId, bot_revision: revision, session_id: 'team-child-session-' + i,
+    task_id: 'team-child-task-' + i, run_id: 'team-child-run-' + i
+  }));
+  await emit('tool.started', { round: 1, id: 'team-call', name: 'delegate_team', team: { children, depth: 1, max_parallel: 2 } });
+  const teamInspector = page.locator('#ac-inspector-team-slot');
+  await waitText(teamInspector.locator('.art-team-result'), 'Measurement <reviewer> & readings · Delegated');
+  await emit('tool.completed', { round: 1, id: 'team-call', name: 'delegate_team', result: { children: [
+    { ...children[0], state: 'run.completed', result: { text: 'A recorded Team member response.' } },
+    { ...children[1], state: 'run.failed', result: { code: 'provider_timeout' } }
+  ] } });
+  await emit('model.turn_completed', { round: 1, tool_calls: 1 });
+  await emit('model.requested', { round: 2, provider: 'ollama', model: 'Athena Stats', context_policy: 'team-v1' });
+  await emit('model.text_delta', { round: 2, text: 'One available review informed the final response.' });
+  await emit('run.completed', { round: 2, tool_calls: 0 });
+  await waitText(teamInspector, 'A recorded Team member response.');
+  await waitText(teamInspector, 'Methods teammate · Failed');
+  await waitText(teamInspector, 'provider_timeout');
+  await waitText(transcript, 'One available review informed the final response.');
+  await page.reload();
+  await waitText(transcript, 'One available review informed the final response.');
+  assert.equal(await page.getByLabel('Execution mode').inputValue(), 'single');
+  await openInspector();
+  await inspector.getByRole('button', { name: 'Team', exact: true }).click();
+  await waitText(teamInspector, 'A recorded Team member response.');
+  await waitText(teamInspector, 'Methods teammate · Failed');
+
   await page.getByRole('button', { name: 'Signal lab', exact: true }).click();
   await waitText(transcript, 'Partial answer remains visible.');
   assert.doesNotMatch(await page.locator('#ac-sidebar-team').textContent(), /Measurement <reviewer> & readings/);
@@ -497,7 +561,7 @@ try {
   await page.reload();
   await waitText(transcript, 'Partial answer remains visible.');
   assert.match(await status.textContent(), /Run cancelled/);
-  assert.equal(eventCallbackCount, 3);
+  assert.equal(eventCallbackCount, 4);
   await openInspector();
   await inspector.getByRole('button', { name: 'Flow', exact: true }).click();
   await waitText(page.locator('#ac-workbench-slot'), 'Latest Chief run · Cancelled');
@@ -521,7 +585,7 @@ try {
   await attachments.locator('canvas').waitFor({ state: 'visible' });
   assert.equal(await attachments.locator('img, .acm-chip-name a').count(), 0);
   assert.equal(await attachments.count(), 2);
-  console.log('Native desktop browser verified scoped streaming and replay, receipts, cancellation, pinned bot mentions, published editions, and project skills.');
+  console.log('Native desktop browser verified pinned Team selection and child receipt replay, mentions, publications, and project skills.');
 } finally {
   await browser.close();
 }

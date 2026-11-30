@@ -138,19 +138,22 @@
     const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
     const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
-      if (runStatus === 'running') return { status: 'working', label: caps?.multiBotDelegation ? 'Coordinating' : 'Running' };
+      if (runStatus === 'running') return { status: 'working', label: (caps.engineKind === 'native-m1' ? actorRun.mode === 'team' : caps.multiBotDelegation) ? 'Coordinating' : 'Running' };
       if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting' };
       if (runStatus === 'failed') return { status: 'stopped', label: 'Needs attention' };
       if (runStatus === 'cancelled') return { status: 'stopped', label: 'Cancelled' };
       if (runStatus === 'interrupted') return { status: 'stopped', label: 'Interrupted' };
-      if (runStatus === 'succeeded' && tasks.length) return { status: 'done', label: caps?.multiBotDelegation ? 'Coordinated' : 'Completed' };
+      if (runStatus === 'succeeded' && tasks.length) return { status: 'done', label: caps.engineKind === 'legacy-pi' && caps.multiBotDelegation ? 'Coordinated' : 'Completed' };
       return { status: 'waiting', label: bot.caption };
     }
     if (bot.nativeProfile) {
+      const delegated = snapshot?.teamResults?.find(member => member.botId === bot.id);
+      if (delegated?.state === 'run.completed') return { status: 'done', label: 'Completed' };
+      if (delegated) return { status: delegated.state === 'delegated' ? 'waiting' : 'stopped', label: memberStatus(delegated.state) };
       if (runStatus === 'running') return { status: 'working', label: 'Running' };
       if (runStatus === 'failed' || runStatus === 'cancelled' || runStatus === 'interrupted') return { status: 'stopped', label: runStatus === 'failed' ? 'Needs attention' : runStatus === 'cancelled' ? 'Cancelled' : 'Interrupted' };
       if (!bot.enabled) return { status: 'waiting', label: 'Disabled' };
-      if (!bot.model) return { status: 'waiting', label: 'Choose a model' };
+      if (!bot.model) return { status: 'waiting', label: snapshot?.teamMode === 'team' ? 'Uses project model' : 'Choose a model' };
       if (runStatus === 'succeeded') return { status: 'done', label: 'Completed' };
       return { status: 'waiting', label: bot.model };
     }
@@ -174,6 +177,14 @@
     return { status: 'waiting', label: 'Available' };
   }
 
+  function memberStatus(value) {
+    return ({
+      delegated: 'Delegated', unreported: 'No result receipt', 'run.completed': 'Completed',
+      'run.failed': 'Failed', 'run.cancelled': 'Cancelled', 'run.interrupted': 'Interrupted',
+      not_started: 'Did not start', result_unavailable: 'Result unavailable'
+    })[value] || 'Result unavailable';
+  }
+
   function mount(root, options = {}) {
     if (!root) return null;
     const controller = new AbortController();
@@ -191,7 +202,7 @@
 
     let customBots = loadCustomBots();
     let activeBotId = null;
-    let mode = loadMode();
+    let mode = options.nativeDesktop ? 'single' : loadMode();
     let expanded = false;
     let activeInspectorTab = null;
     let lastSnapshot = options.getSnapshot?.() || {};
@@ -200,6 +211,10 @@
     const currentCaps = () => getCapabilities(lastSnapshot);
     const canManageBots = () => currentCaps().engineKind !== 'native-m1' || (currentCaps().botRegistry && !!lastSnapshot.projectId);
     const managedBots = () => currentCaps().engineKind === 'native-m1' && currentCaps().botRegistry;
+    const modeAvailable = (selected, caps = currentCaps()) => selected === 'single' || (caps.engineKind === 'native-m1'
+      ? selected === 'team' && caps.multiBotDelegation
+      : !caps.connected || caps.multiBotDelegation);
+    const effectiveMode = () => modeAvailable(mode) ? mode : 'single';
     const allBots = () => {
       if (managedBots()) return [BUILTIN_BOTS[0], ...(lastSnapshot.bots || []).map(bot => ({
         ...bot, nativeProfile: true,
@@ -211,7 +226,7 @@
 
     function syncRootDataset() {
       const caps = currentCaps();
-      root.dataset.researchMode = caps.connected && !caps.multiBotDelegation ? 'single' : mode;
+      root.dataset.researchMode = effectiveMode();
       root.dataset.engineKind = caps.engineKind;
       root.dataset.panelExpanded = String(expanded);
       if (activeBotId) root.dataset.activeBot = activeBotId;
@@ -221,16 +236,18 @@
     function renderModeSwitcher() {
       if (!modeHost) return;
       const caps = currentCaps();
-      const singleOnly = caps.connected && !caps.multiBotDelegation;
-      const effectiveMode = singleOnly ? 'single' : mode;
+      const selected = effectiveMode();
+      const focus = document.activeElement?.id === 'ac-mode-select';
       modeHost.innerHTML = '<label class="ac-sr-only" for="ac-mode-select">Execution mode</label>'
-        + '<select id="ac-mode-select" class="art-mode-select cursor-interaction" aria-label="Execution mode">'
+        + '<select id="ac-mode-select" class="art-mode-select cursor-interaction" aria-label="Execution mode"' + (options.nativeDesktop && lastSnapshot.teamLocked ? ' disabled' : '') + '>'
         + MODES.map(m => {
-          const unavailable = singleOnly && m.id !== 'single';
-          return '<option value="' + m.id + '"' + (m.id === effectiveMode ? ' selected' : '') + (unavailable ? ' disabled' : '') + '>'
-            + esc(m.label + (unavailable ? ' (multi-agent required)' : '')) + '</option>';
+          const unavailable = !modeAvailable(m.id, caps);
+          const reason = m.id === 'autonomous' && caps.engineKind === 'native-m1' && caps.multiBotDelegation ? ' (unavailable)' : ' (multi-agent required)';
+          return '<option value="' + m.id + '"' + (m.id === selected ? ' selected' : '') + (unavailable ? ' disabled' : '') + '>'
+            + esc(m.label + (unavailable ? reason : '')) + '</option>';
         }).join('')
         + '</select>';
+      if (focus) q('#ac-mode-select')?.focus({ preventScroll: true });
     }
 
     function renderSidebar() {
@@ -242,7 +259,7 @@
         + '<div class="art-bot-list" role="' + (managedBots() ? 'group' : 'list') + '" aria-label="Research bots">'
         + bots.map(bot => {
           const st = computeBotState(bot, lastSnapshot, caps);
-          const selected = activeBotId === bot.id;
+          const selected = activeBotId === bot.id || (options.nativeDesktop && effectiveMode() === 'team' && Boolean(lastSnapshot.teamOptions?.some(item => item.id === bot.id && item.selected)));
           return '<button type="button"' + (managedBots() ? '' : ' role="listitem"') + ' class="art-bot-item cursor-interaction' + (selected ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '" aria-pressed="' + selected + '" title="' + esc(bot.name + ' · ' + st.label) + '">'
             + '<span class="art-bot-avatar">' + avatarHTML(bot, st.status, 24) + '</span>'
             + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small data-art-state="' + st.status + '">' + esc(st.label) + '</small></span>'
@@ -285,6 +302,7 @@
 
     function renderTeamInspector() {
       if (!teamSlot) return;
+      const focusedMember = document.activeElement?.dataset.artTeamMember;
       const snapshot = lastSnapshot || {};
       const caps = currentCaps();
       const isNative = caps.engineKind === 'native-m1';
@@ -349,7 +367,70 @@
             : '<p class="art-empty-note">No approval required.</p>')
         + '</section>'
         + '</div>';
+      const inspector = teamSlot.firstElementChild;
+      if (options.nativeDesktop && effectiveMode() === 'team') inspector.prepend(renderTeamMembers(snapshot));
+      if (snapshot.run?.mode === 'team') inspector.append(renderTeamResults(snapshot.teamResults || [], bots));
+      if (focusedMember) qa('[data-art-team-member]').find(input => input.dataset.artTeamMember === focusedMember)?.focus({ preventScroll: true });
       options.icons?.();
+    }
+
+    function renderTeamMembers(snapshot) {
+      const section = document.createElement('fieldset');
+      section.className = 'art-inspector-section art-native-members';
+      const title = document.createElement('legend');
+      title.textContent = 'Team members';
+      section.append(title);
+      const guidance = document.createElement('p');
+      guidance.className = 'art-mini-meta';
+      guidance.textContent = 'Select up to four bots to make available to Chief.';
+      section.append(guidance);
+      for (const member of snapshot.teamOptions || []) {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.dataset.artTeamMember = member.id;
+        input.checked = member.selected;
+        input.disabled = member.disabled;
+        const copy = document.createElement('span');
+        copy.textContent = member.name + (member.note ? ' · ' + member.note : '');
+        label.append(input, copy);
+        section.append(label);
+      }
+      if (!snapshot.teamOptions?.length) {
+        const empty = document.createElement('p');
+        empty.className = 'art-empty-note';
+        empty.textContent = 'Add a project bot to choose Team members.';
+        section.append(empty);
+      }
+      return section;
+    }
+
+    function renderTeamResults(members, bots) {
+      const section = document.createElement('section');
+      section.className = 'art-inspector-section';
+      const title = document.createElement('h3');
+      title.textContent = 'Team delegation';
+      section.append(title);
+      if (!members.length) {
+        const empty = document.createElement('p');
+        empty.className = 'art-empty-note';
+        empty.textContent = 'No delegation receipt recorded.';
+        section.append(empty);
+      }
+      for (const member of members) {
+        const row = document.createElement('article');
+        row.className = 'art-team-result';
+        const name = document.createElement('strong');
+        name.textContent = (bots.find(bot => bot.id === member.botId)?.name || 'Research bot') + ' · ' + memberStatus(member.state);
+        row.append(name);
+        if (member.text || member.code) {
+          const detail = document.createElement('p');
+          detail.textContent = member.text || member.code;
+          row.append(detail);
+        }
+        section.append(row);
+      }
+      return section;
     }
 
     function renderToolsInspector() {
@@ -447,6 +528,11 @@
     }
 
     function selectBot(botId) {
+      if (options.nativeDesktop && effectiveMode() === 'team') {
+        const member = lastSnapshot.teamOptions?.find(item => item.id === botId);
+        if (member && !member.disabled) options.onTeamMemberChange?.(botId, !member.selected);
+        return;
+      }
       if (activeBotId === botId || managedBots() && botId === 'chief') activeBotId = null;
       else activeBotId = botId;
       syncRootDataset();
@@ -516,16 +602,26 @@
 
     root.addEventListener('change', event => {
       if (destroyed) return;
+      if (event.target?.dataset.artTeamMember) {
+        options.onTeamMemberChange?.(event.target.dataset.artTeamMember, event.target.checked);
+        return;
+      }
       if (event.target?.id === 'ac-mode-select') {
-        const next = event.target.value;
-        if (MODES.some(m => m.id === next)) {
-          mode = next;
-          try { window.localStorage.setItem(MODE_STORAGE_KEY, mode); } catch (_) { /* ignore */ }
-          syncRootDataset();
-          options.toast?.('Switched to ' + MODES.find(m => m.id === mode).label + '.');
-        }
+        setMode(event.target.value, event.target);
       }
     }, { signal });
+
+    function setMode(next, from = null) {
+      if (from && options.canChangeMode?.() === false) { from.value = effectiveMode(); return; }
+      if (next === mode || !MODES.some(m => m.id === next) || !modeAvailable(next)) return;
+      mode = next;
+      if (!options.nativeDesktop) {
+        try { window.localStorage.setItem(MODE_STORAGE_KEY, mode); } catch (_) { /* ignore */ }
+      }
+      syncRootDataset();
+      options.onModeChange?.(mode, from);
+      options.toast?.('Switched to ' + MODES.find(m => m.id === mode).label + '.');
+    }
 
     syncRootDataset();
     renderModeSwitcher();
@@ -536,7 +632,8 @@
     return Object.freeze({
       getBots: allBots,
       getActiveBot: () => allBots().find(b => b.id === activeBotId) || null,
-      getMode: () => mode,
+      getMode: effectiveMode,
+      setMode,
       clearBotSelection,
       syncInspectorTabs,
       setExpanded,

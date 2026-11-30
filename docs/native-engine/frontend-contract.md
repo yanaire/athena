@@ -18,6 +18,8 @@ Results reads registered experiment plans, published verification, and PaperOrch
 
 With `reminderManagement`, Reminders lists repeating schedules for the selected project and lets the user schedule or stop them. The native scheduler records reminders while Athena is open.
 
+With `team_mode`, choose Team mode in the execution selector and select one to four enabled project bots. The project model must support tools. A member can use the project model or explicitly bind the same model. The desktop sends stable profile IDs and expected revisions with the scoped prompt. Chief can delegate one wave with at most two concurrent members. The Team inspector shows the recorded child outputs and failures attached to that wave. A delegated member without a matching result receipt remains unreported. A new or reopened conversation starts in Single Agent mode.
+
 ## Current desktop interface
 
 `src-tauri/src/{main,sidecar}.rs` starts the packaged host, exchanges the desktop bootstrap token and opens its loopback origin. The current web bridge is `athena-backend-handoff/athena-codex-ui/integrations/athena-host.js`; method and snapshot types live in `task-manager.d.ts` in the same directory. Preserve desktop token, origin and request-body validation in any replacement.

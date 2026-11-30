@@ -53,7 +53,7 @@
         if (tool.nativeReceipt) {
           const receipt = tool.nativeReceipt;
           q('[data-aw-diagnostics]').hidden = true;
-          q('.ap-tool-label').textContent = receipt.name === 'descriptive_stats' ? 'Descriptive statistics' : 'Tool call';
+          q('.ap-tool-label').textContent = receipt.name === 'descriptive_stats' ? 'Descriptive statistics' : receipt.name === 'delegate_team' ? 'Team delegation' : 'Tool call';
           q('.ap-tool-target').textContent = 'Round ' + receipt.round;
           q('.ap-tool-target').hidden = false;
           let summary = q('.ap-native-receipt');
@@ -63,7 +63,10 @@
             q('.ap-tool-body').appendChild(summary);
           }
           const values = ['count', 'min', 'max', 'mean'].filter(key => Number.isFinite(receipt.result?.[key]));
-          summary.textContent = receipt.status === 'succeeded' && values.length && receipt.name === 'descriptive_stats'
+          const returned = receipt.members?.filter(member => member.state === 'run.completed').length;
+          summary.textContent = receipt.name === 'delegate_team' && receipt.members
+            ? returned + ' of ' + receipt.members.length + ' delegated members returned a result.'
+            : receipt.status === 'succeeded' && values.length && receipt.name === 'descriptive_stats'
             ? values.map(key => ({ count: 'Count', min: 'Minimum', max: 'Maximum', mean: 'Mean' })[key] + ' ' + receipt.result[key]).join(' · ')
             : receipt.status === 'stopped' ? 'No completion receipt was recorded.'
               : receipt.status === 'failed' ? 'The tool reported a failure.'

@@ -66,7 +66,7 @@
       engineLabel: isNativeM1 ? 'Athena Native Engine (M1)' : isLegacy ? 'Athena Host (Node/Pi)' : 'Disconnected preview',
       connected: engineKind !== 'disconnected',
       singleAgent: engineKind !== 'disconnected',
-      multiBotDelegation: isLegacy ? true : has('multi_bot_delegation'),
+      multiBotDelegation: isLegacy ? true : has('team_mode', 'multi_bot_delegation'),
       botRegistry: has('bot_registry'),
       botDirect: has('bot_direct'),
       mentionRouting: has('mention_routing'),
@@ -143,6 +143,44 @@
     }
   }
 
+  function teamMembers(receipt) {
+    const children = receipt?.children;
+    if (receipt?.depth !== 1 || ![1, 2].includes(receipt?.max_parallel) || !Array.isArray(children) ||
+      !children.length || children.length > 4) return null;
+    const members = [];
+    for (const child of children) {
+      if (!hasId(child?.bot_id) || child.bot_id === 'chief' || !botIdPattern.test(child.bot_id) ||
+        !isRound(child.bot_revision) || !hasId(child.session_id) || !hasId(child.task_id) || !hasId(child.run_id) ||
+        members.some(member => member.botId === child.bot_id || member.sessionId === child.session_id ||
+          member.taskId === child.task_id || member.runId === child.run_id)) return null;
+      members.push({
+        botId: child.bot_id, revision: child.bot_revision, sessionId: child.session_id,
+        taskId: child.task_id, runId: child.run_id, state: 'delegated', text: null, code: null
+      });
+    }
+    return members;
+  }
+
+  function settleTeam(members, result) {
+    const children = result?.children;
+    if (!Array.isArray(children) || children.length > members.length) return;
+    for (const member of members) {
+      const matches = children.filter(child => child?.bot_id === member.botId && child.bot_revision === member.revision &&
+        child.session_id === member.sessionId && child.task_id === member.taskId && child.run_id === member.runId);
+      if (matches.length !== 1) continue;
+      const child = matches[0];
+      if (child.state === 'run.completed' && typeof child.result?.text === 'string') {
+        const draft = { message: { text: '' }, pending: '', hidden: [], tail: null };
+        appendPublicText(draft, child.result.text);
+        if (!draft.message.text.trim()) continue;
+        member.text = draft.message.text;
+      } else if (['run.failed', 'run.cancelled', 'run.interrupted', 'not_started', 'result_unavailable'].includes(child.state)) {
+        if (typeof child.result?.code === 'string' && /^[a-z0-9_]{1,80}$/.test(child.result.code)) member.code = child.result.code;
+      } else continue;
+      member.state = child.state;
+    }
+  }
+
   function createNativeV1Projector(options = {}) {
     const dbId = String(options.dbId || 'default');
     const projectId = hasId(options.projectId) ? options.projectId : null;
@@ -191,7 +229,7 @@
         const prompt = typeof message === 'string' ? message : message?.role === 'user' ? message.content : null;
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
-          runId, taskId, botId: event.bot_id, status: 'running',
+          runId, taskId, botId: event.bot_id, status: 'running', mode: 'single',
           rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
@@ -235,6 +273,7 @@
       switch (event.kind) {
         case 'model.requested':
           if (!hasId(payload.provider) || !hasId(payload.model)) return reject(event, 'invalid_model');
+          if (run.botId === 'chief' && payload.context_policy === 'team-v1') run.mode = 'team';
           if (!run.rounds.has(round)) run.rounds.set(round, { round, provider: payload.provider, model: payload.model, toolCalls: 0, completed: false });
           break;
         case 'model.text_delta': {
@@ -259,9 +298,10 @@
           const current = tools.get(key);
           if (event.kind === 'tool.started') {
             if (current) return reject(event, 'duplicate_tool_start');
+            const members = run.mode === 'team' && payload.name === 'delegate_team' ? teamMembers(payload.team) : null;
             tools.set(key, {
               key, id: payload.id, runId, taskId, round, seq: event.seq, name: payload.name,
-              status: 'running', result: null, errorCode: null, artifactHandle: null
+              status: 'running', result: null, errorCode: null, artifactHandle: null, members
             });
             run.tools.add(key);
           } else {
@@ -269,7 +309,8 @@
             if (event.kind === 'tool.completed') {
               if (payload.result == null) return reject(event, 'missing_tool_result');
               current.status = 'succeeded';
-              current.result = payload.result;
+              if (current.name !== 'delegate_team') current.result = payload.result;
+              else if (current.members) settleTeam(current.members, payload.result);
             } else {
               current.status = 'failed';
               current.errorCode = hasId(payload.code) ? payload.code : 'tool_failed';
@@ -295,6 +336,7 @@
           for (const key of run.tools) {
             const tool = tools.get(key);
             if (tool.status === 'running') tool.status = 'stopped';
+            for (const member of tool.members || []) if (member.state === 'delegated') member.state = 'unreported';
           }
           break;
         }
@@ -310,7 +352,7 @@
         }
       }
       return {
-        id: run.runId, botId: run.botId, taskId: run.taskId,
+        id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode,
         status: run.status, botStatus: run.status === 'succeeded' ? 'completed' : run.status,
         errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage,
         rounds: [...run.rounds.values()].map(round => ({ ...round }))
@@ -324,10 +366,11 @@
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
         tasks: runList.map(run => ({
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
-          title: run.botId === 'chief' ? 'Chief run' : 'Research bot run', status: run.status, dependencies: []
+          title: run.mode === 'team' ? 'Chief Team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
+          status: run.status, mode: run.mode, dependencies: []
         })),
         messages: messages.filter(message => message.text.trim()).map(message => ({ ...message })),
-        tools: [...tools.values()].map(tool => ({ ...tool })),
+        tools: [...tools.values()].map(tool => ({ ...tool, members: tool.members?.map(member => ({ ...member })) || null })),
         artifacts: [],
         approvals: [],
         diagnostics: diagnostics.map(diagnostic => ({ ...diagnostic }))

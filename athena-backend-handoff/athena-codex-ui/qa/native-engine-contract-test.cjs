@@ -285,6 +285,32 @@ test('Native desktop deduplicates usage by round and closes unconfirmed tools wi
   assert.equal(state.artifacts.length, 0);
 });
 
+test('Native Team attributes exact child receipts and keeps missing outcomes unknown', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const projector = win.AthenaEngineAdapter.createNativeV1Projector({ sessionId: 'sess-m1-001' });
+  const children = ['worker-a', 'worker-b'].map((bot, i) => ({
+    bot_id: bot, bot_revision: 1, session_id: 'child-session-' + i,
+    task_id: 'child-task-' + i, run_id: 'child-run-' + i
+  }));
+  projector.apply(makeEvent(1, 'run.started', { message: { role: 'user', content: 'Team check' } }));
+  projector.apply(makeEvent(2, 'model.requested', { round: 1, provider: 'ollama', model: 'local-model', context_policy: 'team-v1' }));
+  const tool = { round: 1, id: 'call-team', name: 'delegate_team' };
+  projector.apply(makeEvent(3, 'tool.started', { ...tool, team: { depth: 1, max_parallel: 2, children } }));
+  assert.equal(projector.getState().run.mode, 'team');
+  assert.deepEqual(Array.from(projector.getState().tools[0].members, member => member.state), ['delegated', 'delegated']);
+  projector.apply(makeEvent(4, 'tool.completed', { ...tool, result: { children: [
+    { ...children[0], state: 'run.completed', result: { text: 'Public <think>hidden</think>result.' } },
+    { ...children[1], task_id: 'unmatched-task', state: 'run.completed', result: { text: 'Mismatched result' } }
+  ] } }));
+  projector.apply(makeEvent(5, 'run.interrupted', { reason: 'writer_lost' }));
+  const state = projector.getState();
+  assert.equal(state.tools[0].members[0].text, 'Public result.');
+  assert.equal(state.tools[0].members[1].state, 'unreported');
+  assert.equal(state.tools[0].members[1].text, null);
+  assert.equal(state.artifacts.length, 0);
+});
+
 test('Native streamed Markdown renders unfinished math and excludes external media', () => {
   const win = createWindow();
   loadScript(win, 'ui/markdown.js');

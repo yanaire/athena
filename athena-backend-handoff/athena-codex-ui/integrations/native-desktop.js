@@ -15,6 +15,7 @@
   const drafts = new Map();
   let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
   let bots = [], botsError = '', botRequest = 0, focusedBotId = null, chosenMention = null, mentionSignature = '';
+  let teamMode = 'single', teamMembers = [];
   let connecting = false, changing = false, listing = false, listening = false;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
   let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
@@ -23,20 +24,30 @@
   const capabilities = () => snapshot?.capabilities || {};
   const latest = () => binding?.projector.getState() || empty;
   const botProfile = botId => bots.find(bot => bot.id === botId);
+  const teamAvailable = () => capabilities().team_mode === true;
+  const teamEligible = bot => Boolean(bot?.enabled && project?.model && (!bot.model || bot.model === project.model));
+  const teamIssue = () => !teamAvailable() ? 'Team execution is unavailable.'
+    : project?.modelTools !== true || !models.includes(project?.model) ? 'Choose a project model with tool support for Team mode.'
+      : !teamMembers.length ? 'Select one to four bots in the Team inspector.'
+        : teamMembers.some(pin => {
+          const bot = botProfile(pin.botId);
+          return !teamEligible(bot) || bot.revision !== pin.revision;
+        }) ? 'A selected Team profile changed. Remove it and select the current profile.' : null;
   const mentionsAvailable = () => capabilities().bot_direct === true && capabilities().mention_routing === true;
   const routeBot = () => {
-    if (!capabilities().bot_direct) return null;
+    if (teamMode === 'team' || !capabilities().bot_direct) return null;
     if (!chosenMention) return botProfile(focusedBotId);
     const bot = botProfile(chosenMention.id);
     return mentionsAvailable() && chosenMention.projectId === project?.id && bot?.revision === chosenMention.revision ? bot : null;
   };
-  const runActor = run => run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
+  const runActor = run => run?.mode === 'team' ? 'Team' : run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
   const canSend = () => {
+    if (!capabilities().streaming || !binding || binding.loading || binding.error || changing) return false;
+    if (teamMode === 'team') return !teamIssue();
     const target = routeBot();
     const model = target ? target.model : project?.model;
-    return !!(capabilities().streaming && binding && !binding.loading && !binding.error && !changing &&
-      (!chosenMention || target) && (!target || target.enabled) && model && models.includes(model));
+    return !!((!chosenMention || target) && (!target || target.enabled) && model && models.includes(model));
   };
   const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
   const button = (label, cls = 'ac-button cursor-interaction') => {
@@ -118,7 +129,7 @@
     extensions.sync({
       available: capabilities().extensions === true,
       open: !panel.hidden && panelTab === 'skills',
-      project, sessionId: binding?.sessionId, role: routeBot() ? 'child' : 'parent',
+      project, sessionId: binding?.sessionId, role: teamMode === 'team' ? null : routeBot() ? 'child' : 'parent',
     });
   }
   const dialog = q('#ac-dialog-backdrop');
@@ -128,7 +139,27 @@
   const leftToggle = q('#ac-left-toggle');
   const layout = window.AthenaResize.mount(root, { onResize: syncOverlay });
   const team = window.AthenaResearchTeam.mount(root, {
-    icons, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
+    icons, nativeDesktop: true, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
+    canChangeMode: () => !runActive(latest()) && !changing,
+    onModeChange(mode, from) {
+      teamMode = mode;
+      if (mode === 'team') {
+        team.clearBotSelection();
+        composer.clearBotMention();
+        openPanel('team', from);
+      }
+      scheduleRender();
+    },
+    onTeamMemberChange(botId, selected) {
+      if (teamMode !== 'team' || !teamAvailable() || isBlocked() || runActive(latest())) return;
+      if (!selected) teamMembers = teamMembers.filter(pin => pin.botId !== botId);
+      else {
+        const bot = botProfile(botId);
+        if (!teamEligible(bot) || teamMembers.length >= 4 || teamMembers.some(pin => pin.botId === botId)) return;
+        teamMembers = [...teamMembers, { botId, revision: bot.revision }];
+      }
+      scheduleRender();
+    },
     onLayoutChange() { layout.refresh(); syncOverlay(); },
     onSelectBot() { q('#ac-prompt-input')?.focus({ preventScroll: true }); },
     onBotFocusChange() {
@@ -457,7 +488,8 @@
         const row = node('li');
         row.append(node('strong', 'Round ' + round.round), node('p', [round.model, round.completed ? 'Completed' : 'Requested'].join(' · '), 'art-mini-meta'));
         for (const tool of state.tools.filter(tool => tool.runId === state.run.id && tool.round === round.round)) {
-          const detail = button((tool.name === 'descriptive_stats' ? 'Descriptive statistics' : 'Tool receipt') + ' · ' + statusLabel[tool.status], 'ac-text-button cursor-interaction');
+          const title = tool.name === 'descriptive_stats' ? 'Descriptive statistics' : tool.name === 'delegate_team' ? 'Team delegation' : 'Tool receipt';
+          const detail = button(title + ' · ' + statusLabel[tool.status], 'ac-text-button cursor-interaction');
           detail.dataset.nativeTool = tool.key;
           row.append(detail);
         }
@@ -490,6 +522,7 @@
               : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
                 : state.run?.status === 'cancelled' ? 'Run cancelled'
                   : state.run?.status === 'interrupted' ? 'Run interrupted'
+                    : teamMode === 'team' ? teamIssue() || 'Team · ' + teamMembers.length + (teamMembers.length === 1 ? ' member selected' : ' members selected')
                     : target ? !target.enabled ? 'This bot is disabled.' : !target.model ? 'Choose a local model for ' + target.name
                       : !models.includes(target.model) ? 'The bot model is unavailable.' : 'Direct to ' + target.name + ' · ' + target.model
                     : !project.model ? 'Choose a local model to send a message.'
@@ -510,7 +543,7 @@
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
-    const canMention = !!binding && mentionsAvailable();
+    const canMention = !!binding && teamMode !== 'team' && mentionsAvailable();
     const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(bot.model)) : [];
     const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
     if (nextMentions !== mentionSignature) {
@@ -526,9 +559,26 @@
       if (binding) binding.retryStop = false;
     }
     const modelScope = target || project;
+    const teamLocked = active || changing;
+    const teamOptions = bots.map(bot => {
+      const pin = teamMembers.find(member => member.botId === bot.id);
+      const selected = !!pin;
+      const eligible = teamEligible(bot);
+      const note = selected && pin.revision !== bot.revision ? 'Profile changed'
+        : !bot.enabled ? 'Disabled' : !project?.model ? 'Choose a project model'
+          : !eligible ? 'Uses a different model' : '';
+      return { id: bot.id, name: bot.name, selected, note,
+        disabled: teamLocked || (!selected && (!eligible || teamMembers.length >= 4)) };
+    });
+    for (const pin of teamMembers) if (!botProfile(pin.botId)) {
+      teamOptions.push({ id: pin.botId, name: 'Unavailable profile', selected: true, disabled: teamLocked });
+    }
+    const teamResults = state.tools.filter(tool => tool.runId === state.run?.id && tool.members).flatMap(tool => tool.members);
     const view = { ...nativeEngine, ...snapshot, ...state, projectId: project?.id || null,
-      bots, activeModel: modelScope?.model, modelTools: modelScope?.modelTools && (!target || target.enabled) };
-    const signature = JSON.stringify([view.capabilities, view.projectId, view.activeModel, view.modelTools, view.run?.id, view.run?.status, view.tasks, bots]);
+      bots, teamMode, teamOptions, teamResults, teamLocked, activeModel: modelScope?.model,
+      modelTools: teamMode !== 'team' && modelScope?.modelTools && (!target || target.enabled) };
+    const signature = JSON.stringify([view.capabilities, view.projectId, view.activeModel, view.modelTools,
+      view.run?.id, view.run?.status, view.tasks, bots, teamMode, teamOptions, teamResults, teamLocked]);
     if (signature !== teamSignature) { teamSignature = signature; team.update(view); }
     transcript.native({ ...state, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
     renderWorkbench(state);
@@ -559,6 +609,8 @@
       } : null;
       transcript.clear();
       team.clearBotSelection();
+      team.setMode('single');
+      teamMembers = [];
       composer.restoreDraft(nextSession ? drafts.get(nextSession.id) : undefined);
     }
     snapshot = {
@@ -754,10 +806,13 @@
     workspaceError = '';
     const target = routeBot();
     const submittedMention = chosenMention;
+    const members = teamMode === 'team' ? [...teamMembers] : null;
     scheduleRender();
     try {
       const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
-      const reply = target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision }) : await invoke('send', args);
+      const reply = members ? await invoke('team_send', { ...args, members })
+        : target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision })
+          : await invoke('send', args);
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
@@ -767,7 +822,7 @@
       }
     } catch (error) {
       if (binding === scope) scope.operationError = failure(error);
-      if (target && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);
+      if ((target || members) && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);
     } finally {
       scope.admitting = false;
       if (binding === scope) {

@@ -389,7 +389,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       engineLabel: isNativeM1 ? 'Athena Native Engine (M1)' : isLegacy ? 'Athena Host (Node/Pi)' : 'Disconnected preview',
       connected: engineKind !== 'disconnected',
       singleAgent: engineKind !== 'disconnected',
-      multiBotDelegation: isLegacy ? true : has('multi_bot_delegation'),
+      multiBotDelegation: isLegacy ? true : has('team_mode', 'multi_bot_delegation'),
       botRegistry: has('bot_registry'),
       botDirect: has('bot_direct'),
       mentionRouting: has('mention_routing'),
@@ -466,6 +466,44 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
   }
 
+  function teamMembers(receipt) {
+    const children = receipt?.children;
+    if (receipt?.depth !== 1 || ![1, 2].includes(receipt?.max_parallel) || !Array.isArray(children) ||
+      !children.length || children.length > 4) return null;
+    const members = [];
+    for (const child of children) {
+      if (!hasId(child?.bot_id) || child.bot_id === 'chief' || !botIdPattern.test(child.bot_id) ||
+        !isRound(child.bot_revision) || !hasId(child.session_id) || !hasId(child.task_id) || !hasId(child.run_id) ||
+        members.some(member => member.botId === child.bot_id || member.sessionId === child.session_id ||
+          member.taskId === child.task_id || member.runId === child.run_id)) return null;
+      members.push({
+        botId: child.bot_id, revision: child.bot_revision, sessionId: child.session_id,
+        taskId: child.task_id, runId: child.run_id, state: 'delegated', text: null, code: null
+      });
+    }
+    return members;
+  }
+
+  function settleTeam(members, result) {
+    const children = result?.children;
+    if (!Array.isArray(children) || children.length > members.length) return;
+    for (const member of members) {
+      const matches = children.filter(child => child?.bot_id === member.botId && child.bot_revision === member.revision &&
+        child.session_id === member.sessionId && child.task_id === member.taskId && child.run_id === member.runId);
+      if (matches.length !== 1) continue;
+      const child = matches[0];
+      if (child.state === 'run.completed' && typeof child.result?.text === 'string') {
+        const draft = { message: { text: '' }, pending: '', hidden: [], tail: null };
+        appendPublicText(draft, child.result.text);
+        if (!draft.message.text.trim()) continue;
+        member.text = draft.message.text;
+      } else if (['run.failed', 'run.cancelled', 'run.interrupted', 'not_started', 'result_unavailable'].includes(child.state)) {
+        if (typeof child.result?.code === 'string' && /^[a-z0-9_]{1,80}$/.test(child.result.code)) member.code = child.result.code;
+      } else continue;
+      member.state = child.state;
+    }
+  }
+
   function createNativeV1Projector(options = {}) {
     const dbId = String(options.dbId || 'default');
     const projectId = hasId(options.projectId) ? options.projectId : null;
@@ -514,7 +552,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const prompt = typeof message === 'string' ? message : message?.role === 'user' ? message.content : null;
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
-          runId, taskId, botId: event.bot_id, status: 'running',
+          runId, taskId, botId: event.bot_id, status: 'running', mode: 'single',
           rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
@@ -558,6 +596,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       switch (event.kind) {
         case 'model.requested':
           if (!hasId(payload.provider) || !hasId(payload.model)) return reject(event, 'invalid_model');
+          if (run.botId === 'chief' && payload.context_policy === 'team-v1') run.mode = 'team';
           if (!run.rounds.has(round)) run.rounds.set(round, { round, provider: payload.provider, model: payload.model, toolCalls: 0, completed: false });
           break;
         case 'model.text_delta': {
@@ -582,9 +621,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           const current = tools.get(key);
           if (event.kind === 'tool.started') {
             if (current) return reject(event, 'duplicate_tool_start');
+            const members = run.mode === 'team' && payload.name === 'delegate_team' ? teamMembers(payload.team) : null;
             tools.set(key, {
               key, id: payload.id, runId, taskId, round, seq: event.seq, name: payload.name,
-              status: 'running', result: null, errorCode: null, artifactHandle: null
+              status: 'running', result: null, errorCode: null, artifactHandle: null, members
             });
             run.tools.add(key);
           } else {
@@ -592,7 +632,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             if (event.kind === 'tool.completed') {
               if (payload.result == null) return reject(event, 'missing_tool_result');
               current.status = 'succeeded';
-              current.result = payload.result;
+              if (current.name !== 'delegate_team') current.result = payload.result;
+              else if (current.members) settleTeam(current.members, payload.result);
             } else {
               current.status = 'failed';
               current.errorCode = hasId(payload.code) ? payload.code : 'tool_failed';
@@ -618,6 +659,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           for (const key of run.tools) {
             const tool = tools.get(key);
             if (tool.status === 'running') tool.status = 'stopped';
+            for (const member of tool.members || []) if (member.state === 'delegated') member.state = 'unreported';
           }
           break;
         }
@@ -633,7 +675,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }
       }
       return {
-        id: run.runId, botId: run.botId, taskId: run.taskId,
+        id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode,
         status: run.status, botStatus: run.status === 'succeeded' ? 'completed' : run.status,
         errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage,
         rounds: [...run.rounds.values()].map(round => ({ ...round }))
@@ -647,10 +689,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
         tasks: runList.map(run => ({
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
-          title: run.botId === 'chief' ? 'Chief run' : 'Research bot run', status: run.status, dependencies: []
+          title: run.mode === 'team' ? 'Chief Team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
+          status: run.status, mode: run.mode, dependencies: []
         })),
         messages: messages.filter(message => message.text.trim()).map(message => ({ ...message })),
-        tools: [...tools.values()].map(tool => ({ ...tool })),
+        tools: [...tools.values()].map(tool => ({ ...tool, members: tool.members?.map(member => ({ ...member })) || null })),
         artifacts: [],
         approvals: [],
         diagnostics: diagnostics.map(diagnostic => ({ ...diagnostic }))
@@ -2168,7 +2211,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (tool.nativeReceipt) {
           const receipt = tool.nativeReceipt;
           q('[data-aw-diagnostics]').hidden = true;
-          q('.ap-tool-label').textContent = receipt.name === 'descriptive_stats' ? 'Descriptive statistics' : 'Tool call';
+          q('.ap-tool-label').textContent = receipt.name === 'descriptive_stats' ? 'Descriptive statistics' : receipt.name === 'delegate_team' ? 'Team delegation' : 'Tool call';
           q('.ap-tool-target').textContent = 'Round ' + receipt.round;
           q('.ap-tool-target').hidden = false;
           let summary = q('.ap-native-receipt');
@@ -2178,7 +2221,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             q('.ap-tool-body').appendChild(summary);
           }
           const values = ['count', 'min', 'max', 'mean'].filter(key => Number.isFinite(receipt.result?.[key]));
-          summary.textContent = receipt.status === 'succeeded' && values.length && receipt.name === 'descriptive_stats'
+          const returned = receipt.members?.filter(member => member.state === 'run.completed').length;
+          summary.textContent = receipt.name === 'delegate_team' && receipt.members
+            ? returned + ' of ' + receipt.members.length + ' delegated members returned a result.'
+            : receipt.status === 'succeeded' && values.length && receipt.name === 'descriptive_stats'
             ? values.map(key => ({ count: 'Count', min: 'Minimum', max: 'Maximum', mean: 'Mean' })[key] + ' ' + receipt.result[key]).join(' · ')
             : receipt.status === 'stopped' ? 'No completion receipt was recorded.'
               : receipt.status === 'failed' ? 'The tool reported a failure.'
@@ -3044,19 +3090,22 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
     const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
-      if (runStatus === 'running') return { status: 'working', label: caps?.multiBotDelegation ? 'Coordinating' : 'Running' };
+      if (runStatus === 'running') return { status: 'working', label: (caps.engineKind === 'native-m1' ? actorRun.mode === 'team' : caps.multiBotDelegation) ? 'Coordinating' : 'Running' };
       if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting' };
       if (runStatus === 'failed') return { status: 'stopped', label: 'Needs attention' };
       if (runStatus === 'cancelled') return { status: 'stopped', label: 'Cancelled' };
       if (runStatus === 'interrupted') return { status: 'stopped', label: 'Interrupted' };
-      if (runStatus === 'succeeded' && tasks.length) return { status: 'done', label: caps?.multiBotDelegation ? 'Coordinated' : 'Completed' };
+      if (runStatus === 'succeeded' && tasks.length) return { status: 'done', label: caps.engineKind === 'legacy-pi' && caps.multiBotDelegation ? 'Coordinated' : 'Completed' };
       return { status: 'waiting', label: bot.caption };
     }
     if (bot.nativeProfile) {
+      const delegated = snapshot?.teamResults?.find(member => member.botId === bot.id);
+      if (delegated?.state === 'run.completed') return { status: 'done', label: 'Completed' };
+      if (delegated) return { status: delegated.state === 'delegated' ? 'waiting' : 'stopped', label: memberStatus(delegated.state) };
       if (runStatus === 'running') return { status: 'working', label: 'Running' };
       if (runStatus === 'failed' || runStatus === 'cancelled' || runStatus === 'interrupted') return { status: 'stopped', label: runStatus === 'failed' ? 'Needs attention' : runStatus === 'cancelled' ? 'Cancelled' : 'Interrupted' };
       if (!bot.enabled) return { status: 'waiting', label: 'Disabled' };
-      if (!bot.model) return { status: 'waiting', label: 'Choose a model' };
+      if (!bot.model) return { status: 'waiting', label: snapshot?.teamMode === 'team' ? 'Uses project model' : 'Choose a model' };
       if (runStatus === 'succeeded') return { status: 'done', label: 'Completed' };
       return { status: 'waiting', label: bot.model };
     }
@@ -3080,6 +3129,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return { status: 'waiting', label: 'Available' };
   }
 
+  function memberStatus(value) {
+    return ({
+      delegated: 'Delegated', unreported: 'No result receipt', 'run.completed': 'Completed',
+      'run.failed': 'Failed', 'run.cancelled': 'Cancelled', 'run.interrupted': 'Interrupted',
+      not_started: 'Did not start', result_unavailable: 'Result unavailable'
+    })[value] || 'Result unavailable';
+  }
+
   function mount(root, options = {}) {
     if (!root) return null;
     const controller = new AbortController();
@@ -3097,7 +3154,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     let customBots = loadCustomBots();
     let activeBotId = null;
-    let mode = loadMode();
+    let mode = options.nativeDesktop ? 'single' : loadMode();
     let expanded = false;
     let activeInspectorTab = null;
     let lastSnapshot = options.getSnapshot?.() || {};
@@ -3106,6 +3163,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const currentCaps = () => getCapabilities(lastSnapshot);
     const canManageBots = () => currentCaps().engineKind !== 'native-m1' || (currentCaps().botRegistry && !!lastSnapshot.projectId);
     const managedBots = () => currentCaps().engineKind === 'native-m1' && currentCaps().botRegistry;
+    const modeAvailable = (selected, caps = currentCaps()) => selected === 'single' || (caps.engineKind === 'native-m1'
+      ? selected === 'team' && caps.multiBotDelegation
+      : !caps.connected || caps.multiBotDelegation);
+    const effectiveMode = () => modeAvailable(mode) ? mode : 'single';
     const allBots = () => {
       if (managedBots()) return [BUILTIN_BOTS[0], ...(lastSnapshot.bots || []).map(bot => ({
         ...bot, nativeProfile: true,
@@ -3117,7 +3178,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     function syncRootDataset() {
       const caps = currentCaps();
-      root.dataset.researchMode = caps.connected && !caps.multiBotDelegation ? 'single' : mode;
+      root.dataset.researchMode = effectiveMode();
       root.dataset.engineKind = caps.engineKind;
       root.dataset.panelExpanded = String(expanded);
       if (activeBotId) root.dataset.activeBot = activeBotId;
@@ -3127,16 +3188,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function renderModeSwitcher() {
       if (!modeHost) return;
       const caps = currentCaps();
-      const singleOnly = caps.connected && !caps.multiBotDelegation;
-      const effectiveMode = singleOnly ? 'single' : mode;
+      const selected = effectiveMode();
+      const focus = document.activeElement?.id === 'ac-mode-select';
       modeHost.innerHTML = '<label class="ac-sr-only" for="ac-mode-select">Execution mode</label>'
-        + '<select id="ac-mode-select" class="art-mode-select cursor-interaction" aria-label="Execution mode">'
+        + '<select id="ac-mode-select" class="art-mode-select cursor-interaction" aria-label="Execution mode"' + (options.nativeDesktop && lastSnapshot.teamLocked ? ' disabled' : '') + '>'
         + MODES.map(m => {
-          const unavailable = singleOnly && m.id !== 'single';
-          return '<option value="' + m.id + '"' + (m.id === effectiveMode ? ' selected' : '') + (unavailable ? ' disabled' : '') + '>'
-            + esc(m.label + (unavailable ? ' (multi-agent required)' : '')) + '</option>';
+          const unavailable = !modeAvailable(m.id, caps);
+          const reason = m.id === 'autonomous' && caps.engineKind === 'native-m1' && caps.multiBotDelegation ? ' (unavailable)' : ' (multi-agent required)';
+          return '<option value="' + m.id + '"' + (m.id === selected ? ' selected' : '') + (unavailable ? ' disabled' : '') + '>'
+            + esc(m.label + (unavailable ? reason : '')) + '</option>';
         }).join('')
         + '</select>';
+      if (focus) q('#ac-mode-select')?.focus({ preventScroll: true });
     }
 
     function renderSidebar() {
@@ -3148,7 +3211,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         + '<div class="art-bot-list" role="' + (managedBots() ? 'group' : 'list') + '" aria-label="Research bots">'
         + bots.map(bot => {
           const st = computeBotState(bot, lastSnapshot, caps);
-          const selected = activeBotId === bot.id;
+          const selected = activeBotId === bot.id || (options.nativeDesktop && effectiveMode() === 'team' && Boolean(lastSnapshot.teamOptions?.some(item => item.id === bot.id && item.selected)));
           return '<button type="button"' + (managedBots() ? '' : ' role="listitem"') + ' class="art-bot-item cursor-interaction' + (selected ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '" aria-pressed="' + selected + '" title="' + esc(bot.name + ' · ' + st.label) + '">'
             + '<span class="art-bot-avatar">' + avatarHTML(bot, st.status, 24) + '</span>'
             + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small data-art-state="' + st.status + '">' + esc(st.label) + '</small></span>'
@@ -3191,6 +3254,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     function renderTeamInspector() {
       if (!teamSlot) return;
+      const focusedMember = document.activeElement?.dataset.artTeamMember;
       const snapshot = lastSnapshot || {};
       const caps = currentCaps();
       const isNative = caps.engineKind === 'native-m1';
@@ -3255,7 +3319,70 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             : '<p class="art-empty-note">No approval required.</p>')
         + '</section>'
         + '</div>';
+      const inspector = teamSlot.firstElementChild;
+      if (options.nativeDesktop && effectiveMode() === 'team') inspector.prepend(renderTeamMembers(snapshot));
+      if (snapshot.run?.mode === 'team') inspector.append(renderTeamResults(snapshot.teamResults || [], bots));
+      if (focusedMember) qa('[data-art-team-member]').find(input => input.dataset.artTeamMember === focusedMember)?.focus({ preventScroll: true });
       options.icons?.();
+    }
+
+    function renderTeamMembers(snapshot) {
+      const section = document.createElement('fieldset');
+      section.className = 'art-inspector-section art-native-members';
+      const title = document.createElement('legend');
+      title.textContent = 'Team members';
+      section.append(title);
+      const guidance = document.createElement('p');
+      guidance.className = 'art-mini-meta';
+      guidance.textContent = 'Select up to four bots to make available to Chief.';
+      section.append(guidance);
+      for (const member of snapshot.teamOptions || []) {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.dataset.artTeamMember = member.id;
+        input.checked = member.selected;
+        input.disabled = member.disabled;
+        const copy = document.createElement('span');
+        copy.textContent = member.name + (member.note ? ' · ' + member.note : '');
+        label.append(input, copy);
+        section.append(label);
+      }
+      if (!snapshot.teamOptions?.length) {
+        const empty = document.createElement('p');
+        empty.className = 'art-empty-note';
+        empty.textContent = 'Add a project bot to choose Team members.';
+        section.append(empty);
+      }
+      return section;
+    }
+
+    function renderTeamResults(members, bots) {
+      const section = document.createElement('section');
+      section.className = 'art-inspector-section';
+      const title = document.createElement('h3');
+      title.textContent = 'Team delegation';
+      section.append(title);
+      if (!members.length) {
+        const empty = document.createElement('p');
+        empty.className = 'art-empty-note';
+        empty.textContent = 'No delegation receipt recorded.';
+        section.append(empty);
+      }
+      for (const member of members) {
+        const row = document.createElement('article');
+        row.className = 'art-team-result';
+        const name = document.createElement('strong');
+        name.textContent = (bots.find(bot => bot.id === member.botId)?.name || 'Research bot') + ' · ' + memberStatus(member.state);
+        row.append(name);
+        if (member.text || member.code) {
+          const detail = document.createElement('p');
+          detail.textContent = member.text || member.code;
+          row.append(detail);
+        }
+        section.append(row);
+      }
+      return section;
     }
 
     function renderToolsInspector() {
@@ -3353,6 +3480,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
 
     function selectBot(botId) {
+      if (options.nativeDesktop && effectiveMode() === 'team') {
+        const member = lastSnapshot.teamOptions?.find(item => item.id === botId);
+        if (member && !member.disabled) options.onTeamMemberChange?.(botId, !member.selected);
+        return;
+      }
       if (activeBotId === botId || managedBots() && botId === 'chief') activeBotId = null;
       else activeBotId = botId;
       syncRootDataset();
@@ -3422,16 +3554,26 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     root.addEventListener('change', event => {
       if (destroyed) return;
+      if (event.target?.dataset.artTeamMember) {
+        options.onTeamMemberChange?.(event.target.dataset.artTeamMember, event.target.checked);
+        return;
+      }
       if (event.target?.id === 'ac-mode-select') {
-        const next = event.target.value;
-        if (MODES.some(m => m.id === next)) {
-          mode = next;
-          try { window.localStorage.setItem(MODE_STORAGE_KEY, mode); } catch (_) { /* ignore */ }
-          syncRootDataset();
-          options.toast?.('Switched to ' + MODES.find(m => m.id === mode).label + '.');
-        }
+        setMode(event.target.value, event.target);
       }
     }, { signal });
+
+    function setMode(next, from = null) {
+      if (from && options.canChangeMode?.() === false) { from.value = effectiveMode(); return; }
+      if (next === mode || !MODES.some(m => m.id === next) || !modeAvailable(next)) return;
+      mode = next;
+      if (!options.nativeDesktop) {
+        try { window.localStorage.setItem(MODE_STORAGE_KEY, mode); } catch (_) { /* ignore */ }
+      }
+      syncRootDataset();
+      options.onModeChange?.(mode, from);
+      options.toast?.('Switched to ' + MODES.find(m => m.id === mode).label + '.');
+    }
 
     syncRootDataset();
     renderModeSwitcher();
@@ -3442,7 +3584,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return Object.freeze({
       getBots: allBots,
       getActiveBot: () => allBots().find(b => b.id === activeBotId) || null,
-      getMode: () => mode,
+      getMode: effectiveMode,
+      setMode,
       clearBotSelection,
       syncInspectorTabs,
       setExpanded,
@@ -4032,6 +4175,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const drafts = new Map();
   let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
   let bots = [], botsError = '', botRequest = 0, focusedBotId = null, chosenMention = null, mentionSignature = '';
+  let teamMode = 'single', teamMembers = [];
   let connecting = false, changing = false, listing = false, listening = false;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
   let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
@@ -4040,20 +4184,30 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const capabilities = () => snapshot?.capabilities || {};
   const latest = () => binding?.projector.getState() || empty;
   const botProfile = botId => bots.find(bot => bot.id === botId);
+  const teamAvailable = () => capabilities().team_mode === true;
+  const teamEligible = bot => Boolean(bot?.enabled && project?.model && (!bot.model || bot.model === project.model));
+  const teamIssue = () => !teamAvailable() ? 'Team execution is unavailable.'
+    : project?.modelTools !== true || !models.includes(project?.model) ? 'Choose a project model with tool support for Team mode.'
+      : !teamMembers.length ? 'Select one to four bots in the Team inspector.'
+        : teamMembers.some(pin => {
+          const bot = botProfile(pin.botId);
+          return !teamEligible(bot) || bot.revision !== pin.revision;
+        }) ? 'A selected Team profile changed. Remove it and select the current profile.' : null;
   const mentionsAvailable = () => capabilities().bot_direct === true && capabilities().mention_routing === true;
   const routeBot = () => {
-    if (!capabilities().bot_direct) return null;
+    if (teamMode === 'team' || !capabilities().bot_direct) return null;
     if (!chosenMention) return botProfile(focusedBotId);
     const bot = botProfile(chosenMention.id);
     return mentionsAvailable() && chosenMention.projectId === project?.id && bot?.revision === chosenMention.revision ? bot : null;
   };
-  const runActor = run => run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
+  const runActor = run => run?.mode === 'team' ? 'Team' : run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
   const canSend = () => {
+    if (!capabilities().streaming || !binding || binding.loading || binding.error || changing) return false;
+    if (teamMode === 'team') return !teamIssue();
     const target = routeBot();
     const model = target ? target.model : project?.model;
-    return !!(capabilities().streaming && binding && !binding.loading && !binding.error && !changing &&
-      (!chosenMention || target) && (!target || target.enabled) && model && models.includes(model));
+    return !!((!chosenMention || target) && (!target || target.enabled) && model && models.includes(model));
   };
   const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
   const button = (label, cls = 'ac-button cursor-interaction') => {
@@ -4135,7 +4289,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     extensions.sync({
       available: capabilities().extensions === true,
       open: !panel.hidden && panelTab === 'skills',
-      project, sessionId: binding?.sessionId, role: routeBot() ? 'child' : 'parent',
+      project, sessionId: binding?.sessionId, role: teamMode === 'team' ? null : routeBot() ? 'child' : 'parent',
     });
   }
   const dialog = q('#ac-dialog-backdrop');
@@ -4145,7 +4299,27 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const leftToggle = q('#ac-left-toggle');
   const layout = window.AthenaResize.mount(root, { onResize: syncOverlay });
   const team = window.AthenaResearchTeam.mount(root, {
-    icons, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
+    icons, nativeDesktop: true, getSnapshot: () => nativeEngine, onInspectorTab: openPanel,
+    canChangeMode: () => !runActive(latest()) && !changing,
+    onModeChange(mode, from) {
+      teamMode = mode;
+      if (mode === 'team') {
+        team.clearBotSelection();
+        composer.clearBotMention();
+        openPanel('team', from);
+      }
+      scheduleRender();
+    },
+    onTeamMemberChange(botId, selected) {
+      if (teamMode !== 'team' || !teamAvailable() || isBlocked() || runActive(latest())) return;
+      if (!selected) teamMembers = teamMembers.filter(pin => pin.botId !== botId);
+      else {
+        const bot = botProfile(botId);
+        if (!teamEligible(bot) || teamMembers.length >= 4 || teamMembers.some(pin => pin.botId === botId)) return;
+        teamMembers = [...teamMembers, { botId, revision: bot.revision }];
+      }
+      scheduleRender();
+    },
     onLayoutChange() { layout.refresh(); syncOverlay(); },
     onSelectBot() { q('#ac-prompt-input')?.focus({ preventScroll: true }); },
     onBotFocusChange() {
@@ -4474,7 +4648,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const row = node('li');
         row.append(node('strong', 'Round ' + round.round), node('p', [round.model, round.completed ? 'Completed' : 'Requested'].join(' · '), 'art-mini-meta'));
         for (const tool of state.tools.filter(tool => tool.runId === state.run.id && tool.round === round.round)) {
-          const detail = button((tool.name === 'descriptive_stats' ? 'Descriptive statistics' : 'Tool receipt') + ' · ' + statusLabel[tool.status], 'ac-text-button cursor-interaction');
+          const title = tool.name === 'descriptive_stats' ? 'Descriptive statistics' : tool.name === 'delegate_team' ? 'Team delegation' : 'Tool receipt';
+          const detail = button(title + ' · ' + statusLabel[tool.status], 'ac-text-button cursor-interaction');
           detail.dataset.nativeTool = tool.key;
           row.append(detail);
         }
@@ -4507,6 +4682,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
                 : state.run?.status === 'cancelled' ? 'Run cancelled'
                   : state.run?.status === 'interrupted' ? 'Run interrupted'
+                    : teamMode === 'team' ? teamIssue() || 'Team · ' + teamMembers.length + (teamMembers.length === 1 ? ' member selected' : ' members selected')
                     : target ? !target.enabled ? 'This bot is disabled.' : !target.model ? 'Choose a local model for ' + target.name
                       : !models.includes(target.model) ? 'The bot model is unavailable.' : 'Direct to ' + target.name + ' · ' + target.model
                     : !project.model ? 'Choose a local model to send a message.'
@@ -4527,7 +4703,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
-    const canMention = !!binding && mentionsAvailable();
+    const canMention = !!binding && teamMode !== 'team' && mentionsAvailable();
     const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(bot.model)) : [];
     const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
     if (nextMentions !== mentionSignature) {
@@ -4543,9 +4719,26 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (binding) binding.retryStop = false;
     }
     const modelScope = target || project;
+    const teamLocked = active || changing;
+    const teamOptions = bots.map(bot => {
+      const pin = teamMembers.find(member => member.botId === bot.id);
+      const selected = !!pin;
+      const eligible = teamEligible(bot);
+      const note = selected && pin.revision !== bot.revision ? 'Profile changed'
+        : !bot.enabled ? 'Disabled' : !project?.model ? 'Choose a project model'
+          : !eligible ? 'Uses a different model' : '';
+      return { id: bot.id, name: bot.name, selected, note,
+        disabled: teamLocked || (!selected && (!eligible || teamMembers.length >= 4)) };
+    });
+    for (const pin of teamMembers) if (!botProfile(pin.botId)) {
+      teamOptions.push({ id: pin.botId, name: 'Unavailable profile', selected: true, disabled: teamLocked });
+    }
+    const teamResults = state.tools.filter(tool => tool.runId === state.run?.id && tool.members).flatMap(tool => tool.members);
     const view = { ...nativeEngine, ...snapshot, ...state, projectId: project?.id || null,
-      bots, activeModel: modelScope?.model, modelTools: modelScope?.modelTools && (!target || target.enabled) };
-    const signature = JSON.stringify([view.capabilities, view.projectId, view.activeModel, view.modelTools, view.run?.id, view.run?.status, view.tasks, bots]);
+      bots, teamMode, teamOptions, teamResults, teamLocked, activeModel: modelScope?.model,
+      modelTools: teamMode !== 'team' && modelScope?.modelTools && (!target || target.enabled) };
+    const signature = JSON.stringify([view.capabilities, view.projectId, view.activeModel, view.modelTools,
+      view.run?.id, view.run?.status, view.tasks, bots, teamMode, teamOptions, teamResults, teamLocked]);
     if (signature !== teamSignature) { teamSignature = signature; team.update(view); }
     transcript.native({ ...state, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
     renderWorkbench(state);
@@ -4576,6 +4769,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       } : null;
       transcript.clear();
       team.clearBotSelection();
+      team.setMode('single');
+      teamMembers = [];
       composer.restoreDraft(nextSession ? drafts.get(nextSession.id) : undefined);
     }
     snapshot = {
@@ -4771,10 +4966,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     workspaceError = '';
     const target = routeBot();
     const submittedMention = chosenMention;
+    const members = teamMode === 'team' ? [...teamMembers] : null;
     scheduleRender();
     try {
       const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
-      const reply = target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision }) : await invoke('send', args);
+      const reply = members ? await invoke('team_send', { ...args, members })
+        : target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision })
+          : await invoke('send', args);
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
@@ -4784,7 +4982,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
     } catch (error) {
       if (binding === scope) scope.operationError = failure(error);
-      if (target && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);
+      if ((target || members) && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);
     } finally {
       scope.admitting = false;
       if (binding === scope) {
