@@ -682,6 +682,10 @@
   white-space: pre-wrap;
 }
 
+#athena-codex #ac-research-panel:not([data-side-view="research"]) #ac-flow-nav {
+  display: none;
+}
+
 @media (max-width: 760px) {
   #athena-codex .ac-mode-switcher { display: none; }
   #athena-codex .ac-side-picker span { display: none; }

@@ -9,7 +9,9 @@
 > - PR #39 (`feature/antigravity-phase2-research-team`): `cc257cb138ffbd6e23b36ca187fe1345c4186dc7`
 > - PR #40 (`feat/athena-native-engine` M1): `0b1f0fec2fe420a94f0987c098399ecf3d6ee9a2`
 > - PR #41 (`feature/antigravity-phase2.1-native-readiness`): `0d5aaa1ea40571aa863ad96070b4e737939bee6c`
-> - Open feature PRs inspected (not merged to `main`): PR #28 (Desktop Control), PR #29/#30 (FreeCAD API/GUI), PR #31 (Code Mode)
+> - Unmerged backend PRs inspected: PR #28 (Desktop Control), PR #29/#30 (FreeCAD API/GUI), PR #31 (Code Mode)
+
+> **Environment Verification Boundary:** All visual and E2E verification in this session ran in headless Playwright Chromium (`151.0.7922.34`) against the real Node/Pi `runtime/server.ts` host on Linux x64 (`Node v24.22.3`). Native macOS/Windows Tauri shell execution and live Rust Native Desktop Bridge IPC remain **Blocked** pending Codex's M6 Tauri bridge and OS desktop runners.
 
 ## Status Legend
 
@@ -26,54 +28,60 @@
 
 | Milestone | Scope | Current Status | Notes |
 | --- | --- | --- | --- |
-| U0 | Existing implementation audit & baseline status | Integration tested | Baseline SHAs and PR #28–#41 contracts audited. |
-| U1 | Design system tokens, App Shell & Command Palette (`⌘K`) | Not started | Planned next. |
-| U2 | Research Team, Bot Studio & Collaborative Chat | Not started | Extends PR #39 `research-team.js` & `conversation-stream.js`. |
-| U3 | Research Inspector (`Team \| Flow \| Results \| Tools`) & DAG | Not started | Extends `workflow-graph.js` & 4-tab inspector. |
-| U4 | Hyra 2.0 Research Workspace (Board, Experiments, Verification, Books) | Not started | Integrates with `research-board.js` & `research-flow.js`. |
-| U5 | Paper Discovery & PaperOrchestra 10-Stage Manuscript Studio | Not started | Extends `manuscripts.js` + 3-pane expanded layout. |
-| U6 | Computer Use, Engineering Apps, Browser & File Workspace | Not started | Capability-gated surfaces in `surfaces.js`. |
-| U7 | Marketplace, Provider Status Matrix, Bot Models, Memory & Scheduler | Not started | Extends `settings.js`, `extensions.js`, `knowledge.js`. |
-| U8 | Native Rust Engine Adapter Hardening & PR #41 Defect Fixes | Not started | Fixes usage dedupe, missing `session_id`, cancel tool status, gap recovery, redaction. |
-| U9 | Multi-viewport Visual QA, Accessibility, Performance & Regression | Not started | 1366×768, 1440×900, 1920×1080, 760px, Light & Dark. |
+| U0 | Existing implementation audit & 36-surface status matrix | Integration tested | All baseline SHAs and PR #28–#41 contracts audited. |
+| U1 | Centralized design tokens, Running/Review strip & Command Palette (`⌘K`) | Visually verified | Light & warm charcoal Dark tokens, Korean+Latin font stack, `ui/command-palette.js`. |
+| U2 | Research Bot Studio, Persistent vs Subagent badges & Chat Markdown Export | Visually verified | Full Bot Studio schema editor, Bot Detail panel, leak-free `.md` export. |
+| U3 | Research Inspector (`Team \| Flow \| Results \| Tools`) & DAG Timeline Switcher | Visually verified | Clean 4-tab bar, redundant secondary strip hidden, 10-surface capability-gated Tools. |
+| U4 | Hyra 2.0 Research Workspace (Board, Experiments, Verification, Books) | Visually verified | `ui/hyra-workspace.js` linked to real `workspaceStore` tasks/artifacts/knowledge; M4 controls gated. |
+| U5 | Paper Discovery & PaperOrchestra 10-Stage Studio with 3-Pane IDE | Visually verified | `ui/paper-studio.js` 10-stage pipeline, LaTeX vs PDF state, Crossref + M5 adapter matrix, full-width 3-pane toggle. |
+| U6 | Computer Use, Engineering Apps, Browser & File Workspace Surfaces | Visually verified | `ui/surfaces.js` FreeCAD/SPICE/Python/MATLAB/Jupyter capability surface; zero fake screenshots. |
+| U7 | Marketplace, Provider Engine Matrix, 5-Scope Memory & Research Scheduler | Visually verified | `ui/workspace-hub.js` with lazy rendering optimization; M2/M3/M6 capabilities disclosed honestly. |
+| U8 | Native Rust Engine M1 Adapter Hardening & PR #41 Defect Fixes | Contract tested | Fixed missing `session_id`, project isolation, per-round usage dedupe, terminal tool settlement, full gap recovery, `<think>`/key redaction, authentic Rust NDJSON fixture. Live bridge **Blocked (M6)**. |
+| U9 | Multi-Viewport Visual QA, Accessibility, Leak Audit & Full Regression | Visually verified | Verified at 1366×768, 1440×900, 1920×1080, 760px in Light & Dark modes; 0 console/page errors; 0 leaks on `Destroy`. |
 
 ## Feature Matrix (36 Product Surfaces)
 
 | # | Surface / Feature | UI Status | Legacy Pi Backend | Native Rust Engine | Blocking / Dependency Notes |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Start Screen & App Shell | Visually verified | Backend connected | Blocked (M6 Tauri Bridge) | Will be refined in U1. |
-| 2 | Project Creation & Rename | Integration tested | Backend connected | Blocked (M6) | Connected via `workspaceStore`. |
-| 3 | Project & Session Navigation | Integration tested | Backend connected | Blocked (M6) | Adding Running/Review filters in U1. |
-| 4 | Main Collaborative Chat | Visually verified | Backend connected | Contract tested (M1 v1) | Enhancing speaker attribution & export in U2. |
-| 5 | Direct Bot Conversation / Focus | UI implemented | Backend pending (M3) | Blocked (M3) | Discloses display-focus-only until `mention_routing`. |
-| 6 | Team Mode | UI implemented | Backend connected (delegation) | Blocked (M3) | Capability-gated off on M1. |
-| 7 | Autonomous Research Mode | UI implemented | Backend connected (`researchWorkflow`) | Blocked (M4) | Capability-gated off on M1. |
-| 8 | Bot Creation (Bot Studio) | UI implemented | Local preset only | Blocked (M3 `bot_registry`) | Expanding full schema editor in U2. |
-| 9 | Bot Configuration & Model Binding | UI implemented | Role model settings | Blocked (M3) | Expanding in U2/U7. |
-| 10 | `@mention` Input & Picker | Integration tested | Text insertion only | Blocked (M3 `mention_routing`) | Honest text-only indicator in U2. |
+| 1 | Start Screen & App Shell | Visually verified | Backend connected | Blocked (M6 Bridge) | Verified across 4 viewports + Light/Dark. |
+| 2 | Project Creation & Rename | Integration tested | Backend connected | Blocked (M6) | Preserved via `workspaceStore`. |
+| 3 | Project & Session Navigation + Running/Review | Visually verified | Backend connected | Blocked (M6) | Real task/approval counts in sidebar strip. |
+| 4 | Main Collaborative Chat & `.md` Export | Visually verified | Backend connected | Contract tested (M1 v1) | Markdown/LaTeX/code/tables/copy/export verified. |
+| 5 | Direct Bot Focus & Conversation | Visually verified | Backend pending (M3) | Blocked (M3) | Explicitly discloses display-focus-only until `mention_routing`. |
+| 6 | Team Mode | Visually verified | Backend connected | Blocked (M3) | Disabled automatically on single-agent M1. |
+| 7 | Autonomous Research Mode | Integration tested | Backend connected | Blocked (M4) | Disabled automatically on single-agent M1. |
+| 8 | Bot Creation (Research Bot Studio) | Visually verified | Local preset only | Blocked (M3 `bot_registry`) | Full schema editor (role, instructions, model, reasoning, memory, permission, avatar). |
+| 9 | Bot Configuration & Detail Panel | Visually verified | Role model settings | Blocked (M3) | Detail panel inside `Team` tab + Settings link. |
+| 10 | `@mention` Input & Picker | Integration tested | Text insertion only | Blocked (M3 `mention_routing`) | Keyboard `@` search + `Enter` selection verified. |
 | 11 | Model Picker & Reasoning Effort | Integration tested | Backend connected | Contract tested (M1 model) | Preserved via `chat-model-picker.js`. |
-| 12 | Provider Management & OAuth/Keys | Integration tested | Backend connected | Blocked (M1 Ollama only; M2+ rest) | Adding native/legacy support matrix in U7. |
-| 13 | File & Image Attachments | Integration tested | Backend connected | Blocked (M2+) | Preserved via `composer.js`. |
-| 14 | Team Inspector (`Team` tab) | Visually verified | Backend connected | Contract tested (Chief only) | Adding Bot detail drawer in U3. |
-| 15 | Flow DAG (`Flow` tab) | Visually verified | Backend connected | Contract tested (single task/rounds) | Adding status filter & timeline toggle in U3. |
-| 16 | Results Inspector (`Results` tab) | Visually verified | Backend connected | Contract tested (tool receipts only) | Enforcing receipt vs artifact boundary in U3. |
-| 17 | Tools Inspector (`Tools` tab) | Visually verified | Backend connected | Contract tested (`numeric_tool`) | Expanding to 10 capability-gated surfaces in U3. |
-| 18 | Hyra 2.0 Research Board | UI implemented | Backend connected (legacy board) | Blocked (M4) | Upgrading unified Hyra workspace in U4. |
-| 19 | Experiment Workspace & Comparison | Not started | Partial (CSV/RC artifacts) | Blocked (M4) | Implementing in U4. |
-| 20 | Independent Verification UI | UI implemented | Backend connected (`feat/research-bot-verification`) | Blocked (M4) | Enhancing self-check vs independent split in U4. |
-| 21 | Research Books (Obs/Verified/Conv) | Not started | Partial (`Knowledge`) | Blocked (M4) | Implementing structured Books UI in U4. |
-| 22 | Paper Discovery (Crossref + M5) | Integration tested | Backend connected (Crossref) | Blocked (M5) | Multi-source honesty panel in U5. |
-| 23 | Literature Workspace | UI implemented | Backend connected (source editions) | Blocked (M5) | Enhancing in U5. |
-| 24 | PaperOrchestra 10-Stage Pipeline | UI implemented | Backend connected (outline/write/review) | Blocked (M5) | Adding 10-stage progress tracker in U5. |
-| 25 | Manuscript Editor (3-Pane IDE) | Integration tested | Backend connected | Blocked (M5) | Adding 3-pane expanded Studio in U5. |
-| 26 | PDF Preview & LaTeX State | UI implemented | Partial (export/typesetting) | Blocked (M5) | Distinguishing LaTeX vs PDF compile in U5. |
-| 27 | Browser Surface | Integration tested | Web links only | Blocked (M2/M6) | Separating system URL open vs agent browsing in U6. |
-| 28 | Computer Use & Engineering Apps | UI implemented | Blocked (PR #28/#29/#30 unmerged) | Blocked (M6) | Building capability-gated surface in U6. |
-| 29 | File Workspace & Diff | UI implemented | Unavailable (`workspace_files` false) | Blocked (M2) | Upgrading capability-gated tree/diff UI in U6. |
-| 30 | Marketplace | UI implemented | Partial (`extensions.js`) | Blocked (M2) | Building unified Marketplace browser in U7. |
-| 31 | MCP Server Management | Integration tested | Backend connected | Blocked (M2) | Preserved & surfaced in U7. |
-| 32 | Plugins Management | Integration tested | Backend connected | Blocked (M2) | Preserved & surfaced in U7. |
-| 33 | Skills Management (`$skill`) | Integration tested | Backend connected | Blocked (M2) | Preserved & surfaced in U7. |
-| 34 | Memory & Knowledge Scope Manager | Integration tested | Project Knowledge only | Blocked (M3/M6) | Adding 5-scope manager in U7. |
-| 35 | Research Scheduler | Not started | Blocked (`scheduler` false) | Blocked (M6) | Implementing local schedule preset UI in U7. |
-| 36 | Settings & Appearance (Light/Dark) | Visually verified | Backend connected (local + host) | Contract tested | Adding Command Palette & Scheduler integration. |
+| 12 | Provider Management & Engine Support Matrix | Visually verified | Backend connected | Blocked (M1 Ollama only; M2+ rest) | Explicit Legacy vs Native M1 matrix + key masking. |
+| 13 | File & Image Attachments | Integration tested | Backend connected | Blocked (M2+) | Preserved via `composer.js` & staging tests. |
+| 14 | Team Inspector (`Team` tab) | Visually verified | Backend connected | Contract tested (Chief only) | Persistent vs Subagent tags + Bot Detail panel. |
+| 15 | Flow DAG & Timeline (`Flow` tab) | Visually verified | Backend connected | Contract tested (single task/rounds) | Exact SVG edge geometry (<0.001px) + Timeline button. |
+| 16 | Results Inspector (`Results` tab) | Visually verified | Backend connected | Contract tested (tool receipts only) | SHA-256 downloads gated strictly on publication receipts. |
+| 17 | Tools Inspector (`Tools` tab) | Visually verified | Backend connected | Contract tested (`numeric_tool`) | 10-surface capability-gated directory. |
+| 18 | Hyra 2.0 Research Board | Visually verified | Backend connected (tasks/artifacts) | Blocked (M4) | Overall→Mission→Worker tree + M4 controls gated. |
+| 19 | Experiment Workspace & Comparison | Visually verified | Partial (CSV/RC artifacts) | Blocked (M4) | Real worker table; never fabricates trials. |
+| 20 | Independent Verification UI | Visually verified | Backend connected (`feat/research-bot-verification`) | Blocked (M4) | Separates Author Self-Check from Independent Verifier. |
+| 21 | Research Books (Obs/Verified/Conv/Methods/Evidence) | Visually verified | Connected to Knowledge records | Blocked (M4) | Search + 5 category filters + human approval note. |
+| 22 | Paper Discovery (Crossref + M5 Matrix) | Visually verified | Backend connected (Crossref) | Blocked (M5) | Crossref active; M5 adapters explicitly marked pending. |
+| 23 | Literature Workspace | Integration tested | Backend connected (source editions) | Blocked (M5) | Preserved via `manuscripts.js` + `project-graph.js`. |
+| 24 | PaperOrchestra 10-Stage Pipeline | Visually verified | Backend connected (outline/write/review) | Blocked (M5) | 10 numbered stages linked to real run state. |
+| 25 | Manuscript Editor (3-Pane IDE) | Visually verified | Backend connected | Blocked (M5) | Full-width 3-pane toggle + one-click return to chat. |
+| 26 | PDF Preview & LaTeX State | Visually verified | Partial (export/typesetting) | Blocked (M5) | Explicitly distinguishes LaTeX source vs compiled PDF. |
+| 27 | Browser Surface | Integration tested | Web links only | Blocked (M2/M6) | System URL launch separated from agent browsing. |
+| 28 | Computer Use & Engineering Apps | Visually verified | Blocked (PR #28/#29/#30 unmerged) | Blocked (M6) | FreeCAD/SPICE/Python/MATLAB/Jupyter panel; disabled takeover controls. |
+| 29 | File Workspace & Diff | Integration tested | Unavailable (`workspace_files` false) | Blocked (M2) | Honest capability disclosure + Knowledge/Artifacts links. |
+| 30 | Marketplace | Visually verified | Partial (built-in + `extensions.js`) | Blocked (M2) | Installed/Available + category filter + Connected vs Installed split. |
+| 31 | MCP Server Management | Integration tested | Backend connected | Blocked (M2) | Preserved via `extensions.js` + Marketplace cards. |
+| 32 | Plugins Management | Integration tested | Backend connected | Blocked (M2) | Preserved via `extensions.js`. |
+| 33 | Skills Management (`$skill`) | Integration tested | Backend connected | Blocked (M2) | Preserved via `extensions.js` + composer. |
+| 34 | Memory & Knowledge 5-Scope Manager | Visually verified | Project Knowledge + History | Blocked (M3/M6) | Bot/Project/Books/Knowledge/History scopes separated. |
+| 35 | Research Scheduler | Visually verified | Blocked (`scheduler` false) | Blocked (M6) | Local schedule preset CRUD + M6 headless service disclosure. |
+| 36 | Settings, Command Palette (`⌘K`) & Light/Dark | Visually verified | Backend connected (local + host) | Contract tested | Zero leaks on `Destroy`; keyboard focus verified. |
+
+## Codex Backend Handoff Notes
+
+1. **Native Desktop Bridge (M6):** `AthenaEngineAdapter.getBridgeStatus()` remains `backend_pending` until Tauri IPC exposes `create_session`, `submit_turn`, `cancel_run`, `replay_events(after_seq)`, and initial `engineKind: 'native-m1'` + `capabilities` + `activeModel` descriptor.
+2. **PR #41 Defect Fixes Verified Against Rust M1 (`crates/athena-runtime/src/lib.rs`):** Per-round usage deduplication, missing `session_id` rejection, cross-project rejection, terminal tool status settlement on `run.cancelled`/`run.failed`/`run.interrupted`, full multi-event `applyReplayBatch` gap recovery, and `<think>`/credential redaction are covered in `qa/native-engine-contract-test.cjs`.
+3. **Existing Windows CI Timeout (`tests/manager-research.test.ts:376`):** Confirmed unrelated to UI changes (pure Node/WASI/Pi/SQLite backend restart test under `--test-concurrency=2`).

@@ -153,14 +153,20 @@
 }
 
 /* 3-Pane Expanded Manuscript IDE Layout */
+#athena-codex[data-manuscript-studio="true"] .ac-workspace {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
 #athena-codex[data-manuscript-studio="true"] .ac-conversation {
   display: none;
 }
 
-#athena-codex[data-manuscript-studio="true"] .ac-research-panel {
+#athena-codex[data-manuscript-studio="true"] .ac-research-panel,
+#athena-codex[data-manuscript-studio="true"] #ac-research-panel {
   flex: 1 1 100%;
   width: 100% !important;
   max-width: none !important;
+  border-left: 0;
 }
 
 #athena-codex[data-manuscript-studio="true"] .aps-stages {
