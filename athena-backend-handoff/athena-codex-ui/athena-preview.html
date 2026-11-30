@@ -2756,6 +2756,24 @@ html[data-athena-hosted="true"] #athena-codex:not([data-workspace-mode]) #ac-pi-
  * 1. Semantic Design Tokens (Light default + Dark override)
  * -------------------------------------------------------------------------- */
 #athena-codex {
+  --ac-font-sans: 'Inter', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', 'Segoe UI', sans-serif;
+  --ac-font-mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --ac-space-1: 4px;
+  --ac-space-2: 8px;
+  --ac-space-3: 12px;
+  --ac-space-4: 16px;
+  --ac-space-5: 20px;
+  --ac-space-6: 24px;
+  --ac-radius-xs: 4px;
+  --ac-radius-sm: 6px;
+  --ac-radius-md: 8px;
+  --ac-radius-lg: 10px;
+  --ac-motion-fast: 120ms;
+  --ac-motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --ac-elevated: #ffffff;
+  --ac-text-primary: #1f1e1b;
+  --ac-text-secondary: #53524b;
+  --ac-text-muted: #76746b;
   --ac-focus-ring: #7a8370;
   --ac-surface-subtle: #faf9f5;
   --ac-surface-hover: #eeece3;
@@ -2783,13 +2801,18 @@ html[data-athena-hosted="true"] #athena-codex:not([data-workspace-mode]) #ac-pi-
   --ac-button-primary-bg: #262624;
   --ac-button-primary-hover: #3c3b37;
   --ac-button-primary-text: #faf9f5;
+  font-family: var(--ac-font-sans);
 }
 
 #athena-codex[data-theme="dark"] {
   --ac-canvas: #171715;
   --ac-surface: #1e1e1b;
+  --ac-elevated: #23231f;
   --ac-sidebar: #131311;
   --ac-text: #ecebe4;
+  --ac-text-primary: #ecebe4;
+  --ac-text-secondary: #bdbbb0;
+  --ac-text-muted: #9c9a90;
   --ac-muted: #9c9a90;
   --ac-accent: #d97757;
   --ac-line: #2a2a26;
@@ -2823,6 +2846,56 @@ html[data-athena-hosted="true"] #athena-codex:not([data-workspace-mode]) #ac-pi-
   --ac-button-primary-hover: #ffffff;
   --ac-button-primary-text: #171715;
   color-scheme: dark;
+}
+
+#athena-codex .ac-nav-kbd {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: var(--ac-radius-xs);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-text-muted);
+  font: 500 10px/1.3 var(--ac-font-mono);
+}
+
+#athena-codex .art-status-strip {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  padding: 0 2px 8px;
+}
+
+#athena-codex .art-status-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: var(--ac-radius-sm);
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#athena-codex .art-status-tile:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text-primary);
+}
+
+#athena-codex .art-status-tile strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ac-text-primary);
+}
+
+#athena-codex .art-status-tile[data-active="true"] strong {
+  color: var(--ac-status-run);
+}
+
+#athena-codex .art-status-tile[data-review="true"] strong {
+  color: var(--ac-status-warn);
 }
 
 html[data-athena-theme="dark"],
@@ -4670,6 +4743,198 @@ html[data-athena-theme="dark"] body {
   #athena-codex .ac-side-picker span { display: none; }
 }
 
+/* Command Palette (⌘K) styling aligned with Athena's warm neutral light/dark tokens */
+#athena-codex .acp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(14vh, 110px) 16px 24px;
+  background: rgba(20, 20, 18, 0.36);
+  backdrop-filter: blur(3px);
+}
+
+#athena-codex .acp-backdrop[hidden] {
+  display: none;
+}
+
+#athena-codex[data-theme="dark"] .acp-backdrop {
+  background: rgba(8, 8, 7, 0.62);
+}
+
+#athena-codex .acp-dialog {
+  width: min(580px, 100%);
+  max-height: min(540px, 76vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--ac-elevated, var(--ac-surface));
+  color: var(--ac-text);
+  border: 1px solid var(--ac-border);
+  border-radius: var(--ac-radius-lg, 10px);
+  box-shadow: 0 18px 48px rgba(18, 18, 16, 0.18);
+  overflow: hidden;
+}
+
+#athena-codex[data-theme="dark"] .acp-dialog {
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.52);
+}
+
+#athena-codex .acp-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--ac-line);
+}
+
+#athena-codex .acp-input-row svg {
+  width: 15px;
+  height: 15px;
+  color: var(--ac-muted);
+  flex-shrink: 0;
+}
+
+#athena-codex .acp-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ac-text);
+  font: 400 13.5px/1.4 var(--ac-font-sans, inherit);
+}
+
+#athena-codex .acp-input:focus {
+  outline: none;
+}
+
+#athena-codex .acp-input::placeholder {
+  color: var(--ac-muted);
+}
+
+#athena-codex .acp-kbd,
+#athena-codex .acp-footer kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--ac-border);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-muted);
+  font: 500 10.5px/1.4 var(--ac-font-mono, monospace);
+}
+
+#athena-codex .acp-results {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#athena-codex .acp-group-label {
+  padding: 8px 8px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ac-muted);
+}
+
+#athena-codex .acp-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--ac-radius-sm, 6px);
+  background: transparent;
+  color: var(--ac-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+#athena-codex .acp-item:hover,
+#athena-codex .acp-item.is-active {
+  background: var(--ac-surface-hover);
+}
+
+#athena-codex .acp-item.is-active {
+  background: var(--ac-surface-active);
+}
+
+#athena-codex .acp-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  background: var(--ac-surface-subtle);
+  border: 1px solid var(--ac-line);
+  color: var(--ac-muted);
+  flex-shrink: 0;
+}
+
+#athena-codex .acp-item-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+#athena-codex .acp-item-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#athena-codex .acp-item-copy strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ac-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#athena-codex .acp-item-copy small {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 48%;
+}
+
+#athena-codex .acp-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .acp-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .acp-engine-tag {
+  margin-left: auto;
+  font-weight: 500;
+  color: var(--ac-text-secondary, var(--ac-muted));
+}
+
 </style>
 </head>
 <body>
@@ -4708,6 +4973,7 @@ html[data-athena-theme="dark"] body {
       <button class="ac-icon-button cursor-interaction" id="ac-left-toggle" data-action="toggle-left" aria-label="Expand projects" aria-expanded="false" aria-controls="ac-sidebar" data-morph-tooltip="Expand projects" hidden><i data-lucide="panel-left-open" aria-hidden="true"></i></button>
       <div class="ac-header-title"><strong id="ac-thread-title">RC filter validation</strong><span>Biosignal circuits</span></div>
       <div class="ac-mode-switcher" id="ac-mode-switcher"></div>
+      <button type="button" class="ac-icon-button ac-cmd-trigger cursor-interaction" id="ac-command-palette-trigger" data-action="command-palette" aria-label="Open command palette (Ctrl+K)" data-morph-tooltip="Command palette (⌘K)"><i data-lucide="command" aria-hidden="true"></i></button>
       <button type="button" class="ac-icon-button ac-panel-toggle cursor-interaction" id="ac-panel-toggle" aria-controls="ac-research-panel" aria-expanded="false" aria-pressed="false" aria-label="Open side view" data-morph-tooltip="Open side view" data-action="toggle-panel"><i data-lucide="panel-right-open" aria-hidden="true"></i></button>
     </header>
     <div class="ac-workspace">
@@ -17115,7 +17381,16 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       if (!sidebarHost) return;
       const bots = allBots();
       const caps = currentCaps();
-      sidebarHost.innerHTML = '<div class="ac-sidebar-label art-team-heading"><span>Research Team</span>'
+      const tasks = Array.isArray(lastSnapshot?.tasks) ? lastSnapshot.tasks : [];
+      const runningTasks = tasks.filter(t => ['running', 'queued'].includes(t.status)).length;
+      const pendingApprovals = (Array.isArray(lastSnapshot?.approvals) ? lastSnapshot.approvals : []).filter(a => a.status === 'pending').length;
+      const reviewItems = pendingApprovals + tasks.filter(t => ['failed', 'timed_out', 'blocked'].includes(t.status)).length;
+
+      sidebarHost.innerHTML = '<div class="art-status-strip" aria-label="Workspace run summary">'
+        + '<button type="button" class="art-status-tile cursor-interaction" data-inspector-tab="flow" data-active="' + (runningTasks > 0) + '" title="View running tasks in Flow DAG"><span>Running</span><strong>' + runningTasks + '</strong></button>'
+        + '<button type="button" class="art-status-tile cursor-interaction" data-inspector-tab="team" data-review="' + (reviewItems > 0) + '" title="View approvals and items ready for review"><span>Review</span><strong>' + reviewItems + '</strong></button>'
+        + '</div>'
+        + '<div class="ac-sidebar-label art-team-heading"><span>Research Team</span>'
         + '<button type="button" class="ac-icon-button cursor-interaction" data-art-action="create-bot" aria-label="Create or configure research bot" title="Create or configure bot">' + icon('plus') + '</button></div>'
         + '<div class="art-bot-list" role="list" aria-label="Research bots">'
         + bots.map(bot => {
@@ -17407,6 +17682,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       getBots: allBots,
       getActiveBot: () => allBots().find(b => b.id === activeBotId) || null,
       getMode: () => mode,
+      isExpanded: () => expanded,
+      selectBot,
       clearBotSelection,
       syncInspectorTabs,
       setExpanded,
@@ -17442,6 +17719,217 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
 </script>
 <script>
+/* Cursor-inspired Command Palette (⌘K / Ctrl+K) for Athena Desktop.
+ * Surfaces only real, capability-gated workspace actions, inspector tabs,
+ * live sessions, research bots, and settings sections.
+ */
+(() => {
+  'use strict';
+
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+  const icon = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
+
+  function mount(root, options = {}) {
+    if (!root) return null;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'acp-backdrop';
+    backdrop.id = 'ac-command-palette';
+    backdrop.hidden = true;
+    backdrop.innerHTML = '<div class="acp-dialog" role="dialog" aria-modal="true" aria-label="Command palette">'
+      + '<div class="acp-input-row">'
+      + icon('search')
+      + '<input type="text" id="acp-search-input" class="acp-input" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="acp-results" placeholder="Jump to research, bots, tools, papers, or settings… (⌘K)" autocomplete="off" spellcheck="false">'
+      + '<kbd class="acp-kbd">ESC</kbd>'
+      + '</div>'
+      + '<div class="acp-results" id="acp-results" role="listbox" aria-label="Commands"></div>'
+      + '<footer class="acp-footer"><span><kbd>↑↓</kbd> Navigate</span><span><kbd>↵</kbd> Run</span><span><kbd>Esc</kbd> Close</span><span class="acp-engine-tag" id="acp-engine-tag"></span></footer>'
+      + '</div>';
+    root.appendChild(backdrop);
+
+    const input = backdrop.querySelector('#acp-search-input');
+    const resultsEl = backdrop.querySelector('#acp-results');
+    const engineTag = backdrop.querySelector('#acp-engine-tag');
+
+    let isOpen = false;
+    let destroyed = false;
+    let opener = null;
+    let activeIndex = 0;
+    let currentItems = [];
+
+    function buildCommands() {
+      const snap = options.getSnapshot?.() || {};
+      const caps = window.AthenaEngineAdapter?.resolveCapabilities
+        ? window.AthenaEngineAdapter.resolveCapabilities(snap)
+        : { engineKind: snap.mode === 'runtime' ? 'legacy-pi' : 'disconnected', engineLabel: 'Athena Host', connected: snap.mode === 'runtime', multiBotDelegation: snap.mode === 'runtime', mentionRouting: false };
+      if (engineTag) engineTag.textContent = caps.engineLabel;
+
+      const list = [
+        { id: 'cmd:new-research', group: 'Workspace', label: 'New research session', hint: 'Start a new conversation', keywords: 'new research thread session chat 새 연구 대화', icon: 'square-pen', run: () => options.newResearch?.() },
+        { id: 'cmd:new-project', group: 'Workspace', label: 'Create research project', hint: 'Projects & workspace isolation', keywords: 'new project folder repo 새 프로젝트', icon: 'folder-plus', run: () => options.newProject?.() },
+        { id: 'cmd:inspector-team', group: 'Research Inspector', label: 'Open Team Inspector', hint: 'Participants, roles, approvals', keywords: 'team bots agents approvals 팀 연구팀', icon: 'users', run: () => options.openInspectorTab?.('team') },
+        { id: 'cmd:inspector-flow', group: 'Research Inspector', label: 'Open Flow DAG', hint: 'Task graph, dependencies & timeline', keywords: 'flow dag workflow graph timeline 워크플로우 그래프', icon: 'workflow', run: () => options.openInspectorTab?.('flow') },
+        { id: 'cmd:inspector-results', group: 'Research Inspector', label: 'Open Results & Artifacts', hint: 'Datasets, charts, verification & files', keywords: 'results artifacts files csv plot 결과 산출물', icon: 'panels-top-left', run: () => options.openInspectorTab?.('results') },
+        { id: 'cmd:inspector-tools', group: 'Research Inspector', label: 'Open Tools Directory', hint: 'Browser, Computer Use, Files, MCP, Skills', keywords: 'tools browser files mcp plugins skills computer use 도구', icon: 'wrench', run: () => options.openInspectorTab?.('tools') },
+        { id: 'cmd:hyra-workspace', group: 'Research Workflows', label: 'Open Hyra 2.0 Research Workspace', hint: 'Research Board, Experiments, Verification & Books', keywords: 'hyra board mission experiment verification books 연구 보드 실험 검증', icon: 'flask-conical', run: () => options.openHyraWorkspace?.() },
+        { id: 'cmd:paper-studio', group: 'Research Workflows', label: 'Open Paper Discovery & PaperOrchestra', hint: 'Crossref search, 10-stage pipeline & manuscript editor', keywords: 'paper orchestra manuscript latex pdf crossref literature 논문 작성 검색', icon: 'file-pen-line', run: () => options.openPaperStudio?.() },
+        { id: 'cmd:knowledge', group: 'Research Workflows', label: 'Open Knowledge & Research Books', hint: 'Project-scoped references & notes', keywords: 'knowledge memory books notes 지식 메모리', icon: 'library', run: () => options.openKnowledge?.() },
+        { id: 'cmd:marketplace', group: 'Settings & Tools', label: 'Open Marketplace & Tools', hint: 'MCP servers, Plugins & Skills', keywords: 'marketplace mcp plugins skills extensions 마켓플레이스', icon: 'sparkles', run: () => options.openSettings?.('tools') },
+        { id: 'cmd:settings-models', group: 'Settings & Tools', label: 'Models & Provider Connections', hint: 'API keys, OAuth, profiles & per-bot models', keywords: 'models provider openai anthropic gemini ollama api key 모델 설정', icon: 'cpu', run: () => options.openSettings?.('models') },
+        { id: 'cmd:settings-execution', group: 'Settings & Tools', label: 'Agents, Execution & Scheduler', hint: 'Queues, steering & recurring schedules', keywords: 'scheduler agents execution queue steering 스케줄 실행', icon: 'clock', run: () => options.openSettings?.('execution') },
+        { id: 'cmd:settings-appearance', group: 'Settings & Tools', label: 'Appearance & Theme', hint: 'Light, warm charcoal Dark, text size', keywords: 'theme dark light appearance settings 테마 다크 라이트', icon: 'sun', run: () => options.openSettings?.('appearance') },
+        { id: 'cmd:toggle-theme', group: 'Appearance', label: 'Toggle Light / Dark Theme', hint: 'Switch workspace theme immediately', keywords: 'toggle dark light mode 테마 전환 다크모드', icon: 'contrast', run: () => options.toggleTheme?.() },
+        { id: 'cmd:toggle-left', group: 'Layout', label: 'Toggle Left Navigation Sidebar', hint: 'Show or collapse Research Navigation', keywords: 'sidebar left toggle collapse 사이드바', icon: 'panel-left', run: () => options.toggleLeft?.() },
+        { id: 'cmd:toggle-expand', group: 'Layout', label: 'Toggle Inspector Fullscreen Expand', hint: 'Expand or restore Research Inspector width', keywords: 'fullscreen expand inspector split view 전체화면 확장', icon: 'maximize-2', run: () => options.toggleExpand?.() }
+      ];
+
+      // Add live sessions if connected
+      const sessions = Array.isArray(snap.sessions) ? snap.sessions : [];
+      for (const sess of sessions.slice(0, 8)) {
+        if (!sess?.id) continue;
+        list.push({
+          id: 'session:' + sess.id,
+          group: 'Sessions',
+          label: sess.title || 'Untitled session',
+          hint: sess.id === snap.sessionId ? 'Active session' : 'Switch session',
+          keywords: 'session thread ' + (sess.title || ''),
+          icon: 'message-square',
+          run: () => options.openSession?.(sess.id)
+        });
+      }
+
+      // Add Research Team bots
+      const bots = typeof options.getBots === 'function' ? options.getBots() : [];
+      for (const bot of bots) {
+        if (!bot?.id) continue;
+        list.push({
+          id: 'bot:' + bot.id,
+          group: 'Research Team',
+          label: 'Focus @' + bot.name,
+          hint: caps.mentionRouting ? (bot.caption || 'Direct bot routing') : (bot.caption || 'Bot') + ' · display focus',
+          keywords: 'bot mention ' + bot.name + ' ' + (bot.caption || '') + ' ' + (bot.role || ''),
+          icon: 'bot',
+          run: () => options.selectBot?.(bot.id)
+        });
+      }
+
+      return list;
+    }
+
+    function render(query = '') {
+      const q = String(query || '').trim().toLocaleLowerCase();
+      const all = buildCommands();
+      currentItems = q
+        ? all.filter(item => [item.label, item.hint, item.group, item.keywords].join(' ').toLocaleLowerCase().includes(q))
+        : all;
+      activeIndex = Math.min(activeIndex, Math.max(0, currentItems.length - 1));
+
+      if (!currentItems.length) {
+        resultsEl.innerHTML = '<div class="acp-empty">No matching commands for “' + esc(query) + '”.</div>';
+        return;
+      }
+
+      let html = '';
+      let lastGroup = '';
+      currentItems.forEach((item, idx) => {
+        if (item.group !== lastGroup) {
+          lastGroup = item.group;
+          html += '<div class="acp-group-label">' + esc(lastGroup) + '</div>';
+        }
+        const selected = idx === activeIndex;
+        html += '<button type="button" role="option" id="acp-opt-' + idx + '" class="acp-item' + (selected ? ' is-active' : '') + '" data-acp-index="' + idx + '" aria-selected="' + selected + '">'
+          + '<span class="acp-item-icon">' + icon(item.icon) + '</span>'
+          + '<span class="acp-item-copy"><strong>' + esc(item.label) + '</strong><small>' + esc(item.hint) + '</small></span>'
+          + '</button>';
+      });
+      resultsEl.innerHTML = html;
+      input.setAttribute('aria-activedescendant', currentItems.length ? 'acp-opt-' + activeIndex : '');
+      options.icons?.();
+    }
+
+    function open(trigger = null) {
+      if (destroyed) return;
+      opener = trigger || document.activeElement;
+      isOpen = true;
+      activeIndex = 0;
+      input.value = '';
+      backdrop.hidden = false;
+      root.dataset.commandPaletteOpen = 'true';
+      render('');
+      input.focus({ preventScroll: true });
+    }
+
+    function close(restoreFocus = true) {
+      if (!isOpen) return;
+      isOpen = false;
+      backdrop.hidden = true;
+      delete root.dataset.commandPaletteOpen;
+      if (restoreFocus && opener && opener.isConnected && !opener.closest('[hidden]')) {
+        opener.focus({ preventScroll: true });
+      }
+      opener = null;
+    }
+
+    function execute(index) {
+      const item = currentItems[index];
+      if (!item) return;
+      close(false);
+      try { item.run?.(); } catch (_) { /* caller handles errors */ }
+    }
+
+    input.addEventListener('input', () => {
+      activeIndex = 0;
+      render(input.value);
+    }, { signal });
+
+    backdrop.addEventListener('click', event => {
+      if (event.target === backdrop) { close(true); return; }
+      const btn = event.target.closest('[data-acp-index]');
+      if (btn) execute(Number(btn.dataset.acpIndex));
+    }, { signal });
+
+    backdrop.addEventListener('keydown', event => {
+      if (!isOpen) return;
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return; }
+      if (!currentItems.length) return;
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        activeIndex = (activeIndex + 1) % currentItems.length;
+        render(input.value);
+        resultsEl.querySelector('#acp-opt-' + activeIndex)?.scrollIntoView?.({ block: 'nearest' });
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        activeIndex = (activeIndex - 1 + currentItems.length) % currentItems.length;
+        render(input.value);
+        resultsEl.querySelector('#acp-opt-' + activeIndex)?.scrollIntoView?.({ block: 'nearest' });
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        execute(activeIndex);
+      }
+    }, { signal });
+
+    return Object.freeze({
+      open,
+      close,
+      isOpen: () => isOpen,
+      destroy() {
+        destroyed = true;
+        close(false);
+        controller.abort();
+        backdrop.remove();
+      }
+    });
+  }
+
+  window.AthenaCommandPalette = Object.freeze({ mount });
+})();
+
+</script>
+<script>
 (()=>{'use strict';
  const root=document.getElementById('athena-codex');if(!root)return;
  const hosted=window.AthenaHosted===true||(/^https?:$/.test(window.location?.protocol||'')&&window.location?.pathname==='/');
@@ -17458,7 +17946,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
  const piManualTools=new Map(), sessionDrafts=new Map();
  let piTaskManagerSessionId=null;
  const failedDrafts=[];
- let paperPanel, researchFlow, researchTeam, shownResearchSession=null,currentResearchStage='';
+ let paperPanel, researchFlow, researchTeam, commandPalette, shownResearchSession=null,currentResearchStage='';
  let researchQuestion, researchReplyId, researchReplyPending=false;
  let projectSignature='', activeProjectId='project-rc', activeDocumentId='research-note', requestedDocumentVersion=null, lifecyclePending=false, nativeSessionTransition=null;
  const activityHome=q('#aw-activity').parentElement,activityBefore=q('#aw-activity').nextElementSibling;
@@ -18229,6 +18717,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   if(action==='pi-resources'){openPi('resources');return}
   if(action==='pi-send-queued'){sendQueuedDraft();return}
   if(action==='pi-use-draft'){usePiDraft(piDraftOffer);return}
+  if(action==='command-palette'){commandPalette?.open(b);return}
   if(action==='marketplace'){openSettings('tools');return}
   if(action==='programs'){openSettings('connections');return}
   if(action==='settings'){openSettings('general');return}
@@ -18248,8 +18737,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
  });
  listen(q('#ac-dialog-primary'),'click',()=>dialogAction?.());listen(q('#ac-artifact-select'),'change',e=>setArtifact(e.target.value));listen(q('#ac-document-editor'),'input',()=>{if(records?.getDocument(activeDocumentId))records.updateDraft(activeDocumentId,q('#ac-document-editor').value)});listen(q('#ac-overlay-scrim'),'click',()=>{if(!state.leftDrawer)closePanel()});listen(q('#ac-dialog-backdrop'),'click',e=>{if(e.target===q('#ac-dialog-backdrop'))closeDialog()});
  listen(root,'keydown',e=>{if(e.defaultPrevented||e.isComposing)return;
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();commandPalette?.isOpen()?commandPalette.close(true):commandPalette?.open(document.activeElement);return}
   if((e.metaKey||e.ctrlKey)&&e.key===','){e.preventDefault();openSettings();return}
-  if(settings?.isOpen()||workspaceChrome?.isApprovalOpen()||piWorkbench?.isDialogOpen())return;
+  if(commandPalette?.isOpen()||settings?.isOpen()||workspaceChrome?.isApprovalOpen()||piWorkbench?.isDialogOpen())return;
   const selectedTab=e.target.closest('.ac-panel-tab[role="tab"]');
   if(selectedTab&&['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
    const tabs=qa('.ac-panel-tab');const i=tabs.indexOf(selectedTab);const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
@@ -18315,6 +18805,22 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   onBotsChange:bots=>composer.setTeamBots?.(bots)
  });
  if(researchTeam)composer.setTeamBots?.(researchTeam.getBots());
+ commandPalette=window.AthenaCommandPalette?.mount(root,{
+  icons,getSnapshot:()=>workspaceStore?.getState(),
+  getBots:()=>researchTeam?.getBots()||[],
+  newResearch:()=>requestResearch(),
+  newProject:()=>requestProject(),
+  openInspectorTab:(tab)=>openInspectorTab(tab),
+  openHyraWorkspace:()=>openInspectorTab('results'),
+  openPaperStudio:()=>openPanel('manuscript'),
+  openKnowledge:()=>openWorkspace('knowledge'),
+  openSettings:(section)=>openSettings(section),
+  openSession:(id)=>{researchTeam?.clearBotSelection();openResearchSession(id);},
+  selectBot:(id)=>researchTeam?.selectBot?.(id),
+  toggleLeft:()=>toggleLeft(),
+  toggleExpand:()=>{if(!state.panelOpen)openInspectorTab('team');researchTeam?.setExpanded(!researchTeam.isExpanded());},
+  toggleTheme:()=>{const cur=root.dataset.theme==='dark'?'light':'dark';q('[data-ast-theme="'+cur+'"]')?.click();}
+ });
  mountDocumentToolbar();
  recordsOff=records.subscribe(renderDocumentRecord);
  workspaceOff=workspaceStore.subscribe(renderWorkspace);
@@ -18324,7 +18830,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
  root.dispatchEvent(new CustomEvent('ac:settings-change',{detail:{settings:settings.getState(),key:'restore'}}));
  icons();panelTab('results');setArtifact('response');overlay();
  window.AthenaApp={
-  openPanel:(tab,artifact)=>openPanel(tab,artifact),openSurface:(id)=>openSurface(id),openWorkspace:(view,selection)=>openWorkspace(view,selection),openInspectorTab:(tab)=>openInspectorTab(tab),closePanel:()=>closePanel(),openAgents:(id)=>openAgents(id),
+  openPanel:(tab,artifact)=>openPanel(tab,artifact),openSurface:(id)=>openSurface(id),openWorkspace:(view,selection)=>openWorkspace(view,selection),openInspectorTab:(tab)=>openInspectorTab(tab),openCommandPalette:()=>commandPalette?.open(),closePanel:()=>closePanel(),openAgents:(id)=>openAgents(id),
   openApproval,startDemo:()=>workspaceStore.start(),pauseDemo:()=>workspaceStore.pause(),resumeDemo:()=>workspaceStore.resume(),cancelDemo:()=>workspaceStore.cancel(),retryTask:id=>workspaceStore.retryTask(id),resetDemo:()=>workspaceStore.reset(),setScenario:scenario=>workspaceStore.setScenario(scenario),
   handlePiEvent,attachPiSession,attachPiTransport:(transport,options={})=>attachPiSession(transport,{...options,mode:options.mode||transport.mode||'rpc'}),detachPiSession,resetPiActivity,previewPiActivity,
   attachTaskManager:adapter=>workspaceStore.attach(adapter),detachTaskManager:()=>workspaceStore.detach(),
@@ -18341,7 +18847,7 @@ const dialogOpen=!q('#ac-dialog-backdrop').hidden;const rightOverlay=state.panel
   attachExtensions:adapter=>{extensionService=adapter||null;extensions?.setService(extensionService);extensions?.setWorkspace();workspaceViews?.setResearchService(extensionService);},
   openSettings,closeSettings:()=>settings?.close(),openModelPicker:(kind='model')=>chatModelPicker?.open(kind),
   getState:()=>({...state,piActivity:piActivity?.getState(),reply:reply.getState(),piConnected:Boolean(piSession),piRuntime:piRuntime?.getState(),piWorkbench:piWorkbench?.getState(),modelPicker:chatModelPicker?.getState(),workspace:workspaceStore?.getState(),workspaceView:workspaceViews?.getState(),knowledge:knowledge?.getState(),records:records?.getState(),connections:connectionManager?.getState(),models:modelSettings?.getState(),extensions:extensions?.getState(),approval:workspaceChrome?.getState(),settings:settings?.getState(),settingsOpen:Boolean(settings?.isOpen()),surface:surfaces?.getState(),layout:layout?.getState(),document:q('#ac-document-editor').value,prompt:composer.getValue(),researchMode:researchTeam?.getMode(),activeBot:researchTeam?.getActiveBot()?.id||null}),submit,search,
-  destroy(){appDestroyed=true;clearPiPreview();piSessionUnsubscribe?.();piSubscription?.();piRuntimeSubscription?.();piEventSubscription?.();workspaceOff?.();connectionOff?.();recordsOff?.();recordToolbar?.destroy();paperPanel?.destroy();researchFlow?.destroy();researchTeam?.destroy();records?.destroy();connectionManager?.destroy();chatModelPicker?.destroy();piWorkbench?.destroy();piRuntime?.destroy();piManualView?.destroy();piManualTools.clear();piView?.destroy();piActivity?.destroy();workspaceChrome?.destroy();workspaceViews?.destroy();knowledge?.destroy();modelSettings?.destroy();providerProfiles?.destroy();extensions?.destroy();workspaceStore?.destroy();demoStore?.destroy();settings?.destroy();controller.abort();resize?.disconnect();layout?.destroy();surfaces?.destroy();clearTimeout(toastTimer);clearTimeout(reconcileTimer);composer.destroy();reply.destroy();taskList.destroy();command?.destroy();tooltips.destroy()}
+  destroy(){appDestroyed=true;clearPiPreview();piSessionUnsubscribe?.();piSubscription?.();piRuntimeSubscription?.();piEventSubscription?.();workspaceOff?.();connectionOff?.();recordsOff?.();recordToolbar?.destroy();paperPanel?.destroy();researchFlow?.destroy();commandPalette?.destroy();researchTeam?.destroy();records?.destroy();connectionManager?.destroy();chatModelPicker?.destroy();piWorkbench?.destroy();piRuntime?.destroy();piManualView?.destroy();piManualTools.clear();piView?.destroy();piActivity?.destroy();workspaceChrome?.destroy();workspaceViews?.destroy();knowledge?.destroy();modelSettings?.destroy();providerProfiles?.destroy();extensions?.destroy();workspaceStore?.destroy();demoStore?.destroy();settings?.destroy();controller.abort();resize?.disconnect();layout?.destroy();surfaces?.destroy();clearTimeout(toastTimer);clearTimeout(reconcileTimer);composer.destroy();reply.destroy();taskList.destroy();command?.destroy();tooltips.destroy()}
  };
  window.dispatchEvent(new CustomEvent('athena:ready'));
 })();
