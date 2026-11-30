@@ -212,3 +212,53 @@ fn selected_compatible_provider_discovers_models_roundtrips_tools_and_replays_pu
     );
     server.join().unwrap();
 }
+
+#[test]
+fn cli_rejects_misdirected_credentials_before_contacting_a_provider() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    for (provider, expected) in [
+        ("anthropic", "invalid_endpoint"),
+        ("gemini", "invalid_endpoint"),
+        ("openai-compatible", "credential_origin_mismatch"),
+    ] {
+        let mut cli = Command::new(env!("CARGO_BIN_EXE_athena-native"));
+        cli.current_dir(root)
+            .env("ATHENA_LOCAL_FIXTURE_TEST_TOKEN", "synthetic-fixture");
+        cli.args([
+            "--provider",
+            provider,
+            "--endpoint",
+            "https://unintended.invalid/v1",
+            "--api-key-env",
+            "ATHENA_LOCAL_FIXTURE_TEST_TOKEN",
+        ]);
+        if provider == "openai-compatible" {
+            cli.args(["--api-key-origin", "https://approved.invalid"]);
+        }
+        let output = cli.arg("models").output().unwrap();
+        assert!(!output.status.success());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], expected);
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic-fixture"));
+    }
+    for provider in ["anthropic", "gemini"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_athena-native"))
+            .current_dir(root)
+            .env("ATHENA_LOCAL_FIXTURE_TEST_TOKEN", "synthetic-fixture")
+            .args([
+                "--provider",
+                provider,
+                "--api-key-env",
+                "ATHENA_LOCAL_FIXTURE_TEST_TOKEN",
+                "capabilities",
+                "--model",
+                "fixture",
+            ])
+            .output()
+            .unwrap();
+        let caps: Value = serde_json::from_str(&stdout(output)).unwrap();
+        assert_eq!(caps["model_capabilities_verified"], false);
+        assert_eq!(caps["streaming"], true);
+    }
+}

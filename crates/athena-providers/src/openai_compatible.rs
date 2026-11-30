@@ -19,6 +19,11 @@ pub struct OpenAiCompatible {
     authorization: Option<header::HeaderValue>,
 }
 
+pub struct BoundBearer<'a> {
+    pub origin: &'a str,
+    pub token: &'a str,
+}
+
 /// Features implemented on the wire. The API's model list does not attest that
 /// a particular model accepts these features or returns usage.
 #[derive(Debug, Serialize)]
@@ -26,6 +31,27 @@ pub struct CompatibleCapabilities {
     pub model_capabilities_verified: bool,
     #[serde(flatten)]
     pub adapter: ModelCapabilities,
+}
+
+impl CompatibleCapabilities {
+    pub(crate) fn text_tools(model: &str) -> Self {
+        Self {
+            model_capabilities_verified: false,
+            adapter: ModelCapabilities {
+                model: model.into(),
+                streaming: true,
+                tools: true,
+                system_messages: true,
+                multi_turn: true,
+                token_usage: true,
+                structured_output: false,
+                image_input: false,
+                reasoning_effort: false,
+                cost_tracking: false,
+                model_context_window: None,
+            },
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -79,7 +105,7 @@ fn validate_model(model: &str) -> Result<(), EngineError> {
 }
 
 impl OpenAiCompatible {
-    pub fn new(base_url: &str, bearer_token: Option<&str>) -> Result<Self, EngineError> {
+    pub fn new(base_url: &str, bearer: Option<BoundBearer<'_>>) -> Result<Self, EngineError> {
         let invalid = || {
             EngineError::new(
                 "invalid_endpoint",
@@ -106,7 +132,7 @@ impl OpenAiCompatible {
             {
                 return Err(invalid());
             }
-            if bearer_token.is_some() {
+            if bearer.is_some() {
                 return Err(EngineError::new(
                     "invalid_credentials",
                     "Bearer credentials require HTTPS",
@@ -117,8 +143,23 @@ impl OpenAiCompatible {
         if !base.path().ends_with('/') {
             base.path_segments_mut().map_err(|_| invalid())?.push("");
         }
-        let authorization = bearer_token
-            .map(|token| {
+        let authorization = bearer
+            .map(|bearer| {
+                let origin = Url::parse(bearer.origin).map_err(|_| invalid())?;
+                if origin.scheme() != "https"
+                    || !origin.username().is_empty()
+                    || origin.password().is_some()
+                    || origin.path() != "/"
+                    || origin.query().is_some()
+                    || origin.fragment().is_some()
+                    || origin.origin() != base.origin()
+                {
+                    return Err(EngineError::new(
+                        "credential_origin_mismatch",
+                        "The bearer credential must be explicitly bound to this HTTPS origin.",
+                    ));
+                }
+                let token = bearer.token;
                 let invalid = || EngineError::new("invalid_credentials", "Invalid bearer token");
                 if token.is_empty()
                     || token.len() > 8192
@@ -194,22 +235,7 @@ impl OpenAiCompatible {
 
     pub fn capabilities(&self, model: &str) -> Result<CompatibleCapabilities, EngineError> {
         validate_model(model)?;
-        Ok(CompatibleCapabilities {
-            model_capabilities_verified: false,
-            adapter: ModelCapabilities {
-                model: model.into(),
-                streaming: true,
-                tools: true,
-                system_messages: true,
-                multi_turn: true,
-                token_usage: true,
-                structured_output: false,
-                image_input: false,
-                reasoning_effort: false,
-                cost_tracking: false,
-                model_context_window: None,
-            },
-        })
+        Ok(CompatibleCapabilities::text_tools(model))
     }
 }
 

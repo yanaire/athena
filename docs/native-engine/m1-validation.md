@@ -25,7 +25,16 @@ target/release/athena-native --provider openai-compatible \
   --session compatible --model MODEL_ID --no-tools
 ```
 
-Use the exact API base and an ID from the server or service configuration. Use `--api-key-env VAR` with an HTTPS endpoint when bearer authorization is required. A loopback fixture verifies model discovery, text emitted before the terminal event, fragmented function calls, the correlated result sent back in a second request, usage, cancellation, timeout, and replay of the projected public text. The 43 legacy provider IDs and their wire families are tracked separately. [Provider compatibility](provider-matrix.md)
+Use the exact API base and an ID from the server or service configuration. Use both `--api-key-env VAR` and `--api-key-origin HTTPS_ORIGIN` for bearer authorization. A loopback fixture verifies model discovery, text emitted before the terminal event, fragmented function calls, the correlated result sent back in a second request, usage, cancellation, timeout, and replay of the projected public text.
+
+The native CLI also supports direct Claude Messages and Gemini Developer API connections. Keys go to each adapter's fixed official HTTPS endpoint. The CLI selects a provider key only when named.
+
+```sh
+target/release/athena-native --provider anthropic --api-key-env ANTHROPIC_API_KEY models
+target/release/athena-native --provider gemini --api-key-env GEMINI_API_KEY models
+```
+
+Loopback fixtures exercise both hosted wire formats and tool-result continuations. The 43 legacy provider IDs and the extent of account and model verification are tracked in the compatibility matrix. [Provider compatibility](provider-matrix.md)
 
 ## Live vertical slice
 

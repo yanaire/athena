@@ -4,10 +4,14 @@
 | --- | --- | --- |
 | `ollama` | Loopback native Ollama API. Lists installed local models, reads advertised capabilities, streams text and tools, and reports usage when present. | Local HTTP contract fixtures and a real Ollama inference run. [M1 verification](m1-validation.md) |
 | `openai-compatible` | Explicit Chat Completions API base. Lists IDs through `GET models` and streams text and function calls through `POST chat/completions`. Sends messages, tool definitions and correlated tool results. Reports token counts when the stream supplies them. | Local HTTP contract fixtures cover protocol behavior. Each service and model has its own feature support and availability. [M1 verification](m1-validation.md) |
+| `anthropic` | Official Claude Messages origin. Lists model IDs, streams text and fragmented client tool calls, correlates tool results and reads usage. | Local HTTP fixtures cover stream lifecycle, credentials, private thinking blocks, tools and terminal receipts. Account and model availability need an authorized live check. [Claude Messages streaming](https://platform.claude.com/docs/en/build-with-claude/streaming) |
+| `gemini` | Official Gemini Developer API origin. Lists generation model IDs and streams `streamGenerateContent` text and complete function parts. Correlates function responses and reads usage. | Local HTTP fixtures cover model discovery, private thought suppression, signed tool continuation and terminal receipts. Account and model availability need an authorized live check. [Gemini API reference](https://ai.google.dev/api/generate-content) |
 
 The compatible adapter supports SSE `data:` events and requires a finish reason and a complete `[DONE]` event before it returns tool calls or commits a completed turn. It requests `stream_options.include_usage`. Use an endpoint that accepts that option. If the stream omits usage, a run with a token budget stops when it receives the unmetered turn. The `capabilities` command reports adapter support and sets `model_capabilities_verified` to `false`. Use `--no-tools` for a model that serves text only. Image input, structured output, adjustable reasoning, provider-specific retry and price tracking are outside this adapter. A `models` response establishes which IDs the server lists.
 
-The operator supplies the exact API base, including any gateway prefix and `/v1` where applicable. HTTP works on loopback without credentials. For an HTTPS endpoint, `--api-key-env VAR` explicitly binds the token in that environment variable to the configured endpoint for this invocation. The client bypasses system proxies and declines redirects. Provider errors expose a bounded error code and a generic message. The compatible adapter uses direct bearer headers. Provider-specific subscription sign-ins, OAuth, managed cloud credentials and regional discovery require their own integrations.
+The operator supplies the exact compatible API base, including any gateway prefix and `/v1` where applicable. HTTP works on loopback without credentials. For bearer authorization, specify both `--api-key-env VAR` and `--api-key-origin HTTPS_ORIGIN`. Athena compares the explicit credential origin against the endpoint's scheme, host and port before sending a request. Anthropic and Gemini use `--api-key-env VAR` and fixed official HTTPS origins. Each adapter bypasses system proxies and declines redirects. Provider errors use normalized codes and omit provider response bodies.
+
+Anthropic and Gemini retain bounded continuation metadata in process memory when the next tool exchange requires it. They keep provider reasoning and opaque signatures out of the public journal. Gemini accepts complete function call objects in a stream. Partial-argument Gemini call extensions, provider-hosted tools, subscription sign-ins, OAuth, managed cloud credentials and regional discovery require separate support. [Claude thinking behavior](https://platform.claude.com/docs/en/build-with-claude/thinking) · [Gemini tool signatures](https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures)
 
 ## Legacy Pi provider coverage
 
@@ -17,7 +21,7 @@ The M0 catalog contains 1,698 entries across 43 registered provider IDs. The lis
 | --- | ---: | --- | --- |
 | `amazon-bedrock` | 208 | `bedrock-converse-stream` | Pending |
 | `ant-ling` | 3 | `openai-completions` | Pending |
-| `anthropic` | 18 | `anthropic-messages` | Pending |
+| `anthropic` | 18 | `anthropic-messages` | Direct Messages adapter with fixtures. Legacy account and catalog parity pending. |
 | `azure` | 48 | `azure-openai-responses`, `openai-completions` | Pending |
 | `baseten` | 15 | `openai-completions` | Pending |
 | `cerebras` | 2 | `openai-completions` | Pending |
@@ -26,7 +30,7 @@ The M0 catalog contains 1,698 entries across 43 registered provider IDs. The lis
 | `deepseek` | 2 | `openai-completions` | Pending |
 | `fireworks` | 27 | `anthropic-messages`, `openai-completions` | Pending |
 | `github-copilot` | 35 | `anthropic-messages`, `openai-completions`, `openai-responses` | Pending |
-| `google` | 26 | `google-generative-ai` | Pending |
+| `google` | 26 | `google-generative-ai` | Direct Gemini Developer API adapter with fixtures. Legacy account and catalog parity pending. |
 | `google-vertex` | 17 | `google-vertex` | Pending |
 | `groq` | 7 | `openai-completions` | Pending |
 | `huggingface` | 87 | `openai-completions` | Pending |

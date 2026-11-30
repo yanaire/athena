@@ -9,7 +9,7 @@ mod schedule_cmd;
 mod tool_cmd;
 
 use athena_core::{EngineError, Event, Provider};
-use athena_providers::{Ollama, OpenAiCompatible};
+use athena_providers::{Anthropic, BoundBearer, Gemini, Ollama, OpenAiCompatible};
 use athena_runtime::{run, CancellationToken, Limits, RunInput};
 use athena_storage::Store;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -30,9 +30,12 @@ struct Cli {
     /// Loopback Ollama origin or explicit Chat Completions API base, including its path prefix.
     #[arg(long, global = true)]
     endpoint: Option<String>,
-    /// Name of the environment variable holding a bearer token for this HTTPS API base.
+    /// Explicit environment variable containing the selected provider's API key.
     #[arg(long, global = true, value_name = "VAR")]
     api_key_env: Option<String>,
+    /// HTTPS origin separately bound to a generic compatible bearer token.
+    #[arg(long, global = true, value_name = "HTTPS_ORIGIN")]
+    api_key_origin: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -42,11 +45,15 @@ enum ProviderKind {
     Ollama,
     #[value(name = "openai-compatible")]
     OpenAiCompatible,
+    Anthropic,
+    Gemini,
 }
 
 enum ConfiguredProvider {
     Ollama(Ollama),
     OpenAiCompatible(OpenAiCompatible),
+    Anthropic(Anthropic),
+    Gemini(Gemini),
 }
 
 impl ConfiguredProvider {
@@ -54,10 +61,11 @@ impl ConfiguredProvider {
         kind: ProviderKind,
         endpoint: Option<&str>,
         api_key_env: Option<&str>,
+        api_key_origin: Option<&str>,
     ) -> Result<Self, EngineError> {
         match kind {
             ProviderKind::Ollama => {
-                if api_key_env.is_some() {
+                if api_key_env.is_some() || api_key_origin.is_some() {
                     return Err(EngineError::new(
                         "invalid_credentials",
                         "The Ollama provider uses local unauthenticated HTTP",
@@ -74,20 +82,38 @@ impl ConfiguredProvider {
                         "Specify the Chat Completions API base with --endpoint",
                     )
                 })?;
-                let token = api_key_env
-                    .map(|name| {
-                        std::env::var(name).map_err(|_| {
-                            EngineError::new(
-                                "invalid_credentials",
-                                "Bearer token variable is missing or invalid",
-                            )
-                        })
-                    })
-                    .transpose()?;
+                if api_key_env.is_some() != api_key_origin.is_some() {
+                    return Err(EngineError::new(
+                        "invalid_credentials",
+                        "Provide both --api-key-env and --api-key-origin to authorize a compatible bearer token.",
+                    ));
+                }
+                let token = api_key_env.map(read_key).transpose()?;
+                let bearer = api_key_origin
+                    .zip(token.as_deref())
+                    .map(|(origin, token)| BoundBearer { origin, token });
                 Ok(Self::OpenAiCompatible(OpenAiCompatible::new(
-                    endpoint,
-                    token.as_deref(),
+                    endpoint, bearer,
                 )?))
+            }
+            ProviderKind::Anthropic | ProviderKind::Gemini => {
+                if endpoint.is_some() || api_key_origin.is_some() {
+                    return Err(EngineError::new(
+                        "invalid_endpoint",
+                        "This provider's API key is bound to its built-in official origin.",
+                    ));
+                }
+                let key = read_key(api_key_env.ok_or_else(|| {
+                    EngineError::new(
+                        "invalid_credentials",
+                        "Choose the provider API key explicitly with --api-key-env.",
+                    )
+                })?)?;
+                if matches!(kind, ProviderKind::Anthropic) {
+                    Ok(Self::Anthropic(Anthropic::new(&key)?))
+                } else {
+                    Ok(Self::Gemini(Gemini::new(&key)?))
+                }
             }
         }
     }
@@ -96,8 +122,19 @@ impl ConfiguredProvider {
         match self {
             Self::Ollama(provider) => provider,
             Self::OpenAiCompatible(provider) => provider,
+            Self::Anthropic(provider) => provider,
+            Self::Gemini(provider) => provider,
         }
     }
+}
+
+fn read_key(name: &str) -> Result<String, EngineError> {
+    std::env::var(name).map_err(|_| {
+        EngineError::new(
+            "invalid_credentials",
+            "The selected API key variable is missing or invalid.",
+        )
+    })
 }
 
 #[derive(Subcommand)]
@@ -214,6 +251,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
             cli.provider,
             cli.endpoint.as_deref(),
             cli.api_key_env.as_deref(),
+            cli.api_key_origin.as_deref(),
         )
     };
     match cli.command {
@@ -232,6 +270,8 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
         Command::Models => match configure()? {
             ConfiguredProvider::Ollama(provider) => write_json(&provider.models().await?),
             ConfiguredProvider::OpenAiCompatible(provider) => write_json(&provider.models().await?),
+            ConfiguredProvider::Anthropic(provider) => write_json(&provider.models().await?),
+            ConfiguredProvider::Gemini(provider) => write_json(&provider.models().await?),
         },
         Command::Capabilities { model } => match configure()? {
             ConfiguredProvider::Ollama(provider) => {
@@ -240,6 +280,8 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
             ConfiguredProvider::OpenAiCompatible(provider) => {
                 write_json(&provider.capabilities(&model)?)
             }
+            ConfiguredProvider::Anthropic(provider) => write_json(&provider.capabilities(&model)?),
+            ConfiguredProvider::Gemini(provider) => write_json(&provider.capabilities(&model)?),
         },
         Command::Replay { db, session, after } => {
             let store = Store::open_existing(&db)?;

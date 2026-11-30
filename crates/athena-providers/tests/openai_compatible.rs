@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use athena_core::{EngineError, Message, ModelDelta, ModelRequest, Provider, Role};
-use athena_providers::OpenAiCompatible;
+use athena_providers::{BoundBearer, OpenAiCompatible};
 
 const DONE: &str = "data: [DONE]\r\n\r\n";
 const TEXT: &str = concat!(
@@ -79,12 +79,31 @@ fn endpoint_scope_and_credentials_are_explicit() {
     }
     assert!(OpenAiCompatible::new("http://localhost:1234/v1", None).is_ok());
     assert!(OpenAiCompatible::new("http://[::1]:1234/v1/", None).is_ok());
-    assert!(OpenAiCompatible::new("https://fixture.invalid/v1", Some("synthetic")).is_ok());
+    let bind = |origin, token| Some(BoundBearer { origin, token });
+    assert!(OpenAiCompatible::new(
+        "https://fixture.invalid/v1",
+        bind("https://fixture.invalid", "synthetic")
+    )
+    .is_ok());
+    for origin in [
+        "https://other.invalid",
+        "https://fixture.invalid:8443",
+        "https://fixture.invalid/scope",
+        "https://name@fixture.invalid/",
+    ] {
+        let error = OpenAiCompatible::new("https://fixture.invalid/v1", bind(origin, "synthetic"))
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "credential_origin_mismatch");
+        assert!(!error.message.contains("synthetic"));
+    }
     for (url, token) in [
         ("http://localhost:1234/v1", "synthetic"),
         ("https://fixture.invalid/v1", "synthetic\r\nHeader: syntax"),
     ] {
-        let error = OpenAiCompatible::new(url, Some(token)).err().unwrap();
+        let error = OpenAiCompatible::new(url, bind("https://fixture.invalid", token))
+            .err()
+            .unwrap();
         assert_eq!(error.code, "invalid_credentials");
         assert!(!error.message.contains("synthetic"));
     }
