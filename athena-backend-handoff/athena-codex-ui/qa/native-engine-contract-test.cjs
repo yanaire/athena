@@ -8,6 +8,17 @@ const { parseHTML } = require('linkedom');
 
 const UI_ROOT = path.resolve(__dirname, '..');
 
+test('Engineering IPC is registered and admitted by the native window capability', () => {
+  const tauri = path.resolve(UI_ROOT, '../../src-tauri');
+  const handlers = fs.readFileSync(path.join(tauri, 'src/main.rs'), 'utf8');
+  const acl = fs.readFileSync(path.join(tauri, 'permissions/native.toml'), 'utf8');
+  for (const command of ['native_engineering_catalog', 'native_engineering_configure', 'native_engineering_status',
+    'native_engineering_submit', 'native_engineering_chat', 'native_publication_figure']) {
+    assert.ok(handlers.includes('::' + command + ','), command);
+    assert.ok(acl.includes('"' + command + '"'), command);
+  }
+});
+
 function createWindow(html = '<!doctype html><html><body><div id="athena-codex"></div></body></html>') {
   const dom = parseHTML(html);
   const win = dom.window;

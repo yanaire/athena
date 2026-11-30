@@ -124,7 +124,7 @@ async fn simulate(
     })
 }
 
-fn installed() -> Option<PathBuf> {
+pub(crate) fn installed() -> Option<PathBuf> {
     let candidates: &[&str] = if cfg!(target_os = "macos") {
         &["/opt/homebrew/bin/ngspice", "/usr/local/bin/ngspice"]
     } else if cfg!(target_os = "linux") {

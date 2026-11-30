@@ -139,10 +139,13 @@ dependencies = [
  "async-trait",
  "athena-core",
  "athena-storage",
+ "athena-tooling",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]

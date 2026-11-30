@@ -75,19 +75,23 @@ pub enum EngineeringCommand {
     },
 }
 
-async fn cancellable<T, F: Future<Output = Result<T, EngineError>>>(
+pub(super) async fn cancellable<T, F: Future<Output = Result<T, EngineError>>>(
     start: impl FnOnce(CancellationToken) -> F,
 ) -> Result<T, EngineError> {
     let cancel = CancellationToken::new();
-    let signal_cancel = cancel.clone();
-    let signal = tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            signal_cancel.cancel();
+    let action = start(cancel.clone());
+    tokio::pin!(action);
+    tokio::select! {
+        // Poll the signal listener before synchronous admission work on the CLI thread.
+        biased;
+        signal = tokio::signal::ctrl_c() => {
+            if signal.is_ok() {
+                cancel.cancel();
+            }
+            action.await
         }
-    });
-    let result = start(cancel).await;
-    signal.abort();
-    result
+        result = &mut action => result,
+    }
 }
 
 pub async fn execute(command: EngineeringCommand) -> Result<(), EngineError> {

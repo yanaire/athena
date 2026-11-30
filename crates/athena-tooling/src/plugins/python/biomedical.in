@@ -1,0 +1,7 @@
+numpy==2.3.5
+scipy==1.17.0
+neurokit2==0.2.12
+mne==1.11.0
+wfdb==4.3.0
+nibabel==5.3.3
+pandas==2.2.3

@@ -329,6 +329,7 @@ athena/
 | Getting started | [Installation](docs/installation.md) · [Model providers](docs/model-providers.md) |
 | Internals | [Architecture](docs/architecture.md) · [UI integration](athena-backend-handoff/START-HERE.md) |
 | Research extensions candidate | [Runtime contract](docs/ecosystem/RUNTIME.md) · [Research workflow](docs/research-workflow.md) · [Acceptance](docs/ecosystem/ACCEPTANCE.md) |
+| Engineering SDK candidate | [SDK and permissions](docs/engineering/README.md) · [Plugin support](docs/engineering/support.md) · [Acceptance](docs/engineering/acceptance.md) |
 | Development | [Build and test](docs/development.md) · [Acceptance contract](athena-backend-handoff/ACCEPTANCE.md) |
 | Safety | [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Sandbox](docs/sandbox-security.md) |
 | Release | [Preview status](docs/oss-preview-status.md) · [Known limitations](docs/known-limitations.md) · [Release checklist](docs/release-checklist.md) · [M4.2 release notes](docs/m42/release-notes.md) |

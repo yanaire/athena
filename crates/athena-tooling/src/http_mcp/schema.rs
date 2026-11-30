@@ -155,6 +155,6 @@ pub(super) fn validate(raw: &Value) -> Result<(), EngineError> {
     parse(raw).map(|_| ())
 }
 
-pub(super) fn matches(raw: &Value, input: &Value) -> Result<bool, EngineError> {
+pub(crate) fn matches(raw: &Value, input: &Value) -> Result<bool, EngineError> {
     Ok(parse(raw)?.matches(input))
 }

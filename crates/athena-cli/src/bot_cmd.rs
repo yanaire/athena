@@ -1,7 +1,9 @@
 //! Operator-directed bot dispatch backed by the native journal and managed project store.
 use super::{read_prompt, write_json, ConfiguredProvider};
 use athena_core::EngineError;
-use athena_runtime::{run_bot, BotRunInput, CancellationToken, Limits};
+use athena_runtime::{
+    engineering::bot::Access, run_bot, run_engineering_bot, BotRunInput, CancellationToken, Limits,
+};
 use athena_storage::{BotDispatch, BotDraft, BotRole, DesktopStore};
 use clap::{Args, Subcommand};
 use std::{path::PathBuf, time::Duration};
@@ -125,6 +127,9 @@ pub(super) enum BotCommand {
         max_rounds: usize,
         #[arg(long)]
         max_tokens: Option<u64>,
+        /// Approve one exact engineering invocation for a local Ollama bot.
+        #[arg(long, conflicts_with = "no_tools")]
+        engineering_approval: Option<PathBuf>,
     },
     /// Read a directed run receipt in its assigned conversation.
     Inspect {
@@ -213,6 +218,7 @@ pub(super) async fn execute(
             timeout_seconds,
             max_rounds,
             max_tokens,
+            engineering_approval,
         } => {
             if !(1..=3600).contains(&timeout_seconds)
                 || !(1..=16).contains(&max_rounds)
@@ -225,6 +231,16 @@ pub(super) async fn execute(
             }
             let store = scope.scope.open()?;
             let provider = configure()?;
+            let approval = engineering_approval
+                .as_deref()
+                .map(super::plugin_cmd::BotApproval::open)
+                .transpose()?;
+            if approval.is_some() && !matches!(provider, ConfiguredProvider::Ollama(_)) {
+                return Err(EngineError::new(
+                    "engineering_local_provider",
+                    "Engineering bot results require a local Ollama provider.",
+                ));
+            }
             let run_id = Uuid::new_v4().to_string();
             let cancel = CancellationToken::new();
             let signal_cancel = cancel.clone();
@@ -233,27 +249,37 @@ pub(super) async fn execute(
                     signal_cancel.cancel();
                 }
             });
-            let result = run_bot(
-                &store,
-                provider.adapter(),
-                BotRunInput {
-                    project: &scope.scope.project,
-                    session: &scope.session,
-                    run: &run_id,
-                    task: &task,
-                    model: &model,
-                },
-                &Limits {
-                    timeout: Duration::from_secs(timeout_seconds),
-                    max_rounds,
-                    max_tokens,
-                    tools_enabled: !no_tools,
-                    ..Limits::default()
-                },
-                cancel,
-                |_| {},
-            )
-            .await;
+            let input = BotRunInput {
+                project: &scope.scope.project,
+                session: &scope.session,
+                run: &run_id,
+                task: &task,
+                model: &model,
+            };
+            let limits = Limits {
+                timeout: Duration::from_secs(timeout_seconds),
+                max_rounds,
+                max_tokens,
+                tools_enabled: !no_tools,
+                ..Limits::default()
+            };
+            let result = if let Some(approver) = &approval {
+                run_engineering_bot(
+                    Access {
+                        store: &store,
+                        project: input.project,
+                        approver,
+                    },
+                    provider.adapter(),
+                    input,
+                    &limits,
+                    cancel,
+                    |_| {},
+                )
+                .await
+            } else {
+                run_bot(&store, provider.adapter(), input, &limits, cancel, |_| {}).await
+            };
             signal.abort();
             result?;
             write_json(&store.bot_run(&scope.scope.project, &scope.session, &run_id)?)

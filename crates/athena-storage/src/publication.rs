@@ -1,5 +1,6 @@
 //! Immutable project editions. Payload and receipt are committed together.
 use crate::{sql_error, DesktopStore, Result};
+pub use athena_core::engineering::Receipt;
 use athena_core::EngineError;
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -15,18 +16,6 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS native_publications 
 ) STRICT";
 pub const MAX_PUBLICATION_BYTES: usize = 8 * 1024 * 1024;
 const PUBLICATION_PAGE: usize = 32;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Receipt {
-    pub project: String,
-    pub name: String,
-    pub version: u64,
-    pub media_type: String,
-    pub session: Option<String>,
-    pub run: Option<String>,
-    pub sha256: String,
-    pub size: usize,
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PublicationCursor {
@@ -72,6 +61,12 @@ pub(super) fn validate(edition: &Publication<'_>) -> Result<()> {
             "application/json"
                 | "application/x-extension-fcstd"
                 | "model/step"
+                | "model/stl"
+                | "application/x-gmsh"
+                | "application/vnd.vtk"
+                | "application/x-nifti"
+                | "application/x-kicad-pcb"
+                | "application/x-kicad-schematic"
                 | "application/pdf"
                 | "text/csv"
                 | "text/plain"

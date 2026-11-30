@@ -1,6 +1,6 @@
 //! Operator-approved, bounded Streamable HTTP MCP transport.
 
-mod schema;
+pub(crate) mod schema;
 
 use crate::{cancelled, digest};
 use athena_core::EngineError;

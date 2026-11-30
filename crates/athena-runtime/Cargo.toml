@@ -7,9 +7,12 @@ publish = false
 [dependencies]
 athena-core = { path = "../athena-core" }
 athena-storage = { path = "../athena-storage" }
+athena-tooling = { path = "../athena-tooling" }
+serde = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["time", "macros"] }
 tokio-util = "0.7"
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 async-trait = "0.1"

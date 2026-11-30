@@ -4,7 +4,10 @@ use athena_core::desktop::{
 use athena_core::{EngineError, Event};
 use athena_providers::{ConfiguredProvider, Ollama};
 use athena_runtime::team::{run_actor_team, TeamLimits, TeamMember, TeamRoute};
-use athena_runtime::{run_bot, run_project, BotRunInput, CancellationToken, Limits, RunInput};
+use athena_runtime::{
+    engineering::bot::Access, run_bot, run_engineering_project, run_project, BotRunInput,
+    CancellationToken, Limits, RunInput,
+};
 use athena_storage::{DesktopStore, Selection};
 #[cfg(all(test, unix))]
 use serde_json::{json, Value};
@@ -84,6 +87,10 @@ struct Reservation {
 enum RunTarget {
     Chief {
         prompt: String,
+    },
+    Engineering {
+        prompt: String,
+        approver: engineering::DesktopApprover,
     },
     Bot {
         task: String,
@@ -420,6 +427,16 @@ impl NativeHost {
                     )
                     .await
                 }
+                RunTarget::Engineering { prompt, approver } => {
+                    run_engineering_project(
+                        Access { store: &host.store, project: &project, approver },
+                        host.provider.adapter(),
+                        RunInput { session, run: &reservation.run, model: &spec.model, prompt },
+                        &spec.limits,
+                        reservation.cancel.clone(),
+                        on_event,
+                    ).await
+                }
                 RunTarget::Bot { task } => {
                     run_bot(
                         &host.store,
@@ -486,7 +503,7 @@ impl NativeHost {
                 let task = match &spec.target {
                     RunTarget::Bot { task } => Some(task),
                     RunTarget::Team { lead_task, .. } => lead_task.as_ref(),
-                    RunTarget::Chief { .. } => None,
+                    RunTarget::Chief { .. } | RunTarget::Engineering { .. } => None,
                 };
                 if let Some(task) = task {
                     if let Err(error) = host
