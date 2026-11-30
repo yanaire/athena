@@ -20,6 +20,7 @@ commands.allow = [
   "native_bot_create",
   "native_bot_configure",
   "native_bot_send",
+  "native_team_send",
   "native_extension_snapshot",
   "native_extension_change",
   "native_publication_list",

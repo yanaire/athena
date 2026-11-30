@@ -1,5 +1,6 @@
 use athena_core::{EngineError, Event};
 use athena_providers::Ollama;
+use athena_runtime::team::{run_team, TeamLimits, TeamMember};
 use athena_runtime::{run_bot, run_project, BotRunInput, CancellationToken, Limits, RunInput};
 use athena_storage::{DesktopStore, Selection};
 use serde::Serialize;
@@ -17,6 +18,7 @@ pub(crate) mod bots;
 pub(crate) mod extensions;
 pub(crate) mod publications;
 pub(crate) mod scheduler;
+pub(crate) mod team;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -36,7 +38,13 @@ pub struct NativeHost {
 #[derive(Default)]
 struct Activity {
     stopping: bool,
-    sessions: HashMap<String, (String, CancellationToken)>,
+    sessions: HashMap<String, ActiveSession>,
+}
+
+struct ActiveSession {
+    run: String,
+    cancel: CancellationToken,
+    slots: usize,
 }
 
 struct Reservation {
@@ -47,8 +55,16 @@ struct Reservation {
 }
 
 enum RunTarget {
-    Chief { prompt: String },
-    Bot { task: String },
+    Chief {
+        prompt: String,
+    },
+    Bot {
+        task: String,
+    },
+    Team {
+        prompt: String,
+        members: Vec<team::MemberInput>,
+    },
 }
 
 struct RunSpec {
@@ -63,7 +79,7 @@ impl Reservation {
             if state
                 .sessions
                 .get(&self.session)
-                .is_some_and(|(run, _)| run == &self.run)
+                .is_some_and(|active| active.run == self.run)
             {
                 state.sessions.remove(&self.session);
                 if state.sessions.is_empty() && state.stopping {
@@ -105,6 +121,7 @@ impl From<Selection> for Snapshot {
                 "reminderManagement": true,
                 "bot_registry": true,
                 "bot_direct": true,
+                "team_mode": true,
                 "extensions": true,
                 "mention_routing": true,
                 "publications": true
@@ -149,6 +166,10 @@ impl NativeHost {
     }
 
     fn reserve(self: &Arc<Self>, session: &str) -> Result<Reservation> {
+        self.reserve_with_slots(session, 1)
+    }
+
+    fn reserve_with_slots(self: &Arc<Self>, session: &str, slots: usize) -> Result<Reservation> {
         let mut state = self.activity()?;
         if state.stopping {
             return Err(EngineError::new("shutting_down", "Athena is quitting."));
@@ -159,7 +180,14 @@ impl NativeHost {
                 "Another run owns this session.",
             ));
         }
-        if state.sessions.len() >= MAX_ACTIVE_RUNS {
+        if state
+            .sessions
+            .values()
+            .map(|active| active.slots)
+            .sum::<usize>()
+            + slots
+            > MAX_ACTIVE_RUNS
+        {
             return Err(EngineError::new(
                 "run_limit",
                 "Too many active conversations. Wait for one to finish.",
@@ -167,9 +195,14 @@ impl NativeHost {
         }
         let run = Uuid::new_v4().to_string();
         let cancel = CancellationToken::new();
-        state
-            .sessions
-            .insert(session.to_owned(), (run.clone(), cancel.clone()));
+        state.sessions.insert(
+            session.to_owned(),
+            ActiveSession {
+                run: run.clone(),
+                cancel: cancel.clone(),
+                slots,
+            },
+        );
         Ok(Reservation {
             host: Arc::clone(self),
             session: session.to_owned(),
@@ -307,6 +340,34 @@ impl NativeHost {
                     )
                     .await
                 }
+                RunTarget::Team { prompt, members } => {
+                    let members: Vec<_> = members
+                        .iter()
+                        .map(|member| TeamMember {
+                            bot_id: &member.bot_id,
+                            revision: Some(member.revision),
+                        })
+                        .collect();
+                    run_team(
+                        &host.store,
+                        &project,
+                        &host.ollama,
+                        RunInput {
+                            session,
+                            run: &reservation.run,
+                            model: &spec.model,
+                            prompt,
+                        },
+                        &TeamLimits {
+                            members: &members,
+                            timeout: spec.limits.timeout,
+                            max_tokens: spec.limits.max_tokens.unwrap_or(32_768),
+                        },
+                        reservation.cancel.clone(),
+                        on_event,
+                    )
+                    .await
+                }
             };
             if reply.is_none() && !terminal_emitted {
                 // The runtime's lease guard may have committed a terminal event on error.
@@ -335,9 +396,9 @@ impl NativeHost {
 
     fn cancel(&self, project: &str, session: &str, run: &str) -> Result<bool> {
         self.store.require_session(project, session)?;
-        if let Some((id, cancel)) = self.activity()?.sessions.get(session) {
-            if id == run {
-                cancel.cancel();
+        if let Some(active) = self.activity()?.sessions.get(session) {
+            if active.run == run {
+                active.cancel.cancel();
                 return Ok(true);
             }
         }
@@ -388,8 +449,8 @@ impl NativeHost {
     pub fn stop(&self) {
         if let Ok(mut state) = self.activity() {
             state.stopping = true;
-            for (_, cancel) in state.sessions.values() {
-                cancel.cancel();
+            for active in state.sessions.values() {
+                active.cancel.cancel();
             }
         }
     }

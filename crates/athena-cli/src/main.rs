@@ -8,6 +8,7 @@ mod migration_cmd;
 mod paper_cmd;
 mod research_cmd;
 mod schedule_cmd;
+mod team_cmd;
 mod tool_cmd;
 
 use athena_core::{EngineError, Event, Provider};
@@ -225,6 +226,11 @@ enum Command {
         #[command(subcommand)]
         command: paper_cmd::PaperCommand,
     },
+    /// Run Chief with a finite wave of explicitly selected project bots.
+    Team {
+        #[command(subcommand)]
+        command: team_cmd::TeamCommand,
+    },
 }
 
 fn output_failed() -> EngineError {
@@ -291,6 +297,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
             research_cmd::execute(command, cli.endpoint.as_deref()).await
         }
         Command::Bot { command } => bot_cmd::execute(command, configure).await,
+        Command::Team { command } => team_cmd::execute(command, configure).await,
         Command::Tool { command } => tool_cmd::execute(command).await,
         Command::InternalCsvMcp => {
             athena_tooling::serve_csv_worker(io::stdin().lock(), io::stdout().lock())

@@ -5,6 +5,7 @@
 mod public_text;
 mod skills;
 mod stats;
+pub mod team;
 
 use athena_core::{
     EngineError, Event, Message, ModelDelta, ModelRequest, Provider, Role, ToolCall, Usage,
@@ -68,6 +69,7 @@ enum Actor<'a> {
     Chief(Option<&'a str>),
     Directed(&'a BotTask),
     Isolated(&'a BotTask),
+    Team(&'a team::Plan<'a>),
 }
 
 struct ActiveRun<'a> {
@@ -238,7 +240,7 @@ async fn run_internal(
     let skill_scope = match actor {
         Actor::Chief(project) => project.map(|id| (id, SkillRole::Parent)),
         Actor::Directed(task) => Some((task.delivery.project.as_str(), SkillRole::Child)),
-        Actor::Isolated(_) => None,
+        Actor::Isolated(_) | Actor::Team(_) => None,
     };
     let selection = if let Some((project, role)) = skill_scope {
         let caps: &[&str] = if limits.tools_enabled {
@@ -258,7 +260,9 @@ async fn run_internal(
             &task.delivery.task_id,
             input.prompt,
         )?,
-        Actor::Chief(_) => store.begin_run(input.session, input.run, input.prompt)?,
+        Actor::Chief(_) | Actor::Team(_) => {
+            store.begin_run(input.session, input.run, input.prompt)?
+        }
     };
     let mut lease = ActiveRun {
         store,
@@ -314,7 +318,14 @@ async fn execute(
     deadline: Instant,
     on_event: &mut (dyn FnMut(&Event) + Send),
 ) -> Result<(Message, Value), EngineError> {
-    let instructions = if limits.tools_enabled {
+    let team = match lease.actor {
+        Actor::Team(plan) => Some(plan),
+        _ => None,
+    };
+    let team_instructions = team.map(team::Plan::instructions);
+    let instructions = if let Some(instructions) = &team_instructions {
+        instructions.as_str()
+    } else if limits.tools_enabled {
         SYSTEM
     } else {
         "You are Athena, a research assistant. Tool execution is disabled for this run."
@@ -325,7 +336,7 @@ async fn execute(
             Message::text(Role::User, input.prompt),
         ],
         Actor::Directed(task) => bot_context(lease, task, instructions, limits.max_context_bytes)?,
-        Actor::Chief(_) => {
+        Actor::Chief(_) | Actor::Team(_) => {
             let mut messages = lease
                 .store
                 .history_bounded(lease.session, limits.max_context_bytes)?;
@@ -354,7 +365,9 @@ async fn execute(
             .push_str("\n\nProject skill guidance for this request:\n");
         current.content.push_str(&context.to_string());
     }
-    let tools = if limits.tools_enabled {
+    let tools = if let Some(plan) = team {
+        vec![plan.definition()]
+    } else if limits.tools_enabled {
         vec![stats::definition()]
     } else {
         vec![]
@@ -382,7 +395,7 @@ async fn execute(
             lease.session,
             lease.id,
             "model.requested",
-            &json!({"round":round, "provider":provider.id(),"model":input.model, "context_policy": match lease.actor {Actor::Isolated(_)=>"isolated-v1", Actor::Chief(_)|Actor::Directed(_)=>"conversation-v1"}}),
+            &json!({"round":round, "provider":provider.id(),"model":input.model, "context_policy": match lease.actor {Actor::Isolated(_)=>"isolated-v1", Actor::Team(_)=>"team-v1", Actor::Chief(_)|Actor::Directed(_)=>"conversation-v1"}}),
         )?;
         on_event(&event);
         check_active(cancel, deadline)?;
@@ -419,10 +432,18 @@ async fn execute(
             .await?;
         check_active(cancel, deadline)?;
         account_tokens(&mut tokens, &turn.usage, limits.max_tokens)?;
-        if !limits.tools_enabled && !turn.tool_calls.is_empty() {
-            return Err(denied());
+        if team.is_some() && turn.tool_calls.len() > 1 {
+            return Err(EngineError::new(
+                "tool_limit",
+                "Use one delegation call for the Team wave.",
+            ));
         }
-        validate_calls(&turn.tool_calls, &mut bytes, limits.max_output_bytes)?;
+        validate_calls(
+            &turn.tool_calls,
+            &mut bytes,
+            limits.max_output_bytes,
+            request.tools.first().map(|tool| tool.name.as_str()),
+        )?;
         let done = turn.tool_calls.is_empty();
         if done && text.trim().is_empty() {
             return Err(EngineError::new(
@@ -444,10 +465,16 @@ async fn execute(
         let mut results = Vec::with_capacity(assistant.tool_calls.len());
         for call in &assistant.tool_calls {
             check_active(cancel, deadline)?;
-            let arguments = stats::parse(call);
+            let jobs = team
+                .map(|plan| plan.jobs(lease.id, &call.arguments))
+                .transpose()?;
+            let arguments = jobs.is_none().then(|| stats::parse(call));
             let mut started = json!({"round":round,"id":call.id,"name":call.name});
-            if arguments.is_ok() {
+            if matches!(arguments, Some(Ok(_))) {
                 started["arguments"] = call.arguments.clone();
+            }
+            if let Some(jobs) = &jobs {
+                started["team"] = team::planned_jobs(jobs);
             }
             let event =
                 lease
@@ -455,9 +482,22 @@ async fn execute(
                     .record_event(lease.session, lease.id, "tool.started", &started)?;
             on_event(&event);
             check_active(cancel, deadline)?;
+            let evaluated = if let (Some(plan), Some(jobs)) = (team, jobs) {
+                plan.delegate(
+                    team::Delegation {
+                        provider,
+                        cancel,
+                        deadline,
+                    },
+                    &jobs,
+                )
+                .await
+            } else {
+                arguments.unwrap().map(|numbers| stats::execute(&numbers))
+            };
             let result =
-                match arguments {
-                    Ok(numbers) => stats::execute(&numbers),
+                match evaluated {
+                    Ok(result) => result,
                     Err(error) => {
                         let event = lease.store.record_event(lease.session, lease.id, "tool.failed",
                         &json!({"round":round, "id":call.id,"name":call.name,"code":error.code}))?;
@@ -491,6 +531,9 @@ async fn execute(
         )?;
         on_event(&event);
         request.messages.extend(checkpoint);
+        if team.is_some() {
+            request.tools.clear();
+        }
         if limits.max_tokens == Some(tokens) {
             return Err(token_limit());
         }
@@ -540,6 +583,7 @@ fn validate_calls(
     calls: &[ToolCall],
     bytes: &mut usize,
     max_output_bytes: usize,
+    allowed_tool: Option<&str>,
 ) -> Result<(), EngineError> {
     if calls.len() > MAX_CALLS_PER_ROUND {
         return Err(EngineError::new(
@@ -549,7 +593,7 @@ fn validate_calls(
     }
     let mut ids = HashSet::new();
     for call in calls {
-        if call.name != stats::NAME {
+        if allowed_tool != Some(call.name.as_str()) {
             return Err(denied());
         }
         if call.id.is_empty()

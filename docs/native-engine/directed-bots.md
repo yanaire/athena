@@ -39,3 +39,19 @@ Delivery is an explicit operator action. Typing a bot name or mention into a pro
 The session lease admits one run at a time across processes. Admission claims a delivery and records its actor identity in one database transaction. Each delivery is executed at most once. An interrupted attempt remains in the journal and a new delivery can be submitted under the current profile. Replay keeps the stable bot and task IDs on every event. Tool-start events include arguments only for the validated numeric statistics tool. A peer handoff records provenance and a model review is a separate claim. Verified research requires an evidence-backed determination.
 
 The live macOS arm64 check used Ollama and `qwen3:0.6b`. The worker and reviewer each selected the statistics tool for the synthetic vector `[2, 4, 6]`, received count 3 and mean 4.0, and completed their run. The reviewer had access to the worker's answer through the explicit handoff. A separate CLI process reopened the database and replayed both recorded actors and tasks.
+
+## Native Team mode
+
+Give Chief a managed session and one to four distinct registered bot IDs. The model may make one `delegate_team` call. Each selected target can receive one task.
+
+```sh
+athena-native team run --db ./native-data/lab.db --project PROJECT --session SESSION \
+  --model LOCAL_MODEL --bot worker-1 --bot reviewer-1 \
+  --prompt "Delegate a separate bounded task to each selected bot, then synthesize their results."
+```
+
+Athena validates all requested targets and their instructions before starting any child. The parent tool receipt records stable child task, run and conversation IDs. Each child runs in a fresh detached conversation using only its assigned instruction, with tools and further delegation disabled. Two child requests can be active at a time. The chief shares one deadline with its children. The token budget reserves half for the chief and divides the remainder among the selected children. These limits use provider-reported usage when each turn ends.
+
+Chief receives the exact public response for each completed child and an error receipt for unsuccessful work. The same result is preserved as a correlated tool message in the chief journal. The chief's next request can synthesize the result. Cancellation drops active child attempts and leaves queued work unstarted.
+
+In the live arm64 Ollama check, `qwen3:0.6b` selected two registered bots and they returned `ALPHA-42` and `BETA-17`. A subsequent chief turn synthesized the delivered responses. The portable receipt includes the journaled plan, result delivery and child terminal records. Controlled tests established the two-request concurrency cap and the cancellation behavior. [Live Team receipt](evidence/synthetic-team.json)

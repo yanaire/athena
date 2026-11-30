@@ -104,15 +104,21 @@ impl DesktopStore {
         let name = checked_name(name)?;
         self.change(|tx| {
             select_project(tx, project)?;
-            tx.execute("INSERT INTO sessions(session) VALUES (?1)", [session])
-                .map_err(sql_error)?;
-            tx.execute(
-                "INSERT INTO desktop_sessions(session,project,name) VALUES (?1,?2,?3)",
-                params![session, project, name],
-            )
-            .map_err(sql_error)?;
+            insert_session(tx, project, session, name)?;
             select_session(tx, project, session)
         })
+    }
+
+    /// Create a scoped child conversation without changing the desktop selection.
+    pub fn create_detached_session(&self, project: &str, session: &str, name: &str) -> Result<()> {
+        let name = checked_name(name)?;
+        let mut state = self.0.state()?;
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        insert_session(&tx, project, session, name)?;
+        tx.commit().map_err(sql_error)
     }
 
     pub fn select_session(&self, project: &str, session: &str) -> Result<Selection> {
@@ -267,6 +273,17 @@ fn select_session(tx: &Transaction<'_>, project: &str, session: &str) -> Result<
     if updated == 0 {
         return Err(missing_session());
     }
+    Ok(())
+}
+
+fn insert_session(tx: &Transaction<'_>, project: &str, session: &str, name: &str) -> Result<()> {
+    tx.execute("INSERT INTO sessions(session) VALUES (?1)", [session])
+        .map_err(sql_error)?;
+    tx.execute(
+        "INSERT INTO desktop_sessions(session,project,name) VALUES (?1,?2,?3)",
+        params![session, project, name],
+    )
+    .map_err(sql_error)?;
     Ok(())
 }
 

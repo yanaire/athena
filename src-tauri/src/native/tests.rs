@@ -7,6 +7,12 @@ use std::{
 };
 
 fn request(listener: &TcpListener, target: &str) -> (TcpStream, Vec<u8>) {
+    let (stream, route, body) = request_any(listener);
+    assert_eq!(route, target);
+    (stream, body)
+}
+
+fn request_any(listener: &TcpListener) -> (TcpStream, String, Vec<u8>) {
     let (mut stream, _) = listener.accept().unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -14,7 +20,7 @@ fn request(listener: &TcpListener, target: &str) -> (TcpStream, Vec<u8>) {
     let mut reader = BufReader::new(&mut stream);
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
-    assert!(line.contains(&format!(" {target} ")), "{line}");
+    let route = line.split_whitespace().nth(1).unwrap().to_owned();
     let mut length = 0;
     loop {
         line.clear();
@@ -28,7 +34,7 @@ fn request(listener: &TcpListener, target: &str) -> (TcpStream, Vec<u8>) {
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
-    (stream, body)
+    (stream, route, body)
 }
 
 fn reply(mut stream: TcpStream, body: &str) {
@@ -331,4 +337,165 @@ fn directed_bot_uses_persisted_profile_model_and_scoped_journal() {
         .unwrap();
     });
     fixture.join().unwrap();
+}
+
+#[test]
+fn native_team_delivers_real_children_and_emits_terminal_replay() {
+    use athena_storage::{BotDraft, BotRole};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = thread::spawn(move || {
+        let mut chats = 0;
+        while chats < 4 {
+            let (socket, path, body) = request_any(&listener);
+            match path.as_str() {
+                "/api/tags" => reply(socket, r#"{"models":[{"name":"fixture:1"}]}"#),
+                "/api/show" => reply(socket, r#"{"capabilities":["completion","tools"]}"#),
+                "/api/chat" => {
+                    chats += 1;
+                    let data: Value = serde_json::from_slice(&body).unwrap();
+                    let messages = data["messages"].as_array().unwrap();
+                    let message = if data["tools"][0]["function"]["name"] == "delegate_team" {
+                        assert_eq!(messages.last().unwrap()["content"], "Team request.");
+                        json!({"role":"assistant", "tool_calls":[{
+                            "id":"members-1","function":{"name":"delegate_team","arguments":{
+                                "tasks":[{"bot_id":"a","instruction":"Say alpha."},
+                                         {"bot_id":"b","instruction":"Say beta."}]
+                            }}
+                        }]})
+                    } else if let Some(tool) = messages.iter().find(|msg| msg["role"] == "tool") {
+                        let delivered: Value =
+                            serde_json::from_str(tool["content"].as_str().unwrap()).unwrap();
+                        assert_eq!(tool["tool_call_id"], "members-1");
+                        assert_eq!(delivered["children"][0]["result"]["text"], "ALPHA");
+                        assert_eq!(delivered["children"][1]["result"]["text"], "BETA");
+                        json!({"role":"assistant","content":"ALPHA and BETA"})
+                    } else {
+                        assert!(data.get("tools").is_none());
+                        let prompt = messages.last().unwrap()["content"].as_str().unwrap();
+                        assert!(!prompt.contains("Hidden profile notes"));
+                        let text = if prompt.contains("Say alpha.") {
+                            "ALPHA"
+                        } else {
+                            assert!(prompt.contains("Say beta."));
+                            "BETA"
+                        };
+                        json!({"role":"assistant","content":text})
+                    };
+                    reply(
+                        socket,
+                        &json!({"done":true,"done_reason":"stop","message":message,
+                        "prompt_eval_count":24,"eval_count":8})
+                        .to_string(),
+                    );
+                }
+                _ => panic!("Unexpected fixture path {path}"),
+            }
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private/workspace.sqlite");
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let host = NativeHost::open(&path, None, &endpoint).unwrap();
+            host.store.create_project("p", "Project").unwrap();
+            host.store.create_session("p", "s", "Conversation").unwrap();
+            host.store.select_model("p", "fixture:1", true).unwrap();
+            for bot in ["a", "b"] {
+                host.store
+                    .create_bot(
+                        "p",
+                        bot,
+                        BotDraft {
+                            name: bot,
+                            role: BotRole::Worker,
+                            instructions: "Hidden profile notes",
+                            enabled: true,
+                        },
+                    )
+                    .unwrap();
+            }
+            let snapshot =
+                serde_json::to_value(Snapshot::from(host.store.selection().unwrap())).unwrap();
+            assert_eq!(snapshot["capabilities"]["team_mode"], true);
+            let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+            let started = host
+                .send_team(
+                    "p".into(),
+                    "s".into(),
+                    "Team request.".into(),
+                    vec![
+                        team::MemberInput {
+                            bot_id: "a".into(),
+                            revision: 1,
+                        },
+                        team::MemberInput {
+                            bot_id: "b".into(),
+                            revision: 1,
+                        },
+                    ],
+                    move |project, event| {
+                        assert_eq!(project, "p");
+                        tx.send(event.clone()).unwrap();
+                    },
+                )
+                .await
+                .unwrap();
+            let mut live = Vec::new();
+            loop {
+                let event = events.recv().await.unwrap();
+                assert_eq!(event.run_id, started.run_id);
+                let terminal = event.kind == "run.completed";
+                live.push(event);
+                if terminal {
+                    break;
+                }
+            }
+            assert_eq!(host.replay("p", "s", 0, None).unwrap().events, live);
+            let delivered = live
+                .iter()
+                .find(|event| event.kind == "tool.completed")
+                .unwrap();
+            let children = delivered.payload["result"]["children"].as_array().unwrap();
+            assert_eq!(children.len(), 2);
+            for child in children {
+                let recorded = host
+                    .store
+                    .bot_run(
+                        "p",
+                        child["session_id"].as_str().unwrap(),
+                        child["run_id"].as_str().unwrap(),
+                    )
+                    .unwrap();
+                assert_eq!(recorded.state, "run.completed");
+                assert_eq!(recorded.bot_id, child["bot_id"]);
+            }
+            assert_eq!(
+                host.store
+                    .selection()
+                    .unwrap()
+                    .selected_session_id
+                    .as_deref(),
+                Some("s")
+            );
+        })
+        .await
+        .unwrap();
+    });
+    fixture.join().unwrap();
+}
+
+#[test]
+fn team_reservation_accounts_for_both_inference_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private/workspace.sqlite");
+    let host = NativeHost::open(&path, None, "http://127.0.0.1:11434").unwrap();
+    let team = host.reserve_with_slots("team", 2).unwrap();
+    let _direct_one = host.reserve("one").unwrap();
+    let _direct_two = host.reserve("two").unwrap();
+    assert_eq!(host.reserve("three").err().unwrap().code, "run_limit");
+    drop(team);
+    assert!(host.reserve("three").is_ok());
 }
