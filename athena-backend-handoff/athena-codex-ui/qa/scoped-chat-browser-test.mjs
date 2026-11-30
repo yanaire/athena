@@ -45,9 +45,8 @@ try {
       case 'native_replay': return {events:events.filter(e=>e.seq>args.after),highWater:events.length};
       case 'native_conversation_send': {
         const runId='answer-'+events.length;
-        for (const [kind,payload] of [['run.started',{message:{role:'user',content:args.prompt}}],['run.completed',{summary:'Fixture answer.'}]]) {
-          events.push({version:1,session_id:session,bot_id:'chief',run_id:runId,task_id:runId,seq:events.length+1,kind,payload});
-        }
+        events.push({version:1,session_id:session,bot_id:'chief',run_id:runId,task_id:runId,seq:events.length+1,
+          kind:'run.started',payload:{message:{role:'user',content:args.prompt}}});
         return {runId};
       }
       case 'native_attachment_import': return {...receipt('attachment-measurements.csv'),media_type:'text/csv'};
@@ -71,29 +70,44 @@ try {
   });
   await page.goto(base+'/native.html');
   const input=page.locator('#ac-prompt-input');
+  async function sendWithEnter(prompt) {
+    await input.fill(prompt);
+    await page.getByRole('button',{name:'Send message',exact:true}).click({trial:true});
+    await input.press('Enter');
+  }
+  function waitForRun(runId,status,action) {
+    return page.waitForFunction(expected => {
+      const run = window.AthenaApp.getState().run;
+      return run?.id === expected.runId && run.status === expected.status &&
+        document.querySelector('.acm-send')?.getAttribute('aria-label') === expected.action;
+    },{runId,status,action});
+  }
   await page.waitForFunction(()=>window.AthenaApp?.getState().artifacts?.length===1);
-  await input.fill('검증한 연구 결과로 논문 초안을 작성해 줘');
-  await input.press('Enter');
+  await sendWithEnter('검증한 연구 결과로 논문 초안을 작성해 줘');
   await page.getByRole('button',{name:'Use evidence',exact:true}).click();
   await page.getByRole('heading',{name:'Manuscript Progress',exact:true}).waitFor();
   assert.ok(!seen.some(c=>c.name==='native_conversation_send'));
   await page.keyboard.press('Escape');
   for (const question of ['What is EMG research?', 'EMG 데이터 분석 방법을 알려주세요.', 'How do I write a paper from verified results?']) {
-    await input.fill(question);
-    await input.press('Enter');
+    await sendWithEnter(question);
     await page.waitForFunction(() => document.querySelector('#ac-prompt-input').value === '');
     assert.ok(seen.some(c=>c.name==='native_conversation_send' && c.args.prompt===question));
+    const admitted = events.at(-1);
+    assert.equal(admitted.kind,'run.started');
+    assert.equal(admitted.payload.message.content,question);
+    // The host acknowledges submission before the terminal journal entry is available.
+    await waitForRun(admitted.run_id,'running','Stop response');
+    events.push({...admitted,seq:events.length+1,kind:'run.completed',payload:{summary:'Fixture answer.'}});
+    await waitForRun(admitted.run_id,'succeeded','Send message');
   }
   assert.ok(!seen.some(c=>c.name==='native_attachment_import'));
-  await input.fill('첨부 EMG 데이터를 분석하고 결과를 설명해 주세요. 관련 논문도 찾아주세요.');
-  await input.press('Enter');
+  await sendWithEnter('첨부 EMG 데이터를 분석하고 결과를 설명해 주세요. 관련 논문도 찾아주세요.');
   await page.getByText('Dataset provenance',{exact:false}).waitFor();
   assert.ok(seen.some(c=>c.name==='native_attachment_import'&&c.args.sessionId===session));
   await page.keyboard.press('Escape');
   for (const mode of ['single','team']) {
     await page.getByLabel('Delegation scope').selectOption(mode);
-    await input.fill(originalGoal);
-    await input.press('Enter');
+    await sendWithEnter(originalGoal);
     await page.getByLabel('Dataset provenance').selectOption('synthetic');
     await page.getByRole('button',{name:'Analyze',exact:true}).click();
     await page.getByRole('dialog',{name:'Analyze EMG data'}).waitFor({state:'hidden'});
