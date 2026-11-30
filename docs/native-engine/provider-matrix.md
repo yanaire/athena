@@ -26,6 +26,7 @@ The desktop launcher resolver discovered and streamed a response from `athena-qw
 | `openrouter` | Chat Completions at `https://openrouter.ai/api/v1/`. | Loopback fixtures. Model-specific parameters and reasoning replay vary by upstream. [OpenRouter Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion) |
 | `deepseek` | Chat Completions at `https://api.deepseek.com/`. Disables thinking mode to allow client tool continuations using standard messages. | Loopback fixtures. [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion) · [Thinking mode](https://api-docs.deepseek.com/guides/thinking_mode) |
 | `xai` | Chat Completions at `https://api.x.ai/v1/`. `models` lists all IDs reported by the endpoint. | Loopback fixtures. Responses API parity is pending. [xAI Chat Completions](https://docs.x.ai/developers/rest-api-reference/inference/chat-completions.md) · [Model list](https://docs.x.ai/developers/rest-api-reference/inference/models) |
+| `mistral` | Chat Completions at `https://api.mistral.ai/v1/`. The live `GET /v1/models` catalog selects IDs marked `capabilities.completion_chat`. Accepts string or structured text deltas, fragmented calls, terminal usage and nine-character tool-result IDs. Private thinking blocks stay out of public history. | Loopback protocol fixtures. Hosted account acceptance and reasoning replay remain pending. [Mistral Chat API](https://docs.mistral.ai/api/endpoint/chat) · [Mistral model catalog](https://docs.mistral.ai/api/endpoint/models) |
 | `groq` | Chat Completions at `https://api.groq.com/openai/v1/`. Omits `stream_options` and reads usage from the terminal `x_groq.usage` object. | Loopback fixtures. [Groq API](https://console.groq.com/docs/api-reference) · [Official streaming example](https://github.com/groq/groq-python/blob/main/examples/chat_completion_streaming.py) |
 | `llama-cpp` | Unauthenticated loopback `llama-server` Chat Completions base. Client tools require a suitable model and chat template. | Loopback fixtures. [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) · [Request schema](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/server-schema.cpp) |
 | `lm-studio` | Unauthenticated loopback OpenAI-compatible LM Studio base. Targets LM Studio 0.3.19 or later for streamed usage with tools. | Loopback fixtures. [LM Studio tool streaming](https://lmstudio.ai/docs/developer/openai-compat/tools) · [API changelog](https://lmstudio.ai/docs/developer/api-changelog) |
@@ -47,6 +48,10 @@ athena-native --provider openai-responses --api-key-env OPENAI_API_KEY \
 ```
 
 The adapter streams text and requires a matching `response.completed` event before returning tool calls or reporting a completed turn. It uses terminal input and output token totals, which already include cached input and reasoning output counts. Athena runs client-side functions through its existing local tool policy. Each request uses `store: false`, and the adapter keeps encrypted reasoning and message phase in memory bounded to the admitted native run for the matching tool continuation. Persisted history contains public messages and native tool receipts. Cross-process replay reconstructs public input and function history from the journal. Hosted tools, Codex OAuth, and account-specific retention guarantees are outside this adapter's scope. [Function calling](https://developers.openai.com/api/docs/guides/function-calling) · [Reasoning continuations](https://developers.openai.com/api/docs/guides/reasoning)
+
+### Mistral Chat Completions
+
+Use `athena-native --provider mistral --api-key-env MISTRAL_API_KEY models` to request the account's current chat catalog, or start the desktop with `ATHENA_NATIVE_PROVIDER=mistral` and `ATHENA_NATIVE_API_KEY_ENV=MISTRAL_API_KEY`. The bearer is bound to `https://api.mistral.ai`. The CLI can send tool definitions and continue with tool receipts. Hosted desktop chat uses its text profile. The protocol fixture exercises structured text, reasoning suppression and tool history. Authenticated provider calls, hosted agents, files and private-reasoning replay require separate acceptance. [Mistral function calling](https://docs.mistral.ai/capabilities/function_calling)
 
 ### Azure OpenAI v1
 
@@ -88,7 +93,7 @@ The M0 catalog contains 1,698 entries across 43 registered provider IDs. The lis
 | `meta` | 7 | `openai-responses` | Pending |
 | `minimax` | 4 | `anthropic-messages` | Pending |
 | `minimax-cn` | 4 | `anthropic-messages` | Pending |
-| `mistral` | 34 | `mistral-conversations` | Pending |
+| `mistral` | 34 | `mistral-conversations` | Native named Chat Completions has protocol fixtures. Pinned Pi 1.6.0 uses this protocol label for its own `v1/chat/completions` client. Legacy reasoning, multimodal, account and full catalog parity remain pending. |
 | `moonshotai` | 6 | `openai-completions` | Pending |
 | `moonshotai-cn` | 6 | `openai-completions` | Pending |
 | `nvidia` | 12 | `openai-completions` | Pending |

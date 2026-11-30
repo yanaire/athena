@@ -4,6 +4,7 @@ mod anthropic;
 mod configured;
 mod event_stream;
 mod gemini;
+mod mistral;
 mod ollama;
 mod openai_compatible;
 mod responses;

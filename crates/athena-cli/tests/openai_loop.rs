@@ -232,6 +232,7 @@ fn cli_rejects_misdirected_credentials_before_contacting_a_provider() {
         "deepseek",
         "xai",
         "groq",
+        "mistral",
     ];
     for provider in hosted.into_iter().chain(["openai-compatible"]) {
         let mut cli = Command::new(env!("CARGO_BIN_EXE_athena-native"));

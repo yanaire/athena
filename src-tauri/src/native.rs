@@ -226,17 +226,22 @@ impl NativeHost {
         if let Some(model) = profile_model {
             // Legacy bot overrides are unbound local tags. On a hosted provider
             // the current project's explicitly approved model is the authority.
-            if !matches!(self.provider, ConfiguredProvider::Ollama(_))
-                && self.session_model(project, session)?.0 != model
-            {
-                return Err(EngineError::new(
-                    "model_binding_changed",
-                    "Select this model for the project or remove the bot's prior model override.",
-                ));
+            if !matches!(self.provider, ConfiguredProvider::Ollama(_)) {
+                Self::require_approved_model(&self.session_model(project, session)?.0, &model)?;
             }
             return Ok((model, profile_tools));
         }
         self.session_model(project, session)
+    }
+
+    fn require_approved_model(approved: &str, bot_model: &str) -> Result<()> {
+        if approved != bot_model {
+            return Err(EngineError::new(
+                "model_binding_changed",
+                "Select this model for the project or remove the bot's prior model override.",
+            ));
+        }
+        Ok(())
     }
 
     fn activity(&self) -> Result<MutexGuard<'_, Activity>> {

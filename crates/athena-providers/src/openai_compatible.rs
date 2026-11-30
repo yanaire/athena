@@ -39,6 +39,7 @@ pub enum ChatCompletionsPreset {
     DeepSeek,
     Xai,
     Groq,
+    Mistral,
     LlamaCpp,
     LmStudio,
     MlxLm,
@@ -52,6 +53,7 @@ impl ChatCompletionsPreset {
             Self::DeepSeek => "deepseek",
             Self::Xai => "xai",
             Self::Groq => "groq",
+            Self::Mistral => "mistral",
             Self::LlamaCpp => "llama-cpp",
             Self::LmStudio => "lm-studio",
             Self::MlxLm => "mlx-lm",
@@ -65,6 +67,7 @@ impl ChatCompletionsPreset {
             Self::DeepSeek => Some("https://api.deepseek.com/"),
             Self::Xai => Some("https://api.x.ai/v1/"),
             Self::Groq => Some("https://api.groq.com/openai/v1/"),
+            Self::Mistral => Some("https://api.mistral.ai/v1/"),
             Self::LlamaCpp | Self::LmStudio | Self::MlxLm => None,
         }
     }
@@ -108,6 +111,7 @@ struct Models {
 #[derive(Deserialize)]
 struct Model {
     id: String,
+    capabilities: Option<Value>,
 }
 
 fn transport(error: reqwest::Error) -> EngineError {
@@ -391,6 +395,14 @@ impl OpenAiCompatible {
         let mut names: Vec<_> = models
             .data
             .into_iter()
+            .filter(|model| {
+                self.selection != Selection::Preset(ChatCompletionsPreset::Mistral)
+                    || model
+                        .capabilities
+                        .as_ref()
+                        .and_then(|caps| caps["completion_chat"].as_bool())
+                        == Some(true)
+            })
             .map(|model| model.id)
             .filter(|name| validate_model(name).is_ok())
             .collect();
@@ -423,7 +435,10 @@ impl OpenAiCompatible {
     }
 }
 
-fn wire_message(message: &Message) -> Result<Value, EngineError> {
+fn wire_message(
+    message: &Message,
+    mut mistral_ids: Option<&mut crate::mistral::ToolIds>,
+) -> Result<Value, EngineError> {
     let role = match message.role {
         Role::System => "system",
         Role::User => "user",
@@ -442,8 +457,12 @@ fn wire_message(message: &Message) -> Result<Value, EngineError> {
             .tool_calls
             .iter()
             .map(|call| {
+                let id = match &mut mistral_ids {
+                    Some(ids) => ids.wire_id(&call.id),
+                    None => call.id.clone(),
+                };
                 json!({
-                    "id":call.id, "type":"function",
+                    "id":id, "type":"function",
                     "function":{"name":call.name, "arguments":call.arguments.to_string()}
                 })
             })
@@ -458,7 +477,14 @@ fn wire_message(message: &Message) -> Result<Value, EngineError> {
             .ok_or_else(|| {
                 EngineError::new("provider_request", "Tool result is missing its call ID")
             })?;
-        value["tool_call_id"] = json!(id);
+        if let Some(ids) = mistral_ids {
+            value["tool_call_id"] = json!(ids.wire_id(id));
+            if let Some(name) = &message.tool_name {
+                value["name"] = json!(name);
+            }
+        } else {
+            value["tool_call_id"] = json!(id);
+        }
     }
     Ok(value)
 }
@@ -483,17 +509,22 @@ impl Provider for OpenAiCompatible {
             Selection::Preset(preset) => Some(preset),
             _ => None,
         };
+        let mut mistral_ids = (preset == Some(ChatCompletionsPreset::Mistral))
+            .then(|| crate::mistral::ToolIds::for_history(&request.messages));
         let messages: Vec<_> = request
             .messages
             .iter()
-            .map(wire_message)
+            .map(|message| wire_message(message, mistral_ids.as_mut()))
             .collect::<Result<_, _>>()?;
         let mut body = json!({
             "model":request.model,
             "messages":messages,
             "stream":true
         });
-        if preset != Some(ChatCompletionsPreset::Groq) {
+        if !matches!(
+            preset,
+            Some(ChatCompletionsPreset::Groq | ChatCompletionsPreset::Mistral)
+        ) {
             body["stream_options"] = json!({"include_usage":true});
         }
         if preset == Some(ChatCompletionsPreset::DeepSeek) {
@@ -871,3 +902,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod mistral_tests;
