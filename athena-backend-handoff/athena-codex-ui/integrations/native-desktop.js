@@ -53,13 +53,20 @@
     const bot = botProfile(chosenMention.id);
     return mentionsAvailable() && chosenMention.projectId === project?.id && bot?.revision === chosenMention.revision ? bot : null;
   };
-  const runActor = run => run?.mode === 'team' ? 'Team' : run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
+  const runActor = run => run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
+  function asksForExplanation(value) {
+    return /^\s*(?:(?:please\s+)?(?:explain|define|describe)\b|(?:what|why|when|where|how)\b|(?:can|could|would)\s+you\s+(?:explain|describe|tell me)\b)/i.test(value) ||
+      /무엇|뭐(?:야|예요|에요|죠)|뭔가요|어떻게|(?:방법|원리|개념|차이|의미|뜻)(?:을|를|가|이|는)?\s*(?:설명|알려|뭐|무엇|궁금)|설명해/.test(value);
+  }
   function isEmgRequest(value) {
-    return /^\/emg(?:\s|$)/i.test(value) ||
-      (/(?:\bEMG\b|electromyogra|근전도)/i.test(value) && /analy|research|compar|verif|paper|compute|분석|비교|검증|논문|연구/i.test(value));
+    if (/^\/emg(?:\s|$)/i.test(value)) return true;
+    if (asksForExplanation(value) || !/(?:\bEMG\b|electromyogra|근전도)/i.test(value)) return false;
+    return /\b(?:analy[sz]e|compare|verify|compute|process|measure|calculate)\b|\b(?:run|perform|do)\s+(?:an?\s+|the\s+)?(?:EMG\s+)?analysis\b/i.test(value) ||
+      /(?:분석|비교|검증|계산|측정)(?:해|하|을?\s*(?:부탁|요청|진행|실행))|(?:데이터(?:셋)?|자료|신호)\s*(?:분석|비교|검증)\s*[.!]?$/u.test(value);
   }
   function isManuscriptFollowup(value) {
+    if (asksForExplanation(value)) return false;
     const wantsDraft = /초안|작성|써\s*줘|draft|writ(?:e|ing)|prepare|generate/i.test(value);
     const paper = /논문|원고|manuscript|paper/i.test(value);
     const earlier = /검증|결과|앞서|이전|verified|results?|findings|our study|previous/i.test(value);
@@ -168,6 +175,7 @@
   const transcript = window.AthenaConversationStream.mount(q('#ac-pi-transcript'), {
     icons, localOnly: true,
     onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
+    onResearchStep: openResearchStep,
     onBeforeLayout() { scrollAnchor = { top: scroller.scrollTop, atEnd: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 90 }; },
     onAfterLayout() {
       if (scrollAnchor) scroller.scrollTop = scrollAnchor.atEnd ? scroller.scrollHeight : scrollAnchor.top;
@@ -218,7 +226,7 @@
       if (from && binding) binding.scopeChosen = true;
       if (mode === 'team') {
         if (!scopedRouting()) { team.clearBotSelection(); composer.clearBotMention(); }
-        if (from) openPanel('team', from);
+        if (from && !scopedRouting()) openPanel('team', from);
       }
       scheduleRender();
     },
@@ -700,9 +708,69 @@
     refreshModels.disabled = listing || !capabilities().modelSelection;
   }
 
+  const researchLabels = {
+    register_hypothesis:'Register a hypothesis',propose_mission:'Prepare a mission proposal',
+    review_proposal:'Review the proposal',run_approved:'Open approved experiment',
+    continue_manuscript:'Continue to manuscript',review_manuscript:'Review the manuscript',
+  };
+  const researchKey = r => JSON.stringify([r.project,r.name,r.version,r.sha256]);
+  function manuscriptRequested(goal) {
+    return /(?:논문|원고).{0,30}(?:초안|작성|써\s*줘|쓰고|작성해)|(?:write|writing|draft|prepare|compose).{0,40}(?:manuscript|paper)|(?:manuscript|paper)\s+draft/i.test(goal);
+  }
+  function researchSteps(state) {
+    const steps = new Map(), origins = new Map();
+    const prompts = new Map(state.messages.filter(m => m.role === 'user' && m.workflow?.stage === 'emg_analysis').map(m => [m.runId,m.text]));
+    for (const item of state.artifacts) {
+      const next = item.next;
+      if (next?.kind === 'register_hypothesis') {
+        const goal = prompts.get(item.runId);
+        if (goal && manuscriptRequested(goal)) {
+          const key = researchKey(item.receipt);
+          if (!origins.has(key)) origins.set(key,new Set());
+          origins.get(key).add(goal);
+        }
+      }
+    }
+    for (const item of state.artifacts) {
+      const key = researchKey(item.receipt), next = item.next;
+      steps.delete(key);
+      if (!next || !Object.hasOwn(researchLabels,next.kind)) continue;
+      const goals = next.analysis ? [...origins.get(researchKey(next.analysis)) || []] : [];
+      if (next.kind === 'continue_manuscript' && (!goals.length || !capabilities().paperWriting)) continue;
+      steps.set(key, {kind:next.kind,runId:item.runId,goals,label:researchLabels[next.kind]});
+    }
+    return steps;
+  }
+  function researchStep(receipt) {
+    return binding && window.AthenaNativeResults.validEdition(receipt,binding.projectId) ?
+      researchSteps(latest()).get(researchKey(receipt)) : null;
+  }
+  function openResearchStep(receipt) {
+    const scope = binding, step = researchStep(receipt);
+    if (!step || scope.archive || runActive(latest())) return;
+    if (step.kind !== 'continue_manuscript') {
+      openPanel('results');
+      results.openEdition(receipt);
+    } else if (step.goals.length === 1) {
+      void openVerifiedManuscript(scope,step.goals[0],receipt).catch(error=>{scope.operationError=failure(error);scheduleRender();});
+    } else {
+      const choice = node('select','','ac-select'), label = node('label','Recorded request');
+      choice.append(new Option('Choose a research request',''));
+      step.goals.forEach((goal,i)=>choice.append(new Option(goal,String(i))));
+      label.append(choice);
+      openEditor('Continue to manuscript',[label],'Use request',async()=>{
+        if (!choice.value || scope !== binding) return false;
+        return openVerifiedManuscript(scope,step.goals[Number(choice.value)],receipt);
+      });
+    }
+  }
   function getContext() {
-    return {projectId:project?.id,sessionId:binding?.sessionId,model:modelFor(routeBot()),bots,
-      capabilities:capabilities(),timeoutSeconds,maxTokens,costLimit};
+    const focused = routeBot(), lead = focused?.id || 'chief';
+    const unavailableLead = focused?.enabled === false || chosenMention && !focused || binding?.directBot && focused?.id !== binding.directBot;
+    const pins = teamMode === 'team' ? delegates() : [];
+    const workflowBots = unavailableLead ? [] : scopedRouting() ? bots.filter(bot => bot.id === lead || pins.some(pin => pin.botId === bot.id && pin.revision === bot.revision)) : bots;
+    return {projectId:project?.id,sessionId:binding?.sessionId,model:modelFor(routeBot()),researchModel:project?.model,bots,workflowBots,
+      capabilities:capabilities(),timeoutSeconds,maxTokens,costLimit,researchStep,openResearchStep,refreshWorkflow};
   }
   function refreshWorkflow() { if(binding) return replay(binding); }
   function openEngineering() {
@@ -721,6 +789,24 @@
       openEdition(edition) { closeDialog(); openPanel('results'); results.openEdition(edition); }
     });
   }
+  let flowSelection = null;
+  function appendDelegation(row, tool) {
+    if (!tool.members?.length) return;
+    const labels = {
+      delegated: 'Delegated', 'run.completed': 'Result received', 'run.failed': 'Failed',
+      'run.cancelled': 'Cancelled', 'run.interrupted': 'Interrupted', not_started: 'Did not start',
+      result_unavailable: 'Result unavailable', unreported: 'No terminal receipt'
+    };
+    const children = node('ul', '', 'ac-native-flow-branches');
+    children.setAttribute('aria-label', 'Delegated tasks');
+    for (const member of tool.members) {
+      const item = node('li');
+      item.append(node('strong', botProfile(member.botId)?.name || 'Research bot'),
+        node('span', labels[member.state] || 'Unknown', 'art-mini-meta'));
+      children.append(item);
+    }
+    row.append(children);
+  }
   function renderWorkbench(state) {
     papersButton.hidden = capabilities().paperDiscovery !== true || panel.hidden || panelTab !== 'results';
     syncExtensions();
@@ -734,30 +820,60 @@
     }
     if (panelTab !== 'flow') return;
     const host = q('#ac-workbench-slot');
-    const signature = JSON.stringify([panelTab, state.run, runActor(state.run), state.tasks, state.tools.map(tool => [tool.key, tool.status])]);
+    const selected = flowSelection?.session === binding?.sessionId && state.runs?.find(item => item.id === flowSelection.run);
+    const run = selected || state.run;
+    const graphTools = state.tools.filter(tool => tool.runId === run?.id);
+    const outputs = state.artifacts.filter(item => item.runId === run?.id);
+    const signature = JSON.stringify([panelTab, run, runActor(run), state.tasks, outputs,
+      graphTools.map(tool => [tool.key, tool.status, tool.members?.map(child => [child.botId, child.state, botProfile(child.botId)?.name])])]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
     const area = node('div', '', 'art-inspector-scroll');
     area.append(node('h2', 'Run history'));
-    if (!state.run) {
+    if (!run) {
       area.append(node('p', 'No runs recorded in this conversation.', 'art-empty-note'));
     } else {
-      const runStatus = statusLabel[state.run.status];
-      area.append(node('p', 'Latest ' + runActor(state.run) + ' run · ' + runStatus, 'art-mini-meta'));
+      const runStatus = statusLabel[run.status];
+      area.append(node('p', (selected ? 'Selected ' : 'Latest ') + runActor(run) + ' run · ' + runStatus, 'art-mini-meta'));
+      if (state.runs.length > 1) {
+        const select = node('select', '', 'ac-select');
+        select.setAttribute('aria-label', 'Inspect a recorded run');
+        select.append(new Option('Follow latest run', ''));
+        state.runs.forEach((item, index) => {
+          select.append(new Option((index + 1) + ' · ' + (item.goal || runActor(item)), item.id));
+        });
+        select.value = selected ? run.id : '';
+        select.addEventListener('change', () => {
+          flowSelection = select.value ? { session: binding.sessionId, run: select.value } : null;
+          renderWorkbench(latest());
+        });
+        area.append(select);
+      }
       const rounds = node('ol', '', 'ac-native-rounds');
-      for (const round of state.run.rounds) {
+      for (const round of run.rounds) {
         const row = node('li');
         row.append(node('strong', 'Round ' + round.round), node('p', [round.model, round.completed ? 'Completed' : 'Requested'].join(' · '), 'art-mini-meta'));
-        for (const tool of state.tools.filter(tool => tool.runId === state.run.id && tool.round === round.round)) {
+        for (const tool of graphTools.filter(tool => tool.round === round.round)) {
           const title = tool.name === 'descriptive_stats' ? 'Descriptive statistics' : tool.name === 'delegate_team' ? 'Team delegation' : 'Tool receipt';
           const detail = button(title + ' · ' + statusLabel[tool.status], 'ac-text-button cursor-interaction');
           detail.dataset.nativeTool = tool.key;
           row.append(detail);
+          appendDelegation(row, tool);
         }
         rounds.append(row);
       }
       area.append(rounds);
-      const usage = state.run.usage;
+      if (outputs.length) {
+        const group = node('div', '', 'ac-native-edition-actions');
+        group.setAttribute('aria-label', 'Published by this run');
+        for (const {receipt} of outputs) {
+          const open = button(receipt.name + ' · v' + receipt.version, 'ac-text-button cursor-interaction');
+          open.addEventListener('click', () => { openPanel('results'); results.openEdition(receipt); });
+          group.append(open);
+        }
+        area.append(group);
+      }
+      const usage = run.usage;
       area.append(node('p', 'Input tokens ' + (usage.inputTokens ?? 'unknown') + ' · Output tokens ' + (usage.outputTokens ?? 'unknown'), 'art-mini-meta'));
       if (state.tasks.length > 1) area.append(node('p', state.tasks.length + ' recorded runs', 'art-mini-meta'));
     }
@@ -792,7 +908,7 @@
                         : 'Local desktop engine';
     const set = (element, content) => { if (element.textContent !== content) element.textContent = content; };
     set(q('#ac-thread-title'), session?.name || 'Research workspace');
-    set(q('.ac-header-title > span'), project?.name || 'Athena Native Engine');
+    set(q('.ac-header-title > span'), project?.name || 'Research workspace');
     set(projectCaption, project?.name || 'No project selected');
     set(sessionStatus, base);
     emptyMessage.hidden = !!(state.messages.length || binding?.archive?.entries.length || active || binding?.loading);
@@ -855,7 +971,14 @@
     runLimits.hidden = !scopedRouting() || !binding || !!binding.archive;
     q('#ac-composer-slot').hidden = !!binding?.archive;
     if (binding?.archive) transcript.archive(binding.archive.entries);
-    else transcript.native({ ...state,bots, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
+    else {
+      const steps = researchSteps(state);
+      const artifacts = state.artifacts.map(item => {
+        const step = steps.get(researchKey(item.receipt));
+        return {...item,actionLabel:step?.runId === item.runId ? step.label : null};
+      });
+      transcript.native({ ...state,bots,artifacts, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
+    }
     renderWorkbench(state);
     icons();
     if (active && !pollTimer && binding && !binding.loading) {
@@ -1195,25 +1318,30 @@
       const selected = candidates.get(source.value);
       if (!selected || binding !== scope) { workspaceError='Choose the evidence to use.'; return false; }
       try {
-        const { name,version,sha256 } = selected;
-        const preview = await invoke('publication_read',{projectId:scope.projectId,name,version,sha256});
-        if (binding !== scope || preview.receipt.sha256 !== sha256 || preview.receipt.version !== version || preview.receipt.name !== name) {
-          throw Error('The selected evidence has changed.');
-        }
-        const card = window.AthenaNativeResearchActions.create({
-          preview, projectId:scope.projectId, sessionId:scope.sessionId, getContext, isCurrent:()=>binding === scope,
-          invoke, failure, validEdition:window.AthenaNativeResults.validEdition, onCommitted:refreshWorkflow,
-          open(edition){ closeDialog(); openPanel('results'); results.openEdition(edition); },
-        });
-        if (!card) throw Error('This edition does not contain a reproduced result from an independent reviewer.');
-        openEditor('Draft from verified research',[card],'Close',async()=>true);
-        if (composer.getValue() === prompt) composer.setValue('');
-        return true;
+        return await openVerifiedManuscript(scope,prompt,selected);
       } catch(error) {
         workspaceError=failure(error);
         return false;
       }
     },false);
+  }
+
+  async function openVerifiedManuscript(scope,prompt,selected) {
+    const { name,version,sha256 } = selected;
+    const preview = await invoke('publication_read',{projectId:scope.projectId,name,version,sha256});
+    if (binding !== scope || preview.receipt.sha256 !== sha256 || preview.receipt.version !== version || preview.receipt.name !== name) {
+      throw Error('The selected evidence has changed.');
+    }
+    const card = window.AthenaNativeResearchActions.create({
+      preview, projectId:scope.projectId, sessionId:scope.sessionId, getContext, isCurrent:()=>binding === scope,
+      invoke(key, args) { return invoke(key, key === 'paper_write' ? {...args, userGoal:prompt} : args); },
+      failure, validEdition:window.AthenaNativeResults.validEdition, onCommitted:refreshWorkflow,
+      open(edition){ closeDialog(); openPanel('results'); results.openEdition(edition); },
+    });
+    if (!card) throw Error('This edition does not contain a reproduced result from an independent reviewer.');
+    openEditor('Draft from verified research',[card],'Close',async()=>true);
+    if (composer.getValue() === prompt) composer.setValue('');
+    return true;
   }
 
   async function pickAttachment(scope) {
@@ -1242,7 +1370,7 @@
       if (binding!==scope || !provenance.value) {workspaceError='Choose the provenance of the selected CSV.';return false;}
       changing=true;
       try {
-        const outcome=await invoke('emg_analyze',{projectId:scope.projectId,sessionId:scope.sessionId,source:pin,synthetic:provenance.value==='synthetic',literatureQuery:query.value.trim()||null});
+        const outcome=await invoke('emg_analyze',{projectId:scope.projectId,sessionId:scope.sessionId,userGoal:value,source:pin,synthetic:provenance.value==='synthetic',literatureQuery:query.value.trim()||null});
         if (binding!==scope) return true;
         if (composer.getValue()===value) composer.setValue('');
         attachments.delete(scope.sessionId);await replay(scope);

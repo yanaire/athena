@@ -67,7 +67,10 @@
       const editionButton = event.target?.closest?.('[data-stream-edition]');
       if (editionButton) {
         const entry = entries.find(item => item.key === editionButton.dataset.streamEdition);
-        if (entry?.receipt) options.onOpenEdition?.(entry.receipt);
+        if (entry?.receipt) {
+          if (editionButton.hasAttribute('data-research-step')) options.onResearchStep?.(entry.receipt);
+          else options.onOpenEdition?.(entry.receipt);
+        }
         return;
       }
       const copyCode = event.target?.closest?.('[data-ac-copy-code]');
@@ -103,6 +106,15 @@
         button.className = 'art-chip-btn cursor-interaction';
         button.textContent = 'Open ' + entry.receipt.name + ' · v' + entry.receipt.version;
         article.append(button);
+        if (entry.actionLabel && options.onResearchStep) {
+          const next = document.createElement('button');
+          next.type = 'button';
+          next.dataset.streamEdition = entry.key;
+          next.dataset.researchStep = '';
+          next.className = 'art-chip-btn cursor-interaction';
+          next.textContent = entry.actionLabel;
+          article.append(next);
+        }
       } else if (entry.kind === 'handoff') {
         article.className = 'ac-stream-handoff';
         const label = document.createElement('summary'); label.className = 'cursor-interaction'; label.textContent = entry.handoff;
@@ -450,10 +462,10 @@
         for (const item of snapshot.artifacts || []) {
           if (!window.AthenaNativeResults?.validEdition(item.receipt, snapshot.projectId) || !item.runId || !Number.isSafeInteger(item.seq)) continue;
           const { name, version, sha256 } = item.receipt;
-          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256]);
+          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256,item.actionLabel || '']);
           if (editionKeys.has(key)) continue;
           editionKeys.add(key);
-          entries.push({ key, kind: 'edition', receipt: item.receipt, order: item.seq, athena: owner(item) });
+          entries.push({ key, kind: 'edition', receipt: item.receipt, actionLabel:item.actionLabel, order: item.seq, athena: owner(item) });
         }
       }
       const childKeys = new Set();

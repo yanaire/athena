@@ -2,14 +2,14 @@
 use super::super::{emit_to_native, host, NativeHost, Reservation, Result, WINDOW};
 use athena_core::EngineError;
 use athena_research::{
+    budget::WorkflowLimits,
     discovery,
     emg::{self, Hypothesis, Pin},
-    mission, writing,
+    mission, trial, writing,
 };
 use athena_storage::{publication::Receipt, DesktopStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
@@ -70,12 +70,129 @@ pub(in crate::native) fn start(
     Ok(task)
 }
 
+#[derive(Clone, Copy)]
+enum WorkflowStage {
+    Emg,
+    Plan,
+    Mission,
+    Paper,
+}
+
+#[derive(Serialize)]
+struct NextAction {
+    kind: &'static str,
+    receipt: Receipt,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    analysis: Option<Receipt>,
+}
+
+fn continuation(
+    store: &DesktopStore,
+    project: &str,
+    stage: WorkflowStage,
+    output: &Value,
+    editions: &[Receipt],
+) -> Option<NextAction> {
+    // Only host commands that completed the corresponding stage may advertise an action.
+    // A matching filename from an ordinary publication is insufficient.
+    let known = |value: &Value| -> Option<Receipt> {
+        let pin: Receipt = serde_json::from_value(value.clone()).ok()?;
+        editions
+            .iter()
+            .find(|r| **r == pin && r.project == project)
+            .cloned()
+    };
+    let mut analysis = None;
+    let (kind, target) = match stage {
+        WorkflowStage::Emg => (
+            "register_hypothesis",
+            known(&output["metrics"]).filter(|r| r.name == "emg-metrics.json"),
+        ),
+        WorkflowStage::Plan => (
+            "propose_mission",
+            known(output).filter(|r| r.name == "experiment-plan.json"),
+        ),
+        WorkflowStage::Mission => {
+            let manifest = known(&output["manifest"]["receipt"]);
+            match output["phase"].as_str() {
+                Some("approval_required") => ("review_proposal", manifest),
+                Some("approved") => ("run_approved", manifest),
+                Some("goal_met" | "iteration_limit" | "next_available") => {
+                    let checkpoint = &output["iterations"].as_array()?.last()?["checkpoint"];
+                    let assessed = &checkpoint["data"]["assessed"];
+                    if assessed["reproduced"] != true {
+                        return None;
+                    }
+                    let input = known(&assessed["input"])?;
+                    let (frozen, plan) = trial::load_plan(store, project, input.version).ok()?;
+                    if frozen != input {
+                        return None;
+                    }
+                    if let Some(origin) = plan.emg_origin {
+                        let (verified, bytes) =
+                            Pin::from(&origin.analysis).open(store, project).ok()?;
+                        let metrics: Value = serde_json::from_slice(&bytes).ok()?;
+                        if verified != origin.analysis
+                            || metrics["schema_version"] != 1
+                            || metrics["input"] != json!(origin.dataset)
+                            || verified.name != "emg-metrics.json"
+                            || verified.media_type != "application/json"
+                        {
+                            return None;
+                        }
+                        analysis = Some(verified);
+                    }
+                    ("continue_manuscript", known(&checkpoint["receipt"]))
+                }
+                _ => return None,
+            }
+        }
+        WorkflowStage::Paper => {
+            if !matches!(
+                output["status"].as_str(),
+                Some("rejected" | "human_review_required")
+            ) {
+                return None;
+            }
+            let (Some(receipt), Some(draft)) =
+                (known(&output["receipt"]), known(&output["latest_draft"]))
+            else {
+                return None;
+            };
+            let (_, bytes) = Pin::from(&receipt).open(store, project).ok()?;
+            let record: Value = serde_json::from_slice(&bytes).ok()?;
+            if record["draft_claims_verified"] != false
+                || known(&record["reviewed_draft"]).as_ref() != Some(&draft)
+            {
+                return None;
+            }
+            ("review_manuscript", Some(receipt))
+        }
+    };
+    target.map(|receipt| NextAction {
+        kind,
+        receipt,
+        analysis,
+    })
+}
+
 pub(in crate::native) fn finish<T: Serialize>(
     app: &AppHandle,
     project: &str,
     task: &Reservation,
     label: &str,
     result: Result<T>,
+) -> Result<T> {
+    finish_stage(app, project, task, label, result, None)
+}
+
+fn finish_stage<T: Serialize>(
+    app: &AppHandle,
+    project: &str,
+    task: &Reservation,
+    label: &str,
+    result: Result<T>,
+    stage: Option<WorkflowStage>,
 ) -> Result<T> {
     let journal = task.host.store.journal();
     let result = result.and_then(|output| {
@@ -141,18 +258,28 @@ pub(in crate::native) fn finish<T: Serialize>(
                 }
             }
         }
-        let summary = if let Some(status) = value["status"].as_str() {
+        let summary = if value.pointer("/literature/error").is_some() {
+            format!("{label}. The public literature search failed. No sources were retrieved.")
+        } else if let Some(count) = value.pointer("/literature/count").and_then(Value::as_u64) {
+            format!("{label}. Literature search returned {count} records.")
+        } else if let Some(status) = value["status"].as_str() {
             format!("{label}: {status}.")
         } else if let Some(phase) = value["phase"].as_str() {
             format!("{label}: {phase}.")
         } else {
             label.to_owned()
         };
+        let mut receipt = json!({"editions":editions});
+        if let Some(stage) = stage {
+            if let Some(next) = continuation(&task.host.store, project, stage, &value, &editions) {
+                receipt["next"] = json!(next);
+            }
+        }
         let event = journal.complete(
             &task.session,
             &task.run,
             &[],
-            &json!({"summary":summary,"workflowReceipt":{"editions":editions}}),
+            &json!({"summary":summary,"workflowReceipt":receipt}),
         )?;
         emit_to_native(app.clone())(project, &event);
         Ok(output)
@@ -185,6 +312,17 @@ pub(crate) struct EmgResult {
     literature: Option<Value>,
 }
 
+fn research_prompt<'a>(goal: Option<&'a str>, fallback: &'a str) -> Result<&'a str> {
+    let prompt = goal.unwrap_or(fallback);
+    if prompt.trim().is_empty() || prompt.len() > 16 * 1024 || prompt.contains('\0') {
+        return Err(EngineError::new(
+            "invalid_prompt",
+            "Enter a research request of at most 16 KiB.",
+        ));
+    }
+    Ok(prompt)
+}
+
 #[tauri::command]
 pub(crate) async fn native_emg_analyze(
     app: AppHandle,
@@ -193,7 +331,12 @@ pub(crate) async fn native_emg_analyze(
     source: Pin,
     synthetic: bool,
     literature_query: Option<String>,
+    user_goal: Option<String>,
 ) -> Result<EmgResult> {
+    let goal = research_prompt(
+        user_goal.as_deref(),
+        "Analyze the selected condition-labelled EMG CSV",
+    )?;
     let owner = host(&app)?;
     require_selection(&owner.store, &project_id, &session_id)?;
     if source.open(&owner.store, &project_id)?.0.media_type != "text/csv" {
@@ -215,14 +358,15 @@ pub(crate) async fn native_emg_analyze(
         )
         .await?;
     }
-    let task = start(
-        &app,
-        &owner,
-        &project_id,
-        &session_id,
-        "Analyze the selected condition-labelled EMG CSV",
-    )?;
+    let task = start(&app, &owner, &project_id, &session_id, goal)?;
     let result = async {
+        let stage = owner.store.journal().record_event(
+            &session_id,
+            &task.run,
+            "workflow.started",
+            &json!({"stage":"emg_analysis","source":source}),
+        )?;
+        emit_to_native(app.clone())(&project_id, &stage);
         let reader = owner.clone();
         let project = project_id.clone();
         let compute = tauri::async_runtime::spawn_blocking(move || {
@@ -261,12 +405,13 @@ pub(crate) async fn native_emg_analyze(
         })
     }
     .await;
-    finish(
+    finish_stage(
         &app,
         &project_id,
         &task,
         "EMG condition metrics and numerical cross-check published",
         result,
+        Some(WorkflowStage::Emg),
     )
 }
 
@@ -324,7 +469,10 @@ pub(crate) async fn native_numeric_mission(
     project_id: String,
     session_id: String,
     action: MissionAction,
+    timeout_seconds: Option<u64>,
+    max_tokens: Option<u64>,
 ) -> Result<Value> {
+    let limits = WorkflowLimits::new(timeout_seconds.unwrap_or(600), max_tokens.unwrap_or(16_384))?;
     let owner = host(&app)?;
     let project = project_id.as_str();
     require_selection(&owner.store, project, &session_id)?;
@@ -344,7 +492,7 @@ pub(crate) async fn native_numeric_mission(
         }
         _ => {}
     }
-    let endpoint = owner.local_research()?.endpoint();
+    let provider = limits.bind(owner.local_research()?);
     let task = start(
         &app,
         &owner,
@@ -352,6 +500,11 @@ pub(crate) async fn native_numeric_mission(
         &session_id,
         "Research mission action",
     )?;
+    let stage = if matches!(&action, MissionAction::PlanEmg(_)) {
+        WorkflowStage::Plan
+    } else {
+        WorkflowStage::Mission
+    };
     let result = async {
         let store = &owner.store;
         match action {
@@ -386,7 +539,7 @@ pub(crate) async fn native_numeric_mission(
                         planner: &planner,
                         candidates: &versions,
                         max_iterations,
-                        budget_seconds: timeout_seconds,
+                        budget_seconds: timeout_seconds.min(limits.timeout.as_secs()),
                     },
                 )?;
                 let event = store.journal().record_event(
@@ -396,7 +549,10 @@ pub(crate) async fn native_numeric_mission(
                     &json!({"mission":id}),
                 )?;
                 emit_to_native(app.clone())(project, &event);
-                encode(&mission::propose(store, project, &id, endpoint, &task.cancel).await?)
+                encode(
+                    &mission::propose_with_provider(store, project, &id, &provider, &task.cancel)
+                        .await?,
+                )
             }
             MissionAction::Approve {
                 mission: id,
@@ -409,17 +565,26 @@ pub(crate) async fn native_numeric_mission(
                 &proposal_sha256,
                 &note,
             )?),
-            MissionAction::Run { mission: id } => {
-                encode(&mission::advance(store, project, &id, endpoint, &task.cancel).await?)
-            }
-            MissionAction::Next { mission: id } => {
-                encode(&mission::propose(store, project, &id, endpoint, &task.cancel).await?)
-            }
+            MissionAction::Run { mission: id } => encode(
+                &mission::advance_with_provider(store, project, &id, &provider, &task.cancel)
+                    .await?,
+            ),
+            MissionAction::Next { mission: id } => encode(
+                &mission::propose_with_provider(store, project, &id, &provider, &task.cancel)
+                    .await?,
+            ),
             MissionAction::Status { .. } | MissionAction::Stop { .. } => unreachable!(),
         }
     }
     .await;
-    finish(&app, project, &task, "Research mission", result)
+    finish_stage(
+        &app,
+        project,
+        &task,
+        "Research mission",
+        result,
+        Some(stage),
+    )
 }
 
 #[tauri::command]
@@ -436,7 +601,15 @@ pub(crate) async fn native_paper_write(
     title: String,
     sources: Vec<Pin>,
     revise_on_rejection: bool,
+    timeout_seconds: Option<u64>,
+    max_tokens: Option<u64>,
+    user_goal: Option<String>,
 ) -> Result<writing::Output> {
+    let goal = research_prompt(
+        user_goal.as_deref(),
+        "Write and independently review the selected research plan",
+    )?;
+    let limits = WorkflowLimits::new(timeout_seconds.unwrap_or(300), max_tokens.unwrap_or(16_384))?;
     let owner = host(&app)?;
     let project = &project_id;
     require_selection(&owner.store, project, &session_id)?;
@@ -452,18 +625,12 @@ pub(crate) async fn native_paper_write(
         pin.open(&owner.store, project)?;
         pins.push((pin.name.as_str(), pin.version));
     }
-    let local_provider = owner.local_research()?;
+    let provider = limits.bind(owner.local_research()?);
     let (model, _) = owner.session_model(project, &session_id)?;
-    let task = start(
-        &app,
-        &owner,
-        project,
-        &session_id,
-        "Write and independently review the selected research plan",
-    )?;
+    let task = start(&app, &owner, project, &session_id, goal)?;
     let result = writing::orchestrate(
         &owner.store,
-        local_provider,
+        &provider,
         writing::Input {
             project,
             plan_version: version,
@@ -474,13 +641,20 @@ pub(crate) async fn native_paper_write(
             reviewer: &reviewer,
             plotter: plotter.as_deref(),
             sources: &pins,
-            timeout: Duration::from_secs(300),
+            timeout: limits.timeout,
             revise_on_rejection,
         },
         task.cancel.clone(),
     )
     .await;
-    finish(&app, project, &task, "Manuscript workflow", result)
+    finish_stage(
+        &app,
+        project,
+        &task,
+        "Manuscript workflow",
+        result,
+        Some(WorkflowStage::Paper),
+    )
 }
 
 #[derive(Serialize)]
@@ -524,4 +698,78 @@ pub(crate) async fn native_paper_export(
         "Reviewed manuscript export published",
         result,
     )
+}
+
+#[cfg(test)]
+mod continuation_tests {
+    use super::*;
+
+    #[test]
+    fn verified_checkpoint_uses_its_frozen_analysis_even_after_a_new_edition() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DesktopStore::open(&dir.path().join("private/study.sqlite"), None).unwrap();
+        store.create_project("study", "Study").unwrap();
+        let csv = store
+            .publish("study", "recording.csv", "text/csv", None, b"signal")
+            .unwrap();
+        let publish = |name: &str, value: Value| {
+            store
+                .publish(
+                    "study",
+                    name,
+                    "application/json",
+                    None,
+                    &serde_json::to_vec(&value).unwrap(),
+                )
+                .unwrap()
+        };
+        let metrics = publish("emg-metrics.json", json!({"schema_version":1,"input":csv}));
+        let plan = publish(
+            "experiment-plan.json",
+            json!({"id":"trial","worker_revision":1,"reviewer_revision":1,
+            "emg_origin":{"dataset":csv,"analysis":metrics,"condition":"rest"},
+            "input":{"goal":"Measure","units":"mV","synthetic":true,"values":[1.0],"expected_mean":1.0,"tolerance":0.01,"worker":"worker","reviewer":"reviewer","model":"model"}}),
+        );
+        let checkpoint = publish(
+            "mission-test-1-checkpoint.json",
+            json!({"assessment":"reproduced"}),
+        );
+        let result = json!({"phase":"goal_met","iterations":[{"checkpoint":{"receipt":checkpoint,"data":{"assessed":{"input":plan,"reproduced":true}}}}]});
+        let latest = publish(
+            "emg-metrics.json",
+            json!({"schema_version":1,"input":csv,"new":true}),
+        );
+        assert_ne!(metrics.version, latest.version);
+        let validated = vec![plan, checkpoint.clone()];
+        let next =
+            continuation(&store, "study", WorkflowStage::Mission, &result, &validated).unwrap();
+        assert_eq!(next.kind, "continue_manuscript");
+        assert_eq!(next.receipt, checkpoint);
+        assert_eq!(next.analysis, Some(metrics));
+        for field in ["expired", "stopped", "proposal_due"] {
+            let mut obsolete = result.clone();
+            obsolete["phase"] = json!(field);
+            assert!(continuation(
+                &store,
+                "study",
+                WorkflowStage::Mission,
+                &obsolete,
+                &validated
+            )
+            .is_none());
+        }
+        let mut unverified = result.clone();
+        unverified["iterations"][0]["checkpoint"]["data"]["assessed"]["reproduced"] = json!(false);
+        assert!(continuation(
+            &store,
+            "study",
+            WorkflowStage::Mission,
+            &unverified,
+            &validated
+        )
+        .is_none());
+        assert!(
+            continuation(&store, "other", WorkflowStage::Mission, &result, &validated).is_none()
+        );
+    }
 }

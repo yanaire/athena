@@ -171,7 +171,7 @@ test('AthenaResearchTeam uses recorded actor IDs for attribution and cleans up o
   assert.ok(root.querySelector('#ac-sidebar-team [data-art-bot="chief"]').textContent.includes('Coordinating'));
   assert.ok(root.querySelector('#ac-sidebar-team [data-art-bot="data-analyst"]').textContent.includes('Running'));
 
-  assert.equal(root.querySelector('#ac-sidebar-team [data-art-bot="research-verifier"]').textContent.includes('Running'), false);
+  assert.match(root.querySelector('#ac-sidebar-team [data-art-bot="research-verifier"]').textContent, /Role preview/);
   assert.equal(root.querySelector('#ac-mode-switcher').hidden, true);
 
   // Clicking a bot enters Direct Bot Focus mode

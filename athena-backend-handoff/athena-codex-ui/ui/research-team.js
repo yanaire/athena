@@ -150,7 +150,12 @@
     const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
     const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
-      if (runStatus === 'running') return { status: 'working', label: (caps.engineKind === 'native-m1' ? actorRun.mode === 'team' : caps.multiBotDelegation) ? 'Coordinating' : 'Running' };
+      if (runStatus === 'running') {
+        const workingWithOthers = caps.engineKind === 'native-m1'
+          ? snapshot.tools?.some(tool => tool.runId === actorRun.runId && tool.name === 'delegate_team' && tool.members?.length)
+          : tasks.some(task => task.parentTaskId && ['queued','running'].includes(task.status));
+        return {status:'working', label:workingWithOthers ? 'Coordinating' : 'Running'};
+      }
       if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting' };
       if (runStatus === 'failed') return { status: 'stopped', label: 'Needs attention' };
       if (runStatus === 'cancelled') return { status: 'stopped', label: 'Cancelled' };
@@ -175,7 +180,7 @@
     }
     const matching = tasks.filter(task => task.parentTaskId && matchBotForTask(task, BUILTIN_BOTS)?.id === bot.id);
     if (!matching.length) {
-      return { status: 'waiting', label: bot.builtIn ? 'Available' : bot.caption };
+      return { status: 'waiting', label: caps.engineKind === 'legacy-pi' && !caps.botRegistry ? (bot.builtIn ? 'Role preview' : 'Local preset') : bot.caption };
     }
     const active = matching.find(t => ['running', 'queued'].includes(t.status));
     if (active) {
@@ -386,7 +391,7 @@
         + botStates.map(({ bot, state }) => '<button type="button" class="art-team-card cursor-interaction' + (activeBotId === bot.id ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '">'
           + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 26) + '</span>'
           + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small>' + esc(state.label) + '</small></span>'
-          + '<span class="art-status-pill" data-state="' + state.status + '">' + (bot.nativeProfile && !bot.enabled ? 'Disabled' : isNative && !caps.botRegistry && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
+          + '<span class="art-status-pill" data-state="' + state.status + '">' + (bot.nativeProfile && !bot.enabled ? 'Disabled' : isNative && !caps.botRegistry && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : !isNative && bot.id !== 'chief' && !caps.botRegistry ? 'Preview' : 'Ready') + '</span>'
           + '</button>').join('')
         + '</div>'
         + selectedDetailHTML
@@ -415,7 +420,7 @@
           ).join('') + '</div>'
           : hasQuestion
             ? '<p class="art-empty-note">A research decision prompt is waiting in the conversation.</p>'
-            : '<p class="art-empty-note">No approval required.</p>')
+            : '<p class="art-empty-note">No pending approvals.</p>')
         + '</section>'
         + '</div>';
       const inspector = teamSlot.firstElementChild;

@@ -7365,6 +7365,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const NATIVE_V1_KINDS = Object.freeze([
     'run.started',
     'skill.loaded',
+    'workflow.started',
     'model.requested',
     'model.text_delta',
     'tool.started',
@@ -7523,6 +7524,28 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
   }
 
+  const validPublicationPin = pin => typeof pin?.name === 'string' &&
+    /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,179}$/.test(pin.name) && isRound(pin.version) &&
+    typeof pin.sha256 === 'string' && /^[a-f0-9]{64}$/.test(pin.sha256);
+  const publicationInProject = (receipt, project) => project && validPublicationPin(receipt) && receipt.project === project &&
+    typeof receipt.media_type === 'string' && Number.isSafeInteger(receipt.size) && receipt.size >= 0 && receipt.size <= 8 * 1024 * 1024;
+  const continuationNames = new Map([
+    ['register_hypothesis', /^emg-metrics\.json$/], ['propose_mission', /^experiment-plan\.json$/],
+    ['review_proposal', /^mission-[a-f0-9-]{36}-manifest\.json$/], ['run_approved', /^mission-[a-f0-9-]{36}-manifest\.json$/],
+    ['continue_manuscript', /^mission-[a-f0-9-]{36}-[1-4]-checkpoint\.json$/], ['review_manuscript', /^paper-[a-f0-9-]{36}-receipt\.json$/],
+  ]);
+
+  function nextForEdition(next, receipt) {
+    if (!continuationNames.get(next?.kind)?.test(receipt.name) || receipt.media_type !== 'application/json') return null;
+    const target = next.receipt;
+    if (!publicationInProject(target,receipt.project) ||
+      ['name','version','sha256','size','media_type','session','run'].some(key => (target[key] ?? null) !== (receipt[key] ?? null))) return null;
+    if (next.analysis != null && (next.kind !== 'continue_manuscript' ||
+      !publicationInProject(next.analysis,receipt.project) || next.analysis.name !== 'emg-metrics.json' ||
+      next.analysis.media_type !== 'application/json')) return null;
+    return {kind:next.kind, receipt:{...receipt}, ...(next.analysis ? {analysis:{...next.analysis}} : {})};
+  }
+
   function teamMembers(receipt) {
     const children = receipt?.children;
     if (receipt?.depth !== 1 || ![1, 2].includes(receipt?.max_parallel) || !Array.isArray(children) ||
@@ -7615,6 +7638,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
           runId, taskId, botId: event.bot_id, status: 'running', mode: 'single',
+          goal: sanitizePublicText(prompt).slice(0, 180),
           rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
@@ -7632,6 +7656,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           (projectId && payload.projectId !== projectId) || !hasId(payload.skillId) ||
           !['loaded', 'limited'].includes(payload.status)) return reject(event, 'invalid_skill_receipt');
         return { applied: true, seq: event.seq };
+      }
+      if (event.kind === 'workflow.started') {
+        const source = payload.source;
+        if (payload.stage !== 'emg_analysis' || !validPublicationPin(source)) return reject(event,'invalid_workflow_start');
+        const prompt = messages.find(item => item.role === 'user' && item.runId === runId);
+        if (prompt) prompt.workflow = {stage:'emg_analysis', source:{name:source.name,version:source.version,sha256:source.sha256}};
+        return {applied:true,seq:event.seq};
       }
       if (!event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
       if (event.kind.startsWith('tool.') && (!hasId(payload.id) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
@@ -7717,11 +7748,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           const editions = payload.workflowReceipt?.editions;
           if (run.status === 'succeeded' && Array.isArray(editions) && editions.length <= 32) {
             for (const receipt of editions) {
-              if (!projectId || receipt?.project !== projectId || typeof receipt.name !== 'string' ||
-                !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,179}$/.test(receipt.name) || !isRound(receipt.version) ||
-                typeof receipt.media_type !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.sha256) ||
-                !Number.isSafeInteger(receipt.size) || receipt.size < 0 || receipt.size > 8 * 1024 * 1024) continue;
-              publications.push({ receipt: { ...receipt }, runId, taskId, seq: event.seq });
+              if (!publicationInProject(receipt,projectId)) continue;
+              const next = nextForEdition(payload.workflowReceipt.next, receipt);
+              publications.push({receipt:{...receipt}, runId, taskId, seq:event.seq, ...(next ? {next} : {})});
             }
           }
           if (typeof payload.summary === 'string' && (editions || run.status !== 'succeeded')) {
@@ -7758,7 +7787,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }
       }
       return {
-        id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode,
+        id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode, goal: run.goal,
         status: run.status, botStatus: run.status === 'succeeded' ? 'completed' : run.status,
         errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage,
         rounds: [...run.rounds.values()].map(round => ({ ...round }))
@@ -7770,9 +7799,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       return {
         engineKind: 'native-m1', dbId, projectId, sessionId, lastAppliedSeq, needsReplayFrom,
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
+        runs: runList.map(summarizeRun),
         tasks: runList.map(run => ({
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
-          title: run.mode === 'team' ? (run.botId === 'chief' ? 'Chief Team run' : 'Research team run') : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
+          title: [...run.tools].some(key => tools.get(key)?.members?.length) ? 'Research team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
           status: run.status, mode: run.mode, dependencies: []
         })),
         messages: messages.filter(message => message.text.trim()).map(message => ({ ...message, text: redactCredentials(message.text) })),
@@ -7781,7 +7811,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           .filter(child => child.state === 'run.completed' && child.text)
           .map(child => ({ runId: tool.runId, childRunId: child.runId, taskId: child.taskId, botId: child.botId,
             sessionId: child.sessionId, seq: tool.completedSeq, status: 'completed', text: child.text }))),
-        artifacts: publications.map(item => ({ ...item, receipt: { ...item.receipt } })),
+        artifacts: publications.map(item => ({ ...item, receipt: { ...item.receipt },
+          ...(item.next ? {next:{kind:item.next.kind,receipt:{...item.next.receipt},...(item.next.analysis ? {analysis:{...item.next.analysis}} : {})}} : {}) })),
         approvals: [],
         diagnostics: diagnostics.map(diagnostic => ({ ...diagnostic }))
       };
@@ -16689,7 +16720,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const editionButton = event.target?.closest?.('[data-stream-edition]');
       if (editionButton) {
         const entry = entries.find(item => item.key === editionButton.dataset.streamEdition);
-        if (entry?.receipt) options.onOpenEdition?.(entry.receipt);
+        if (entry?.receipt) {
+          if (editionButton.hasAttribute('data-research-step')) options.onResearchStep?.(entry.receipt);
+          else options.onOpenEdition?.(entry.receipt);
+        }
         return;
       }
       const copyCode = event.target?.closest?.('[data-ac-copy-code]');
@@ -16725,6 +16759,15 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         button.className = 'art-chip-btn cursor-interaction';
         button.textContent = 'Open ' + entry.receipt.name + ' · v' + entry.receipt.version;
         article.append(button);
+        if (entry.actionLabel && options.onResearchStep) {
+          const next = document.createElement('button');
+          next.type = 'button';
+          next.dataset.streamEdition = entry.key;
+          next.dataset.researchStep = '';
+          next.className = 'art-chip-btn cursor-interaction';
+          next.textContent = entry.actionLabel;
+          article.append(next);
+        }
       } else if (entry.kind === 'handoff') {
         article.className = 'ac-stream-handoff';
         const label = document.createElement('summary'); label.className = 'cursor-interaction'; label.textContent = entry.handoff;
@@ -17072,10 +17115,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         for (const item of snapshot.artifacts || []) {
           if (!window.AthenaNativeResults?.validEdition(item.receipt, snapshot.projectId) || !item.runId || !Number.isSafeInteger(item.seq)) continue;
           const { name, version, sha256 } = item.receipt;
-          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256]);
+          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256,item.actionLabel || '']);
           if (editionKeys.has(key)) continue;
           editionKeys.add(key);
-          entries.push({ key, kind: 'edition', receipt: item.receipt, order: item.seq, athena: owner(item) });
+          entries.push({ key, kind: 'edition', receipt: item.receipt, actionLabel:item.actionLabel, order: item.seq, athena: owner(item) });
         }
       }
       const childKeys = new Set();
@@ -19578,7 +19621,12 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
     const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
-      if (runStatus === 'running') return { status: 'working', label: (caps.engineKind === 'native-m1' ? actorRun.mode === 'team' : caps.multiBotDelegation) ? 'Coordinating' : 'Running' };
+      if (runStatus === 'running') {
+        const workingWithOthers = caps.engineKind === 'native-m1'
+          ? snapshot.tools?.some(tool => tool.runId === actorRun.runId && tool.name === 'delegate_team' && tool.members?.length)
+          : tasks.some(task => task.parentTaskId && ['queued','running'].includes(task.status));
+        return {status:'working', label:workingWithOthers ? 'Coordinating' : 'Running'};
+      }
       if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting' };
       if (runStatus === 'failed') return { status: 'stopped', label: 'Needs attention' };
       if (runStatus === 'cancelled') return { status: 'stopped', label: 'Cancelled' };
@@ -19603,7 +19651,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     }
     const matching = tasks.filter(task => task.parentTaskId && matchBotForTask(task, BUILTIN_BOTS)?.id === bot.id);
     if (!matching.length) {
-      return { status: 'waiting', label: bot.builtIn ? 'Available' : bot.caption };
+      return { status: 'waiting', label: caps.engineKind === 'legacy-pi' && !caps.botRegistry ? (bot.builtIn ? 'Role preview' : 'Local preset') : bot.caption };
     }
     const active = matching.find(t => ['running', 'queued'].includes(t.status));
     if (active) {
@@ -19814,7 +19862,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         + botStates.map(({ bot, state }) => '<button type="button" class="art-team-card cursor-interaction' + (activeBotId === bot.id ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '">'
           + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 26) + '</span>'
           + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small>' + esc(state.label) + '</small></span>'
-          + '<span class="art-status-pill" data-state="' + state.status + '">' + (bot.nativeProfile && !bot.enabled ? 'Disabled' : isNative && !caps.botRegistry && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
+          + '<span class="art-status-pill" data-state="' + state.status + '">' + (bot.nativeProfile && !bot.enabled ? 'Disabled' : isNative && !caps.botRegistry && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : !isNative && bot.id !== 'chief' && !caps.botRegistry ? 'Preview' : 'Ready') + '</span>'
           + '</button>').join('')
         + '</div>'
         + selectedDetailHTML
@@ -19843,7 +19891,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           ).join('') + '</div>'
           : hasQuestion
             ? '<p class="art-empty-note">A research decision prompt is waiting in the conversation.</p>'
-            : '<p class="art-empty-note">No approval required.</p>')
+            : '<p class="art-empty-note">No pending approvals.</p>')
         + '</section>'
         + '</div>';
       const inspector = teamSlot.firstElementChild;
@@ -21027,7 +21075,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
  async function openDocument(selection={}){
   state.documentEditing=false;q('#ac-document-editor').hidden=true;q('#ac-editor-label').hidden=true;q('#ac-document').hidden=false;q('#ac-edit-manuscript').innerHTML='<i data-lucide="pencil" aria-hidden="true"></i>Edit';
   if(selection.documentId)activeDocumentId=selection.documentId;
-  requestedDocumentVersion=selection.version||selection.documentVersion||null;mountDocumentToolbar();
+  const requested=selection.version??selection.documentVersion;
+  requestedDocumentVersion=requested==null?null:String(requested);mountDocumentToolbar();
   try{
    const id=activeDocumentId, version=requestedDocumentVersion, project=activeProjectId, session=workspaceStore.getState().sessionId;
    const doc=records.getDocument(id);

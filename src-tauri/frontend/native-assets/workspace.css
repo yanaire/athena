@@ -6841,3 +6841,25 @@ html[data-athena-theme="dark"] body {
 #athena-codex .ac-native-notes-list { max-height: 190px; overflow-y: auto; display: grid; gap: 4px; }
 #athena-codex .ac-native-notes-list button { justify-content: start; }
 #athena-codex .ac-native-note-detail p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#athena-codex .ac-native-flow-branches {
+  list-style: none;
+  margin: 8px 0 0 8px;
+  padding-inline-start: 14px;
+  border-inline-start: 1px solid var(--ac-line);
+}
+#athena-codex .ac-native-flow-branches li {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0;
+}
+#athena-codex .ac-native-flow-branches li::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -14px;
+  inset-block-start: .7em;
+  width: 10px;
+  border-block-start: 1px solid var(--ac-line);
+}

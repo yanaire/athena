@@ -352,6 +352,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const NATIVE_V1_KINDS = Object.freeze([
     'run.started',
     'skill.loaded',
+    'workflow.started',
     'model.requested',
     'model.text_delta',
     'tool.started',
@@ -510,6 +511,28 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
   }
 
+  const validPublicationPin = pin => typeof pin?.name === 'string' &&
+    /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,179}$/.test(pin.name) && isRound(pin.version) &&
+    typeof pin.sha256 === 'string' && /^[a-f0-9]{64}$/.test(pin.sha256);
+  const publicationInProject = (receipt, project) => project && validPublicationPin(receipt) && receipt.project === project &&
+    typeof receipt.media_type === 'string' && Number.isSafeInteger(receipt.size) && receipt.size >= 0 && receipt.size <= 8 * 1024 * 1024;
+  const continuationNames = new Map([
+    ['register_hypothesis', /^emg-metrics\.json$/], ['propose_mission', /^experiment-plan\.json$/],
+    ['review_proposal', /^mission-[a-f0-9-]{36}-manifest\.json$/], ['run_approved', /^mission-[a-f0-9-]{36}-manifest\.json$/],
+    ['continue_manuscript', /^mission-[a-f0-9-]{36}-[1-4]-checkpoint\.json$/], ['review_manuscript', /^paper-[a-f0-9-]{36}-receipt\.json$/],
+  ]);
+
+  function nextForEdition(next, receipt) {
+    if (!continuationNames.get(next?.kind)?.test(receipt.name) || receipt.media_type !== 'application/json') return null;
+    const target = next.receipt;
+    if (!publicationInProject(target,receipt.project) ||
+      ['name','version','sha256','size','media_type','session','run'].some(key => (target[key] ?? null) !== (receipt[key] ?? null))) return null;
+    if (next.analysis != null && (next.kind !== 'continue_manuscript' ||
+      !publicationInProject(next.analysis,receipt.project) || next.analysis.name !== 'emg-metrics.json' ||
+      next.analysis.media_type !== 'application/json')) return null;
+    return {kind:next.kind, receipt:{...receipt}, ...(next.analysis ? {analysis:{...next.analysis}} : {})};
+  }
+
   function teamMembers(receipt) {
     const children = receipt?.children;
     if (receipt?.depth !== 1 || ![1, 2].includes(receipt?.max_parallel) || !Array.isArray(children) ||
@@ -602,6 +625,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
           runId, taskId, botId: event.bot_id, status: 'running', mode: 'single',
+          goal: sanitizePublicText(prompt).slice(0, 180),
           rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
@@ -619,6 +643,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           (projectId && payload.projectId !== projectId) || !hasId(payload.skillId) ||
           !['loaded', 'limited'].includes(payload.status)) return reject(event, 'invalid_skill_receipt');
         return { applied: true, seq: event.seq };
+      }
+      if (event.kind === 'workflow.started') {
+        const source = payload.source;
+        if (payload.stage !== 'emg_analysis' || !validPublicationPin(source)) return reject(event,'invalid_workflow_start');
+        const prompt = messages.find(item => item.role === 'user' && item.runId === runId);
+        if (prompt) prompt.workflow = {stage:'emg_analysis', source:{name:source.name,version:source.version,sha256:source.sha256}};
+        return {applied:true,seq:event.seq};
       }
       if (!event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
       if (event.kind.startsWith('tool.') && (!hasId(payload.id) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
@@ -704,11 +735,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           const editions = payload.workflowReceipt?.editions;
           if (run.status === 'succeeded' && Array.isArray(editions) && editions.length <= 32) {
             for (const receipt of editions) {
-              if (!projectId || receipt?.project !== projectId || typeof receipt.name !== 'string' ||
-                !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,179}$/.test(receipt.name) || !isRound(receipt.version) ||
-                typeof receipt.media_type !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.sha256) ||
-                !Number.isSafeInteger(receipt.size) || receipt.size < 0 || receipt.size > 8 * 1024 * 1024) continue;
-              publications.push({ receipt: { ...receipt }, runId, taskId, seq: event.seq });
+              if (!publicationInProject(receipt,projectId)) continue;
+              const next = nextForEdition(payload.workflowReceipt.next, receipt);
+              publications.push({receipt:{...receipt}, runId, taskId, seq:event.seq, ...(next ? {next} : {})});
             }
           }
           if (typeof payload.summary === 'string' && (editions || run.status !== 'succeeded')) {
@@ -745,7 +774,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }
       }
       return {
-        id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode,
+        id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode, goal: run.goal,
         status: run.status, botStatus: run.status === 'succeeded' ? 'completed' : run.status,
         errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage,
         rounds: [...run.rounds.values()].map(round => ({ ...round }))
@@ -757,9 +786,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       return {
         engineKind: 'native-m1', dbId, projectId, sessionId, lastAppliedSeq, needsReplayFrom,
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
+        runs: runList.map(summarizeRun),
         tasks: runList.map(run => ({
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
-          title: run.mode === 'team' ? (run.botId === 'chief' ? 'Chief Team run' : 'Research team run') : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
+          title: [...run.tools].some(key => tools.get(key)?.members?.length) ? 'Research team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
           status: run.status, mode: run.mode, dependencies: []
         })),
         messages: messages.filter(message => message.text.trim()).map(message => ({ ...message, text: redactCredentials(message.text) })),
@@ -768,7 +798,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           .filter(child => child.state === 'run.completed' && child.text)
           .map(child => ({ runId: tool.runId, childRunId: child.runId, taskId: child.taskId, botId: child.botId,
             sessionId: child.sessionId, seq: tool.completedSeq, status: 'completed', text: child.text }))),
-        artifacts: publications.map(item => ({ ...item, receipt: { ...item.receipt } })),
+        artifacts: publications.map(item => ({ ...item, receipt: { ...item.receipt },
+          ...(item.next ? {next:{kind:item.next.kind,receipt:{...item.next.receipt},...(item.next.analysis ? {analysis:{...item.next.analysis}} : {})}} : {}) })),
         approvals: [],
         diagnostics: diagnostics.map(diagnostic => ({ ...diagnostic }))
       };
@@ -2441,7 +2472,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const editionButton = event.target?.closest?.('[data-stream-edition]');
       if (editionButton) {
         const entry = entries.find(item => item.key === editionButton.dataset.streamEdition);
-        if (entry?.receipt) options.onOpenEdition?.(entry.receipt);
+        if (entry?.receipt) {
+          if (editionButton.hasAttribute('data-research-step')) options.onResearchStep?.(entry.receipt);
+          else options.onOpenEdition?.(entry.receipt);
+        }
         return;
       }
       const copyCode = event.target?.closest?.('[data-ac-copy-code]');
@@ -2477,6 +2511,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         button.className = 'art-chip-btn cursor-interaction';
         button.textContent = 'Open ' + entry.receipt.name + ' · v' + entry.receipt.version;
         article.append(button);
+        if (entry.actionLabel && options.onResearchStep) {
+          const next = document.createElement('button');
+          next.type = 'button';
+          next.dataset.streamEdition = entry.key;
+          next.dataset.researchStep = '';
+          next.className = 'art-chip-btn cursor-interaction';
+          next.textContent = entry.actionLabel;
+          article.append(next);
+        }
       } else if (entry.kind === 'handoff') {
         article.className = 'ac-stream-handoff';
         const label = document.createElement('summary'); label.className = 'cursor-interaction'; label.textContent = entry.handoff;
@@ -2824,10 +2867,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         for (const item of snapshot.artifacts || []) {
           if (!window.AthenaNativeResults?.validEdition(item.receipt, snapshot.projectId) || !item.runId || !Number.isSafeInteger(item.seq)) continue;
           const { name, version, sha256 } = item.receipt;
-          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256]);
+          const key = 'edition:' + JSON.stringify([item.runId, name, version, sha256,item.actionLabel || '']);
           if (editionKeys.has(key)) continue;
           editionKeys.add(key);
-          entries.push({ key, kind: 'edition', receipt: item.receipt, order: item.seq, athena: owner(item) });
+          entries.push({ key, kind: 'edition', receipt: item.receipt, actionLabel:item.actionLabel, order: item.seq, athena: owner(item) });
         }
       }
       const childKeys = new Set();
@@ -3745,7 +3788,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const actorRun = caps.engineKind === 'native-m1' ? tasks.findLast(task => task.botId === bot.id) : snapshot?.run;
     const runStatus = actorRun?.status || 'idle';
     if (bot.id === 'chief') {
-      if (runStatus === 'running') return { status: 'working', label: (caps.engineKind === 'native-m1' ? actorRun.mode === 'team' : caps.multiBotDelegation) ? 'Coordinating' : 'Running' };
+      if (runStatus === 'running') {
+        const workingWithOthers = caps.engineKind === 'native-m1'
+          ? snapshot.tools?.some(tool => tool.runId === actorRun.runId && tool.name === 'delegate_team' && tool.members?.length)
+          : tasks.some(task => task.parentTaskId && ['queued','running'].includes(task.status));
+        return {status:'working', label:workingWithOthers ? 'Coordinating' : 'Running'};
+      }
       if (runStatus === 'blocked') return { status: 'waiting', label: 'Waiting' };
       if (runStatus === 'failed') return { status: 'stopped', label: 'Needs attention' };
       if (runStatus === 'cancelled') return { status: 'stopped', label: 'Cancelled' };
@@ -3770,7 +3818,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
     const matching = tasks.filter(task => task.parentTaskId && matchBotForTask(task, BUILTIN_BOTS)?.id === bot.id);
     if (!matching.length) {
-      return { status: 'waiting', label: bot.builtIn ? 'Available' : bot.caption };
+      return { status: 'waiting', label: caps.engineKind === 'legacy-pi' && !caps.botRegistry ? (bot.builtIn ? 'Role preview' : 'Local preset') : bot.caption };
     }
     const active = matching.find(t => ['running', 'queued'].includes(t.status));
     if (active) {
@@ -3981,7 +4029,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         + botStates.map(({ bot, state }) => '<button type="button" class="art-team-card cursor-interaction' + (activeBotId === bot.id ? ' art-bot-selected' : '') + '" data-art-bot="' + esc(bot.id) + '">'
           + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 26) + '</span>'
           + '<span class="art-bot-copy"><strong>' + esc(bot.name) + '</strong><small>' + esc(state.label) + '</small></span>'
-          + '<span class="art-status-pill" data-state="' + state.status + '">' + (bot.nativeProfile && !bot.enabled ? 'Disabled' : isNative && !caps.botRegistry && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : 'Ready') + '</span>'
+          + '<span class="art-status-pill" data-state="' + state.status + '">' + (bot.nativeProfile && !bot.enabled ? 'Disabled' : isNative && !caps.botRegistry && !caps.multiBotDelegation && bot.id !== 'chief' ? 'Unavailable' : state.status === 'working' ? 'Running' : state.status === 'done' ? 'Completed' : state.status === 'stopped' ? 'Attention' : !isNative && bot.id !== 'chief' && !caps.botRegistry ? 'Preview' : 'Ready') + '</span>'
           + '</button>').join('')
         + '</div>'
         + selectedDetailHTML
@@ -4010,7 +4058,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           ).join('') + '</div>'
           : hasQuestion
             ? '<p class="art-empty-note">A research decision prompt is waiting in the conversation.</p>'
-            : '<p class="art-empty-note">No approval required.</p>')
+            : '<p class="art-empty-note">No pending approvals.</p>')
         + '</section>'
         + '</div>';
       const inspector = teamSlot.firstElementChild;
@@ -5089,7 +5137,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     memory.maxLength = 16384; memory.rows = 3;
     const guidance = element('small');
     memoryBox.append(guidance);
-    const saveMemory = button('Save memory', memoryBox, () => write({kind:'memory', expected:state.memory, body:memory.value}));
+    let memoryBase = '';
+    const saveMemory = button('Save memory', memoryBox, () => write({kind:'memory', expected:memoryBase, body:memory.value}));
+    const savedVersion = element('details');
+    savedVersion.append(element('summary','Saved memory changed'));
+    const savedText = element('p'); savedVersion.append(savedText);
+    button('Use saved memory',savedVersion,() => {memoryBase=state.memory;memory.value=state.memory;controls();});
+    memoryBox.append(savedVersion);
     host.append(memoryBox);
 
     const search = input('input', 'Search notes', host); search.type = 'search';
@@ -5150,7 +5204,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function controls() {
       scope.disabled = busy;
       memory.readOnly = initial.readOnly || busy || !state;
-      saveMemory.disabled = memory.readOnly || memory.value === state?.memory;
+      const changed = state && state.memory !== memoryBase;
+      savedVersion.hidden = !changed;
+      savedText.textContent = changed ? state.memory : '';
+      saveMemory.disabled = memory.readOnly || changed || memory.value === memoryBase;
       compose.disabled = initial.readOnly || busy || !state;
       source.disabled=!!edit;more.disabled=!!edit;
       add.disabled = !title.value.trim() || !body.value.trim();
@@ -5170,6 +5227,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         state = value;
         const draft = drafts.get(notebook);
         edit=draft?.edit||null;composeTitle.textContent=edit?'Edit note':'Add a note';
+        memoryBase = draft?.memory != null ? draft.baseline : state.memory;
         memory.value = draft?.memory ?? state.memory;
         title.value = draft?.title || ''; body.value = draft?.body || ''; source.value = draft?.source || '';
         guidance.textContent = notebook === 'chief' ? 'Used by Chief in this project.' : notebook ? 'Used by this bot in directed conversations.' : 'Used by Chief in this project.';
@@ -5191,9 +5249,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           edit=null;requestKey=null;composeTitle.textContent='Add a note';
           title.value='';body.value='';source.value='';
         }
-        if (change.kind === 'memory') memory.value = state.memory;
+        if (change.kind === 'memory' || memory.value === memoryBase) {
+          memoryBase=state.memory;memory.value=state.memory;
+        }
         status.textContent = 'Saved.';
-      } catch(error) { if(current()) status.textContent=failure(error); }
+      } catch(error) {
+        if(current()) {
+          status.textContent=failure(error);
+          if(change.kind==='memory' && error?.code==='knowledge_conflict') {
+            const value=await invoke('knowledge_read',context()).catch(()=>null);
+            if(current() && token===recordsRequest && valid(value)) state=value;
+          }
+        }
+      }
       finally {busy=false; if(current()){ controls();renderNotes(); }}
     }
     async function loadSources() {
@@ -5214,7 +5282,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       finally {more.disabled=false;}
     }
     scope.addEventListener('change',() => {
-      if (state) drafts.set(notebook,{edit,memory:memory.value===state.memory?null:memory.value,title:title.value,body:body.value,source:source.value});
+      if (state) drafts.set(notebook,{edit,baseline:memoryBase,memory:memory.value===memoryBase?null:memory.value,title:title.value,body:body.value,source:source.value});
       edit=null;notebook=scope.value; search.value=''; memory.value=''; title.value=''; body.value=''; source.value='';
       void read();
     });
@@ -5256,7 +5324,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const command = async (key, args) => {
       if (!isCurrent()) throw new Error('The selected project, conversation or edition changed.');
       try {
-        return await invoke(key, {projectId, sessionId, ...args});
+        const payload = {projectId, sessionId, ...args};
+        if (key === 'numeric_mission' || key === 'paper_write') {
+          const {timeoutSeconds,maxTokens} = getContext();
+          if (timeoutSeconds != null) payload.timeoutSeconds = timeoutSeconds;
+          if (maxTokens != null) payload.maxTokens = maxTokens;
+        }
+        return await invoke(key, payload);
       } finally {
         if (key !== 'numeric_mission' || args.action?.kind !== 'status') {
           if (isCurrent()) Promise.resolve(onCommitted?.()).catch(() => {});
@@ -5290,6 +5364,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
     function field(caption, input, parent = card) {
       const label = make('label');
+      input.setAttribute('aria-label',caption);
       label.append(make('span',caption), input);
       parent.append(label);
       return input;
@@ -5306,28 +5381,40 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       return field(label,node);
     }
-    function people(label, roles, placeholder = 'Select bot') {
-      const node = select(label,[],placeholder);
+    function people(label, roles, preferred, {optional = false, exclude = () => null} = {}) {
+      const node = select(label,[],'Select bot');
+      let edited = false;
       function refresh() {
         const ctx = getContext(), prior = node.value;
-        const bots = (ctx.bots || []).filter(b => b.project === projectId && b.enabled === true &&
-          roles.includes(b.role) && (!b.model || !ctx.model || b.model === ctx.model));
+        const model = ctx.researchModel || ctx.model;
+        const bots = (ctx.workflowBots || ctx.bots || []).filter(b => b.project === projectId && b.enabled === true &&
+          roles.includes(b.role) && b.id !== exclude() && (!b.model || !model || b.model === model));
         const signature = JSON.stringify(bots.map(b => [b.id,b.name,b.revision]));
         if (signature === node.dataset.bots) return;
         node.dataset.bots = signature;
         node.replaceChildren();
-        const empty = make('option',placeholder); empty.value = ''; node.append(empty);
+        const empty = make('option',optional ? 'No additional figure' : bots.length ? 'Select bot' : 'No eligible bot in this scope');
+        empty.value = ''; node.append(empty);
         for (const bot of bots) {
           const option = make('option',bot.name + ' · ' + bot.role); option.value = bot.id; node.append(option);
         }
-        node.value = bots.some(b => b.id === prior) ? prior : '';
+        if (prior || edited || optional) {
+          node.value = bots.some(b => b.id === prior) ? prior : '';
+        } else {
+          node.value = bots.find(b => b.id === preferred)?.id || (bots.length === 1 ? bots[0].id : '');
+        }
       }
-      node.addEventListener('focus',refresh); refresh();
+      node.addEventListener('change',() => { edited = true; });
+      node.addEventListener('focus',refresh);
+      node.refreshActors = refresh;
+      refresh();
       return node;
     }
     function required(node) {
+      node.refreshActors?.();
       const value = node.value.trim();
-      if (!value) throw new Error('Complete each required field before continuing.');
+      if (!value) throw new Error(node.refreshActors ? 'Choose an eligible bot in your collaboration scope for each required role.' :
+        'Complete each required field before continuing.');
       return value;
     }
     function number(node, label, min, max) {
@@ -5376,7 +5463,24 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       output.replaceChildren(make('h3',manifest.data.title),make('p',phaseName[status.phase]));
       const last = status.iterations.at(-1), proposal = last?.proposal;
       if (proposal?.data?.note?.text && valid(proposal.receipt)) output.append(make('p',proposal.data.note.text));
-      const run = (kind, args = {}) => mission({kind,mission:id,...args}).then(next => missionState(next,id));
+      const run = async (kind, args = {}) => {
+        if ((kind === 'run' || kind === 'next') && Array.isArray(getContext().workflowBots)) {
+          const requiredActors = [kind === 'run' ? manifest.data.overall : manifest.data.planner];
+          if (kind === 'run') {
+            const planPin = proposal?.data?.input;
+            if (!valid(planPin)) throw new Error('The approved experiment plan is unavailable.');
+            const saved = await invoke('publication_read',{projectId,...pin(planPin)});
+            if (!isCurrent() || !samePin(saved?.receipt,planPin) || saved.truncated) throw new Error('The approved experiment plan changed.');
+            const plan = JSON.parse(saved.text);
+            requiredActors.push({id:plan.input.worker,revision:plan.worker_revision},{id:plan.input.reviewer,revision:plan.reviewer_revision});
+          }
+          const allowed = getContext().workflowBots;
+          if (requiredActors.some(actor=>!actor || !allowed.some(bot=>bot.enabled === true && bot.id === actor.id && bot.revision === actor.revision))) {
+            throw new Error('Include the registered experiment bots in your collaboration scope before continuing.');
+          }
+        }
+        missionState(await mission({kind,mission:id,...args}),id);
+      };
       if (status.phase === 'approval_required' && valid(proposal?.receipt)) {
         output.append(make('code',proposal.receipt.sha256));
         const note = field('Reason for approval',make('input'),output);
@@ -5388,7 +5492,17 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const note = field('Reason for stopping',make('input'),output);
         button('Stop mission',() => run('stop',{note:required(note)}),output);
       }
-      if (valid(last?.checkpoint?.receipt)) button('Open recorded checkpoint',() => open(last.checkpoint.receipt),output);
+      if (valid(last?.checkpoint?.receipt)) {
+        const checkpoint = last.checkpoint.receipt;
+        button('Open recorded checkpoint',() => open(checkpoint),output);
+        const continuation = () => {
+          if (!isCurrent() || !output.contains(refresh)) return;
+          const step = getContext().researchStep?.(checkpoint);
+          if (step?.kind === 'continue_manuscript') button('Continue to manuscript',()=>getContext().openResearchStep?.(checkpoint),output);
+        };
+        const refresh = output.lastElementChild;
+        if (getContext().researchStep) Promise.resolve(getContext().refreshWorkflow?.()).then(continuation).catch(() => {});
+      }
       button('Refresh mission',() => run('status'),output);
     }
     if (caps.emgAnalysis && receipt.media_type === 'text/csv' &&
@@ -5421,38 +5535,53 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const condition = select('Condition',options.map(([name]) => [name,name]));
       const goal = input('Research goal'), expected = input('Expected mean window RMS (mV)','number'), tolerance = input('Tolerance (mV)','number');
       for (const n of [expected,tolerance]) { n.step = 'any'; n.min = '0'; }
-      const worker = people('Worker',['worker']), reviewer = people('Independent reviewer',['reviewer']);
+      const worker = people('Worker',['worker'],'data-analyst'), reviewer = people('Independent reviewer',['reviewer'],'research-verifier');
       button('Register hypothesis',async () => results([await mission({kind:'plan_emg',source:pin(receipt),condition:required(condition),goal:required(goal),
         expected_mean_rms_mv:number(expected,'expected mean',0,Infinity),tolerance_mv:number(tolerance,'tolerance',0,Infinity),worker:required(worker),reviewer:required(reviewer)})]));
     } else if (caps.numericMission && receipt.name === 'experiment-plan.json' && typeof data?.input?.goal === 'string') {
       card.append(make('h3','Research Plan'));
       const name = input('Mission title'); name.maxLength = 180;
-      const overall = people('Overall coordinator',['overall']), planner = people('Mission planner',['mission']);
+      const overall = people('Overall coordinator',['overall'],'chief'), planner = people('Mission planner',['mission'],'engineering-bot');
       const additional = picker('Additional candidate plans', p => p.name === receipt.name && !samePin(p,receipt),3);
       const iterations = input('Maximum iterations (1–4)','number'); iterations.value = '1';
-      const timeout = input('Time budget in seconds (1–600)','number'); timeout.value = '600';
+      const timeout = input('Mission time budget in seconds','number');
+      const timeLimit = () => Math.min(600,getContext().timeoutSeconds ?? 600);
+      const refreshLimit = () => {
+        timeout.min = '1'; timeout.max = String(timeLimit());
+        if (!timeout.value || Number(timeout.value) > timeLimit()) timeout.value = timeout.max;
+      };
+      refreshLimit();
+      timeout.addEventListener('focus',refreshLimit);
       button('Request mission proposal',async () => {
         const candidates = [pin(receipt),...additional()];
-        const max_iterations = number(iterations,'iteration limit',1,candidates.length), timeout_seconds = number(timeout,'time budget',1,600);
+        const max_iterations = number(iterations,'iteration limit',1,candidates.length), timeout_seconds = number(timeout,'time budget up to ' + timeLimit() + ' seconds',1,timeLimit());
         if (!Number.isInteger(max_iterations) || !Number.isInteger(timeout_seconds)) throw new Error('Use whole numbers for mission limits.');
         missionState(await mission({kind:'propose',title:required(name),overall:required(overall),planner:required(planner),candidates,max_iterations,timeout_seconds}));
       });
     } else if (caps.numericMission && data?.id && receipt.name === 'mission-' + data.id + '-manifest.json') {
       card.append(make('h3','Research Plan'));
-      button('Show mission status',async () => missionState(await mission({kind:'status',mission:data.id}),data.id));
+      const showMission = async () => missionState(await mission({kind:'status',mission:data.id}),data.id);
+      button('Show mission status',showMission);
+      const next = getContext().researchStep?.(receipt);
+      if (next?.kind === 'review_proposal' || next?.kind === 'run_approved') {
+        showMission().catch(err => { if (isCurrent()) notice.textContent = failure(err); });
+      }
     } else if (caps.paperWriting && check?.reproduced === true && valid(check.input) && check.input.name === 'experiment-plan.json' &&
         check.worker?.bot && check.reviewer?.bot && check.worker.bot !== check.reviewer.bot &&
         Number.isFinite(check.worker.result?.mean) && Number.isFinite(check.reviewer.result?.mean)) {
       card.append(make('h3','Manuscript Progress'),make('p','Verified plan · ' + title(check.input)));
-      const name = input('Manuscript title'), planner = people('Planner',['overall','mission']), writer = people('Writer',['worker']), reviewer = people('Reviewer',['reviewer']);
-      const plotter = people('Figure author',['worker'],'No additional figure');
+      const name = input('Manuscript title'), planner = people('Planner',['overall','mission'],'chief'), writer = people('Writer',['worker'],'paper-explorer'), reviewer = people('Reviewer',['reviewer'],'research-verifier');
+      const plotter = people('Figure author',['worker'],null,{optional:true,exclude:()=>writer.value});
       const sources = picker('Source editions (up to eight)', e => e.media_type === 'application/json' && e.name.startsWith('discovery-') ||
         ['text/plain','text/markdown'].includes(e.media_type),8);
       const revise = input('Revise once after a rejected review','checkbox');
       button('Write and review manuscript',async () => {
+        plotter.refreshActors();
         if (plotter.value && plotter.value === writer.value) throw new Error('Choose a distinct worker for the figure.');
+        const originalGoals = getContext().researchStep?.(receipt)?.goals;
         const result = await command('paper_write',{plan:pin(check.input),plotter:plotter.value || null,planner:required(planner),writer:required(writer),reviewer:required(reviewer),
-          title:required(name),sources:sources(),reviseOnRejection:revise.checked});
+          title:required(name),sources:sources(),reviseOnRejection:revise.checked,
+          ...(originalGoals?.length === 1 ? {userGoal:originalGoals[0]} : {})});
         results([result.receipt]);
       });
     } else if (data?.id && receipt.name === data.id + '-receipt.json' && /^paper-[a-f0-9-]{36}$/.test(data.id) &&
@@ -6598,13 +6727,20 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const bot = botProfile(chosenMention.id);
     return mentionsAvailable() && chosenMention.projectId === project?.id && bot?.revision === chosenMention.revision ? bot : null;
   };
-  const runActor = run => run?.mode === 'team' ? 'Team' : run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
+  const runActor = run => run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
   const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
+  function asksForExplanation(value) {
+    return /^\s*(?:(?:please\s+)?(?:explain|define|describe)\b|(?:what|why|when|where|how)\b|(?:can|could|would)\s+you\s+(?:explain|describe|tell me)\b)/i.test(value) ||
+      /무엇|뭐(?:야|예요|에요|죠)|뭔가요|어떻게|(?:방법|원리|개념|차이|의미|뜻)(?:을|를|가|이|는)?\s*(?:설명|알려|뭐|무엇|궁금)|설명해/.test(value);
+  }
   function isEmgRequest(value) {
-    return /^\/emg(?:\s|$)/i.test(value) ||
-      (/(?:\bEMG\b|electromyogra|근전도)/i.test(value) && /analy|research|compar|verif|paper|compute|분석|비교|검증|논문|연구/i.test(value));
+    if (/^\/emg(?:\s|$)/i.test(value)) return true;
+    if (asksForExplanation(value) || !/(?:\bEMG\b|electromyogra|근전도)/i.test(value)) return false;
+    return /\b(?:analy[sz]e|compare|verify|compute|process|measure|calculate)\b|\b(?:run|perform|do)\s+(?:an?\s+|the\s+)?(?:EMG\s+)?analysis\b/i.test(value) ||
+      /(?:분석|비교|검증|계산|측정)(?:해|하|을?\s*(?:부탁|요청|진행|실행))|(?:데이터(?:셋)?|자료|신호)\s*(?:분석|비교|검증)\s*[.!]?$/u.test(value);
   }
   function isManuscriptFollowup(value) {
+    if (asksForExplanation(value)) return false;
     const wantsDraft = /초안|작성|써\s*줘|draft|writ(?:e|ing)|prepare|generate/i.test(value);
     const paper = /논문|원고|manuscript|paper/i.test(value);
     const earlier = /검증|결과|앞서|이전|verified|results?|findings|our study|previous/i.test(value);
@@ -6713,6 +6849,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const transcript = window.AthenaConversationStream.mount(q('#ac-pi-transcript'), {
     icons, localOnly: true,
     onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
+    onResearchStep: openResearchStep,
     onBeforeLayout() { scrollAnchor = { top: scroller.scrollTop, atEnd: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 90 }; },
     onAfterLayout() {
       if (scrollAnchor) scroller.scrollTop = scrollAnchor.atEnd ? scroller.scrollHeight : scrollAnchor.top;
@@ -6763,7 +6900,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (from && binding) binding.scopeChosen = true;
       if (mode === 'team') {
         if (!scopedRouting()) { team.clearBotSelection(); composer.clearBotMention(); }
-        if (from) openPanel('team', from);
+        if (from && !scopedRouting()) openPanel('team', from);
       }
       scheduleRender();
     },
@@ -7245,9 +7382,69 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     refreshModels.disabled = listing || !capabilities().modelSelection;
   }
 
+  const researchLabels = {
+    register_hypothesis:'Register a hypothesis',propose_mission:'Prepare a mission proposal',
+    review_proposal:'Review the proposal',run_approved:'Open approved experiment',
+    continue_manuscript:'Continue to manuscript',review_manuscript:'Review the manuscript',
+  };
+  const researchKey = r => JSON.stringify([r.project,r.name,r.version,r.sha256]);
+  function manuscriptRequested(goal) {
+    return /(?:논문|원고).{0,30}(?:초안|작성|써\s*줘|쓰고|작성해)|(?:write|writing|draft|prepare|compose).{0,40}(?:manuscript|paper)|(?:manuscript|paper)\s+draft/i.test(goal);
+  }
+  function researchSteps(state) {
+    const steps = new Map(), origins = new Map();
+    const prompts = new Map(state.messages.filter(m => m.role === 'user' && m.workflow?.stage === 'emg_analysis').map(m => [m.runId,m.text]));
+    for (const item of state.artifacts) {
+      const next = item.next;
+      if (next?.kind === 'register_hypothesis') {
+        const goal = prompts.get(item.runId);
+        if (goal && manuscriptRequested(goal)) {
+          const key = researchKey(item.receipt);
+          if (!origins.has(key)) origins.set(key,new Set());
+          origins.get(key).add(goal);
+        }
+      }
+    }
+    for (const item of state.artifacts) {
+      const key = researchKey(item.receipt), next = item.next;
+      steps.delete(key);
+      if (!next || !Object.hasOwn(researchLabels,next.kind)) continue;
+      const goals = next.analysis ? [...origins.get(researchKey(next.analysis)) || []] : [];
+      if (next.kind === 'continue_manuscript' && (!goals.length || !capabilities().paperWriting)) continue;
+      steps.set(key, {kind:next.kind,runId:item.runId,goals,label:researchLabels[next.kind]});
+    }
+    return steps;
+  }
+  function researchStep(receipt) {
+    return binding && window.AthenaNativeResults.validEdition(receipt,binding.projectId) ?
+      researchSteps(latest()).get(researchKey(receipt)) : null;
+  }
+  function openResearchStep(receipt) {
+    const scope = binding, step = researchStep(receipt);
+    if (!step || scope.archive || runActive(latest())) return;
+    if (step.kind !== 'continue_manuscript') {
+      openPanel('results');
+      results.openEdition(receipt);
+    } else if (step.goals.length === 1) {
+      void openVerifiedManuscript(scope,step.goals[0],receipt).catch(error=>{scope.operationError=failure(error);scheduleRender();});
+    } else {
+      const choice = node('select','','ac-select'), label = node('label','Recorded request');
+      choice.append(new Option('Choose a research request',''));
+      step.goals.forEach((goal,i)=>choice.append(new Option(goal,String(i))));
+      label.append(choice);
+      openEditor('Continue to manuscript',[label],'Use request',async()=>{
+        if (!choice.value || scope !== binding) return false;
+        return openVerifiedManuscript(scope,step.goals[Number(choice.value)],receipt);
+      });
+    }
+  }
   function getContext() {
-    return {projectId:project?.id,sessionId:binding?.sessionId,model:modelFor(routeBot()),bots,
-      capabilities:capabilities(),timeoutSeconds,maxTokens,costLimit};
+    const focused = routeBot(), lead = focused?.id || 'chief';
+    const unavailableLead = focused?.enabled === false || chosenMention && !focused || binding?.directBot && focused?.id !== binding.directBot;
+    const pins = teamMode === 'team' ? delegates() : [];
+    const workflowBots = unavailableLead ? [] : scopedRouting() ? bots.filter(bot => bot.id === lead || pins.some(pin => pin.botId === bot.id && pin.revision === bot.revision)) : bots;
+    return {projectId:project?.id,sessionId:binding?.sessionId,model:modelFor(routeBot()),researchModel:project?.model,bots,workflowBots,
+      capabilities:capabilities(),timeoutSeconds,maxTokens,costLimit,researchStep,openResearchStep,refreshWorkflow};
   }
   function refreshWorkflow() { if(binding) return replay(binding); }
   function openEngineering() {
@@ -7266,6 +7463,24 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       openEdition(edition) { closeDialog(); openPanel('results'); results.openEdition(edition); }
     });
   }
+  let flowSelection = null;
+  function appendDelegation(row, tool) {
+    if (!tool.members?.length) return;
+    const labels = {
+      delegated: 'Delegated', 'run.completed': 'Result received', 'run.failed': 'Failed',
+      'run.cancelled': 'Cancelled', 'run.interrupted': 'Interrupted', not_started: 'Did not start',
+      result_unavailable: 'Result unavailable', unreported: 'No terminal receipt'
+    };
+    const children = node('ul', '', 'ac-native-flow-branches');
+    children.setAttribute('aria-label', 'Delegated tasks');
+    for (const member of tool.members) {
+      const item = node('li');
+      item.append(node('strong', botProfile(member.botId)?.name || 'Research bot'),
+        node('span', labels[member.state] || 'Unknown', 'art-mini-meta'));
+      children.append(item);
+    }
+    row.append(children);
+  }
   function renderWorkbench(state) {
     papersButton.hidden = capabilities().paperDiscovery !== true || panel.hidden || panelTab !== 'results';
     syncExtensions();
@@ -7279,30 +7494,60 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
     if (panelTab !== 'flow') return;
     const host = q('#ac-workbench-slot');
-    const signature = JSON.stringify([panelTab, state.run, runActor(state.run), state.tasks, state.tools.map(tool => [tool.key, tool.status])]);
+    const selected = flowSelection?.session === binding?.sessionId && state.runs?.find(item => item.id === flowSelection.run);
+    const run = selected || state.run;
+    const graphTools = state.tools.filter(tool => tool.runId === run?.id);
+    const outputs = state.artifacts.filter(item => item.runId === run?.id);
+    const signature = JSON.stringify([panelTab, run, runActor(run), state.tasks, outputs,
+      graphTools.map(tool => [tool.key, tool.status, tool.members?.map(child => [child.botId, child.state, botProfile(child.botId)?.name])])]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
     const area = node('div', '', 'art-inspector-scroll');
     area.append(node('h2', 'Run history'));
-    if (!state.run) {
+    if (!run) {
       area.append(node('p', 'No runs recorded in this conversation.', 'art-empty-note'));
     } else {
-      const runStatus = statusLabel[state.run.status];
-      area.append(node('p', 'Latest ' + runActor(state.run) + ' run · ' + runStatus, 'art-mini-meta'));
+      const runStatus = statusLabel[run.status];
+      area.append(node('p', (selected ? 'Selected ' : 'Latest ') + runActor(run) + ' run · ' + runStatus, 'art-mini-meta'));
+      if (state.runs.length > 1) {
+        const select = node('select', '', 'ac-select');
+        select.setAttribute('aria-label', 'Inspect a recorded run');
+        select.append(new Option('Follow latest run', ''));
+        state.runs.forEach((item, index) => {
+          select.append(new Option((index + 1) + ' · ' + (item.goal || runActor(item)), item.id));
+        });
+        select.value = selected ? run.id : '';
+        select.addEventListener('change', () => {
+          flowSelection = select.value ? { session: binding.sessionId, run: select.value } : null;
+          renderWorkbench(latest());
+        });
+        area.append(select);
+      }
       const rounds = node('ol', '', 'ac-native-rounds');
-      for (const round of state.run.rounds) {
+      for (const round of run.rounds) {
         const row = node('li');
         row.append(node('strong', 'Round ' + round.round), node('p', [round.model, round.completed ? 'Completed' : 'Requested'].join(' · '), 'art-mini-meta'));
-        for (const tool of state.tools.filter(tool => tool.runId === state.run.id && tool.round === round.round)) {
+        for (const tool of graphTools.filter(tool => tool.round === round.round)) {
           const title = tool.name === 'descriptive_stats' ? 'Descriptive statistics' : tool.name === 'delegate_team' ? 'Team delegation' : 'Tool receipt';
           const detail = button(title + ' · ' + statusLabel[tool.status], 'ac-text-button cursor-interaction');
           detail.dataset.nativeTool = tool.key;
           row.append(detail);
+          appendDelegation(row, tool);
         }
         rounds.append(row);
       }
       area.append(rounds);
-      const usage = state.run.usage;
+      if (outputs.length) {
+        const group = node('div', '', 'ac-native-edition-actions');
+        group.setAttribute('aria-label', 'Published by this run');
+        for (const {receipt} of outputs) {
+          const open = button(receipt.name + ' · v' + receipt.version, 'ac-text-button cursor-interaction');
+          open.addEventListener('click', () => { openPanel('results'); results.openEdition(receipt); });
+          group.append(open);
+        }
+        area.append(group);
+      }
+      const usage = run.usage;
       area.append(node('p', 'Input tokens ' + (usage.inputTokens ?? 'unknown') + ' · Output tokens ' + (usage.outputTokens ?? 'unknown'), 'art-mini-meta'));
       if (state.tasks.length > 1) area.append(node('p', state.tasks.length + ' recorded runs', 'art-mini-meta'));
     }
@@ -7337,7 +7582,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
                         : 'Local desktop engine';
     const set = (element, content) => { if (element.textContent !== content) element.textContent = content; };
     set(q('#ac-thread-title'), session?.name || 'Research workspace');
-    set(q('.ac-header-title > span'), project?.name || 'Athena Native Engine');
+    set(q('.ac-header-title > span'), project?.name || 'Research workspace');
     set(projectCaption, project?.name || 'No project selected');
     set(sessionStatus, base);
     emptyMessage.hidden = !!(state.messages.length || binding?.archive?.entries.length || active || binding?.loading);
@@ -7400,7 +7645,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     runLimits.hidden = !scopedRouting() || !binding || !!binding.archive;
     q('#ac-composer-slot').hidden = !!binding?.archive;
     if (binding?.archive) transcript.archive(binding.archive.entries);
-    else transcript.native({ ...state,bots, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
+    else {
+      const steps = researchSteps(state);
+      const artifacts = state.artifacts.map(item => {
+        const step = steps.get(researchKey(item.receipt));
+        return {...item,actionLabel:step?.runId === item.runId ? step.label : null};
+      });
+      transcript.native({ ...state,bots,artifacts, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
+    }
     renderWorkbench(state);
     icons();
     if (active && !pollTimer && binding && !binding.loading) {
@@ -7740,25 +7992,30 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const selected = candidates.get(source.value);
       if (!selected || binding !== scope) { workspaceError='Choose the evidence to use.'; return false; }
       try {
-        const { name,version,sha256 } = selected;
-        const preview = await invoke('publication_read',{projectId:scope.projectId,name,version,sha256});
-        if (binding !== scope || preview.receipt.sha256 !== sha256 || preview.receipt.version !== version || preview.receipt.name !== name) {
-          throw Error('The selected evidence has changed.');
-        }
-        const card = window.AthenaNativeResearchActions.create({
-          preview, projectId:scope.projectId, sessionId:scope.sessionId, getContext, isCurrent:()=>binding === scope,
-          invoke, failure, validEdition:window.AthenaNativeResults.validEdition, onCommitted:refreshWorkflow,
-          open(edition){ closeDialog(); openPanel('results'); results.openEdition(edition); },
-        });
-        if (!card) throw Error('This edition does not contain a reproduced result from an independent reviewer.');
-        openEditor('Draft from verified research',[card],'Close',async()=>true);
-        if (composer.getValue() === prompt) composer.setValue('');
-        return true;
+        return await openVerifiedManuscript(scope,prompt,selected);
       } catch(error) {
         workspaceError=failure(error);
         return false;
       }
     },false);
+  }
+
+  async function openVerifiedManuscript(scope,prompt,selected) {
+    const { name,version,sha256 } = selected;
+    const preview = await invoke('publication_read',{projectId:scope.projectId,name,version,sha256});
+    if (binding !== scope || preview.receipt.sha256 !== sha256 || preview.receipt.version !== version || preview.receipt.name !== name) {
+      throw Error('The selected evidence has changed.');
+    }
+    const card = window.AthenaNativeResearchActions.create({
+      preview, projectId:scope.projectId, sessionId:scope.sessionId, getContext, isCurrent:()=>binding === scope,
+      invoke(key, args) { return invoke(key, key === 'paper_write' ? {...args, userGoal:prompt} : args); },
+      failure, validEdition:window.AthenaNativeResults.validEdition, onCommitted:refreshWorkflow,
+      open(edition){ closeDialog(); openPanel('results'); results.openEdition(edition); },
+    });
+    if (!card) throw Error('This edition does not contain a reproduced result from an independent reviewer.');
+    openEditor('Draft from verified research',[card],'Close',async()=>true);
+    if (composer.getValue() === prompt) composer.setValue('');
+    return true;
   }
 
   async function pickAttachment(scope) {
@@ -7787,7 +8044,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (binding!==scope || !provenance.value) {workspaceError='Choose the provenance of the selected CSV.';return false;}
       changing=true;
       try {
-        const outcome=await invoke('emg_analyze',{projectId:scope.projectId,sessionId:scope.sessionId,source:pin,synthetic:provenance.value==='synthetic',literatureQuery:query.value.trim()||null});
+        const outcome=await invoke('emg_analyze',{projectId:scope.projectId,sessionId:scope.sessionId,userGoal:value,source:pin,synthetic:provenance.value==='synthetic',literatureQuery:query.value.trim()||null});
         if (binding!==scope) return true;
         if (composer.getValue()===value) composer.setValue('');
         attachments.delete(scope.sessionId);await replay(scope);

@@ -239,7 +239,8 @@
  async function openDocument(selection={}){
   state.documentEditing=false;q('#ac-document-editor').hidden=true;q('#ac-editor-label').hidden=true;q('#ac-document').hidden=false;q('#ac-edit-manuscript').innerHTML='<i data-lucide="pencil" aria-hidden="true"></i>Edit';
   if(selection.documentId)activeDocumentId=selection.documentId;
-  requestedDocumentVersion=selection.version||selection.documentVersion||null;mountDocumentToolbar();
+  const requested=selection.version??selection.documentVersion;
+  requestedDocumentVersion=requested==null?null:String(requested);mountDocumentToolbar();
   try{
    const id=activeDocumentId, version=requestedDocumentVersion, project=activeProjectId, session=workspaceStore.getState().sessionId;
    const doc=records.getDocument(id);

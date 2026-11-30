@@ -27,7 +27,13 @@
     const command = async (key, args) => {
       if (!isCurrent()) throw new Error('The selected project, conversation or edition changed.');
       try {
-        return await invoke(key, {projectId, sessionId, ...args});
+        const payload = {projectId, sessionId, ...args};
+        if (key === 'numeric_mission' || key === 'paper_write') {
+          const {timeoutSeconds,maxTokens} = getContext();
+          if (timeoutSeconds != null) payload.timeoutSeconds = timeoutSeconds;
+          if (maxTokens != null) payload.maxTokens = maxTokens;
+        }
+        return await invoke(key, payload);
       } finally {
         if (key !== 'numeric_mission' || args.action?.kind !== 'status') {
           if (isCurrent()) Promise.resolve(onCommitted?.()).catch(() => {});
@@ -61,6 +67,7 @@
     }
     function field(caption, input, parent = card) {
       const label = make('label');
+      input.setAttribute('aria-label',caption);
       label.append(make('span',caption), input);
       parent.append(label);
       return input;
@@ -77,28 +84,40 @@
       }
       return field(label,node);
     }
-    function people(label, roles, placeholder = 'Select bot') {
-      const node = select(label,[],placeholder);
+    function people(label, roles, preferred, {optional = false, exclude = () => null} = {}) {
+      const node = select(label,[],'Select bot');
+      let edited = false;
       function refresh() {
         const ctx = getContext(), prior = node.value;
-        const bots = (ctx.bots || []).filter(b => b.project === projectId && b.enabled === true &&
-          roles.includes(b.role) && (!b.model || !ctx.model || b.model === ctx.model));
+        const model = ctx.researchModel || ctx.model;
+        const bots = (ctx.workflowBots || ctx.bots || []).filter(b => b.project === projectId && b.enabled === true &&
+          roles.includes(b.role) && b.id !== exclude() && (!b.model || !model || b.model === model));
         const signature = JSON.stringify(bots.map(b => [b.id,b.name,b.revision]));
         if (signature === node.dataset.bots) return;
         node.dataset.bots = signature;
         node.replaceChildren();
-        const empty = make('option',placeholder); empty.value = ''; node.append(empty);
+        const empty = make('option',optional ? 'No additional figure' : bots.length ? 'Select bot' : 'No eligible bot in this scope');
+        empty.value = ''; node.append(empty);
         for (const bot of bots) {
           const option = make('option',bot.name + ' · ' + bot.role); option.value = bot.id; node.append(option);
         }
-        node.value = bots.some(b => b.id === prior) ? prior : '';
+        if (prior || edited || optional) {
+          node.value = bots.some(b => b.id === prior) ? prior : '';
+        } else {
+          node.value = bots.find(b => b.id === preferred)?.id || (bots.length === 1 ? bots[0].id : '');
+        }
       }
-      node.addEventListener('focus',refresh); refresh();
+      node.addEventListener('change',() => { edited = true; });
+      node.addEventListener('focus',refresh);
+      node.refreshActors = refresh;
+      refresh();
       return node;
     }
     function required(node) {
+      node.refreshActors?.();
       const value = node.value.trim();
-      if (!value) throw new Error('Complete each required field before continuing.');
+      if (!value) throw new Error(node.refreshActors ? 'Choose an eligible bot in your collaboration scope for each required role.' :
+        'Complete each required field before continuing.');
       return value;
     }
     function number(node, label, min, max) {
@@ -147,7 +166,24 @@
       output.replaceChildren(make('h3',manifest.data.title),make('p',phaseName[status.phase]));
       const last = status.iterations.at(-1), proposal = last?.proposal;
       if (proposal?.data?.note?.text && valid(proposal.receipt)) output.append(make('p',proposal.data.note.text));
-      const run = (kind, args = {}) => mission({kind,mission:id,...args}).then(next => missionState(next,id));
+      const run = async (kind, args = {}) => {
+        if ((kind === 'run' || kind === 'next') && Array.isArray(getContext().workflowBots)) {
+          const requiredActors = [kind === 'run' ? manifest.data.overall : manifest.data.planner];
+          if (kind === 'run') {
+            const planPin = proposal?.data?.input;
+            if (!valid(planPin)) throw new Error('The approved experiment plan is unavailable.');
+            const saved = await invoke('publication_read',{projectId,...pin(planPin)});
+            if (!isCurrent() || !samePin(saved?.receipt,planPin) || saved.truncated) throw new Error('The approved experiment plan changed.');
+            const plan = JSON.parse(saved.text);
+            requiredActors.push({id:plan.input.worker,revision:plan.worker_revision},{id:plan.input.reviewer,revision:plan.reviewer_revision});
+          }
+          const allowed = getContext().workflowBots;
+          if (requiredActors.some(actor=>!actor || !allowed.some(bot=>bot.enabled === true && bot.id === actor.id && bot.revision === actor.revision))) {
+            throw new Error('Include the registered experiment bots in your collaboration scope before continuing.');
+          }
+        }
+        missionState(await mission({kind,mission:id,...args}),id);
+      };
       if (status.phase === 'approval_required' && valid(proposal?.receipt)) {
         output.append(make('code',proposal.receipt.sha256));
         const note = field('Reason for approval',make('input'),output);
@@ -159,7 +195,17 @@
         const note = field('Reason for stopping',make('input'),output);
         button('Stop mission',() => run('stop',{note:required(note)}),output);
       }
-      if (valid(last?.checkpoint?.receipt)) button('Open recorded checkpoint',() => open(last.checkpoint.receipt),output);
+      if (valid(last?.checkpoint?.receipt)) {
+        const checkpoint = last.checkpoint.receipt;
+        button('Open recorded checkpoint',() => open(checkpoint),output);
+        const continuation = () => {
+          if (!isCurrent() || !output.contains(refresh)) return;
+          const step = getContext().researchStep?.(checkpoint);
+          if (step?.kind === 'continue_manuscript') button('Continue to manuscript',()=>getContext().openResearchStep?.(checkpoint),output);
+        };
+        const refresh = output.lastElementChild;
+        if (getContext().researchStep) Promise.resolve(getContext().refreshWorkflow?.()).then(continuation).catch(() => {});
+      }
       button('Refresh mission',() => run('status'),output);
     }
     if (caps.emgAnalysis && receipt.media_type === 'text/csv' &&
@@ -192,38 +238,53 @@
       const condition = select('Condition',options.map(([name]) => [name,name]));
       const goal = input('Research goal'), expected = input('Expected mean window RMS (mV)','number'), tolerance = input('Tolerance (mV)','number');
       for (const n of [expected,tolerance]) { n.step = 'any'; n.min = '0'; }
-      const worker = people('Worker',['worker']), reviewer = people('Independent reviewer',['reviewer']);
+      const worker = people('Worker',['worker'],'data-analyst'), reviewer = people('Independent reviewer',['reviewer'],'research-verifier');
       button('Register hypothesis',async () => results([await mission({kind:'plan_emg',source:pin(receipt),condition:required(condition),goal:required(goal),
         expected_mean_rms_mv:number(expected,'expected mean',0,Infinity),tolerance_mv:number(tolerance,'tolerance',0,Infinity),worker:required(worker),reviewer:required(reviewer)})]));
     } else if (caps.numericMission && receipt.name === 'experiment-plan.json' && typeof data?.input?.goal === 'string') {
       card.append(make('h3','Research Plan'));
       const name = input('Mission title'); name.maxLength = 180;
-      const overall = people('Overall coordinator',['overall']), planner = people('Mission planner',['mission']);
+      const overall = people('Overall coordinator',['overall'],'chief'), planner = people('Mission planner',['mission'],'engineering-bot');
       const additional = picker('Additional candidate plans', p => p.name === receipt.name && !samePin(p,receipt),3);
       const iterations = input('Maximum iterations (1–4)','number'); iterations.value = '1';
-      const timeout = input('Time budget in seconds (1–600)','number'); timeout.value = '600';
+      const timeout = input('Mission time budget in seconds','number');
+      const timeLimit = () => Math.min(600,getContext().timeoutSeconds ?? 600);
+      const refreshLimit = () => {
+        timeout.min = '1'; timeout.max = String(timeLimit());
+        if (!timeout.value || Number(timeout.value) > timeLimit()) timeout.value = timeout.max;
+      };
+      refreshLimit();
+      timeout.addEventListener('focus',refreshLimit);
       button('Request mission proposal',async () => {
         const candidates = [pin(receipt),...additional()];
-        const max_iterations = number(iterations,'iteration limit',1,candidates.length), timeout_seconds = number(timeout,'time budget',1,600);
+        const max_iterations = number(iterations,'iteration limit',1,candidates.length), timeout_seconds = number(timeout,'time budget up to ' + timeLimit() + ' seconds',1,timeLimit());
         if (!Number.isInteger(max_iterations) || !Number.isInteger(timeout_seconds)) throw new Error('Use whole numbers for mission limits.');
         missionState(await mission({kind:'propose',title:required(name),overall:required(overall),planner:required(planner),candidates,max_iterations,timeout_seconds}));
       });
     } else if (caps.numericMission && data?.id && receipt.name === 'mission-' + data.id + '-manifest.json') {
       card.append(make('h3','Research Plan'));
-      button('Show mission status',async () => missionState(await mission({kind:'status',mission:data.id}),data.id));
+      const showMission = async () => missionState(await mission({kind:'status',mission:data.id}),data.id);
+      button('Show mission status',showMission);
+      const next = getContext().researchStep?.(receipt);
+      if (next?.kind === 'review_proposal' || next?.kind === 'run_approved') {
+        showMission().catch(err => { if (isCurrent()) notice.textContent = failure(err); });
+      }
     } else if (caps.paperWriting && check?.reproduced === true && valid(check.input) && check.input.name === 'experiment-plan.json' &&
         check.worker?.bot && check.reviewer?.bot && check.worker.bot !== check.reviewer.bot &&
         Number.isFinite(check.worker.result?.mean) && Number.isFinite(check.reviewer.result?.mean)) {
       card.append(make('h3','Manuscript Progress'),make('p','Verified plan · ' + title(check.input)));
-      const name = input('Manuscript title'), planner = people('Planner',['overall','mission']), writer = people('Writer',['worker']), reviewer = people('Reviewer',['reviewer']);
-      const plotter = people('Figure author',['worker'],'No additional figure');
+      const name = input('Manuscript title'), planner = people('Planner',['overall','mission'],'chief'), writer = people('Writer',['worker'],'paper-explorer'), reviewer = people('Reviewer',['reviewer'],'research-verifier');
+      const plotter = people('Figure author',['worker'],null,{optional:true,exclude:()=>writer.value});
       const sources = picker('Source editions (up to eight)', e => e.media_type === 'application/json' && e.name.startsWith('discovery-') ||
         ['text/plain','text/markdown'].includes(e.media_type),8);
       const revise = input('Revise once after a rejected review','checkbox');
       button('Write and review manuscript',async () => {
+        plotter.refreshActors();
         if (plotter.value && plotter.value === writer.value) throw new Error('Choose a distinct worker for the figure.');
+        const originalGoals = getContext().researchStep?.(receipt)?.goals;
         const result = await command('paper_write',{plan:pin(check.input),plotter:plotter.value || null,planner:required(planner),writer:required(writer),reviewer:required(reviewer),
-          title:required(name),sources:sources(),reviseOnRejection:revise.checked});
+          title:required(name),sources:sources(),reviseOnRejection:revise.checked,
+          ...(originalGoals?.length === 1 ? {userGoal:originalGoals[0]} : {})});
         results([result.receipt]);
       });
     } else if (data?.id && receipt.name === data.id + '-receipt.json' && /^paper-[a-f0-9-]{36}$/.test(data.id) &&

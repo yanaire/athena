@@ -18,6 +18,7 @@
   const NATIVE_V1_KINDS = Object.freeze([
     'run.started',
     'skill.loaded',
+    'workflow.started',
     'model.requested',
     'model.text_delta',
     'tool.started',
@@ -176,6 +177,28 @@
     }
   }
 
+  const validPublicationPin = pin => typeof pin?.name === 'string' &&
+    /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,179}$/.test(pin.name) && isRound(pin.version) &&
+    typeof pin.sha256 === 'string' && /^[a-f0-9]{64}$/.test(pin.sha256);
+  const publicationInProject = (receipt, project) => project && validPublicationPin(receipt) && receipt.project === project &&
+    typeof receipt.media_type === 'string' && Number.isSafeInteger(receipt.size) && receipt.size >= 0 && receipt.size <= 8 * 1024 * 1024;
+  const continuationNames = new Map([
+    ['register_hypothesis', /^emg-metrics\.json$/], ['propose_mission', /^experiment-plan\.json$/],
+    ['review_proposal', /^mission-[a-f0-9-]{36}-manifest\.json$/], ['run_approved', /^mission-[a-f0-9-]{36}-manifest\.json$/],
+    ['continue_manuscript', /^mission-[a-f0-9-]{36}-[1-4]-checkpoint\.json$/], ['review_manuscript', /^paper-[a-f0-9-]{36}-receipt\.json$/],
+  ]);
+
+  function nextForEdition(next, receipt) {
+    if (!continuationNames.get(next?.kind)?.test(receipt.name) || receipt.media_type !== 'application/json') return null;
+    const target = next.receipt;
+    if (!publicationInProject(target,receipt.project) ||
+      ['name','version','sha256','size','media_type','session','run'].some(key => (target[key] ?? null) !== (receipt[key] ?? null))) return null;
+    if (next.analysis != null && (next.kind !== 'continue_manuscript' ||
+      !publicationInProject(next.analysis,receipt.project) || next.analysis.name !== 'emg-metrics.json' ||
+      next.analysis.media_type !== 'application/json')) return null;
+    return {kind:next.kind, receipt:{...receipt}, ...(next.analysis ? {analysis:{...next.analysis}} : {})};
+  }
+
   function teamMembers(receipt) {
     const children = receipt?.children;
     if (receipt?.depth !== 1 || ![1, 2].includes(receipt?.max_parallel) || !Array.isArray(children) ||
@@ -268,6 +291,7 @@
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
           runId, taskId, botId: event.bot_id, status: 'running', mode: 'single',
+          goal: sanitizePublicText(prompt).slice(0, 180),
           rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
@@ -285,6 +309,13 @@
           (projectId && payload.projectId !== projectId) || !hasId(payload.skillId) ||
           !['loaded', 'limited'].includes(payload.status)) return reject(event, 'invalid_skill_receipt');
         return { applied: true, seq: event.seq };
+      }
+      if (event.kind === 'workflow.started') {
+        const source = payload.source;
+        if (payload.stage !== 'emg_analysis' || !validPublicationPin(source)) return reject(event,'invalid_workflow_start');
+        const prompt = messages.find(item => item.role === 'user' && item.runId === runId);
+        if (prompt) prompt.workflow = {stage:'emg_analysis', source:{name:source.name,version:source.version,sha256:source.sha256}};
+        return {applied:true,seq:event.seq};
       }
       if (!event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
       if (event.kind.startsWith('tool.') && (!hasId(payload.id) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
@@ -370,11 +401,9 @@
           const editions = payload.workflowReceipt?.editions;
           if (run.status === 'succeeded' && Array.isArray(editions) && editions.length <= 32) {
             for (const receipt of editions) {
-              if (!projectId || receipt?.project !== projectId || typeof receipt.name !== 'string' ||
-                !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,179}$/.test(receipt.name) || !isRound(receipt.version) ||
-                typeof receipt.media_type !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.sha256) ||
-                !Number.isSafeInteger(receipt.size) || receipt.size < 0 || receipt.size > 8 * 1024 * 1024) continue;
-              publications.push({ receipt: { ...receipt }, runId, taskId, seq: event.seq });
+              if (!publicationInProject(receipt,projectId)) continue;
+              const next = nextForEdition(payload.workflowReceipt.next, receipt);
+              publications.push({receipt:{...receipt}, runId, taskId, seq:event.seq, ...(next ? {next} : {})});
             }
           }
           if (typeof payload.summary === 'string' && (editions || run.status !== 'succeeded')) {
@@ -411,7 +440,7 @@
         }
       }
       return {
-        id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode,
+        id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode, goal: run.goal,
         status: run.status, botStatus: run.status === 'succeeded' ? 'completed' : run.status,
         errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage,
         rounds: [...run.rounds.values()].map(round => ({ ...round }))
@@ -423,9 +452,10 @@
       return {
         engineKind: 'native-m1', dbId, projectId, sessionId, lastAppliedSeq, needsReplayFrom,
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
+        runs: runList.map(summarizeRun),
         tasks: runList.map(run => ({
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
-          title: run.mode === 'team' ? (run.botId === 'chief' ? 'Chief Team run' : 'Research team run') : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
+          title: [...run.tools].some(key => tools.get(key)?.members?.length) ? 'Research team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
           status: run.status, mode: run.mode, dependencies: []
         })),
         messages: messages.filter(message => message.text.trim()).map(message => ({ ...message, text: redactCredentials(message.text) })),
@@ -434,7 +464,8 @@
           .filter(child => child.state === 'run.completed' && child.text)
           .map(child => ({ runId: tool.runId, childRunId: child.runId, taskId: child.taskId, botId: child.botId,
             sessionId: child.sessionId, seq: tool.completedSeq, status: 'completed', text: child.text }))),
-        artifacts: publications.map(item => ({ ...item, receipt: { ...item.receipt } })),
+        artifacts: publications.map(item => ({ ...item, receipt: { ...item.receipt },
+          ...(item.next ? {next:{kind:item.next.kind,receipt:{...item.next.receipt},...(item.next.analysis ? {analysis:{...item.next.analysis}} : {})}} : {}) })),
         approvals: [],
         diagnostics: diagnostics.map(diagnostic => ({ ...diagnostic }))
       };

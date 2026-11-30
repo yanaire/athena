@@ -36,7 +36,13 @@
     memory.maxLength = 16384; memory.rows = 3;
     const guidance = element('small');
     memoryBox.append(guidance);
-    const saveMemory = button('Save memory', memoryBox, () => write({kind:'memory', expected:state.memory, body:memory.value}));
+    let memoryBase = '';
+    const saveMemory = button('Save memory', memoryBox, () => write({kind:'memory', expected:memoryBase, body:memory.value}));
+    const savedVersion = element('details');
+    savedVersion.append(element('summary','Saved memory changed'));
+    const savedText = element('p'); savedVersion.append(savedText);
+    button('Use saved memory',savedVersion,() => {memoryBase=state.memory;memory.value=state.memory;controls();});
+    memoryBox.append(savedVersion);
     host.append(memoryBox);
 
     const search = input('input', 'Search notes', host); search.type = 'search';
@@ -97,7 +103,10 @@
     function controls() {
       scope.disabled = busy;
       memory.readOnly = initial.readOnly || busy || !state;
-      saveMemory.disabled = memory.readOnly || memory.value === state?.memory;
+      const changed = state && state.memory !== memoryBase;
+      savedVersion.hidden = !changed;
+      savedText.textContent = changed ? state.memory : '';
+      saveMemory.disabled = memory.readOnly || changed || memory.value === memoryBase;
       compose.disabled = initial.readOnly || busy || !state;
       source.disabled=!!edit;more.disabled=!!edit;
       add.disabled = !title.value.trim() || !body.value.trim();
@@ -117,6 +126,7 @@
         state = value;
         const draft = drafts.get(notebook);
         edit=draft?.edit||null;composeTitle.textContent=edit?'Edit note':'Add a note';
+        memoryBase = draft?.memory != null ? draft.baseline : state.memory;
         memory.value = draft?.memory ?? state.memory;
         title.value = draft?.title || ''; body.value = draft?.body || ''; source.value = draft?.source || '';
         guidance.textContent = notebook === 'chief' ? 'Used by Chief in this project.' : notebook ? 'Used by this bot in directed conversations.' : 'Used by Chief in this project.';
@@ -138,9 +148,19 @@
           edit=null;requestKey=null;composeTitle.textContent='Add a note';
           title.value='';body.value='';source.value='';
         }
-        if (change.kind === 'memory') memory.value = state.memory;
+        if (change.kind === 'memory' || memory.value === memoryBase) {
+          memoryBase=state.memory;memory.value=state.memory;
+        }
         status.textContent = 'Saved.';
-      } catch(error) { if(current()) status.textContent=failure(error); }
+      } catch(error) {
+        if(current()) {
+          status.textContent=failure(error);
+          if(change.kind==='memory' && error?.code==='knowledge_conflict') {
+            const value=await invoke('knowledge_read',context()).catch(()=>null);
+            if(current() && token===recordsRequest && valid(value)) state=value;
+          }
+        }
+      }
       finally {busy=false; if(current()){ controls();renderNotes(); }}
     }
     async function loadSources() {
@@ -161,7 +181,7 @@
       finally {more.disabled=false;}
     }
     scope.addEventListener('change',() => {
-      if (state) drafts.set(notebook,{edit,memory:memory.value===state.memory?null:memory.value,title:title.value,body:body.value,source:source.value});
+      if (state) drafts.set(notebook,{edit,baseline:memoryBase,memory:memory.value===memoryBase?null:memory.value,title:title.value,body:body.value,source:source.value});
       edit=null;notebook=scope.value; search.value=''; memory.value=''; title.value=''; body.value=''; source.value='';
       void read();
     });
