@@ -33,7 +33,7 @@ athena-native migration validate --snapshot "$staging_dir/workspace.backup.sqlit
   --sha256 "$recorded_sha256"
 ```
 
-The command captures one committed SQLite view, including WAL changes from an active writer. It accepts the original workspace layout at `de1b590` and the subsequent layout with the `records_project_kind` lookup index. The captured file retains its original indexes. It checks the legacy schema and row counts against the captured view before publishing a standalone database. Validation checks the file digest, integrity and foreign keys. This step covers `workspace.sqlite` only. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
+The command captures one committed SQLite view, including WAL changes from an active writer. It accepts the original workspace layout at `de1b590` and the subsequent layout with the `records_project_kind` lookup index. The captured file retains its original indexes. Before publishing a standalone database, the command checks row counts and compares SQLite's resolved schema with the selected legacy layout. It checks column types and nullability, primary and unique keys, foreign-key mappings and actions, and index columns, order and collation. Validation also checks the file digest, integrity and foreign keys. This step covers `workspace.sqlite` only. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
 
 ### Import selected analysis results
 

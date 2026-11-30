@@ -34,19 +34,7 @@ const REQUIRED_OBJECTS: &[(&str, &str)] = &[
     ("table", "records"),
     ("table", "sessions"),
 ];
-const COLUMNS: &[(&str, &str)] = &[
-    ("metadata", "key:TEXT,body:TEXT"),
-    ("projects", "id:TEXT,body:TEXT"),
-    (
-        "receipts",
-        "session_id:TEXT,request_id:TEXT,fingerprint:TEXT,state:TEXT,response:TEXT",
-    ),
-    (
-        "records",
-        "sequence:INTEGER,kind:TEXT,id:TEXT,project_id:TEXT,session_id:TEXT,run_id:TEXT,body:TEXT",
-    ),
-    ("sessions", "id:TEXT,project_id:TEXT,body:TEXT"),
-];
+const TABLES: &[&str] = &["metadata", "projects", "receipts", "records", "sessions"];
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -293,6 +281,32 @@ fn digest(mut file: impl Read) -> Result<(String, u64)> {
     Ok((format!("{:x}", hash.finalize()), bytes))
 }
 
+fn structural_signature(db: &Connection) -> Result<Vec<String>> {
+    let mut statement = db
+        .prepare(include_str!("migration/schema-shape.sql"))
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map([], |row| row.get(0))
+        .map_err(sql_error)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(sql_error)
+}
+
+fn verify_structure(db: &Connection, has_project_kind_index: bool) -> Result<()> {
+    let reference = Connection::open_in_memory().map_err(sql_error)?;
+    reference
+        .execute_batch(include_str!("migration/workspace-de1b590.sql"))
+        .map_err(sql_error)?;
+    if has_project_kind_index {
+        reference
+            .execute_batch("CREATE INDEX records_project_kind ON records(project_id,kind,sequence)")
+            .map_err(sql_error)?;
+    }
+    if structural_signature(db)? != structural_signature(&reference)? {
+        return Err(unsupported_schema());
+    }
+    Ok(())
+}
+
 fn inspect(db: &Connection) -> Result<Schema> {
     let application_id = db
         .query_row("PRAGMA application_id", [], |row| row.get(0))
@@ -331,6 +345,12 @@ fn inspect(db: &Connection) -> Result<Schema> {
     {
         return Err(unsupported_schema());
     }
+    verify_structure(
+        db,
+        objects
+            .iter()
+            .any(|(kind, name, _)| (kind.as_str(), name.as_str()) == PROJECT_KIND_INDEX),
+    )?;
     let mut digest = Sha256::new();
     for (kind, name, sql) in objects {
         for item in [kind, name, sql] {
@@ -340,25 +360,7 @@ fn inspect(db: &Connection) -> Result<Schema> {
     }
 
     let mut counts = BTreeMap::new();
-    for &(table, expected_columns) in COLUMNS {
-        let strict: bool = db
-            .query_row(
-                "SELECT strict FROM pragma_table_list WHERE schema='main' AND name=?1",
-                [table],
-                |row| row.get(0),
-            )
-            .map_err(sql_error)?;
-        let mut columns_query = db
-            .prepare("SELECT name || ':' || type FROM pragma_table_xinfo(?1) ORDER BY cid")
-            .map_err(sql_error)?;
-        let columns = columns_query
-            .query_map([table], |row| row.get::<_, String>(0))
-            .map_err(sql_error)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(sql_error)?;
-        if !strict || columns.join(",") != expected_columns {
-            return Err(unsupported_schema());
-        }
+    for &table in TABLES {
         let count = db
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
                 row.get(0)
