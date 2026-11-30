@@ -254,24 +254,16 @@ impl Installed {
         args: &[&str],
         request: &Execution<'_>,
     ) -> Result<process::Output, EngineError> {
-        self.verify_executable()?;
-        let mut command = command(&self.profile.program, workspace);
+        let (program, expected) = (
+            &self.profile.program,
+            &self.profile.environment.executable_sha256,
+        );
+        managed::verify_executable(program, expected).await?;
+        let mut command = command(program, workspace);
         command.args(args);
         let output = process::run(&mut command, request.timeout, 128 << 10, request.cancel).await?;
-        self.verify_executable()?;
+        managed::verify_executable(program, expected).await?;
         Ok(output)
-    }
-
-    fn verify_executable(&self) -> Result<(), EngineError> {
-        if managed::digest_file(&self.profile.program)?
-            != self.profile.environment.executable_sha256
-        {
-            return Err(EngineError::new(
-                "engineering_environment_changed",
-                "The registered executable has changed.",
-            ));
-        }
-        Ok(())
     }
 }
 
