@@ -5,6 +5,7 @@ pub mod desktop;
 pub mod engineering;
 pub mod pi_archive;
 pub mod public_text;
+pub mod surface;
 
 /// Shared limit for a native Team lead's serialized message history.
 pub const TEAM_CHIEF_CONTEXT_BYTES: usize = 128 * 1024;
