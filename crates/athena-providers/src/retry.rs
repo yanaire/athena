@@ -24,7 +24,9 @@ pub(crate) async fn send(request: RequestBuilder) -> reqwest::Result<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::build_client_with_timeout;
     use crate::vendor_fixture::{fixture, response};
+    use athena_core::network::NetworkPolicy;
     use std::io::Write;
 
     #[tokio::test]
@@ -36,7 +38,8 @@ mod tests {
             response("200 OK", "application/json", "{}".to_owned()),
         ]);
         let body = serde_json::json!({"model":"fixture","stream":true});
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client =
+            build_client_with_timeout(&NetworkPolicy::default(), Duration::from_secs(2)).unwrap();
         assert_eq!(
             send(client.post(base).json(&body)).await.unwrap().status(),
             StatusCode::OK

@@ -1,11 +1,14 @@
 //! Download a single public PDF identified by an immutable provider record.
 use crate::discovery::Paper;
-use athena_core::EngineError;
+use athena_core::{network::NetworkPolicy, EngineError};
+use athena_providers::network::{
+    build_client_builder, proxy_response_error, proxy_transport_error,
+};
 use athena_storage::{
     publication::{Publication, Receipt, MAX_PUBLICATION_BYTES},
     DesktopStore,
 };
-use reqwest::{header, Client, RequestBuilder};
+use reqwest::{header, RequestBuilder};
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -150,7 +153,10 @@ async fn read_pdf(request: RequestBuilder) -> Result<Download> {
         .header(header::ACCEPT, "application/pdf")
         .send()
         .await
-        .map_err(|_| unavailable())?;
+        .map_err(|cause| proxy_transport_error(&cause).unwrap_or_else(unavailable))?;
+    if let Some(error) = proxy_response_error(&response) {
+        return Err(error);
+    }
     if response.status() != reqwest::StatusCode::OK {
         return Err(EngineError::new(
             "pdf_http",
@@ -191,6 +197,7 @@ async fn read_pdf(request: RequestBuilder) -> Result<Download> {
 
 impl Candidate {
     pub async fn fetch(&self) -> Result<Download> {
+        let network = NetworkPolicy::from_env()?;
         let resolved = tokio::time::timeout(
             Duration::from_secs(5),
             tokio::net::lookup_host((self.host, 443)),
@@ -202,12 +209,11 @@ impl Candidate {
         if addresses.is_empty() || addresses.iter().any(|a| !public_ip(a.ip())) {
             return Err(unavailable());
         }
-        let client = Client::builder()
+        // Direct connections pin this lookup. An opted-in proxy resolves the fixed origin itself.
+        let client = build_client_builder(&network)?
             .user_agent("AthenaResearch/0.1 (https://github.com/yanaire/athena)")
-            .no_proxy()
             .https_only(true)
             .resolve_to_addrs(self.host, &addresses)
-            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(8))
             .timeout(Duration::from_secs(30))
             .build()
@@ -345,12 +351,11 @@ mod tests {
             let _ = stream.read(&mut request).unwrap();
             let _ = stream.write_all(&response);
         });
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
-            .build()
-            .unwrap();
+        let client = athena_providers::network::build_client_with_timeout(
+            &NetworkPolicy::default(),
+            Duration::from_secs(2),
+        )
+        .unwrap();
         let result = read_pdf(client.get(format!("http://{address}/test.pdf"))).await;
         worker.join().unwrap();
         result

@@ -91,8 +91,9 @@ async fn maps_local_catalog_and_advertised_capabilities() {
     let caps = provider.capabilities("local").await.unwrap();
     assert!(caps.streaming && caps.tools);
     assert_eq!(caps.model_context_window, Some(4096));
-    assert!(!caps.image_input);
-    assert!(!provider.capabilities("plain").await.unwrap().tools);
+    assert!(caps.image_input);
+    let plain = provider.capabilities("plain").await.unwrap();
+    assert!(!plain.tools && !plain.image_input);
     assert_eq!(
         provider
             .capabilities("remote-alias")

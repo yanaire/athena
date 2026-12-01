@@ -46,3 +46,20 @@ impl ToolIds {
         }
     }
 }
+pub(crate) fn image_input(model: &str) -> bool {
+    // https://docs.mistral.ai/inference/conversations/vision
+    matches!(
+        model,
+        "mistral-large-4"
+            | "mistral-large-4-0"
+            | "mistral-large"
+            | "mistral-large-2512"
+            | "mistral-medium-3-5"
+            | "mistral-small-2603"
+            | "mistral-small-4-0-26-03"
+            | "mistral-small-latest"
+            | "ministral-14b-2512"
+            | "ministral-8b-2512"
+            | "ministral-3b-2512"
+    )
+}

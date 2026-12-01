@@ -2,13 +2,14 @@ use std::collections::{HashSet, VecDeque};
 
 use async_trait::async_trait;
 use athena_core::{
-    public_text::PublicText, EngineError, Message, ModelDelta, ModelRequest, Provider,
+    public_text::PublicText, EngineError, ImagePart, ModelDelta, ModelRequest, Provider,
     ProviderRunState, Role, ToolCall, TurnEnd, Usage,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
+    image::{self, ImageRequest},
     reasoning,
     secret::{self, Output},
     vendor::{check_model, emit_text, invalid_request, invalid_stream, stream_error, Vendor},
@@ -164,6 +165,7 @@ impl Anthropic {
                 | "claude-sonnet-5-5"
         ) {
             caps.attest_tools(true);
+            caps.attest_image_input();
         }
         Ok(caps)
     }
@@ -188,7 +190,7 @@ struct Thinking {
 
 struct PrivateTurn {
     model: String,
-    prefix: Vec<Message>,
+    prefix: [u8; 32],
     calls: Vec<ToolCall>,
     assistant_text: String,
     blocks: Vec<Value>,
@@ -198,7 +200,7 @@ struct PrivateTurn {
 impl Thinking {
     fn record(
         &mut self,
-        request: &ModelRequest,
+        request: &ImageRequest<'_>,
         calls: &[ToolCall],
         assistant_text: String,
         blocks: Vec<Value>,
@@ -221,7 +223,7 @@ impl Thinking {
         self.bytes += bytes;
         self.turns.push_back(PrivateTurn {
             model: request.model.clone(),
-            prefix: request.messages.clone(),
+            prefix: request.prefix_fingerprint(request.messages.len())?,
             calls: calls.to_vec(),
             assistant_text,
             blocks,
@@ -237,21 +239,23 @@ impl Thinking {
 }
 
 fn request_body(
-    request: &ModelRequest,
+    request: &ImageRequest<'_>,
     thinking: &Thinking,
     token: Option<&str>,
 ) -> Result<Value, EngineError> {
     let mut messages = Vec::new();
     let mut system = Vec::new();
     for (index, message) in request.messages.iter().enumerate() {
+        let images = request.parts(index);
         if message.role == Role::System {
             system.push(message.content.as_str());
             continue;
         }
         if message.role == Role::Assistant && !message.tool_calls.is_empty() {
+            let prefix = request.prefix_fingerprint(index)?;
             if let Some(turn) = thinking.turns.iter().rev().find(|turn| {
                 turn.model == request.model
-                    && turn.prefix == request.messages[..index]
+                    && turn.prefix == prefix
                     && turn.calls == message.tool_calls
                     && turn.assistant_text == message.content
             }) {
@@ -285,7 +289,12 @@ fn request_body(
                 "assistant"
             }
             Role::User => {
-                blocks.push(json!({"type":"text","text":message.content}));
+                if !message.content.is_empty() || images.is_empty() {
+                    blocks.push(json!({"type":"text","text":message.content}));
+                }
+                blocks.extend(images.iter().map(|image| {
+                    json!({"type":"image","source":{"type":"base64","media_type":image.mime_type,"data":image.base64_data()}})
+                }));
                 "user"
             }
             Role::System => unreachable!(),
@@ -329,8 +338,23 @@ impl Provider for Anthropic {
         state: &mut ProviderRunState,
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
+        self.stream_with_images_in_run(request, &[], state, emit)
+            .await
+    }
+
+    async fn stream_with_images_in_run(
+        &self,
+        request: &ModelRequest,
+        images: &[ImagePart],
+        state: &mut ProviderRunState,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
         check_model(&request.model)?;
         secret::check(&request.model, self.vendor.token())?;
+        let request = &ImageRequest::new(request, images)?;
+        if !images.is_empty() && !self.capabilities(&request.model)?.adapter.image_input {
+            return Err(image::unsupported());
+        }
         let thinking = state.state::<Thinking>()?;
         let token = self.vendor.token();
         let mut body = request_body(request, thinking, token)?;
@@ -344,10 +368,10 @@ impl Provider for Anthropic {
         }
         let mut text = String::new();
         let mut filter = PublicText::default();
-        let mut output = Output::new(self.vendor.token());
+        let mut output = Output::new(token, images);
         let mut events = Events::default();
         self.vendor
-            .sse("v1/messages", &body, |bytes| {
+            .sse("v1/messages", &body, images, |bytes| {
                 events.accept(bytes, &mut |ModelDelta::Text(fragment)| {
                     text.push_str(&filter.push(&fragment));
                     output.text(fragment, emit)
@@ -355,9 +379,11 @@ impl Provider for Anthropic {
             })
             .await?;
         let (turn, blocks) = events.finish()?;
+        if let Some(blocks) = &blocks {
+            output.check_values(blocks)?;
+        }
         output.finish(&turn, emit)?;
         if let Some(blocks) = blocks {
-            secret::check_values(&blocks, token)?;
             thinking.record(request, &turn.tool_calls, text, blocks)?;
         }
         Ok(turn)
@@ -634,6 +660,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sends_anthropic_base64_source_and_masks_reflected_stream_errors() {
+        let image = crate::vendor_fixture::image();
+        let stream = event(
+            json!({"type":"error","error":{"type":"invalid_request_error","message":image.base64_data()}}),
+        );
+        let (origin, server) = fixture(vec![response("200 OK", "text/event-stream", stream)]);
+        let provider = Anthropic::connect(&origin, "fixture-token").unwrap();
+        assert!(
+            provider
+                .capabilities("claude-sonnet-4-6")
+                .unwrap()
+                .adapter
+                .image_input
+        );
+        let unknown = provider
+            .stream_with_images(
+                &model("claude-unknown"),
+                std::slice::from_ref(&image),
+                &mut |_| Ok(()),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(unknown.code, "unsupported_capability");
+        let err = provider
+            .stream_with_images(
+                &model("claude-sonnet-4-6"),
+                std::slice::from_ref(&image),
+                &mut |_| panic!("unexpected delta"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "provider_stream_error");
+        assert!(!format!("{err:?}").contains(image.base64_data()));
+        let requests = server.join().unwrap();
+        assert_eq!(
+            requests[0].body["messages"][0]["content"],
+            json!([
+                {"type":"text","text":"What is twice two?"},
+                {"type":"image","source":{"type":"base64","media_type":image.mime_type,"data":image.base64_data()}}
+            ])
+        );
+    }
+
+    #[tokio::test]
     async fn streams_text_before_finish_and_correlates_fragmented_anthropic_calls() {
         let (seen, wait) = mpsc::channel();
         let (origin, server) = fixture(vec![
@@ -792,21 +862,29 @@ mod tests {
         let mut altered = a.clone();
         altered.messages[1].content = "New context".into();
         let a_state = state_a.state::<Thinking>().unwrap();
-        assert!(!request_body(&altered, a_state, None)
-            .unwrap()
-            .to_string()
-            .contains("signature"));
+        assert!(
+            !request_body(&ImageRequest::new(&altered, &[]).unwrap(), a_state, None)
+                .unwrap()
+                .to_string()
+                .contains("signature")
+        );
         altered.messages[1] = a.messages[1].clone();
         altered.messages[2].content = "Different public assistant text".into();
-        assert!(!request_body(&altered, a_state, None)
-            .unwrap()
-            .to_string()
-            .contains("signature"));
+        assert!(
+            !request_body(&ImageRequest::new(&altered, &[]).unwrap(), a_state, None)
+                .unwrap()
+                .to_string()
+                .contains("signature")
+        );
 
         assert_eq!(
-            request_body(&a, state_a.state::<Thinking>().unwrap(), Some(&signature_a))
-                .unwrap_err()
-                .code,
+            request_body(
+                &ImageRequest::new(&a, &[]).unwrap(),
+                state_a.state::<Thinking>().unwrap(),
+                Some(&signature_a)
+            )
+            .unwrap_err()
+            .code,
             "provider_protocol"
         );
         for (request, state) in [(&a, &mut state_a), (&b, &mut state_b)] {

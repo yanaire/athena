@@ -100,6 +100,142 @@ fn text_only_run_is_admitted_streamed_cancelled_and_replayed() {
 }
 
 #[test]
+fn pinned_image_reaches_vision_model_and_replay_contains_only_metadata() {
+    use athena_core::image::normalize_image;
+
+    let bytes =
+        include_bytes!("../../../athena-backend-handoff/athena-codex-ui/assets/athena-icon-32.png");
+    let image = normalize_image(bytes).unwrap().into_image_part();
+    let wire_data = image.base64_data().to_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = thread::spawn(move || {
+        reply(
+            request(&listener, "/api/show").0,
+            r#"{"capabilities":["completion"]}"#,
+        );
+        for _ in 0..3 {
+            reply(
+                request(&listener, "/api/show").0,
+                r#"{"capabilities":["completion","vision"]}"#,
+            );
+        }
+        let (chat, payload) = request(&listener, "/api/chat");
+        let body: Value = serde_json::from_slice(&payload).unwrap();
+        let messages = body["messages"].as_array().unwrap();
+        let user = messages.last().unwrap();
+        assert_eq!(user["content"], "Describe the image.");
+        assert!(user["images"][0].as_str() == Some(wire_data.as_str()));
+        assert!(messages[..messages.len() - 1]
+            .iter()
+            .all(|msg| !msg.as_object().unwrap().contains_key("images")));
+        reply(
+            chat,
+            r#"{"message":{"role":"assistant","content":"Image received."},"done":true}"#,
+        );
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let host = NativeHost::open(
+        &temp.path().join("private/workspace.sqlite"),
+        None,
+        &endpoint,
+    )
+    .unwrap();
+    host.store.create_project("p", "Project").unwrap();
+    host.store.create_session("p", "s", "Conversation").unwrap();
+    host.store.select_model("p", "fixture:1", false).unwrap();
+    let receipt = host
+        .store
+        .publish("p", "sample.png", "image/png", None, bytes)
+        .unwrap();
+    let pin = multimodal::ImageEditionInput {
+        name: receipt.name,
+        version: receipt.version,
+        sha256: receipt.sha256,
+    };
+
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let send = |pins| {
+                host.send_with_images(
+                    "p".into(),
+                    "s".into(),
+                    "Describe the image.".into(),
+                    Some(pins),
+                    |_, _| {},
+                )
+            };
+            assert_eq!(
+                send(vec![pin.clone(); 3]).await.err().unwrap().code,
+                "too_many_images"
+            );
+            assert_eq!(
+                send(vec![pin.clone()]).await.err().unwrap().code,
+                "unsupported_capability"
+            );
+            let mismatched = multimodal::ImageEditionInput {
+                sha256: "0".repeat(64),
+                ..pin.clone()
+            };
+            assert_eq!(
+                send(vec![mismatched]).await.err().unwrap().code,
+                "integrity_error"
+            );
+            assert!(host.replay("p", "s", 0, None).unwrap().events.is_empty());
+
+            let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+            let started = host
+                .send_with_images(
+                    "p".into(),
+                    "s".into(),
+                    "Describe the image.".into(),
+                    Some(vec![pin]),
+                    move |_, event| {
+                        tx.send(event.clone()).unwrap();
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(events.recv().await.unwrap().kind, "run.started");
+            let attached = events.recv().await.unwrap();
+            assert_eq!(attached.kind, "run.images_attached");
+            assert_eq!(attached.run_id, started.run_id);
+            assert_eq!(
+                attached.payload,
+                json!({"images": [{
+                    "name": "sample.png", "version": 1, "sha256": image.sha256,
+                    "mimeType": image.mime_type, "width": 32, "height": 32,
+                }]})
+            );
+            loop {
+                let event = events.recv().await.unwrap();
+                if event.kind == "run.completed" {
+                    break;
+                }
+                assert!(
+                    !matches!(event.kind.as_str(), "run.failed" | "run.cancelled"),
+                    "{:?}",
+                    event.payload
+                );
+            }
+            let replay = host.replay("p", "s", 0, None).unwrap();
+            assert_eq!(replay.events[1], attached);
+            assert!(!serde_json::to_string(&replay.events)
+                .unwrap()
+                .contains(image.base64_data()));
+            assert!(
+                !serde_json::to_string(&host.store.journal().history("s").unwrap())
+                    .unwrap()
+                    .contains(image.base64_data())
+            );
+        })
+        .await
+        .unwrap();
+    });
+    fixture.join().unwrap();
+}
+
+#[test]
 fn replay_keeps_its_first_high_water_when_a_session_continues() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("private/workspace.sqlite");

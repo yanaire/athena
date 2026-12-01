@@ -1,12 +1,21 @@
 use std::{net::IpAddr, time::Duration};
 
 use async_trait::async_trait;
-use athena_core::{EngineError, Message, ModelDelta, ModelRequest, Provider, Role, TurnEnd};
+use athena_core::{
+    EngineError, ImagePart, Message, ModelDelta, ModelRequest, Provider, ProviderRunState, Role,
+    TurnEnd,
+};
 use reqwest::{header, Client, Method, RequestBuilder, Response, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{reasoning, stream::ChatStream, ReasoningEffort};
+use crate::{
+    image::{self, ImageRequest},
+    network, reasoning,
+    secret::Output,
+    stream::ChatStream,
+    ReasoningEffort,
+};
 
 const MAX_REQUEST: usize = 2 << 20;
 const MAX_METADATA: usize = 2 << 20;
@@ -62,7 +71,9 @@ struct Thinking {
 }
 
 fn transport(err: reqwest::Error) -> EngineError {
-    if err.is_timeout() {
+    if let Some(error) = network::proxy_transport_error(&err) {
+        error
+    } else if err.is_timeout() {
         EngineError::new("provider_timeout", "Ollama request timed out")
     } else {
         EngineError::new("provider_connection", "Ollama connection failed")
@@ -154,11 +165,7 @@ impl Ollama {
         {
             return Err(invalid());
         }
-        let http = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(4))
-            .timeout(Duration::from_secs(120))
+        let http = crate::vendor::client_builder()?
             .build()
             .map_err(transport)?;
         Ok(Self {
@@ -197,7 +204,9 @@ impl Ollama {
                 response = build().send().await.map_err(transport)?;
             }
         }
-        if response.status().is_success() {
+        if let Some(error) = network::proxy_response_error(&response) {
+            Err(error)
+        } else if response.status().is_success() {
             Ok(response)
         } else {
             Err(status_error(response.status()))
@@ -261,7 +270,7 @@ impl Ollama {
             token_usage: completion,
             tools: completion && info.capabilities.iter().any(|s| s == "tools"),
             structured_output: false,
-            image_input: false,
+            image_input: completion && info.capabilities.iter().any(|s| s == "vision"),
             reasoning_effort: false,
             reasoning_efforts: vec![],
             cost_tracking: false,
@@ -297,7 +306,7 @@ impl Ollama {
     }
 }
 
-fn wire_message(message: &Message) -> Value {
+fn wire_message(message: &Message, images: &[ImagePart]) -> Value {
     let role = match message.role {
         Role::System => "system",
         Role::User => "user",
@@ -305,6 +314,12 @@ fn wire_message(message: &Message) -> Value {
         Role::Tool => "tool",
     };
     let mut value = json!({"role":role, "content":message.content});
+    if !images.is_empty() {
+        value["images"] = json!(images
+            .iter()
+            .map(|image| image.base64_data())
+            .collect::<Vec<_>>());
+    }
     if !message.tool_calls.is_empty() {
         value["tool_calls"] = message.tool_calls.iter().enumerate().map(|(index, call)| {
             json!({"id":call.id, "function":{"index":index, "name":call.name, "arguments":call.arguments}})
@@ -330,14 +345,40 @@ impl Provider for Ollama {
         request: &ModelRequest,
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
-        let caps = self.capabilities(&request.model).await?;
+        self.stream_with_images(request, &[], emit).await
+    }
+
+    async fn stream_with_images_in_run(
+        &self,
+        request: &ModelRequest,
+        images: &[ImagePart],
+        _state: &mut ProviderRunState,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
+        let request = ImageRequest::new(request, images)?;
+        let has_images = !images.is_empty();
+        let caps = self.capabilities(&request.model).await.map_err(|error| {
+            if has_images && matches!(error.code, "provider_not_found" | "unsupported_model") {
+                image::unsupported()
+            } else {
+                error
+            }
+        })?;
+        if has_images && !caps.image_input {
+            return Err(image::unsupported());
+        }
         if !caps.streaming || (!request.tools.is_empty() && !caps.tools) {
             return Err(EngineError::new(
                 "unsupported_capability",
                 "Model did not advertise the requested Ollama capabilities",
             ));
         }
-        let messages: Vec<_> = request.messages.iter().map(wire_message).collect();
+        let messages: Vec<_> = request
+            .messages
+            .iter()
+            .enumerate()
+            .map(|(index, message)| wire_message(message, request.parts(index)))
+            .collect();
         let mut body = json!({
             "model": request.model,
             "messages": messages,
@@ -359,7 +400,7 @@ impl Provider for Ollama {
         }
         let bytes = serde_json::to_vec(&body)
             .map_err(|_| EngineError::new("provider_request", "Invalid chat request"))?;
-        if bytes.len() > MAX_REQUEST {
+        if bytes.len() > image::request_byte_limit(images, MAX_REQUEST) {
             return Err(EngineError::new(
                 "provider_limit",
                 "Chat request exceeded byte limit",
@@ -378,9 +419,70 @@ impl Provider for Ollama {
             .filter(|message| message.role == Role::Assistant)
             .count();
         let mut stream = ChatStream::new(assistant_turn);
+        let mut output = Output::new(None, images);
+        let mut text = |ModelDelta::Text(fragment)| output.text(fragment, emit);
         while let Some(chunk) = response.chunk().await.map_err(transport)? {
-            stream.push(&chunk, emit)?;
+            stream.push(&chunk, &mut text)?;
         }
-        stream.finish(emit)
+        let turn = stream.finish(&mut text)?;
+        output.finish(&turn, emit)?;
+        Ok(turn)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vendor_fixture::{fixture, image, model, response};
+
+    #[tokio::test]
+    async fn requires_exact_show_vision_signal_before_posting_images() {
+        let (origin, server) = fixture(vec![
+            response(
+                "200 OK",
+                "application/json",
+                json!({"capabilities":["completion","Vision","vision-preview"]}).to_string(),
+            ),
+            response(
+                "200 OK",
+                "application/json",
+                json!({"capabilities":["completion","vision"]}).to_string(),
+            ),
+            response(
+                "200 OK",
+                "application/x-ndjson",
+                String::from(
+                    "{\"message\":{\"role\":\"assistant\",\"content\":\"Four.\"},\"done\":true}\n",
+                ),
+            ),
+        ]);
+        let provider = Ollama::new(&origin).unwrap();
+        let image = image();
+        let images = std::slice::from_ref(&image);
+        let mut request = model("plain");
+        request.tools.clear();
+        let error = provider
+            .stream_with_images(&request, images, &mut |_| Ok(()))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "unsupported_capability");
+        request.model = "vision-local".into();
+        provider
+            .stream_with_images(&request, images, &mut |_| Ok(()))
+            .await
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0].line, "POST /api/show HTTP/1.1");
+        assert_eq!(requests[0].body, json!({"model":"plain"}));
+        assert_eq!(requests[1].body, json!({"model":"vision-local"}));
+        assert_eq!(requests[2].line, "POST /api/chat HTTP/1.1");
+        assert_eq!(
+            requests[2].body["messages"][0],
+            json!({"role":"system","content":"Guide"})
+        );
+        assert_eq!(
+            requests[2].body["messages"][1],
+            json!({"role":"user","content":"What is twice two?","images":[image.base64_data()]})
+        );
     }
 }

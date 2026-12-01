@@ -1,6 +1,9 @@
 //! Explicit, bounded searches against the named provider's official endpoint.
 //! A location supplied by a record is metadata. Retrieval never follows it.
-use athena_core::EngineError;
+use athena_core::{network::NetworkPolicy, EngineError};
+use athena_providers::network::{
+    build_client_builder, proxy_response_error, proxy_transport_error,
+};
 use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,10 +24,8 @@ fn malformed() -> EngineError {
     )
 }
 fn client() -> Result<Client> {
-    Client::builder()
+    build_client_builder(&NetworkPolicy::from_env()?)?
         .user_agent("AthenaResearch/0.1 (https://github.com/yanaire/athena)")
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(25))
         .build()
         .map_err(|_| malformed())
@@ -75,10 +76,13 @@ pub struct Credentials<'a> {
 }
 
 async fn bytes(request: RequestBuilder) -> Result<Vec<u8>> {
-    let mut response = request
-        .send()
-        .await
-        .map_err(|_| error("discovery_transport", "Literature service was unreachable."))?;
+    let mut response = request.send().await.map_err(|cause| {
+        proxy_transport_error(&cause)
+            .unwrap_or_else(|| error("discovery_transport", "Literature service was unreachable."))
+    })?;
+    if let Some(error) = proxy_response_error(&response) {
+        return Err(error);
+    }
     if !response.status().is_success() {
         return Err(error(
             match response.status().as_u16() {
