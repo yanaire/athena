@@ -87,7 +87,7 @@ fn info(store: &DesktopStore, project: &str, plugin: &'static Plugin) -> Result<
     let (state, diagnostic, environment) = if !plugin.supported() {
         (
             PluginState::Unsupported,
-            "The platform process policy is unavailable.".into(),
+            unsupported_platform_diagnostic(std::env::consts::OS).into(),
             None,
         )
     } else {
@@ -127,6 +127,14 @@ fn info(store: &DesktopStore, project: &str, plugin: &'static Plugin) -> Result<
         policy,
         environment,
     })
+}
+
+fn unsupported_platform_diagnostic(platform: &str) -> &'static str {
+    if platform == "windows" {
+        "The engineering plugin SDK's OS process isolation is unsupported on Windows."
+    } else {
+        "The platform process policy is unavailable."
+    }
 }
 
 pub fn list(store: &DesktopStore, project: &str, query: Option<&str>) -> Result<Vec<PluginInfo>> {
@@ -450,4 +458,117 @@ pub async fn execute(
 fn tool_result(result: &ExecutionResult) -> serde_json::Value {
     json!({"executionId":result.execution_id,"status":result.status,"data":result.structured_content,
         "files":result.files,"verification":result.verification,"errorCode":result.error_code})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_catalog_reports_unsupported_isolation() {
+        assert!(unsupported_platform_diagnostic("windows").contains("unsupported on Windows"));
+        if cfg!(windows) {
+            assert!(plugins::list().all(|plugin| !plugin.supported()));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires ngspice and the platform's engineering process policy"]
+    async fn approved_execution_publishes_only_verified_surfaces() {
+        use athena_core::engineering::{Invocation, SurfaceKind};
+
+        let executable = std::env::var_os("ATHENA_TEST_NGSPICE").expect("ngspice test binary");
+        let root = tempfile::tempdir().unwrap();
+        let store =
+            DesktopStore::open(&root.path().join("private/workspace.sqlite"), None).unwrap();
+        store.create_project("p", "Project").unwrap();
+        store.create_session("p", "s", "Session").unwrap();
+        let cancel = CancellationToken::new();
+        let plugin = install(
+            &store,
+            "p",
+            "ngspice",
+            InstallSource::Executable(std::path::Path::new(&executable)),
+            &cancel,
+        )
+        .await
+        .unwrap()
+        .manifest
+        .plugin;
+        configure(&store, "p", &plugin, 0, true).unwrap();
+        let request = || ExecutionRequest {
+            project_id: "p".into(),
+            session_id: "s".into(),
+            run_id: "engineering-fixture".into(),
+            bot_id: None,
+            invocation: Invocation {
+                plugin: plugin.clone(),
+                tool_id: "rc_analysis".into(),
+                parameters: json!({"resistanceOhms":1000.0,"capacitanceFarads":1e-6}),
+                inputs: vec![],
+                timeout_ms: Some(10_000),
+                idempotency_key: "fixture".into(),
+            },
+        };
+        let prepared = || match prepare(&store, request()).unwrap() {
+            Preparation::Approval(prepared) => *prepared,
+            Preparation::Recorded(_) => panic!("Unexpected prior execution"),
+        };
+        assert_eq!(
+            execute(&store, prepared(), Approval("0".repeat(64)), &cancel)
+                .await
+                .unwrap_err()
+                .code,
+            "engineering_approval_changed"
+        );
+        assert!(store.engineering_executions("p", "s").unwrap().is_empty());
+        let prepared = prepared();
+        let preview = prepared.preview();
+        assert_eq!(preview.request.invocation.plugin, plugin);
+        assert_eq!(preview.timeout_ms, 10_000);
+        assert!(preview.inputs.is_empty());
+        assert!(preview
+            .environment
+            .process_policy
+            .starts_with("fixed_arguments_"));
+        assert_eq!(prepared.result.status, ExecutionStatus::ApprovalRequired);
+        let approval = prepared.approve();
+        store
+            .journal()
+            .begin_run("s", "engineering-fixture", "Test engineering execution")
+            .unwrap();
+        let result = execute(&store, prepared, approval, &cancel).await.unwrap();
+        assert_eq!(
+            result.status,
+            ExecutionStatus::Completed,
+            "{:?} {:?}",
+            result.error_code,
+            result.verification
+        );
+        assert_eq!(
+            result
+                .surfaces
+                .iter()
+                .map(|surface| surface.kind)
+                .collect::<Vec<_>>(),
+            [
+                SurfaceKind::Circuit,
+                SurfaceKind::ScientificSignal,
+                SurfaceKind::DataTable,
+                SurfaceKind::Circuit,
+                SurfaceKind::Json,
+            ]
+        );
+        assert!(result.verification.iter().all(|check| check.passed));
+        for surface in &result.surfaces {
+            let (receipt, _) = store
+                .publication("p", &surface.artifact.name, surface.artifact.version)
+                .unwrap();
+            assert_eq!(receipt, surface.artifact);
+        }
+        let log = serde_json::to_value(result.log.as_ref().unwrap()).unwrap();
+        assert_eq!(log.as_object().unwrap().len(), 3);
+        assert!(tool_result(&result).get("log").is_none());
+    }
 }

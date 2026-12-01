@@ -22,6 +22,14 @@ pub struct VerifiedPart {
     pub report: Value,
 }
 
+pub fn process_policy(platform: &str) -> &'static str {
+    if platform == "windows" {
+        "Fixed script and restricted environment. OS process isolation is unsupported on Windows."
+    } else {
+        "Fixed script and restricted environment. This adapter runs without OS process isolation."
+    }
+}
+
 fn failure() -> EngineError {
     EngineError::new(
         "freecad_invalid_result",
@@ -152,7 +160,8 @@ pub async fn create_block(
     let document = load("AthenaBlock.FCStd")?;
     let step = load("AthenaBlock.step")?;
     let report = json!({"format":"athena-freecad-block-v1","dimensionsMm":block,"verification":verified,
-        "documentSha256":digest(&document),"stepSha256":digest(&step),"operation":"author_and_reopen"});
+        "documentSha256":digest(&document),"stepSha256":digest(&step),"operation":"author_and_reopen",
+        "processPolicy":process_policy(std::env::consts::OS)});
     Ok(VerifiedPart {
         document,
         step,
@@ -163,6 +172,14 @@ pub async fn create_block(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_freecad_script_discloses_windows_process_isolation() {
+        assert!(process_policy("windows").contains("isolation is unsupported on Windows"));
+        for platform in ["macos", "linux"] {
+            assert!(process_policy(platform).contains("without OS process isolation"));
+        }
+    }
 
     #[tokio::test]
     async fn approval_and_geometry_precede_process_access() {
