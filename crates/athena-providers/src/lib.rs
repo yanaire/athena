@@ -1,10 +1,13 @@
 //! Rust adapters for the provider-neutral Athena conversation protocol.
 
 mod anthropic;
+mod attached_images;
 mod configured;
 mod event_stream;
 mod gemini;
+mod image;
 mod mistral;
+pub mod network;
 mod ollama;
 mod openai_compatible;
 mod reasoning;
@@ -18,6 +21,7 @@ mod vendor;
 mod vendor_fixture;
 
 pub use anthropic::Anthropic;
+pub use attached_images::WithRunImages;
 pub use configured::{desktop_provider, ConfiguredProvider, ProviderCapabilities, ProviderKind};
 pub use gemini::Gemini;
 pub use ollama::{ModelCapabilities, Ollama};

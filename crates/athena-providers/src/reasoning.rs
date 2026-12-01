@@ -129,9 +129,17 @@ pub(crate) fn openai_capabilities(
         "gpt-5" | "gpt-5-mini" | "gpt-5-nano" => (&[Minimal, Low, Medium, High], true, None),
         "o3" | "o4-mini" => (&[Low, Medium, High], true, None),
         "gpt-4.1" | "gpt-4.1-mini" | "gpt-4.1-nano" | "gpt-4o" | "gpt-4o-mini" => (&[], true, None),
-        _ => return,
+        _ => {
+            // https://developers.openai.com/api/docs/models/gpt-5.6-luna
+            if model == "gpt-5.6-luna" {
+                caps.attest_image_input();
+            }
+            return;
+        }
     };
     caps.attest_tools(tools);
     caps.adapter.set_reasoning_efforts(levels.to_vec());
     caps.adapter.model_context_window = context;
+    // https://developers.openai.com/api/docs/models/all
+    caps.attest_image_input();
 }

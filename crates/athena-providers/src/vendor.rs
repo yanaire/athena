@@ -1,13 +1,19 @@
 use std::time::Duration;
 
-use athena_core::{EngineError, ModelDelta};
+use athena_core::{network::NetworkPolicy, EngineError, ModelDelta};
 use reqwest::{header, Client, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::event_stream::EventStream;
+use crate::{event_stream::EventStream, network};
 
 const MAX_BODY: usize = 2 << 20;
+
+pub(crate) fn client_builder() -> Result<reqwest::ClientBuilder, EngineError> {
+    Ok(network::build_client_builder(&NetworkPolicy::from_env()?)?
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(120)))
+}
 
 #[derive(Clone)]
 pub(crate) struct Vendor {
@@ -57,12 +63,7 @@ impl Vendor {
         }
         let base = Url::parse(base)
             .map_err(|_| EngineError::new("invalid_endpoint", "Invalid provider endpoint."))?;
-        let mut builder = Client::builder()
-            .default_headers(headers)
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(4))
-            .timeout(Duration::from_secs(120));
+        let mut builder = client_builder()?.default_headers(headers);
         if !cfg!(test) {
             builder = builder.https_only(true);
         }
@@ -97,6 +98,9 @@ impl Vendor {
         let response = crate::retry::send(request)
             .await
             .map_err(|error| transport(self.name, error))?;
+        if let Some(error) = network::proxy_response_error(&response) {
+            return Err(error);
+        }
         let status = response.status();
         if !status.is_success() {
             let code = match status {
@@ -141,10 +145,11 @@ impl Vendor {
         &self,
         route: &str,
         body: &Value,
+        images: &[athena_core::ImagePart],
         mut event: impl FnMut(&[u8]) -> Result<bool, EngineError> + Send,
     ) -> Result<(), EngineError> {
         let bytes = serde_json::to_vec(body).map_err(|_| invalid_request())?;
-        if bytes.len() > MAX_BODY {
+        if bytes.len() > crate::image::request_byte_limit(images, MAX_BODY) {
             return Err(EngineError::new(
                 "provider_limit",
                 "Provider request exceeded byte limit.",
@@ -234,7 +239,9 @@ pub(crate) fn emit_text(
 }
 
 fn transport(name: &str, error: reqwest::Error) -> EngineError {
-    if error.is_timeout() {
+    if let Some(error) = network::proxy_transport_error(&error) {
+        error
+    } else if error.is_timeout() {
         EngineError::new("provider_timeout", format!("{name} request timed out."))
     } else {
         EngineError::new("provider_connection", format!("{name} connection failed."))

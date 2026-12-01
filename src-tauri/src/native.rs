@@ -29,6 +29,7 @@ pub(crate) mod browser;
 pub(crate) mod engineering;
 pub(crate) mod extensions;
 pub(crate) mod knowledge;
+mod multimodal;
 pub(crate) mod provider_settings;
 pub(crate) mod publications;
 pub(crate) mod research_api;
@@ -93,6 +94,10 @@ struct Reservation {
 enum RunTarget {
     Chief {
         prompt: String,
+    },
+    ChiefWithImages {
+        prompt: String,
+        images: multimodal::RunImages,
     },
     Engineering {
         prompt: String,
@@ -387,11 +392,24 @@ impl NativeHost {
         })
     }
 
+    #[cfg(test)]
     async fn send(
         self: &Arc<Self>,
         project: String,
         session: String,
         prompt: String,
+        emit: impl FnMut(&str, &Event) + Send + 'static,
+    ) -> Result<Started> {
+        self.send_with_images(project, session, prompt, None, emit)
+            .await
+    }
+
+    async fn send_with_images(
+        self: &Arc<Self>,
+        project: String,
+        session: String,
+        prompt: String,
+        image_editions: Option<Vec<multimodal::ImageEditionInput>>,
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
         self.store.require_session_lead(&project, &session, None)?;
@@ -406,9 +424,21 @@ impl NativeHost {
         }
         limits.tools_enabled = selected.tools
             && (route.legacy_unbound_model() || route.model_tools(&selected.model).await?);
+        let images = multimodal::load(
+            self,
+            &route.provider,
+            &selected.model,
+            &project,
+            image_editions,
+        )
+        .await?;
         route.prepare_model(&selected).await?;
         let reservation =
             self.reserve_for_provider(&route, &session, 1, Some((&project, &selected)))?;
+        let target = match images {
+            Some(images) => RunTarget::ChiefWithImages { prompt, images },
+            None => RunTarget::Chief { prompt },
+        };
         self.start_run(
             project,
             reservation,
@@ -416,7 +446,7 @@ impl NativeHost {
                 route,
                 model: selected.model,
                 limits,
-                target: RunTarget::Chief { prompt },
+                target,
             },
             emit,
         )
@@ -437,14 +467,42 @@ impl NativeHost {
             let mut last_emitted = 0;
             let mut terminal_emitted = false;
             let session = &reservation.session;
+            let images = match &spec.target {
+                RunTarget::ChiefWithImages { images, .. } => Some(images),
+                _ => None,
+            };
             let on_event = |event: &Event| {
                 last_emitted = event.seq;
                 match event.kind.as_str() {
                     "run.started" => {
+                        let recorded = images
+                            .map(|images| {
+                                host.store.journal().record_event(
+                                    session,
+                                    &event.run_id,
+                                    "run.images_attached",
+                                    &images.metadata,
+                                )
+                            })
+                            .transpose();
+                        if recorded.is_err() {
+                            reservation.cancel.cancel();
+                        }
                         if let Some(tx) = reply.take() {
-                            let _ = tx.send(Ok(Started {
-                                run_id: event.run_id.clone(),
-                            }));
+                            let _ = tx.send(
+                                recorded
+                                    .as_ref()
+                                    .map(|_| Started {
+                                        run_id: event.run_id.clone(),
+                                    })
+                                    .map_err(Clone::clone),
+                            );
+                        }
+                        if let Ok(Some(attached)) = recorded {
+                            emit(&project, event);
+                            last_emitted = attached.seq;
+                            emit(&project, &attached);
+                            return;
                         }
                     }
                     "run.completed" | "run.failed" | "run.cancelled" => {
@@ -456,11 +514,15 @@ impl NativeHost {
                 emit(&project, event);
             };
             let result = match &spec.target {
-                RunTarget::Chief { prompt } => {
+                RunTarget::Chief { prompt } | RunTarget::ChiefWithImages { prompt, .. } => {
+                    let provider = spec.route.provider.adapter();
+                    let attached = images.map(|images| {
+                        athena_providers::WithRunImages::new(provider, &images.parts)
+                    });
                     run_project(
                         &host.store,
                         &project,
-                        spec.route.provider.adapter(),
+                        attached.as_ref().map_or(provider, |provider| provider),
                         RunInput {
                             session,
                             run: &reservation.run,
@@ -559,7 +621,9 @@ impl NativeHost {
                 let task = match &spec.target {
                     RunTarget::Bot { task } => Some(task),
                     RunTarget::Team { lead_task, .. } => lead_task.as_ref(),
-                    RunTarget::Chief { .. } | RunTarget::Engineering { .. } => None,
+                    RunTarget::Chief { .. }
+                    | RunTarget::ChiefWithImages { .. }
+                    | RunTarget::Engineering { .. } => None,
                 };
                 if let Some(task) = task {
                     if let Err(error) = host
@@ -759,9 +823,16 @@ pub async fn native_send(
     project_id: String,
     session_id: String,
     prompt: String,
+    image_editions: Option<Vec<multimodal::ImageEditionInput>>,
 ) -> Result<Started> {
     host(&app)?
-        .send(project_id, session_id, prompt, emit_to_native(app))
+        .send_with_images(
+            project_id,
+            session_id,
+            prompt,
+            image_editions,
+            emit_to_native(app),
+        )
         .await
 }
 

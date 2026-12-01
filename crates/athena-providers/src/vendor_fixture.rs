@@ -1,4 +1,6 @@
-use athena_core::{Message, ModelRequest, Role, ToolCall, ToolDefinition};
+use athena_core::{
+    image::normalize_image, ImagePart, Message, ModelRequest, Role, ToolCall, ToolDefinition,
+};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -87,6 +89,11 @@ pub(crate) fn model(model: &str) -> ModelRequest {
             parameters: json!({"type":"object","properties":{"value":{"type":"number"}}}),
         }],
     }
+}
+
+pub(crate) fn image() -> ImagePart {
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x02\0\0\0\x01\x08\x02\0\0\0{@\xe8\xdd\0\0\0\x0fIDATx\x9cc\xf8\xcf\xc0\xc0P\xff\x1f\0\x07\xfe\x02~\xa9\x08\xcbg\0\0\0\0IEND\xaeB\x60\x82";
+    normalize_image(png).unwrap().into_image_part()
 }
 
 pub(crate) fn history(request: &mut ModelRequest, call: ToolCall) {

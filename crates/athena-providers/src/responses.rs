@@ -4,13 +4,14 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use async_trait::async_trait;
 use athena_core::{
-    public_text::PublicText, EngineError, Message, ModelDelta, ModelRequest, Provider,
+    public_text::PublicText, EngineError, ImagePart, ModelDelta, ModelRequest, Provider,
     ProviderRunState, Role, ToolCall, TurnEnd, Usage,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
+    image::{self, ImageRequest},
     reasoning,
     secret::{self, Output},
     vendor::{check_model, emit_text, invalid_request, invalid_stream, Vendor},
@@ -81,7 +82,7 @@ struct Continuations {
 
 struct PrivateTurn {
     model: String,
-    prefix: Vec<Message>,
+    prefix: [u8; 32],
     calls: Vec<ToolCall>,
     assistant_text: String,
     items: Vec<Value>,
@@ -91,7 +92,7 @@ struct PrivateTurn {
 impl Continuations {
     fn record(
         &mut self,
-        request: &ModelRequest,
+        request: &ImageRequest<'_>,
         calls: &[ToolCall],
         assistant_text: String,
         items: Vec<Value>,
@@ -114,7 +115,7 @@ impl Continuations {
         self.bytes += bytes;
         self.turns.push_back(PrivateTurn {
             model: request.model.clone(),
-            prefix: request.messages.clone(),
+            prefix: request.prefix_fingerprint(request.messages.len())?,
             calls: calls.to_vec(),
             assistant_text,
             items,
@@ -130,13 +131,14 @@ impl Continuations {
 }
 
 fn request_body(
-    request: &ModelRequest,
+    request: &ImageRequest<'_>,
     continuations: &Continuations,
     token: Option<&str>,
 ) -> Result<Value, EngineError> {
     let mut input = Vec::new();
     let mut pending = HashSet::<&str>::new();
     for (index, message) in request.messages.iter().enumerate() {
+        let images = request.parts(index);
         if message.role == Role::Tool {
             let id = message
                 .tool_call_id
@@ -163,9 +165,10 @@ fn request_body(
                 }
             }
             if !message.tool_calls.is_empty() {
+                let prefix = request.prefix_fingerprint(index)?;
                 if let Some(turn) = continuations.turns.iter().rev().find(|turn| {
                     turn.model == request.model
-                        && turn.prefix == request.messages[..index]
+                        && turn.prefix == prefix
                         && turn.calls == message.tool_calls
                         && turn.assistant_text == message.content
                 }) {
@@ -189,7 +192,19 @@ fn request_body(
             } else {
                 "user"
             };
-            input.push(json!({"role":role,"content":message.content}));
+            let content = if images.is_empty() {
+                json!(message.content)
+            } else {
+                let mut parts = Vec::new();
+                if !message.content.is_empty() {
+                    parts.push(json!({"type":"input_text","text":message.content}));
+                }
+                parts.extend(images.iter().map(|image| {
+                    json!({"type":"input_image","image_url":image.to_data_url(),"detail":"auto"})
+                }));
+                parts.into()
+            };
+            input.push(json!({"role":role,"content":content}));
         }
     }
     if !pending.is_empty() {
@@ -234,8 +249,23 @@ impl Provider for OpenAiResponses {
         state: &mut ProviderRunState,
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
+        self.stream_with_images_in_run(request, &[], state, emit)
+            .await
+    }
+
+    async fn stream_with_images_in_run(
+        &self,
+        request: &ModelRequest,
+        images: &[ImagePart],
+        state: &mut ProviderRunState,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
         check_model(&request.model)?;
         secret::check(&request.model, self.vendor.token())?;
+        let request = &ImageRequest::new(request, images)?;
+        if !images.is_empty() && !self.capabilities(&request.model)?.adapter.image_input {
+            return Err(image::unsupported());
+        }
         let turns = state.state::<Continuations>()?;
         let token = self.vendor.token();
         let mut body = request_body(request, turns, token)?;
@@ -250,9 +280,9 @@ impl Provider for OpenAiResponses {
         let mut events = Events::default();
         let mut text = String::new();
         let mut filter = PublicText::default();
-        let mut output = Output::new(self.vendor.token());
+        let mut output = Output::new(token, images);
         self.vendor
-            .sse("v1/responses", &body, |bytes| {
+            .sse("v1/responses", &body, images, |bytes| {
                 events.accept(
                     bytes,
                     &mut |ModelDelta::Text(fragment)| {
@@ -264,9 +294,11 @@ impl Provider for OpenAiResponses {
             })
             .await?;
         let (turn, items) = events.terminal.ok_or_else(invalid_stream)?;
+        if !turn.tool_calls.is_empty() {
+            output.check_values(&items)?;
+        }
         output.finish(&turn, emit)?;
         if !turn.tool_calls.is_empty() {
-            secret::check_values(&items, token)?;
             turns.record(request, &turn.tool_calls, text, items)?;
         }
         Ok(turn)
@@ -684,6 +716,7 @@ impl Events {
 mod tests {
     use super::*;
     use crate::vendor_fixture::{event, fixture, history, model, response};
+    use athena_core::Message;
     use std::{
         io::{Read, Write},
         sync::mpsc,
@@ -749,6 +782,48 @@ mod tests {
         json!({"type":"response.completed","response":{"id":"resp_fixture","status":"completed","output":items,
             "usage":{"input_tokens":input,"output_tokens":output,"total_tokens":input+output,
             "input_tokens_details":{"cached_tokens":5},"output_tokens_details":{"reasoning_tokens":3}}}})
+    }
+
+    #[tokio::test]
+    async fn sends_responses_input_image_and_masks_reflected_http_error_body() {
+        let image = crate::vendor_fixture::image();
+        let (origin, server) = fixture(vec![response(
+            "400 Bad Request",
+            "application/json",
+            json!({"error":{"message":image.to_data_url()}}).to_string(),
+        )]);
+        let provider = OpenAiResponses::connect(&origin, "fixture-token").unwrap();
+        assert!(
+            provider
+                .capabilities("gpt-4.1")
+                .unwrap()
+                .adapter
+                .image_input
+        );
+        assert!(
+            !provider
+                .capabilities("gpt-4.1-unknown")
+                .unwrap()
+                .adapter
+                .image_input
+        );
+        let error = provider
+            .stream_with_images(&model("gpt-4.1"), std::slice::from_ref(&image), &mut |_| {
+                panic!("unexpected delta")
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "provider_rejected");
+        assert!(!format!("{error:?}").contains(image.base64_data()));
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0].body["input"][0]["content"], "Guide");
+        assert_eq!(
+            requests[0].body["input"][1]["content"],
+            json!([
+                {"type":"input_text","text":"What is twice two?"},
+                {"type":"input_image","image_url":image.to_data_url(),"detail":"auto"}
+            ])
+        );
     }
 
     fn function() -> ([Value; 5], Value) {
@@ -900,10 +975,12 @@ mod tests {
         let mut other = request.clone();
         other.messages[1].content = "Unrelated conversation".to_owned();
         let cache = run_state.state::<Continuations>().unwrap();
-        assert!(!request_body(&other, cache, None)
-            .unwrap()
-            .to_string()
-            .contains("opaque-reasoning"));
+        assert!(
+            !request_body(&ImageRequest::new(&other, &[]).unwrap(), cache, None)
+                .unwrap()
+                .to_string()
+                .contains("opaque-reasoning")
+        );
     }
 
     #[tokio::test]
@@ -977,15 +1054,17 @@ mod tests {
         assert_ne!(cipher_a, cipher_b);
         let mut changed = a.clone();
         changed.messages[2].content = "Different public response.".into();
-        assert!(
-            !request_body(&changed, state_a.state::<Continuations>().unwrap(), None)
-                .unwrap()
-                .to_string()
-                .contains(&cipher_a)
-        );
+        assert!(!request_body(
+            &ImageRequest::new(&changed, &[]).unwrap(),
+            state_a.state::<Continuations>().unwrap(),
+            None
+        )
+        .unwrap()
+        .to_string()
+        .contains(&cipher_a));
         assert_eq!(
             request_body(
-                &a,
+                &ImageRequest::new(&a, &[]).unwrap(),
                 state_a.state::<Continuations>().unwrap(),
                 Some(&cipher_a)
             )
@@ -1090,9 +1169,13 @@ mod tests {
             .messages
             .push(Message::text(Role::Tool, "unassociated result"));
         assert_eq!(
-            request_body(&request, &Continuations::default(), None)
-                .unwrap_err()
-                .code,
+            request_body(
+                &ImageRequest::new(&request, &[]).unwrap(),
+                &Continuations::default(),
+                None
+            )
+            .unwrap_err()
+            .code,
             "provider_request"
         );
     }
