@@ -21,7 +21,10 @@ async function pinned(work, name, url, digest) {
   });
   if (prior && hash(prior) === digest) return destination;
   const temp = join(work, name);
-  execFileSync('curl', ['-fLsS', '--retry', '2', '--proto', '=https', '--connect-timeout', '15', '--max-time', '180', '-o', temp, url]);
+  // GitHub's release download can return proxy errors such as 618.
+  execFileSync('curl', ['-fLsS', '--retry', '3', '--retry-all-errors', '--retry-max-time', '180',
+    '--proto', '=https', '--connect-timeout', '15', '--max-time', '180',
+    '--header', 'Cache-Control: no-cache', '--output', temp, url]);
   if (hash(await readFile(temp)) !== digest) throw new Error(`Invalid upstream hash for ${name}`);
   await rename(temp, destination);
   return destination;
