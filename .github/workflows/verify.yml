@@ -218,15 +218,19 @@ jobs:
           ATHENA_PDF_SCREENSHOT: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence/native-entry/pdf-preview.png
         working-directory: athena-backend-handoff/athena-codex-ui
         run: |
-          node --test qa/native-engine-contract-test.cjs
+          node --test qa/native-engine-contract-test.cjs qa/naming-regression-test.cjs qa/surfaces-contract-test.cjs
           node qa/native-desktop-browser-test.mjs
           node qa/scoped-chat-browser-test.mjs
           node qa/native-pdf-browser-test.mjs
+          node qa/mcp-app-live-server-test.mjs qa/browser-evidence/mcp-app
+          node qa/native-engineering-surfaces-test.mjs qa/browser-evidence/engineering-surfaces
       - name: Exercise chat and workflow in Chromium
         working-directory: athena-backend-handoff/athena-codex-ui
         env:
           ATHENA_BROWSER_EVIDENCE: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence
-        run: node qa/chat-browser-test.mjs
+        run: |
+          node qa/chat-browser-test.mjs
+          node qa/surfaces-vertical-slice-test.mjs qa/browser-evidence/surfaces-vertical-slice
       - name: Preserve synthetic browser verification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
