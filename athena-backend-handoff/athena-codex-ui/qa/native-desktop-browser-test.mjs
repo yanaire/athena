@@ -1242,6 +1242,166 @@ try {
   await attachments.locator('canvas').waitFor({ state: 'visible' });
   assert.equal(await attachments.locator('img, .acm-chip-name a').count(), 0);
   assert.equal(await attachments.count(), 2);
+
+  const providerPage = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  const providerErrors = [];
+  providerPage.on('pageerror', error => providerErrors.push(error.message));
+  const fakeKey = 'fixture-key-do-not-display';
+  const candidate = { id: 'fixture-model', supportsTools: true, supportsReasoningLevel: true, supportsStructuredOutput: false,
+    supportsImageInput: false, contextWindow: 8192, reasoningLevels: ['low', 'high'] };
+  const providerProject = { id: 'settings-project', name: 'Provider settings test', model: null, modelTools: false, reasoningLevel: null };
+  let providerProfile = null, rejectKey = true;
+  const providerSnapshot = () => ({ engineKind: 'native', capabilities: { modelSelection: true, nativeProviderSettings: true },
+    providerId: providerProfile?.isActive ? providerProfile.adapterId : 'ollama',
+    activeProviderProfileId: providerProfile?.isActive ? providerProfile.id : null,
+    projects: [providerProject], selectedProjectId: providerProject.id, sessions: [], selectedSessionId: null });
+  await providerPage.exposeFunction('testProviderCommand', (command, args) => {
+    switch (command) {
+      case 'native_bootstrap': return providerSnapshot();
+      case 'native_list_models': return providerProfile?.isActive ? [candidate.id] : ['launcher-model'];
+      case 'native_provider_catalog': return [{ adapterId: 'openai-responses', displayName: 'OpenAI Responses', endpointMode: 'fixed',
+        defaultEndpoint: 'https://api.openai.com/v1/', apiKey: 'required', apiKeyEnvDefault: 'OPENAI_API_KEY',
+        oauthNote: 'Use an OpenAI Platform API key. Native ChatGPT or Codex account sign-in is unavailable.' }];
+      case 'native_list_provider_profiles': return providerProfile ? [providerProfile] : [];
+      case 'native_save_provider_profile': {
+        const { profile } = args;
+        assert.deepEqual(profile, { id: providerProfile?.id ?? null, revision: providerProfile?.revision ?? null,
+          displayName: providerProfile ? 'Renamed provider' : 'Fixture provider', adapterId: 'openai-responses',
+          endpoint: null, apiKeyOrigin: null, authMode: 'api_key', apiKeyEnv: null });
+        providerProfile = { defaultModel: null, reasoningLevel: null, isActive: false, hasCredential: false, credentialStatus: 'missing',
+          ...providerProfile, ...profile, id: 'provider-profile', revision: (profile.revision ?? 0) + 1 };
+        return providerProfile;
+      }
+      case 'native_test_provider_connection':
+      case 'native_discover_provider_models':
+        if (args.profileId === null) {
+          assert.equal(args.revision, null);
+          assert.ok(!providerProfile?.isActive);
+          return command === 'native_test_provider_connection' ? { modelCount: 0 } : [];
+        }
+        assert.deepEqual(args, { profileId: providerProfile.id, revision: providerProfile.revision });
+        assert.ok(providerProfile.hasCredential);
+        return command === 'native_test_provider_connection' ? { modelCount: 1 } : [candidate];
+      case 'native_set_provider_key':
+        assert.deepEqual(args, { profileId: providerProfile.id, revision: providerProfile.revision, apiKey: fakeKey, expiresAt: null });
+        if (rejectKey) { rejectKey = false; throw new Error(fakeKey); }
+        providerProfile.hasCredential = true;
+        providerProfile.credentialStatus = 'configured';
+        providerProfile.revision++;
+        return { revision: providerProfile.revision, hasCredential: true, credentialStatus: 'configured' };
+      case 'native_activate_provider_profile':
+        assert.deepEqual(args, { profileId: providerProfile.id, revision: providerProfile.revision });
+        providerProfile.isActive = true;
+        providerProfile.reasoningLevel = 'low';
+        providerProject.model = providerProfile.defaultModel = candidate.id;
+        providerProfile.revision++;
+        return providerSnapshot();
+      case 'native_select_provider_model':
+        assert.deepEqual(args, { profileId: providerProfile.id, revision: providerProfile.revision,
+          projectId: providerProject.id, model: candidate.id, reasoningLevel: 'high' });
+        providerProject.model = providerProfile.defaultModel = args.model;
+        providerProject.modelTools = true;
+        providerProject.reasoningLevel = args.reasoningLevel;
+        providerProfile.revision++;
+        return providerSnapshot();
+      case 'native_revoke_provider_key':
+        assert.deepEqual(args, { profileId: providerProfile.id, revision: providerProfile.revision });
+        providerProfile.hasCredential = false;
+        providerProfile.credentialStatus = 'revoked';
+        providerProfile.revision++;
+        throw { code: 'provider_credential_cleanup', message: 'Injected deletion failure after revocation.' };
+      case 'native_remove_provider_profile':
+        assert.deepEqual(args, { profileId: providerProfile.id, revision: providerProfile.revision });
+        providerProfile = null;
+        providerProject.model = null;
+        providerProject.reasoningLevel = null;
+        return providerSnapshot();
+      default: throw new Error('Unexpected provider settings command ' + command);
+    }
+  });
+  await providerPage.addInitScript(() => {
+    window.__TAURI__ = { core: { invoke: window.testProviderCommand }, event: { listen: async () => () => {} } };
+  });
+  await providerPage.goto(entry);
+  const providerTab = providerPage.getByRole('tab', { name: 'Models & connections' });
+  const settingsPicker = providerPage.getByRole('combobox', { name: 'Provider profile' });
+  const keyInput = providerPage.locator('[data-anp-key]');
+  const providerButton = name => providerPage.getByRole('button', { name, exact: true });
+  const providerStatus = text => providerPage.locator('.anp [role="status"]').getByText(text, { exact: true }).waitFor();
+  await providerButton('Settings').click();
+  await providerTab.click();
+  await providerPage.getByText('ollama · Active · No saved profiles', { exact: true }).waitFor();
+  await providerButton('Test connection').click();
+  await providerStatus('Connection succeeded. 0 models returned.');
+  await providerButton('Discover models').click();
+  await providerStatus('The provider returned no models.');
+  await providerButton('New profile').click();
+  await providerPage.getByText('Use an OpenAI Platform API key. Native ChatGPT or Codex account sign-in is unavailable.', { exact: true }).waitFor();
+  assert.equal(await providerPage.getByLabel('API base URL').isVisible(), false);
+  await providerPage.getByLabel('Profile name').fill('Fixture provider');
+  await providerButton('Save profile').click();
+  await providerStatus('Provider profile saved.');
+  assert.equal(await providerButton('Test connection').isDisabled(), true);
+  assert.equal(await keyInput.getAttribute('type'), 'password');
+  await keyInput.fill(fakeKey);
+  await providerPage.getByRole('tab', { name: 'Appearance & notifications' }).click();
+  await providerTab.click();
+  assert.equal(await keyInput.inputValue(), '');
+  await keyInput.fill(fakeKey);
+  await providerButton('Save key').click();
+  await providerPage.getByRole('alert').getByText(/could not save the key/).waitFor();
+  assert.equal(await keyInput.inputValue(), '');
+  assert.doesNotMatch(await providerPage.locator('.anp').textContent(), new RegExp(fakeKey));
+  await keyInput.fill(fakeKey);
+  await providerButton('Save key').click();
+  await providerStatus('API key saved.');
+  assert.equal(await keyInput.inputValue(), '');
+  assert.equal(await providerPage.evaluate(value => Object.values(localStorage).some(item => item.includes(value)), fakeKey), false);
+  await providerButton('Edit profile').click();
+  await providerPage.getByLabel('Profile name').fill('Renamed provider');
+  await providerButton('Save profile').click();
+  await providerStatus('Provider profile saved.');
+  await providerButton('Test connection').click();
+  await providerStatus('Connection succeeded. 1 model returned.');
+  await providerButton('Discover models').click();
+  await providerStatus('1 model discovered.');
+  assert.equal(await providerButton('Use for this project').isDisabled(), true);
+  await providerButton('Activate profile').click();
+  await providerStatus('Provider profile activated.');
+  await settingsPicker.selectOption('');
+  assert.equal(await providerButton('Discover models').isDisabled(), true);
+  await settingsPicker.selectOption('provider-profile');
+  await providerButton('Discover models').click();
+  await providerStatus('1 model discovered.');
+  const reasoning = providerPage.getByRole('combobox', { name: 'Reasoning level' });
+  assert.deepEqual(await reasoning.locator('option').allTextContents(), ['Provider default', 'low', 'high']);
+  assert.equal(await reasoning.inputValue(), '');
+  await reasoning.press('h');
+  assert.equal(await reasoning.inputValue(), 'high');
+  await reasoning.press('Tab');
+  assert.equal(await providerButton('Use for this project').evaluate(button => button === document.activeElement), true);
+  await providerPage.keyboard.press('Enter');
+  await providerStatus('Project model selected.');
+  await providerButton('Discover models').click();
+  await providerStatus('1 model discovered.');
+  assert.equal(await reasoning.inputValue(), 'high');
+  await capture(providerPage, 'provider-settings', providerPage.locator('.anp'));
+  await providerPage.setViewportSize({ width: 500, height: 800 });
+  await providerPage.emulateMedia({ colorScheme: 'dark' });
+  assert.ok(await providerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await providerButton('Revoke saved key').click();
+  assert.equal(providerProfile.hasCredential, true);
+  assert.equal(await providerButton('Confirm revocation').evaluate(button => button === document.activeElement), true);
+  await providerButton('Confirm revocation').click();
+  await providerPage.getByText('The provider change was saved. Athena will retry removing the old key file on restart.', { exact: true }).waitFor();
+  await providerPage.getByText('API key · Key revoked', { exact: true }).waitFor();
+  await providerButton('Remove profile').click();
+  await providerButton('Confirm removal').click();
+  await providerStatus('Provider profile removed.');
+  await providerPage.getByText('ollama · Active · No saved profiles', { exact: true }).waitFor();
+  assert.deepEqual(providerErrors, []);
+  await providerPage.close();
+
   if (evidence) {
     await writeFile(join(evidence, 'report.json'), JSON.stringify({
       source: 'native.html', host: 'controlled invoke/listen boundary in Chromium', browser: browser.version(),
@@ -1250,7 +1410,7 @@ try {
       captures
     }, null, 2) + '\n');
   }
-  console.log('Native desktop browser verified Team receipts, publications, research, measurement schedules, project skills, and read-only Pi archives.');
+  console.log('Native desktop browser verified provider settings, Team receipts, publications, research, measurement schedules, project skills, and read-only Pi archives.');
 } finally {
   await browser.close();
   await new Promise(resolve=>server.close(resolve));
