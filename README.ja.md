@@ -4,61 +4,71 @@
     <img src="assets/icon-light.png" width="112" height="112" alt="Athena">
   </picture>
   <h1>Athena</h1>
-  <p><strong>手元の環境で管理する AI 研究ワークスペース。</strong></p>
+  <p><strong>手元で管理する AI 研究ワークスペース。</strong></p>
   <p><a href="README.md">English</a> · <a href="README.ko.md">한국어</a> · <strong>日本語</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
 </div>
 
-Athena はモデルとのチャット、Research Bot、プロジェクト、研究成果を一つのデスクトップアプリにまとめます。Research Inspector の **Team**、**Flow**、**Results**、**Tools** で、委任したタスクや実行の流れを確認し、成果物をダウンロードできます。モデル、プラグイン、MCP、スキル、デバイスはワークスペースと Settings で管理します。リモートモデルを使うと、推論に必要な入力はプロバイダーに送られます。
+Athena v0.2.0 **Native Rust Developer Preview** は、Native Rust Engine を標準かつ唯一のデスクトップ実行環境として使用します。デスクトップに Pi SDK や Node.js サイドカー（`athena-node`）は含まれません。
 
-## ブラウザー版の実行デモ
+- **モデルとネットワーク。** OpenAI Chat Completions / Responses、Anthropic、Gemini、Azure、Ollama など15のアダプターに対応します。Credential Broker は OS のファイル権限で認証情報ファイルへのアクセスを制限します。マルチモーダル入力の画像処理はすべて Rust で行います。モデルプロバイダーと HTTP MCP はエンタープライズプロキシとカスタム CA 証明書に対応する共通ネットワークポリシーを使います。リモート推論の入力は選択したプロバイダーに送信されます。
+- **研究ワークフロー。** Research Bots に数値ミッションを委任し、Team で進行状況を追い、Research Inspector で測定値と引用を確認できます。原稿エディターで下書きを開き、PDF.js で PDF をプレビューできます。
+- **ツールとエンジニアリング。** MCP サーバーを stdio または Streamable HTTP で接続し、QuickJS と Python WASI Code Mode を実行して、Engineering Surfaces で結果を確認できます。[Engineering SDK](docs/engineering/README.md)
 
-![Athena が CSV と回路ファイルを処理し、ワークフローと保存済みの結果を表示する様子。](ui-evidence/recordings/athena-live-workflow.gif)
+## Native デスクトップワークスペース
 
-Linux で動作する Athena のブラウザーホストを録画しました。CSV と RC 回路の処理で平均 **19 mV**、時定数 **1 ms** を算出し、保存した統計をブラウザーからダウンロードしました。モデルの応答にはテスト用の応答を使用しました。[ブラウザー受け入れテスト](athena-backend-handoff/athena-codex-ui/qa/chat-browser-test.mjs)
+![合成 EMG 研究計画と記録された作業者・査読者の実行を表示する Native Research Inspector。](docs/integration/evidence/native-research-board.png)
+
+パッケージ済みの Native デスクトップフロントエンドを Chromium で動かし、制御された Tauri 応答で合成 EMG 研究の記録を表示した画面です。Research Inspector では研究計画、測定値、検証状況を確認できます。原稿エディターには引用した根拠とレビュー結果が表示され、PDF.js で生成済みの原稿 PDF を確認できます。[原稿エディターのキャプチャ](docs/integration/evidence/native-manuscript-editor.png) · [キャプチャの証拠](docs/integration/acceptance-report.md#browser-and-desktop-captures) · [インストール版の受け入れとベンチマーク](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [セキュリティとライセンスの確認](docs/release/v0.2.0-security-license-clearance.md)
 
 ## クイックスタート
 
-**Athena v0.2.0 開発者プレビュー**は公開準備中です。v0.0.1 にはソースアーカイブがあり、デスクトップインストーラーと各配布チャネルは公開待ちです。[GitHub Releases](https://github.com/yanaire/athena/releases) · [統合版の受け入れ記録](docs/integration/unified-engineering-release-acceptance.md)
+### オプション A — リリースインストーラーまたはランチャー
 
-M7 の Native Rust 候補は、Apple Silicon と Windows x64 で `npm run desktop:build:native` を使って個別にビルドできます。公開には、プロバイダー機能とワークスペース移行の同等性、実機インストール、再配布条件の確認が必要です。[M7 の進捗とビルド手順](docs/native-engine/m7-cutover.md)
+公開版 v0.2.0 Developer Preview は準備中です。公開後、GitHub Releases から Apple Silicon DMG または Windows x64 NSIS `-setup.exe` を選びます。既存の v0.0.1 リリースはソースアーカイブのみです。[GitHub Releases](https://github.com/yanaire/athena/releases)
 
-macOS または Linux で試すには、Node.js 24.22.3、Python 3、ストリーミングとツール呼び出しをサポートする OpenAI 互換サーバーが必要です。接続先とモデル ID は実際の値に置き換えてください。
+ランチャーとパッケージメタデータはリポジトリに準備されていますが、外部レジストリへの公開はこれからです。[配布手順](docs/desktop-distribution.md)
+
+| チャネル | 公開後のコマンド |
+| --- | --- |
+| npm または Bun | `npx @yanaire/athena` または `bunx @yanaire/athena`。Developer Preview タグを指定するには、パッケージ名の末尾に `@preview` を付けます。 |
+| Homebrew | `brew install --cask yanaire/tap/athena` |
+| WinGet | `winget install Yanaire.Athena` |
+
+### オプション B — ソースからビルド
+
+対象 OS で Node.js 24 以降、Python 3、Rust とプラットフォーム用ツールを用意します。macOS は Xcode Command Line Tools、Windows は Visual Studio C++ ビルドツールと Windows SDK が必要です。Apple Silicon では次を実行します。
 
 ```sh
-npm ci --ignore-scripts
-python3 athena-backend-handoff/athena-codex-ui/build.py
-ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
+npm ci --ignore-scripts && npm run desktop:build
+node scripts/check-macos-dmg.mjs
 ```
 
-<http://127.0.0.1:4317> を開き、**Settings → Models & connections** でモデルを選び、接続を確認してプロファイルを保存します。プロジェクトを開くか作成し、研究チャットを始めます。Windows PowerShell の手順と他のプロバイダーは[ソースからのインストール](docs/installation.md)と[モデルの設定](docs/model-providers.md)を参照してください。
+最初のコマンドで `Athena.app` をビルドし、次のコマンドでソースビルドの DMG を作成・確認します。Windows x64 では `npm ci --ignore-scripts` の後に `npm run desktop:build:windows` を実行します。Native CLI のヘルプは `cargo run -p athena-cli -- --help` で表示できます。
 
-## デスクトップのインストールと対応環境
+アプリを開き、**Settings → Models & connections** でワークスペースのモデルを設定して接続を確認します。
 
-| プラットフォーム | ソースからのビルド | 配布予定 |
-| --- | --- | --- |
-| macOS 13.5 以降 · Apple Silicon | `npm run desktop:build` | Apple Silicon 用 DMG |
-| Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
-| Linux | ブラウザーホストと開発テスト | インストーラー対象外 |
+## 対応プラットフォーム
 
-[ビルドの前提条件](docs/installation.md)を満たした実機でビルドします。macOS では `Athena.app` 全体を「アプリケーション」にコピーし、Finder、Launchpad、Spotlight のいずれかで開きます。Windows では生成された NSIS インストーラーを実行して、スタートメニューの **Athena** を開きます。.NET Framework 4.8 以降と WebView2 が必要です。公開配布物でのインストール、更新、削除はプラットフォームごとの検証が必要です。
-
-| 配布チャネル | 現在の状況 |
+| プラットフォーム | v0.2.0 デスクトップ配布 |
 | --- | --- |
-| npm / Bun | `@yanaire/athena` は公開待ち |
-| Homebrew | `yanaire/tap/athena` Cask は公開待ち |
-| WinGet | `Yanaire.Athena` は公開登録待ち |
-| GitHub Releases | v0.0.1 はソースのみ。デスクトップ版の公開後に対象のインストーラーと SHA-256 を確認できます。 |
+| macOS 13.5 以降 · Apple Silicon（ARM64） | DMG 対象。`npm run desktop:build` で `Athena.app` を作り、その後ローカル DMG を作成します。Intel Mac（x86_64）は非対応です。 |
+| Windows 10/11 x64 | NSIS `-setup.exe` 対象。`npm run desktop:build:windows` でビルドします。`.NET Framework 4.8` 以降と WebView2 が必要です。 |
+| Linux | Native CLI、Rust ワークスペーステスト、ブラウザー UI QA 用の開発環境。v0.2.0 のデスクトップインストーラーはありません。 |
 
-公開予定のランチャーの `athena doctor` は、対応環境とインストール状況を診断します。公開までは[ビルドの前提条件](docs/installation.md)と[既知の制限](docs/known-limitations.md)を参照してください。
+Windows では外部 Engineering SDK ソルバー向けの管理された子プロセス隔離は `unsupported` と報告されます。[Engineering 対応表](docs/engineering/support.md)
 
-### 初回起動、セキュリティ、データの保持
+### 初回起動とインストーラーの確認
 
-- **macOS.** 候補ビルドにはアドホック署名が付いており、Apple の公証は受けていません。Gatekeeper の警告が出たら配布元と SHA-256 を確認し、Apple の案内に従ってください。[Apple サポート](https://support.apple.com/ja-jp/102445)
-- **Windows.** 候補の NSIS インストーラーは未署名です。SmartScreen や Smart App Control が警告またはブロックする場合があります。発行元と公開済みの SHA-256 を確認してください。[Microsoft の案内](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
-- **更新と削除.** インストール時と同じ配布チャネルを使います。ソースビルドの場合、macOS ではアプリを入れ替えます。Windows では新しい NSIS インストーラーで更新し、「インストールされているアプリ」から削除できます。先にバックアップを取ってください。Pi の既定の保存先は `~/.athena/workspace` で、`ATHENA_DATA_DIR` で変更できます。Native Rust の保存先と指定したプロジェクトフォルダーも維持してください。[プライバシーとデータ](PRIVACY.md)
+macOS Developer Preview は **ad hoc 署名**で、Apple の公証を受けていません。Windows NSIS インストーラーは未署名です（Authenticode `NotSigned`）。**Gatekeeper と SmartScreen は有効のままにしてください。** インストーラーを開く前に SHA-256 を計算し、リリースの `SHA256SUMS.txt` と `release-manifest.json` の値を確認します。[配布手順](docs/desktop-distribution.md)
 
-## エンジニアリングプラグインと Surfaces
+## 既存ワークスペースの移行
 
-既定のエンジンは Pi です。Native Rust を選択すると Engineering SDK と付属の Surfaces を利用できます。[SDK ガイド](docs/engineering/README.md)の `athena-native plugin` コマンドでカタログを確認し、承認した CPython 3.12 または対応するローカル実行ファイルを使って指定バージョンをインストールし、プロジェクトで有効化します。実行ごとに入力と権限を確認して承認します。[対応表](docs/engineering/support.md)には Linux での実行結果、macOS の検証待ち項目、Windows で `unsupported` になるパックが記載されています。
+移行は任意で、元のワークスペースを保持します。既存データを検出すると、**Settings → Files & history** で計画を確認し、承認してからインポートできます。SQLite バックアップにはコミット済み WAL データが含まれます。認証情報や秘密を無断でコピーせず、プロバイダーへ再接続し、移行した権限は明示的に承認します。
 
-[開発](docs/development.md) · [既知の制限](docs/known-limitations.md) · [Apache-2.0 ライセンス](LICENSE) · [第三者の通知](THIRD_PARTY_NOTICES.md) · [公開前の確認項目](docs/oss-preview-status.md) · [配布の準備](docs/desktop-distribution.md)
+CLI では `athena-native migration` の `plan-workspace`、`import-workspace`、`verify-workspace` を使います。条件を満たすインポートは `rollback-workspace` で戻せます。[移行と復旧コマンド](docs/native-engine/migration-plan.md#review-and-import-a-legacy-workspace)
+
+## リリース証拠と通知
+
+- [インストール版の受け入れとベンチマーク](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [セキュリティとライセンスの確認](docs/release/v0.2.0-security-license-clearance.md)
+- [macOS ARM64 CycloneDX SBOM](docs/release/sbom/athena-0.2.0-aarch64-apple-darwin.cdx.json) · [Windows x64 CycloneDX SBOM](docs/release/sbom/athena-0.2.0-x86_64-pc-windows-msvc.cdx.json)
+- [第三者通知](THIRD_PARTY_NOTICES.md) · [Apache-2.0 ライセンス](LICENSE) · [プライバシーとデータ](PRIVACY.md)

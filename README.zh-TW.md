@@ -4,61 +4,71 @@
     <img src="assets/icon-light.png" width="112" height="112" alt="Athena">
   </picture>
   <h1>Athena</h1>
-  <p><strong>以本機工作區為核心的 AI 輔助研究工具。</strong></p>
+  <p><strong>以本機工作區為核心的 AI 研究工具。</strong></p>
   <p><a href="README.md">English</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <strong>繁體中文</strong> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
 </div>
 
-Athena 將模型對話、Research Bot、專案和研究成果集中在一個桌面應用程式中。可透過 Research Inspector 的 **Team**、**Flow**、**Results** 和 **Tools** 追蹤委派工作、檢視執行紀錄並下載成果。模型、外掛、MCP、技能和裝置可在工作區和 Settings 中管理。使用遠端模型時，推論所需的輸入會傳送給模型供應商。
+Athena v0.2.0 **Native Rust Developer Preview** 預設使用 Native Rust Engine 作為唯一的桌面執行環境。桌面版不包含 Pi SDK 或 Node.js 輔助程序（`athena-node`）。
 
-## 瀏覽器版執行示範
+- **模型與網路。** 提供 15 種介接器，包括 OpenAI Chat Completions 和 Responses、Anthropic、Gemini、Azure、Ollama 等。Credential Broker 透過作業系統檔案權限限制憑證檔案的存取。多模態影像輸入完全由 Rust 處理。模型供應商和 HTTP MCP 共用支援企業代理伺服器及自訂 CA 憑證的網路政策。遠端推論會將輸入傳送給所選供應商。
+- **研究流程。** 將數值任務委派給 Research Bots，在 Team 中追蹤進度，並在 Research Inspector 檢視測量值與引用。可在論文編輯器中查看草稿，並使用 PDF.js 預覽 PDF。
+- **工具與工程。** 透過 stdio 或 Streamable HTTP 連接 MCP 伺服器、執行 QuickJS 和 Python WASI Code Mode，並在 Engineering Surfaces 檢視工程結果。[Engineering SDK](docs/engineering/README.md)
 
-![Athena 接收 CSV 和電路檔案、執行計算，並在 Research Inspector 中顯示流程和儲存的結果。](ui-evidence/recordings/athena-live-workflow.gif)
+## Native 桌面工作區
 
-錄製自 Linux 上實際執行的 Athena 瀏覽器主機。CSV 和 RC 電路工具算出平均值 **19 mV**、時間常數 **1 ms**，儲存的統計檔案隨後由瀏覽器下載。錄製中使用了測試模型回應。[瀏覽器驗收測試](athena-backend-handoff/athena-codex-ui/qa/chat-browser-test.mjs)
+![Native Research Inspector 顯示合成 EMG 研究計畫和記錄的執行者、審查者工作。](docs/integration/evidence/native-research-board.png)
+
+畫面擷取自 Chromium 中執行的打包版 Native 桌面前端，並以受控的 Tauri 回應呈現合成 EMG 研究紀錄。Research Inspector 可查看研究計畫、量測資料與驗證狀態。論文編輯器顯示引用證據及審查結果，PDF.js 則可預覽產生的論文。[論文編輯器畫面](docs/integration/evidence/native-manuscript-editor.png) · [畫面證據](docs/integration/acceptance-report.md#browser-and-desktop-captures) · [已安裝應用程式驗收與基準](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [安全與授權審查](docs/release/v0.2.0-security-license-clearance.md)
 
 ## 快速開始
 
-**Athena v0.2.0 開發者預覽版**正在準備公開。現有 v0.0.1 提供原始碼壓縮檔，桌面安裝程式與下列發佈管道仍待公開。[GitHub Releases](https://github.com/yanaire/athena/releases) · [整合驗收紀錄](docs/integration/unified-engineering-release-acceptance.md)
+### 選項 A — 發佈版安裝程式或啟動器
 
-M7 原生 Rust 候選版本可在 Apple Silicon 和 Windows x64 上使用 `npm run desktop:build:native` 獨立建置。公開發佈前仍須驗證模型供應商與驗證功能、工作區移轉、實際安裝及再散布條件。[M7 進度與建置說明](docs/native-engine/m7-cutover.md)
+v0.2.0 Developer Preview 尚未公開發佈。發佈後，可從 GitHub Releases 選擇 Apple Silicon DMG 或 Windows x64 NSIS `-setup.exe`。現有 v0.0.1 僅提供原始碼壓縮檔。[GitHub Releases](https://github.com/yanaire/athena/releases)
 
-在 macOS 或 Linux 上執行此版本需要 Node.js 24.22.3、Python 3，以及支援串流與工具呼叫的 OpenAI 相容模型伺服器。請將端點和模型 ID 換成伺服器的實際設定。
+啟動器及其套件中繼資料已在儲存庫備妥，仍待發佈至外部套件登錄站。[發佈說明](docs/desktop-distribution.md)
+
+| 管道 | 發佈後的指令 |
+| --- | --- |
+| npm 或 Bun | `npx @yanaire/athena` 或 `bunx @yanaire/athena`。若要指定 Developer Preview 標籤，請在套件名稱後加上 `@preview`。 |
+| Homebrew | `brew install --cask yanaire/tap/athena` |
+| WinGet | `winget install Yanaire.Athena` |
+
+### 選項 B — 從原始碼建置
+
+請在目標作業系統準備 Node.js 24 或更新版本、Python 3、Rust 和平台工具。macOS 需要 Xcode Command Line Tools。Windows 需要 Visual Studio C++ 建置工具和 Windows SDK。在 Apple Silicon 上執行：
 
 ```sh
-npm ci --ignore-scripts
-python3 athena-backend-handoff/athena-codex-ui/build.py
-ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
+npm ci --ignore-scripts && npm run desktop:build
+node scripts/check-macos-dmg.mjs
 ```
 
-開啟 <http://127.0.0.1:4317>，在 **Settings → Models & connections** 選取模型、驗證連線並儲存設定檔，再開啟或建立專案以開始研究對話。Windows PowerShell 指令和其他模型的設定請見[原始碼安裝指南](docs/installation.md)與[模型指南](docs/model-providers.md)。
+第一個指令建置 `Athena.app`，第二個指令建立並驗證原始碼建置的 DMG。在 Windows x64 先執行 `npm ci --ignore-scripts`，再執行 `npm run desktop:build:windows`。執行 `cargo run -p athena-cli -- --help` 查看 Native CLI 說明。
 
-## 桌面安裝與平台支援
+開啟 Athena 後，在 **Settings → Models & connections** 設定並驗證工作區使用的模型。
 
-| 平台 | 從原始碼建置 | 預計提供的安裝檔 |
-| --- | --- | --- |
-| macOS 13.5 以上 · Apple Silicon | `npm run desktop:build` | Apple Silicon DMG |
-| Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
-| Linux | 瀏覽器主機與開發測試 | 無桌面安裝程式 |
+## 平台支援
 
-安裝[建置所需工具](docs/installation.md)後，在相同的目標平台上建置。在 macOS 上將完整的 `Athena.app` 複製到「應用程式」，再從 Finder、Launchpad 或 Spotlight 開啟。在 Windows 上執行產生的 NSIS 安裝程式，再從「開始」功能表開啟 **Athena**。Windows 需要 .NET Framework 4.8 以上與 WebView2。公開下載版的安裝、更新和解除安裝仍須逐一驗收。
-
-| 管道 | 目前狀態 |
+| 平台 | v0.2.0 桌面發佈 |
 | --- | --- |
-| npm 與 Bun | `@yanaire/athena` 尚待發佈 |
-| Homebrew | `yanaire/tap/athena` Cask 尚待發佈 |
-| WinGet | `Yanaire.Athena` 尚待公開登錄 |
-| GitHub Releases | v0.0.1 提供原始碼。桌面版公開後請選擇對應架構的安裝檔並核對 SHA-256。 |
+| macOS 13.5+ · Apple Silicon (ARM64) | DMG 目標。先用 `npm run desktop:build` 建置 `Athena.app`，再建立本機 DMG。不支援 Intel Mac（x86_64）。 |
+| Windows 10/11 x64 | NSIS `-setup.exe` 目標。使用 `npm run desktop:build:windows` 建置。需要 `.NET Framework 4.8` 以上版本與 WebView2。 |
+| Linux | 用於 Native CLI、Rust workspace 測試和瀏覽器 UI QA 的開發平台。v0.2.0 不提供桌面安裝程式。 |
 
-預計提供的 `athena doctor` 可檢查平台支援和安裝狀態。發佈前請參考[建置需求](docs/installation.md)和[已知限制](docs/known-limitations.md)。
+Windows 上外部 Engineering SDK 求解器的受管理子程序隔離回報為 `unsupported`。[Engineering 支援矩陣](docs/engineering/support.md)
 
-### 首次啟動、安全提示與資料保留
+### 首次啟動與安裝程式驗證
 
-- **macOS.** 候選版本採用臨時簽署（ad hoc），尚未取得 Apple 公證。Gatekeeper 若顯示警告，請先核對來源和 SHA-256，再參考 Apple 指引。[Apple 支援](https://support.apple.com/zh-tw/102445)
-- **Windows.** 候選 NSIS 安裝程式未簽署，SmartScreen 或 Smart App Control 可能發出警告或封鎖。請核對發佈者和已公布的 SHA-256。[Microsoft 指引](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
-- **更新與移除.** 使用原來的安裝管道。由原始碼建置的版本可在 macOS 替換應用程式，在 Windows 用新版 NSIS 更新並從「已安裝的應用程式」移除。請先備份工作區。Pi 預設使用 `~/.athena/workspace`，可透過 `ATHENA_DATA_DIR` 變更。請保留獨立的 Native Rust 工作區及自行選定的專案目錄，以保留對話、設定和研究成果。[隱私權與資料](PRIVACY.md)
+macOS Developer Preview 使用 **ad hoc 簽署**，未經 Apple 公證。Windows NSIS 安裝程式**未簽署**（Authenticode `NotSigned`）。請保持 **Gatekeeper 和 SmartScreen 開啟**。開啟安裝程式前，請計算 SHA-256，並與發佈版 `SHA256SUMS.txt` 和 `release-manifest.json` 中的摘要核對。[發佈說明](docs/desktop-distribution.md)
 
-## 工程外掛與 Surfaces
+## 移轉既有工作區
 
-Pi 是預設引擎。選用 Native Rust 引擎後即可使用 Engineering SDK 和內建 Surfaces。依照 [SDK 指南](docs/engineering/README.md)使用 `athena-native plugin` 瀏覽目錄，從經核准的 CPython 3.12 或支援的本機執行檔安裝指定版本的外掛，再於專案中啟用。每次執行前須檢查並核准請求。[支援表](docs/engineering/support.md)列出 Linux 實測範圍、macOS 待驗收項目，以及 Windows 上標示為 `unsupported` 的外掛套件。
+移轉為選擇性操作，會保留原工作區。Athena 偵測到舊資料後，**Settings → Files & history** 會提供移轉計畫供檢視與核准，之後才開始匯入。SQLite 備份包含已提交的 WAL 資料。憑證和秘密不會在未告知的情況下複製。請重新連接模型供應商，並明確核准移轉的權限。
 
-[開發文件](docs/development.md) · [已知限制](docs/known-limitations.md) · [Apache-2.0 授權](LICENSE) · [第三方聲明](THIRD_PARTY_NOTICES.md) · [發佈前檢查](docs/oss-preview-status.md) · [發佈準備](docs/desktop-distribution.md)
+CLI 使用 `athena-native migration` 下的 `plan-workspace`、`import-workspace`、`verify-workspace`。符合條件的匯入可用 `rollback-workspace` 復原。[移轉與復原指令](docs/native-engine/migration-plan.md#review-and-import-a-legacy-workspace)
+
+## 發佈證據與聲明
+
+- [已安裝應用程式驗收與基準](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [安全與授權審查](docs/release/v0.2.0-security-license-clearance.md)
+- [macOS ARM64 CycloneDX SBOM](docs/release/sbom/athena-0.2.0-aarch64-apple-darwin.cdx.json) · [Windows x64 CycloneDX SBOM](docs/release/sbom/athena-0.2.0-x86_64-pc-windows-msvc.cdx.json)
+- [第三方聲明](THIRD_PARTY_NOTICES.md) · [Apache-2.0 授權](LICENSE) · [隱私權與資料](PRIVACY.md)

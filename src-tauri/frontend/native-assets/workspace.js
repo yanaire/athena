@@ -3452,7 +3452,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             <section class="ast-panel" tabindex="0" id="ast-panel-general" role="tabpanel" aria-labelledby="ast-tab-general">
               <div class="ast-section-heading"><h2>General</h2><p>Make Athena work the way you do.</p></div>
               <div class="ast-setting-row">
-                <div class="ast-setting-copy"><h3>Language</h3><p>The interface language for this preview.</p></div>
+                <div class="ast-setting-copy"><h3>Language</h3><p>The interface language for Athena.</p></div>
                 <div class="ast-static-value">English <span class="ast-badge">Default</span></div>
               </div>
               <div class="ast-setting-row">
