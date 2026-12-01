@@ -44,14 +44,16 @@ fn show_workspace(app: &AppHandle, ready: sidecar::Ready) -> Result<()> {
     let window = app
         .get_webview_window("main")
         .context("Window was closed")?;
-    // WebKitGTK withholds Secure cookies from this numeric loopback HTTP
-    // origin. Keep the nonpersistent session and navigation scoped to the
-    // sidecar. See the transport check in docs/integration/acceptance-report.md.
+    // Official desktop targets (macOS WKWebView and Windows WebView2) treat
+    // loopback 127.0.0.1 as a trustworthy origin for Secure cookies prior to
+    // Phase 5 legacy sidecar removal (Linux is CLI/Chromium dev-CI only).
+    // Keep the nonpersistent session and navigation scoped to the sidecar.
     window.set_cookie(
         Cookie::build(("athena_desktop", ready.token.clone()))
             .domain("127.0.0.1")
             .path("/")
             .http_only(true)
+            .secure(true)
             .same_site(SameSite::Strict)
             .build(),
     )?;
@@ -67,6 +69,7 @@ fn show_workspace(app: &AppHandle, ready: sidecar::Ready) -> Result<()> {
                 && cookie.domain() == url.host_str()
                 && cookie.path() == Some("/")
                 && cookie.http_only() == Some(true)
+                && cookie.secure() == Some(true)
         }) {
             break;
         }
