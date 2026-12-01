@@ -1,0 +1,312 @@
+{
+  "schema_version": 1,
+  "captured_at_utc": "2026-11-30T09:56:35+00:00",
+  "revision_both_workers": "ec4c0250f5cffae2247100c90109a6536fffc254",
+  "platform": "macOS-27.2-arm64-arm-64bit",
+  "node": "v26.5.0",
+  "native_binary_sha256": "5fca70fa293741499a85e933fcb5fe4837cd95463ee1a8d4b9ac6bd6393370e7",
+  "legacy_worker_source_sha256": "578134905d37fc6cb81a6e47d986cf38d94c41b8a6eceb178328977fdb87a624",
+  "workload": {
+    "protocol": "2025-06-18",
+    "server": "athena-measurements",
+    "tool": "calculate_csv",
+    "arguments": {
+      "column": "voltage"
+    },
+    "input_utf8": "condition,voltage,aux\n\"baseline, quoted\",2,100\ntrial,4,200\nnegative,-4,300\nzero,0,400\npeak,8,500\nmissing,,600\ninvalid,text,700\nscientific,2e0,800\n",
+    "input_bytes": 146,
+    "input_sha256": "1cb2e6449079c65c09430bd250f1f69bf52f43f5f43605a42afd01e67f14b607",
+    "verified_full_output": {
+      "schemaVersion": 1,
+      "rowCount": 8,
+      "columns": [
+        "condition",
+        "voltage",
+        "aux"
+      ],
+      "statistics": [
+        {
+          "column": "voltage",
+          "count": 6,
+          "missing": 1,
+          "nonNumeric": 1,
+          "min": -4,
+          "max": 8,
+          "mean": 2
+        }
+      ]
+    }
+  },
+  "method": [
+    "Common Python stdio client and identical MCP requests. Fresh private staged CSV and fresh worker process per sample. One warmup per engine excluded, then serialized alternating pairs.",
+    "Launch to initialize includes worker startup. List and call each start before sending the complete JSON-RPC request and end when the full reply line is received. Launch to exit includes EOF shutdown and reaping.",
+    "Stage to verified starts before private directory creation and ends after worker exit, reading and validating the entire statistics.json, and matching its SHA-256 receipt. Temporary directory removal is outside the timer.",
+    "The parsed full output contract and tool schema match. Each worker attests its exact output bytes; JSON serialization can differ even when every field and number is equal.",
+    "This measures shipped worker processes through a common stdio client. Production host clients, grants, project publication, agent routing, model inference and model-selected tool overhead are outside this boundary. No model or network call was made.",
+    "Single machine, eight-row synthetic CSV, warm filesystem caches and mixed background system activity. These timings cannot establish larger-dataset or full host performance."
+  ],
+  "warmups_excluded": [
+    {
+      "engine": "native",
+      "launch_to_initialize_ms": 339.464,
+      "tools_list_ms": 0.128,
+      "tools_call_ms": 0.403,
+      "launch_to_exit_ms": 341.432,
+      "stage_to_verified_ms": 342.432,
+      "output_sha256": "e632b060187169fe95a29d3cc9c9af427df976f73f70a439fffd8bdf06b05238",
+      "output_bytes": 178
+    },
+    {
+      "engine": "legacy",
+      "launch_to_initialize_ms": 54.09,
+      "tools_list_ms": 0.075,
+      "tools_call_ms": 0.977,
+      "launch_to_exit_ms": 59.051,
+      "stage_to_verified_ms": 59.906,
+      "output_sha256": "b719421d6278bf8cf5f68d8ccc0e47c51b126efd44f51af4dded7534fbeb2853",
+      "output_bytes": 172
+    }
+  ],
+  "paired_trials": 8,
+  "medians_ms": {
+    "native": {
+      "launch_to_initialize_ms": 3.477,
+      "tools_list_ms": 0.031,
+      "tools_call_ms": 0.16,
+      "launch_to_exit_ms": 4.997,
+      "stage_to_verified_ms": 5.466
+    },
+    "legacy": {
+      "launch_to_initialize_ms": 33.472,
+      "tools_list_ms": 0.056,
+      "tools_call_ms": 0.73,
+      "launch_to_exit_ms": 38.189,
+      "stage_to_verified_ms": 38.752
+    }
+  },
+  "samples": [
+    {
+      "pair": 1,
+      "engine": "native",
+      "launch_to_initialize_ms": 4.617,
+      "tools_list_ms": 0.056,
+      "tools_call_ms": 0.288,
+      "launch_to_exit_ms": 6.384,
+      "stage_to_verified_ms": 7.052,
+      "output_sha256": "e632b060187169fe95a29d3cc9c9af427df976f73f70a439fffd8bdf06b05238",
+      "output_bytes": 178
+    },
+    {
+      "pair": 1,
+      "engine": "legacy",
+      "launch_to_initialize_ms": 37.501,
+      "tools_list_ms": 0.062,
+      "tools_call_ms": 0.811,
+      "launch_to_exit_ms": 42.257,
+      "stage_to_verified_ms": 43.067,
+      "output_sha256": "b719421d6278bf8cf5f68d8ccc0e47c51b126efd44f51af4dded7534fbeb2853",
+      "output_bytes": 172
+    },
+    {
+      "pair": 2,
+      "engine": "legacy",
+      "launch_to_initialize_ms": 34.823,
+      "tools_list_ms": 0.054,
+      "tools_call_ms": 0.692,
+      "launch_to_exit_ms": 39.46,
+      "stage_to_verified_ms": 40.071,
+      "output_sha256": "b719421d6278bf8cf5f68d8ccc0e47c51b126efd44f51af4dded7534fbeb2853",
+      "output_bytes": 172
+    },
+    {
+      "pair": 2,
+      "engine": "native",
+      "launch_to_initialize_ms": 3.654,
+      "tools_list_ms": 0.043,
+      "tools_call_ms": 0.197,
+      "launch_to_exit_ms": 5.275,
+      "stage_to_verified_ms": 5.825,
+      "output_sha256": "e632b060187169fe95a29d3cc9c9af427df976f73f70a439fffd8bdf06b05238",
+      "output_bytes": 178
+    },
+    {
+      "pair": 3,
+      "engine": "native",
+      "launch_to_initialize_ms": 3.429,
+      "tools_list_ms": 0.031,
+      "tools_call_ms": 0.161,
+      "launch_to_exit_ms": 4.976,
+      "stage_to_verified_ms": 5.455,
+      "output_sha256": "e632b060187169fe95a29d3cc9c9af427df976f73f70a439fffd8bdf06b05238",
+      "output_bytes": 178
+    },
+    {
+      "pair": 3,
+      "engine": "legacy",
+      "launch_to_initialize_ms": 32.713,
+      "tools_list_ms": 0.056,
+      "tools_call_ms": 0.717,
+      "launch_to_exit_ms": 37.085,
+      "stage_to_verified_ms": 37.618,
+      "output_sha256": "b719421d6278bf8cf5f68d8ccc0e47c51b126efd44f51af4dded7534fbeb2853",
+      "output_bytes": 172
+    },
+    {
+      "pair": 4,
+      "engine": "legacy",
+      "launch_to_initialize_ms": 32.772,
+      "tools_list_ms": 0.047,
+      "tools_call_ms": 0.732,
+      "launch_to_exit_ms": 37.267,
+      "stage_to_verified_ms": 37.826,
+      "output_sha256": "b719421d6278bf8cf5f68d8ccc0e47c51b126efd44f51af4dded7534fbeb2853",
+      "output_bytes": 172
+    },
+    {
+      "pair": 4,
+      "engine": "native",
+      "launch_to_initialize_ms": 3.442,
+      "tools_list_ms": 0.031,
+      "tools_call_ms": 0.158,
+      "launch_to_exit_ms": 4.965,
+      "stage_to_verified_ms": 5.403,
+      "output_sha256": "e632b060187169fe95a29d3cc9c9af427df976f73f70a439fffd8bdf06b05238",
+      "output_bytes": 178
+    },
+    {
+      "pair": 5,
+      "engine": "native",
+      "launch_to_initialize_ms": 3.223,
+      "tools_list_ms": 0.031,
+      "tools_call_ms": 0.138,
+      "launch_to_exit_ms": 4.726,
+      "stage_to_verified_ms": 5.22,
+      "output_sha256": "e632b060187169fe95a29d3cc9c9af427df976f73f70a439fffd8bdf06b05238",
+      "output_bytes": 178
+    },
+    {
+      "pair": 5,
+      "engine": "legacy",
+      "launch_to_initialize_ms": 33.169,
+      "tools_list_ms": 0.054,
+      "tools_call_ms": 0.723,
+      "launch_to_exit_ms": 37.865,
+      "stage_to_verified_ms": 38.409,
+      "output_sha256": "b719421d6278bf8cf5f68d8ccc0e47c51b126efd44f51af4dded7534fbeb2853",
+      "output_bytes": 172
+    },
+    {
+      "pair": 6,
+      "engine": "legacy",
+      "launch_to_initialize_ms": 33.776,
+      "tools_list_ms": 0.071,
+      "tools_call_ms": 0.785,
+      "launch_to_exit_ms": 38.513,
+      "stage_to_verified_ms": 39.096,
+      "output_sha256": "b719421d6278bf8cf5f68d8ccc0e47c51b126efd44f51af4dded7534fbeb2853",
+      "output_bytes": 172
+    },
+    {
+      "pair": 6,
+      "engine": "native",
+      "launch_to_initialize_ms": 3.512,
+      "tools_list_ms": 0.028,
+      "tools_call_ms": 0.134,
+      "launch_to_exit_ms": 5.017,
+      "stage_to_verified_ms": 5.477,
+      "output_sha256": "e632b060187169fe95a29d3cc9c9af427df976f73f70a439fffd8bdf06b05238",
+      "output_bytes": 178
+    },
+    {
+      "pair": 7,
+      "engine": "native",
+      "launch_to_initialize_ms": 3.075,
+      "tools_list_ms": 0.028,
+      "tools_call_ms": 0.143,
+      "launch_to_exit_ms": 4.589,
+      "stage_to_verified_ms": 5.019,
+      "output_sha256": "e632b060187169fe95a29d3cc9c9af427df976f73f70a439fffd8bdf06b05238",
+      "output_bytes": 178
+    },
+    {
+      "pair": 7,
+      "engine": "legacy",
+      "launch_to_initialize_ms": 32.123,
+      "tools_list_ms": 0.056,
+      "tools_call_ms": 0.729,
+      "launch_to_exit_ms": 36.808,
+      "stage_to_verified_ms": 37.338,
+      "output_sha256": "b719421d6278bf8cf5f68d8ccc0e47c51b126efd44f51af4dded7534fbeb2853",
+      "output_bytes": 172
+    },
+    {
+      "pair": 8,
+      "engine": "legacy",
+      "launch_to_initialize_ms": 36.328,
+      "tools_list_ms": 0.064,
+      "tools_call_ms": 0.767,
+      "launch_to_exit_ms": 41.034,
+      "stage_to_verified_ms": 41.531,
+      "output_sha256": "b719421d6278bf8cf5f68d8ccc0e47c51b126efd44f51af4dded7534fbeb2853",
+      "output_bytes": 172
+    },
+    {
+      "pair": 8,
+      "engine": "native",
+      "launch_to_initialize_ms": 3.844,
+      "tools_list_ms": 0.029,
+      "tools_call_ms": 0.162,
+      "launch_to_exit_ms": 5.398,
+      "stage_to_verified_ms": 5.941,
+      "output_sha256": "e632b060187169fe95a29d3cc9c9af427df976f73f70a439fffd8bdf06b05238",
+      "output_bytes": 178
+    }
+  ],
+  "output_encoding": {
+    "native": "min, max and mean serialized as -4.0, 8.0 and 2.0",
+    "legacy": "min, max and mean serialized as -4, 8 and 2",
+    "complete_parsed_output_equal": true,
+    "exact_own_output_sha256_verified_each_sample": true
+  },
+  "model_selected_tool_overhead": {
+    "status": "unmeasured_no_matching_legacy_builtin",
+    "matched_timing_ms": null,
+    "native_tool": {
+      "name": "descriptive_stats",
+      "sample_arguments": {
+        "values": [
+          2,
+          4,
+          6
+        ]
+      },
+      "outputs": [
+        "count",
+        "min",
+        "max",
+        "mean"
+      ]
+    },
+    "legacy_pi_version": "1.6.0",
+    "legacy_runtime_audit": {
+      "loadout_factory": "runtime/agent-tools.ts#createPiToolLoadout",
+      "mcp_registry": "runtime/mcp-registry.ts#builtins",
+      "loadouts_checked": 41,
+      "distinct_tool_names": 33,
+      "native_argument_schema_matches": [],
+      "standalone_tools": [
+        "read"
+      ],
+      "built_in_mcp_tools": [
+        "calculate_csv",
+        "calculate_rc_response"
+      ],
+      "csv_argument_fields": [
+        "fileId",
+        "column"
+      ],
+      "csv_result_artifact": "statistics.json"
+    },
+    "scope": "Actual registered TypeBox tool schemas inspected for standalone, parent, default child and eight defined worker roles across execution and research flags. External plugins and custom scripts were outside the builtin inventory. The legacy CSV builtin takes a granted file and column and produces a richer file-backed result. The common CSV worker timings above are a separate boundary."
+  }
+}

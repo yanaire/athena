@@ -1,0 +1,718 @@
+/* Phase 2: Collaborative Research Team & Research Inspector Styles
+ * Unified Light & Dark mode using Athena's semantic design tokens.
+ */
+
+/* --------------------------------------------------------------------------
+ * 1. Left Sidebar: Research Team
+ * -------------------------------------------------------------------------- */
+#athena-codex .ac-sidebar-team {
+  margin-bottom: 16px;
+}
+#athena-codex .art-team-heading {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 10.5px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+#athena-codex .art-bot-list {
+  display: grid;
+  gap: 2px;
+}
+#athena-codex .art-bot-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  text-align: left;
+  min-width: 0;
+  color: var(--ac-text);
+  transition: background 0.12s ease;
+}
+#athena-codex .art-bot-item:hover {
+  background: var(--ac-surface-hover);
+}
+#athena-codex .art-bot-item.art-bot-selected {
+  background: var(--ac-surface-active);
+}
+#athena-codex .art-bot-avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+#athena-codex .art-bot-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+#athena-codex .art-bot-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#athena-codex .art-bot-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.3;
+}
+#athena-codex .art-bot-copy strong {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ac-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#athena-codex .art-bot-copy small {
+  font-size: 10.5px;
+  color: var(--ac-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#athena-codex .art-bot-copy small[data-art-state="working"] {
+  color: var(--ac-status-run);
+  font-weight: 500;
+}
+#athena-codex .art-bot-copy small[data-art-state="stopped"] {
+  color: var(--ac-status-err);
+}
+#athena-codex .art-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ac-status-run);
+  flex: none;
+  margin-left: auto;
+  animation: ac-dot-pulse 1.3s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  #athena-codex .art-live-dot { animation: none; }
+}
+
+/* --------------------------------------------------------------------------
+ * 2. Header: Execution Mode Switcher
+ * -------------------------------------------------------------------------- */
+#athena-codex .ac-mode-switcher {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+#athena-codex .ac-mode-switcher + .ac-panel-toggle {
+  margin-left: 6px;
+}
+#athena-codex .art-mode-select {
+  height: 30px;
+  padding: 0 24px 0 10px;
+  border: 1px solid var(--ac-line);
+  border-radius: 7px;
+  background: var(--ac-surface-subtle);
+  color: var(--ac-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#athena-codex .art-mode-select:hover {
+  background: var(--ac-surface-hover);
+  border-color: var(--ac-border);
+}
+
+/* --------------------------------------------------------------------------
+ * 3. Center Chat: Direct Bot Focus Banner, Speaker Header & @ Trigger
+ * -------------------------------------------------------------------------- */
+#athena-codex .ac-bot-direct-banner {
+  flex: none;
+  padding: 10px max(24px, calc((100% - 760px) / 2));
+  border-bottom: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+}
+#athena-codex .art-direct-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#athena-codex .art-direct-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+#athena-codex .art-direct-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+#athena-codex .art-direct-copy small {
+  font-size: 11px;
+  color: var(--ac-muted);
+  line-height: 1.45;
+}
+#athena-codex .art-direct-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+#athena-codex .art-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 1px solid var(--ac-border);
+  border-radius: 6px;
+  background: var(--ac-button-bg);
+  color: var(--ac-text);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+#athena-codex .art-chip-btn:hover {
+  background: var(--ac-button-hover);
+}
+#athena-codex .art-chip-btn svg {
+  width: 13px;
+  height: 13px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .ac-speaker-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ac-text);
+  margin-bottom: 6px;
+}
+#athena-codex .ac-speaker-avatar {
+  display: inline-flex;
+  align-items: center;
+}
+#athena-codex .ac-speaker-role {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ac-muted);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ac-surface-subtle);
+  border: 1px solid var(--ac-line);
+}
+
+#athena-codex .acm-at-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ac-muted);
+  flex: none;
+}
+#athena-codex .acm-at-trigger:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+
+/* --------------------------------------------------------------------------
+ * 4. Right Side View: 4-Tab Research Inspector & Fullscreen Expand
+ * -------------------------------------------------------------------------- */
+#athena-codex .ac-panel-heading {
+  gap: 6px;
+  padding: 0 10px 0 12px;
+}
+#athena-codex .ac-inspector-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+#athena-codex .ac-inspector-tabs button {
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ac-muted);
+  white-space: nowrap;
+}
+#athena-codex .ac-inspector-tabs button:hover {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+#athena-codex .ac-inspector-tabs button[aria-pressed="true"] {
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+  font-weight: 600;
+}
+#athena-codex .ac-panel-expand {
+  flex: none;
+  margin-left: 2px;
+}
+
+/* Expanded Fullscreen Inspector Mode */
+#athena-codex[data-panel-open="true"][data-panel-expanded="true"] .ac-workspace {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+#athena-codex[data-panel-open="true"][data-panel-expanded="true"] .ac-conversation {
+  display: none;
+}
+#athena-codex[data-panel-open="true"][data-panel-expanded="true"] .ac-research-panel {
+  position: relative;
+  width: 100%;
+  border-left: 0;
+  box-shadow: none;
+}
+
+/* Inspector Slots (Team & Tools) */
+#athena-codex .ac-inspector-slot {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#athena-codex .art-inspector-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 16px 24px;
+  display: grid;
+  align-content: start;
+  gap: 18px;
+}
+#athena-codex .art-inspector-section {
+  display: grid;
+  gap: 10px;
+}
+#athena-codex .art-inspector-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+#athena-codex .art-inspector-head h2 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+#athena-codex .art-inspector-head p {
+  font-size: 11px;
+  color: var(--ac-muted);
+  margin-top: 2px;
+}
+#athena-codex .art-inspector-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ac-line);
+}
+#athena-codex .art-inspector-subhead h3 {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+#athena-codex .art-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ac-accent);
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+#athena-codex .art-link-btn:hover {
+  background: var(--ac-surface-hover);
+}
+#athena-codex .art-link-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Team Participant Cards */
+#athena-codex .art-team-cards {
+  display: grid;
+  gap: 6px;
+}
+#athena-codex .art-team-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--ac-line);
+  border-radius: 9px;
+  background: var(--ac-surface-subtle);
+  text-align: left;
+}
+#athena-codex .art-team-card:hover {
+  background: var(--ac-surface-hover);
+}
+#athena-codex .art-team-card.art-bot-selected {
+  border-color: var(--ac-accent);
+  background: var(--ac-surface-active);
+}
+#athena-codex .art-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+  background: var(--ac-status-idle-bg);
+  color: var(--ac-status-idle);
+}
+#athena-codex .art-status-pill[data-state="working"],
+#athena-codex .art-status-pill[data-tone="run"] {
+  background: var(--ac-status-run-bg);
+  color: var(--ac-status-run);
+}
+#athena-codex .art-status-pill[data-state="done"],
+#athena-codex .art-status-pill[data-tone="ok"] {
+  background: var(--ac-status-ok-bg);
+  color: var(--ac-status-ok);
+}
+#athena-codex .art-status-pill[data-state="stopped"],
+#athena-codex .art-status-pill[data-tone="err"] {
+  background: var(--ac-status-err-bg);
+  color: var(--ac-status-err);
+}
+#athena-codex .art-status-pill[data-tone="warn"] {
+  background: var(--ac-status-warn-bg);
+  color: var(--ac-status-warn);
+}
+
+/* Collaboration Feed & Inline File Pills */
+#athena-codex .art-collab-list {
+  display: grid;
+  gap: 6px;
+}
+#athena-codex .art-collab-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  background: var(--ac-surface-subtle);
+}
+#athena-codex .art-collab-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+#athena-codex .art-collab-copy strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+#athena-codex .art-collab-copy > span {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#athena-codex .art-inline-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+#athena-codex .art-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--ac-border);
+  border-radius: 5px;
+  background: var(--ac-button-bg);
+  color: var(--ac-text);
+  font-size: 10.5px;
+}
+#athena-codex .art-file-pill:hover {
+  background: var(--ac-button-hover);
+}
+#athena-codex .art-file-pill svg {
+  width: 11px;
+  height: 11px;
+  color: var(--ac-muted);
+}
+#athena-codex .art-empty-note,
+#athena-codex .art-mini-meta {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ac-muted);
+}
+#athena-codex .art-approval-list {
+  display: grid;
+  gap: 8px;
+}
+#athena-codex .art-approval-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--ac-border);
+  border-left: 3px solid var(--ac-status-warn);
+  border-radius: 8px;
+  background: var(--ac-surface-subtle);
+}
+#athena-codex .art-approval-card strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+#athena-codex .art-approval-card p {
+  font-size: 11px;
+  color: var(--ac-muted);
+  margin-top: 2px;
+}
+
+/* Tools Directory Grid */
+#athena-codex .art-tools-grid {
+  display: grid;
+  gap: 7px;
+}
+#athena-codex .art-tool-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 11px;
+  border: 1px solid var(--ac-line);
+  border-radius: 9px;
+  background: var(--ac-surface-subtle);
+  text-align: left;
+  color: var(--ac-text);
+}
+#athena-codex .art-tool-card:hover:not(:disabled) {
+  background: var(--ac-surface-hover);
+  border-color: var(--ac-border);
+}
+#athena-codex .art-tool-card:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+#athena-codex .art-tool-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface);
+  color: var(--ac-muted);
+  flex: none;
+}
+#athena-codex .art-tool-icon svg {
+  width: 15px;
+  height: 15px;
+}
+#athena-codex .art-tool-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+#athena-codex .art-tool-copy strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+#athena-codex .art-tool-copy small {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ac-muted);
+}
+#athena-codex .art-tool-card > svg {
+  width: 13px;
+  height: 13px;
+  color: var(--ac-muted);
+  flex: none;
+  margin-top: 2px;
+}
+
+/* Create Bot Dialog Form */
+#athena-codex .art-bot-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+#athena-codex .art-bot-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+#athena-codex .art-bot-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ac-muted);
+}
+#athena-codex .art-bot-form input,
+#athena-codex .art-bot-form select,
+#athena-codex .art-bot-form textarea {
+  margin-top: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ac-input-border);
+  background: var(--ac-input-bg);
+  color: var(--ac-text);
+  font: inherit;
+  font-size: 12.5px;
+}
+#athena-codex .art-studio-lead {
+  font-size: 11.5px;
+  color: var(--ac-muted);
+  margin: 0 0 6px;
+}
+#athena-codex .art-form-note {
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ac-muted);
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+}
+#athena-codex .art-form-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+#athena-codex .art-danger-link {
+  color: var(--ac-status-err);
+}
+#athena-codex .art-preset-tag,
+#athena-codex .art-scope-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-muted);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+#athena-codex .art-bot-detail {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  display: grid;
+  gap: 10px;
+}
+#athena-codex .art-bot-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#athena-codex .art-bot-detail-head > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+#athena-codex .art-bot-detail-head strong {
+  font-size: 12.5px;
+  color: var(--ac-text);
+}
+#athena-codex .art-bot-detail-head small {
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+#athena-codex .art-bot-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  margin: 0;
+}
+#athena-codex .art-bot-meta dt {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ac-muted);
+}
+#athena-codex .art-bot-meta dd {
+  margin: 1px 0 0;
+  font-size: 11.5px;
+  color: var(--ac-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#athena-codex .art-bot-instructions {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--ac-line);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ac-text-secondary, var(--ac-muted));
+  white-space: pre-wrap;
+}
+
+#athena-codex #ac-research-panel[data-side-view="team"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="tools"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="hyra"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="surface"] #ac-flow-nav,
+#athena-codex #ac-research-panel[data-side-view="knowledge"] #ac-flow-nav {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  #athena-codex .art-mode-select { max-width: max(105px, 30vw); }
+  #athena-codex .ac-side-picker span { display: none; }
+  #athena-codex .art-bot-grid-2 { grid-template-columns: 1fr; }
+}
+
+#athena-codex .ac-mode-switcher[hidden],
+#athena-codex .ac-research-context[hidden],
+#athena-codex .ac-research-context button[hidden] { display: none; }
+#athena-codex .ac-research-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--ac-line);
+}
+#athena-codex .ac-research-context button {
+  background: var(--ac-surface-subtle);
+  border: 1px solid var(--ac-line);
+  border-radius: 6px;
+  color: var(--ac-text);
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}

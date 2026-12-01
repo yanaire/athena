@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS run_actors (
+    run TEXT PRIMARY KEY REFERENCES runs(run),
+    bot TEXT NOT NULL,
+    task TEXT NOT NULL UNIQUE
+) STRICT;

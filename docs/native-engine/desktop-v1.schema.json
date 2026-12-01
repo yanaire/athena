@@ -1,0 +1,488 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DesktopPayload",
+  "description": "Any of the typed wire payloads sent at bootstrap, admission, streaming or replay.",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Snapshot"
+    },
+    {
+      "$ref": "#/$defs/LiveEvent"
+    },
+    {
+      "$ref": "#/$defs/Started"
+    },
+    {
+      "$ref": "#/$defs/ReplayPage"
+    }
+  ],
+  "$defs": {
+    "EngineKind": {
+      "type": "string",
+      "enum": [
+        "native"
+      ]
+    },
+    "Event": {
+      "type": "object",
+      "properties": {
+        "bot_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": true,
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seq": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "task_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 1,
+          "minimum": 1
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "run_id",
+        "bot_id",
+        "task_id",
+        "seq",
+        "kind",
+        "payload"
+      ]
+    },
+    "LiveEvent": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/Event"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "event"
+      ]
+    },
+    "NativeCapabilities": {
+      "type": "object",
+      "properties": {
+        "attachmentImport": {
+          "type": "boolean"
+        },
+        "bot_direct": {
+          "type": "boolean"
+        },
+        "bot_registry": {
+          "type": "boolean"
+        },
+        "cancellation": {
+          "type": "boolean"
+        },
+        "citationVerification": {
+          "type": "boolean"
+        },
+        "code_mode": {
+          "type": "boolean"
+        },
+        "descriptiveStats": {
+          "type": "boolean"
+        },
+        "emgAnalysis": {
+          "type": "boolean"
+        },
+        "engineeringRuns": {
+          "type": "boolean"
+        },
+        "extensions": {
+          "type": "boolean"
+        },
+        "figurePreview": {
+          "type": "boolean"
+        },
+        "measurementScheduling": {
+          "type": "boolean"
+        },
+        "mention_routing": {
+          "type": "boolean"
+        },
+        "modelSelection": {
+          "type": "boolean"
+        },
+        "numericMission": {
+          "type": "boolean"
+        },
+        "paperDiscovery": {
+          "type": "boolean"
+        },
+        "paperExport": {
+          "type": "boolean"
+        },
+        "paperWriting": {
+          "type": "boolean"
+        },
+        "pdfPreview": {
+          "type": "boolean"
+        },
+        "projects": {
+          "type": "boolean"
+        },
+        "publicPdfAcquisition": {
+          "type": "boolean"
+        },
+        "publications": {
+          "type": "boolean"
+        },
+        "reminderManagement": {
+          "type": "boolean"
+        },
+        "replay": {
+          "type": "boolean"
+        },
+        "researchBoard": {
+          "type": "boolean"
+        },
+        "researchKnowledge": {
+          "type": "boolean"
+        },
+        "scheduledReminders": {
+          "type": "boolean"
+        },
+        "scopedRouting": {
+          "type": "boolean"
+        },
+        "sessions": {
+          "type": "boolean"
+        },
+        "streaming": {
+          "type": "boolean"
+        },
+        "system_web_links": {
+          "type": "boolean"
+        },
+        "team_mode": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "scopedRouting",
+        "engineeringRuns",
+        "attachmentImport",
+        "emgAnalysis",
+        "numericMission",
+        "paperWriting",
+        "paperExport",
+        "pdfPreview",
+        "figurePreview",
+        "publicPdfAcquisition",
+        "code_mode",
+        "researchKnowledge",
+        "projects",
+        "sessions",
+        "modelSelection",
+        "streaming",
+        "replay",
+        "cancellation",
+        "descriptiveStats",
+        "scheduledReminders",
+        "reminderManagement",
+        "measurementScheduling",
+        "bot_registry",
+        "bot_direct",
+        "team_mode",
+        "extensions",
+        "mention_routing",
+        "paperDiscovery",
+        "researchBoard",
+        "citationVerification",
+        "publications",
+        "system_web_links"
+      ]
+    },
+    "PiArchiveBranch": {
+      "type": "object",
+      "properties": {
+        "leafSha256": {
+          "type": "string"
+        },
+        "messages": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "ordinal": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "ordinal",
+        "leafSha256",
+        "messages"
+      ]
+    },
+    "PiArchiveEntry": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/PiArchiveRole"
+        },
+        "seq": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sourceEntrySha256": {
+          "type": "string"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PiStopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "sourceEntrySha256",
+        "role",
+        "text",
+        "timestamp",
+        "stopReason"
+      ]
+    },
+    "PiArchivePage": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/PiArchiveBranch"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PiArchiveEntry"
+          }
+        },
+        "highWater": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "sourceSessionSha256": {
+          "type": "string"
+        },
+        "sourceSha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "readOnly",
+        "sourceSessionSha256",
+        "sourceSha256",
+        "branch",
+        "highWater",
+        "entries"
+      ]
+    },
+    "PiArchiveRole": {
+      "type": "string",
+      "enum": [
+        "user",
+        "assistant"
+      ]
+    },
+    "PiStopReason": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "stop",
+        "length",
+        "toolUse",
+        "error",
+        "aborted",
+        "deferred"
+      ]
+    },
+    "Project": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modelTools": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "model",
+        "modelTools"
+      ]
+    },
+    "ReplayPage": {
+      "type": "object",
+      "properties": {
+        "archive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PiArchivePage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Event"
+          }
+        },
+        "highWater": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "events",
+        "highWater"
+      ]
+    },
+    "Session": {
+      "type": "object",
+      "properties": {
+        "botId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "name"
+      ]
+    },
+    "Snapshot": {
+      "type": "object",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/NativeCapabilities"
+        },
+        "engineKind": {
+          "$ref": "#/$defs/EngineKind"
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Project"
+          }
+        },
+        "providerId": {
+          "type": "string"
+        },
+        "selectedProjectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selectedSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Session"
+          }
+        }
+      },
+      "required": [
+        "providerId",
+        "engineKind",
+        "capabilities",
+        "projects",
+        "sessions",
+        "selectedProjectId",
+        "selectedSessionId"
+      ]
+    },
+    "Started": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId"
+      ]
+    }
+  }
+}

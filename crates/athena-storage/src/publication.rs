@@ -1,0 +1,324 @@
+//! Immutable project editions. Payload and receipt are committed together.
+use crate::{sql_error, DesktopStore, Result};
+pub use athena_core::engineering::Receipt;
+use athena_core::EngineError;
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS native_publications (
+    project TEXT NOT NULL REFERENCES desktop_projects(id),
+    name TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>0),
+    media_type TEXT NOT NULL, session TEXT, run TEXT REFERENCES runs(run),
+    digest TEXT NOT NULL, bytes BLOB NOT NULL, created_at INTEGER NOT NULL DEFAULT(unixepoch()),
+    PRIMARY KEY(project,name,version), FOREIGN KEY(project,session) REFERENCES desktop_sessions(project,session),
+    CHECK((session IS NULL) = (run IS NULL))
+) STRICT";
+pub const MAX_PUBLICATION_BYTES: usize = 8 * 1024 * 1024;
+const PUBLICATION_PAGE: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PublicationCursor {
+    pub name: String,
+    pub version: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicationPage {
+    pub editions: Vec<Receipt>,
+    pub next_after: Option<PublicationCursor>,
+}
+
+/// A named immutable publication created by a trusted host.
+pub struct Publication<'a> {
+    pub name: &'a str,
+    pub media_type: &'a str,
+    pub bytes: &'a [u8],
+}
+
+fn invalid() -> EngineError {
+    EngineError::new(
+        "invalid_publication",
+        "Expected a bounded artifact with a simple name and a media type.",
+    )
+}
+
+pub(super) fn validate(edition: &Publication<'_>) -> Result<()> {
+    let &Publication {
+        name,
+        media_type,
+        bytes,
+    } = edition;
+    if name.is_empty()
+        || name.len() > 180
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        || !matches!(
+            media_type,
+            "application/json"
+                | "application/x-extension-fcstd"
+                | "model/step"
+                | "model/stl"
+                | "application/x-gmsh"
+                | "application/vnd.vtk"
+                | "application/x-nifti"
+                | "application/x-kicad-pcb"
+                | "application/x-kicad-schematic"
+                | "application/pdf"
+                | "text/csv"
+                | "text/plain"
+                | "text/markdown"
+                | "application/x-tex"
+                | "application/x-bibtex"
+                | "image/png"
+                | "image/svg+xml"
+        )
+        || bytes.len() > MAX_PUBLICATION_BYTES
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+impl DesktopStore {
+    /// Returns exact edition receipts without allocating their published bytes.
+    pub fn publications_page(
+        &self,
+        project: &str,
+        after: Option<&PublicationCursor>,
+    ) -> Result<PublicationPage> {
+        self.require_project(project)?;
+        let (name, version) = match after {
+            Some(cursor)
+                if !cursor.name.is_empty() && cursor.name.len() <= 180 && cursor.version > 0 =>
+            {
+                (
+                    cursor.name.as_str(),
+                    i64::try_from(cursor.version).map_err(|_| invalid())?,
+                )
+            }
+            Some(_) => return Err(invalid()),
+            None => ("", 0),
+        };
+        let state = self.journal().state()?;
+        state.db.execute_batch(SCHEMA).map_err(sql_error)?;
+        let mut query = state
+            .db
+            .prepare(
+                "SELECT name,version,media_type,session,run,digest,length(bytes)
+             FROM native_publications WHERE project=?1 AND (name,version)>(?2,?3)
+             ORDER BY name,version LIMIT ?4",
+            )
+            .map_err(sql_error)?;
+        let mut editions = query
+            .query_map(
+                params![project, name, version, PUBLICATION_PAGE as i64 + 1],
+                |row| {
+                    Ok(Receipt {
+                        project: project.into(),
+                        name: row.get(0)?,
+                        version: row
+                            .get::<_, i64>(1)?
+                            .try_into()
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                        media_type: row.get(2)?,
+                        session: row.get(3)?,
+                        run: row.get(4)?,
+                        sha256: row.get(5)?,
+                        size: row
+                            .get::<_, i64>(6)?
+                            .try_into()
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                    })
+                },
+            )
+            .map_err(sql_error)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(sql_error)?;
+        let next_after = if editions.len() > PUBLICATION_PAGE {
+            editions.pop();
+            editions.last().map(|edition| PublicationCursor {
+                name: edition.name.clone(),
+                version: edition.version,
+            })
+        } else {
+            None
+        };
+        Ok(PublicationPage {
+            editions,
+            next_after,
+        })
+    }
+
+    /// A trusted host supplies the authenticated project and optional producing run.
+    /// Unattributed user imports are distinct from runtime-produced artifacts.
+    pub fn publish(
+        &self,
+        project: &str,
+        name: &str,
+        media_type: &str,
+        producer: Option<(&str, &str)>,
+        bytes: &[u8],
+    ) -> Result<Receipt> {
+        let mut receipts = self.publish_bundle(
+            project,
+            producer,
+            &[Publication {
+                name,
+                media_type,
+                bytes,
+            }],
+        )?;
+        Ok(receipts.remove(0))
+    }
+
+    /// Commit related editions together so a failed artifact leaves no partial result.
+    pub fn publish_bundle(
+        &self,
+        project: &str,
+        producer: Option<(&str, &str)>,
+        editions: &[Publication<'_>],
+    ) -> Result<Vec<Receipt>> {
+        self.publish_bundle_checked(project, producer, editions, || Ok(()))
+    }
+
+    /// Check the caller's cancellation/deadline inside the write transaction.
+    /// This callback must not access the store.
+    pub fn publish_bundle_checked(
+        &self,
+        project: &str,
+        producer: Option<(&str, &str)>,
+        editions: &[Publication<'_>],
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<Vec<Receipt>> {
+        if !(1..=32).contains(&editions.len()) {
+            return Err(invalid());
+        }
+        for edition in editions {
+            validate(edition)?;
+        }
+        self.require_project(project)?;
+        let (session, run) = producer.unzip();
+        let mut state = self.journal().state()?;
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        tx.execute_batch(SCHEMA).map_err(sql_error)?;
+        if let Some((session, run)) = producer {
+            let authorized:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM desktop_sessions s JOIN runs r ON s.session=r.session WHERE s.project=? AND s.session=? AND r.run=? AND r.state='run.completed')",params![project,session,run],|r|r.get(0)).map_err(sql_error)?;
+            if !authorized {
+                return Err(EngineError::new(
+                    "invalid_producer",
+                    "Expected a completed run in this project.",
+                ));
+            }
+        }
+        let mut receipts = Vec::with_capacity(editions.len());
+        for &Publication {
+            name,
+            media_type,
+            bytes,
+        } in editions
+        {
+            receipts.push(insert_publication(
+                &tx,
+                project,
+                name,
+                media_type,
+                (session, run),
+                bytes,
+            )?);
+        }
+        before_commit()?;
+        tx.commit().map_err(sql_error)?;
+        Ok(receipts)
+    }
+
+    /// Commit an initial host edition only if neither name exists in the project.
+    /// The absence checks and insertion share an immediate write transaction.
+    pub fn publish_initial_unless(
+        &self,
+        project: &str,
+        edition: Publication<'_>,
+        blocker: &str,
+    ) -> Result<bool> {
+        validate(&edition)?;
+        self.require_project(project)?;
+        let mut state = self.journal().state()?;
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        tx.execute_batch(SCHEMA).map_err(sql_error)?;
+        let changed: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM native_publications WHERE project=?1 AND name IN (?2,?3))",
+            params![project, edition.name, blocker],
+            |row| row.get(0),
+        ).map_err(sql_error)?;
+        if changed {
+            return Ok(false);
+        }
+        insert_publication(
+            &tx,
+            project,
+            edition.name,
+            edition.media_type,
+            (None, None),
+            edition.bytes,
+        )?;
+        tx.commit().map_err(sql_error)?;
+        Ok(true)
+    }
+
+    pub fn publication(
+        &self,
+        project: &str,
+        name: &str,
+        version: u64,
+    ) -> Result<(Receipt, Vec<u8>)> {
+        self.require_project(project)?;
+        let state = self.journal().state()?;
+        state.db.execute_batch(SCHEMA).map_err(sql_error)?;
+        let (receipt,bytes)=state.db.query_row("SELECT media_type,session,run,digest,length(bytes),CASE WHEN length(bytes)<=?4 THEN bytes END FROM native_publications WHERE project=?1 AND name=?2 AND version=?3",params![project,name,i64::try_from(version).map_err(|_|invalid())?, MAX_PUBLICATION_BYTES as i64],|r| {
+            let receipt=Receipt {project:project.into(),name:name.into(),version,media_type:r.get(0)?,session:r.get(1)?,run:r.get(2)?,sha256:r.get(3)?,size:r.get::<_,i64>(4)? as usize};
+            Ok((receipt,r.get::<_,Option<Vec<u8>>>(5)?))
+        }).optional().map_err(sql_error)?.ok_or_else(||EngineError::new("publication_not_found","Publication is unavailable in this project."))?;
+        let Some(bytes) =
+            bytes.filter(|bytes| format!("{:x}", Sha256::digest(bytes)) == receipt.sha256)
+        else {
+            return Err(EngineError::new(
+                "integrity_error",
+                "Published bytes failed their recorded digest.",
+            ));
+        };
+        Ok((receipt, bytes))
+    }
+}
+
+pub(super) fn insert_publication(
+    db: &rusqlite::Connection,
+    project: &str,
+    name: &str,
+    media_type: &str,
+    producer: (Option<&str>, Option<&str>),
+    bytes: &[u8],
+) -> Result<Receipt> {
+    let (session, run) = producer;
+    let sha256 = format!("{:x}", Sha256::digest(bytes));
+    let version:i64 = db.query_row("INSERT INTO native_publications(project,name,version,media_type,session,run,digest,bytes) SELECT ?1,?2,COALESCE(MAX(version),0)+1,?3,?4,?5,?6,?7 FROM native_publications WHERE project=?1 AND name=?2 RETURNING version",
+        params![project,name,media_type,session,run,sha256,bytes],|r|r.get(0)).map_err(sql_error)?;
+    Ok(Receipt {
+        project: project.to_owned(),
+        name: name.to_owned(),
+        version: version as u64,
+        media_type: media_type.to_owned(),
+        session: session.map(str::to_owned),
+        run: run.map(str::to_owned),
+        sha256,
+        size: bytes.len(),
+    })
+}

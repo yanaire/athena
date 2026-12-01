@@ -1,0 +1,20 @@
+{
+  "environment": "Linux x86_64, verified Debian binary from ngspice_44.2+ds-1_amd64.deb",
+  "packageSha256": "4d76721dd91416055b1088cfc58626d4db47b91afda7c73258c0968ba6e4d24e",
+  "method": "The tooling test supplies the unpacked binary to the same fixed netlist runner used by the desktop and compares the measured response with the analytic cutoff.",
+  "measurement": {
+    "input": {
+      "resistanceOhms": 1000.0,
+      "capacitanceFarads": 1e-06,
+      "frequencyHz": 159.15494309189532
+    },
+    "measuredFrequencyHz": 159.1549430918954,
+    "gainVoltsPerVolt": 0.7071067811865475,
+    "phaseDegrees": -45.0,
+    "programSha256": "5854f6506e3e54e0553b687401a5d82aec82229c2c28a93b7eb37b6e079dda84",
+    "netlist": "Athena fixed RC low-pass\nVin in 0 DC 0 AC 1\nR1 in out 1.00000000000000000e3\nC1 out 0 9.99999999999999955e-7\n.control\nset numdgt=15\nac lin 1 1.59154943091895319e2 1.59154943091895319e2\nlet athena_frequency = real(frequency)\nlet athena_gain = mag(v(out))\nlet athena_phase = 180.0 / pi * ph(v(out))\nprint athena_frequency athena_gain athena_phase\nquit\n.endc\n.end\n",
+    "netlistSha256": "535784cdb1b64159225f95ab765a4458b37fc7b376124bcc3fad991dbd0db32b",
+    "stdoutSha256": "acdf7a58dcea74c672f753ec6669a2044f3e1ad2a47a2e4267e9352842309ba2",
+    "stderrSha256": "6b9417e54d22787e22d0296a3607cf87d0271499f80d92a1b6dfef1a7b88ef5c"
+  }
+}

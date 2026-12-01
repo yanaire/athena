@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "execution_date": "2026-11-30",
+  "revision": "92565b1315690ebeca67d711a19c4edffd224c70",
+  "platform": "macOS arm64",
+  "operator_input": "synthetic",
+  "service": "Ollama 0.12.3, isolated loopback only",
+  "athena_provider": "openai-compatible",
+  "api_base_path": "/v1/",
+  "model": "qwen3:0.6b",
+  "catalog": [
+    "qwen3:0.6b"
+  ],
+  "session": "synthetic-compatible",
+  "run": "6f5d36f4-eccc-4199-92c2-7e521eae4c87",
+  "prompt": "/no_think Use descriptive_stats on 2, 3, 10 and tell me their mean.",
+  "model_requests": 2,
+  "model_selected_tool": {
+    "arguments": {
+      "values": [
+        2,
+        3,
+        10
+      ]
+    },
+    "id": "call_e06pyskn",
+    "name": "descriptive_stats",
+    "round": 1
+  },
+  "executed_result": {
+    "id": "call_e06pyskn",
+    "name": "descriptive_stats",
+    "result": {
+      "count": 3,
+      "max": 10.0,
+      "mean": 5.0,
+      "min": 2.0
+    },
+    "round": 1
+  },
+  "usage_by_round": [
+    {
+      "round": 1,
+      "input_tokens": 211,
+      "output_tokens": 33
+    },
+    {
+      "round": 2,
+      "input_tokens": 248,
+      "output_tokens": 178
+    }
+  ],
+  "terminal_kind": "run.completed",
+  "journal_events": 71,
+  "journal_bytes": 17102,
+  "journal_sha256": "16271205f9d9a3c4e991b3bf435375bdccc548bf19dc7ef8aa0b93f19843a0dd",
+  "replayed_sha256": "16271205f9d9a3c4e991b3bf435375bdccc548bf19dc7ef8aa0b93f19843a0dd",
+  "coverage": "One local Ollama server serving the Chat Completions protocol. Hosted services and other local server products require independent live acceptance."
+}

@@ -14,7 +14,10 @@ struct Reply<'a> {
 
 impl Migration {
     pub fn request(&mut self, account: String) -> Result<()> {
-        ensure!(self.pending.is_none(), "A legacy credential import is already pending");
+        ensure!(
+            self.pending.is_none(),
+            "A legacy credential import is already pending"
+        );
         let (send, receive) = mpsc::channel();
         thread::Builder::new()
             .name("athena-legacy-import".into())
@@ -28,15 +31,24 @@ impl Migration {
     }
 
     pub fn respond(&mut self, pipe: &mut impl Write) -> Result<()> {
-        let Some(pending) = &self.pending else { return Ok(()) };
+        let Some(pending) = &self.pending else {
+            return Ok(());
+        };
         match pending.try_recv() {
             Ok(key) => {
                 self.pending = None;
-                serde_json::to_writer(&mut *pipe, &Reply { migration: key.as_deref().unwrap_or("unavailable") })?;
+                serde_json::to_writer(
+                    &mut *pipe,
+                    &Reply {
+                        migration: key.as_deref().unwrap_or("unavailable"),
+                    },
+                )?;
                 pipe.write_all(b"\n")?;
             }
             Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => bail!("The legacy credential import stopped unexpectedly"),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                bail!("The legacy credential import stopped unexpectedly")
+            }
         }
         Ok(())
     }

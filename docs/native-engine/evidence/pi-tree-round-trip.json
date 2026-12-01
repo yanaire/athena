@@ -1,0 +1,22 @@
+{
+  "fixture": "Synthetic two-branch session generated and reopened by the pinned Pi SessionManager",
+  "legacy_package": "1.6.0",
+  "imported": {
+    "session_id": "01a22ba3-6b30-763d-a847-3bcbf64b68b0",
+    "sha256": "9cdaefc9bfc2561b0cefa0ac3ad9ff767de15f3eca394b9e28f433a744c41cde",
+    "bytes": 682,
+    "entries": 3,
+    "messages": 2,
+    "leaves": 2
+  },
+  "restored": {
+    "session_id": "01a22ba3-6b30-763d-a847-3bcbf64b68b0",
+    "sha256": "9cdaefc9bfc2561b0cefa0ac3ad9ff767de15f3eca394b9e28f433a744c41cde",
+    "bytes": 682,
+    "entries": 3,
+    "messages": 2,
+    "leaves": 2
+  },
+  "byte_identical": true,
+  "pi_tree_equal": true
+}

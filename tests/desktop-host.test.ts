@@ -275,48 +275,59 @@ test('desktop rejects cookie ambiguity, other secret transports and invalid host
   }
 });
 
-// Fifteen independent host starts exceeded the old 25s budget on native Intel CI.
-test('desktop fails closed with a structured frame for invalid startup input', { timeout: 60_000 }, async t => {
+test('desktop fails closed with a structured frame for invalid startup input', async t => {
   const directory = await workspace(t);
   const token = 'a'.repeat(64), key = hex();
   const valid = JSON.stringify({ token });
-  for (const input of [undefined, valid, '{invalid}\n', ' '.repeat(1025), `${valid}\n${valid}\n`,
+  const invalidFrames = [undefined, valid, '{invalid}\n', ' '.repeat(1025), `${valid}\n${valid}\n`,
     `{"token":"${token}","token":"${token}"}\n`,
     JSON.stringify({ token, key }) + '\n', JSON.stringify({ token: token.toUpperCase() }) + '\n',
     '{"token":""}\n', '{}\n',
     JSON.stringify({ token: token.toUpperCase(), key }) + '\n', JSON.stringify({ token, key: null }) + '\n',
     JSON.stringify({ token, key, keySource: 'keychain' }) + '\n',
-    JSON.stringify({ token, key, keySource: 'memory' }) + '\n', JSON.stringify({ token, keySource: 'memory' }) + '\n']) {
-    const host = launch(t, directory, { ATHENA_CREDENTIAL_KEY: key });
-    assert.equal((await host.lines.next()).value, marker);
-    if (input === undefined || input === valid) host.child.stdin.end(input);
-    else host.child.stdin.write(input);
-    assert.deepEqual(await host.exited, { code: 1, signal: null });
-    assert.deepEqual(host.output, [marker, 'ATHENA_DESKTOP_ERROR STARTUP_FAILED']);
-    assert.equal(host.diagnostics().includes(key), false);
+    JSON.stringify({ token, key, keySource: 'memory' }) + '\n', JSON.stringify({ token, keySource: 'memory' }) + '\n'];
+  // Each frame starts a new process, so bound the individual launch and exit.
+  for (const [index, input] of invalidFrames.entries()) {
+    await t.test(`invalid frame ${index + 1}`, { timeout: 15_000 }, async frame => {
+      const host = launch(frame, directory, { ATHENA_CREDENTIAL_KEY: key });
+      assert.equal((await host.lines.next()).value, marker);
+      if (input === undefined || input === valid) host.child.stdin.end(input);
+      else host.child.stdin.write(input);
+      assert.deepEqual(await host.exited, { code: 1, signal: null });
+      assert.deepEqual(host.output, [marker, 'ATHENA_DESKTOP_ERROR STARTUP_FAILED']);
+      assert.equal(host.diagnostics().includes(key), false);
+    });
   }
 });
 
-test('desktop owns the workspace before requesting a private session token and shuts down through its parent pipe', { timeout: 15_000 }, async t => {
+test('desktop owns the workspace before requesting a private session token and shuts down through its parent pipe', async t => {
   const directory = await workspace(t);
   const first = launch(t, directory);
-  assert.equal((await first.lines.next()).value, marker);
-  await assert.rejects(stat(authPath(directory)), { code: 'ENOENT' });
-  const contender = launch(t, directory);
-  assert.deepEqual(await contender.exited, { code: 1, signal: null });
-  assert.deepEqual(contender.output, ['ATHENA_DESKTOP_ERROR WORKSPACE_BUSY']);
   const startup = { token: hex() };
-  const line = JSON.stringify(startup);
-  first.child.stdin.write(line.slice(0, 45));
-  first.child.stdin.write(line.slice(45));
-  first.child.stdin.write('\n');
-  await ready(first);
-  first.child.stdin.end();
-  assert.deepEqual(await first.exited, { code: 0, signal: null });
-
-  const restarted = await start(t, directory, startup);
-  restarted.child.stdin.end();
-  assert.deepEqual(await restarted.exited, { code: 0, signal: null });
+  // Each process loads the runtime separately on the native Intel runner.
+  await t.test('owner reaches the private token request', { timeout: 15_000 }, async () => {
+    assert.equal((await first.lines.next()).value, marker);
+    await assert.rejects(stat(authPath(directory)), { code: 'ENOENT' });
+  });
+  await t.test('contender exits while the owner holds the workspace', { timeout: 15_000 }, async contenderCase => {
+    const contender = launch(contenderCase, directory);
+    assert.deepEqual(await contender.exited, { code: 1, signal: null });
+    assert.deepEqual(contender.output, ['ATHENA_DESKTOP_ERROR WORKSPACE_BUSY']);
+  });
+  await t.test('owner stops when its parent closes the pipe', { timeout: 15_000 }, async () => {
+    const line = JSON.stringify(startup);
+    first.child.stdin.write(line.slice(0, 45));
+    first.child.stdin.write(line.slice(45));
+    first.child.stdin.write('\n');
+    await ready(first);
+    first.child.stdin.end();
+    assert.deepEqual(await first.exited, { code: 0, signal: null });
+  });
+  await t.test('restarted host opens the same workspace', { timeout: 15_000 }, async restartCase => {
+    const restarted = await start(restartCase, directory, startup);
+    restarted.child.stdin.end();
+    assert.deepEqual(await restarted.exited, { code: 0, signal: null });
+  });
 });
 
 test('desktop also handles POSIX SIGTERM and SIGINT with a graceful exit', {

@@ -13,10 +13,6 @@ const platforms = Object.freeze({
     target: 'aarch64-apple-darwin', exe: '', bundle: 'app',
     archiveSha256: 'ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd',
   },
-  'darwin-x64': {
-    target: 'x86_64-apple-darwin', exe: '', bundle: 'app',
-    archiveSha256: '977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7',
-  },
   'win32-x64': {
     target: 'x86_64-pc-windows-msvc', exe: '.exe', bundle: 'nsis',
     archiveSha256: 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f',
@@ -26,7 +22,7 @@ const platforms = Object.freeze({
 export function resolveDesktopPlatform({ platform = process.platform, arch = process.arch,
   target = process.env.TAURI_ENV_TARGET_TRIPLE ?? process.env.ATHENA_DESKTOP_TARGET } = {}) {
   const selected = platforms[`${platform}-${arch}`];
-  if (!selected) throw new Error('Athena desktop requires native macOS arm64/x64 or Windows x64 Node.js.');
+  if (!selected) throw new Error('Athena desktop requires native Apple Silicon macOS or Windows x64 Node.js.');
   if (target && target !== selected.target) {
     throw new Error(`Desktop target ${target} does not match this ${platform}/${arch} build host (${selected.target}). Use a native runner for that target.`);
   }

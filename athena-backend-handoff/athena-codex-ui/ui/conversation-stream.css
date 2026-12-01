@@ -20,6 +20,7 @@
 #athena-codex .aw-attempt-results { margin-top: 8px; }
 #athena-codex .aw-attempt-results:empty { display: none; }
 
+#athena-codex .ac-stream-workflow-task { padding-inline-start: 12px; border-inline-start: 2px solid var(--ac-border); font-size: 13px; }
 #athena-codex .ac-stream-handoff { font-size: 13px; color: var(--ac-muted); }
 #athena-codex .ac-stream-handoff > summary { padding: 5px 0; }
 #athena-codex .ac-stream-handoff > .ac-stream-text { margin: 8px 0; }

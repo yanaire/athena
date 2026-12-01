@@ -3,14 +3,33 @@
 from pathlib import Path
 import argparse
 import base64
+import json
+import re
 
 ROOT = Path(__file__).resolve().parent
-CSS_FILES = ["app.css", "motion/composer.css", "motion/controls.css", "ui/pi-activity.css", "motion/agent-steps.css", "motion/reply.css", "motion/task-list.css", "ui/agent-avatars.css", "ui/workspace-chrome.css", "ui/pi-session-view.css", "ui/workflow-graph.css", "ui/workspace-views.css", "ui/model-settings.css", "ui/provider-profiles.css", "ui/knowledge.css", "ui/surfaces.css", "ui/layout.css", "ui/resize.css", "ui/settings.css", "ui/pi-workbench.css", "ui/pi-shell.css", "ui/chat-model-picker.css", "ui/research-records.css", "ui/conversation-stream.css", "ui/extensions.css", "ui/research-board.css", "ui/project-graph.css"]
-JS_FILES = ["ui/activity-labels.js", "ui/pi-activity.js", "ui/pi-runtime.js", "motion/composer.js", "motion/controls.js", "motion/agent-steps.js", "motion/reply.js", "motion/task-list.js", "ui/agent-avatars.js", "ui/workspace-store.js", "ui/workspace-session.js", "ui/research-records.js", "ui/research-board.js", "ui/manuscripts.js", "ui/project-graph.js", "ui/research-flow.js", "ui/result-files.js", "ui/workflow-graph.js", "ui/workspace-views.js", "ui/connection-manager.js", "ui/model-settings.js", "ui/provider-profiles.js", "ui/extensions.js", "ui/knowledge.js", "ui/workspace-chrome.js", "ui/pi-session-view.js", "ui/conversation-stream.js", "ui/surfaces.js", "ui/resize.js", "ui/settings.js", "ui/pi-workbench.js", "ui/chat-model-picker.js", "app.js"]
+CSS_FILES = ["app.css", "motion/composer.css", "motion/controls.css", "ui/pi-activity.css", "motion/agent-steps.css", "motion/reply.css", "motion/task-list.css", "ui/agent-avatars.css", "ui/workspace-chrome.css", "ui/pi-session-view.css", "ui/workflow-graph.css", "ui/workspace-views.css", "ui/model-settings.css", "ui/provider-profiles.css", "ui/knowledge.css", "ui/surfaces.css", "ui/layout.css", "ui/resize.css", "ui/settings.css", "ui/pi-workbench.css", "ui/pi-shell.css", "ui/chat-model-picker.css", "ui/research-records.css", "ui/conversation-stream.css", "ui/extensions.css", "ui/research-board.css", "ui/project-graph.css", "ui/polish.css", "ui/research-team.css", "ui/command-palette.css", "ui/hyra-workspace.css", "ui/paper-studio.css", "ui/workspace-hub.css", "ui/redesign.css", "ui/surface-workspace.css"]
+JS_FILES = ["ui/activity-labels.js", "ui/markdown.js", "ui/engine-adapter.js", "ui/pi-activity.js", "ui/pi-runtime.js", "motion/composer.js", "motion/controls.js", "motion/agent-steps.js", "motion/reply.js", "motion/task-list.js", "ui/agent-avatars.js", "ui/workspace-store.js", "ui/workspace-session.js", "ui/research-records.js", "ui/research-board.js", "ui/manuscripts.js", "ui/project-graph.js", "ui/research-flow.js", "ui/result-files.js", "ui/workflow-graph.js", "ui/surfaces-contract.js", "ui/mcp-app-host.js", "ui/surface-renderer.js", "ui/engineering-renderers.js", "ui/surface-workspace.js", "ui/workspace-views.js", "ui/connection-manager.js", "ui/model-settings.js", "ui/provider-profiles.js", "ui/extensions.js", "ui/knowledge.js", "ui/workspace-chrome.js", "ui/pi-session-view.js", "ui/conversation-stream.js", "ui/surfaces.js", "ui/resize.js", "ui/settings.js", "ui/pi-workbench.js", "ui/chat-model-picker.js", "ui/research-team.js", "ui/command-palette.js", "ui/hyra-workspace.js", "ui/paper-studio.js", "ui/workspace-hub.js", "app.js"]
+NATIVE_SCRIPTS = [
+    "vendor/lucide.min.js", "ui/activity-labels.js", "ui/markdown.js",
+    "ui/engine-adapter.js", "ui/pi-activity.js", "motion/composer.js",
+    "motion/controls.js", "ui/pi-session-view.js", "ui/conversation-stream.js",
+    "ui/resize.js", "ui/settings.js", "ui/research-team.js", "ui/command-palette.js", "ui/surfaces.js",
+    "ui/surfaces-contract.js", "ui/mcp-app-host.js", "ui/surface-renderer.js", "ui/engineering-renderers.js", "ui/surface-workspace.js",
+    "ui/native-analysis.js", "ui/native-engineering.js", "ui/native-knowledge.js", "ui/native-research-actions.js", "ui/native-results.js", "ui/native-browser.js", "ui/native-measurements.js",
+    "ui/extensions.js", "ui/native-extensions.js", "integrations/native-desktop.js",
+]
 
 
 def source(name):
     return (ROOT / name).read_text(encoding="utf-8")
+
+
+def versioned_shell(body):
+    config = ROOT.parents[1] / "src-tauri" / "tauri.conf.json"
+    version = json.loads(config.read_text(encoding="utf-8"))["version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Athena product version must use three numeric components")
+    return body.replace('id="athena-codex"', f'id="athena-codex" data-athena-version="{version}"', 1)
 
 
 def asset_uri(name):
@@ -30,7 +49,7 @@ def script(content):
 
 def build(inline_path=None, show_settings=False, show_agents=False):
     styles = "<style>\n" + "\n".join(source(name) for name in CSS_FILES) + "\n</style>\n"
-    body = embed_assets(source("app.html"))
+    body = embed_assets(versioned_shell(source("app.html")))
     scripts = "".join(script(source(name)) for name in JS_FILES)
     fragment = styles + body + "\n" + scripts
     standalone = (
@@ -59,11 +78,49 @@ def build(inline_path=None, show_settings=False, show_agents=False):
         print(f"Built inline preview ({path.stat().st_size:,} bytes)")
 
 
+def build_native(check=False):
+    output = ROOT.parents[1] / "src-tauri" / "frontend"
+    shared_shell = re.sub(r"<!-- legacy-only -->.*?<!-- /legacy-only -->", "", source("app.html"), flags=re.DOTALL)
+    shared_shell = shared_shell.replace("RC filter validation", "Research workspace")
+    shared_shell = shared_shell.replace("Biosignal circuits", "").replace("UI preview · sample data", "")
+    body = embed_assets(versioned_shell(shared_shell)).replace(
+        'id="athena-codex"', 'id="athena-codex" data-native-desktop="true"', 1
+    )
+    files = {
+        "native.html": (
+            '<!doctype html>\n<html lang="en">\n<head>\n'
+            '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            '<title>Athena · Research workspace</title>\n'
+            '<link rel="stylesheet" href="./native-assets/workspace.css">\n'
+            '<script src="./native-assets/workspace.js" defer></script>\n'
+            '</head>\n<body>\n' + body + '\n</body>\n</html>\n'
+        ),
+        "native-assets/workspace.css": "\n".join(source(name) for name in [*CSS_FILES, "ui/native-desktop.css"]),
+        "native-assets/workspace.js": "\n;\n".join(embed_assets(source(name)) for name in NATIVE_SCRIPTS),
+    }
+    for name, content in files.items():
+        path = output / name
+        data = content.encode("utf-8")
+        if check:
+            if not path.is_file() or path.read_bytes() != data:
+                raise SystemExit(f"{name} is stale. Run build.py --native.")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            print(f"Built {name} ({len(data):,} bytes)")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--inline", help="Optional conversation preview fragment destination")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--native", action="store_true", help="Build the bundled Tauri workspace")
+    mode.add_argument("--check-native", action="store_true", help="Verify the bundled Tauri workspace")
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument("--show-settings", action="store_true", help="Open Settings in the inline preview only")
     preview.add_argument("--show-agents", action="store_true", help="Open Agents in the inline preview only")
     args = parser.parse_args()
-    build(args.inline, args.show_settings, args.show_agents)
+    if args.native or args.check_native:
+        build_native(args.check_native)
+    else:
+        build(args.inline, args.show_settings, args.show_agents)

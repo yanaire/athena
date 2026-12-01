@@ -1,0 +1,51 @@
+name: Publish Athena launcher
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'yanaire/athena'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+      - name: Require a public desktop release for the exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p 'require("./packages/launcher/package.json").version')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq '.sha')"
+          gh release view "$tag" --json isDraft,assets |
+            jq -e '.isDraft == false and ([.assets[].name] | sort | contains([
+              "Athena-aarch64-apple-darwin.dmg", "Athena-windows-x64-setup.exe",
+              "SHA256SUMS.txt", "release-manifest.json"
+            ]))'
+          gh release download "$tag" --pattern release-manifest.json --dir "$RUNNER_TEMP"
+          jq -e --arg sha "$GITHUB_SHA" --arg version "$version" '
+            .schemaVersion == 1 and .version == $version and .tag == ("v" + $version) and
+            .sourceCommit == $sha and .runtimeProfile == "native-only" and
+            (.installers | keys == ["mac-arm64", "windows-x64"])
+          ' "$RUNNER_TEMP/release-manifest.json"
+      - name: Check package contents
+        working-directory: packages/launcher
+        run: |
+          node athena.mjs --version
+          npm pack --dry-run
+      - name: Publish with npm Trusted Publishing
+        working-directory: packages/launcher
+        run: npm publish --provenance --access public --tag preview

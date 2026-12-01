@@ -6,3 +6,10 @@
 
 # Analysis packages record the exact Cargo lockfile digest.
 /sandbox/Cargo.lock text eol=lf
+
+# The native compatibility check compares this locked catalog byte for byte.
+/docs/native-engine/legacy-model-catalog.tsv text eol=lf
+
+# Acceptance receipts name the exact bytes produced by the original host.
+/docs/native-engine/evidence/** -text
+/docs/integration/evidence/** -text

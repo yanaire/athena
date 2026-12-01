@@ -1,0 +1,120 @@
+{
+  "syntheticLoopback": true,
+  "legacyValidatorAcceptedSchemasAndValues": true,
+  "registration": {
+    "projectId": "95cad391-93ea-4b19-a63b-d7d56fe50dc4",
+    "registration": {
+      "id": "local",
+      "pin": {
+        "config": {
+          "bearerOrigin": null,
+          "endpoint": "http://127.0.0.1:50123/mcp",
+          "toolNames": [
+            "double"
+          ]
+        },
+        "protocolVersion": "2025-06-18",
+        "serverName": "Synthetic audit fixture",
+        "serverVersion": "1",
+        "tools": {
+          "double": {
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "value"
+              ],
+              "type": "object"
+            },
+            "outputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "doubled": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "doubled"
+              ],
+              "type": "object"
+            },
+            "schemaSha256": "fccff04e27f928f15eda913b716b70173b67dde204d4018d429a016084bb5270"
+          }
+        },
+        "transport": "streamable-http"
+      },
+      "sha256": "c993f6a61ea95aaa9673ea8fed3eb20b78981562afabdfb488914a1013057988"
+    },
+    "sessionTermination": "terminated"
+  },
+  "invocation": {
+    "audit": {
+      "argumentsSha256": "9d709bba0358da8fdf5600bb3692fa32d0aa2a19a08152cf4307e0b4240e71ac",
+      "id": "49527c18-c83c-4864-967c-f18d52be14b0",
+      "receipt": {
+        "media_type": "application/json",
+        "name": "mcp-call-49527c18-c83c-4864-967c-f18d52be14b0.json",
+        "project": "95cad391-93ea-4b19-a63b-d7d56fe50dc4",
+        "run": null,
+        "session": null,
+        "sha256": "a2f35e5f9a6e01b05c223315240313815d98cb7346c0a6315f38a94779eb897c",
+        "size": 425,
+        "version": 1
+      },
+      "registrationSha256": "c993f6a61ea95aaa9673ea8fed3eb20b78981562afabdfb488914a1013057988",
+      "server": "local",
+      "startedAt": 1796030334,
+      "status": "completed",
+      "tool": "double"
+    },
+    "outcome": {
+      "callId": "49527c18-c83c-4864-967c-f18d52be14b0",
+      "format": "athena-mcp-call",
+      "operatorApproval": true,
+      "projectId": "95cad391-93ea-4b19-a63b-d7d56fe50dc4",
+      "registrationSha256": "c993f6a61ea95aaa9673ea8fed3eb20b78981562afabdfb488914a1013057988",
+      "result": {
+        "content": [
+          {
+            "text": "14",
+            "type": "text"
+          }
+        ],
+        "structuredContent": {
+          "doubled": 14
+        }
+      },
+      "server": "local",
+      "sessionTermination": "terminated",
+      "status": "completed",
+      "tool": "double",
+      "version": 1
+    },
+    "receipt": {
+      "media_type": "application/json",
+      "name": "mcp-call-49527c18-c83c-4864-967c-f18d52be14b0.json",
+      "project": "95cad391-93ea-4b19-a63b-d7d56fe50dc4",
+      "run": null,
+      "session": null,
+      "sha256": "a2f35e5f9a6e01b05c223315240313815d98cb7346c0a6315f38a94779eb897c",
+      "size": 425,
+      "version": 1
+    }
+  },
+  "wireMethods": [
+    "initialize",
+    "notifications/initialized",
+    "tools/list",
+    "DELETE",
+    "initialize",
+    "notifications/initialized",
+    "tools/list",
+    "tools/call",
+    "DELETE"
+  ],
+  "auditReopened": true
+}

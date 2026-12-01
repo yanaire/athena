@@ -62,6 +62,7 @@ type Document = {
 };
 type Args = Readonly<Record<string, unknown>>;
 const DEFAULT_STAGES = ['Define the question and acceptance criteria', 'Collect input and execute', 'Review the exact evidence independently', 'Record findings and reusable methods'];
+type StoredResearchRow<T> = {id:string;projectId:string;sessionId:string;runId:string;value:T};
 const MAX_RECORDS = 2048;
 const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
 function fail(code: string, message: string): never { throw new ManagerError('RESEARCH_' + code, message); }
@@ -96,24 +97,47 @@ function contextCopy(ctx: Context): Context {
 /** Durable ledger backed by Athena's existing SQLite metadata transaction. */
 export class ResearchLedger {
   readonly #storage: Storage;
+  readonly #sources = new WeakMap<Document,Document>();
   constructor(storage: Storage) { this.#storage = storage; }
 
   #key(projectId: string) { return 'athena.research.v1:' + string(projectId, 'Project ID', 256); }
   #document(projectId: string): Document {
     if (!this.#storage.project(projectId)) fail('SCOPE_DENIED', 'The research project does not exist.');
     const found = this.#storage.get<Document>(this.#key(projectId));
-    if (found) {
-      if (found.schemaVersion !== 1 || found.projectId !== projectId) fail('INVALID_STORAGE', 'Unsupported research ledger.');
-      return found;
-    }
-    return { schemaVersion: 1, projectId, missions: [], evidence: [], reviews: [], books: [], projectMemory: [], agentMemory: [], requests: [] };
+    if(found && (found.schemaVersion!==1 || found.projectId!==projectId))fail('INVALID_STORAGE','Unsupported research ledger.');
+    const base:Document=found??{schemaVersion:1,projectId,missions:[],evidence:[],reviews:[],books:[],projectMemory:[],agentMemory:[],requests:[]};
+    const merge=<T>(legacy:T[],rows:StoredResearchRow<T>[],key:(row:T)=>string)=>{
+      const combined=new Map(legacy.map(row=>[key(row),row]));
+      for(const row of rows)combined.set(key(row.value),row.value);
+      return [...combined.values()];
+    };
+    const doc={...base,
+      evidence:merge(base.evidence,this.#storage.projectRecords<StoredResearchRow<ResearchEvidence>>('research_evidence',projectId),row=>row.id),
+      reviews:merge(base.reviews,this.#storage.projectRecords<StoredResearchRow<ResearchReview>>('research_review',projectId),row=>row.id),
+      requests:merge(base.requests,this.#storage.projectRecords<StoredResearchRow<Request>>('research_receipt',projectId),row=>row.key)};
+    this.#sources.set(doc,{...base,evidence:[...doc.evidence],reviews:[...doc.reviews],requests:[...doc.requests]});
+    return doc;
   }
   #save(doc: Document) {
-    for (const key of ['missions', 'evidence', 'reviews', 'books', 'projectMemory', 'agentMemory', 'requests'] as const) {
+    const source=this.#sources.get(doc)!;
+    const legacy=this.#storage.get<Document>(this.#key(doc.projectId));
+    const metadata={...doc,evidence:legacy?.evidence??[],reviews:legacy?.reviews??[],requests:legacy?.requests??[]};
+    for (const key of ['missions', 'books', 'projectMemory', 'agentMemory'] as const) {
       if (doc[key].length > MAX_RECORDS) fail('LIMIT', 'The research ledger record limit was reached. Existing evidence was preserved.');
     }
-    if (Buffer.byteLength(JSON.stringify(doc), 'utf8') > MAX_DOCUMENT_BYTES) fail('LIMIT', 'The research ledger size limit was reached. Existing evidence was preserved.');
-    this.#storage.set(this.#key(doc.projectId), doc);
+    if (Buffer.byteLength(JSON.stringify(metadata), 'utf8') > MAX_DOCUMENT_BYTES) fail('LIMIT', 'The research ledger size limit was reached. Existing evidence was preserved.');
+    this.#storage.transaction(()=>{
+      const previousEvidence=new Set(source.evidence),previousReviews=new Set(source.reviews),previousRequests=new Set(source.requests);
+      for(const value of doc.evidence)if(!previousEvidence.has(value))
+        this.#storage.putRecord('research_evidence',{id:value.id,projectId:doc.projectId,sessionId:value.createdBy.sessionId,runId:value.createdBy.runId,value});
+      for(const value of doc.reviews)if(!previousReviews.has(value))
+        this.#storage.putRecord('research_review',{id:value.id,projectId:doc.projectId,sessionId:value.requestedBy.sessionId,runId:value.requestedBy.runId,value});
+      for(const value of doc.requests)if(!previousRequests.has(value)){
+        const [sessionId,runId]=JSON.parse(value.key) as [string,string];
+        this.#storage.putRecord('research_receipt',{id:hash(value.key),projectId:doc.projectId,sessionId,runId,value});
+      }
+      this.#storage.set(this.#key(doc.projectId),metadata);
+    });
   }
   #context(ctx: Context, parent = false): Attempt {
     for (const key of ['projectId', 'sessionId', 'runId', 'taskId', 'agentSessionId', 'attemptId'] as const) string(ctx[key], key, 256);
@@ -312,7 +336,7 @@ export class ResearchLedger {
     doc.reviews.push(review); this.#save(doc); return structuredClone(review);
   }
 
-  async submitReview(ctx: Context, args: Args, resolve: ResearchResolver): Promise<ResearchReview> {
+  async submitReview(ctx: Context, args: Args, resolve: ResearchResolver, requireReproduction = false): Promise<ResearchReview> {
     const attempt = this.#context(ctx);
     fields(args, ['reviewId', 'verdict', 'checks', 'findings', 'reproductionEvidenceIds']);
     const reviewId = string(args.reviewId, 'Review ID', 256);
@@ -333,6 +357,13 @@ export class ResearchLedger {
     const reproductions = this.#evidence(doc, review.missionId, reproductionEvidenceIds);
     for (const evidence of reproductions) {
       if (!sameContext(evidence.createdBy, ctx) || !evidence.targets.some(target => target.kind === 'artifact' && target.taskId === ctx.taskId && target.attemptId === ctx.attemptId && target.agentSessionId === ctx.agentSessionId)) fail('REPRODUCTION_INVALID', 'Reproduction must include an actual artifact produced by this reviewer attempt.');
+    }
+    if(requireReproduction && verdict==='supported'){
+      const originals=review.targets.filter(target=>target.kind==='file');
+      const matched=reproductions.some(row=>originals.every(input=>row.targets.some(target=>sameTarget(input,target))) &&
+        row.targets.some(target=>target.kind==='artifact' && originals.every(input=>
+          target.inputVersions?.some(version=>version.id===input.id && version.version===input.version))));
+      if(!originals.length || !matched)fail('REPRODUCTION_INVALID','Approval requires an independently published reproduction using the same input versions.');
     }
     await this.#verify(ctx, [...review.targets, ...(review.contextFiles ?? [])], resolve);
     for (const evidence of reproductions) await this.#verify(ctx, evidence.targets, resolve);

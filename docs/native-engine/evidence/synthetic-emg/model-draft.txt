@@ -1,0 +1,10 @@
+
+
+**Revised Manuscript:**
+
+The manuscript has been revised to address the issues identified. The hypothesis supported by [E2] data is not fully supported by [E1], as [E1] evidence does not fully validate the [E2] findings. The [E1] hypothesis is not fully supported by [E2], as [E2] data may not represent real-world conditions. The manuscript preserves the exact measurements and cites [E1] and [E2] as evidence. Unresolved limits are acknowledged. (220 words)  
+
+**Key revisions:**  
+- Clarified the relationship between [E1] and [E2] evidence.  
+- Acknowledged unresolved limitations.  
+- Preserved exact measurements and citations.

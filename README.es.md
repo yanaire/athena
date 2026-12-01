@@ -1,254 +1,64 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/icon-dark.png">
-    <img src="assets/icon-light.png" width="112" height="112" alt="Athena app icon">
+    <img src="assets/icon-light.png" width="112" height="112" alt="Athena">
   </picture>
-
   <h1>Athena</h1>
-  <p><strong>Un espacio local-first para la investigación asistida por IA.</strong></p>
-  <p>Investiga con agentes. Inspecciona su trabajo. Conserva la evidencia.</p>
-
-  <a href="https://github.com/yanaire/athena/actions/workflows/verify.yml"><img alt="Verify Athena" src="https://github.com/yanaire/athena/actions/workflows/verify.yml/badge.svg?branch=main"></a>
-  <img alt="Platform: macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-555555?style=flat">
-  <img alt="Development stage: source preview" src="https://img.shields.io/badge/stage-source%20preview-B39A62?style=flat">
-
-  <p>
-    <a href="README.md">English</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <strong>Español</strong> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português (Brasil)</a>
-  </p>
+  <p><strong>Un espacio de trabajo local para investigar con ayuda de la IA.</strong></p>
+  <p><a href="README.md">English</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <strong>Español</strong> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
 </div>
 
-> **Estado (2026-11-25):** El candidato de integración revisado para Mac con Apple Silicon incluye el código fuente de MCP, las extensiones de investigación y el DAG de flujos de trabajo.
-> La descripción del estado base y los registros de validación que siguen conservan el historial de una versión anterior; la aceptación final en un Mac real con una cuenta real sigue pendiente, y el alcance actual de la integración se detalla en el [README en inglés](README.md) y en el [informe de revisión de la integración](docs/validation/2026-11-25-open-pr-integration-review.md).
+Athena reúne el chat con modelos, los Research Bots, los proyectos y los resultados de investigación en una aplicación de escritorio. En **Team**, **Flow**, **Results** y **Tools** del Research Inspector puedes seguir las tareas delegadas, consultar su ejecución y descargar los resultados. Los modelos, complementos, conexiones MCP, habilidades y dispositivos se gestionan desde el espacio de trabajo y Settings. Si utilizas un modelo remoto, los datos necesarios para la inferencia se envían a su proveedor.
 
-> [!IMPORTANT]
-> **Vista previa del código fuente, no una versión pública oficial.** El código propio de Athena adopta Apache-2.0, pero los avisos de terceros, los derechos de la interfaz y los recursos, y la autorización del historial Git siguen en revisión. La visibilidad pública del repositorio no resuelve estas obligaciones. No redistribuyas el código candidato ni la aplicación hasta resolverlas. Consulta el [estado de publicación](docs/oss-preview-status.md), los [avisos de terceros](THIRD_PARTY_NOTICES.md) y las [limitaciones conocidas](docs/known-limitations.md). No hay instalador oficial firmado y notarizado ni DMG público.
+## Demostración en el navegador
 
-## Descripción general
+![Athena recibe un CSV y un archivo de circuito, hace los cálculos y muestra el flujo de trabajo y los resultados guardados.](ui-evidence/recordings/athena-live-workflow.gif)
 
-Athena es un entorno de investigación de escritorio y un marco de ejecución de agentes de IA. No considera que una respuesta de IA sea todo el resultado: conecta conversaciones, tareas delegadas, inspección de archivos, análisis y artefactos trazables en un único espacio local.
-
-**Tres principios de diseño**
-
-- **Orquestación:** un agente principal delega trabajo independiente en sesiones hijas e integra los resultados.
-- **Trazabilidad:** inspecciona eventos de ejecución, relaciones entre tareas, archivos de origen y artefactos validados.
-- **Control local:** conserva los archivos y el historial en tu equipo y elige un proveedor de modelos local o remoto compatible.
-
-El enfoque local-first se refiere al espacio de trabajo y al entorno de ejecución; no garantiza que la inferencia ni todo el procesamiento sean offline. Los proveedores remotos reciben las entradas necesarias para la inferencia.
-
-## Funcionalidades
-
-Esta tabla describe el código de `main`, no las ramas de funciones sin fusionar.
-
-| Área | Funcionalidad actual |
-| :--- | :--- |
-| Espacio de investigación | Proyectos, conversaciones, adjuntos, respuestas en streaming e historial persistente |
-| Ejecución multiagente | Sesiones Pi padre/hijo, delegación, límites de concurrencia y profundidad, cancelación e inspección de flujos |
-| Archivos de investigación | Lectura de alcance limitado, estadísticas CSV integradas y artefactos descargables validados por el host con versiones de entrada y comprobantes SHA-256 |
-| Análisis offline | Ejecución opcional de Python (CPython/WASI) y JavaScript (QuickJS-ng) mediante Wasmtime, sin Docker |
-| Conexiones de modelos | Credenciales API de OpenAI y Anthropic, endpoints compatibles, perfiles guardados y verificación de conexión |
-| Escritorio | Compilación desde fuentes en macOS Apple Silicon con Tauri y un proceso auxiliar Node incluido |
-| Visibilidad de ejecución | Vistas Workflow, Agents, Execution y Artifacts basadas en registros reales del host |
-
-**En desarrollo / fuera de la base actual:** la integración MCP se desarrolla por separado. La biblioteca de conocimiento persistente, los flujos de PDF versionado, manuscritos y revisión, los complementos avanzados de Pi, las aprobaciones y los reintentos automáticos aún no están implementados. Consulta las [carencias del contrato](athena-backend-handoff/CONTRACT-GAPS.md).
-
-## Arquitectura
-
-```mermaid
-flowchart TD
-    U["Athena workspace<br/>Chat · Workflow · Agents · Artifacts"]
-    T["Tauri desktop shell<br/>Rust · macOS"]
-    H["Local host<br/>Node.js · TypeScript"]
-    M["TaskManager<br/>Scheduling · permissions · publication"]
-    P["Pi SDK<br/>Parent session"]
-    C1["Child session A<br/>File inspection"]
-    C2["Child session B<br/>Data analysis"]
-    R["Model provider<br/>Local or remote"]
-    W["Execution workers<br/>CSV · Wasmtime / WASI"]
-    S["Local workspace<br/>SQLite · JSONL · files"]
-    A["Validated artifacts<br/>Versions · SHA-256"]
-
-    U --> T --> H --> M
-    M --> P
-    P --> C1
-    P --> C2
-    P --> R
-    C1 --> R
-    C2 --> R
-    M --> W
-    M <--> S
-    P --> S
-    W --> M
-    M --> A
-    A --> U
-```
-
-La interfaz de desarrollo en navegador también puede conectarse directamente al host Node local. TaskManager controla la planificación, los permisos de archivos, el estado de ejecución y la publicación de artefactos. El SDK oficial Pi gestiona las sesiones de modelo padre/hijo independientes y sus historiales JSONL. La selección de modelo permanece fija durante una ejecución y sus tareas hijas.
-
-| Capa | Tecnología |
-| :--- | :--- |
-| Escritorio | Rust · Tauri 2 · WKWebView |
-| Host de agentes | Node.js 24 · TypeScript · Pi SDK 1.5.2 |
-| Persistencia | Metadatos SQLite · historial JSONL · archivos de proyecto |
-| Análisis | Rust · Wasmtime · CPython/WASI · QuickJS-ng |
-| Transporte UI | RPC HTTP local · Server-Sent Events |
-| Verificación | GitHub Actions · TypeScript · pruebas Node y Rust · Gitleaks |
-
-[Guía de arquitectura](docs/architecture.md) · [Contrato navegador/host](athena-backend-handoff/athena-codex-ui/integrations/host-wire.d.ts) · [Límites del sandbox](docs/sandbox-security.md)
+Grabado con el servidor de Athena en Linux y la interfaz abierta en un navegador. Las herramientas calcularon una media de **19 mV** y una constante de tiempo de **1 ms**. El navegador descargó las estadísticas guardadas. La grabación utiliza respuestas de prueba para el modelo. [Prueba de aceptación en navegador](athena-backend-handoff/athena-codex-ui/qa/chat-browser-test.mjs)
 
 ## Inicio rápido
 
-Estas instrucciones son para una **copia local autorizada del código fuente**. La vista previa no incluye instalador oficial.
+La **versión preliminar para desarrolladores de Athena v0.2.0** está en preparación. v0.0.1 ofrece archivos de código fuente. Los instaladores de escritorio y los canales de distribución indicados abajo están pendientes de publicación. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Registro de aceptación](docs/integration/unified-engineering-release-acceptance.md)
 
-### 1. Desarrollo en navegador
+La compilación candidata de M7 con Rust nativo se genera por separado en Apple Silicon y Windows x64 con `npm run desktop:build:native`. La publicación requiere validar los proveedores, la migración del espacio de trabajo, la instalación y las condiciones de redistribución. [Estado y compilación de M7](docs/native-engine/m7-cutover.md)
 
-**Requisitos:** Node.js 24 (versión verificada: 24.22.3), npm y un servidor de modelos compatible con OpenAI que admita streaming y llamadas a herramientas. Usa el endpoint y el identificador reales del modelo.
-
-```sh
-npm ci --ignore-scripts --no-audit --no-fund
-
-export ATHENA_ENDPOINT=http://127.0.0.1:8080/v1
-export ATHENA_MODEL=athena-local
-
-# If required, set ATHENA_API_KEY privately in the host environment.
-npm start
-```
-
-Abre **http://127.0.0.1:4317**. Verifica y guarda la conexión en **Settings → Models**. Crea un proyecto con **Add project** y una conversación con **New research**.
-
-Abrir directamente el archivo generado `athena-preview.html` muestra una demo independiente, no un entorno de investigación conectado. No se requiere instalación, inicio de sesión ni sesión de OmO.
-
-### 2. Compilación de escritorio para macOS
-
-Destino: **Apple Silicon · macOS 13.5 o posterior**. Instala las versiones fijadas y los requisitos de la [guía de desarrollo](docs/development.md).
+Para probar este código en macOS o Linux, utiliza Node.js 24.22.3, Python 3 y un servidor compatible con OpenAI que admita respuestas en streaming y llamadas a herramientas. Sustituye la dirección y el identificador del modelo por los de tu servidor.
 
 ```sh
-npm ci --ignore-scripts --no-audit --no-fund
-npm run analysis:prepare
-npm run desktop:build
-```
-
-Salida:
-
-```text
-src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Athena.app
-```
-
-La aplicación incluye el runtime Node, Pi SDK y dos intérpretes de análisis, pero no los pesos del modelo ni las credenciales. Esta compilación de desarrollo no está firmada con Developer ID ni notarizada. No eludas Gatekeeper para dar por válida la instalación.
-
-[Detalles de instalación](docs/installation.md) · [Proveedores de modelos](docs/model-providers.md)
-
-<details>
-<summary><strong>Compilación personal local con ChatGPT</strong></summary>
-
-El acceso con el plan ChatGPT está desactivado en la compilación estándar de escritorio y en el host del navegador. Una compilación alternativa permite habilitar la vía oficial de acceso para uso personal en Mac.
-
-```sh
-npm run desktop:build:local-chatgpt
-```
-
-Usa la misma ruta de salida con otro identificador de aplicación. Copia el paquete existente antes de cambiar de compilación. OpenAI determina la elegibilidad de la cuenta y del espacio de trabajo; la autorización de uso personal local no supone aprobación para un despliegue remoto o comercial.
-
-[Instrucciones de conexión](docs/installation.md#personal-local-build-with-chatgpt) · [Registro de verificación](docs/m42/siwc.md)
-
-</details>
-
-## Ejemplo de investigación
-
-Utiliza los datos sintéticos incluidos en [measurements.csv](docs/measurements.csv) para seguir el flujo desde los agentes hasta el artefacto.
-
-1. Crea una conversación de investigación y adjunta el CSV.
-2. Pide al agente principal que delegue dos tareas, inicie ambas y espere los resultados.
-3. Inspecciona las tareas hijas en **Workflow** y descarga la salida validada en **Artifacts**.
-
-**Ejemplo de prompt**
-
-> Delega dos tareas. Pide a la primera sesión hija que use `read` para comprobar las filas, los valores ausentes y las unidades. Pide a la segunda que use `calculate_csv` sobre `measurement_mV` y genere `statistics.json`. Inicia ambas, espera los resultados e informa de la media y del enlace al archivo real.
-
-La lectura de archivos y el trabajador CSV integrado no necesitan el runtime de análisis opcional. Consulta la [aceptación M2](docs/M2-ACCEPTANCE.md) y los [límites de procesos](docs/M2-PROCESSES.md).
-
-## Seguridad y límites de ejecución
-
-Athena está pensado para un único usuario en un equipo de confianza. El host escucha en loopback; no lo expongas mediante interfaces externas ni proxies compartidos. El host de desarrollo en navegador carece de la protección de sesión del escritorio.
-
-- El espacio del navegador por defecto es `~/.athena/workspace`; `ATHENA_DATA_DIR` y `ATHENA_PORT` se pueden configurar. El reinicio no vuelve a ejecutar automáticamente tareas pendientes.
-- Las conversaciones, entradas y artefactos locales no se cifran mediante el almacén de credenciales. Los programas que se ejecuten como el mismo usuario del SO pueden acceder a ellos.
-- Las credenciales de macOS se guardan en texto plano en `~/Library/Application Support/Athena/auth/credentials.v2.json`, con permisos de directorio `0700` y archivo `0600`. No protegen contra el mismo usuario, administradores privilegiados ni copias de seguridad.
-- El inicio normal no solicita acceso a Keychain. **Settings → Models → Approve import from Keychain** permite importar opcionalmente el almacén anterior; si se rechaza, este queda intacto.
-- El análisis offline está desactivado por defecto en cada proyecto. Actívalo en **Settings → Agents & execution**. Python usa la biblioteca estándar WASI; el valor antiguo de JavaScript `language: "node"` selecciona QuickJS, no Node.js ni npm. El sandbox y el monitor no constituyen un aislamiento completo del SO.
-
-[Privacidad](PRIVACY.md) · [Política de seguridad](SECURITY.md) · [Almacenamiento de credenciales](docs/keychain-security.md) · [Seguridad del análisis](docs/sandbox-security.md)
-
-<details>
-<summary><strong>Límites de ejecución y contrato del host</strong></summary>
-
-| Variable de entorno | Valor inicial | Significado |
-| :--- | ---: | :--- |
-| `ATHENA_MODEL_CONCURRENCY` | 2 | 1–64; los padres en espera ceden plazas de modelo a sus hijos |
-| `ATHENA_PROCESS_CONCURRENCY` | 1 | 1–4; límite independiente de procesos |
-| `ATHENA_MAX_CHILDREN` | 8 | 0–128; hijos directos por ejecución del padre |
-| `ATHENA_MAX_DEPTH` | 1 | 0 desactiva la delegación; 1 solo permite hijos directos |
-
-El navegador usa `GET /api/bootstrap`, `POST /api/rpc` y `GET /api/events`. Verificar el modelo, guardar la configuración y completar una generación o una llamada a herramientas son eventos distintos. El almacenamiento del navegador no es la fuente de verdad del historial. TaskManager solo publica artefactos tras validar propiedad, bytes y versiones de entrada.
-
-[Tipos de comunicación](athena-backend-handoff/athena-codex-ui/integrations/host-wire.d.ts) · [Procesos M2](docs/M2-PROCESSES.md)
-
-</details>
-
-## Desarrollo y verificación
-
-```sh
-npm run check
-npm run analysis:prepare
-npm test
+npm ci --ignore-scripts
 python3 athena-backend-handoff/athena-codex-ui/build.py
+ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
 ```
 
-El [flujo Verify Athena](.github/workflows/verify.yml) analiza el historial Git alcanzable con Gitleaks, valida tipos y contratos de UI, prueba el host y proveedores controlados, audita las dependencias npm de producción y sus licencias declaradas, y compila y verifica la aplicación Apple Silicon.
+Abre <http://127.0.0.1:4317>. En **Settings → Models & connections**, selecciona un modelo, verifica la conexión y guarda el perfil. Abre o crea un proyecto e inicia una conversación de investigación. Consulta los pasos para PowerShell y otros proveedores en la [guía de instalación desde el código fuente](docs/installation.md) y la [guía de modelos](docs/model-providers.md).
 
-Para una prueba de aceptación separada con un modelo real, configura el endpoint y el modelo anteriores:
+## Instalación de escritorio y plataformas compatibles
 
-```sh
-node scripts/live-acceptance.mjs
-```
+| Plataforma | Compilación | Instalador previsto |
+| --- | --- | --- |
+| macOS 13.5 o posterior · Apple Silicon | `npm run desktop:build` | DMG para Apple Silicon |
+| Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
+| Linux | Servidor para el navegador y pruebas de desarrollo | Sin instalador de escritorio |
 
-Usa tokens reales y un espacio temporal. Comprueba lecturas de archivos, resultados del modelo, eventos de streaming, IDs e historial persistente tras el reinicio. Las pruebas con proveedores controlados no sustituyen la aceptación con modelos reales; un CI exitoso no equivale a una autorización de publicación.
+Instala los [requisitos de compilación](docs/installation.md) y compila en la plataforma correspondiente. En macOS, copia `Athena.app` completa a Aplicaciones y ábrela desde Finder, Launchpad o Spotlight. En Windows, ejecuta el instalador NSIS generado y abre **Athena** desde Inicio. Windows requiere .NET Framework 4.8 o posterior y WebView2. La instalación, actualización y desinstalación de las descargas públicas requieren pruebas en cada plataforma.
 
-[Guía de desarrollo](docs/development.md) · [Aceptación M1](docs/M1-ACCEPTANCE.md) · [Aceptación M2](docs/M2-ACCEPTANCE.md)
+| Canal | Estado actual |
+| --- | --- |
+| npm y Bun | `@yanaire/athena` está pendiente de publicación. |
+| Homebrew | El cask `yanaire/tap/athena` está pendiente de publicación. |
+| WinGet | `Yanaire.Athena` está pendiente de registro público. |
+| GitHub Releases | v0.0.1 ofrece código fuente. Cuando se publique la versión de escritorio, comprueba el SHA-256 del instalador para tu arquitectura. |
 
-## Estructura del repositorio
+El comando previsto `athena doctor` comprobará la compatibilidad de la plataforma y el estado de la instalación. Hasta su publicación, consulta los [requisitos](docs/installation.md) y las [limitaciones conocidas](docs/known-limitations.md).
 
-```text
-athena/
-├── runtime/                 # Local agent host and TaskManager
-├── src-tauri/               # Rust/Tauri desktop shell
-├── sandbox/                 # Rust/WASI analysis helper
-├── athena-backend-handoff/  # UI, integration contracts and QA
-├── assets/                  # Athena icon variants
-├── scripts/                 # Build and acceptance tooling
-├── tests/                   # Host and provider regression tests
-├── docs/                    # Architecture, security, verification
-└── .github/workflows/       # CI verification
-```
+### Primer inicio, seguridad y conservación de datos
 
-## Documentación
+- **macOS.** Las compilaciones candidatas llevan firma ad hoc y carecen de notarización de Apple. Si Gatekeeper muestra una advertencia, comprueba el origen y el SHA-256 antes de seguir las indicaciones de Apple. [Soporte de Apple](https://support.apple.com/es-es/102445)
+- **Windows.** El instalador NSIS candidato no está firmado. SmartScreen o Smart App Control pueden mostrar avisos o bloquearlo. Comprueba los datos del editor y el SHA-256 publicado. [Guía de Microsoft](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
+- **Actualización y desinstalación.** Utiliza el mismo canal con el que instalaste Athena. Si compilaste desde el código fuente, sustituye la aplicación en macOS, o usa el nuevo instalador NSIS y **Aplicaciones instaladas** en Windows. Haz antes una copia de seguridad. Pi usa `~/.athena/workspace` de forma predeterminada y admite `ATHENA_DATA_DIR`. Conserva también el espacio independiente de Native Rust y las carpetas de proyectos para guardar conversaciones, ajustes y resultados. [Privacidad y datos](PRIVACY.md)
 
-| Tema | Guía |
-| :--- | :--- |
-| Primeros pasos | [Instalación](docs/installation.md) · [Proveedores](docs/model-providers.md) |
-| Arquitectura interna | [Arquitectura](docs/architecture.md) · [Integración UI](athena-backend-handoff/START-HERE.md) |
-| Desarrollo | [Compilación y pruebas](docs/development.md) · [Contrato de aceptación](athena-backend-handoff/ACCEPTANCE.md) |
-| Seguridad | [Privacidad](PRIVACY.md) · [Seguridad](SECURITY.md) · [Sandbox](docs/sandbox-security.md) |
-| Publicación | [Estado](docs/oss-preview-status.md) · [Limitaciones](docs/known-limitations.md) · [Lista de comprobación](docs/release-checklist.md) · [Notas M4.2](docs/m42/release-notes.md) |
-| Políticas | [Contribución](CONTRIBUTING.md) · [Código de conducta](CODE_OF_CONDUCT.md) · [Avisos de terceros](THIRD_PARTY_NOTICES.md) |
+## Complementos de ingeniería y Surfaces
 
-## Licencia y contribuciones
+Pi es el motor predeterminado. El motor opcional Native Rust habilita el Engineering SDK y las vistas Surfaces integradas. Consulta la [guía del SDK](docs/engineering/README.md) y usa `athena-native plugin` para listar el catálogo, instalar la versión seleccionada con un CPython 3.12 autorizado o un ejecutable local compatible y habilitarla en el proyecto. Revisa y aprueba cada ejecución. La [matriz de soporte](docs/engineering/support.md) recoge las pruebas en Linux, la aceptación pendiente en macOS y los paquetes que muestran `unsupported` en Windows.
 
-La licencia seleccionada para el código propio de Athena es [Apache License 2.0](LICENSE). Los materiales de terceros conservan sus condiciones. Siguen vigentes la [revisión de redistribución](THIRD_PARTY_NOTICES.md) y las [condiciones de publicación](docs/oss-preview-status.md); este README no autoriza ampliar la distribución ni abrir contribuciones. Sigue la [política de contribución](CONTRIBUTING.md).
-
-Para cuestiones de seguridad, sigue [SECURITY.md](SECURITY.md). El canal privado de notificación debe habilitarse y verificarse antes de confiar en él. No publiques vulnerabilidades, tokens, datos personales ni archivos de investigación en incidencias públicas.
-
----
-
-<div align="center">
-  <sub>ATHENA · LOCAL RESEARCH WORKSPACE</sub>
-</div>
+[Desarrollo](docs/development.md) · [Limitaciones conocidas](docs/known-limitations.md) · [Licencia Apache-2.0](LICENSE) · [Avisos de terceros](THIRD_PARTY_NOTICES.md) · [Requisitos de publicación](docs/oss-preview-status.md) · [Preparación de la distribución](docs/desktop-distribution.md)

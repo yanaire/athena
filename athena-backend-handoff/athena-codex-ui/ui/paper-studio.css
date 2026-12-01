@@ -1,0 +1,31 @@
+#athena-codex .aps-studio, #athena-codex .ac-research-actions {
+  display: grid; gap: 10px; padding: 12px; margin: 10px 0;
+  border: 1px solid var(--ac-line); border-radius: 8px; background: var(--ac-surface-subtle);
+}
+#athena-codex .aps-studio[hidden], #athena-codex .aps-three-pane[hidden] { display: none; }
+#athena-codex .aps-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#athena-codex .aps-head h3, #athena-codex .aps-studio p { margin: 0; }
+#athena-codex .aps-studio-toggle { padding: 5px 9px; border: 1px solid var(--ac-line); border-radius: 6px; color: var(--ac-text); background: var(--ac-surface); cursor: pointer; }
+#athena-codex .ac-research-actions label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#athena-codex .ac-research-actions label > span { flex: 1 1 130px; }
+#athena-codex .ac-research-actions input, #athena-codex .ac-research-actions select { padding: 5px; min-width: 0; max-width: 100%; color: var(--ac-text); background: var(--ac-surface); border: 1px solid var(--ac-line); border-radius: 5px; }
+#athena-codex .ac-research-actions button { justify-self: start; }
+#athena-codex .ac-research-actions fieldset { margin: 0; min-width: 0; border: 1px solid var(--ac-line); }
+#athena-codex .ac-research-actions > div { display: grid; gap: 6px; }
+#athena-codex .ac-research-actions p:empty, #athena-codex .ac-research-actions div:empty { display: none; }
+#athena-codex .aps-edition-dialog {
+  width: min(1200px,94vw); padding: 18px; border: 1px solid var(--ac-line); border-radius: 10px;
+  color: var(--ac-text); background: var(--ac-surface); max-height: 92vh; overflow: auto;
+}
+#athena-codex .aps-edition-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+#athena-codex .aps-three-pane {
+  display: grid; grid-template-columns: minmax(145px,1fr) minmax(260px,2.8fr) minmax(155px,1fr);
+  align-items: start; gap: 14px; margin: 10px 0; min-width: 0;
+}
+#athena-codex .aps-three-pane > * { min-width: 0; overflow-wrap: anywhere; }
+#athena-codex .aps-three-pane pre { font: inherit; white-space: pre-wrap; max-height: 66vh; }
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] .ac-workspace { grid-template-columns: minmax(0,1fr) !important; }
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] .ac-conversation { display: none; }
+#athena-codex[data-panel-open="true"][data-side-view="research"][data-manuscript-studio="true"] #ac-research-panel { width: 100% !important; max-width: none !important; border-left: 0; }
+#athena-codex[data-manuscript-studio="true"] #ac-view-manuscript > :not(#ac-paper-studio-slot) { display: none; }
+@media (max-width: 760px) { #athena-codex .aps-three-pane { grid-template-columns: minmax(0,1fr); } }

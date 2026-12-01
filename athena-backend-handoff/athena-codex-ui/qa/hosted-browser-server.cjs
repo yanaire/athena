@@ -3,6 +3,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { parseHTML } = require('linkedom');
 const base = path.resolve(__dirname, '..');
 let failing = false;
 let snapshot = { revision: 1, projectId: 'qa-project', sessionId: 'qa-session',
@@ -56,7 +57,11 @@ const server = http.createServer(async (request, response) => {
   }
   if (url.pathname === '/') {
     let html = fs.readFileSync(path.join(base, 'athena-preview.html'), 'utf8');
-    if (url.searchParams.has('preinit')) html = html.replace(/<script>[\s\S]*?<\/script>/g, '');
+    if (url.searchParams.has('preinit')) {
+      const { document } = parseHTML(html);
+      for (const script of document.querySelectorAll('script')) script.remove();
+      html = document.toString();
+    }
     html = html.replace('<head>', '<head><script>window.AthenaHosted=true;document.documentElement.dataset.athenaHosted="true";</script>');
     if (!url.searchParams.has('preinit')) html = html.replace('</body>', '<script src="/athena-host.js"></script></body>');
     response.writeHead(200, { 'Content-Type': 'text/html' }); response.end(html); return;

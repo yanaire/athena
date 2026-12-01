@@ -261,6 +261,7 @@
       q('.akn-empty').hidden = visible.length > 0;
       renderDetail();
       options.icons?.();
+      options.onCollectionChange?.();
     }
     function clearNoteError() {
       noteError.hidden = true;

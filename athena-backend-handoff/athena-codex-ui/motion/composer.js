@@ -24,7 +24,7 @@
     { id: 'manuscript', label: 'Draft writing', description: 'Draft research notes with linked evidence', kind: 'Skill', group: 'skills', icon: 'file-pen-line', aliases: '문서 원고 논문 writing manuscript skill' }
   ]);
   const UPLOAD = Object.freeze({ id: 'upload', label: 'Add photos and files', description: 'Choose images and documents from your computer', kind: 'File', group: 'upload', icon: 'paperclip', action: 'upload' });
-  const GROUPS = Object.freeze([{ id: 'upload', label: '' }, { id: 'project', label: 'Project files' }, { id: 'plugins', label: 'Plugins' }, { id: 'skills', label: 'Skills' }, { id: 'prompts', label: 'Prompt templates' }, { id: 'commands', label: 'Commands' }]);
+  const GROUPS = Object.freeze([{ id: 'upload', label: '' }, { id: 'bots', label: 'Research team' }, { id: 'project', label: 'Project files' }, { id: 'plugins', label: 'Plugins' }, { id: 'skills', label: 'Skills' }, { id: 'prompts', label: 'Prompt templates' }, { id: 'commands', label: 'Commands' }]);
   const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
   const newSpring = (value, stiffness, damping) => ({ x: value, v: 0, t: value, k: stiffness, c: damping });
   const stepSpring = (spring, dt) => {
@@ -58,12 +58,12 @@
         <div class="acm-input-row">
           <div class="acm-editor">
             <div class="acm-ghost-viewport" aria-hidden="true"><div class="acm-ghost-layer"><span class="acm-ghost-prefix"></span><span class="acm-ghost-text"></span><kbd class="acm-ghost-tab">Tab</kbd></div></div>
-            <textarea id="ac-prompt-input" class="acm-input" rows="2" aria-label="Research question or task" aria-describedby="ac-composer-help ac-composer-suggestion" aria-controls="ac-mention-listbox" aria-autocomplete="both" aria-haspopup="dialog" aria-expanded="false" placeholder="Ask a question or describe your research" spellcheck="false"></textarea>
+            <textarea id="ac-prompt-input" class="acm-input" rows="2" aria-label="Research question or task" aria-describedby="ac-composer-help ac-composer-suggestion" aria-controls="ac-mention-listbox" aria-autocomplete="both" aria-haspopup="dialog" aria-expanded="false" placeholder="Message the team or @mention a bot..." spellcheck="false"></textarea>
           </div>
           <button type="button" class="acm-send cursor-interaction" aria-label="Send message" data-morph-tooltip="Send message (Enter)" disabled><span class="acm-send-arrow" aria-hidden="true"><i data-lucide="arrow-up"></i></span><span class="acm-send-stop" aria-hidden="true"></span></button>
         </div>
         <div class="acm-contexts" aria-label="Selected files, plugins, and skills"></div>
-        <div class="acm-tools"><div class="acm-tools-left"><button type="button" class="acm-add-trigger acm-mention-trigger cursor-interaction" aria-label="Add photos, files, plugins, and skills" aria-haspopup="dialog" aria-expanded="false" aria-controls="ac-mention-listbox"><i data-lucide="plus" aria-hidden="true"></i></button><div id="ac-command-slot"></div></div><div id="ac-model-picker-slot"></div><span class="acm-hint" aria-hidden="true">Enter to send · Shift+Enter for a new line</span></div>
+        <div class="acm-tools"><div class="acm-tools-left"><button type="button" class="acm-add-trigger acm-mention-trigger cursor-interaction" aria-label="Add photos, files, plugins, and skills" aria-haspopup="dialog" aria-expanded="false" aria-controls="ac-mention-listbox"><i data-lucide="plus" aria-hidden="true"></i></button><button type="button" class="acm-at-trigger cursor-interaction" aria-label="Mention a research bot" title="Mention a bot (@)">@</button><div id="ac-command-slot"></div></div><div id="ac-model-picker-slot"></div><span class="acm-hint" aria-hidden="true">Enter to send · Shift+Enter for a new line</span></div>
       </div>
       <input class="acm-file-input" type="file" multiple hidden aria-label="Choose photos and files">
       <div class="acm-picker" id="ac-mention-listbox" role="dialog" aria-label="Add photos, files, plugins, and skills" aria-hidden="true">
@@ -84,6 +84,16 @@
     const trigger = q('.acm-add-trigger'), fileInput = q('.acm-file-input');
     const menuSearch = q('.acm-picker-search input'), searchBar = q('.acm-picker-search');
     const menuScroll = q('.acm-picker-scroll'), menuContent = q('.acm-picker-content'), menuEmpty = q('.acm-picker-empty'), menuFooter = q('.acm-picker-footer');
+    if (callbacks.textOnly) {
+      q('.acm-tools-left').hidden = true;
+      trigger.hidden = true;
+      q('#ac-command-slot').hidden = true;
+      contexts.setAttribute('aria-label', 'Selected bot');
+      input.removeAttribute('aria-controls');
+      input.removeAttribute('aria-autocomplete');
+      input.removeAttribute('aria-haspopup');
+      input.removeAttribute('aria-expanded');
+    }
     // A sibling portal escapes the independently scrolling conversation and dock.
     // Coordinates are clamped to both this app's bounds and the visible viewport.
     const portal = slot.closest('#athena-codex') || slot;
@@ -100,6 +110,7 @@
     const runtimeRows = new Map();
     let latestCommands = [], projectSkills = [];
     const selectedItems = new Set();
+    let botMentionsEnabled = false, nativeMention = null;
     let letters = [], chips = [], ghostOffered = false, ghostAccepting = false, ghostSuffix = null;
     let raf = 0, lastTime = 0, timers = [], statusTimer = null, measureQueued = false, ticking = false;
     const listeners = [];
@@ -234,7 +245,7 @@
       input.style.height = previous || height.x + 'px';
       input.style.overflowY = content > lineHeight * 6 ? 'auto' : 'hidden';
       send.classList.toggle('is-ready', busy || !!input.value.trim() || attachments.length > 0);
-      send.disabled = busy ? stopRequested || !canStop : !input.value.trim() && !attachments.length;
+      send.disabled = busy ? stopRequested || !canStop : callbacks.canSubmit?.() === false || !input.value.trim() && !attachments.length;
       wake();
     }
     function caretRect() {
@@ -286,7 +297,7 @@
       picker.setAttribute('aria-hidden', String(!open));
       picker.inert = !open;
       trigger.setAttribute('aria-expanded', String(open && menuMode === 'add'));
-      input.setAttribute('aria-expanded', String(open && menuMode === 'mention'));
+      if (!callbacks.textOnly || botMentionsEnabled) input.setAttribute('aria-expanded', String(open && menuMode === 'mention'));
       menuSearch.disabled = !open;
       rows.forEach(row => { row.button.disabled = !open || !row.on; if (open && row.on) row.button.style.visibility = 'visible'; });
       menuOpacity.t = open ? 1 : 0;
@@ -318,9 +329,10 @@
       wake();
     }
     function readQuery() {
-      if (composing || input.selectionStart !== input.selectionEnd) return null;
+      if ((callbacks.textOnly && (!botMentionsEnabled || busy)) || composing || input.selectionStart !== input.selectionEnd) return null;
       const before = input.value.slice(0, input.selectionStart);
       const match = /(?:^|[\s(])([@$])([^\s@$]{0,129})$/u.exec(before);
+      if (callbacks.textOnly && match?.[1] !== '@') return null;
       if (match?.[1] === '$' && /^\d/u.test(match[2])) return null;
       return match ? { start: before.lastIndexOf(match[1]), end: input.selectionStart, trigger: match[1], text: match[2] } : null;
     }
@@ -331,13 +343,16 @@
       searchBar.hidden = true;
       filterRows(query.text);
       setPickerOpen(list.length > 0); activate(activeIndex);
-      if (!list.length) live.textContent = query.trigger === '$' ? 'No matching skills.' : runtimeConnected ? 'No matching files or Pi commands.' : 'No matching files, plugins, or skills.';
+      if (!list.length) live.textContent = callbacks.textOnly ? 'No matching bots.' : query.trigger === '$' ? 'No matching skills.' : runtimeConnected ? 'No matching files or Pi commands.' : 'No matching files, plugins, or skills.';
     }
     function filterRows(value) {
       const search = String(value || '').trim().toLocaleLowerCase();
       const skillsOnly = menuMode === 'mention' && query?.trigger === '$';
+      const atMention = menuMode === 'mention' && query?.trigger === '@';
       list = rows.filter(({ available, item }) => {
+        if (callbacks.textOnly && !item.pinnedBot) return false;
         if (!available || (skillsOnly && (item.group !== 'skills' || item.action !== 'command'))) return false;
+        if (item.group === 'bots') return atMention && (!search || [item.label, item.description, item.kind, item.aliases].join(' ').toLocaleLowerCase().includes(search));
         if (item.action === 'upload') return menuMode === 'add';
         return !search || [item.label, item.description, item.kind, item.aliases].join(' ').toLocaleLowerCase().includes(search);
       });
@@ -354,6 +369,7 @@
       if (pickerOpen) { setPickerOpen(true); activate(activeIndex); }
     }
     function openAddMenu() {
+      if (callbacks.textOnly) return;
       if (pickerOpen && menuMode === 'add') { closePicker(true); return; }
       endGhostAcceptance(); resetGhost(); query = null; menuMode = 'add';
       activeIndex = 0; menuSearch.value = ''; searchBar.hidden = false;
@@ -384,14 +400,45 @@
       }
       return false;
     }
+    const rasterTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif']);
+    function renderRasterThumbnail(chip, file) {
+      if (!file || !rasterTypes.has(file.type) || !file.size || file.size > 8 * 1024 * 1024 || typeof window.createImageBitmap !== 'function') return;
+      // Only decoded pixels enter the thumbnail. The original file remains an attachment.
+      Promise.resolve().then(() => window.createImageBitmap(file)).then(bitmap => {
+        try {
+          if (destroyed || !chip.isConnected) return;
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 64;
+          canvas.className = 'acm-attachment-thumb';
+          canvas.setAttribute('aria-hidden', 'true');
+          const context = canvas.getContext('2d');
+          const edge = Math.min(bitmap.width, bitmap.height);
+          if (!context || !edge) return;
+          context.drawImage(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge, 0, 0, 64, 64);
+          chip.firstElementChild.replaceWith(canvas);
+          chip.classList.add('acm-attachment-image');
+        } finally {
+          bitmap.close();
+        }
+      }).catch(() => { /* Keep the file icon when the browser cannot decode a preview. */ });
+    }
+    function fileGlyph(file) {
+      const type = String(file?.type || ''), name = String(file?.name || '');
+      if (type.startsWith('image/')) return 'image';
+      if (/\.csv$/i.test(name)) return 'file-spreadsheet';
+      if (/\.(json|py|js|ts|mjs|cjs|cir|rs|yaml|yml|toml)$/i.test(name)) return 'file-code-2';
+      if (/\.(pdf|md|txt|tex)$/i.test(name)) return 'file-text';
+      return 'file';
+    }
     function syncChips(popId) {
-      const wanted = [...ITEMS.filter(item => selectedItems.has(item.id) || hasMention(item)), ...attachments];
+      const wanted = callbacks.textOnly ? [nativeMention].filter(Boolean) : [...ITEMS.filter(item => selectedItems.has(item.id) || hasMention(item)), ...attachments];
       chips.filter(chip => !wanted.some(item => item.id === chip.item.id)).forEach(chip => chip.el.remove());
       chips = chips.filter(chip => wanted.some(item => item.id === chip.item.id));
       wanted.forEach(item => {
         if (chips.some(chip => chip.item.id === item.id)) return;
         const chip = document.createElement('span'); chip.className = 'acm-context-chip' + (item.file ? ' acm-attachment-chip' : '');
         chip.appendChild(makeIcon(item.icon));
+        renderRasterThumbnail(chip, item.file);
         const copy = document.createElement('span'); copy.className = 'acm-chip-copy';
         const label = document.createElement('span'); label.className = 'acm-chip-name'; label.textContent = item.label; label.title = item.label; copy.appendChild(label);
         if (item.file) { const size = document.createElement('small'); size.textContent = formatBytes(item.file.size); copy.appendChild(size); }
@@ -400,6 +447,7 @@
         remove.setAttribute('aria-label', (item.file ? 'Remove attachment ' : 'Remove ') + item.label); remove.appendChild(makeIcon('x'));
         // The chip owns this listener; removing the chip also removes its only reference.
         remove.addEventListener('click', () => {
+          if (item.pinnedBot) { setNativeMention(null); input.focus(); return; }
           if (item.file) attachments = attachments.filter(attachment => attachment.id !== item.id);
           else { selectedItems.delete(item.id); input.value = input.value.split('@' + item.label).join('').replace(/ {2,}/g, ' '); }
           queryDismissed = null; changed(); input.focus();
@@ -426,11 +474,12 @@
       return (bytes / (1024 * 1024 * 1024)).toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' GB';
     }
     function addFiles(files) {
+      if (callbacks.textOnly) return 0;
       let added = 0;
       for (const file of Array.from(files || [])) {
         if (!file || typeof file.name !== 'string') continue;
         if (attachments.some(item => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified && item.file.type === file.type)) continue;
-        attachments.push({ id: 'attachment-' + (++attachmentSequence), label: file.name, kind: 'File', icon: String(file.type || '').startsWith('image/') ? 'image' : 'file', file });
+        attachments.push({ id: 'attachment-' + (++attachmentSequence), label: file.name, kind: 'File', icon: fileGlyph(file), file });
         added++;
       }
       syncChips(); refreshGhost(); fit();
@@ -439,8 +488,15 @@
       input.focus({ preventScroll: true });
     }
     function getAttachments() { return attachments.map(item => item.file); }
+    function setNativeMention(item) {
+      nativeMention = item;
+      callbacks.onBotMentionChange?.(item?.pinnedBot || null);
+      syncChips(item?.id);
+      fit();
+    }
     function clearContext() {
       selectedItems.clear(); attachments = []; syncChips(); refreshGhost(); fit();
+      if (nativeMention) setNativeMention(null);
       if (typeof callbacks.onAttachmentsChange === 'function') callbacks.onAttachmentsChange([]);
     }
     function pickMention() {
@@ -473,6 +529,14 @@
       if (!pickerOpen || !currentQuery || !query || currentQuery.start !== query.start || currentQuery.end !== query.end || currentQuery.text !== query.text) { filterPicker(); return; }
       if (!query) return;
       endGhostAcceptance();
+      if (selected.item.pinnedBot) {
+        input.setRangeText('', query.start, query.end, 'end');
+        query = null; queryDismissed = null; setPickerOpen(false);
+        setNativeMention({ ...selected.item, id: selected.item.id + ':' + selected.item.pinnedBot.revision, label: '@' + selected.item.label });
+        input.focus({ preventScroll: true });
+        live.textContent = 'Send to ' + selected.item.label + '.';
+        return;
+      }
       const insertion = '@' + selected.item.label + ' ';
       input.setRangeText(insertion, query.start, query.end, 'end');
       query = null; queryDismissed = null; setPickerOpen(false); syncChips(selected.item.id); refreshGhost(); fit();
@@ -501,6 +565,7 @@
       frame.dispatchEvent(new CustomEvent('ac:command-selected', { bubbles: true, detail: { name: item.command, source: item.source } }));
     }
     function getSelections() {
+      if (nativeMention) return [{ ...nativeMention }];
       if (hosted()) return [];
       return ITEMS.filter(item => selectedItems.has(item.id) || hasMention(item)).map(item => runtimeConnected ? { ...item, kind: 'Sample context', source: 'preview' } : { ...item });
     }
@@ -547,7 +612,11 @@
         }
       }
       baseRows.forEach(row => { row.available = row.item.action === 'upload' || (!hosted() && (!connected || row.item.group === 'project')); });
-      const nextRows = GROUPS.flatMap(group => [...baseRows.filter(row => row.item.group === group.id), ...normalized.map(entry => runtimeRows.get(entry.name)).filter(row => row.item.group === group.id)]);
+      const nextRows = GROUPS.flatMap(group => [
+        ...baseRows.filter(row => row.item.group === group.id),
+        ...(group.id === 'bots' ? [...teamBotRows.values()] : []),
+        ...normalized.map(entry => runtimeRows.get(entry.name)).filter(row => row.item.group === group.id)
+      ]);
       rows.splice(0, rows.length, ...nextRows);
       for (const group of GROUPS) {
         const section = groupElements.get(group.id);
@@ -644,7 +713,7 @@
       refreshGhost(); fit();
     }
     function submit() {
-      if (busy || composing || !input.value.trim() && !attachments.length) return;
+      if (busy || composing || callbacks.canSubmit?.() === false || !input.value.trim() && !attachments.length) return;
       endGhostAcceptance(); setPickerOpen(false);
       const value = input.value;
       const detail = { value, mentions: getSelections(), attachments: getAttachments() };
@@ -669,7 +738,7 @@
       if (busy) send.removeAttribute('aria-keyshortcuts');
       else send.setAttribute('aria-keyshortcuts', sendKey === 'mod-enter' ? 'Control+Enter Meta+Enter' : 'Enter');
       q('.acm-hint').textContent = shortcut + ' to send · ' + (sendKey === 'mod-enter' ? 'Enter for a new line' : 'Shift+Enter for a new line');
-      q('#ac-composer-help').textContent = 'Press ' + shortcut + ' to send or ' + (sendKey === 'mod-enter' ? 'Enter' : 'Shift+Enter') + ' for a new line. ' + (runtimeConnected ? 'Type $ to choose a project skill, or use the add button for files and Pi commands.' : 'Use the add button to choose files, plugins, and skills, or type @ to find a project item.');
+      q('#ac-composer-help').textContent = 'Press ' + shortcut + ' to send or ' + (sendKey === 'mod-enter' ? 'Enter' : 'Shift+Enter') + ' for a new line.' + (callbacks.textOnly ? botMentionsEnabled ? ' Type @ and choose a bot to direct this message.' : '' : runtimeConnected ? ' Type @ to mention a bot, $ to choose a project skill, or use the add button for files and commands.' : ' Use the add button to choose files, plugins, and skills, or type @ to find a project item.');
     }
     function setSendKey(mode) {
       if (destroyed) return;
@@ -680,7 +749,7 @@
       canStop = options.canStop !== false;
       if (destroyed) return;
       const wasBusy = busy; busy = !!value; cancelTimer(statusTimer); statusTimer = null;
-      if (!busy || !wasBusy) stopRequested = false;
+      if (!busy || !wasBusy || options.retryStop) stopRequested = false;
       sendMorph.t = busy ? 1 : 0; input.setAttribute('aria-busy', String(busy));
       updateSendHints();
       status.classList.toggle('is-thinking', busy); status.classList.toggle('is-done', !busy);
@@ -774,6 +843,44 @@
       queueMicrotask(() => { measureQueued = false; if (!destroyed) { fit(); if (pickerOpen) placePicker(false); } });
     }) : null;
     if (resizeObserver) resizeObserver.observe(frame);
+    const teamBotRows = new Map();
+    const atTrigger = q('.acm-at-trigger');
+    if (atTrigger) {
+      listen(atTrigger, 'click', () => {
+        if (busy) return;
+        endGhostAcceptance();
+        const pos = input.selectionStart ?? input.value.length;
+        const needSpace = pos > 0 && !/[\s(]/u.test(input.value[pos - 1]);
+        input.setRangeText((needSpace ? ' ' : '') + '@', pos, input.selectionEnd ?? pos, 'end');
+        queryDismissed = null;
+        input.focus({ preventScroll: true });
+        changed();
+      });
+    }
+    function setTeamBots(bots) {
+      if (destroyed) return;
+      for (const row of teamBotRows.values()) row.destroy();
+      teamBotRows.clear();
+      const section = groupElements.get('bots');
+      const heading = section?.querySelector('.acm-picker-heading');
+      for (const bot of Array.isArray(bots) ? bots : []) {
+        if (!bot?.id || !bot?.name) continue;
+        const item = { id: 'bot:' + bot.id, label: bot.name, description: bot.caption || 'Research team bot', kind: 'Bot', group: 'bots', icon: 'bot', aliases: bot.name + ' bot ' + (bot.caption || '') };
+        if (botMentionsEnabled && bot.project && Number.isSafeInteger(bot.revision)) item.pinnedBot = { id: bot.id, projectId: bot.project, revision: bot.revision };
+        const row = createRow(item);
+        row.available = true;
+        teamBotRows.set(bot.id, row);
+        if (section) section.appendChild(row.button);
+      }
+      if (section && heading) section.setAttribute('aria-label', heading.textContent || 'Research team');
+      const nextRows = GROUPS.flatMap(group => [
+        ...baseRows.filter(row => row.item.group === group.id),
+        ...(group.id === 'bots' ? [...teamBotRows.values()] : []),
+        ...[...runtimeRows.values()].filter(row => row.item.group === group.id)
+      ]);
+      rows.splice(0, rows.length, ...nextRows);
+      refreshIcons(picker);
+    }
     const api = {
       getValue: () => input.value,
       getAttachments,
@@ -783,13 +890,37 @@
       restoreDraft(draft = {}) {
         if (destroyed) return;
         clearContext(); input.value = String(draft.value || '');
-        for (const item of draft.mentions || []) if (ITEMS.some(entry => entry.id === item.id)) selectedItems.add(item.id);
+        for (const item of draft.mentions || []) {
+          if (callbacks.textOnly && item.pinnedBot) setNativeMention(item);
+          else if (ITEMS.some(entry => entry.id === item.id)) selectedItems.add(item.id);
+        }
         addFiles(draft.attachments || []); changed();
       },
       openMenu: openAddMenu,
       closeMenu: () => closePicker(false),
       setSendKey,
       setRuntimeCommands,
+      setTeamBots,
+      clearBotMention() { if (nativeMention) setNativeMention(null); },
+      setBotMentions(bots, enabled) {
+        if (!callbacks.textOnly) return;
+        botMentionsEnabled = enabled;
+        q('.acm-tools-left').hidden = !enabled;
+        atTrigger.hidden = !enabled;
+        atTrigger.disabled = !bots.length;
+        if (enabled) {
+          input.setAttribute('aria-controls', picker.id);
+          input.setAttribute('aria-autocomplete', 'list');
+          input.setAttribute('aria-haspopup', 'dialog');
+          input.setAttribute('aria-expanded', String(pickerOpen));
+          picker.setAttribute('aria-label', 'Choose a research bot');
+        } else {
+          for (const attr of ['aria-controls', 'aria-autocomplete', 'aria-haspopup', 'aria-expanded']) input.removeAttribute(attr);
+        }
+        setTeamBots(bots);
+        filterPicker();
+        updateSendHints();
+      },
       setProjectSkills(skills) {
         projectSkills = (skills || []).filter(s => s.enabled && s.roles?.includes('parent'));
         setRuntimeCommands(latestCommands, {connected:runtimeConnected});
@@ -802,7 +933,7 @@
       destroy() {
         if (destroyed) return; destroyed = true;
         if (raf) cancelAnimationFrame(raf); raf = 0; timers = []; letters = []; chips = [];
-        listeners.splice(0).forEach(remove => remove()); rows.forEach(row => row.destroy()); runtimeRows.clear(); if (resizeObserver) resizeObserver.disconnect();
+        listeners.splice(0).forEach(remove => remove()); rows.forEach(row => row.destroy()); teamBotRows.clear(); runtimeRows.clear(); if (resizeObserver) resizeObserver.disconnect();
         picker.remove(); frame.remove(); attachments = []; selectedItems.clear(); if (slot.__athenaComposer === api) delete slot.__athenaComposer;
       }
     };

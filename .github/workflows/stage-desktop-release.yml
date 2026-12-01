@@ -1,0 +1,104 @@
+name: Stage Athena desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_run_id:
+        description: Successful Verify Athena push run for the selected main revision
+        required: true
+        type: string
+      publish_preview:
+        description: Publish after desktop acceptance and distribution clearance
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main' && github.repository == 'yanaire/athena'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERIFY_RUN_ID: ${{ inputs.verify_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+      - name: Require a successful Verify Athena run from this main revision
+        run: |
+          [[ "$VERIFY_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN_ID" > "$RUNNER_TEMP/verify.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/verify.yml" and .event == "push" and
+            .head_branch == "main" and .head_sha == $sha and
+            .head_repository.full_name == $repo and .conclusion == "success"
+          ' "$RUNNER_TEMP/verify.json"
+          version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh run download "$VERIFY_RUN_ID" --pattern "athena-$version-*-$GITHUB_SHA" --dir "$RUNNER_TEMP/installers"
+          node scripts/stage-desktop-release.mjs "$RUNNER_TEMP/installers" release-staging \
+            "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')" "$VERIFY_RUN_ID" "$(jq -r .run_attempt "$RUNNER_TEMP/verify.json")"
+      - name: Verify the staged installer bytes and Cask syntax
+        run: |
+          (cd release-staging/release && sha256sum -c SHA256SUMS.txt)
+          ruby -c release-staging/homebrew/Casks/athena.rb
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: athena-desktop-release-staging-${{ github.sha }}
+          path: release-staging/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: stage
+    if: inputs.publish_preview && github.ref == 'refs/heads/main' && github.repository == 'yanaire/athena'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: desktop-release
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Publish a new developer preview from this staging run
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "athena-desktop-release-staging-$GITHUB_SHA" --dir "$RUNNER_TEMP/staged"
+          cd "$RUNNER_TEMP/staged/release"
+          sha256sum -c SHA256SUMS.txt
+          jq -e '.runtimeProfile == "native-only"' release-manifest.json
+          tag="$(jq -er --arg sha "$GITHUB_SHA" 'select(.sourceCommit == $sha) | .tag' release-manifest.json)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag"; then
+            echo "The tag $tag already exists. Choose a new desktop version."
+            exit 1
+          else
+            test "$?" -eq 2
+          fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          ## Developer preview
+
+          Choose the DMG for Apple Silicon on macOS 13.5+ or the NSIS setup executable for Windows 10/11 x64. Linux is a development platform.
+
+          Compare your installer with SHA256SUMS.txt. The release manifest records the source commit, verification run and observed signing state. macOS ad-hoc signatures do not provide Apple notarization. Windows unsigned installers may trigger SmartScreen or Smart App Control.
+
+          [Installation](https://github.com/yanaire/athena/blob/main/docs/installation.md) · [Known limitations](https://github.com/yanaire/athena/blob/main/docs/known-limitations.md)
+          NOTES
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Athena $tag — Native Rust Developer Preview" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --generate-notes ./*.dmg ./*-setup.exe SHA256SUMS.txt release-manifest.json

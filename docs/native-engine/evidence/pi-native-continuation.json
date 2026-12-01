@@ -1,0 +1,20 @@
+{
+  "source": "Synthetic text-only Pi v3 session emitted by @earendil-works/pi-coding-agent 1.6.0 SessionManager",
+  "sourceBytes": 721,
+  "sourceSha256": "a4c4ce95a670d37f937b52c0d9e1ef62ef8ced0340a1d192a04f84e1db0549a3",
+  "project": "p",
+  "messagesImported": 2,
+  "leafSha256": "7e4b0497bfd772edc8a02c47c5129ccd4da0c4c6b285fd09ebb6dfa98e850aeb",
+  "provider": "Ollama",
+  "model": "athena-qwen-toolcheck:latest",
+  "prompt": "What was the specimen code? Reply with only the code.",
+  "assistant": "\n\nJADE-482",
+  "expectedCodePresent": true,
+  "terminal": "run.completed",
+  "nativeEvents": 10,
+  "replayIdenticalAfterRestart": true,
+  "exactSourceRestored": true,
+  "rollbackAfterNativeWrite": "pi_continuation_in_use",
+  "fixtureScope": "The project row and conversation contents were synthetic. Pi serialized the session and a local Ollama model generated the new answer.",
+  "platform": "Linux x86_64"
+}

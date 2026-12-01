@@ -49,7 +49,31 @@
         q('.ap-tool-target').hidden = !presentation.detail;
         q('[data-ap-name]').textContent = tool.toolName;
         q('[data-ap-call-id]').textContent = tool.toolCallId || tool.id;
-        q('[data-ap-state]').textContent = ({ running: 'Running', queued: 'Waiting', succeeded: 'Complete', failed: 'Needs attention', stopped: 'Stopped' })[tool.status] || tool.status;
+        q('[data-ap-state]').textContent = ({ running: 'Running', queued: 'Waiting', succeeded: 'Complete', failed: 'Needs attention', stopped: 'Stopped', cancelled: 'Cancelled', interrupted: 'Interrupted' })[tool.status] || tool.status;
+        if (tool.nativeReceipt) {
+          const receipt = tool.nativeReceipt;
+          q('[data-aw-diagnostics]').hidden = true;
+          q('.ap-tool-label').textContent = receipt.name === 'descriptive_stats' ? 'Descriptive statistics' : receipt.name === 'delegate_team' ? 'Team delegation' : 'Tool call';
+          q('.ap-tool-target').textContent = 'Round ' + receipt.round;
+          q('.ap-tool-target').hidden = false;
+          let summary = q('.ap-native-receipt');
+          if (!summary) {
+            summary = document.createElement('p');
+            summary.className = 'ap-native-receipt';
+            q('.ap-tool-body').appendChild(summary);
+          }
+          const values = ['count', 'min', 'max', 'mean'].filter(key => Number.isFinite(receipt.result?.[key]));
+          const returned = receipt.members?.filter(member => member.state === 'run.completed').length;
+          summary.textContent = receipt.name === 'delegate_team' && receipt.members
+            ? returned + ' of ' + receipt.members.length + ' delegated members returned a result.'
+            : receipt.status === 'succeeded' && values.length && receipt.name === 'descriptive_stats'
+            ? values.map(key => ({ count: 'Count', min: 'Minimum', max: 'Maximum', mean: 'Mean' })[key] + ' ' + receipt.result[key]).join(' · ')
+            : ['cancelled','interrupted','stopped'].includes(receipt.status) ? 'No completion receipt was recorded.'
+              : receipt.status === 'failed' ? 'The tool reported a failure.'
+                : receipt.status === 'running' ? 'Waiting for a tool receipt…' : 'Tool completion recorded.';
+          iconsChanged ||= isNew;
+          continue;
+        }
         const input = JSON.stringify(tool.args, null, 2);
         const inputNode = q('[data-ap-input]'), outputNode = q('[data-ap-output]');
         if (inputNode.textContent !== input) inputNode.textContent = input;

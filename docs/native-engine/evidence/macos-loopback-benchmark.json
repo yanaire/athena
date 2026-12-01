@@ -1,0 +1,94 @@
+{
+  "scenario": "one cold text turn, one cold restore",
+  "model_source": "loopback protocol fixture",
+  "platform": "macOS-27.2-arm64-arm-64bit",
+  "architecture": "arm64",
+  "fixture_delay_ms": 25.0,
+  "unmeasured": {
+    "idle_rss_bytes": null,
+    "tool_overhead_ms": null,
+    "concurrent_agents": null,
+    "installer_bytes": null,
+    "live_model_latency_ms": null
+  },
+  "samples": [
+    {
+      "trial": 1,
+      "engine": "native",
+      "process_to_model_request_ms": 6.925,
+      "fixture_service_ms": 30.041,
+      "fixture_send_to_first_text_ms": 0.772,
+      "process_to_first_text_ms": 37.738,
+      "turn_process_ms": 39.909,
+      "turn_process_peak_rss_bytes": 7340032,
+      "restore_process_ms": 5.327,
+      "tools_advertised": 0,
+      "tool_calls": 0
+    },
+    {
+      "trial": 1,
+      "engine": "legacy",
+      "process_to_model_request_ms": 673.471,
+      "fixture_service_ms": 30.048,
+      "fixture_send_to_first_text_ms": 5.028,
+      "process_to_first_text_ms": 708.546,
+      "turn_process_ms": 718.004,
+      "turn_process_peak_rss_bytes": 201113600,
+      "restore_process_ms": 377.286,
+      "tools_advertised": 1,
+      "tool_calls": 0
+    },
+    {
+      "trial": 2,
+      "engine": "legacy",
+      "process_to_model_request_ms": 398.091,
+      "fixture_service_ms": 30.042,
+      "fixture_send_to_first_text_ms": 4.404,
+      "process_to_first_text_ms": 432.538,
+      "turn_process_ms": 441.451,
+      "turn_process_peak_rss_bytes": 199032832,
+      "restore_process_ms": 377.452,
+      "tools_advertised": 1,
+      "tool_calls": 0
+    },
+    {
+      "trial": 2,
+      "engine": "native",
+      "process_to_model_request_ms": 6.721,
+      "fixture_service_ms": 30.056,
+      "fixture_send_to_first_text_ms": 0.781,
+      "process_to_first_text_ms": 37.558,
+      "turn_process_ms": 38.37,
+      "turn_process_peak_rss_bytes": 7241728,
+      "restore_process_ms": 4.259,
+      "tools_advertised": 0,
+      "tool_calls": 0
+    },
+    {
+      "trial": 3,
+      "engine": "native",
+      "process_to_model_request_ms": 6.958,
+      "fixture_service_ms": 30.029,
+      "fixture_send_to_first_text_ms": 0.603,
+      "process_to_first_text_ms": 37.589,
+      "turn_process_ms": 38.494,
+      "turn_process_peak_rss_bytes": 7258112,
+      "restore_process_ms": 4.6,
+      "tools_advertised": 0,
+      "tool_calls": 0
+    },
+    {
+      "trial": 3,
+      "engine": "legacy",
+      "process_to_model_request_ms": 387.78,
+      "fixture_service_ms": 30.036,
+      "fixture_send_to_first_text_ms": 4.408,
+      "process_to_first_text_ms": 422.224,
+      "turn_process_ms": 431.037,
+      "turn_process_peak_rss_bytes": 199213056,
+      "restore_process_ms": 369.849,
+      "tools_advertised": 1,
+      "tool_calls": 0
+    }
+  ]
+}

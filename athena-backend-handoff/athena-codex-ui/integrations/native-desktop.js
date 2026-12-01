@@ -1,0 +1,1672 @@
+/* Native desktop bindings for the shared Antigravity workspace. */
+(() => {
+  'use strict';
+  const root = document.getElementById('athena-codex');
+  const q = selector => root.querySelector(selector);
+  const qa = selector => [...root.querySelectorAll(selector)];
+  const tauri = window.__TAURI__;
+  const invoke = (command, args = {}) => tauri.core.invoke('native_' + command, args);
+  const id = value => typeof value === 'string' && value.trim().length > 0;
+  const statusLabel = { running: 'Running', succeeded: 'Completed', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted', stopped: 'Stopped' };
+  const failure = error => typeof error?.message === 'string' ? error.message : typeof error === 'string' ? error : 'The desktop engine returned an error.';
+  const nativeEngine = { engineKind: 'native', capabilities: {} };
+  const projector = (projectId, sessionId) => window.AthenaEngineAdapter.createNativeV1Projector({ projectId, sessionId });
+  const empty = projector().getState();
+  const drafts = new Map();
+  let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
+  let bots = [], botsError = '', botRequest = 0, focusedBotId = null, chosenMention = null, mentionSignature = '';
+  let teamMode = 'single', teamMembers = [];
+  const defaultBotIds = ['paper-explorer','data-analyst','engineering-bot','research-verifier'];
+  let maxTokens = 16384, timeoutSeconds = 120, costLimit = 'local_only';
+  const attachments = new Map();
+  let connecting = false, changing = false, listing = false, listening = false;
+  let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
+  let browserReturnTab = 'tools';
+  let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
+  const pendingIcons = { querySelectorAll: selector => qa(selector + ':not(svg)') };
+  const icons = () => window.lucide.createIcons({ root: pendingIcons, attrs: { 'aria-hidden': 'true' } });
+  const capabilities = () => snapshot?.capabilities || {};
+  const browserCapabilities = () => ({
+    navigation: capabilities().system_web_links === true,
+    citationVerification: capabilities().citationVerification === true,
+    pdfAcquisition: capabilities().publicPdfAcquisition === true,
+  });
+  const latest = () => binding?.projector.getState() || empty;
+  const botProfile = botId => bots.find(bot => bot.id === botId);
+  const teamAvailable = () => capabilities().team_mode === true;
+  const scopedRouting = () => capabilities().scopedRouting === true;
+  const modelFor = bot => bot?.model || (scopedRouting() || !bot ? project?.model : null);
+  const teamEligible = bot => Boolean(bot?.enabled && (scopedRouting() ? models.includes(modelFor(bot)) : project?.model && (!bot.model || bot.model === project.model)));
+  const delegates = () => teamMembers.filter(pin => pin.botId !== (routeBot()?.id || 'chief'));
+  const leadTools = () => routeBot()?.model ? routeBot().modelTools : project?.modelTools;
+  const teamIssue = () => !teamAvailable() ? 'Team execution is unavailable.'
+    : leadTools() !== true || !models.includes(modelFor(routeBot())) ? 'Choose a lead model with tool support for delegation.'
+      : !teamMembers.length ? 'Select one to four bots in the Team inspector.'
+        : delegates().some(pin => {
+          const bot = botProfile(pin.botId);
+          return !teamEligible(bot) || bot.revision !== pin.revision;
+        }) ? 'A selected Team profile changed. Remove it and select the current profile.' : null;
+  const mentionsAvailable = () => capabilities().bot_direct === true && capabilities().mention_routing === true;
+  const routeBot = () => {
+    if ((!scopedRouting() && teamMode === 'team') || !capabilities().bot_direct) return null;
+    if (!chosenMention) return botProfile(focusedBotId);
+    const bot = botProfile(chosenMention.id);
+    return mentionsAvailable() && chosenMention.projectId === project?.id && bot?.revision === chosenMention.revision ? bot : null;
+  };
+  const runActor = run => run?.botId && run.botId !== 'chief' ? botProfile(run.botId)?.name || 'Research bot' : 'Chief';
+  const runActive = state => Boolean(binding?.admitting || binding?.pendingRunId || state.run?.status === 'running');
+  function asksForExplanation(value) {
+    // An explicit instruction to perform the work can be followed by a request
+    // to explain its results in the same Korean sentence.
+    if (/(?:분석|비교|검증|계산|측정)하고\s+(?:그\s*)?결과[를도]?\s*(?:설명|알려)/.test(value)) return false;
+    return /^\s*(?:(?:please\s+)?(?:explain|define|describe)\b|(?:what|why|when|where|how)\b|(?:can|could|would)\s+you\s+(?:explain|describe|tell me)\b)/i.test(value) ||
+      /무엇|뭐(?:야|예요|에요|죠)|뭔가요|어떻게|(?:방법|절차|원리|개념|차이|의미|뜻)(?:을|를|가|이|는)?\s*(?:설명|알려|뭐|무엇|궁금)|설명해/.test(value);
+  }
+  function isEmgRequest(value) {
+    if (/^\/emg(?:\s|$)/i.test(value)) return true;
+    if (asksForExplanation(value) || !/(?:\bEMG\b|electromyogra|근전도)/i.test(value)) return false;
+    return /\b(?:analy[sz]e|compare|verify|compute|process|measure|calculate)\b|\b(?:run|perform|do)\s+(?:an?\s+|the\s+)?(?:EMG\s+)?analysis\b/i.test(value) ||
+      /(?:분석|비교|검증|계산|측정)(?:해|하|을?\s*(?:부탁|요청|진행|실행))|(?:데이터(?:셋)?|자료|신호)\s*(?:분석|비교|검증)\s*[.!]?$/u.test(value);
+  }
+  function isManuscriptFollowup(value) {
+    if (asksForExplanation(value)) return false;
+    const wantsDraft = /초안|작성|써\s*줘|draft|writ(?:e|ing)|prepare|generate/i.test(value);
+    const paper = /논문|원고|manuscript|paper/i.test(value);
+    const earlier = /검증|결과|앞서|이전|verified|results?|findings|our study|previous/i.test(value);
+    const asksForFreshMeasurements = /첨부|재분석|분석해|분석하|분석하고|\bCSV\b|dataset|analy[sz]e|new measurement/i.test(value);
+    return wantsDraft && paper && earlier && !asksForFreshMeasurements;
+  }
+  function actorSelectionValid() {
+    const lead = routeBot();
+    return !(lead?.enabled === false || chosenMention && !lead ||
+      binding?.directBot && lead?.id !== binding.directBot);
+  }
+  function executionScope() {
+    const lead = routeBot();
+    const members = teamMode === 'team' ? delegates() : [];
+    if (!actorSelectionValid() || members.some(pin => {
+      const bot = botProfile(pin.botId);
+      return !bot?.enabled || bot.revision !== pin.revision;
+    })) throw Error('A selected research bot changed. Review the team before continuing.');
+    return {lead:lead ? {botId:lead.id,revision:lead.revision} : null, members,
+      allowDelegation:teamMode === 'team',maxTokens,timeoutSeconds,costLimit};
+  }
+  const canSend = () => {
+    if (!capabilities().streaming || !binding || binding.loading || binding.archive || binding.error || changing) return false;
+    if (!actorSelectionValid()) return false;
+    const prompt = q('#ac-prompt-input')?.value || '';
+    if (capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
+    if (isManuscriptFollowup(prompt) && scopedRouting()) return true;
+    if (teamMode === 'team' && (!scopedRouting() || delegates().length)) return !teamIssue();
+    const target = routeBot();
+    const model = modelFor(target);
+    return !!((!chosenMention || target) && (!target || target.enabled) && model && models.includes(model));
+  };
+  const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
+  const button = (label, cls = 'ac-button cursor-interaction') => {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.className = cls;
+    element.textContent = label;
+    return element;
+  };
+  const node = (tag, value, cls) => {
+    const element = document.createElement(tag);
+    if (cls) element.className = cls;
+    if (value) element.textContent = value;
+    return element;
+  };
+
+  root.dataset.workspaceMode = 'runtime';
+  q('#ac-live-projects').hidden = false;
+  const sessionStatus = q('#ac-pi-session-status');
+  sessionStatus.setAttribute('role', 'status');
+  const projectCaption = document.createTextNode('');
+  q('.ac-composer-caption > span:first-child').append(projectCaption);
+  const scroller = q('.ac-conversation-inner');
+  const emptyMessage = node('p', '', 'ac-project-empty ac-native-empty');
+  const issue = q('#ac-pi-statuses');
+  const retry = button('Retry', 'ac-text-button cursor-interaction');
+  const issueText = node('span');
+  issue.append(issueText, retry);
+  scroller.append(emptyMessage);
+  const remindersButton = button('', 'ac-nav-button cursor-interaction');
+  remindersButton.dataset.action = 'reminders';
+  remindersButton.setAttribute('aria-haspopup', 'dialog');
+  remindersButton.innerHTML = '<i data-lucide="bell" aria-hidden="true"></i>Reminders';
+  remindersButton.hidden = true;
+  const papersButton = button('', 'ac-nav-button cursor-interaction');
+  papersButton.dataset.action = 'paper-discovery';
+  papersButton.setAttribute('aria-haspopup', 'dialog');
+  papersButton.innerHTML = '<i data-lucide="search" aria-hidden="true"></i>Literature';
+  papersButton.hidden = true;
+  const browserButton = button('', 'ac-nav-button cursor-interaction');
+  browserButton.dataset.action = 'browser';
+  browserButton.innerHTML = '<i data-lucide="globe" aria-hidden="true"></i>Browser';
+  browserButton.hidden = true;
+  q('.ac-primary-nav').append(browserButton, remindersButton);
+  q('#ac-workbench-slot').before(papersButton);
+
+  const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), {
+    hosted: true, textOnly: true, canSubmit: canSend, onSubmit: send, onStop: stop,
+    onBotMentionChange(mention) {
+      chosenMention = mention;
+      if (mention) team.clearBotSelection();
+      scheduleRender();
+    }
+  });
+  const attachButton = button('Attach file', 'ac-text-button cursor-interaction');
+  const removeAttachment = button('Remove attachment', 'ac-text-button cursor-interaction');
+  const runLimits = button('Run limits', 'ac-text-button cursor-interaction');
+  const controls = q('.ac-composer-caption');
+  controls.append(attachButton,removeAttachment,runLimits);
+  attachButton.addEventListener('click',()=>void pickAttachment(binding));
+  removeAttachment.addEventListener('click',()=>{attachments.delete(binding?.sessionId);scheduleRender();});
+  runLimits.addEventListener('click',()=> {
+    const tokens=node('input','','ac-select'), seconds=node('input','','ac-select');
+    tokens.type=seconds.type='number';tokens.required=seconds.required=true; tokens.min='256';tokens.max='32768';tokens.value=maxTokens;
+    seconds.min='1';seconds.max='600';seconds.value=timeoutSeconds;
+    const tokenLabel=node('label','Reported token budget'),timeLabel=node('label','Time limit (seconds)');
+    const cost=node('select','','ac-select'),costLabel=node('label','API spend limit');
+    cost.append(new Option('No metered API calls (local Ollama only)','local_only'),new Option('No currency limit (provider charges may apply)','unlimited'));
+    cost.value=costLimit;costLabel.append(cost);
+    tokenLabel.append(tokens);timeLabel.append(seconds);
+    openEditor('Run limits',[tokenLabel,timeLabel,costLabel,node('p','Token usage is checked at each completed model turn. Currency estimates are unavailable.')],'Apply',async()=>{
+      if (![tokens,seconds].every(field=>field.checkValidity()&&Number.isSafeInteger(Number(field.value)))) return false;
+      maxTokens=Number(tokens.value);timeoutSeconds=Number(seconds.value);costLimit=cost.value;return true;
+    });
+  });
+  const modelSlot = q('#ac-model-picker-slot');
+  modelSlot.classList.add('ac-native-model');
+  const modelSelect = node('select', '', 'ac-select');
+  modelSelect.id = 'ac-native-model';
+  const modelLabel = node('label', 'Project model', 'ac-sr-only');
+  modelLabel.htmlFor = modelSelect.id;
+  const refreshModels = button('Refresh models', 'ac-icon-button cursor-interaction');
+  refreshModels.innerHTML = '<i data-lucide="refresh-cw" aria-hidden="true"></i>';
+  refreshModels.setAttribute('aria-label', 'Refresh models');
+  refreshModels.dataset.morphTooltip = 'Refresh provider models';
+  modelSlot.append(modelLabel, modelSelect, refreshModels);
+
+  let scrollAnchor = null;
+  const transcript = window.AthenaConversationStream.mount(q('#ac-pi-transcript'), {
+    icons, localOnly: true,
+    onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
+    onResearchStep: openResearchStep,
+    onBeforeLayout() { scrollAnchor = { top: scroller.scrollTop, atEnd: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 90 }; },
+    onAfterLayout() {
+      if (scrollAnchor) scroller.scrollTop = scrollAnchor.atEnd ? scroller.scrollHeight : scrollAnchor.top;
+    }
+  });
+
+  const panel = q('#ac-research-panel');
+  const surfaceSlot = q('#ac-surface-slot');
+  const browser = window.AthenaNativeBrowser.mount(surfaceSlot, {
+    invoke, failure, icons, currentProject: () => project?.id, currentSession:()=>binding?.sessionId,
+    onClose: () => openPanel(browserReturnTab),
+    onSave: (projectId, { name, version, sha256 }) => invoke('publication_save', { projectId, name, version, sha256 }),
+    onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
+  });
+  const surfaceStore = window.AthenaSurfaceContract?.createSurfaceStore() || null;
+  function parseArtifactKey(artifactId, version) {
+    const raw = String(artifactId || '');
+    const atIdx = raw.lastIndexOf('@');
+    const name = atIdx > 0 ? raw.slice(0, atIdx) : raw;
+    const verNum = Number(version ?? (atIdx > 0 ? raw.slice(atIdx + 1) : NaN));
+    return { name, version: verNum };
+  }
+  function resolveNativeSurfaceRef(artifactId, version, sha256) {
+    const entries = results?.getEntries?.() || [];
+    const executions = results?.getExecutions?.() || [];
+    const { name, version: verNum } = parseArtifactKey(artifactId, version);
+    const edition = entries.find(e => e.name === name && Number(e.version) === verNum &&
+      (!sha256 || e.sha256 === sha256));
+    if (!edition) return null;
+    const exec = executions.find(ex =>
+      (ex.surfaces || []).some(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256)
+      || (ex.files || []).some(f => f?.name === edition.name && f.version === edition.version && f.sha256 === edition.sha256)
+    ) || null;
+    const desc = (exec?.surfaces || []).find(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256) || null;
+    const ref = window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(edition, { surfaceKind: desc?.kind || null });
+    return ref ? { ref, resultKind: desc?.kind || null, execution: exec } : null;
+  }
+  async function readNativePublication(ref) {
+    if (!project || !ref?.name || !ref?.sha256) return null;
+    const verNum = Number(String(ref.version || '1').replace(/^v/i, '')) || 1;
+    const res = await invoke('publication_read', { projectId: project.id, name: ref.name, version: verNum, sha256: ref.sha256 });
+    let data = null;
+    if (res?.receipt?.media_type === 'application/json' && typeof res.text === 'string' && !res.truncated) {
+      try { data = JSON.parse(res.text); } catch (_) { data = null; }
+    }
+    const resolved = resolveNativeSurfaceRef(ref.artifactId || ref.name, verNum, ref.sha256);
+    return { data, text: res?.text ?? null, execution: resolved?.execution || null, resultKind: resolved?.resultKind || ref.resultKind || null };
+  }
+  async function loadNativeBinaryFigure(ref, stage) {
+    if (!project || !ref?.name || !ref?.sha256 || !stage) return;
+    const verNum = Number(String(ref.version || '1').replace(/^v/i, '')) || 1;
+    const payload = await invoke('publication_figure', { projectId: project.id, name: ref.name, version: verNum, sha256: ref.sha256 });
+    const bytes = payload instanceof ArrayBuffer || ArrayBuffer.isView(payload) || Array.isArray(payload) ? new Uint8Array(payload) : null;
+    if (!bytes || (ref.bytes != null && bytes.length !== ref.bytes) || bytes.length > 8 * 1024 * 1024) throw new Error('Invalid figure bytes');
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const digest = Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
+    if (digest !== ref.sha256) throw new Error('Figure SHA-256 mismatch');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = document.createElement('img');
+      img.alt = ref.name + ' · v' + verNum;
+      img.src = reader.result;
+      stage.replaceChildren(img);
+    };
+    reader.readAsDataURL(new Blob([bytes], { type: ref.mediaType || 'image/png' }));
+  }
+  async function handleNativeSurfaceBotAction(pubRef, selection, mode = 'ask') {
+    const contract = window.AthenaSurfaceContract;
+    const actionKind = mode === 'rerun' ? 'rerun_analysis' : 'submit_bot_selection_task';
+    if (!contract?.classifyAction(actionKind)?.requiresHostPolicy) return;
+    const structured = contract.buildStructuredSelectionContext(pubRef, selection);
+    const promptText = contract.formatSelectionPrompt(pubRef, selection, mode);
+    surfaceWorkspace?.setOpen(false);
+    composer.setValue(promptText);
+    if (binding && !binding.archive && project && capabilities().engineeringRuns && mode === 'rerun' && !runActive(latest())) {
+      try {
+        await invoke('engineering_chat', { projectId: project.id, sessionId: binding.sessionId, prompt: promptText + '\n[SurfaceSelectionContext ' + JSON.stringify(structured) + ']' });
+        composer.setValue('');
+        await refreshWorkflow();
+        return;
+      } catch (_) {
+        // Fall back to standard composer focus when local engineering chat model is not selected.
+      }
+    }
+    composer.focus();
+  }
+  async function handleNativeEngineeringSubmit({ pluginId, toolId, parameters, pubRef, selection }) {
+    if (!project || !binding || binding.archive) return;
+    try {
+      const result = await window.AthenaNativeEngineering.submitTool({
+        invoke, projectId: project.id, sessionId: binding.sessionId, pluginId, toolId, parameters
+      });
+      await refreshWorkflow();
+      if (result?.status === 'completed' && result.surfaces?.length) {
+        const first = result.surfaces[0];
+        const nextRef = window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(first.artifact, { surfaceKind: first.kind });
+        if (nextRef) {
+          openPanel('results');
+          surfaceWorkspace?.openTab({ ref: nextRef, resultKind: first.kind, execution: result }, { expand: true });
+        }
+      }
+    } catch (error) {
+      if (binding) { binding.operationError = failure(error); scheduleRender(); }
+    }
+  }
+  const surfaceWorkspace = window.AthenaSurfaceWorkspace?.mount(root, q('#ac-surface-workspace-slot'), {
+    surfaceStore,
+    readNativePublication,
+    loadBinaryFigure: loadNativeBinaryFigure,
+    onSaveOriginal: ref => {
+      if (!project || !ref?.name || !ref?.sha256) return;
+      const verNum = Number(String(ref.version || '1').replace(/^v/i, '')) || 1;
+      void invoke('publication_save', { projectId: project.id, name: ref.name, version: verNum, sha256: ref.sha256 });
+    },
+    onAskBot: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'ask'),
+    onRerun: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'rerun'),
+    onEngineeringSubmit: payload => void handleNativeEngineeringSubmit(payload),
+    onVisibilityChange: () => { syncOverlay(); }
+  }) || null;
+
+  const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), {
+    invoke, failure, onBrowse: edition => openBrowser(null, edition), onMeasurements: openMeasurementSchedules,
+    getContext, onCommitted: refreshWorkflow, surfaceStore,
+    onEntriesLoaded() {
+      if (binding?.sessionId && surfaceWorkspace) {
+        surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
+      }
+    },
+    onOpenSurfaceTab(ref, payload = {}) {
+      openPanel('results');
+      surfaceWorkspace?.openTab({ ref, resultKind: payload.resultKind || ref.resultKind, data: payload.data ?? null, text: payload.text ?? null, execution: payload.execution || null }, { expand: true });
+    },
+    onAskBot: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'ask'),
+    onRerun: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'rerun'),
+    onEngineeringSubmit: payload => void handleNativeEngineeringSubmit(payload),
+  });
+  const extensions = window.AthenaNativeExtensions.mount(root, {
+    invoke, icons,
+    onUseSkill(skill) {
+      const value = composer.getValue();
+      const separator = value && !/\s$/.test(value) ? ' ' : '';
+      composer.setValue(value + separator + '$' + skill.id + ' ');
+      if (root.dataset.panelLayout === 'overlay') closePanel();
+      composer.focus();
+    },
+  });
+  function syncExtensions() {
+    extensions.sync({
+      available: capabilities().extensions === true,
+      open: !panel.hidden && panelTab === 'skills',
+      project, sessionId: binding?.sessionId, role: teamMode === 'team' ? null : routeBot() ? 'child' : 'parent',
+    });
+  }
+  const dialog = q('#ac-dialog-backdrop');
+  const scrim = q('#ac-overlay-scrim');
+  const sidebar = q('#ac-sidebar');
+  const panelToggle = q('#ac-panel-toggle');
+  const leftToggle = q('#ac-left-toggle');
+  const layout = window.AthenaResize.mount(root, { onResize: syncOverlay });
+  const team = window.AthenaResearchTeam.mount(root, {
+    icons, nativeDesktop: true, getSnapshot: () => nativeEngine, onInspectorTab: openPanel, openExtensions:()=>openPanel('skills'), openEngineering, openCodeMode, openKnowledge,
+    openSurface: (surface, from) => { if (surface === 'browser') openBrowser(from); },
+    canChangeMode: () => !runActive(latest()) && !changing,
+    onModeChange(mode, from) {
+      teamMode = mode;
+      if (from && binding) binding.scopeChosen = true;
+      if (mode === 'team') {
+        if (!scopedRouting()) { team.clearBotSelection(); composer.clearBotMention(); }
+        if (from && !scopedRouting()) openPanel('team', from);
+      }
+      scheduleRender();
+    },
+    onTeamMemberChange(botId, selected) {
+      if (teamMode !== 'team' || !teamAvailable() || isBlocked() || runActive(latest())) return;
+      if (!selected) teamMembers = teamMembers.filter(pin => pin.botId !== botId);
+      else {
+        const bot = botProfile(botId);
+        if (!teamEligible(bot) || teamMembers.length >= 4 || teamMembers.some(pin => pin.botId === botId)) return;
+        teamMembers = [...teamMembers, { botId, revision: bot.revision }];
+      }
+      scheduleRender();
+    },
+    onLayoutChange() { layout.refresh(); syncOverlay(); },
+    onSelectBot() { q('#ac-prompt-input')?.focus({ preventScroll: true }); },
+    onBotFocusChange() {
+      focusedBotId = team.getActiveBot()?.id ?? null;
+      if (focusedBotId) composer.clearBotMention();
+      scheduleRender();
+    },
+    onCreateBot() { showBotEditor(); },
+    onConfigureBot(id) { const bot = botProfile(id); if (bot) showBotEditor(bot); }
+  });
+  const palette = window.AthenaCommandPalette?.mount(root,{
+    getSnapshot:()=>({...snapshot,...latest(),sessionId:binding?.sessionId}),
+    getBots:()=>team.getBots(),selectBot:id=>team.selectBot(id),openEngineering,openCodeMode,openKnowledge,
+    openSettings:section=>openSettings(section),openInspectorTab:tab=>openPanel(tab),newProject:()=>showDialog('project'),newResearch:()=>showDialog('session'),
+    openSession:id=>project && changeSelection('select_session',{projectId:project.id,sessionId:id}),
+    toggleLeft:()=>toggleSidebar(!leftOpen),toggleExpand:()=>{openPanel(panelTab);team.setExpanded(!team.isExpanded());},icons
+  });
+  window.AthenaControls.tooltip(root);
+  const settings = window.AthenaSettings.mount(root, {
+    icons,defaultTheme:'system', getSidebarOpen:()=>leftOpen,onSidebarChange:toggleSidebar,
+    onResetLayout:()=>layout.reset(), isRuntimeConnected:()=>!!snapshot,
+    onChange(preferences){ composer.setSendKey?.(preferences.sendKey); },
+  });
+  const settingsButton=button('Settings','ac-nav-button cursor-interaction');
+  settingsButton.dataset.action='settings';
+  settingsButton.setAttribute('aria-haspopup','dialog');
+  sidebar.append(settingsButton);
+  const currentProvider=node('p');
+  function settingsAction(container,label,action) {
+    const trigger=button(label,'ast-button cursor-interaction');
+    trigger.addEventListener('click',()=>{settings.close(false);action();});
+    q(container).append(trigger);
+  }
+  q('#ast-model-settings-slot').append(currentProvider);
+  settingsAction('#ast-model-settings-slot','Select project model',()=>modelSelect.focus());
+  settingsAction('#ast-agent-model-settings-slot','Run limits',()=>runLimits.click());
+  settingsAction('#ast-files-contract-slot','Research publications',()=>openPanel('results'));
+  const res=q('[data-action="pi-resources"]');
+  if (res) res.addEventListener('click',()=>{settings.close(false);openPanel('skills');});
+  const about=q('.ast-about-brand');
+  if (about) {
+    about.querySelector('img')?.remove();
+    about.querySelector('p').textContent='Native desktop';
+    q('.ast-about-details dd').textContent='Rust desktop host';
+    q('.ast-about-note').textContent='Projects, runs and publication receipts are saved by the native host.';
+  }
+  function openSettings(section='appearance'){
+    if (!dialog.hidden || isBlocked()) return;
+    palette?.close(false);
+    settings.open(section);
+  }
+
+  function syncOverlay() {
+    const drawer = leftOpen && root.clientWidth <= 600;
+    const inspectorOverlay = !panel.hidden && root.dataset.panelLayout === 'overlay';
+    root.dataset.leftDrawer = String(drawer);
+    sidebar.inert = !dialog.hidden || inspectorOverlay && !drawer;
+    panel.inert = !dialog.hidden || drawer;
+    q('#ac-conversation').inert = !dialog.hidden || drawer || inspectorOverlay;
+    q('.ac-header').inert = !dialog.hidden;
+    scrim.hidden = !drawer && !inspectorOverlay;
+  }
+
+  function toggleSidebar(next = !leftOpen) {
+    leftOpen = next;
+    root.dataset.leftOpen = String(next);
+    sidebar.hidden = !next;
+    leftToggle.hidden = next;
+    leftToggle.setAttribute('aria-expanded', String(next));
+    layout.refresh();
+    syncOverlay();
+  }
+
+  function openPanel(tab = panelTab, from = document.activeElement) {
+    if (from && !panel.contains(from) && root.clientWidth <= 600) toggleSidebar(false);
+    panelTab = tab;
+    panel.hidden = false;
+    root.dataset.panelOpen = 'true';
+    panelToggle.setAttribute('aria-expanded', 'true');
+    panelToggle.setAttribute('aria-pressed', 'true');
+    panelToggle.setAttribute('aria-label', 'Close side view');
+    panelToggle.dataset.morphTooltip = 'Close side view';
+    const workbench = tab === 'flow' || tab === 'results';
+    surfaceSlot.hidden = tab !== 'browser';
+    if (tab !== 'browser') browser.hide();
+    q('#ac-inspector-team-slot').hidden = tab !== 'team';
+    q('#ac-inspector-tools-slot').hidden = tab !== 'tools';
+    q('#ac-workbench-slot').hidden = !workbench;
+    team.syncInspectorTabs(workbench ? 'workbench' : tab === 'browser' ? 'surface' : tab === 'skills' ? 'tools' : tab, tab === 'results' ? 'artifacts' : 'workflow');
+    renderWorkbench(latest());
+    layout.refresh();
+    syncOverlay();
+    if ((from && panel.contains(from) && !from.getClientRects().length) || root.dataset.panelLayout === 'overlay') {
+      q('#ac-inspector-nav [aria-pressed="true"]')?.focus({preventScroll:true});
+    }
+  }
+
+  function closePanel() {
+    results.hide();
+    papersButton.hidden = true;
+    if (panelTab === 'browser') { browser.hide(); panelTab = browserReturnTab; }
+    panel.hidden = true;
+    root.dataset.panelOpen = 'false';
+    panelToggle.setAttribute('aria-expanded', 'false');
+    panelToggle.setAttribute('aria-pressed', 'false');
+    panelToggle.setAttribute('aria-label', 'Open side view');
+    panelToggle.dataset.morphTooltip = 'Open side view';
+    team.setExpanded(false);
+    syncExtensions();
+    layout.refresh();
+    syncOverlay();
+    panelToggle.focus({ preventScroll: true });
+  }
+
+  function openBrowser(from, edition) {
+    const options = browserCapabilities();
+    if (isBlocked() || !project || !(options.navigation || edition && options.citationVerification) ||
+      (edition && !window.AthenaNativeResults.validEdition(edition, project.id))) return;
+    if (panelTab !== 'browser') browserReturnTab = panel.hidden ? 'tools' : panelTab;
+    openPanel('browser', from);
+    browser.show(project.id, edition, options);
+  }
+
+  function showDialog(kind) {
+    const creatingProject = kind === 'project';
+    if (isBlocked() || (creatingProject ? !capabilities().projects : !project || !capabilities().sessions)) return;
+    dialogOpener = document.activeElement;
+    const command = creatingProject ? 'create_project' : 'create_session';
+    if (root.clientWidth <= 600) toggleSidebar(false);
+    const input = node('input', '', 'ac-select');
+    input.id = 'ac-native-name';
+    input.required = true;
+    input.maxLength = 120;
+    const label = node('label', creatingProject ? 'Project name' : 'Conversation name', 'ac-field-label');
+    label.htmlFor = input.id;
+    openEditor(creatingProject ? 'New project' : 'New conversation', [label, input], 'Create', async () => {
+      const name = input.value.trim();
+      if (!name) return false;
+      return changeSelection(command, creatingProject ? { name } : { projectId: project.id, name });
+    });
+  }
+
+  function openEditor(title, elements, action, save, closeOnSave = true, requireOperator = false) {
+    const error = node('p', '', 'ac-project-empty');
+    error.setAttribute('role', 'alert');
+    const primary = q('#ac-dialog-primary');
+    q('#ac-dialog-title').textContent = title;
+    q('#ac-dialog-content').replaceChildren(...elements, error);
+    primary.textContent = action;
+    primary.hidden = false;
+    primary.disabled = false;
+    const input = q('#ac-dialog-content input');
+    const submit = async event => {
+      if (requireOperator && !event.isTrusted) return;
+      workspaceError = '';
+      error.textContent = '';
+      primary.disabled = true;
+      const saved = await save();
+      if (dialog.hidden || !q('#ac-dialog-content').contains(error)) return;
+      if (saved && closeOnSave) { closeDialog(); composer.focus(); }
+      else {
+        error.textContent = saved ? '' : workspaceError || 'Enter a name.';
+        primary.disabled = false;
+        input?.focus();
+      }
+    };
+    primary.onclick = submit;
+    input?.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(event); } });
+    dialog.hidden = false;
+    syncOverlay();
+    input?.focus();
+  }
+
+  function openMeasurementSchedules(edition) {
+    if (isBlocked() || !project || capabilities().measurementScheduling !== true || edition?.name !== 'experiment-plan.json' ||
+      !window.AthenaNativeResults.validEdition(edition, project.id)) return;
+    dialogOpener = document.activeElement;
+    const primary = q('#ac-dialog-primary');
+    const scheduler = window.AthenaNativeMeasurements.create(edition, {
+      invoke, failure,
+      visible: content => !dialog.hidden && dialog.contains(content) && project?.id === edition.project,
+      setReady(ready) { primary.disabled = !ready; },
+      onOpenEdition(receipt) {
+        if (isBlocked()) return;
+        closeDialog();
+        openPanel('results');
+        results.openEdition(receipt);
+      },
+    });
+    openEditor('Measurement schedules', [scheduler.content], 'Approve recurring measurement', async () => {
+      try { await scheduler.approve(); return true; }
+      catch (error) { workspaceError = failure(error); return false; }
+    }, false, true);
+    primary.disabled = true;
+    void scheduler.load();
+  }
+
+  function openReminders() {
+    if (isBlocked() || !project || capabilities().reminderManagement !== true) return;
+    const projectId = project.id;
+    dialogOpener = document.activeElement;
+    if (root.clientWidth <= 600) toggleSidebar(false);
+    const intro = node('p', 'Reminders are recorded while Athena is open.', 'art-mini-meta');
+    const list = node('ul', '', 'ac-native-edition-list');
+    list.setAttribute('aria-label', 'Project reminder schedules');
+    const status = node('p', '', 'art-mini-meta');
+    status.setAttribute('role', 'status');
+    const message = node('input', '', 'ac-select');
+    message.id = 'ac-native-reminder-message';
+    message.maxLength = 4096;
+    const messageLabel = node('label', 'Reminder message', 'ac-field-label');
+    messageLabel.htmlFor = message.id;
+    const minutes = node('input', '', 'ac-select');
+    minutes.id = 'ac-native-reminder-interval';
+    minutes.type = 'number';
+    minutes.min = '1';
+    minutes.step = '1';
+    minutes.max = String(Math.floor(0xffffffff / 60));
+    minutes.value = '60';
+    const minutesLabel = node('label', 'Repeat every (minutes)', 'ac-field-label');
+    minutesLabel.htmlFor = minutes.id;
+    const visible = () => !dialog.hidden && q('#ac-dialog-content').contains(list) && project?.id === projectId;
+    const read = async () => {
+      try {
+        const records = await invoke('reminder_schedules', { projectId });
+        if (!visible()) return;
+        if (!Array.isArray(records) || !records.every(record => record?.projectId === projectId && id(record.id)
+          && typeof record.message === 'string' && Number.isSafeInteger(record.nextDueAt) && Number.isSafeInteger(record.intervalSeconds)
+          && record.intervalSeconds > 0 && typeof record.enabled === 'boolean')) throw new Error('The desktop engine returned an invalid reminder list.');
+        list.replaceChildren();
+        if (!records.length) list.append(node('li', 'No reminders scheduled.'));
+        for (const record of records) {
+          const row = node('li');
+          const interval = record.intervalSeconds % 60 === 0 ? record.intervalSeconds / 60 + ' min' : record.intervalSeconds + ' sec';
+          const detail = record.enabled ? 'Every ' + interval + ' · Next ' + new Date(record.nextDueAt * 1000).toLocaleString() : 'Stopped';
+          row.append(node('strong', record.message), node('p', detail, 'art-mini-meta'));
+          if (record.enabled) {
+            const stop = button('Stop', 'ac-text-button cursor-interaction');
+            stop.setAttribute('aria-label', 'Stop ' + record.message);
+            stop.addEventListener('click', async () => {
+              stop.disabled = true;
+              try {
+                const stopped = await invoke('reminder_stop', { projectId, scheduleId: record.id });
+                if (!visible()) return;
+                status.textContent = stopped ? 'Reminder stopped.' : 'The reminder was already stopped or unavailable.';
+                await read();
+              } catch (error) {
+                if (visible()) { status.textContent = failure(error); stop.disabled = false; }
+              }
+            });
+            row.append(stop);
+          }
+          list.append(row);
+        }
+      } catch (error) {
+        if (visible()) status.textContent = failure(error);
+      }
+    };
+    openEditor('Project reminders', [intro, list, status, messageLabel, message, minutesLabel, minutes], 'Schedule reminder', async () => {
+      const value = Number(minutes.value);
+      if (!message.value.trim() || !Number.isSafeInteger(value) || value < 1 || value > Number(minutes.max)) {
+        workspaceError = 'Enter a message and a positive repeat interval in minutes.';
+        return false;
+      }
+      try {
+        await invoke('reminder_create', { projectId, message: message.value.trim(), intervalSeconds: value * 60 });
+        if (visible()) { message.value = ''; status.textContent = 'Reminder scheduled.'; await read(); }
+        return true;
+      } catch (error) {
+        workspaceError = failure(error);
+        return false;
+      }
+    }, false);
+    void read();
+  }
+
+  function openPaperDiscovery() {
+    if (isBlocked() || !project || capabilities().paperDiscovery !== true) return;
+    const projectId = project.id;
+    dialogOpener = document.activeElement;
+    if (root.clientWidth <= 600) toggleSidebar(false);
+    const providers = new Map([['crossref', 'Crossref'], ['pubmed', 'PubMed'], ['europe-pmc', 'Europe PMC'], ['arxiv','arXiv']]);
+    const source = node('select', '', 'ac-select');
+    source.id = 'ac-native-paper-index';
+    for (const [key, name] of providers) source.append(new Option(name, key));
+    const sourceLabel = node('label', 'Literature index', 'ac-field-label');
+    sourceLabel.htmlFor = source.id;
+    const query = node('input', '', 'ac-select');
+    query.type = 'search';
+    query.id = 'ac-native-paper-query';
+    query.maxLength = 500;
+    const queryLabel = node('label', 'Search query', 'ac-field-label');
+    queryLabel.htmlFor = query.id;
+    const status = node('p', '', 'art-mini-meta');
+    status.setAttribute('role', 'status');
+    const matches = node('div');
+    const visible = () => !dialog.hidden && q('#ac-dialog-content').contains(matches) && project?.id === projectId;
+    openEditor('Literature', [sourceLabel, source, queryLabel, query, status, matches], 'Search', async () => {
+      const selected = source.value;
+      const value = query.value.trim();
+      status.textContent = '';
+      matches.replaceChildren();
+      if (!providers.has(selected) || !value) { workspaceError = 'Choose a literature index and enter a query.'; return false; }
+      status.textContent = 'Searching ' + providers.get(selected) + '…';
+      source.disabled = query.disabled = true;
+      try {
+        const response = await invoke('paper_search', { projectId, source: selected, query: value });
+        if (!visible()) return true;
+        if (!window.AthenaNativeResults.validEdition(response?.receipt, projectId) || response.receipt.media_type !== 'application/json' ||
+          !Array.isArray(response.papers) || response.papers.length > 5 || !response.papers.every(paper =>
+            typeof paper?.title === 'string' && id(paper.id) && (paper.year == null || Number.isSafeInteger(paper.year)) &&
+            (paper.doi == null || typeof paper.doi === 'string'))) throw new Error('The desktop engine returned invalid literature results.');
+        const list = node('ul', '', 'ac-native-edition-list');
+        for (const paper of response.papers) {
+          const item = node('li');
+          const metadata = [paper.year, paper.doi ? 'DOI ' + paper.doi : null].filter(value => value != null).join(' · ');
+          item.append(node('strong', paper.title || 'Untitled record'));
+          if (metadata) item.append(node('p', metadata, 'art-mini-meta'));
+          list.append(item);
+        }
+        status.textContent = (response.papers.length === 1 ? '1 paper found.' : response.papers.length + ' papers found.') +
+          ' Search results saved as ' + response.receipt.name + ' · v' + response.receipt.version + '.';
+        if (list.childElementCount) matches.append(list);
+        if (capabilities().publications === true) {
+          const view = button('Open published edition', 'ac-text-button cursor-interaction');
+          view.addEventListener('click', () => {
+            if (!visible()) return;
+            closeDialog();
+            openPanel('results', papersButton);
+            results.openEdition(response.receipt);
+          });
+          matches.append(view);
+        }
+        return true;
+      } catch (error) {
+        if (visible()) { status.textContent = ''; workspaceError = failure(error); }
+        return false;
+      } finally {
+        source.disabled = query.disabled = false;
+      }
+    }, false);
+  }
+
+  function showBotEditor(bot = null) {
+    if (isBlocked() || !project || !capabilities().bot_registry) return;
+    dialogOpener = document.activeElement;
+    if (root.clientWidth <= 600) toggleSidebar(false);
+    const field = (tag, title, value) => {
+      const control = node(tag, '', 'ac-select');
+      control.id = 'ac-bot-' + title.toLowerCase().replaceAll(' ', '-');
+      const label = node('label', title, 'ac-field-label');
+      label.htmlFor = control.id;
+      if (value != null) control.value = value;
+      return [label, control];
+    };
+    const [nameLabel, name] = field('input', 'Bot name', bot?.name);
+    name.maxLength = 120;
+    const [roleLabel, role] = field('select', 'Bot role');
+    role.append(...[['overall', 'Overall'], ['mission', 'Mission'], ['worker', 'Worker'], ['reviewer', 'Reviewer']].map(([id, text]) => new Option(text, id)));
+    role.value = bot?.role || 'worker';
+    const [instructionsLabel, instructions] = field('textarea', 'Bot instructions', bot?.instructions);
+    instructions.rows = 3;
+    const [modelLabel, model] = field('select', 'Bot model');
+    model.append(new Option(bot?.model && !models.includes(bot.model) ? 'Keep ' + bot.model + ' (unavailable)' : 'Choose later', ''), ...models.map(tag => new Option(tag, tag)));
+    model.value = models.includes(bot?.model) ? bot.model : '';
+    const [enabledLabel, enabled] = field('input', 'Bot enabled');
+    enabled.type = 'checkbox';
+    enabled.checked = bot?.enabled ?? true;
+    const more=[];
+    if(bot && bot.id !== 'chief' && scopedRouting()){
+      const direct=button('Open direct conversation'), remove=button('Remove bot');
+      direct.addEventListener('click',async()=>{if(await changeSelection('bot_open_session',{projectId:project.id,botId:bot.id,revision:bot.revision})) closeDialog();});
+      remove.addEventListener('click',()=>openEditor('Remove '+bot.name,[node('p','Existing conversations and receipts stay in the project.')],'Remove',async()=>{
+        try{await invoke('bot_delete',{projectId:project.id,botId:bot.id,revision:bot.revision});await loadBots(project.id);return true;}
+        catch(error){workspaceError=failure(error);return false;}
+      },true,true));
+      more.push(direct,remove);
+    }
+    openEditor(bot ? 'Configure bot' : 'New bot', [
+      nameLabel, name, roleLabel, role, modelLabel, model, instructionsLabel, instructions, enabledLabel, enabled,...more
+    ], bot ? 'Save changes' : 'Create bot', async () => {
+      if (!name.value.trim()) return false;
+      const draft = { name: name.value.trim(), role: role.value, instructions: instructions.value, enabled: enabled.checked,
+        model: model.value && model.value !== bot?.model ? model.value : null };
+      return saveBot(draft, bot);
+    });
+  }
+
+  function closeDialog() {
+    if (changing) return;
+    dialog.hidden = true;
+    syncOverlay();
+    if (dialogOpener?.isConnected && dialogOpener.getClientRects().length) dialogOpener.focus();
+    else composer.focus();
+  }
+
+  function renderNavigation() {
+    const list = q('#ac-live-projects');
+    const busy = isBlocked();
+    const signature = JSON.stringify([snapshot?.projects, snapshot?.sessions, project?.id, binding?.sessionId, busy]);
+    q('[data-action="new-project"]').disabled = busy || !capabilities().projects;
+    q('[data-action="new-research"]').disabled = busy || !project || !capabilities().sessions;
+    remindersButton.hidden = capabilities().reminderManagement !== true;
+    remindersButton.disabled = busy || !project;
+    papersButton.hidden = capabilities().paperDiscovery !== true || panel.hidden || panelTab !== 'results';
+    papersButton.disabled = busy || !project;
+    browserButton.hidden = capabilities().system_web_links !== true;
+    browserButton.disabled = busy || !project;
+    if (signature === navSignature) return;
+    navSignature = signature;
+    const focused = document.activeElement?.dataset;
+    list.replaceChildren();
+    if (!snapshot?.projects.length) list.append(node('p', snapshot ? 'No projects yet.' : 'Loading projects…', 'ac-project-empty'));
+    for (const item of snapshot?.projects || []) {
+      const group = node('div', '', 'ac-live-project');
+      const current = item.id === project?.id;
+      const pick = button('', 'ac-project-label cursor-interaction' + (current ? ' ac-selected' : ''));
+      pick.dataset.selectProject = item.id;
+      if (current) pick.setAttribute('aria-current', 'true');
+      pick.title = item.name;
+      pick.disabled = busy || !capabilities().projects;
+      pick.innerHTML = '<i data-lucide="' + (current ? 'chevron-down' : 'chevron-right') + '" aria-hidden="true"></i><i data-lucide="folder" aria-hidden="true"></i><span></span>';
+      pick.querySelector('span').textContent = item.name;
+      group.append(pick);
+      if (current) {
+        const threads = node('div', '', 'ac-threads');
+        for (const session of snapshot.sessions) {
+          const selected = session.id === binding?.sessionId;
+          const select = button(session.name, 'ac-thread-item cursor-interaction' + (selected ? ' ac-selected' : ''));
+          select.dataset.selectSession = session.id;
+          select.title = session.name;
+          if (selected) select.setAttribute('aria-current', 'page');
+          select.disabled = busy || !capabilities().sessions;
+          threads.append(select);
+        }
+        group.append(threads);
+      }
+      list.append(group);
+    }
+    if (!busy && focused?.selectProject) list.querySelector('[data-select-project="' + CSS.escape(focused.selectProject) + '"]')?.focus({ preventScroll: true });
+    if (!busy && focused?.selectSession) list.querySelector('[data-select-session="' + CSS.escape(focused.selectSession) + '"]')?.focus({ preventScroll: true });
+  }
+
+  function renderModels(state) {
+    const busy = runActive(state) || isBlocked();
+    const options = models.map(model => new Option(model, model));
+    const selected = project?.model || '';
+    if (selected && !models.includes(selected)) options.unshift(new Option(selected + ' (unavailable)', selected, false, true));
+    const provider = snapshot?.providerId || 'ollama';
+    const local = provider === 'ollama';
+    modelSelect.title = 'Project model · ' + provider;
+    modelLabel.textContent = modelSelect.title;
+    refreshModels.dataset.morphTooltip = 'Refresh ' + provider + ' models';
+    const label = local
+      ? (listing ? 'Loading local models…' : modelsError ? 'Local models unavailable' : models.length ? 'Choose a local model' : 'No local models installed')
+      : (listing ? 'Loading ' + provider + ' models…' : modelsError ? provider + ' models unavailable' : models.length ? 'Choose a ' + provider + ' model' : 'No models returned by ' + provider);
+    options.unshift(new Option(label, ''));
+    options[0].disabled = true;
+    const signature = JSON.stringify([label, selected, models]);
+    if (modelSelect.dataset.signature !== signature) {
+      modelSelect.replaceChildren(...options);
+      modelSelect.dataset.signature = signature;
+    }
+    modelSelect.value = selected;
+    modelSelect.disabled = busy || !project || !models.length || !capabilities().modelSelection;
+    refreshModels.disabled = listing || !capabilities().modelSelection;
+  }
+
+  const researchLabels = {
+    register_hypothesis:'Register a hypothesis',propose_mission:'Prepare a mission proposal',
+    review_proposal:'Review the proposal',run_approved:'Open approved experiment',
+    continue_manuscript:'Continue to manuscript',review_manuscript:'Review the manuscript',
+  };
+  const researchKey = r => JSON.stringify([r.project,r.name,r.version,r.sha256]);
+  function manuscriptRequested(goal) {
+    return /(?:논문|원고).{0,30}(?:초안|작성|써\s*줘|쓰고|작성해)|(?:write|writing|draft|prepare|compose).{0,40}(?:manuscript|paper)|(?:manuscript|paper)\s+draft/i.test(goal);
+  }
+  function researchSteps(state) {
+    const steps = new Map(), origins = new Map();
+    const prompts = new Map(state.messages.filter(m => m.role === 'user' && m.workflow?.stage === 'emg_analysis').map(m => [m.runId,m.text]));
+    for (const item of state.artifacts) {
+      const next = item.next;
+      if (next?.kind === 'register_hypothesis') {
+        const goal = prompts.get(item.runId);
+        if (goal && manuscriptRequested(goal)) {
+          const key = researchKey(item.receipt);
+          if (!origins.has(key)) origins.set(key,new Set());
+          origins.get(key).add(goal);
+        }
+      }
+    }
+    for (const item of state.artifacts) {
+      const key = researchKey(item.receipt), next = item.next;
+      steps.delete(key);
+      if (!next || !Object.hasOwn(researchLabels,next.kind)) continue;
+      const goals = next.analysis ? [...origins.get(researchKey(next.analysis)) || []] : [];
+      if (next.kind === 'continue_manuscript' && (!goals.length || !capabilities().paperWriting)) continue;
+      steps.set(key, {kind:next.kind,runId:item.runId,goals,label:researchLabels[next.kind]});
+    }
+    return steps;
+  }
+  function researchStep(receipt) {
+    return binding && window.AthenaNativeResults.validEdition(receipt,binding.projectId) ?
+      researchSteps(latest()).get(researchKey(receipt)) : null;
+  }
+  function studySources(checkpoint, goal) {
+    const state = latest(), matches = state.artifacts.filter(item =>
+      item.next?.kind === 'continue_manuscript' && researchKey(item.receipt) === researchKey(checkpoint));
+    const analyses = new Set(matches.filter(item=>item.next.analysis).map(item=>researchKey(item.next.analysis)));
+    if (analyses.size !== 1) return [];
+    const origins = new Set(state.artifacts.filter(item => item.next?.kind === 'register_hypothesis' &&
+      analyses.has(researchKey(item.receipt))).map(item=>item.runId));
+    const prompts = state.messages.filter(m=>m.role === 'user' && m.workflow?.stage === 'emg_analysis' && origins.has(m.runId));
+    const exact = goal ? prompts.filter(m=>m.text === goal) : [];
+    const candidates = exact.length ? exact : prompts;
+    if (candidates.length !== 1) return [];
+    return state.artifacts.filter(item=>item.runId === candidates[0].runId &&
+      item.receipt.media_type === 'application/json' && item.receipt.name === 'discovery-crossref.json').map(item=>item.receipt);
+  }
+  function openResearchStep(receipt) {
+    const scope = binding, step = researchStep(receipt);
+    if (!step || scope.archive || runActive(latest())) return;
+    if (step.kind !== 'continue_manuscript') {
+      openPanel('results');
+      results.openEdition(receipt);
+    } else if (step.goals.length === 1) {
+      void openVerifiedManuscript(scope,step.goals[0],receipt).catch(error=>{scope.operationError=failure(error);scheduleRender();});
+    } else {
+      const choice = node('select','','ac-select'), label = node('label','Recorded request');
+      choice.append(new Option('Choose a research request',''));
+      step.goals.forEach((goal,i)=>choice.append(new Option(goal,String(i))));
+      label.append(choice);
+      openEditor('Continue to manuscript',[label],'Use request',async()=>{
+        if (!choice.value || scope !== binding) return false;
+        return openVerifiedManuscript(scope,step.goals[Number(choice.value)],receipt);
+      });
+    }
+  }
+  function getContext() {
+    const focused = routeBot(), lead = focused?.id || 'chief';
+    const pins = teamMode === 'team' ? delegates() : [];
+    const workflowBots = !actorSelectionValid() ? [] : scopedRouting() ? bots.filter(bot => bot.id === lead || pins.some(pin => pin.botId === bot.id && pin.revision === bot.revision)) : bots;
+    return {projectId:project?.id,sessionId:binding?.sessionId,model:modelFor(routeBot()),researchModel:project?.model,bots,workflowBots,
+      executionScope:scopedRouting() ? executionScope : undefined,
+      capabilities:capabilities(),timeoutSeconds,maxTokens,costLimit,researchStep,studySources,openResearchStep,refreshWorkflow};
+  }
+  function refreshWorkflow() { if(binding) return replay(binding); }
+  function openEngineering() {
+    if(!binding || binding.archive || !capabilities().engineeringRuns || isBlocked()) return;
+    window.AthenaNativeEngineering?.open({
+      invoke, getContext, openEditor, node, failure, onCommitted: refreshWorkflow,
+      onOpenSurface(surface, execution) {
+        const ref = window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(surface?.artifact, { surfaceKind: surface?.kind });
+        if (ref) {
+          closeDialog();
+          openPanel('results');
+          surfaceWorkspace?.openTab({ ref, resultKind: surface.kind, execution }, { expand: true });
+        }
+      }
+    });
+  }
+  function openCodeMode() {
+    if (!binding || binding.archive || !capabilities().code_mode || isBlocked()) return;
+    window.AthenaNativeAnalysis?.open({invoke,getContext,openEditor,node,failure,onCommitted:refreshWorkflow});
+  }
+  function openKnowledge() {
+    if (!project || !capabilities().researchKnowledge || isBlocked()) return;
+    window.AthenaNativeKnowledge?.open({
+      invoke, failure, openEditor,
+      getContext:()=>({...getContext(), readOnly:!!binding?.archive, botId:routeBot()?.id || null}),
+      openEdition(edition) { closeDialog(); openPanel('results'); results.openEdition(edition); }
+    });
+  }
+  let flowSelection = null;
+  function appendDelegation(row, tool) {
+    if (!tool.members?.length) return;
+    const labels = {
+      delegated: 'Delegated', 'run.completed': 'Result received', 'run.failed': 'Failed',
+      'run.cancelled': 'Cancelled', 'run.interrupted': 'Interrupted', not_started: 'Did not start',
+      result_unavailable: 'Result unavailable', unreported: 'No terminal receipt'
+    };
+    const children = node('ul', '', 'ac-native-flow-branches');
+    children.setAttribute('aria-label', 'Delegated tasks');
+    for (const member of tool.members) {
+      const item = node('li');
+      item.append(node('strong', botProfile(member.botId)?.name || 'Research bot'),
+        node('span', labels[member.state] || 'Unknown', 'art-mini-meta'));
+      children.append(item);
+    }
+    row.append(children);
+  }
+  function renderWorkbench(state) {
+    papersButton.hidden = capabilities().paperDiscovery !== true || panel.hidden || panelTab !== 'results';
+    syncExtensions();
+    if (binding?.sessionId && surfaceWorkspace) {
+      surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
+      if (surfaceWorkspace.isOpen() && panel.hidden) openPanel('results');
+    }
+    if (panel.hidden || panelTab !== 'results') results.hide();
+    if (panel.hidden) return;
+    if (panelTab === 'results') {
+      const { navigation, citationVerification } = browserCapabilities();
+      results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true,
+        navigation || citationVerification, capabilities().measurementScheduling === true);
+      if (binding?.sessionId && surfaceWorkspace) {
+        surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
+      }
+      return;
+    }
+    if (panelTab !== 'flow') return;
+    const host = q('#ac-workbench-slot');
+    const selected = flowSelection?.session === binding?.sessionId && state.runs?.find(item => item.id === flowSelection.run);
+    const run = selected || state.run;
+    const graphTools = state.tools.filter(tool => tool.runId === run?.id);
+    const outputs = state.artifacts.filter(item => item.runId === run?.id);
+    const operations = state.tasks.filter(task => task.runId === run?.id && task.operation);
+    const signature = JSON.stringify([panelTab, run, runActor(run), state.tasks, outputs, operations.map(task =>
+      window.AthenaEngineAdapter.describeWorkflowTask(task,bots)),
+      graphTools.map(tool => [tool.key, tool.status, tool.members?.map(child => [child.botId, child.state, botProfile(child.botId)?.name])])]);
+    if (host.dataset.signature === signature) return;
+    host.dataset.signature = signature;
+    const area = node('div', '', 'art-inspector-scroll');
+    area.append(node('h2', 'Run history'));
+    if (!run) {
+      area.append(node('p', 'No runs recorded in this conversation.', 'art-empty-note'));
+    } else {
+      const runStatus = statusLabel[run.status];
+      area.append(node('p', (selected ? 'Selected ' : 'Latest ') + runActor(run) + ' run · ' + runStatus, 'art-mini-meta'));
+      if (state.runs.length > 1) {
+        const select = node('select', '', 'ac-select');
+        select.setAttribute('aria-label', 'Inspect a recorded run');
+        select.append(new Option('Follow latest run', ''));
+        state.runs.forEach((item, index) => {
+          select.append(new Option((index + 1) + ' · ' + (item.goal || runActor(item)), item.id));
+        });
+        select.value = selected ? run.id : '';
+        select.addEventListener('change', () => {
+          flowSelection = select.value ? { session: binding.sessionId, run: select.value } : null;
+          renderWorkbench(latest());
+        });
+        area.append(select);
+      }
+      const rounds = node('ol', '', 'ac-native-rounds');
+      for (const round of run.rounds) {
+        const row = node('li');
+        row.append(node('strong', 'Round ' + round.round), node('p', [round.model, round.completed ? 'Completed' : 'Requested'].join(' · '), 'art-mini-meta'));
+        for (const tool of graphTools.filter(tool => tool.round === round.round)) {
+          const title = tool.name === 'descriptive_stats' ? 'Descriptive statistics' : tool.name === 'delegate_team' ? 'Team delegation' : 'Tool receipt';
+          const detail = button(title + ' · ' + statusLabel[tool.status], 'ac-text-button cursor-interaction');
+          detail.dataset.nativeTool = tool.key;
+          row.append(detail);
+          appendDelegation(row, tool);
+        }
+        rounds.append(row);
+      }
+      area.append(rounds);
+      if (operations.length) {
+        const tasks = node('ul', '', 'ac-native-flow-branches');
+        tasks.setAttribute('aria-label','Recorded research tasks');
+        for (const task of operations) {
+          const {title,participants,status} = window.AthenaEngineAdapter.describeWorkflowTask(task,bots);
+          const row = node('li');
+          row.append(node('strong',title),node('p',participants + ' · ' + status,'art-mini-meta'));
+          const inputs = task.dependencies.map(id => operations.find(prior => prior.id === id)?.title).filter(Boolean);
+          if (inputs.length) row.append(node('p','Inputs from ' + inputs.join(', '),'art-mini-meta'));
+          for (const receipt of task.editions) {
+            const open = button(receipt.name + ' · v' + receipt.version,'ac-text-button cursor-interaction');
+            open.addEventListener('click',() => { openPanel('results'); results.openEdition(receipt); });
+            row.append(open);
+          }
+          tasks.append(row);
+        }
+        area.append(tasks);
+      }
+      if (outputs.length) {
+        const group = node('div', '', 'ac-native-edition-actions');
+        group.setAttribute('aria-label', 'Published by this run');
+        for (const {receipt} of outputs) {
+          const open = button(receipt.name + ' · v' + receipt.version, 'ac-text-button cursor-interaction');
+          open.addEventListener('click', () => { openPanel('results'); results.openEdition(receipt); });
+          group.append(open);
+        }
+        area.append(group);
+      }
+      const usage = run.usage;
+      area.append(node('p', 'Input tokens ' + (usage.inputTokens ?? 'unknown') + ' · Output tokens ' + (usage.outputTokens ?? 'unknown'), 'art-mini-meta'));
+      if (state.runs.length > 1) area.append(node('p', state.runs.length + ' recorded runs', 'art-mini-meta'));
+    }
+    host.replaceChildren(area);
+  }
+
+  function scheduleRender() {
+    if (!renderFrame) renderFrame = requestAnimationFrame(() => { renderFrame = 0; render(); });
+  }
+
+  function render() {
+    const state = latest();
+    const active = runActive(state);
+    const session = snapshot?.sessions.find(item => item.id === binding?.sessionId);
+    const target = routeBot();
+    const error = workspaceError || binding?.error || binding?.operationError || modelsError || botsError;
+    const base = !snapshot ? (connecting ? 'Connecting to the desktop engine…' : 'Desktop engine unavailable')
+      : !project ? 'Create a project to get started.'
+        : !session ? 'Start a conversation in this project.'
+          : binding.loading ? 'Restoring conversation…'
+            : binding.archive ? 'Read-only Pi archive'
+            : active ? runActor(state.run) + ' is running'
+              : chosenMention && !target ? 'The selected mention changed or is unavailable. Remove it and choose the bot again.'
+              : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
+                : state.run?.status === 'cancelled' ? 'Run cancelled'
+                  : state.run?.status === 'interrupted' ? 'Run interrupted'
+                    : teamMode === 'team' ? teamIssue() || 'Team · ' + teamMembers.length + (teamMembers.length === 1 ? ' member selected' : ' members selected')
+                    : target ? !target.enabled ? 'This bot is disabled.' : !modelFor(target) ? 'Choose a model for ' + target.name
+                      : !models.includes(modelFor(target)) ? 'The bot model is unavailable.' : 'Direct to ' + target.name + ' · ' + modelFor(target)
+                    : !project.model ? 'Choose a model to send a message.'
+                      : !models.includes(project.model) ? 'The project model is unavailable.'
+                        : 'Local desktop engine';
+    const set = (element, content) => { if (element.textContent !== content) element.textContent = content; };
+    set(q('#ac-thread-title'), session?.name || 'Research workspace');
+    set(q('.ac-header-title > span'), project?.name || 'Research workspace');
+    set(projectCaption, project?.name || 'No project selected');
+    set(sessionStatus, base);
+    emptyMessage.hidden = !!(state.messages.length || binding?.archive?.entries.length || active || binding?.loading);
+    set(emptyMessage, session ? binding.error ? 'Conversation history unavailable.' : binding.archive ? 'This archive branch has no public messages.' : 'No messages yet.' : !snapshot ? base : project ? 'Start a conversation to begin.' : 'Create your first project.');
+    set(issueText, error || '');
+    retry.hidden = !!snapshot && !binding?.error && !modelsError && !botsError;
+    issue.hidden = !error;
+    root.dataset.projectId = project?.id || '';
+    root.dataset.sessionId = session?.id || '';
+    root.dataset.runStatus = state.run?.status || '';
+    renderNavigation();
+    renderModels(state);
+    currentProvider.textContent = snapshot ? 'Provider · '+(snapshot.providerId || 'Ollama')+' · '+(project?.model || 'No project model selected') : 'Connecting to the desktop host…';
+    const canMention = !!binding && !binding.archive && (scopedRouting() || teamMode !== 'team') && mentionsAvailable();
+    const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(modelFor(bot))) : [];
+    const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
+    if (nextMentions !== mentionSignature) {
+      mentionSignature = nextMentions;
+      composer.setBotMentions(mentionable.map(bot => ({ ...bot, caption: modelFor(bot) })), canMention);
+    }
+    const canStop = capabilities().cancellation === true && (state.run?.botId === 'chief' || capabilities().bot_direct) && state.run?.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
+    const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : runActor(state.run) + ' is working';
+    const nextBusy = JSON.stringify([active, canStop, busyLabel, canSend(), binding?.retryStop]);
+    if (nextBusy !== busySignature) {
+      busySignature = nextBusy;
+      composer.setBusy(active, active ? busyLabel : undefined, { canStop, retryStop: binding?.retryStop });
+      if (binding) binding.retryStop = false;
+    }
+    const modelScope = target ? {model:modelFor(target), modelTools:leadTools()} : project;
+    const teamLocked = active || changing;
+    const teamOptions = bots.map(bot => {
+      const pin = teamMembers.find(member => member.botId === bot.id && bot.id !== routeBot()?.id);
+      const selected = !!pin;
+      const eligible = teamEligible(bot);
+      const note = selected && pin.revision !== bot.revision ? 'Profile changed'
+        : !bot.enabled ? 'Disabled' : !project?.model ? 'Choose a project model'
+          : !eligible ? 'Uses a different model' : '';
+      return { id: bot.id, name: bot.name, selected, note,
+        disabled: teamLocked || bot.id === (routeBot()?.id || 'chief') || (!selected && (!eligible || teamMembers.length >= 4)) };
+    });
+    for (const pin of teamMembers) if (!botProfile(pin.botId)) {
+      teamOptions.push({ id: pin.botId, name: 'Unavailable profile', selected: true, disabled: teamLocked });
+    }
+    const teamResults = state.tools.filter(tool => tool.runId === state.run?.id && tool.members).flatMap(tool => tool.members);
+    const view = { ...nativeEngine, ...snapshot, ...state, projectId: project?.id || null,
+      bots, teamMode, teamOptions, teamResults, teamLocked, activeModel: modelScope?.model,
+      modelTools: teamMode !== 'team' && modelScope?.modelTools && (!target || target.enabled) };
+    const signature = JSON.stringify([view.capabilities, view.projectId, view.activeModel, view.modelTools,
+      view.run?.id, view.run?.status, view.tasks, bots, teamMode, teamOptions, teamResults, teamLocked]);
+    if (signature !== teamSignature) { teamSignature = signature; team.update(view); }
+    if (binding?.directBot && !binding.directRestored && botProfile(binding.directBot)) {
+      binding.directRestored = true;
+      team.selectBot(binding.directBot);
+    }
+    attachButton.hidden = capabilities().attachmentImport !== true || !binding || !!binding.archive;
+    attachButton.disabled = changing || active;
+    const attachment = attachments.get(binding?.sessionId);
+    attachButton.textContent = attachment ? 'Replace ' + attachment.name : 'Attach file';
+    removeAttachment.hidden = !attachment || attachButton.hidden;
+    runLimits.hidden = !scopedRouting() || !binding || !!binding.archive;
+    q('#ac-composer-slot').hidden = !!binding?.archive;
+    if (binding?.archive) transcript.archive(binding.archive.entries);
+    else {
+      const steps = researchSteps(state);
+      const artifacts = state.artifacts.map(item => {
+        const step = steps.get(researchKey(item.receipt));
+        return {...item,actionLabel:step?.runId === item.runId ? step.label : null};
+      });
+      transcript.native({ ...state,bots,artifacts, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
+    }
+    renderWorkbench(state);
+    icons();
+    if (active && !pollTimer && binding && !binding.loading) {
+      pollTimer = setTimeout(() => {
+        pollTimer = 0;
+        if (binding && runActive(latest())) void replay(binding);
+      }, 1200);
+    }
+  }
+
+  function applySnapshot(value) {
+    if (value?.engineKind !== 'native' || !Array.isArray(value.projects) || !Array.isArray(value.sessions)) throw new Error('The desktop engine returned an invalid workspace.');
+    const nextProject = value.projects.find(item => id(item?.id) && id(item.name) && item.id === value.selectedProjectId) || null;
+    const nextSession = value.sessions.find(item => id(item?.id) && id(item.name) && item.id === value.selectedSessionId && nextProject && item.projectId === nextProject.id) || null;
+    if (value.selectedProjectId != null && !nextProject || value.selectedSessionId != null && !nextSession) throw new Error('The desktop engine returned an invalid workspace selection.');
+    const previous = binding;
+    const changedProject = nextProject?.id !== project?.id;
+    if (changedProject) { bots = []; botsError = ''; botRequest++; }
+    if (nextProject?.id !== project?.id || nextSession?.id !== previous?.sessionId) {
+      if (previous) drafts.set(previous.sessionId, composer.captureDraft());
+      clearTimeout(pollTimer);
+      pollTimer = 0;
+      binding = nextSession ? {
+        projectId: nextProject.id, sessionId: nextSession.id, directBot:nextSession.botId, projector: projector(nextProject.id, nextSession.id),
+        pending: new Map(), loading: true, error: '', operationError: ''
+      } : null;
+      transcript.clear();
+      team.clearBotSelection();
+      team.setMode('single');
+      teamMode = 'single';
+      teamMembers = [];
+      composer.restoreDraft(nextSession ? drafts.get(nextSession.id) : undefined);
+    }
+    snapshot = {
+      ...value,
+      projects: value.projects.filter(item => id(item?.id) && id(item.name)),
+      sessions: value.sessions.filter(item => id(item?.id) && id(item.name) && nextProject && item.projectId === nextProject.id)
+    };
+    const firstToolModel = !project?.modelTools && !!nextProject?.modelTools;
+    project = nextProject;
+    initializeRoster();
+    if (firstToolModel && scopedRouting() && binding?.rosterInitialized && !binding.scopeChosen && teamMembers.length) teamMode='team';
+    if (changedProject) {
+      browser.clear();
+      if (panelTab === 'browser' && !panel.hidden) {
+        const options = browserCapabilities();
+        if (project && options.navigation) browser.show(project.id, null, options);
+        else openPanel(browserReturnTab);
+      }
+    }
+    if (changedProject && project && capabilities().bot_registry) void loadBots(project.id);
+    if (binding?.loading && binding !== previous) void replay(binding);
+    scheduleRender();
+  }
+
+  function reconcilePending(scope) {
+    const { run, tasks } = scope.projector.getState();
+    if (scope.pendingRunId && tasks.some(task => task.runId === scope.pendingRunId)) scope.pendingRunId = null;
+    if (run?.id !== scope.stopAccepted || run?.status !== 'running') scope.stopAccepted = null;
+  }
+
+  function drain(scope) {
+    const current = scope.projector;
+    for (const seq of scope.pending.keys()) if (seq <= current.getCursor()) scope.pending.delete(seq);
+    while (scope.pending.has(current.getCursor() + 1)) {
+      const seq = current.getCursor() + 1;
+      const candidate = scope.pending.get(seq);
+      if (!current.apply(candidate).applied && current.getCursor() < seq) return false;
+      scope.pending.delete(seq);
+    }
+    return scope.pending.size === 0;
+  }
+
+  function onLive({ payload } = {}) {
+    const scope = binding;
+    const event = payload?.event;
+    if (!scope || scope.archive || payload?.projectId !== scope.projectId || event?.session_id !== scope.sessionId
+      || !Number.isSafeInteger(event.seq) || event.seq <= scope.projector.getCursor()) return;
+    scope.pending.set(event.seq, event);
+    if (!scope.replaying && !drain(scope)) void replay(scope);
+    reconcilePending(scope);
+    if (event.kind === 'skill.loaded') extensions.refresh();
+    scheduleRender();
+  }
+
+  function readArchivePage(scope, page, cursor, highWater) {
+    const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+    const sameArchive = !scope.archive || scope.archive.sourceSha256 === page?.sourceSha256
+      && scope.archive.leafSha256 === page?.branch?.leafSha256;
+    const count = Math.min(128, highWater - cursor);
+    if (page?.readOnly !== true || page.highWater !== highWater || page.branch?.sessionId !== scope.sessionId
+      || page.branch.messages !== highWater || !digest(page.sourceSha256) || !digest(page.branch.leafSha256)
+      || !sameArchive || !Array.isArray(page.entries) || page.entries.length !== count
+      || page.entries.some((entry, i) => entry?.seq !== cursor + i + 1 || !digest(entry.sourceEntrySha256)
+        || !['user', 'assistant'].includes(entry.role) || typeof entry.text !== 'string'
+        || entry.timestamp !== null && typeof entry.timestamp !== 'string'
+        || entry.stopReason !== null && !['pending', 'stop', 'length', 'toolUse', 'error', 'aborted', 'deferred'].includes(entry.stopReason))) {
+      throw new Error('The desktop engine returned an invalid Pi archive page.');
+    }
+    if (!scope.archive) scope.archive = { sourceSha256: page.sourceSha256, leafSha256: page.branch.leafSha256, entries: [] };
+    scope.archive.entries.push(...page.entries);
+  }
+
+  function replay(scope) {
+    if (binding !== scope || !capabilities().replay) {
+      if (binding === scope) { scope.loading = false; scope.error = 'Conversation history is unavailable.'; scheduleRender(); }
+      return;
+    }
+    if (scope.replaying) return scope.replaying;
+    const current = scope.projector;
+    const admittedRunId = scope.pendingRunId;
+    scope.replaying = (async () => {
+      try {
+        for (;;) {
+          const cursor = () => scope.archive?.entries.length ?? current.getCursor();
+          const start = cursor();
+          let through;
+          do {
+            const after = cursor();
+            const response = await invoke('replay', { projectId: scope.projectId, sessionId: scope.sessionId, after, ...(through === undefined ? {} : { through }) });
+            if (binding !== scope) return;
+            if (!Number.isSafeInteger(response?.highWater) || response.highWater < after ||
+              (through !== undefined && through !== response.highWater) || !Array.isArray(response.events)) throw new Error('The desktop engine returned an invalid history cursor.');
+            through = response.highWater;
+            if (response.archive !== undefined) {
+              if (response.events.length || current.getCursor() !== 0) throw new Error('Pi archive history mixed with native events.');
+              readArchivePage(scope, response.archive, after, through);
+              continue;
+            }
+            if (scope.archive) throw new Error('The Pi archive page is missing.');
+            for (const event of response.events) {
+              const expected = current.getCursor() + 1;
+              if (event?.seq !== expected || event.seq > through) throw new Error('Conversation history has a sequence gap.');
+              current.apply(event);
+              if (current.getCursor() !== expected) throw new Error('Conversation history contains an unrecognized event.');
+            }
+            if (current.getCursor() < through && current.getCursor() === after) throw new Error('Conversation history is incomplete.');
+          } while (cursor() < through);
+          if (scope.archive || drain(scope)) break;
+          if (cursor() === start) throw new Error('Waiting for missing conversation history.');
+        }
+        scope.error = '';
+        reconcilePending(scope);
+        if (admittedRunId && scope.pendingRunId === admittedRunId) {
+          scope.pendingRunId = null;
+          scope.operationError = 'The admitted run could not be restored from conversation history.';
+        }
+      } catch (error) {
+        if (binding === scope) scope.error = failure(error);
+      } finally {
+        scope.replaying = null;
+        if (binding === scope) {
+          scope.loading = false;
+          reconcilePending(scope);
+          scheduleRender();
+        }
+      }
+    })();
+    return scope.replaying;
+  }
+
+  async function loadModels() {
+    if (listing || !capabilities().modelSelection) return;
+    listing = true;
+    modelsError = '';
+    scheduleRender();
+    try {
+      const values = await invoke('list_models');
+      if (!Array.isArray(values) || !values.every(id)) throw new Error('The desktop engine returned an invalid model list.');
+      models = [...new Set(values)];
+    } catch (error) {
+      models = [];
+      modelsError = failure(error);
+    } finally {
+      listing = false;
+      scheduleRender();
+    }
+  }
+
+  function initializeRoster() {
+    if (!binding || !scopedRouting() || !bots.length || binding.rosterInitialized) return;
+    binding.rosterInitialized = true;
+    teamMembers = defaultBotIds.map(botProfile).filter(bot => bot?.enabled).map(bot => ({botId:bot.id,revision:bot.revision}));
+    teamMode = teamMembers.length && project?.modelTools ? 'team' : 'single';
+  }
+
+  async function loadBots(projectId) {
+    const request = ++botRequest;
+    try {
+      const records = await invoke('bot_list', { projectId });
+      if (!Array.isArray(records) || !records.every(bot => bot?.project === projectId && id(bot.id) && (bot.id !== 'chief' || (scopedRouting() && bot.role === 'overall'))
+        && id(bot.name) && Number.isSafeInteger(bot.revision) && bot.revision > 0 && typeof bot.enabled === 'boolean'
+        && ['overall', 'mission', 'worker', 'reviewer'].includes(bot.role))) throw new Error('The desktop engine returned an invalid bot list.');
+      if (request !== botRequest) return;
+      bots = records;
+      botsError = '';
+      if (focusedBotId && !botProfile(focusedBotId)) team.clearBotSelection();
+      initializeRoster();
+    } catch (error) {
+      if (request === botRequest) botsError = failure(error);
+    } finally {
+      if (request === botRequest) scheduleRender();
+    }
+  }
+
+  async function saveBot(draft, profile) {
+    if (!project || isBlocked()) return false;
+    changing = true;
+    try {
+      const projectId = project.id;
+      const idArgs = profile ? { botId: profile.id, revision: profile.revision } : {};
+      await invoke(profile ? 'bot_configure' : 'bot_create', { projectId, ...idArgs, draft });
+      await loadBots(projectId);
+      return true;
+    } catch (error) {
+      workspaceError = failure(error);
+      if (error?.code === 'bot_revision_changed') void loadBots(project.id);
+      return false;
+    } finally {
+      changing = false;
+      scheduleRender();
+    }
+  }
+
+  async function bootstrap() {
+    if (connecting) return;
+    connecting = true;
+    workspaceError = '';
+    scheduleRender();
+    try {
+      if (!tauri?.core?.invoke || !tauri?.event?.listen) throw new Error('The desktop engine bridge is unavailable.');
+      if (!listening) {
+        await tauri.event.listen('athena-native-event', onLive, { target: { kind: 'WebviewWindow', label: 'native' } });
+        listening = true;
+      }
+      applySnapshot(await invoke('bootstrap'));
+      void loadModels();
+    } catch (error) {
+      workspaceError = failure(error);
+    } finally {
+      connecting = false;
+      scheduleRender();
+    }
+  }
+
+  async function changeSelection(command, args) {
+    if (isBlocked()) return false;
+    changing = true;
+    workspaceError = '';
+    scheduleRender();
+    try {
+      applySnapshot(await invoke(command, args));
+      return true;
+    } catch (error) {
+      workspaceError = failure(error);
+      return false;
+    } finally {
+      changing = false;
+      scheduleRender();
+    }
+  }
+
+  async function send(value) {
+    const scope = binding;
+    if (!scope || !canSend() || runActive(latest()) || !value.trim()) return;
+    if (capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
+      await openEmg(value,scope); return;
+    }
+    if (scopedRouting() && isManuscriptFollowup(value)) {
+      await openManuscriptFollowup(scope,value);
+      return;
+    }
+    scope.admitting = true;
+    scope.operationError = '';
+    workspaceError = '';
+    const target = routeBot();
+    const submittedMention = chosenMention;
+    const members = teamMode === 'team' ? [...teamMembers] : null;
+    scheduleRender();
+    try {
+      const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
+      const reply = scopedRouting() ? await invoke('conversation_send',{...args,
+        scope:{...executionScope(),attachment:attachments.get(scope.sessionId) || null}}) : members ? await invoke('team_send', { ...args, members })
+        : target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision })
+          : await invoke('send', args);
+      if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
+      attachments.delete(scope.sessionId);
+      scope.pendingRunId = reply.runId;
+      reconcilePending(scope);
+      if (binding === scope && composer.getValue() === value && submittedMention === chosenMention) {
+        composer.setValue('');
+        composer.clearBotMention();
+      }
+    } catch (error) {
+      if (binding === scope) scope.operationError = failure(error);
+      if ((target || members) && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);
+    } finally {
+      scope.admitting = false;
+      if (binding === scope) {
+        scheduleRender();
+        void replay(scope);
+      }
+    }
+  }
+
+  async function openManuscriptFollowup(scope, prompt) {
+    if (!capabilities().paperWriting) {
+      scope.operationError = 'This provider does not support the independent manuscript workflow.';
+      scheduleRender();
+      return;
+    }
+    await replay(scope);
+    if (scope !== binding || scope.error) return;
+    const artifacts = scope.projector.getState().artifacts || [];
+    const candidates = new Map();
+    for (const item of artifacts) {
+      const receipt = item.receipt;
+      if (window.AthenaNativeResults.validEdition(receipt, scope.projectId) &&
+          (receipt.name === 'verification.json' || /^mission-[a-f0-9-]{36}-[0-9]+-checkpoint\.json$/.test(receipt.name))) {
+        candidates.set(receipt.name + '@' + receipt.version, receipt);
+      }
+    }
+    if (!candidates.size) {
+      scope.operationError = 'This conversation has no recorded independent experiment verification. Register a hypothesis from a measured edition and approve a reproduction first.';
+      scheduleRender();
+      return;
+    }
+    const source = node('select', '', 'ac-select');
+    source.append(new Option('Choose a verification or checkpoint', ''));
+    for (const [key, receipt] of candidates) source.append(new Option(receipt.name + ' · edition ' + receipt.version,key));
+    if (candidates.size === 1) source.selectedIndex = 1;
+    const label = node('label','Recorded evidence from this conversation');
+    label.append(source);
+    openEditor('Draft from verified research', [label], 'Use evidence', async () => {
+      const selected = candidates.get(source.value);
+      if (!selected || binding !== scope) { workspaceError='Choose the evidence to use.'; return false; }
+      try {
+        return await openVerifiedManuscript(scope,prompt,selected);
+      } catch(error) {
+        workspaceError=failure(error);
+        return false;
+      }
+    },false);
+  }
+
+  async function openVerifiedManuscript(scope,prompt,selected) {
+    const { name,version,sha256 } = selected;
+    const preview = await invoke('publication_read',{projectId:scope.projectId,name,version,sha256});
+    if (binding !== scope || preview.receipt.sha256 !== sha256 || preview.receipt.version !== version || preview.receipt.name !== name) {
+      throw Error('The selected evidence has changed.');
+    }
+    const card = window.AthenaNativeResearchActions.create({
+      preview, projectId:scope.projectId, sessionId:scope.sessionId, getContext:()=>({...getContext(),userGoal:prompt}), isCurrent:()=>binding === scope,
+      invoke(key, args) { return invoke(key, key === 'paper_write' ? {...args, userGoal:prompt} : args); },
+      failure, validEdition:window.AthenaNativeResults.validEdition, onCommitted:refreshWorkflow,
+      open(edition){ closeDialog(); openPanel('results'); results.openEdition(edition); },
+    });
+    if (!card) throw Error('This edition does not contain a reproduced result from an independent reviewer.');
+    openEditor('Draft from verified research',[card],'Close',async()=>true);
+    if (composer.getValue() === prompt) composer.setValue('');
+    return true;
+  }
+
+  async function pickAttachment(scope) {
+    if (!scope || scope !== binding || scope.archive || isBlocked() || capabilities().attachmentImport !== true) return null;
+    try {
+      const receipt = await invoke('attachment_import',{projectId:scope.projectId,sessionId:scope.sessionId});
+      if (!receipt || binding !== scope) return null;
+      if (receipt.project !== scope.projectId || !id(receipt.name) || !Number.isSafeInteger(receipt.version) || !/^[a-f0-9]{64}$/.test(receipt.sha256)) throw Error('The file receipt is invalid.');
+      const pin={name:receipt.name,version:receipt.version,sha256:receipt.sha256};
+      attachments.set(scope.sessionId,pin);scheduleRender();return pin;
+    } catch(e) {scope.operationError=failure(e);scheduleRender();return null;}
+  }
+
+  async function openEmg(value,scope) {
+    const pin=attachments.get(scope.sessionId) || await pickAttachment(scope);
+    if (!pin || binding!==scope) return;
+    if (!pin.name.toLowerCase().endsWith('.csv')) {scope.operationError='Attach a CSV to analyze EMG.';scheduleRender();return;}
+    const provenance=node('select','','ac-select');
+    provenance.append(new Option('Choose provenance',''),new Option('Synthetic dataset','synthetic'),new Option('Measured dataset','measured'));
+    const label=node('label','Dataset provenance');label.append(provenance);
+    const query=node('input','','ac-select');query.maxLength=180;
+    if(/literature|papers?|publications?|연구\s*문헌|논문|선행\s*연구/i.test(value)) query.value='surface electromyography RMS amplitude experimental conditions';
+    const queryLabel=node('label','Optional public Crossref query');queryLabel.append(query);
+    openEditor('Analyze EMG data',[node('p',pin.name+' · edition '+pin.version),label,queryLabel,
+      node('p','The input stays in this workspace. If you provide a public search phrase, Athena sends that phrase to Crossref alongside the local analysis.')],'Analyze',async()=>{
+      if (binding!==scope || !provenance.value) {workspaceError='Choose the provenance of the selected CSV.';return false;}
+      changing=true;
+      try {
+        const outcome=await invoke('emg_analyze',{projectId:scope.projectId,sessionId:scope.sessionId,userGoal:value,source:pin,
+          synthetic:provenance.value==='synthetic',literatureQuery:query.value.trim()||null,
+          ...(scopedRouting() ? {scope:executionScope()} : {})});
+        if (binding!==scope) return true;
+        if (composer.getValue()===value) composer.setValue('');
+        attachments.delete(scope.sessionId);await replay(scope);
+        if (!outcome?.metrics) throw Error('The analysis did not return a measured edition.');
+        return true;
+      } catch(e) {workspaceError=failure(e);return false;} finally {changing=false;scheduleRender();}
+    },true,true);
+  }
+
+  async function stop() {
+    const scope = binding;
+    const run = latest().run;
+    if (run?.status !== 'running' || scope.cancelling || scope.stopAccepted) return;
+    scope.cancelling = true;
+    scope.operationError = '';
+    scheduleRender();
+    try {
+      if (await invoke('cancel', { projectId: scope.projectId, sessionId: scope.sessionId, runId: run.id }) === true) {
+        scope.stopAccepted = run.id;
+        reconcilePending(scope);
+      } else {
+        scope.retryStop = true;
+        await replay(scope);
+        if (scope.projector.getState().run?.status === 'running') scope.operationError = 'The desktop engine has no active worker for this run.';
+      }
+    } catch (error) {
+      scope.retryStop = true;
+      scope.operationError = failure(error);
+    } finally {
+      scope.cancelling = false;
+      if (binding === scope) scheduleRender();
+    }
+  }
+
+  modelSelect.addEventListener('change', () => {
+    if (project && models.includes(modelSelect.value) && !runActive(latest()))
+      void changeSelection('select_model', { projectId: project.id, model: modelSelect.value });
+  });
+  refreshModels.addEventListener('click', loadModels);
+  retry.addEventListener('click', () => {
+    if (!snapshot) void bootstrap();
+    else if (binding?.error) void replay(binding);
+    else if (modelsError) void loadModels();
+    else if (botsError && project) void loadBots(project.id);
+  });
+
+  root.addEventListener('click', async event => {
+    const control = event.target.closest('button');
+    if (!control || control.disabled) return;
+    const action = control.dataset.action;
+    if (action === 'settings') {openSettings();return;}
+    if (action === 'command-palette' && dialog.hidden) {palette?.open(control);return;}
+    if (control.dataset.selectProject && control.dataset.selectProject !== project?.id) {
+      if (await changeSelection('select_project', { projectId: control.dataset.selectProject }) && root.clientWidth <= 600) toggleSidebar(false);
+    } else if (control.dataset.selectSession && control.dataset.selectSession !== binding?.sessionId && project) {
+      if (await changeSelection('select_session', { projectId: project.id, sessionId: control.dataset.selectSession }) && root.clientWidth <= 600) toggleSidebar(false);
+    } else if (action === 'toggle-left') {
+      if (!leftOpen && root.clientWidth <= 600 && !panel.hidden) closePanel();
+      toggleSidebar();
+      q(leftOpen ? '#ac-sidebar-collapse' : '#ac-left-toggle').focus();
+    } else if (action === 'toggle-panel') {
+      if (panel.hidden) openPanel(panelTab, control); else closePanel();
+    } else if (action === 'new-project' || action === 'new-research') {
+      showDialog(action === 'new-project' ? 'project' : 'session');
+    } else if (action === 'reminders') {
+      openReminders();
+    } else if (action === 'paper-discovery') {
+      openPaperDiscovery();
+    } else if (action === 'browser') {
+      openBrowser(control);
+    } else if (action === 'close-dialog') {
+      closeDialog();
+    } else if (control === scrim) {
+      if (root.dataset.leftDrawer === 'true') { toggleSidebar(false); leftToggle.focus(); }
+      else if (!panel.hidden) closePanel();
+    } else if (control.dataset.nativeTool) {
+      if (root.dataset.panelLayout === 'overlay') closePanel();
+      transcript.revealTool(control.dataset.nativeTool);
+    }
+  });
+
+  root.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key===',') {event.preventDefault();openSettings();return;}
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k' && dialog.hidden && palette) {event.preventDefault();palette.open(document.activeElement);return;}
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      if (!dialog.hidden) closeDialog();
+      else if (root.dataset.leftDrawer === 'true') { toggleSidebar(false); leftToggle.focus(); }
+      else if (!panel.hidden) closePanel();
+    }
+    if (event.key === 'Tab' && !dialog.hidden) {
+      const controls = [...dialog.querySelectorAll('button:not([disabled]),input,select,textarea')].filter(item => item.getClientRects().length);
+      const end = event.shiftKey ? controls.at(0) : controls.at(-1);
+      if (document.activeElement === end) { event.preventDefault(); controls.at(event.shiftKey ? -1 : 0)?.focus(); }
+    }
+  });
+  window.addEventListener('resize', syncOverlay);
+  window.addEventListener('focus', () => { if (binding) void replay(binding); });
+  toggleSidebar(leftOpen);
+  icons();
+  render();
+  window.AthenaApp = Object.freeze({
+    openSurfaceTab: (entry, opts) => { openPanel('results'); return surfaceWorkspace?.openTab(entry, opts); },
+    getSurfaceStore: () => surfaceStore,
+    getState: () => ({
+      ...latest(),
+      projectId: project?.id || null,
+      sessionId: binding?.sessionId || null,
+      capabilities: capabilities(),
+      surfaceWorkspace: { open: Boolean(surfaceWorkspace?.isOpen()), tabs: surfaceWorkspace?.getTabs() || [] }
+    })
+  });
+  void bootstrap();
+})();

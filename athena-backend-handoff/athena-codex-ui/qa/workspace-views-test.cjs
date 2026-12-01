@@ -185,8 +185,16 @@ for(const startEmpty of [false,true])test('CSV artifacts '+(startEmpty?'clear wh
  const e=env(startEmpty?empty:full,async(url,options)=>{requests.push({url,credentials:options.credentials});return{ok:true,json:async()=>saved}});
  try{
   e.api.open('artifacts');
+  let selected = false;
   for(const snapshot of startEmpty?[empty,full,empty]:[full,empty,full,empty]){
-   e.put(snapshot);await new Promise(resolve=>setImmediate(resolve));
+   e.put(snapshot);
+   if(snapshot===full&&!selected){
+    assert.match(e.q('[data-awv-artifact-view]').textContent,/Choose a result/);
+    assert.equal(requests.length,0);
+    e.api.open('artifacts',{artifactId:artifact.id});
+    selected = true;
+   }
+   await new Promise(resolve=>setImmediate(resolve));
    const view=e.q('[data-awv-artifact-view]');
    if(snapshot===empty){assert.equal(Boolean(view.querySelector('table')),false,'An empty conversation must not retain another conversation\'s table.');assert.equal(Boolean(view.querySelector('a[download]')),false,'An empty conversation must not retain another conversation\'s download.');assert.match(view.textContent,/No artifacts reported/);}
    else{assert.ok(view.querySelector('table'),'The saved CSV table must return with its conversation.');assert.deepEqual([...view.querySelector('tbody tr').children].map(cell=>cell.textContent),['measurement_mV','4','1','0','7','19','35']);assert.equal(view.querySelector('a[download]').getAttribute('href'),artifact.location.uri);}
@@ -366,4 +374,38 @@ test('workflow and agent history show readable labels while exact identities rem
   e.put({sessionId:'session-another',revision:1});await new Promise(resolve=>setImmediate(resolve));
   assert.ok([...e.host.querySelectorAll('[data-aw-diagnostics]')].every(node=>!node.open),'Another conversation starts with diagnostics closed.');
  }finally{e.destroy();}
+});
+
+test('scheduler restores each project’s unsaved title, cadence and bot without carrying drafts across projects', () => {
+  const {window,document} = parseHTML('<html><body><main data-settings-open="true"><div id="ast-panel-execution"></div></main></body></html>');
+  Object.defineProperty(window.HTMLSelectElement.prototype,'value',{
+    configurable:true,
+    get() { return [...this.options].find(o=>o.hasAttribute('selected'))?.value || this.options[0]?.value || ''; },
+    set(value) { for (const item of this.options) item.toggleAttribute('selected',item.value===value); }
+  });
+  const root = document.querySelector('main');
+  vm.runInContext(fs.readFileSync(path.join(base,'ui/workspace-hub.js'),'utf8'),vm.createContext(window));
+  const names = ['chief','analyst'];
+  let roster = names;
+  const hub = window.AthenaWorkspaceHub.mount(root,{
+    getSnapshot:()=>({projectId:'A'}),getBots:()=>roster.map(id=>({id,name:id}))
+  });
+  const form = root.querySelector('form'), field = name => form.querySelector('[name="'+name+'"]');
+  try {
+    field('title').value='Study A measurements'; field('cadence').value='Daily'; field('botId').value='analyst';
+    root.dataset.settingsOpen='false'; hub.update({projectId:'B'});
+    form.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+    assert.equal(hub.getState().schedules.length,0, 'Stale hidden forms cannot save into the new project');
+    root.dataset.settingsOpen='true'; hub.refresh();
+    assert.equal(field('title').value,''); assert.equal(field('cadence').value,'Weekly'); assert.equal(field('botId').value,'chief');
+    field('title').value='Study B literature'; field('cadence').value='On new data';
+    roster=['chief']; hub.update({projectId:'A'});
+    assert.equal(field('title').value,'Study A measurements'); assert.equal(field('cadence').value,'Daily');
+    assert.equal(form.querySelector('[type="submit"]').disabled,true);
+    roster=names; hub.update({projectId:'A'});
+    assert.equal(field('botId').value,'analyst'); assert.equal(form.querySelector('[type="submit"]').disabled,false);
+    form.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+    assert.equal(hub.getState().schedules[0].projectId,'A'); assert.equal(hub.getState().schedules[0].botId,'analyst');
+    hub.update({projectId:'B'}); assert.equal(field('title').value,'Study B literature'); assert.equal(field('cadence').value,'On new data');
+  } finally { hub.destroy(); }
 });

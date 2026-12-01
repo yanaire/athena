@@ -1,0 +1,1455 @@
+{
+  "model": "athena-engineering-qwen:latest",
+  "cliStatus": 0,
+  "error": "",
+  "run": {
+    "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+    "session": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+    "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+    "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+    "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+    "bot_revision": 1,
+    "role": "worker",
+    "state": "run.completed"
+  },
+  "events": [
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 1,
+      "kind": "run.started",
+      "payload": {
+        "message": {
+          "content": "Run the actual Athena scientific reference experiment with the scientific-python plugin. Use engineering_search and engineering_describe to discover the benchmark. Then call engineering_execute exactly once, with these approved arguments: {\"plugin\":{\"id\":\"scientific-python\",\"version\":\"1.0.0\",\"sha256\":\"2dd5b58580d1603858de6bd594eb353c5d53df5f350eb66454f79b92abc8bd4e\"},\"toolId\":\"benchmark\",\"parameters\":{},\"inputs\":[]}. Read the calculation output before writing the answer. Report the verified FFT peak and ODE result.",
+          "role": "user"
+        }
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 2,
+      "kind": "model.requested",
+      "payload": {
+        "context_policy": "conversation-v1",
+        "model": "athena-engineering-qwen:latest",
+        "provider": "ollama",
+        "round": 1
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 3,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 1,
+        "text": "\n\n"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 4,
+      "kind": "tool.started",
+      "payload": {
+        "id": "ollama-call-0-0",
+        "name": "engineering_search",
+        "round": 1
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 5,
+      "kind": "tool.completed",
+      "payload": {
+        "id": "ollama-call-0-0",
+        "name": "engineering_search",
+        "result": {
+          "tools": [
+            {
+              "description": "Run reproducible NumPy, SciPy and SymPy reference calculations and publish a Matplotlib FFT figure.",
+              "pluginId": "scientific-python",
+              "toolId": "benchmark"
+            },
+            {
+              "description": "Multiply two bounded numerical matrices with NumPy.",
+              "pluginId": "scientific-python",
+              "toolId": "matrix_multiply"
+            },
+            {
+              "description": "Solve dy/dt = -rate*y with SciPy and compare it to the analytic solution.",
+              "pluginId": "scientific-python",
+              "toolId": "solve_decay"
+            },
+            {
+              "description": "Differentiate and integrate ascending coefficients using SymPy.",
+              "pluginId": "scientific-python",
+              "toolId": "polynomial_calculus"
+            },
+            {
+              "description": "Compute numeric CSV summary and missing value counts with Pandas and compare with Polars.",
+              "pluginId": "scientific-python",
+              "toolId": "summarize_csv"
+            },
+            {
+              "description": "Analyze a CSV channel or selected sample range with SciPy FFT; sampling rate and unit are required.",
+              "pluginId": "scientific-python",
+              "toolId": "signal_spectrum"
+            },
+            {
+              "description": "Plot two finite numeric CSV columns using stated axis units and scale.",
+              "pluginId": "scientific-python",
+              "toolId": "plot_csv"
+            }
+          ]
+        },
+        "round": 1
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 6,
+      "kind": "tool.started",
+      "payload": {
+        "id": "ollama-call-0-1",
+        "name": "engineering_describe",
+        "round": 1
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 7,
+      "kind": "tool.completed",
+      "payload": {
+        "id": "ollama-call-0-1",
+        "name": "engineering_describe",
+        "result": {
+          "plugin": {
+            "id": "scientific-python",
+            "sha256": "2dd5b58580d1603858de6bd594eb353c5d53df5f350eb66454f79b92abc8bd4e",
+            "version": "1.0.0"
+          },
+          "tool": {
+            "description": "Run reproducible NumPy, SciPy and SymPy reference calculations and publish a Matplotlib FFT figure.",
+            "id": "benchmark",
+            "inputMediaType": null,
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {},
+              "required": [],
+              "type": "object"
+            },
+            "outputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "derivative": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "derivativeLatex": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "fftPeakHz": {
+                  "type": "number"
+                },
+                "integral": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "integralLatex": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "matrix": {
+                  "items": {
+                    "items": {
+                      "maximum": 1000000000.0,
+                      "minimum": -1000000000.0,
+                      "type": "number"
+                    },
+                    "maxItems": 32,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "maxItems": 32,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "mean": {
+                  "type": "number"
+                },
+                "odeFinal": {
+                  "type": "number"
+                },
+                "sampleStd": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "derivative",
+                "derivativeLatex",
+                "fftPeakHz",
+                "integral",
+                "integralLatex",
+                "matrix",
+                "mean",
+                "odeFinal",
+                "sampleStd"
+              ],
+              "type": "object"
+            },
+            "outputs": [
+              {
+                "mediaType": "text/csv",
+                "name": "series.csv",
+                "surface": "data_table"
+              },
+              {
+                "mediaType": "image/png",
+                "name": "figure.png",
+                "surface": "chart"
+              }
+            ],
+            "permissions": [
+              "local_process",
+              "publish_project_artifact"
+            ],
+            "resources": {
+              "cpuThreads": 1,
+              "gpuRequired": false,
+              "memoryMib": 3072,
+              "timeoutMs": 45000
+            },
+            "verification": [
+              "Hand-computed matrix and sample moments",
+              "Analytic exponential",
+              "Known FFT bin",
+              "Symbolic identity"
+            ]
+          }
+        },
+        "round": 1
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 8,
+      "kind": "tool.started",
+      "payload": {
+        "id": "ollama-call-0-2",
+        "name": "engineering_execute",
+        "round": 1
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 9,
+      "kind": "tool.completed",
+      "payload": {
+        "id": "ollama-call-0-2",
+        "name": "engineering_execute",
+        "result": {
+          "data": {
+            "derivative": "3*x**2 + 2",
+            "derivativeLatex": "3 x^{2} + 2",
+            "fftPeakHz": 32.0,
+            "integral": "x**4/4 + x**2",
+            "integralLatex": "\\frac{x^{4}}{4} + x^{2}",
+            "matrix": [
+              [
+                58.0,
+                64.0
+              ],
+              [
+                139.0,
+                154.0
+              ]
+            ],
+            "mean": 5.0,
+            "odeFinal": 0.13533528324251726,
+            "sampleStd": 2.581988897471611
+          },
+          "errorCode": null,
+          "executionId": "631c9717-91f3-4a66-b9d2-32dd77721598",
+          "files": [
+            {
+              "media_type": "text/csv",
+              "name": "engineering-631c9717-91f3-4a66-b9d2-32dd77721598-series.csv",
+              "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+              "run": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+              "session": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+              "sha256": "54ed25df47a2b666129149fd8a62f3e5f6b623defd23bcd56f9baffa8c0d6434",
+              "size": 3712,
+              "version": 1
+            },
+            {
+              "media_type": "image/png",
+              "name": "engineering-631c9717-91f3-4a66-b9d2-32dd77721598-figure.png",
+              "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+              "run": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+              "session": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+              "sha256": "96c16f37552b8939ff8b01b2faa8be76a2b03e2bff6da8c440f606e0b8bc250c",
+              "size": 42041,
+              "version": 1
+            },
+            {
+              "media_type": "application/json",
+              "name": "engineering-631c9717-91f3-4a66-b9d2-32dd77721598-result.json",
+              "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+              "run": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+              "session": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+              "sha256": "46ecc114cabc052cc7f0bee5ca72e222568899fb9670a7c2c0e000793f1cc69e",
+              "size": 4081,
+              "version": 1
+            }
+          ],
+          "status": "completed",
+          "verification": [
+            {
+              "absoluteTolerance": 2.16e-12,
+              "actual": 0.0,
+              "expected": 0.0,
+              "metric": "matrix maximum absolute error",
+              "passed": true
+            },
+            {
+              "absoluteTolerance": 1e-08,
+              "actual": 2.3340662735904516e-11,
+              "expected": 0.0,
+              "metric": "ODE maximum absolute error",
+              "passed": true
+            },
+            {
+              "absoluteTolerance": 1.2799999999999992e-08,
+              "actual": 127.99999999999994,
+              "expected": 127.99999999999991,
+              "metric": "Parseval signal energy",
+              "passed": true
+            },
+            {
+              "absoluteTolerance": 0.0,
+              "actual": 1.0,
+              "expected": 1.0,
+              "metric": "symbolic coefficient identity",
+              "passed": true
+            },
+            {
+              "absoluteTolerance": 1e-12,
+              "actual": 32.0,
+              "expected": 32.0,
+              "metric": "FFT peak in Hz",
+              "passed": true
+            },
+            {
+              "absoluteTolerance": 1e-12,
+              "actual": 5.0,
+              "expected": 5.0,
+              "metric": "sample mean",
+              "passed": true
+            },
+            {
+              "absoluteTolerance": 1e-12,
+              "actual": 2.581988897471611,
+              "expected": 2.581988897471611,
+              "metric": "sample standard deviation",
+              "passed": true
+            }
+          ]
+        },
+        "round": 1
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 10,
+      "kind": "model.turn_completed",
+      "payload": {
+        "round": 1,
+        "tool_calls": 3,
+        "usage": {
+          "input_tokens": 691,
+          "output_tokens": 168
+        }
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 11,
+      "kind": "model.requested",
+      "payload": {
+        "context_policy": "conversation-v1",
+        "model": "athena-engineering-qwen:latest",
+        "provider": "ollama",
+        "round": 2
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 12,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "\n\n"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 13,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "The"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 14,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " verified"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 15,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " FFT"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 16,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " peak"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 17,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " and"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 18,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " O"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 19,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "DE"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 20,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " result"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 21,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " are"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 22,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " as"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 23,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " follows"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 24,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": ":\n\n"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 25,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "-"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 26,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " **"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 27,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "FFT"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 28,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " Peak"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 29,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " Hz"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 30,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "**:"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 31,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " "
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 32,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "3"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 33,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "2"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 34,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "."
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 35,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "0"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 36,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "\n"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 37,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "-"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 38,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " **"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 39,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "ODE"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 40,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " Result"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 41,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "**:"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 42,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " "
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 43,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "0"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 44,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "."
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 45,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "1"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 46,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "3"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 47,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "5"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 48,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "3"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 49,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "3"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 50,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "5"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 51,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "2"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 52,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "8"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 53,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "3"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 54,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "2"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 55,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "4"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 56,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "2"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 57,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "5"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 58,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "1"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 59,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "7"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 60,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "2"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 61,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "6"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 62,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "\n\n"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 63,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "The"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 64,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " calculation"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 65,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " output"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 66,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " confirms"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 67,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " these"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 68,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " values"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 69,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " with"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 70,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " high"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 71,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": " precision"
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 72,
+      "kind": "model.text_delta",
+      "payload": {
+        "round": 2,
+        "text": "."
+      }
+    },
+    {
+      "version": 1,
+      "session_id": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+      "run_id": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+      "bot_id": "783ed340-f581-4824-aebf-b23ee778b60a",
+      "task_id": "6d96c9bd-4e1f-4c2b-8856-50ed1c3b6e75",
+      "seq": 73,
+      "kind": "run.completed",
+      "payload": {
+        "round": 2,
+        "tool_calls": 0,
+        "usage": {
+          "input_tokens": 2570,
+          "output_tokens": 65
+        }
+      }
+    }
+  ],
+  "executions": [
+    {
+      "executionId": "631c9717-91f3-4a66-b9d2-32dd77721598",
+      "request": {
+        "projectId": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+        "sessionId": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+        "runId": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+        "botId": "783ed340-f581-4824-aebf-b23ee778b60a",
+        "invocation": {
+          "plugin": {
+            "id": "scientific-python",
+            "version": "1.0.0",
+            "sha256": "2dd5b58580d1603858de6bd594eb353c5d53df5f350eb66454f79b92abc8bd4e"
+          },
+          "toolId": "benchmark",
+          "parameters": {},
+          "inputs": [],
+          "timeoutMs": 45000,
+          "idempotencyKey": "a1d41be70b3b93fdbf01b9396ef8ce7bd55aa286b6b3e84aa86626350959c40b"
+        }
+      },
+      "approvalSha256": "e783f67eb0d7dce236ce79be924aadd83527a5fd40153d2242bfc7488524923e",
+      "status": "completed",
+      "durationMs": 4977,
+      "environment": {
+        "runtime": "managed_python",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "backend": "cpu",
+        "processPolicy": "linux_seccomp",
+        "executableVersion": "3.12.14",
+        "executableSha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7",
+        "packages": {
+          "contourpy": "1.4.0",
+          "cycler": "0.12.1",
+          "fonttools": "4.69.1",
+          "kiwisolver": "1.5.1",
+          "matplotlib": "3.10.8",
+          "mpmath": "1.3.0",
+          "numpy": "2.3.5",
+          "packaging": "26.4",
+          "pandas": "2.2.3",
+          "pillow": "13.0.0",
+          "pip": "25.0.1",
+          "polars": "1.37.1",
+          "polars-runtime-32": "1.37.1",
+          "pyparsing": "3.3.3",
+          "python-dateutil": "4.0.0",
+          "pytz": "2026.6",
+          "scipy": "1.17.0",
+          "sympy": "1.14.0",
+          "tzdata": "2026.6"
+        }
+      },
+      "structuredContent": {
+        "derivative": "3*x**2 + 2",
+        "derivativeLatex": "3 x^{2} + 2",
+        "fftPeakHz": 32.0,
+        "integral": "x**4/4 + x**2",
+        "integralLatex": "\\frac{x^{4}}{4} + x^{2}",
+        "matrix": [
+          [
+            58.0,
+            64.0
+          ],
+          [
+            139.0,
+            154.0
+          ]
+        ],
+        "mean": 5.0,
+        "odeFinal": 0.13533528324251726,
+        "sampleStd": 2.581988897471611
+      },
+      "inputs": [],
+      "files": [
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-631c9717-91f3-4a66-b9d2-32dd77721598-series.csv",
+          "version": 1,
+          "media_type": "text/csv",
+          "session": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+          "run": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+          "sha256": "54ed25df47a2b666129149fd8a62f3e5f6b623defd23bcd56f9baffa8c0d6434",
+          "size": 3712
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-631c9717-91f3-4a66-b9d2-32dd77721598-figure.png",
+          "version": 1,
+          "media_type": "image/png",
+          "session": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+          "run": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+          "sha256": "96c16f37552b8939ff8b01b2faa8be76a2b03e2bff6da8c440f606e0b8bc250c",
+          "size": 42041
+        },
+        {
+          "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+          "name": "engineering-631c9717-91f3-4a66-b9d2-32dd77721598-result.json",
+          "version": 1,
+          "media_type": "application/json",
+          "session": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+          "run": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+          "sha256": "46ecc114cabc052cc7f0bee5ca72e222568899fb9670a7c2c0e000793f1cc69e",
+          "size": 4081
+        }
+      ],
+      "surfaces": [
+        {
+          "kind": "data_table",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-631c9717-91f3-4a66-b9d2-32dd77721598-series.csv",
+            "version": 1,
+            "media_type": "text/csv",
+            "session": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+            "run": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+            "sha256": "54ed25df47a2b666129149fd8a62f3e5f6b623defd23bcd56f9baffa8c0d6434",
+            "size": 3712
+          }
+        },
+        {
+          "kind": "chart",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-631c9717-91f3-4a66-b9d2-32dd77721598-figure.png",
+            "version": 1,
+            "media_type": "image/png",
+            "session": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+            "run": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+            "sha256": "96c16f37552b8939ff8b01b2faa8be76a2b03e2bff6da8c440f606e0b8bc250c",
+            "size": 42041
+          }
+        },
+        {
+          "kind": "json",
+          "artifact": {
+            "project": "c5905eb8-2b1c-44dd-9634-b8323ad17ad4",
+            "name": "engineering-631c9717-91f3-4a66-b9d2-32dd77721598-result.json",
+            "version": 1,
+            "media_type": "application/json",
+            "session": "6233188c-1eb7-4a4b-90ae-6a1f417e43e8",
+            "run": "3faeafbd-b48a-4b5a-bbae-2d409d121675",
+            "sha256": "46ecc114cabc052cc7f0bee5ca72e222568899fb9670a7c2c0e000793f1cc69e",
+            "size": 4081
+          }
+        }
+      ],
+      "verification": [
+        {
+          "metric": "matrix maximum absolute error",
+          "actual": 0.0,
+          "expected": 0.0,
+          "absoluteTolerance": 2.16e-12,
+          "passed": true
+        },
+        {
+          "metric": "ODE maximum absolute error",
+          "actual": 2.3340662735904516e-11,
+          "expected": 0.0,
+          "absoluteTolerance": 1e-08,
+          "passed": true
+        },
+        {
+          "metric": "Parseval signal energy",
+          "actual": 127.99999999999994,
+          "expected": 127.99999999999991,
+          "absoluteTolerance": 1.2799999999999992e-08,
+          "passed": true
+        },
+        {
+          "metric": "symbolic coefficient identity",
+          "actual": 1.0,
+          "expected": 1.0,
+          "absoluteTolerance": 0.0,
+          "passed": true
+        },
+        {
+          "metric": "FFT peak in Hz",
+          "actual": 32.0,
+          "expected": 32.0,
+          "absoluteTolerance": 1e-12,
+          "passed": true
+        },
+        {
+          "metric": "sample mean",
+          "actual": 5.0,
+          "expected": 5.0,
+          "absoluteTolerance": 1e-12,
+          "passed": true
+        },
+        {
+          "metric": "sample standard deviation",
+          "actual": 2.581988897471611,
+          "expected": 2.581988897471611,
+          "absoluteTolerance": 1e-12,
+          "passed": true
+        }
+      ],
+      "log": {
+        "stdoutSha256": "557bd4d9ce7c63861e4f235b7fe66f2e6b43345b9edda5ddd7e256e9ed191ffd",
+        "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exitCode": 0
+      },
+      "errorCode": null
+    }
+  ],
+  "checkout": "fa9629f981020d9ca74fa59f066e0992ab30762c",
+  "ollamaVersion": "0.12.3",
+  "modelWeightsSha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+  "modelWeightsSource": "https://github.com/wuliao00/PriceLens/releases/tag/model-qwen3-0.6b-q4km-v1",
+  "device": "CPU"
+}

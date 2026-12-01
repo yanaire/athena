@@ -29,11 +29,12 @@ function outputs(wire: Wire): string[] {
   return wire.messages.slice(wire.messages.findLastIndex(message => message.role === 'user') + 1)
     .filter(message => message.role === 'tool').map(message => text(message.content));
 }
-function parent(wire: Wire) { return wire.tools.some(tool => tool.function.name === 'spawn_agent'); }
+function parent(wire: Wire) { return wire.tools?.some(tool => tool.function.name === 'spawn_agent') ?? false; }
 function complete(response: ServerResponse, next: string | Call) {
   const delta = typeof next === 'string' ? { role: 'assistant', content: next } : { role: 'assistant', tool_calls: [{ index: 0,
     id: 'call_' + randomUUID(), type: 'function', function: { name: next.name, arguments: JSON.stringify(next.args) } }] };
-  response.writeHead(200, { 'content-type': 'text/event-stream' });
+  // Tool execution can outlive an idle keep-alive socket between model turns.
+  response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' });
   for (const [chunk, reason] of [[delta, null], [{}, typeof next === 'string' ? 'stop' : 'tool_calls']]) {
     response.write('data: ' + JSON.stringify({ id: 'research-fixture', object: 'chat.completion.chunk', created: 1,
       model: 'research-fixture', choices: [{ index: 0, delta: chunk, finish_reason: reason }] }) + '\n\n');
@@ -48,7 +49,11 @@ function when(manager: TaskManager, predicate: (snapshot: Snapshot) => boolean):
 }
 const terminal = (manager: TaskManager) => when(manager, snapshot => ['succeeded', 'failed', 'cancelled', 'paused'].includes(snapshot.run.status));
 
-async function fixture(t: TestContext, { cancelFirstReview = false, executionEnabled = true } = {}) {
+async function fixture(t: TestContext, { cancelFirstReview = false, executionEnabled = true,
+  botMode, holdBotReview=false, omitFirstBotRequest=false }: {
+    cancelFirstReview?:boolean;executionEnabled?:boolean;botMode?:'normal'|'adaptive'|'adjustment';
+    holdBotReview?:boolean;omitFirstBotRequest?:boolean;
+  } = {}) {
   const directory = await realpath(privateTestDirectory(join(tmpdir(), 'athena-research-manager-')));
   const failures: unknown[] = []; const hits: Wire[] = [];
   const state = { recovering: false, inputId: '', missionId: '', evidenceId: '', authorArtifactId: '', initialReviewId: '',
@@ -60,8 +65,70 @@ async function fixture(t: TestContext, { cancelFirstReview = false, executionEna
   t.mock.method(JobRunner.prototype, 'analysisAccess', async () => ({ available: true as const, engine: 'Wasmtime 51.0.0' as const,
     node: { path: 'qjs.wasm', version: 'QuickJS-ng 0.18.0' }, python: { path: 'python.wasm', version: 'CPython 3.15.2' } }));
 
+  const checked=new Map<string,number>();
+  const botColumns:string[]=[];
+  function botAnswer(wire:Wire,results:string[]): string|Call {
+    const input=text(users(wire).at(-1)?.content);
+    const contract=(target:number)=>({protocol:'Calculate the next named CSV column mean',resultFile:'statistics.json',
+      metricPath:['statistics','0','mean'],direction:'at_least',target,fileIds:[state.inputId]});
+    if(parent(wire)){
+      if(input.startsWith('Continue this research request')){
+        if(results.length)return 'The recovered measurements and independent checks are saved.';
+        return botMode==='normal'?{name:'wait_for_agents',args:{}}:{name:'run_experiment_mission',
+          args:{missionId:state.missionId,...(botMode==='adjustment'?{contract:contract(2)}:{})}};
+      }
+      if(!results.length)return {name:'plan_research',args:{objective:'Compare recorded CSV values.',stages:['Measure','Verify'],
+        acceptanceCriteria:['Read the original CSV and confirm the selected column mean.'],deliverable:'results'}};
+      if(results.length===1){
+        state.missionId=JSON.parse(results[0]!).id;
+        if(botMode!=='normal')return {name:'run_experiment_mission',
+          args:{missionId:state.missionId,contract:contract(botMode==='adjustment'?101:9)}};
+        return {name:'spawn_agent',args:{title:'CSV experiment',role:'experiment',prompt:'Calculate column c1.',fileIds:[state.inputId]}};
+      }
+      if(botMode==='normal' && results.length===2)return {name:'wait_for_agents',args:{}};
+      return 'The requested measurements and independent checks are saved.';
+    }
+    if(input.includes('Trial history: ')){
+      const history=JSON.parse(input.split('Trial history: ')[1]!.split('\n')[0]!) as {number:number;verification?:{verdict:string}}[];
+      assert.ok(history.every(trial=>trial.verification));
+      if(botMode==='adjustment' && history.length)return JSON.stringify({action:'stop',reason:'No other approved measurement under the original target.'});
+      const column=botMode==='adjustment'?botColumns.length+1:(history.at(-1)?.number??0)+1;
+      return JSON.stringify({action:'experiment',reason:'Measure the next different column.',instruction:'Calculate column c'+column+'.',parentTrial:null});
+    }
+    if(input.includes('Review assignment: ')){
+      const assignment=JSON.parse(input.split('Review assignment: ')[1]!.split('\n')[0]!) as Assignment;
+      if(!checked.has(assignment.reviewId))checked.set(assignment.reviewId,checked.size+1);
+      const round=checked.get(assignment.reviewId)!;
+      if(results.length<assignment.targets.length){
+        const target=assignment.targets[results.length]!;
+        return {name:'read_file',args:target.kind==='file'?{fileId:target.id}:{artifactId:target.id}};
+      }
+      const rejected=round<=(botMode==='normal'?2:botMode==='adaptive'?1:0);
+      if(results.length===assignment.targets.length)return {name:'submit_review',args:{reviewId:assignment.reviewId,
+        verdict:rejected?'changes_required':'supported',checks:['Read the original and the exact result.'],
+        findings:rejected?['Use the next column to resolve the check.']:[]}};
+      assert.equal(JSON.parse(results.at(-1)!).verdict,rejected?'changes_required':'supported');
+      return 'Submitted the independent check.';
+    }
+    if(input.startsWith('Submit the saved result')){
+      if(results.length)return 'Submitted the saved measurement.';
+      const artifactIds=JSON.parse(input.match(/artifactIds (\[[^\n]+?\])/ )![1]!);
+      return {name:'request_verification',args:{missionId:state.missionId,artifactIds}};
+    }
+    if(!results.length){
+      const column=input.match(/Calculate column (c\d+)/)?.[1]??'c'+(botColumns.length+1);
+      botColumns.push(column);
+      return {name:'calculate_csv',args:{column,fileId:state.inputId}};
+    }
+    const artifactId=JSON.parse(results[0]!).artifact.id;
+    if(omitFirstBotRequest && botColumns.length===1)return 'Published the measurement.';
+    if(results.length<=2)return {name:'request_verification',args:{missionId:state.missionId,artifactIds:[artifactId]}};
+    assert.equal(JSON.parse(results[1]!).verificationId,JSON.parse(results[2]!).verificationId);
+    return 'Submitted the published calculation.';
+  }
   function answer(wire: Wire): string | Call {
     const results = outputs(wire);
+    if(botMode)return botAnswer(wire,results);
     if (parent(wire)) {
       if (!executionEnabled) {
         switch (results.length) {
@@ -168,7 +235,7 @@ async function fixture(t: TestContext, { cancelFirstReview = false, executionEna
       const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const wire = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Wire; hits.push(wire);
       const input = text(users(wire).at(-1)?.content);
-      if (cancelFirstReview && !state.recovering && !parent(wire) && input.includes('Review assignment: ')) {
+      if ((cancelFirstReview || holdBotReview) && !state.recovering && !parent(wire) && input.includes('Review assignment: ')) {
         await new Promise<void>(resolve => response.once('close', resolve)); return;
       }
       complete(response, answer(wire));
@@ -189,13 +256,13 @@ async function fixture(t: TestContext, { cancelFirstReview = false, executionEna
     finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); restore.forEach(fn => fn()); await rm(directory, { recursive: true, force: true }); }
   });
   async function launch() { const manager = new TaskManager({ dataDir: directory }); managers.push(manager); await manager.initialize(); return manager; }
-  const manager = await launch(); const { project } = await manager.createProject({ name: 'Research integration' });
+  const manager = await launch(); const { project } = await manager.createProject({ name: 'Research integration', ...(botMode?{researchWorkflow:true}:{}) });
   const { sessionId } = await manager.createSession({ projectId: project.id, title: 'Independent voltage study' });
   await manager.setProjectExecution(project.id, executionEnabled);
-  const csv = await readFile(new URL('../docs/measurements.csv', import.meta.url), 'utf8');
+  const csv = botMode?'c1,c2,c3,c4,c5,c6,c7,c8,c9\n100,2,3,4,5,6,7,8,9\n':await readFile(new URL('../docs/measurements.csv', import.meta.url), 'utf8');
   const { fileReferences } = await manager.stageFiles(sessionId, [{ name: 'measurements.csv', mimeType: 'text/csv', data: Buffer.from(csv).toString('base64') }]);
   state.inputId = fileReferences[0]!.id;
-  return { manager, launch, project, sessionId, fileReferences, csv, state, failures, hits };
+  return { manager, launch, project, sessionId, fileReferences, csv, state, failures, hits, botColumns };
 }
 
 test('real Pi research tools bind skills, CSV evidence, separate reviewer reproduction and durable verified Books', { timeout: 45_000 }, async t => {
@@ -377,6 +444,21 @@ test('paper outlining, editorial revision, independent frozen reviews and exact 
   let manager=new TaskManager({dataDir:directory,bibliographyProvider:provider});
   t.after(async()=>{await manager.close();server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));restore.forEach(fn=>fn());await rm(directory,{recursive:true,force:true});});
   await manager.initialize();const {project}=await manager.createProject({name:title});const {sessionId}=await manager.createSession({projectId:project.id,title});
+  // On a failing synthetic run, keep the terminal child/transport state without dumping prompts or manuscript bytes.
+  function paperDiagnostic(snapshot: Snapshot) {
+    const current = (row: {runId?:string|null}) => row.runId === snapshot.run.id;
+    const ledger = new Storage(directory);
+    try {
+      const tail = ledger.records<{runId:string;attemptId:string;event:{type:string;success?:boolean;aborted?:boolean;message?:{role?:string;stopReason?:string}}}>('pi_event',sessionId)
+        .filter(row => current(row) && ['message_end','agent_settled','auto_retry_start','auto_retry_end'].includes(row.event.type))
+        .slice(-16).map(({attemptId,event}) => ({attemptId, type:event.type, stop:event.message?.stopReason, success:event.success, aborted:event.aborted}));
+      return JSON.stringify({run:snapshot.run, errors, tail,
+        tasks:snapshot.tasks.filter(current).map(({id,attemptId,status,error})=>({id,attemptId,status,error})),
+        processes:snapshot.processes.filter(current).map(({id,status})=>({id,status})),
+        tools:snapshot.tools.filter(current).map(({name,status})=>({name,status})),
+      });
+    } finally {ledger.close();}
+  }
   await manager.setProjectExecution(project.id,true);
   const call=(method:string,args:Record<string,unknown>={})=>manager.paperRequest(method,{projectId:project.id,...args}) as Promise<any>;
   authorized=(await call('authorizeSearch',{sessionId,mode:'doi',term:doi,requestId:'explicit-doi'})).id;
@@ -393,7 +475,7 @@ test('paper outlining, editorial revision, independent frozen reviews and exact 
     assert.equal((await call('startPaper',req)).runId,receipt.runId);
     assert.deepEqual(errors,[]);assert.equal(snap.run.status,'succeeded');
     const d=await call('paperDetails',{documentId});assert.deepEqual(d.outline,['Results'],JSON.stringify(snap.tools));
-    if(mode==='write'){assert.equal(d.runs.at(-1).stage,'changes_required',JSON.stringify([d.runs.at(-1),snap.tools.map(t=>[t.name,t.status,t.logs.at(-1)?.text.slice(0,300)])]));
+    if(mode==='write'){if (d.runs.at(-1).stage !== 'changes_required') assert.fail(paperDiagnostic(snap));
       assert.deepEqual(d.runs.at(-1).sectionBriefs[0].sources,[{sourceId,version:source.version}]);
       const plans=d.runs.at(-1).attempts.filter((attempt:{role:string})=>attempt.role==='Plan manuscript evidence');
       assert.equal(plans.length,2);assert.equal(plans[0].taskId,plans[1].taskId);assert.notEqual(plans[0].attemptId,plans[1].attemptId);
@@ -450,10 +532,91 @@ test('paper outlining, editorial revision, independent frozen reviews and exact 
   for(const stage of ['Return only a JSON array','Review assignment: ']){
     holdStage=stage;held=Promise.withResolvers<void>();
     const receipt=await call('startPaper',{documentId,sessionId,requestId:'cancel-'+stage,mode:'write'});
-    await held.promise;await manager.cancelRun(receipt.runId);await terminal(manager);held=undefined;
+    // Surface a failed run immediately if it terminates before reaching the requested cancellation point.
+    await Promise.race([held.promise, terminal(manager).then(snapshot => {
+      throw new Error('Paper run ended before the cancellation point ' + stage + ' ' + paperDiagnostic(snapshot));
+    })]);
+    await manager.cancelRun(receipt.runId);await terminal(manager);held=undefined;
     const last=(await call('paperDetails',{documentId})).runs.at(-1);
     assert.equal(last.executionStatus,'cancelled');assert.equal(last.reviews.length,0);
     assert.equal(last.sections.length,stage.startsWith('Review')?1:0);
     if(stage.startsWith('Review'))assert.equal(last.versions.length,1);
   }
+});
+
+for(const botMode of ['normal','adaptive'] as const){
+  test('experiment workers exchange durable independent verification in '+botMode+' research', {timeout:45_000}, async t=>{
+    const f=await fixture(t,{botMode,omitFirstBotRequest:botMode==='adaptive'});
+    const scope={projectId:f.project.id,sessionId:f.sessionId};
+    await f.manager.pi(f.sessionId,{type:'prompt',id:'bot-workflow',message:'Calculate and verify the CSV values.',fileReferences:f.fileReferences});
+    const snapshot=await terminal(f.manager);
+    assert.deepEqual(f.failures,[]);
+    const report=await f.manager.paperRequest('researchFlow',scope) as {
+      verifications:{verdict:string;reviewerTaskId:string}[];experimentMission?:{status:string;best:{value:number}};
+    };
+    const count=botMode==='normal'?3:9;
+    assert.equal(snapshot.run.status,'succeeded');
+    assert.equal(f.botColumns.length,count);
+    assert.equal(snapshot.processes.length,count);
+    assert.equal(report.verifications.length,count);
+    assert.equal(report.verifications[0]?.verdict,'changes_required');
+    assert.equal(report.verifications.at(-1)?.verdict,'supported');
+    assert.equal(new Set(report.verifications.map(row=>row.reviewerTaskId)).size,1);
+    const reviewers=f.manager.getResearch(f.project.id,f.sessionId).reviews.map(row=>row.reviewer!.agentSessionId);
+    assert.equal(new Set(reviewers).size,count);
+    assert.ok(snapshot.tools.every(tool=>tool.name!=='send_to_agent'));
+    if(botMode==='adaptive'){
+      assert.equal(report.experimentMission?.status,'reached');
+      assert.equal(report.experimentMission?.best.value,9);
+    }
+    await f.manager.close();
+    const rebooted=await f.launch();
+    const restored=await rebooted.paperRequest('researchFlow',scope) as typeof report;
+    assert.deepEqual(restored.verifications,report.verifications);
+    assert.equal(rebooted.getSnapshot().processes.length,count);
+  });
+}
+
+test('an interrupted bot verification resumes without recomputing the published measurement',{timeout:45_000},async t=>{
+  const f=await fixture(t,{botMode:'normal',holdBotReview:true});
+  await f.manager.pi(f.sessionId,{type:'prompt',id:'hold-verification',message:'Calculate and verify the CSV.',fileReferences:f.fileReferences});
+  const started=await when(f.manager,s=>s.attempts.some(a=>a.workerRole==='verification' && a.status==='running'));
+  assert.equal(started.processes.length,1);
+  const original=started.processes[0]!.id;
+  f.state.recovering=true;
+  await f.manager.close();
+  const reopened=await f.launch();
+  const settled=await when(reopened,s=>s.run.status==='succeeded' && s.processes.length>=3);
+  assert.deepEqual(f.failures,[]);
+  assert.deepEqual(f.botColumns,['c1','c2','c3']);
+  assert.equal(settled.processes[0]?.id,original);
+  assert.equal(settled.attempts.filter(a=>a.workerRole==='verification' && a.status==='paused').length,1);
+  assert.equal(settled.attempts.filter(a=>a.workerRole==='verification' && a.status==='succeeded').length,3);
+});
+
+test('a changed adaptive target keeps the original verified measurement under its earlier condition',{timeout:45_000},async t=>{
+  const f=await fixture(t,{botMode:'adjustment'});
+  const scope={projectId:f.project.id,sessionId:f.sessionId};
+  const read=()=>f.manager.paperRequest('researchFlow',scope) as Promise<{
+    runId:string;researchQuestion:{id:string;canAnswer:boolean};
+    experimentMission:{version:string;status:string;contract:{target:number};best:{value:number}};
+    previousExperiments:{contract?:{target:number};outcome?:{value:number};verification?:{verdict:string}}[];
+  }>;
+  await f.manager.pi(f.sessionId,{type:'prompt',id:'adjust-target',message:'Find an approved measurement at least 101.',fileReferences:f.fileReferences});
+  await terminal(f.manager);
+  const original=await read();
+  assert.equal(original.experimentMission.status,'stopped');
+  assert.equal(original.experimentMission.best.value,100);
+  assert.equal(original.researchQuestion.canAnswer,true);
+  await f.manager.paperRequest('answerResearch',{...scope,runId:original.runId,questionId:original.researchQuestion.id,
+    decision:'continue',answer:'Change the target to at least 2 and try c2.'});
+  await when(f.manager,s=>s.run.status==='succeeded' && s.processes.length===2);
+  const continued=await read();
+  assert.deepEqual(f.failures,[]);
+  assert.equal(continued.runId,original.runId);
+  assert.equal(continued.experimentMission.contract.target,2);
+  assert.notEqual(continued.experimentMission.version,original.experimentMission.version);
+  assert.equal(continued.experimentMission.status,'reached',JSON.stringify(continued.experimentMission));
+  assert.equal(continued.experimentMission.best.value,2);
+  assert.ok(continued.previousExperiments.some(trial=>trial.contract?.target===101 && trial.outcome?.value===100 && trial.verification?.verdict==='supported'));
 });

@@ -1,0 +1,311 @@
+{
+  "platform": "macOS-27.2-arm64-arm-64bit",
+  "date_local": "2026-11-30",
+  "installed_executable_sha256": "09465ac4ac4f357a0c255b5588d94c041593ad7cd834987260ccdb1cc174f502",
+  "dual_engine_dmg_bytes": 429672959,
+  "dual_engine_dmg_sha256": "6426682020f66b71c03ddfd85a7b038dbf8796a58c19e8980cc4732187025eec",
+  "method": "Same locally signed dual-engine app and OS, three isolated homes. Legacy connected its WebView to a private workspace. Native bootstrapped and read one synthetic loopback model catalog without inference. Wait eight seconds after each readiness check, then sample ps RSS five times at 500 ms intervals. The legacy process tree includes its Pi sidecar. Shared WebKit processes managed by launchd and Ollama are excluded. Summed RSS can double-count shared pages. Native launch 2 is restart and is excluded from the first-launch medians.",
+  "median_first_launch_tree_rss_bytes": {
+    "native": 127533056,
+    "legacy": 370393088
+  },
+  "observations": [
+    {
+      "metric": "idle_process_tree_rss",
+      "engine": "legacy",
+      "launch": 1,
+      "samples": [
+        {
+          "bytes": 369328128,
+          "processes": 2,
+          "root_bytes": 121913344
+        },
+        {
+          "bytes": 369328128,
+          "processes": 2,
+          "root_bytes": 121913344
+        },
+        {
+          "bytes": 369328128,
+          "processes": 2,
+          "root_bytes": 121913344
+        },
+        {
+          "bytes": 369328128,
+          "processes": 2,
+          "root_bytes": 121913344
+        },
+        {
+          "bytes": 369328128,
+          "processes": 2,
+          "root_bytes": 121913344
+        }
+      ],
+      "trial": 1
+    },
+    {
+      "metric": "idle_process_tree_rss",
+      "engine": "native",
+      "launch": 1,
+      "samples": [
+        {
+          "bytes": 127696896,
+          "processes": 1,
+          "root_bytes": 127696896
+        },
+        {
+          "bytes": 127696896,
+          "processes": 1,
+          "root_bytes": 127696896
+        },
+        {
+          "bytes": 127696896,
+          "processes": 1,
+          "root_bytes": 127696896
+        },
+        {
+          "bytes": 127696896,
+          "processes": 1,
+          "root_bytes": 127696896
+        },
+        {
+          "bytes": 127647744,
+          "processes": 1,
+          "root_bytes": 127647744
+        }
+      ],
+      "trial": 1
+    },
+    {
+      "metric": "idle_process_tree_rss",
+      "engine": "native",
+      "launch": 2,
+      "samples": [
+        {
+          "bytes": 127401984,
+          "processes": 1,
+          "root_bytes": 127401984
+        },
+        {
+          "bytes": 127401984,
+          "processes": 1,
+          "root_bytes": 127401984
+        },
+        {
+          "bytes": 127401984,
+          "processes": 1,
+          "root_bytes": 127401984
+        },
+        {
+          "bytes": 127401984,
+          "processes": 1,
+          "root_bytes": 127401984
+        },
+        {
+          "bytes": 127401984,
+          "processes": 1,
+          "root_bytes": 127401984
+        }
+      ],
+      "trial": 1
+    },
+    {
+      "metric": "idle_process_tree_rss",
+      "engine": "legacy",
+      "launch": 1,
+      "samples": [
+        {
+          "bytes": 370868224,
+          "processes": 2,
+          "root_bytes": 122306560
+        },
+        {
+          "bytes": 370868224,
+          "processes": 2,
+          "root_bytes": 122306560
+        },
+        {
+          "bytes": 370868224,
+          "processes": 2,
+          "root_bytes": 122306560
+        },
+        {
+          "bytes": 370868224,
+          "processes": 2,
+          "root_bytes": 122306560
+        },
+        {
+          "bytes": 370868224,
+          "processes": 2,
+          "root_bytes": 122306560
+        }
+      ],
+      "trial": 2
+    },
+    {
+      "metric": "idle_process_tree_rss",
+      "engine": "native",
+      "launch": 1,
+      "samples": [
+        {
+          "bytes": 127418368,
+          "processes": 1,
+          "root_bytes": 127418368
+        },
+        {
+          "bytes": 127418368,
+          "processes": 1,
+          "root_bytes": 127418368
+        },
+        {
+          "bytes": 127418368,
+          "processes": 1,
+          "root_bytes": 127418368
+        },
+        {
+          "bytes": 127418368,
+          "processes": 1,
+          "root_bytes": 127418368
+        },
+        {
+          "bytes": 127369216,
+          "processes": 1,
+          "root_bytes": 127369216
+        }
+      ],
+      "trial": 2
+    },
+    {
+      "metric": "idle_process_tree_rss",
+      "engine": "native",
+      "launch": 2,
+      "samples": [
+        {
+          "bytes": 127696896,
+          "processes": 1,
+          "root_bytes": 127696896
+        },
+        {
+          "bytes": 127696896,
+          "processes": 1,
+          "root_bytes": 127696896
+        },
+        {
+          "bytes": 127696896,
+          "processes": 1,
+          "root_bytes": 127696896
+        },
+        {
+          "bytes": 127696896,
+          "processes": 1,
+          "root_bytes": 127696896
+        },
+        {
+          "bytes": 127647744,
+          "processes": 1,
+          "root_bytes": 127647744
+        }
+      ],
+      "trial": 2
+    },
+    {
+      "metric": "idle_process_tree_rss",
+      "engine": "legacy",
+      "launch": 1,
+      "samples": [
+        {
+          "bytes": 370393088,
+          "processes": 2,
+          "root_bytes": 122191872
+        },
+        {
+          "bytes": 370393088,
+          "processes": 2,
+          "root_bytes": 122191872
+        },
+        {
+          "bytes": 370393088,
+          "processes": 2,
+          "root_bytes": 122191872
+        },
+        {
+          "bytes": 370393088,
+          "processes": 2,
+          "root_bytes": 122191872
+        },
+        {
+          "bytes": 370393088,
+          "processes": 2,
+          "root_bytes": 122191872
+        }
+      ],
+      "trial": 3
+    },
+    {
+      "metric": "idle_process_tree_rss",
+      "engine": "native",
+      "launch": 1,
+      "samples": [
+        {
+          "bytes": 127533056,
+          "processes": 1,
+          "root_bytes": 127533056
+        },
+        {
+          "bytes": 127533056,
+          "processes": 1,
+          "root_bytes": 127533056
+        },
+        {
+          "bytes": 127533056,
+          "processes": 1,
+          "root_bytes": 127533056
+        },
+        {
+          "bytes": 127533056,
+          "processes": 1,
+          "root_bytes": 127533056
+        },
+        {
+          "bytes": 127483904,
+          "processes": 1,
+          "root_bytes": 127483904
+        }
+      ],
+      "trial": 3
+    },
+    {
+      "metric": "idle_process_tree_rss",
+      "engine": "native",
+      "launch": 2,
+      "samples": [
+        {
+          "bytes": 127123456,
+          "processes": 1,
+          "root_bytes": 127123456
+        },
+        {
+          "bytes": 127123456,
+          "processes": 1,
+          "root_bytes": 127123456
+        },
+        {
+          "bytes": 127123456,
+          "processes": 1,
+          "root_bytes": 127123456
+        },
+        {
+          "bytes": 127123456,
+          "processes": 1,
+          "root_bytes": 127123456
+        },
+        {
+          "bytes": 127123456,
+          "processes": 1,
+          "root_bytes": 127123456
+        }
+      ],
+      "trial": 3
+    }
+  ]
+}

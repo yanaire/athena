@@ -112,10 +112,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const store = options.store;
     const abort = new AbortController();
     const urls = new Set(), timers = new Set(), diagnosticState = new Map();
-    const state = { view: 'workflow', taskId: 'sources', workflowMode: 'graph', workflowRunId: null, workflowFollowLatest: true, graphZoom: 100, graphFit: false, artifactId: 'response-plot', artifactVersion: null, documentVersion: null, referenceOpen: false, codeTab: 'source', baseline: true, tolerance: true, table: false, noteMode: 'text', notePage: 1, noteZoom: 100, highlights: true, citation: null, agentSessionId: '', timelineTask: 'all', timelineType: 'all' };
+    const state = { view: 'workflow', taskId: 'sources', workflowMode: 'graph', workflowRunId: null, workflowFollowLatest: true, graphZoom: 100, graphFit: false, resultsView: 'detail', artifactId: 'response-plot', artifactVersion: null, documentVersion: null, referenceOpen: false, codeTab: 'source', baseline: true, tolerance: true, table: false, noteMode: 'text', notePage: 1, noteZoom: 100, highlights: true, citation: null, agentSessionId: '', timelineTask: 'all', timelineType: 'all' };
     let snapshot = store.getState(), destroyed = false, unsubscribe = null, recordUnsubscribe = null, resizeObserver = null;
     let history = { key: '', messages: [], status: '', error: '' };
-    let researchService = options.researchService || null, researchBoard = null, graphModel = null;
+    let researchService = options.researchService || null, researchBoard = null, graphModel = null, activeSurfaceHandle = null;
     const q = selector => host.querySelector(selector);
     const qa = selector => Array.from(host.querySelectorAll(selector));
     const notify = message => options.toast?.(message);
@@ -148,8 +148,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const isAvailable = id => (snapshot.artifacts || []).some(item => item.id === id && (!live() || state.artifactVersion == null || artifactVersion(item) === String(state.artifactVersion)) && (live() ? item.status !== 'unavailable' : item.status === 'available'));
     const can = capability => !live() || snapshot.capabilities?.[capability] === true;
     const scopeKey = value => [value.mode, value.projectId, value.sessionId].join('\u241f');
+    const selectedEditions = new Map();
     let lastScope = scopeKey(snapshot);
-    if (live()) { state.artifactId = artifactList()[0]?.id || null; state.artifactVersion = artifactList()[0] ? artifactVersion(artifactList()[0]) : null; }
+    if (live()) state.artifactId = null;
     function canonicalDocument(item = artifact()) {
       if (!options.records || !item?.documentId && item?.id !== 'research-note') return null;
       if (live() && (!snapshot.projectId || options.records.getState().projectId !== snapshot.projectId)) return null;
@@ -205,7 +206,16 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     }
 
     function artifactShell() {
-      return '<div class="awv-scroll"><label class="awv-artifact-selector"><span>Artifact</span><select data-awv-artifact-select aria-label="Select artifact">' + artifactList().map(item => '<option value="' + esc(live() ? artifactKey(item) : item.id) + '">' + esc(artifactTitle(item)) + (live() ? ' · ' + esc(artifactVersion(item) || 'Version not reported') : '') + '</option>').join('') + '</select></label><div class="awv-artifact-provenance" data-awv-provenance></div><div data-awv-artifact-view></div></div>';
+      return '<div class="awv-scroll">'
+        + '<div class="awv-results-modebar" data-awv-results-modebar>'
+        + segmented('Results view', [['explorer', 'Explore results', 'results-view'], ['detail', 'Selected detail', 'results-view']])
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-awv-action="open-surface-tab" title="Open selected result in Expanded Multi-Tab Workspace">Open Tab</button>'
+        + '</div>'
+        + '<section class="awv-explorer-list" data-awv-explorer aria-label="Session results explorer" hidden></section>'
+        + '<div data-awv-detail-wrap>'
+        + '<label class="awv-artifact-selector"><span>Artifact</span><select data-awv-artifact-select aria-label="Select artifact">' + artifactList().map(item => '<option value="' + esc(live() ? artifactKey(item) : item.id) + '">' + esc(artifactTitle(item)) + (live() ? ' · ' + esc(artifactVersion(item) || 'Version not reported') : '') + '</option>').join('') + '</select></label>'
+        + '<div class="awv-artifact-provenance" data-awv-provenance></div><div data-awv-artifact-view></div>'
+        + '</div></div>';
     }
 
     function timelineShell() {
@@ -214,10 +224,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
     function shell() {
       researchBoard?.destroy(); researchBoard = null;
+      activeSurfaceHandle?.destroy(); activeSurfaceHandle = null;
       rememberDiagnostics(host);
       host.dataset.workspaceView = state.view;
       host.innerHTML = headerHTML() + ({ workflow: workflowShell, artifacts: artifactShell, timeline: timelineShell }[state.view])();
-      if (state.view === 'workflow' && window.AthenaResearchBoard) researchBoard = window.AthenaResearchBoard.mount(q('[data-awv-research-board]'), { service: researchService, getWorkspace: () => snapshot, icons: refreshIcons, onNavigate: navigate });
+      if (state.view === 'workflow' && window.AthenaResearchBoard) researchBoard = window.AthenaResearchBoard.mount(q('[data-awv-research-board]'), { service: researchService, getWorkspace: () => snapshot, icons: refreshIcons, onNavigate: navigate, onRecords: options.onResearchRecords });
       update(true);
     }
 
@@ -562,13 +573,53 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         ).join('') + '</tr>').join('') + '</tbody></table>';
     }
 
-    async function renderMcpResult(section, url, resultKind) {
+    function buildPublicationRef(item, process, registered) {
+      const contract = window.AthenaSurfaceContract;
+      if (!contract || !item) return null;
+      const file = item.file || item;
+      const download = artifactDownload(item);
+      return contract.createPublicationRef({
+        projectId: item.projectId || snapshot.projectId || 'default',
+        sessionId: item.sessionId || snapshot.sessionId || null,
+        artifactId: item.id,
+        name: file.name || artifactTitle(item),
+        version: artifactVersion(item) || '1',
+        mediaType: file.mimeType || item.mimeType || 'application/octet-stream',
+        bytes: file.bytes ?? item.bytes ?? null,
+        sha256: file.sha256 || item.sha256 || null,
+        uri: download || null,
+        resultKind: registered?.resultKind || null,
+        runId: item.runId || process?.runId || null,
+        taskId: item.taskId || process?.taskId || null,
+        attemptId: item.attemptId || process?.attemptId || null,
+        processId: item.processId || process?.id || null,
+        review: item.review || null,
+        verification: item.verification || null,
+        verificationContext: { receiptMatched: Boolean(download || registered) }
+      });
+    }
+
+    async function renderMcpResult(section, url, resultKind, pubRef) {
       try {
         const response = await window.fetch(url, { credentials: 'same-origin' });
         if (!response.ok) throw new Error();
         const data = await response.json();
         const html = mcpResultHTML(resultKind, data);
         if (html === null) { section.textContent = 'The saved result format is not supported.'; return; }
+        if ((resultKind === 'csv-statistics' || resultKind === 'rc-step-response') && window.AthenaSurfaceRenderer?.mountInteractiveSurface && pubRef) {
+          activeSurfaceHandle?.destroy();
+          activeSurfaceHandle = window.AthenaSurfaceRenderer.mountInteractiveSurface(section, {
+            pubRef,
+            resultKind,
+            data,
+            viewId: 'inspector:detail:' + pubRef.artifactId + ':' + pubRef.version,
+            store: options.surfaceStore,
+            onAskBot: options.onAskBotFromSelection,
+            onRerun: options.onRerunFromSelection,
+            onOpenWorkspaceTab: options.onOpenSurfaceTab
+          });
+          return;
+        }
         section.innerHTML = html;
       } catch {
         section.textContent = 'Could not load the saved result file.';
@@ -577,23 +628,65 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
     function updateArtifacts(force = false) {
       const items = artifactList();
-      if (!state.artifactId && items.length) { state.artifactId = items[0].id; state.artifactVersion = live() ? artifactVersion(items[0]) : null; }
       const item = artifact();
-      const values = items.map(entry => [live() ? artifactKey(entry) : entry.id, artifactTitle(entry) + (live() ? ' · ' + (artifactVersion(entry) || 'Version not reported') : '')]);
-      if (!item) values.unshift(['', state.artifactId ? 'Requested version unavailable' : 'No artifacts reported']);
+      const modebar = q('[data-awv-results-modebar]');
+      const explorerEl = q('[data-awv-explorer]');
+      const detailWrap = q('[data-awv-detail-wrap]');
+      if (modebar) {
+        press('[data-awv-action="results-view"]', state.resultsView);
+        const openTabBtn = modebar.querySelector('[data-awv-action="open-surface-tab"]');
+        if (openTabBtn) openTabBtn.disabled = !item;
+      }
+      if (explorerEl && detailWrap) {
+        const isExplorer = state.resultsView === 'explorer';
+        explorerEl.hidden = !isExplorer;
+        detailWrap.hidden = isExplorer;
+        if (isExplorer) {
+          const renderer = window.AthenaSurfaceRenderer;
+          setHTML(explorerEl, items.length
+            ? items.map(entry => {
+              const proc = live() && artifactProcess(entry);
+              const reg = proc && window.AthenaResultFiles?.mcpOutput(proc, entry);
+              const ref = buildPublicationRef(entry, proc, reg);
+              const ver = artifactVersion(entry) || '1';
+              const selected = item && artifactKey(entry) === artifactKey(item);
+              const metaParts = [ref?.mediaType || entry.kind || 'artifact'];
+              if (ref?.bytes != null) metaParts.push(ref.bytes + ' B');
+              if (reg?.name) metaParts.push(reg.name);
+              const shortVer = window.AthenaSurfaceContract?.shortVersionLabel?.(ver) || ('v' + ver.slice(0, 8));
+              return '<div class="awv-explorer-row" aria-current="' + Boolean(selected) + '">'
+                + '<button type="button" class="awv-explorer-copy cursor-interaction" style="border:0;background:transparent;text-align:left;padding:0;color:inherit" data-awv-explore-select="' + esc(entry.id) + '" data-awv-version="' + esc(ver) + '">'
+                + '<span class="awv-explorer-head"><strong>' + esc(artifactTitle(entry)) + '</strong><span class="asr-version-pill" title="' + esc(ver) + '">' + esc(shortVer) + '</span>' + (renderer && ref ? renderer.verificationBadgeHTML(ref.verificationState) : '') + '</span>'
+                + '<span class="awv-explorer-meta">' + esc(metaParts.join(' · ')) + '</span>'
+                + '</button>'
+                + '<button type="button" class="asr-btn-sm cursor-interaction" data-awv-explore-tab="' + esc(entry.id) + '" data-awv-version="' + esc(ver) + '">Open Tab</button>'
+                + '</div>';
+            }).join('')
+            : '<div class="awv-empty"><h3>No artifacts reported</h3><p>Session results and published editions will appear here.</p></div>');
+        }
+      }
+      const values = items.map(entry => {
+        const rawVer = artifactVersion(entry);
+        const labelVer = rawVer ? (window.AthenaSurfaceContract?.shortVersionLabel?.(rawVer) || rawVer) : 'Version not reported';
+        return [live() ? artifactKey(entry) : entry.id, artifactTitle(entry) + (live() ? ' · ' + labelVer : '')];
+      });
+      if (!item) values.unshift(['', state.artifactId ? 'Requested version unavailable' : items.length ? 'Choose a result' : 'No artifacts reported']);
       syncSelect('[data-awv-artifact-select]', values, item ? live() ? artifactKey(item) : item.id : '');
       const select = q('[data-awv-artifact-select]'); if (select) select.disabled = !items.length;
       const holder = q('[data-awv-artifact-view]');
       // Empty and populated views invalidate each other's render cache.
-      if (!item) delete holder.dataset.awvArtifact;
-      if (!item) { setHTML('[data-awv-provenance]', '<span class="awv-provenance-label">' + icon('files') + 'Runtime artifacts</span><p>No example output is substituted for a missing runtime artifact.</p>'); setHTML('[data-awv-artifact-view]', '<div class="awv-empty"><h3>' + (state.artifactId ? 'Artifact version unavailable' : 'No artifacts reported') + '</h3><p>' + (state.artifactId ? 'The requested artifact version is not available in this conversation.' : snapshot.taskManagerConnected ? 'Outputs will appear when tasks produce results.' : 'Connect TaskManager to link output artifacts to tasks.') + '</p>' + (state.artifactId ? labels.diagnostics([['Artifact ID', state.artifactId], ['Version', state.artifactVersion]], 'unavailable-artifact') : '') + '</div>'); return; }
+      if (!item) { activeSurfaceHandle?.destroy(); activeSurfaceHandle = null; delete holder.dataset.awvArtifact; }
+      if (!item) { setHTML('[data-awv-provenance]', '<span class="awv-provenance-label">' + icon('files') + 'Runtime artifacts</span><p>No example output is substituted for a missing runtime artifact.</p>'); setHTML('[data-awv-artifact-view]', '<div class="awv-empty"><h3>' + (state.artifactId ? 'Artifact version unavailable' : items.length ? 'Choose a result' : 'No artifacts reported') + '</h3><p>' + (state.artifactId ? 'The requested artifact version is not available in this conversation.' : items.length ? 'Select a recorded result to open its preview.' : snapshot.taskManagerConnected ? 'Outputs will appear when tasks produce results.' : 'Connect TaskManager to link output artifacts to tasks.') + '</p>' + (state.artifactId ? labels.diagnostics([['Artifact ID', state.artifactId], ['Version', state.artifactVersion]], 'unavailable-artifact') : '') + '</div>'); return; }
       const available = isAvailable(item.id);
       const canonical = canonicalDocument(item);
-      setHTML('[data-awv-provenance]', live() ? '<span class="awv-provenance-label">' + icon('file-text') + 'Runtime artifact</span><p>' + esc(artifactTitle(item)) + ' · v' + esc(artifactVersion(item) || 'not reported') + '</p>' : canonical ? '<span class="awv-provenance-label">' + icon('file-text') + 'Document revision</span><p>' + esc(canonical.doc.documentId) + ' · v' + esc(canonical.version.version) + ' · ' + (canonical.version.persistence === 'host' ? 'Project storage confirmed' : 'Session revision') + '</p>' : '<span class="awv-provenance-label">' + icon(available ? 'circle-check' : 'book-open') + (available ? 'Local demo output' : 'Example library') + '</span><p>' + (available ? 'The matching demo task completed. This remains an authored, synthetic example.' : 'Preview available before the run. This is authored sample material, not a completed run output.') + '</p>');
       const process = live() && artifactProcess(item);
       const registered = process && window.AthenaResultFiles?.mcpOutput(process, item);
+      const pubRef = buildPublicationRef(item, process, registered);
+      const verifyBadge = pubRef && window.AthenaSurfaceRenderer ? ' ' + window.AthenaSurfaceRenderer.verificationBadgeHTML(pubRef.verificationState) : '';
+      setHTML('[data-awv-provenance]', live() ? '<span class="awv-provenance-label">' + icon('file-text') + 'Runtime artifact' + verifyBadge + '</span><p>' + esc(artifactTitle(item)) + ' · v' + esc(artifactVersion(item) || 'not reported') + '</p>' : canonical ? '<span class="awv-provenance-label">' + icon('file-text') + 'Document revision' + verifyBadge + '</span><p>' + esc(canonical.doc.documentId) + ' · v' + esc(canonical.version.version) + ' · ' + (canonical.version.persistence === 'host' ? 'Project storage confirmed' : 'Session revision') + '</p>' : '<span class="awv-provenance-label">' + icon(available ? 'circle-check' : 'book-open') + (available ? 'Local demo output' : 'Example library') + '</span><p>' + (available ? 'The matching demo task completed. This remains an authored, synthetic example.' : 'Preview available before the run. This is authored sample material, not a completed run output.') + '</p>');
       const signature = JSON.stringify([live(), item, process?.status, process?.job?.mcp, process?.job?.artifact, state.citation, state.documentVersion, state.referenceOpen, canonical?.doc, options.records?.getState().capabilities]);
       if (force || holder.dataset.awvArtifact !== signature) {
+        activeSurfaceHandle?.destroy(); activeSurfaceHandle = null;
         const focusKey = holder.contains(document.activeElement) ? document.activeElement?.dataset?.awvFocus : null;
         rememberDiagnostics(holder);
         delete holder._awvHTML;
@@ -607,7 +700,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           section.textContent = registered ? 'Loading saved ' + ({ 'csv-statistics': 'measurements', 'rc-step-response': 'RC response', 'mcp-result': 'tool result' }[registered.resultKind] || 'result') + '…' : 'A structured preview is not available for this tool version. Download the saved result to inspect it.';
           holder.querySelector('h3').parentElement.after(section);
           // The request owns this element. A late reply can only update its detached old view.
-          if (registered) void renderMcpResult(section, download, registered.resultKind);
+          if (registered) void renderMcpResult(section, download, registered.resultKind, pubRef);
         }
         restoreDiagnostics(holder);
         holder.dataset.awvArtifact = signature;
@@ -708,7 +801,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       if (toolId) { state.taskId = (snapshot.tools || []).find(item => item.id === toolId)?.taskId || state.taskId; }
       if (view === 'workflow' && (chosen.taskId || tasks().some(item => item.id === id) || toolId)) { const selected = task(state.taskId); if (selected?.runId) { state.workflowRunId = selected.runId; state.workflowFollowLatest = false; } }
       const artifactId = chosen.artifactId || (artifactList().some(item => item.id === id) ? id : null);
-      if (artifactId) { state.artifactId = artifactId; state.artifactVersion = chosen.version ?? chosen.artifactVersion ?? null; state.documentVersion = chosen.documentVersion ?? (!live() ? chosen.version : null) ?? null; state.referenceOpen = false; }
+      if (artifactId) { state.artifactId = artifactId; state.artifactVersion = chosen.version ?? chosen.artifactVersion ?? (live() ? artifactVersion(artifactList().find(item => item.id === artifactId)) : null); state.documentVersion = chosen.documentVersion ?? (!live() ? chosen.version : null) ?? null; state.referenceOpen = false; }
       if (chosen.page) state.notePage = clamp(Number(chosen.page) || 1, 1, PAGES.length);
       if (chosen.citation !== undefined) state.citation = chosen.citation;
       else if (view === 'artifacts') state.citation = null;
@@ -803,7 +896,29 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       if (button.dataset.awvOpenProcess) { navigate('execution', { processId: button.dataset.awvOpenProcess, taskId: (snapshot.processes || []).find(process => process.id === button.dataset.awvOpenProcess)?.taskId }); return; }
       if (button.dataset.awvOpenAgent) { navigate('timeline', { agentSessionId: button.dataset.awvOpenAgent, taskId: state.taskId }); return; }
       if (button.dataset.awvCancelTask) { if (can('cancelTask')) store.cancelTask(button.dataset.awvCancelTask); return; }
-      if (button.dataset.awvOpenArtifact) { navigate('artifacts', { artifactId: button.dataset.awvOpenArtifact, ...(button.dataset.awvVersion ? { version: button.dataset.awvVersion } : {}) }); return; }
+      if (button.dataset.awvExploreSelect) {
+        const targetId = button.dataset.awvExploreSelect;
+        const targetVer = button.dataset.awvVersion || null;
+        state.artifactId = targetId;
+        state.artifactVersion = live() ? targetVer : null;
+        state.resultsView = 'detail';
+        updateArtifacts(true);
+        refreshIcons();
+        return;
+      }
+      if (button.dataset.awvExploreTab) {
+        const targetId = button.dataset.awvExploreTab;
+        const targetVer = button.dataset.awvVersion || null;
+        const target = artifactList().find(entry => entry.id === targetId && (!live() || !targetVer || artifactVersion(entry) === targetVer));
+        if (target) {
+          const proc = live() && artifactProcess(target);
+          const reg = proc && window.AthenaResultFiles?.mcpOutput(proc, target);
+          const pubRef = buildPublicationRef(target, proc, reg);
+          if (pubRef) options.onOpenSurfaceTab?.(pubRef, reg?.resultKind || null, null);
+        }
+        return;
+      }
+      if (button.dataset.awvOpenArtifact) { state.resultsView = 'detail'; navigate('artifacts', { artifactId: button.dataset.awvOpenArtifact, ...(button.dataset.awvVersion ? { version: button.dataset.awvVersion } : {}) }); return; }
       if (button.dataset.awvApproval) { options.onApproval?.(button.dataset.awvApproval); return; }
       if (button.dataset.awvRetry) { if (can('retryTask')) store.retryTask(button.dataset.awvRetry); return; }
       if (button.dataset.awvCitation) { openCitation(button); return; }
@@ -818,6 +933,16 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         return;
       }
       const action = button.dataset.awvAction;
+      if (action === 'results-view') { state.resultsView = button.dataset.awvValue === 'explorer' ? 'explorer' : 'detail'; updateArtifacts(); }
+      if (action === 'open-surface-tab') {
+        const currentItem = artifact();
+        if (currentItem) {
+          const proc = live() && artifactProcess(currentItem);
+          const reg = proc && window.AthenaResultFiles?.mcpOutput(proc, currentItem);
+          const pubRef = buildPublicationRef(currentItem, proc, reg);
+          if (pubRef) options.onOpenSurfaceTab?.(pubRef, reg?.resultKind || null, null);
+        }
+      }
       if (action === 'cancel-run' && can('cancelRun')) store.cancel();
       if (action === 'workflow-mode') { state.workflowMode = button.dataset.awvValue; updateWorkflow(); }
       if (['graph-zoom-in', 'graph-zoom-out', 'graph-fit', 'graph-actual'].includes(action)) {
@@ -878,10 +1003,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       resizeObserver = new window.ResizeObserver(() => { if (!destroyed) { redrawPlot(); updateGraphViewport(); } });
       resizeObserver.observe(host);
     }
-    unsubscribe = store.subscribe(next => { snapshot = next || store.getState(); const scope = scopeKey(snapshot); if (scope !== lastScope) { qa('[data-aw-diagnostics]').forEach(detail => { detail.open = false; }); diagnosticState.clear(); lastScope = scope; state.workflowRunId = null; state.workflowFollowLatest = true; state.graphZoom = 100; state.graphFit = false; const first = artifactList()[0]; state.artifactId = first?.id || null; state.artifactVersion = live() && first ? artifactVersion(first) : null; state.documentVersion = null; state.referenceOpen = false; state.taskId = tasks()[0]?.id || null; state.agentSessionId = ''; history = { key: '', messages: [], status: '', error: '' }; state.timelineTask = 'all'; state.timelineType = 'all'; } update(); });
+    unsubscribe = store.subscribe(next => { snapshot = next || store.getState(); const scope = scopeKey(snapshot); if (scope !== lastScope) { if (state.artifactId) selectedEditions.set(lastScope, [state.artifactId, state.artifactVersion]); qa('[data-aw-diagnostics]').forEach(detail => { detail.open = false; }); diagnosticState.clear(); lastScope = scope; state.workflowRunId = null; state.workflowFollowLatest = true; state.graphZoom = 100; state.graphFit = false; [state.artifactId, state.artifactVersion] = selectedEditions.get(scope) || [live() ? null : ARTIFACTS[0]?.id, null]; state.documentVersion = null; state.referenceOpen = false; state.taskId = tasks()[0]?.id || null; state.agentSessionId = ''; history = { key: '', messages: [], status: '', error: '' }; state.timelineTask = 'all'; state.timelineType = 'all'; } update(); });
     recordUnsubscribe = options.records?.subscribe(() => { if (!destroyed && state.view === 'artifacts') { updateArtifacts(true); refreshIcons(); } });
     return {
       open,
+      getResearchState: () => researchBoard?.getState() || null,
       setResearchService(service) { researchService = service || null; researchBoard?.setService(researchService); },
       focus: () => {
         if (destroyed || !host.isConnected || host.hidden || host.closest('[hidden],[inert],[aria-hidden="true"]')) return;
@@ -891,6 +1017,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        activeSurfaceHandle?.destroy(); activeSurfaceHandle = null;
         unsubscribe?.(); recordUnsubscribe?.(); researchBoard?.destroy(); abort.abort();
         resizeObserver?.disconnect();
         timers.forEach(clearTimeout); urls.forEach(url => URL.revokeObjectURL(url));

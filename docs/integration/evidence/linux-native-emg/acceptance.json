@@ -1,0 +1,354 @@
+{
+  "date": "2026-11-30",
+  "environment": "Linux x86_64, real local Rust Tauri desktop, GTK 3 and WebKitGTK 2.54.3 on isolated Xvfb. xdotool generated operator controls and GTK dialogs. No WebView IPC mocks.",
+  "setup": "CLI created a private project and five research role profiles before launch. Operator created and selected the conversation and model in the app. Unmodified Athena app source was rebuilt during the run to preserve the exact user prompt. The app was restarted against the same database and reopened its existing session.",
+  "runtime_lib": "The extracted Debian WebKit shared library had only two fixed helper lookup paths relocated in a diagnostic copy. Debian WebKit WebProcess, NetworkProcess, GPUProcess and injected bundle were unchanged.",
+  "original_webkit_sha256": "dc6279e8c4ccfc718c6a243c5a26c0412b1dfa378352d5ef8ae57845c0b170d3",
+  "relocated_webkit_sha256": "f636b3cf70d08ef982b8dd3ed6d575a4d8808942c4d8b825521cec4a7a17e50f",
+  "desktop_binary_sha256": "3146f6a379c67041a5097c85659857656b3610c3041f767c63b74a60fe8b2ee2",
+  "model": "athena-qwen-toolcheck:latest",
+  "project": "9868594e-e87d-45e9-a56c-97118a602606",
+  "selected_conversation": "6c965882-1b34-4738-bc46-d82c9a954dce",
+  "project_name": "Synthetic EMG UI",
+  "conversation_name": "Korean EMG workflow",
+  "emg": {
+    "request": {
+      "text": "첨부한 합성 근전도 CSV에서 조건별 RMS를 분석하고 선행 연구를 찾아줘.",
+      "run": "502560d7-4ae3-4c1e-9439-770ce8394933",
+      "start_seq": 12,
+      "terminal": {
+        "kind": "run.completed",
+        "seq": 14,
+        "summary": "EMG condition metrics and numerical cross-check published",
+        "editions": [
+          {
+            "name": "emg-metrics.json",
+            "version": 2,
+            "sha256": "0455e6dce71c5e6eed08fc5790f3008f3cdece7b40fa61bd7a90581100b931c0"
+          },
+          {
+            "name": "emg-condition-rms.svg",
+            "version": 2,
+            "sha256": "c9cce74f7ef596feeafa47f4fa9acc307498f52576b48f6bc67cbc7d9460f5b6"
+          },
+          {
+            "name": "emg-computation-check.json",
+            "version": 2,
+            "sha256": "8e2a14ec8a892e5296a145ebe56bb7be0f63031df1fbb4594e795c87671b4f60"
+          },
+          {
+            "name": "emg-summary.txt",
+            "version": 2,
+            "sha256": "417e8a969cf20e26bf22bcf37f37e7d96b630acd7182aa557ef4042f0cfde88b"
+          },
+          {
+            "name": "emg-windows.csv",
+            "version": 2,
+            "sha256": "119c7d273a883e57eafdb1e89afcf4fe9d9c9837cd30c5040efa2eba3cc2f25f"
+          }
+        ]
+      }
+    },
+    "source": {
+      "project": "9868594e-e87d-45e9-a56c-97118a602606",
+      "name": "attachment-emg-input.csv",
+      "version": 2,
+      "media_type": "text/csv",
+      "session": null,
+      "run": null,
+      "sha256": "ac3f3a413e480370b3c539c944f12dc49272e470a5aa0485e61fbba72f046d64",
+      "size": 3390
+    },
+    "synthetic": true,
+    "metrics": {
+      "name": "emg-metrics.json",
+      "version": 2,
+      "media_type": "application/json",
+      "sha256": "0455e6dce71c5e6eed08fc5790f3008f3cdece7b40fa61bd7a90581100b931c0",
+      "size": 619
+    },
+    "conditions": {
+      "active": {
+        "samples": 96,
+        "sampling_hz": 1000.0,
+        "rms_mv": 0.75,
+        "mean_absolute_mv": 0.75,
+        "window_rms_mv": [
+          0.75,
+          0.75,
+          0.75
+        ],
+        "trailing_samples_outside_windows": 0
+      },
+      "rest": {
+        "samples": 96,
+        "sampling_hz": 1000.0,
+        "rms_mv": 0.25,
+        "mean_absolute_mv": 0.25,
+        "window_rms_mv": [
+          0.25,
+          0.25,
+          0.25
+        ],
+        "trailing_samples_outside_windows": 0
+      }
+    },
+    "independent_numeric_check": {
+      "name": "emg-computation-check.json",
+      "version": 2,
+      "media_type": "application/json",
+      "sha256": "8e2a14ec8a892e5296a145ebe56bb7be0f63031df1fbb4594e795c87671b4f60",
+      "size": 525
+    },
+    "numeric_checks_matched": true
+  },
+  "discovery": {
+    "requested_phrase": "surface electromyography RMS amplitude experimental conditions",
+    "native_confirmation_approved": true,
+    "retrieved_editions": 0,
+    "status": "Crossref unavailable from this workspace"
+  },
+  "mission": {
+    "checkpoint": {
+      "name": "mission-01603df5-ad9d-4caa-b5d6-a90e6c34bd5b-1-checkpoint.json",
+      "version": 1,
+      "media_type": "application/json",
+      "sha256": "f0a6efbd2a8d4fcdf7fd71f2f8fc3ce6750fd82e4735446b4315e4d49fc987cf",
+      "size": 1617
+    },
+    "approved_proposal": {
+      "project": "9868594e-e87d-45e9-a56c-97118a602606",
+      "name": "mission-01603df5-ad9d-4caa-b5d6-a90e6c34bd5b-1-approval.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "0f1b93d650ce9964418c73c26c88b2b3796f2e1f89a4b8d7d329bce7a857e382",
+      "size": 358
+    },
+    "goal_met": true,
+    "frozen_plan": {
+      "project": "9868594e-e87d-45e9-a56c-97118a602606",
+      "name": "experiment-plan.json",
+      "version": 1,
+      "media_type": "application/json",
+      "session": null,
+      "run": null,
+      "sha256": "68d27642e66dff5c3971b1ba4e332812ee75cc273944e767ebdfbf67d1fd71d6",
+      "size": 868
+    },
+    "worker": {
+      "bot": "analyst",
+      "revision": 1,
+      "session": "413a88c3-45ab-406b-89ec-9f54f6cf3f7a-measure",
+      "run": "413a88c3-45ab-406b-89ec-9f54f6cf3f7a-measure-run",
+      "task": "413a88c3-45ab-406b-89ec-9f54f6cf3f7a-measure-task",
+      "call": "ollama-call-0-0",
+      "result": {
+        "count": 3,
+        "max": 0.75,
+        "mean": 0.75,
+        "min": 0.75
+      }
+    },
+    "reviewer": {
+      "bot": "research-verifier",
+      "revision": 1,
+      "session": "413a88c3-45ab-406b-89ec-9f54f6cf3f7a-review",
+      "run": "413a88c3-45ab-406b-89ec-9f54f6cf3f7a-review-run",
+      "task": "413a88c3-45ab-406b-89ec-9f54f6cf3f7a-review-task",
+      "call": "ollama-call-0-0",
+      "result": {
+        "count": 3,
+        "max": 0.75,
+        "mean": 0.75,
+        "min": 0.75
+      }
+    },
+    "overall_model_session": "01603df5-ad9d-4caa-b5d6-a90e6c34bd5b-1-synthesize"
+  },
+  "paper_followup": {
+    "text": "앞서 검증한 결과로 논문 초안을 작성해 줘.",
+    "run": "9129a58a-2402-4d90-87dd-e45c42194210",
+    "start_seq": 17,
+    "terminal": {
+      "kind": "run.completed",
+      "seq": 18,
+      "summary": "Manuscript workflow: rejected.",
+      "editions": [
+        {
+          "name": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-receipt.json",
+          "version": 1,
+          "sha256": "091411ec5592a06bf9b07dfc6e3be49a5db252e4f84aa5cd13e303331212d472"
+        },
+        {
+          "name": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-revision.txt",
+          "version": 1,
+          "sha256": "67915c5ddc4bf6c21203975ead54e0a31bff3b1a39c4f3ca161dfe85fe6ca927"
+        },
+        {
+          "name": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-inputs.json",
+          "version": 1,
+          "sha256": "a2fcf2c85252c4f34bf9913e40e142298c3dcf5603b3a0cd0f780366cc799483"
+        },
+        {
+          "name": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-evidence.json",
+          "version": 1,
+          "sha256": "5c40f72ac9b9049a8e217e15ebf852a2700e2d17fe6d43a80b3bb6c7faa2cae7"
+        }
+      ]
+    }
+  },
+  "attempts": [
+    {
+      "writing_receipt": {
+        "name": "paper-41f9bac7-a0b2-4ebe-a226-2c8af158e0a5-receipt.json",
+        "version": 1,
+        "media_type": "application/json",
+        "sha256": "81a492ba6f5cb91b0fd7e5ab89ddf573fab8a57e30ae915fbf789dc44da6364a",
+        "size": 8734
+      },
+      "status": "incomplete",
+      "reason": "timeout",
+      "stages": [
+        {
+          "stage": "outline",
+          "run": "paper-41f9bac7-a0b2-4ebe-a226-2c8af158e0a5-outline-run",
+          "error": null,
+          "artifact": "3538a0e1225e434c42d4cdd0ec9b5e0c33353fdc401f2c505f7860980f3b4f92"
+        },
+        {
+          "stage": "literature",
+          "run": "paper-41f9bac7-a0b2-4ebe-a226-2c8af158e0a5-literature-run",
+          "error": null,
+          "artifact": "5024ed6d4f701df0cff1a57eab271633f55a3c67f0100a028252eff69aa8d3fe"
+        },
+        {
+          "stage": "draft",
+          "run": "paper-41f9bac7-a0b2-4ebe-a226-2c8af158e0a5-draft-run",
+          "error": null,
+          "artifact": "4ba83d7420e1bba4e0b4b821f5a6b0564b5a63da3a79423f3cabe0d747946eac"
+        },
+        {
+          "stage": "refine",
+          "run": "paper-41f9bac7-a0b2-4ebe-a226-2c8af158e0a5-refine-run",
+          "error": null,
+          "artifact": "e1706b4855a8f88aa9369feabef3d2121ad4ac9ae20c65134b2d0d295f6f9845"
+        },
+        {
+          "stage": "review",
+          "run": "paper-41f9bac7-a0b2-4ebe-a226-2c8af158e0a5-review-run",
+          "error": null,
+          "artifact": "42f5258de8ac6ff97f928643e7577fbd0acd5becb4960836c8650fed3ec6f622"
+        },
+        {
+          "stage": "revision",
+          "run": "paper-41f9bac7-a0b2-4ebe-a226-2c8af158e0a5-revision-run",
+          "error": "timeout",
+          "artifact": null
+        }
+      ],
+      "review_decisions": [
+        "rejected"
+      ]
+    },
+    {
+      "writing_receipt": {
+        "name": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-receipt.json",
+        "version": 1,
+        "media_type": "application/json",
+        "sha256": "091411ec5592a06bf9b07dfc6e3be49a5db252e4f84aa5cd13e303331212d472",
+        "size": 11029
+      },
+      "status": "rejected",
+      "reason": "review_coverage_incomplete",
+      "stages": [
+        {
+          "stage": "outline",
+          "run": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-outline-run",
+          "error": null,
+          "artifact": "3b9c7b345eaf0b429395a4d9581ca7a0e1f1e765b9262749ce2ea60eec51039c"
+        },
+        {
+          "stage": "literature",
+          "run": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-literature-run",
+          "error": null,
+          "artifact": "06ca8fc9da62f7b44dc6af3c9ca7eb4b5a3545fbd58a920da24135c4d968d686"
+        },
+        {
+          "stage": "draft",
+          "run": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-draft-run",
+          "error": null,
+          "artifact": "aa97c4c2d9c36a676cd0bb88be07bd50de9c0b5cda66cc6c90256fc000b4724b"
+        },
+        {
+          "stage": "refine",
+          "run": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-refine-run",
+          "error": null,
+          "artifact": "41a62b8b681d7d2f588d33f5a9da7dab31cdbd2f55c7c012bac3587b85e3ffac"
+        },
+        {
+          "stage": "review",
+          "run": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-review-run",
+          "error": null,
+          "artifact": "58cb2107ec9a1231e88014d7b56a7372f4b3dc197b33d72c9aceda731ab9720e"
+        },
+        {
+          "stage": "revision",
+          "run": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-revision-run",
+          "error": null,
+          "artifact": "67915c5ddc4bf6c21203975ead54e0a31bff3b1a39c4f3ca161dfe85fe6ca927"
+        },
+        {
+          "stage": "review_revision",
+          "run": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-review_revision-run",
+          "error": null,
+          "artifact": "cd1aa53df26ee88a8fa9771bc080872d59f41933fe46e986401217084155bb02"
+        }
+      ],
+      "review_decisions": [
+        "rejected",
+        "rejected"
+      ]
+    }
+  ],
+  "final_restart": {
+    "same_conversation_selected": true,
+    "korean_paper_request_visible": true,
+    "review_disposition_visible": "rejected"
+  },
+  "database_quick_check": "ok",
+  "platform_scope": "Linux development binary on an isolated X server; distribution package installation and macOS/Windows runtime acceptance require their own platform evidence.",
+  "export": {
+    "pdf": {
+      "name": "paper-1f2aafc0-a5fb-410b-a313-9d4c2fe124e1-manuscript.pdf",
+      "version": 1,
+      "media_type": "application/pdf",
+      "sha256": "aee1cbb238bd7766f149d92068fee4f52f6e95a24af239d8920abe219e1b71b7",
+      "size": 78326
+    },
+    "pages": 2,
+    "compiler": "pdflatex",
+    "source": "Exact SQLite publication bytes after operator-approved compilation",
+    "verified_project_editions": 15,
+    "each_pdf_page_marked_rejected": true,
+    "rendered_pages_opened_in_native_viewer": [
+      1,
+      2
+    ],
+    "run": "0a5e694e-ab77-4724-ad9b-752ca117fc76",
+    "terminal_seq": 20
+  },
+  "files": {
+    "02-search-consent.png": "982728283c69bfc28b4c3ce903ab66448dacdba1b1bb25a1dfab65da55c5ba78",
+    "06-proposal-consent.png": "c7eea59d54c5ce4a7221922da6459f2300fb736623ae05d4e422a815d2d69d5e",
+    "08-korean-durable.png": "709e4e1cc3cd22d1e5429526daabe7238b28d98a76df797bc7038f5cd50d86da",
+    "09-manuscript-followup.png": "5465ffca8f704308e0e5a212d842bcf1d057fa7181103d17ba02c6ae9f23e92e",
+    "10-bounded-review.png": "a5b5c82abd6777f4fd1ae28736a386e9b42d54854d3cc13c8e776f7de2e4687c",
+    "11-manuscript.png": "0500a7cf3f0548f602c04468f8c69912532d25739171037c57c884b289a20deb",
+    "12-export.png": "b33b21b9b77719ed35e03f3e41c68356862c7b7379ef52108ff608116873a90a",
+    "13-second-page.png": "ac6271747adcd13ee0a2e58901d1883fb780d622e2e21a620ac13295ff3faeca",
+    "14-reopened-conversation.png": "4c0309f1f4c9488287fd97e859630f3a731696a81a707c4116d79e669a31c337",
+    "reviewed-manuscript.pdf": "aee1cbb238bd7766f149d92068fee4f52f6e95a24af239d8920abe219e1b71b7"
+  }
+}

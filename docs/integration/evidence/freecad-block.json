@@ -1,0 +1,64 @@
+{
+  "environment": "Linux, system Python 3, real FreeCAD 1.0.0 API, Rust tooling test",
+  "command": "cargo test --locked -p athena-tooling --lib freecad::tests::real_reopened_solid -- --ignored --nocapture",
+  "report": {
+    "dimensionsMm": {
+      "diameter": 6.0,
+      "height": 10.0,
+      "length": 40.0,
+      "width": 25.0
+    },
+    "documentSha256": "3508005ce14e43c8381d051d2355fd7115a5f07323938dce85d194c0144889eb",
+    "format": "athena-freecad-block-v1",
+    "operation": "author_and_reopen",
+    "stepSha256": "b12387699377eb8c457ee1d83fcedfecf780c4fce0671a6433073874a1e02cdd",
+    "verification": {
+      "files": {
+        "AthenaBlock.FCStd": {
+          "closed": true,
+          "dimensionsMm": [
+            40.0,
+            25.0,
+            10.0
+          ],
+          "expectedVolumeMm3": 9717.256661176918,
+          "solids": 1,
+          "throughHole": {
+            "centerMm": [
+              20.0,
+              12.5
+            ],
+            "depthMm": 10.0,
+            "diameterMm": 6.0
+          },
+          "units": "mm",
+          "valid": true,
+          "volumeMm3": 9717.256661176918
+        },
+        "AthenaBlock.step": {
+          "closed": true,
+          "dimensionsMm": [
+            40.0,
+            25.0,
+            10.0
+          ],
+          "expectedVolumeMm3": 9717.256661176918,
+          "solids": 1,
+          "throughHole": {
+            "centerMm": [
+              20.0,
+              12.5
+            ],
+            "depthMm": 10.0,
+            "diameterMm": 6.0
+          },
+          "units": "mm",
+          "valid": true,
+          "volumeMm3": 9717.256661176918
+        }
+      },
+      "status": "ok",
+      "version": "1.0.0"
+    }
+  }
+}

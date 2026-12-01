@@ -42,6 +42,11 @@ function failure(res: ServerResponse) {
 function parent(wire: Wire) { return wire.tools.some(tool => tool.function.name === 'spawn_agent'); }
 function users(wire: Wire) { return wire.messages.filter(message => message.role === 'user'); }
 function input(wire: Wire) { return JSON.stringify(users(wire).at(-1)?.content); }
+function assignmentText(wire: Wire) {
+  const content=users(wire).at(-1)?.content;
+  if(typeof content==='string')return content;
+  return Array.isArray(content)?content.map(part=>part?.text??'').join('\n'):'';
+}
 function outputs(wire: Wire): string[] {
   const last = wire.messages.findLastIndex(message => message.role === 'user');
   return wire.messages.slice(last + 1).filter(message => message.role === 'tool').map(message => String(message.content));
@@ -423,6 +428,21 @@ test('a pre-dispatch transport failure resumes the same adaptive trial and prese
       plannerCalls++;
       return completion(res,JSON.stringify({action:'experiment',reason:'Measure the only allowed condition',instruction:'Call the measuring device with value 7.',parentTrial:null}));
     }
+    const assignment=assignmentText(wire);
+    if(assignment.startsWith('Submit the saved result')){
+      if(results.length)return completion(res,'Submitted the recovered result without measuring again.');
+      const artifactIds=JSON.parse(assignment.match(/artifactIds (\[[^\n]+?\])/ )![1]!);
+      return completion(res,{name:'request_verification',args:{missionId,artifactIds}});
+    }
+    if(assignment.includes('Review assignment: ')){
+      const {reviewId,targets}=JSON.parse(assignment.split('Review assignment: ')[1]!.split('\n')[0]!);
+      if(results.length<targets.length){
+        const target=targets[results.length];
+        return completion(res,{name:'read_file',args:target.kind==='file'?{fileId:target.id}:{artifactId:target.id}});
+      }
+      if(results.length===targets.length)return completion(res,{name:'submit_review',args:{reviewId,verdict:'supported',checks:['Read the recovered measurement.'],findings:[]}});
+      return completion(res,'Verified.');
+    }
     // Deliberately re-request the successful prerequisite with a fresh tool-call ID on recovery.
     if(!results.length)return completion(res,{name:'call_external_mcp',args:{serverId:measurementTool.serverId,tool:'reference',arguments:{value:3}}});
     if(results.length===1){
@@ -442,9 +462,12 @@ test('a pre-dispatch transport failure resumes the same adaptive trial and prese
   assert.equal(parsed[0]?.trials.length,1);
   assert.equal(parsed[0]?.trials[0]?.outcome,undefined);
   assert.equal(f.calls.length,1);
-  await when(manager,s=>['succeeded','failed'].includes(s.run.status) && parsed.some(study=>study.status==='reached'));
+  const deadline=Date.now()+12000;
+  while(Date.now()<deadline && (!parsed.some(study=>study.status==='reached') || manager.getSnapshot().run.status!=='succeeded'))
+    await new Promise(resolve=>setTimeout(resolve,50));
   const recovered=parsed.find(s=>s.status==='reached');
-  assert.ok(recovered,JSON.stringify({parsed,taskStatus:manager.getSnapshot().tasks.map(t=>[t.title,t.status]),calls:f.calls.length}));
+  assert.ok(recovered,JSON.stringify({parsed,taskStatus:manager.getSnapshot().tasks.map(t=>[t.title,t.status]),
+    tools:manager.getSnapshot().tools.map(tool=>[tool.name,tool.status,tool.logs.at(-1)?.text.slice(0,400)]),calls:f.calls.length}));
   assert.equal(plannerCalls,1);
   assert.equal(recovered.trials.length,1);
   const trial=recovered.trials[0]!;
@@ -507,7 +530,13 @@ test('a confirmed uncertain external trial remains unmeasured and is never dispa
       reports.push(JSON.parse(results.at(-1)!));
       return completion(res,'Saved the reported trial state.');
     }
-    if(input(wire).includes('Select the next experiment'))return completion(res,JSON.stringify({action:'experiment',reason:'Measure the only condition',instruction:'Measure 7',parentTrial:null}));
+    if(input(wire).includes('Select the next experiment')){
+      const assignment=assignmentText(wire);
+      const prior=JSON.parse(assignment.split('Trial history: ')[1]!.split('\n')[0]!);
+      return completion(res,JSON.stringify(prior.length?
+        {action:'stop',reason:'No other approved condition is available.'}:
+        {action:'experiment',reason:'Measure the only condition',instruction:'Measure 7',parentTrial:null}));
+    }
     if(!results.length)return completion(res,{name:'call_external_mcp',args:{...measurementTool,arguments:{value:7}}});
     completion(res,'Reported the failed tool response.');
   });
@@ -534,7 +563,7 @@ test('a confirmed uncertain external trial remains unmeasured and is never dispa
   await assert.rejects(manager.paperRequest('resumeResearch',checkpoint),{code:'CHECKPOINT_UNAVAILABLE'});
   f.connection.loseReply=false;
   await manager.paperRequest('resumeResearch',{...checkpoint,confirmedProcessIds:flow.autonomy.uncertainProcessIds});
-  await when(manager,s=>s.run.status==='succeeded' && reports.some(report=>report.status==='exhausted'));
+  await when(manager,s=>s.run.status==='succeeded' && reports.some(report=>report.status==='stopped'));
   assert.match(reports.at(-1)!.trials[0]!.outcome!.error!,/remote outcome was checked/);
   assert.deepEqual(f.calls.map(c=>c.args),[{value:7}]);
 });

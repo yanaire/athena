@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "started_utc": "2026-11-30T10:02:32+00:00",
+  "source_revision": "89ea4bdb621d60ea6383bcec29d7be4e8a868624",
+  "platform": "macOS-27.2-arm64-arm-64bit",
+  "node": "v26.5.0",
+  "native_cli_sha256": "bafe582d9329833c23e898cbd9d703232e794c7565f50d26993be92ab4d700ab",
+  "native_driver_sha256": "a38cd568c51fc909760c1e5e2f0225bedd021dd682dc3e01136bb28ef33e1207",
+  "target_seconds": 600,
+  "turn_interval_seconds": 15,
+  "turns_completed": {
+    "native": 41,
+    "legacy": 41
+  },
+  "fresh_restore_processes_reaped": 18,
+  "checkpoints": [
+    {
+      "turn": 1,
+      "native_cursor": 5,
+      "legacy_session_entries": 5,
+      "legacy_restored_messages": 2
+    },
+    {
+      "turn": 10,
+      "native_cursor": 50,
+      "legacy_session_entries": 23,
+      "legacy_restored_messages": 20
+    },
+    {
+      "turn": 20,
+      "native_cursor": 100,
+      "legacy_session_entries": 43,
+      "legacy_restored_messages": 40
+    },
+    {
+      "turn": 30,
+      "native_cursor": 150,
+      "legacy_session_entries": 63,
+      "legacy_restored_messages": 60
+    },
+    {
+      "turn": 40,
+      "native_cursor": 200,
+      "legacy_session_entries": 83,
+      "legacy_restored_messages": 80
+    },
+    {
+      "turn": 41,
+      "native_cursor": 205,
+      "legacy_session_entries": 85,
+      "legacy_restored_messages": 82
+    }
+  ],
+  "residents": {
+    "native": {
+      "forced_stop": false,
+      "exit_code": 0,
+      "reaped": true,
+      "output_reader_stopped": true,
+      "stderr_observed": false
+    },
+    "legacy": {
+      "forced_stop": false,
+      "exit_code": 0,
+      "reaped": true,
+      "output_reader_stopped": true,
+      "stderr_observed": false
+    }
+  },
+  "closure_verified": true,
+  "method": [
+    "Native Store, Ollama provider and runtime plus legacy createPiSession held in two resident benchmark drivers. Native and Pi reopen from separate fresh processes at checkpoints.",
+    "One private session per engine and alternating paired text turns against one deterministic loopback fixture. It checks full user/assistant history before sending each two-part response. Connections deliberately close after each response.",
+    "Checks native contiguous event sequences, run/session identities, byte-exact full and exclusive-cursor replay, plus legacy ordered unique persisted branch entries and exact user/assistant message reconstruction. Restores must make zero fixture requests.",
+    "Synthetic workload and host-library integration on one machine. Excludes packaged GUI lifecycle, production providers, fault-injection recovery, resource growth and longer uptime."
+  ],
+  "status": "passed",
+  "fixture_requests": {
+    "native_discovery": 41,
+    "native_inference": 41,
+    "legacy_inference": 41
+  },
+  "fixture_connections": {
+    "accepted": 123,
+    "closed": 123
+  },
+  "fixture_errors": [],
+  "fixture_exact_history_turns": {
+    "native": 41,
+    "legacy": 41
+  },
+  "native_event_count": 205,
+  "native_live_and_replay_sha256": "56914e6b20e1caa02054a685632035d09c23daa10f5687f9259a5d6720c17ad2",
+  "native_live_and_replay_bytes": 43106,
+  "elapsed_seconds": 600.494,
+  "legacy_pi_version": "1.6.0",
+  "build": {
+    "profile": "release",
+    "source": "clean Git archive of source_revision plus a generated benchmark binary",
+    "native_driver_target": "crates/athena-cli/src/bin/bench_session_soak.rs generated using --write-native-driver",
+    "command": "cargo build --release --offline --locked -p athena-cli --bins"
+  },
+  "preflight": {
+    "status": "passed",
+    "elapsed_seconds": 2.44,
+    "turns_completed": {
+      "native": 3,
+      "legacy": 3
+    },
+    "fresh_restore_processes_reaped": 6,
+    "fixture_connections": {
+      "accepted": 9,
+      "closed": 9
+    },
+    "fixture_errors": []
+  }
+}

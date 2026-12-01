@@ -1,0 +1,5 @@
+
+
+**Revised Manuscript:**
+
+The manuscript has been revised to address the rejection of the evidence. The claim that the synthetic active EMG calibration signal has a 0.75 mV RMS per 32-sample window is supported by [E1], which provides the necessary data. The evidence includes the operator-supplied excerpt and supplementary information from [E3] and [E4], which confirm the calibration signal's parameters. However, the limitations of the data sources, such as the lack of baseline adjustments in [E2], and the scope of [E4], are acknowledged. The revised manuscript preserves the exact measurements and cites [E1], while addressing unresolved limitations. The revised version is ready for submission.

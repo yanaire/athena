@@ -1,0 +1,20 @@
+[
+  {
+    "coverage": "operator_supplied_excerpt",
+    "edition": {
+      "media_type": "text/plain",
+      "name": "emg-summary.txt",
+      "project": "ef30eda7-fa35-49b6-9f9e-69c6a4b879ef",
+      "run": null,
+      "session": null,
+      "sha256": "417e8a969cf20e26bf22bcf37f37e7d96b630acd7182aa557ef4042f0cfde88b",
+      "size": 475,
+      "version": 1
+    },
+    "label": "E2",
+    "locator": "bytes 0..384",
+    "material": {
+      "text": "EMG time-domain measurements (operator-labelled synthetic data). RMS in mV, per condition. No filtering or baseline subtraction.\nactive: RMS 0.75000000 mV, mean absolute 0.75000000 mV, 96 samples at 1000.0000 Hz, 3 nonoverlapping 32-sample windows, 0 trailing samples excluded from window metrics only.\nrest: RMS 0.25000000 mV, mean absolute 0.25000000 mV, 96 samples at 1000.0000 Hz,"
+    }
+  }
+]

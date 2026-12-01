@@ -1,0 +1,225 @@
+[
+  {
+    "version": 1,
+    "session_id": "s",
+    "run_id": "run-1",
+    "bot_id": "chief",
+    "task_id": "run-1",
+    "seq": 1,
+    "kind": "run.started",
+    "payload": {
+      "message": {
+        "content": "Analyze the approved EMG input and find related work.",
+        "role": "user"
+      }
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "s",
+    "run_id": "run-1",
+    "bot_id": "chief",
+    "task_id": "run-1",
+    "seq": 2,
+    "kind": "workflow.started",
+    "payload": {
+      "source": {
+        "name": "input.csv",
+        "sha256": "ac3f3a413e480370b3c539c944f12dc49272e470a5aa0485e61fbba72f046d64",
+        "version": 1
+      },
+      "stage": "emg_analysis"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "s",
+    "run_id": "run-1",
+    "bot_id": "chief",
+    "task_id": "run-1",
+    "seq": 3,
+    "kind": "workflow.task_started",
+    "payload": {
+      "botId": "data-analyst",
+      "botRevision": 1,
+      "delegated": true,
+      "operation": "emg_analysis",
+      "runId": "deee3511-ee05-48bb-98cd-399b301dda77",
+      "sessionId": "2b74d3ae-222c-43f3-9402-e24be4358f76",
+      "taskId": "e69af19c-1253-47b6-a9e6-a86a24fbe226"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "s",
+    "run_id": "run-1",
+    "bot_id": "chief",
+    "task_id": "run-1",
+    "seq": 4,
+    "kind": "workflow.task_started",
+    "payload": {
+      "botId": "paper-explorer",
+      "botRevision": 1,
+      "delegated": true,
+      "operation": "literature_search",
+      "runId": "65376d80-fa50-4fa8-845e-0790853286de",
+      "sessionId": "5fa02733-f471-4f34-9f0d-f13c582bfc27",
+      "taskId": "e314c752-3f20-4743-855b-47882b7ba2e3"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "s",
+    "run_id": "run-1",
+    "bot_id": "chief",
+    "task_id": "run-1",
+    "seq": 5,
+    "kind": "workflow.task_completed",
+    "payload": {
+      "botId": "data-analyst",
+      "botRevision": 1,
+      "delegated": true,
+      "editions": [
+        {
+          "media_type": "application/json",
+          "name": "emg-metrics.json",
+          "project": "p",
+          "run": null,
+          "session": null,
+          "sha256": "bcdfe96aceb4861e5ea62c632be1f3748afe732396884aae6c343190d3c913df",
+          "size": 569,
+          "version": 1
+        },
+        {
+          "media_type": "image/svg+xml",
+          "name": "emg-condition-rms.svg",
+          "project": "p",
+          "run": null,
+          "session": null,
+          "sha256": "c9cce74f7ef596feeafa47f4fa9acc307498f52576b48f6bc67cbc7d9460f5b6",
+          "size": 468,
+          "version": 1
+        },
+        {
+          "media_type": "application/json",
+          "name": "emg-computation-check.json",
+          "project": "p",
+          "run": null,
+          "session": null,
+          "sha256": "ace91d15a7350ed70418e3aeacc0ed0450aaa4f6e67f5763cbb3d0fe2c77f4a1",
+          "size": 475,
+          "version": 1
+        },
+        {
+          "media_type": "text/plain",
+          "name": "emg-summary.txt",
+          "project": "p",
+          "run": null,
+          "session": null,
+          "sha256": "417e8a969cf20e26bf22bcf37f37e7d96b630acd7182aa557ef4042f0cfde88b",
+          "size": 475,
+          "version": 1
+        },
+        {
+          "media_type": "text/csv",
+          "name": "emg-windows.csv",
+          "project": "p",
+          "run": null,
+          "session": null,
+          "sha256": "119c7d273a883e57eafdb1e89afcf4fe9d9c9837cd30c5040efa2eba3cc2f25f",
+          "size": 141,
+          "version": 1
+        }
+      ],
+      "operation": "emg_analysis",
+      "runId": "deee3511-ee05-48bb-98cd-399b301dda77",
+      "sessionId": "2b74d3ae-222c-43f3-9402-e24be4358f76",
+      "taskId": "e69af19c-1253-47b6-a9e6-a86a24fbe226"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "s",
+    "run_id": "run-1",
+    "bot_id": "chief",
+    "task_id": "run-1",
+    "seq": 6,
+    "kind": "workflow.task_cancelled",
+    "payload": {
+      "botId": "paper-explorer",
+      "botRevision": 1,
+      "code": "cancelled",
+      "delegated": true,
+      "operation": "literature_search",
+      "runId": "65376d80-fa50-4fa8-845e-0790853286de",
+      "sessionId": "5fa02733-f471-4f34-9f0d-f13c582bfc27",
+      "taskId": "e314c752-3f20-4743-855b-47882b7ba2e3"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "s",
+    "run_id": "run-1",
+    "bot_id": "chief",
+    "task_id": "run-1",
+    "seq": 7,
+    "kind": "run.completed",
+    "payload": {
+      "summary": "EMG measured; literature cancelled.",
+      "workflowReceipt": {
+        "editions": [
+          {
+            "media_type": "application/json",
+            "name": "emg-metrics.json",
+            "project": "p",
+            "run": null,
+            "session": null,
+            "sha256": "bcdfe96aceb4861e5ea62c632be1f3748afe732396884aae6c343190d3c913df",
+            "size": 569,
+            "version": 1
+          },
+          {
+            "media_type": "image/svg+xml",
+            "name": "emg-condition-rms.svg",
+            "project": "p",
+            "run": null,
+            "session": null,
+            "sha256": "c9cce74f7ef596feeafa47f4fa9acc307498f52576b48f6bc67cbc7d9460f5b6",
+            "size": 468,
+            "version": 1
+          },
+          {
+            "media_type": "application/json",
+            "name": "emg-computation-check.json",
+            "project": "p",
+            "run": null,
+            "session": null,
+            "sha256": "ace91d15a7350ed70418e3aeacc0ed0450aaa4f6e67f5763cbb3d0fe2c77f4a1",
+            "size": 475,
+            "version": 1
+          },
+          {
+            "media_type": "text/plain",
+            "name": "emg-summary.txt",
+            "project": "p",
+            "run": null,
+            "session": null,
+            "sha256": "417e8a969cf20e26bf22bcf37f37e7d96b630acd7182aa557ef4042f0cfde88b",
+            "size": 475,
+            "version": 1
+          },
+          {
+            "media_type": "text/csv",
+            "name": "emg-windows.csv",
+            "project": "p",
+            "run": null,
+            "session": null,
+            "sha256": "119c7d273a883e57eafdb1e89afcf4fe9d9c9837cd30c5040efa2eba3cc2f25f",
+            "size": 141,
+            "version": 1
+          }
+        ]
+      }
+    }
+  }
+]

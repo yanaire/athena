@@ -1,0 +1,35 @@
+{
+  "capturedOn": "2026-11-30",
+  "surface": "Athena.app installed from a separately built and verified read-only DMG",
+  "platform": { "os": "macOS 27.2", "build": "26B123", "architecture": "arm64" },
+  "sourceCommit": "e3b6356",
+  "dmgSha256": "4c954ef5f1f52e4f4ab13c9ce5c9f80c7a58c3b03bea1cde00be99e78bed23d6",
+  "installedDesktopBinarySha256": "9dee79efdf35bf76787dddb1777aece630f095332fee5d7ba4b1ec0d7754a887",
+  "installedBundleSignatureVerified": true,
+  "workspace": "Isolated copy of Synthetic numerical reproducibility",
+  "discoveryEdition": {
+    "name": "discovery-crossref.json",
+    "version": 2,
+    "sha256": "81bc11088daeaa2b12f5f99c0570ea33979a18a001428c861d8158fd3acefcca"
+  },
+  "authority": "Crossref",
+  "publicDoi": "10.7490/f1000research.1113332.1",
+  "operatorFlow": ["Results", "Browse references", "Check DOI metadata with Crossref", "Open citation report"],
+  "liveLookups": 1,
+  "paidApiUsed": false,
+  "latestReportVersionBeforeLookup": 1,
+  "publishedReport": {
+    "name": "citation-verification.json",
+    "version": 2,
+    "sha256": "2a7ffdc3adc177cc5e2a5453b62a2230f2e92ecda65384c20389c278b1c2685d",
+    "bytes": 3346,
+    "retrievedUnix": 1796032368,
+    "status": "metadata_match",
+    "fieldMatches": { "title": true, "year": true, "orderedAuthorNames": true },
+    "claimSupportAssessed": false
+  },
+  "visibleReport": ["Title · Matches", "Year · Matches", "Ordered author names · Matches", "Scope · Bibliographic metadata only", "Verified SHA-256"],
+  "independentStoredSourceAndReportHashCheck": "matched",
+  "sqliteQuickCheck": "ok",
+  "testApplicationExitCode": 0
+}

@@ -1,0 +1,179 @@
+{
+  "scenario": "Synthetic local Ollama Team delegation",
+  "machine": "macOS arm64",
+  "model": "qwen3:0.6b",
+  "chief": {
+    "answer": "\n\nBoth Alpha and Beta have successfully completed their assigned tasks. Alpha's reply to \"ALPHA-42\" and Beta's reply to \"BETA-17\" have been successfully executed, with their respective run IDs and session IDs confirming the task completion. No missing or failed work was identified.",
+    "children": [
+      {
+        "bot_id": "alpha",
+        "bot_revision": 1,
+        "result": {
+          "text": "\n\nALPHA-42"
+        },
+        "run_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1-run",
+        "session_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1-session",
+        "state": "run.completed",
+        "task_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1"
+      },
+      {
+        "bot_id": "beta",
+        "bot_revision": 1,
+        "result": {
+          "text": "\n\nBETA-17"
+        },
+        "run_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2-run",
+        "session_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2-session",
+        "state": "run.completed",
+        "task_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2"
+      }
+    ],
+    "project_id": "a6c66788-7a3b-40c3-ba23-4e6a13fbcaeb",
+    "run_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f",
+    "session_id": "e8ce1102-b5d9-42e6-9056-f5ab36b192d9"
+  },
+  "planned": {
+    "seq": 8,
+    "kind": "tool.started",
+    "payload": {
+      "id": "ollama-call-0-0",
+      "name": "delegate_team",
+      "round": 1,
+      "team": {
+        "children": [
+          {
+            "bot_id": "alpha",
+            "bot_revision": 1,
+            "run_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1-run",
+            "session_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1-session",
+            "task_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1"
+          },
+          {
+            "bot_id": "beta",
+            "bot_revision": 1,
+            "run_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2-run",
+            "session_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2-session",
+            "task_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2"
+          }
+        ],
+        "depth": 1,
+        "max_parallel": 2
+      }
+    }
+  },
+  "delivered": {
+    "seq": 9,
+    "kind": "tool.completed",
+    "payload": {
+      "id": "ollama-call-0-0",
+      "name": "delegate_team",
+      "result": {
+        "children": [
+          {
+            "bot_id": "alpha",
+            "bot_revision": 1,
+            "result": {
+              "text": "\n\nALPHA-42"
+            },
+            "run_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1-run",
+            "session_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1-session",
+            "state": "run.completed",
+            "task_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1"
+          },
+          {
+            "bot_id": "beta",
+            "bot_revision": 1,
+            "result": {
+              "text": "\n\nBETA-17"
+            },
+            "run_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2-run",
+            "session_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2-session",
+            "state": "run.completed",
+            "task_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2"
+          }
+        ]
+      },
+      "round": 1
+    }
+  },
+  "synthesis_requested": {
+    "seq": 11,
+    "kind": "model.requested",
+    "payload": {
+      "context_policy": "team-v1",
+      "model": "qwen3:0.6b",
+      "provider": "ollama",
+      "round": 2
+    }
+  },
+  "children": [
+    {
+      "bot_id": "alpha",
+      "bot_revision": 1,
+      "result": {
+        "text": "\n\nALPHA-42"
+      },
+      "run_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1-run",
+      "session_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1-session",
+      "state": "run.completed",
+      "task_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1",
+      "model_requested": {
+        "seq": 2,
+        "kind": "model.requested",
+        "payload": {
+          "context_policy": "isolated-v1",
+          "model": "qwen3:0.6b",
+          "provider": "ollama",
+          "round": 1
+        }
+      },
+      "terminal": {
+        "seq": 9,
+        "kind": "run.completed",
+        "payload": {
+          "round": 1,
+          "tool_calls": 0,
+          "usage": {
+            "input_tokens": 56,
+            "output_tokens": 186
+          }
+        }
+      }
+    },
+    {
+      "bot_id": "beta",
+      "bot_revision": 1,
+      "result": {
+        "text": "\n\nBETA-17"
+      },
+      "run_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2-run",
+      "session_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2-session",
+      "state": "run.completed",
+      "task_id": "c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2",
+      "model_requested": {
+        "seq": 2,
+        "kind": "model.requested",
+        "payload": {
+          "context_policy": "isolated-v1",
+          "model": "qwen3:0.6b",
+          "provider": "ollama",
+          "round": 1
+        }
+      },
+      "terminal": {
+        "seq": 9,
+        "kind": "run.completed",
+        "payload": {
+          "round": 1,
+          "tool_calls": 0,
+          "usage": {
+            "input_tokens": 56,
+            "output_tokens": 165
+          }
+        }
+      }
+    }
+  ],
+  "exact_delivered_tool_content_sha256": "a80f4a7b10dd5ff4357dbfd9912e487eb12a0e5f65cac2916e107e362450e80d",
+  "exact_delivered_tool_content": "{\"children\":[{\"bot_id\":\"alpha\",\"bot_revision\":1,\"result\":{\"text\":\"\\n\\nALPHA-42\"},\"run_id\":\"c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1-run\",\"session_id\":\"c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1-session\",\"state\":\"run.completed\",\"task_id\":\"c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-1\"},{\"bot_id\":\"beta\",\"bot_revision\":1,\"result\":{\"text\":\"\\n\\nBETA-17\"},\"run_id\":\"c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2-run\",\"session_id\":\"c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2-session\",\"state\":\"run.completed\",\"task_id\":\"c5a44484-a097-4f86-aa1f-d59b2bbc396f-child-2\"}]}"
+}

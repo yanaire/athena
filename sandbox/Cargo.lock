@@ -57,6 +57,7 @@ dependencies = [
  "libproc",
  "memory-stats",
  "rustix",
+ "tokio",
  "wasmtime",
  "wasmtime-wasi",
  "wiggle",

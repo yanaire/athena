@@ -68,7 +68,15 @@ export type Run = {
   readonly recovery?: { readonly requestId: string; readonly reconciliationAttemptId: string };
 };
 type EvidenceRevision={documentId:string;version:string;reviewId:string;paperRunId:string;reason:string;returnedAt:number};
-type ResearchFlow={evidenceRevisions?:EvidenceRevision[];planMode?:'coordinator';runId:string;input:string;fileIds:readonly string[];searchIds:string[];drafts:{heading:string;text:string}[];
+type StoredMissionTrial = {runId:string;version:string;trial:MissionTrial};
+type VerificationRequest = Context & {
+  id: string; missionId: string; targets: readonly ResearchTarget[]; question: string;
+  reviewId?: string; reviewer?: Context; verdict?: ResearchReview['verdict']; findings?: readonly string[];
+  correction?: { taskId: string; attemptId: string };
+};
+type ResearchInput = {id:string;projectId:string;sessionId:string;runId:string;reason:string;
+  answer?:string;decision?:'continue'|'finish'; answeredAt?:number};
+type ResearchFlow={verificationVersion?:1;deliverable?:'results'|'manuscript';requireReproduction?:boolean;evidenceRevisions?:EvidenceRevision[];planMode?:'coordinator';runId:string;input:string;fileIds:readonly string[];searchIds:string[];drafts:{heading:string;text:string}[];
   tables?:{artifactId:string;version:string;condition:string;count:number;rows:Record<string,string|number>[];path:string[]}[];
   inputs?:{sourceId:string;version:string;title:string}[];pages?:{sourceId:string;version:string;url:string;retrievedAt:string;claim:string;coverage:string}[];documentId?:string;handoff?:string;citations?:{sourceId:string;claim:string}[];error?:string};
 type StoredFile = FileReference & {
@@ -422,7 +430,30 @@ export class TaskManager implements AthenaTaskManager {
   #flow(runId:string) {return this.#storage.get<ResearchFlow>('research.flow:'+runId);}
   #saveFlow(flow:ResearchFlow){this.#storage.set('research.flow:'+flow.runId,flow);}
   #experimentMission(runId:string) {
-    return this.#storage.get<ExperimentMission>('experiment.mission:'+runId);
+    const study=this.#storage.get<ExperimentMission>('experiment.mission:'+runId);
+    if(study?.version){
+      const run=this.#storage.record<Run>('run',runId)!;
+      study.trials=this.#storage.records<StoredMissionTrial>('mission_trial',run.sessionId)
+        .filter(row=>row.runId===runId && row.version===study.version).map(row=>row.trial);
+    }
+    return study;
+  }
+
+  #archivedTrials(a:Context|Run,version?:string) {
+    const runId='runId' in a?a.runId:a.id;
+    return this.#storage.records<StoredMissionTrial>('mission_trial',a.sessionId)
+      .filter(row=>row.runId===runId && row.version!==version);
+  }
+
+  #saveExperimentMission(a:Context,study:ExperimentMission) {
+    const key='experiment.mission:'+a.runId;
+    if(!study.version){this.#storage.set(key,study);return;}
+    const conditions='experiment.contract:'+study.version;
+    if(!this.#storage.get(conditions))this.#storage.set(conditions,study.contract);
+    const trial=study.trials.at(-1);
+    if(trial)this.#storage.putRecord('mission_trial',{trial,projectId:a.projectId,sessionId:a.sessionId,runId:a.runId,
+      version:study.version,id:study.version+':'+trial.number});
+    this.#storage.set(key,{...study,trials:[]});
   }
 
   // Admission and its receipt share #dispatch's transaction. A restored parent
@@ -436,9 +467,10 @@ export class TaskManager implements AthenaTaskManager {
     }
     const reconnect = role==='experiment' && ref && ref.attemptId===trial.reconnectWorker && ref.coordinatorAttemptId!==a.id ? ref : undefined;
     if (!ref || reconnect || (role==='mission' && ref.attemptId===trial.rejectedPlanner)) {
-      const tasks = study.trials.flatMap(t => role==='mission' ? t.planners : t.worker ? [t.worker] : []);
+      const archived=study.version?this.#archivedTrials(a,study.version).map(row=>row.trial):[];
+      const tasks = [...archived,...study.trials].flatMap(t => role==='mission' ? t.planners : t.worker ? [t.worker] : []);
       const prior = tasks.at(-1);
-      const requestId = ['mission',study.missionId,trial.number,role,a.id,trial.planners.length].join(':');
+      const requestId = ['mission',study.missionId,study.version??'legacy',trial.number,role,a.id,trial.planners.length].join(':');
       if(reconnect){
         const receipts=this.#storage.records<ProcessRow>('process',a.sessionId).filter(p=>p.attemptId===reconnect.attemptId);
         const completed=this.#storage.records<ArtifactRow>('artifact',a.sessionId).filter(row=>row.attemptId===reconnect.attemptId);
@@ -459,11 +491,11 @@ export class TaskManager implements AthenaTaskManager {
           delete trial.reconnectWorker;
           trial.worker=receipt;
         }
-        this.#storage.set('experiment.mission:'+a.runId,study);
+        this.#saveExperimentMission(a,study);
       },!!prior && a.requestId.startsWith('resume:'),role,reconnect?.attemptId);
       ref={coordinatorAttemptId:a.id,taskId:accepted.taskId,attemptId:accepted.attemptId};
     }
-    if (pending(this.#child(a,ref.taskId).status)) await this.#wait(a,[ref.taskId],signal);
+    if (pending(this.#child(a,ref.taskId).status)) await this.#join(a,[ref.taskId],signal);
     signal.throwIfAborted();
     const result=this.#storage.record<Attempt>('attempt',ref.attemptId);
     if (!result || result.runId!==a.runId || result.taskId!==ref.taskId || result.workerRole!==role || pending(result.status))
@@ -492,31 +524,176 @@ export class TaskManager implements AthenaTaskManager {
     try { value=measuredMetric(bytes,contract.metricPath); }
     catch(error) {return {error:error instanceof Error?error.message:'The metric could not be read.',candidate:artifact};}
     const evidence=await this.#research.addEvidence(a,{
-      missionId:study.missionId,requestId:'mission-trial:'+study.missionId+':'+trial.number,
+      missionId:study.missionId,requestId:'mission-trial:'+study.missionId+':'+(study.version?study.version+':':'')+trial.number,
       title:'Experiment trial '+trial.number,summary:(contract.metricPath.join('.')||contract.resultFile)+' = '+value,
       fileIds:contract.fileIds,artifactIds:[row.id]
     },(ctx,t)=>{signal.throwIfAborted();return this.#researchTarget(ctx,t);});
     return {value,artifact,evidenceId:evidence.id};
   }
 
+  #verifications(ctx: Pick<Context, 'sessionId' | 'runId'> | Run) {
+    const runId='runId' in ctx?ctx.runId:ctx.id;
+    return this.#storage.records<VerificationRequest>('verification',ctx.sessionId).filter(row=>row.runId===runId);
+  }
+
+  async #requestVerification(a:Attempt,args:Readonly<Record<string,unknown>>,signal:AbortSignal) {
+    if(a.workerRole!=='experiment' || !this.#flow(a.runId)?.verificationVersion || !a.parentTaskId)
+      throw new ManagerError('VERIFICATION_DENIED','Only an assigned experiment worker can request result verification.');
+    this.#requireEnabled(a);
+    const missionId=text(args.missionId,'Mission');
+    const mission=this.#research.snapshot(a).missions.find(m=>m.id===missionId && m.runId===a.runId);
+    if(!mission)throw new ManagerError('VERIFICATION_DENIED','Use the assigned research mission.');
+    if(!Array.isArray(args.artifactIds) || !args.artifactIds.length || args.artifactIds.length>8 ||
+        new Set(args.artifactIds).size!==args.artifactIds.length)
+      throw new ManagerError('INVALID_INPUT','Select one to eight distinct published result IDs.');
+    const sourceId=this.#storage.get<string>('verification.source:'+a.id);
+    const producer=sourceId?this.#storage.record<Attempt>('attempt',sourceId):a;
+    if(!producer || producer.taskId!==a.taskId || producer.runId!==a.runId)
+      throw new ManagerError('VERIFICATION_DENIED','The saved experiment is outside this task.');
+    const adaptive=this.#experimentMission(a.runId);
+    if(adaptive && (adaptive.missionId!==missionId || args.artifactIds.length!==1 ||
+        this.#storage.record<ArtifactRow>('artifact',String(args.artifactIds[0]))?.file.name!==adaptive.contract.resultFile))
+      throw new ManagerError('VERIFICATION_DENIED','Submit the designated measurement result for this trial.');
+    const question=args.question===undefined?mission.objective:bounded(args.question,'Review question',4096);
+    const artifacts=[];
+    for(const id of [...args.artifactIds].sort()){
+      const target=await this.#researchTarget(a,{kind:'artifact',id:text(id,'Artifact ID')});
+      if(target.attemptId!==producer.id || target.taskId!==a.taskId)
+        throw new ManagerError('VERIFICATION_DENIED','Submit only results published by this experiment attempt.');
+      artifacts.push(target);
+    }
+    const ids=new Set(artifacts.flatMap(target=>target.inputVersions??[]).map(v=>v.id));
+    if(adaptive?.missionId===missionId)for(const id of adaptive.contract.fileIds)ids.add(id);
+    const files=await Promise.all(a.fileIds.filter(id=>ids.has(id)).map(id=>this.#researchTarget(a,{kind:'file',id})));
+    return this.#saveVerification(producer,missionId,[...files,...artifacts],question,signal);
+  }
+
+  #saveVerification(a:Attempt,missionId:string,targets:readonly ResearchTarget[],question:string,signal:AbortSignal) {
+    const id=hash(canonical([a.runId,a.taskId,missionId,targets.map(({id,version,sha256})=>[id,version,sha256]).sort()]));
+    const previous=this.#storage.record<VerificationRequest>('verification',id);
+    if(previous)return {verificationId:id,status:previous.verdict??(previous.reviewer?'reviewing':'queued')};
+    signal.throwIfAborted();
+    if(this.#verifications(a).some(row=>row.attemptId===a.id))
+      throw new ManagerError('VERIFICATION_DENIED','This experiment attempt already submitted a result package.');
+    if(this.#storage.record<Run>('run',a.runId)?.cancellationRequested)
+      throw new ManagerError('RUN_CANCELLED','Research was stopped.');
+    this.#commit(()=>{
+      this.#storage.putRecord('verification',{...context(a),id,missionId,targets,question} satisfies VerificationRequest);
+      this.#journal.event(a,'verification_requested','Experiment result submitted for independent verification.');
+    });
+    return {verificationId:id,status:'queued'};
+  }
+
+  async #collectVerification(a:Attempt,producer:Attempt,missionId:string,artifactIds:readonly string[],signal:AbortSignal) {
+    const saved=()=>this.#verifications(a).find(item=>item.attemptId===producer.id && item.missionId===missionId);
+    const existing=saved();
+    if(existing)return existing;
+    const prior=this.#storage.get<string>('verification.collect:'+producer.id);
+    const then=prior?this.#storage.record<Attempt>('attempt',prior):undefined;
+    const requestId='verification-request:'+producer.id+(then?.status==='paused'?':'+then.id:'');
+    const receipt=await this.#dispatch(a,'send_to_agent',requestId,{taskId:producer.taskId,requestId,fileIds:producer.fileIds,
+      artifactIds,
+      message:'Submit the saved result for independent verification with request_verification. Use missionId '+missionId+
+        ' and artifactIds '+JSON.stringify(artifactIds)+'. The measurement is already saved. Finish the turn after receiving its receipt.',
+    },signal,next=>{
+      this.#storage.set('verification.source:'+next.id,producer.id);
+      this.#storage.set('verification.collect:'+producer.id,next.id);
+    },true,'experiment',undefined,{recoverReservation:true});
+    await this.#join(a,[receipt.taskId],signal);
+    return saved();
+  }
+
+  async #verificationSlot(a:Attempt) {
+    const last=this.#verifications(a).findLast(item=>item.reviewer)?.reviewer;
+    if(!last)return;
+    const task=this.#child(a,last.taskId);
+    if(pending(task.status))throw new ManagerError('VERIFICATION_BUSY','Wait for the current independent review.');
+    await this.#turns.get(task.attemptId)?.finished;
+    const runtime=this.#registry.get(task.agentSessionId);
+    if(runtime){this.#registry.delete(task.agentSessionId);runtime.close();}
+    return task.id;
+  }
+
+  async #settleVerification(a:Attempt,request:VerificationRequest,signal:AbortSignal,evidenceId?:string) {
+    let saved=this.#storage.record<VerificationRequest>('verification',request.id)!;
+    if(saved.verdict)return saved;
+    const resolver=async (ctx:Context,target:{kind:'file'|'artifact';id:string})=>{
+      signal.throwIfAborted();
+      const current=await this.#researchTarget(ctx,target);
+      const expected=saved.targets.find(entry=>entry.id===target.id && entry.kind===target.kind);
+      if(!expected || current.version!==expected.version || current.sha256!==expected.sha256)
+        throw new ManagerError('EVIDENCE_CHANGED','The verification input changed after submission.');
+      return current;
+    };
+    const previous=saved.reviewer ? this.#storage.record<Attempt>('attempt',saved.reviewer.attemptId):undefined;
+        const userDecision=this.#researchInput(a);
+    if(!previous || previous.status==='paused' ||
+        (previous.status==='failed' && (userDecision?.answeredAt??0)>(previous.endedAt??0))){
+      const fileIds=saved.targets.filter(target=>target.kind==='file').map(target=>target.id);
+      const artifactIds=saved.targets.filter(target=>target.kind==='artifact').map(target=>target.id);
+      const evidence=evidenceId ?? (await this.#research.addEvidence(a,{missionId:saved.missionId,title:'Published experiment result',
+        fileIds,artifactIds,requestId:'verification-evidence:'+saved.id},resolver)).id;
+      const requestId='verification:'+saved.id+':'+(previous?.id??'initial');
+      const review=await this.#research.prepareReview(a,{missionId:saved.missionId,evidenceIds:[evidence],
+        question:saved.question,requestId},resolver);
+      const slot=await this.#verificationSlot(a);
+      const prompt=this.#reviewPrompt(review);
+      const dispatch=slot?{taskId:slot,message:prompt}:{title:'Verify experiment results',prompt};
+      await this.#dispatch(a,slot?'send_to_agent':'spawn_agent',requestId,{...dispatch,fileIds,artifactIds,requestId},signal,next=>{
+        this.#research.registerReviewer(a,review.id,next);
+        this.#storage.putRecord('verification',{...saved,reviewId:review.id,reviewer:context(next)});
+      },true,'verification',undefined,{freshSession:true});
+      saved=this.#storage.record<VerificationRequest>('verification',saved.id)!;
+    }
+    if(!saved.reviewer || !saved.reviewId)
+      throw new ManagerError('VERIFICATION_INCOMPLETE','The independent verification could not be scheduled.');
+    if(pending(this.#storage.record<Attempt>('attempt',saved.reviewer.attemptId)?.status??'paused'))
+      await this.#join(a,[saved.reviewer.taskId],signal);
+    signal.throwIfAborted();
+    const settled=this.#research.snapshot(a).reviews.find(r=>r.id===saved.reviewId);
+    if(settled?.state!=='completed' || settled.executionStatus!=='succeeded' || !settled.verdict)
+      throw new ManagerError('VERIFICATION_INCOMPLETE','The verification worker did not complete a structured review.');
+    const completed={...saved,verdict:settled.verdict,findings:settled.findings??[]};
+    this.#commit(()=>{
+      this.#storage.putRecord('verification',completed);
+      this.#journal.event(saved,'verification_returned',settled.verdict!.replaceAll('_',' '));
+    });
+    return completed;
+  }
+
   async #runExperimentMission(a:Attempt,args:Readonly<Record<string,unknown>>,signal:AbortSignal) {
     this.#requireEnabled(a);
-    this.#requireCoordinatorWrites(a);
     const mission = this.#research.snapshot(a).missions.find(m => m.runId===a.runId && m.id===args.missionId);
     if (!mission || a.parentTaskId || !this.#flow(a.runId) || this.#storage.get('paper.run:'+a.runId))
       throw new ManagerError('MISSION_DENIED','Choose a saved plan in the current research run.');
     const saved = this.#experimentMission(a.runId);
-    const contract = args.contract===undefined && saved ? saved.contract : experimentContract(args.contract,a.fileIds);
-    if (saved && (saved.missionId!==mission.id || canonical(saved.contract)!==canonical(contract)))
+    const question=this.#researchInput(a);
+    if(args.contract===undefined && saved?.missionId===mission.id && question && question.answer===undefined)
+      return {...saved,trials:saved.version?saved.trials.slice(-32):saved.trials,...missionProgress(saved)};
+    this.#requireCoordinatorWrites(a);
+    const continuous=!!this.#flow(a.runId)?.verificationVersion;
+    const contract = args.contract===undefined && saved ? saved.contract : experimentContract(args.contract,a.fileIds,continuous);
+    const input=question;
+    const decision=continuous && input?.decision==='continue' && input.id!==saved?.userDecisionId?input:undefined;
+    const revised=!!saved && (saved.missionId!==mission.id || canonical(saved.contract)!==canonical(contract));
+    if(revised && (!decision || !['stopped','blocked','reached'].includes(saved.status)))
       throw new ManagerError('MISSION_CONFLICT','This run already has a frozen experiment contract.');
     const binding=contract.measurementTool;
     if (binding && !this.#runExtensions(a).servers.some(s=>s.id===binding.serverId && s.verification.tools.some(t=>t.name===binding.tool)))
       throw new ManagerError('MISSION_INPUT','The measurement tool must be enabled and verified for this run.');
-    const study:ExperimentMission = saved ?? {missionId:mission.id,contract,status:'running',trials:[]};
-    const key = 'experiment.mission:'+a.runId;
-    const store = () => this.#storage.set(key,study);
+    const study:ExperimentMission = (!revised && saved) || {
+      missionId:mission.id,contract,status:'running',trials:[],...(continuous?{version:randomUUID()}:{})};
+    if(decision){
+      study.userDecisionId=decision.id;
+      if(study.status==='stopped'){
+        const last=study.trials.at(-1);
+        if(last?.decision?.action==='stop')last.outcome={error:last.decision.reason};
+        study.status='running';
+      }
+    }
+    const store = () => this.#saveExperimentMission(a,study);
     const checkpoint = () => this.#commit(store);
-    const report = () => ({...study,...missionProgress(study)});
+    const report = () => ({...study,trials:continuous?study.trials.slice(-32):study.trials,...missionProgress(study)});
     if (study.status!=='running' && study.status!=='blocked') return report();
     if (study.status==='blocked' && a.id===study.blockedAttempt) return report();
     study.status='running';
@@ -530,16 +707,38 @@ export class TaskManager implements AthenaTaskManager {
         signal.throwIfAborted();
         this.#requireEnabled(a);
         let trial=study.trials.at(-1);
+        if(trial?.outcome && 'value' in trial.outcome && continuous && !trial.verification){
+          const outcome=trial.outcome;
+          let request=this.#verifications(a).find(entry=>entry.missionId===mission.id &&
+            entry.attemptId===outcome.artifact.attemptId &&
+            entry.targets.filter(target=>target.kind==='artifact').length===1 &&
+            entry.targets.some(target=>target.id===outcome.artifact.id && target.version===outcome.artifact.version));
+          if(!request){
+            const producer=this.#storage.record<Attempt>('attempt',outcome.artifact.attemptId!);
+            if(!producer)throw new ManagerError('MISSION_RECEIPT','The result has no recorded producer.');
+            request=await this.#collectVerification(a,producer,mission.id,[outcome.artifact.id],signal);
+            if(!request){
+              study.status='blocked';study.reason='The experiment worker did not submit the saved measurement for verification.';
+              checkpoint();
+              this.#askResearch(a,study.reason);
+              break;
+            }
+          }
+          const review=await this.#settleVerification(a,request,signal,outcome.evidenceId);
+          trial.verification={reviewId:review.reviewId!,verdict:review.verdict!,findings:review.findings??[]};
+          checkpoint();
+        }
         if (!trial || trial.outcome) {
           if (missionProgress(study).reached) {study.status='reached';break;}
-          if (study.trials.length>=contract.maxTrials) {study.status='exhausted';study.reason='The fixed trial budget was used.';break;}
+          if (contract.maxTrials!==undefined && study.trials.length>=contract.maxTrials) {study.status='exhausted';study.reason='The fixed trial budget was used.';break;}
           trial={number:study.trials.length+1,planners:[]};
           study.trials.push(trial);
           checkpoint();
         }
         const previous=study.trials.slice(0,-1);
         if (!trial.decision) {
-          const prompt=missionPlannerPrompt(mission,contract,previous)+(trial.rejectedPlanner && repairHint?'\nCorrect the previous decision: '+repairHint:'');
+          const prompt=missionPlannerPrompt(mission,contract,previous)+(trial.rejectedPlanner && repairHint?'\nCorrect the previous decision: '+repairHint:'')+
+            (input?.decision==='continue'?'\nUser decision for this research: '+input.answer:'');
           const planner=await this.#missionChild(a,study,trial,'mission',prompt,[],signal);
           if (planner.status==='cancelled') {study.status='stopped';study.reason='The mission planner was stopped.';break;}
           if (planner.status!=='succeeded') {
@@ -551,11 +750,17 @@ export class TaskManager implements AthenaTaskManager {
           checkpoint();
         }
         const decision=trial.decision;
-        if (decision.action==='stop') {study.status='stopped';study.reason=decision.reason;break;}
+        if (decision.action==='stop') {
+          study.status='stopped';study.reason=decision.reason;
+          if(continuous){checkpoint();this.#askResearch(a,decision.reason);}
+          break;
+        }
         const base=previous.find(t=>t.number===decision.parentTrial)?.outcome;
         const grants=base && 'artifact' in base ? [base.artifact.id] : [];
         const worker=await this.#missionChild(a,study,trial,'experiment','Execute the assigned experiment using the available tools.\nContract: '+
           JSON.stringify(contract)+'\nExperiment instruction: '+decision.instruction+
+          (continuous && previous.at(-1)?.verification?.findings.length?'\nPrevious verification findings: '+
+            JSON.stringify(previous.at(-1)?.verification?.findings).slice(0,4096):'')+
           '\nPublish the actual output using the agreed measurement method. Report any failure or concern about the method in your final response.',grants,signal);
         if (worker.status==='cancelled' && !(a.requestId.startsWith('resume:') && trial.worker?.coordinatorAttemptId!==a.id)) {study.status='stopped';study.reason='The experiment worker was stopped.';break;}
         const note=worker.result??worker.error;
@@ -598,6 +803,8 @@ export class TaskManager implements AthenaTaskManager {
     this.#requireCoordinatorWrites(a);this.#requireEnabled(a);
     const flow=this.#flow(a.runId);
     if(a.parentTaskId||!flow)throw new ManagerError('FLOW_DENIED','This tool requires a research project request.');
+    if(flow.verificationVersion && flow.deliverable==='results')
+      throw new ManagerError('FLOW_DENIED','The saved research plan requests results. Record a user-requested manuscript deliverable in the plan first.');
     const fingerprint=hash(canonical(args));
     if(flow.documentId){
       if(flow.handoff!==fingerprint)throw new ManagerError('REQUEST_ID_CONFLICT','A different handoff was already saved.');
@@ -618,6 +825,14 @@ export class TaskManager implements AthenaTaskManager {
     const layout=attached?readTemplate(this.#upload(a,attached.id).bytes.toString('utf8')):undefined;
     const style=layout?.style??template(args.template),outline=headings(args.outline);
     const artifactIds=args.artifactIds;
+    if(flow.verificationVersion && Array.isArray(artifactIds)){
+      const handoffs=this.#verifications(a);
+      for(const id of artifactIds){
+        const request=handoffs.findLast(item=>item.targets.some(target=>target.kind==='artifact' && target.id===id));
+        if(request && request.verdict!=='supported')
+          throw new ManagerError('REVIEW_REQUIRED','The selected experiment result needs successful bot verification.');
+      }
+    }
     if(!Array.isArray(artifactIds)||!artifactIds.length||artifactIds.length>8)throw Error('Select one to eight reviewed experiment outputs.');
     const evidence=[];
     const tables:NonNullable<NonNullable<Paper['workflow']>['tables']>=[];
@@ -675,7 +890,7 @@ export class TaskManager implements AthenaTaskManager {
     })))throw new ManagerError('NEW_EVIDENCE_REQUIRED','The manuscript review requires a newly collected and independently reviewed result for the missing evidence.');
     const d=this.#papers.create(a.projectId,{title:args.title,goal:flow.input.slice(0,4096),outline,evidence},
       {runId:a.runId,sessionId:a.sessionId,reviewId:review.id,template:style,tables,...(layout&&attached?{layout:{preamble:layout.preamble,name:attached.name,version:attached.versionId!}}:{}),references:[...pageRefs,...doiRefs,...retained]},
-      doc=>this.#saveFlow({...this.#flow(a.runId)!,documentId:doc.id,handoff:fingerprint,citations:[...citations,...retained.map(r=>({sourceId:r.sourceId,claim:r.claim}))],inputs}));
+      doc=>this.#saveFlow({...this.#flow(a.runId)!,documentId:doc.id,deliverable:'manuscript',handoff:fingerprint,citations:[...citations,...retained.map(r=>({sourceId:r.sourceId,claim:r.claim}))],inputs}));
     this.#commit(()=>this.#journal.event(a,'research_handoff','Pinned experiment sources for manuscript.'));
     return {documentId:d.id,sources:evidence};
   }
@@ -698,6 +913,54 @@ export class TaskManager implements AthenaTaskManager {
     const workflow=document && this.#papers.paper(run.projectId,document).workflow;
     if(workflow && workflow.sessionId===run.sessionId)return this.#storage.record<Run>('run',workflow.runId);
   }
+  #researchInput(root:Run | Pick<Context,'sessionId'|'runId'>) {
+    const runId='runId' in root?root.runId:root.id;
+    return this.#storage.records<ResearchInput>('research_input',root.sessionId).findLast(item=>item.runId===runId);
+  }
+
+  #askResearch(a:Run | Context,reason:string) {
+    const runId='runId' in a?a.runId:a.id;
+    const state=this.#autonomy(runId);
+    const question=this.#researchInput(a);
+    if(!state || !autonomous(state) || (question && question.answer===undefined))return;
+    this.#commit(()=>{
+      this.#storage.putRecord('research_input',{id:randomUUID(),projectId:a.projectId,sessionId:a.sessionId,runId,
+        reason:reason.trim().slice(0,6000)||'No different method is available under the current research plan.'} satisfies ResearchInput);
+      this.#saveAutonomy(runId,{...state,state:'blocked',reason:'A research decision is needed in the conversation.',nextAttemptAt:undefined});
+    });
+  }
+
+  #answerResearch(project:string,session:string,args:Record<string,unknown>) {
+    const run=this.#storage.record<Run>('run',text(args.runId,'Research run'));
+    const id=text(args.questionId,'Question');
+    const question=this.#storage.record<ResearchInput>('research_input',id);
+    if(!run || run.projectId!==project || run.sessionId!==session || session!==this.#active ||
+        !question || question.runId!==run.id)
+      throw new ManagerError('CHECKPOINT_UNAVAILABLE','Open the research conversation that owns this question.');
+    if(args.decision!=='continue' && args.decision!=='finish')throw new ManagerError('INVALID_INPUT','Choose a research decision.');
+    const decision=args.decision;
+    const answer=decision==='finish'?'Finish with the verified results available.':bounded(args.answer,'Research reply',8000);
+    if(question.answer!==undefined){
+      if(question.answer!==answer || question.decision!==decision)throw new ManagerError('REQUEST_ID_CONFLICT','This question already has a different answer.');
+      return {accepted:true,questionId:id};
+    }
+    const latest=this.#currentRun(session);
+    const state=this.#autonomy(run.id);
+    if(!state || state.state!=='blocked' || !latest || this.#origin(latest)?.id!==run.id ||
+        this.#researchInput(run)?.id!==id || pending(latest.status))
+      throw new ManagerError('CHECKPOINT_UNAVAILABLE','Wait for the research to reach this checkpoint.');
+    this.#commit(()=>{
+      this.#storage.putRecord('research_input',{...question,answer,decision,answeredAt:Date.now()});
+      if(decision==='finish'){
+        this.#saveAutonomy(run.id,{...state,state:'completed',reason:'The user accepted the verified results available.'});
+      }else{
+        this.#saveAutonomy(run.id,{...state,state:'recovering',reason:'Continuing with the user’s research decision.',nextAttemptAt:undefined,checkpoint:undefined});
+      }
+    });
+    this.#wakeResearch();
+    return {accepted:true,questionId:id};
+  }
+
   #wakeResearch() {
     if(this.#closed || !this.#ready || this.#continuing)return;
     clearTimeout(this.#continuationTimer);
@@ -721,6 +984,32 @@ export class TaskManager implements AthenaTaskManager {
       });
     },delay).unref();
   }
+  #resultsComplete(run:Run) {
+    const study=this.#experimentMission(run.id);
+    if(study)return study.status==='reached' && missionProgress(study).reached;
+    const byTask=new Map(this.#verifications(run).map(item=>[item.taskId,item.verdict]));
+    if(byTask.size && [...byTask.values()].some(verdict=>verdict!=='supported'))return false;
+    const review=this.#research.snapshot(run).reviews.findLast(item=>item.requestedBy.runId===run.id);
+    return review?.verdict==='supported' && review.executionStatus==='succeeded';
+  }
+
+  #progressFingerprint(root:Run) {
+    const board=this.#research.snapshot(root);
+    const study=this.#experimentMission(root.id);
+    const artifacts=this.#storage.records<ArtifactRow>('artifact',root.sessionId)
+      .filter(item=>item.runId===root.id);
+    const linked=this.#flow(root.id)?.documentId;
+    const paper=linked?this.#papers.paper(root.projectId,linked):undefined;
+    const edition=paper?.versions.at(-1);
+    const current=paper && edition?this.#papers.version(root.projectId,paper.id,edition):undefined;
+    return hash(canonical({contract:study?.version,
+      trials:study?.trials.map(trial=>[trial.decision,trial.outcome,trial.verification]),
+      results:[...new Set(artifacts.map(item=>item.file.sha256))].sort(),
+      paper:current && [current.sha256,current.assessment?.verdict,current.compilation?.state],
+      reviews:[...new Set(board.reviews.filter(review=>review.requestedBy.runId===root.id)
+        .map(review=>canonical([review.verdict,review.targets.map(target=>target.sha256)])))].sort()}));
+  }
+
   async #advanceResearch(root:Run,latest:Run) {
     const initial=this.#autonomy(root.id);
     if(!initial || !autonomous(initial))return;
@@ -738,19 +1027,29 @@ export class TaskManager implements AthenaTaskManager {
       const nextAttemptAt=wait?Date.now()+Math.min(60000,1000*2**Math.min(6,failures-1)):undefined;
       this.#commit(()=>this.#saveAutonomy(root.id,{...initial,state,reason,failures,nextAttemptAt,uncertainProcessIds}));
     };
+    const managed=this.#flow(root.id)?.verificationVersion;
+    const checkpoint=managed?this.#progressFingerprint(root):undefined;
     let reason='The coordinator is assigning unfinished work from the saved plan.';
     const recordAdmission=(count:boolean)=>{
       if(!ownsCheckpoint())throw new ManagerError('CHECKPOINT_UNAVAILABLE','The research checkpoint changed.');
-      this.#saveAutonomy(root.id,{...initial,state:'recovering',reason,attempts:initial.attempts+Number(count),failures:0,nextAttemptAt:undefined});
+      this.#saveAutonomy(root.id,{...initial,state:'recovering',reason,attempts:initial.attempts+Number(count),checkpoint,failures:0,nextAttemptAt:undefined});
     };
     try {
       if(latest.cancellationRequested || latest.status==='cancelled'){
         update('stopped','Research stopped. The saved results are available.');return;
       }
       const flow=this.#flow(root.id)!;
+      const study=this.#experimentMission(root.id);
+      const input=this.#researchInput(root);
+      if(managed && study?.status==='stopped' && input?.decision!=='continue'){
+        this.#askResearch(root,study.reason??'The planner found no further method in the current protocol.');return;
+      }
       const paper=flow.documentId?this.#papers.paper(root.projectId,flow.documentId):undefined;
       const writing=paper?.runs.findLast(r=>r.mode==='write' && r.context.sessionId===root.sessionId);
       const decision=paper&&writing?await this.#papers.recovery(paper,writing):undefined;
+      if(managed && !paper && flow.deliverable!=='manuscript' && latest.status==='succeeded' && this.#resultsComplete(root)){
+        update('completed','The independently verified research results are complete.');return;
+      }
       if(decision?.action==='complete'){
         update('completed','The independently approved manuscript has a compiled PDF.');return;
       }
@@ -758,7 +1057,7 @@ export class TaskManager implements AthenaTaskManager {
         update(decision.poll?'waiting':'blocked',decision.reason,decision.poll);return;
       }
       const handoff=paper && !writing && latest.id===root.id;
-      if(!handoff && initial.attempts>=initial.limit){
+      if(!handoff && initial.limit!==undefined && initial.attempts>=initial.limit){
         update('blocked','The automatic recovery limit was reached. Inspect the latest findings and resume the saved checkpoint to authorize further work.');return;
       }
       if(!this.#executionEnabled(root.projectId)){
@@ -784,6 +1083,10 @@ export class TaskManager implements AthenaTaskManager {
         }
       }
       if(!ownsCheckpoint())return;
+      if(managed && checkpoint===initial.checkpoint && !handoff && latest.status!=='paused'){
+        this.#askResearch(root,'The saved work did not identify another method for the unmet research criteria.');
+        return;
+      }
       const admit=()=>recordAdmission(true);
       if(handoff){
         reason='The verified experiment is ready for manuscript writing.';
@@ -802,7 +1105,7 @@ export class TaskManager implements AthenaTaskManager {
     }catch(error){
       if(!ownsCheckpoint())return;
       if(error instanceof ManagerError && ['RUN_BUSY','SESSION_BUSY','SESSION_MISMATCH'].includes(error.code))return;
-      const transient=isTransientExternalConnectionError(error) && (initial.failures??0)<initial.limit;
+      const transient=isTransientExternalConnectionError(error) && (initial.limit===undefined || (initial.failures??0)<initial.limit);
       update(transient?'waiting':'blocked',error instanceof Error?error.message:'Could not resume the research checkpoint.',transient);
     }
   }
@@ -816,6 +1119,9 @@ export class TaskManager implements AthenaTaskManager {
     const latest=this.#currentRun(root.sessionId),task=latest && this.#storage.record<TaskRow>('task',latest.taskId);
     if(!latest || !task || this.#origin(latest)?.id!==id || task.attemptId!==expected || pending(latest.status))
       throw new ManagerError('CHECKPOINT_UNAVAILABLE','The checkpoint changed. Refresh research progress.');
+    const question=this.#researchInput(root);
+    if(question && question.answer===undefined)
+      throw new ManagerError('CHECKPOINT_UNAVAILABLE','Answer the outstanding research question in the conversation.');
     const observed=this.#autonomy(id);
     const confirmed=this.#storage.get<string[]>('research.confirmed:'+id)??[];
     const processes=this.#storage.records<ProcessRow>('process',root.sessionId).filter(r=>r.runId===latest.id);
@@ -826,7 +1132,7 @@ export class TaskManager implements AthenaTaskManager {
       if(this.#closed || this.#active!==root.sessionId || this.#currentRun(root.sessionId)?.id!==latest.id ||
         this.#storage.record<TaskRow>('task',latest.taskId)?.attemptId!==expected || canonical(this.#autonomy(id))!==canonical(observed))
         throw new ManagerError('CHECKPOINT_UNAVAILABLE','Research changed before the manual resume was admitted.');
-      this.#saveAutonomy(id,newAutonomy());
+      this.#saveAutonomy(id,newAutonomy(!!flow.verificationVersion));
       this.#storage.set(key,receipt);
       if(uncertainProcessIds)this.#storage.set('research.confirmed:'+id,[...confirmed,...uncertainProcessIds]);
     };
@@ -921,7 +1227,9 @@ export class TaskManager implements AthenaTaskManager {
       for(const server of extensions.servers)await this.#externalToken(server.verification.credentialRef);
       const pin=run.model?.profileId&&this.#models?await this.#models.pin(run.model):undefined;
       const runtime=await this.#retryRuntime({...session,sessionId:session.id,role:'parent'},run.model,pin,true,extensions);
-      const prompt=paperRun?'Manuscript write request. Resume the saved manuscript checkpoints with compose_manuscript({}).':
+      const reply=this.#researchInput(flowRun);
+      const prompt=paperRun?'Manuscript write request. Resume the saved manuscript checkpoints with compose_manuscript({}).'+
+        (reply?.decision==='continue'?'\nUser decision: '+reply.answer:''):
         this.#experimentRecoveryPrompt(flow,previous);
       const next={...this.#attempt(context(previous),'resume:'+expected,prompt,previous.fileIds,run.model??undefined),researchContinuation:true as const,
         ...(previous.explicitSkillIds?{explicitSkillIds:previous.explicitSkillIds}:{})};
@@ -950,6 +1258,7 @@ export class TaskManager implements AthenaTaskManager {
     const held=this.#children(previous).map(t=>({taskId:t.id,title:t.title,status:t.status,artifactIds:t.artifactIds}));
     const evidence=board.evidence.filter(e=>e.createdBy.runId===flow.runId).map(e=>({id:e.id,missionId:e.missionId,title:e.title}));
     const rejectedPaper=flow.evidenceRevisions?.at(-1);
+    const userDecision=this.#researchInput(previous);
     return [
       'Continue this research request from the stored checkpoints. Use get_research_board and list_tasks to inspect the complete original request, plan, evidence, tool receipts and independent reviews.',
       mission?'Use the existing plan '+mission.id+' and its acceptance criteria.':'Create the missing plan with plan_research.',
@@ -959,6 +1268,9 @@ export class TaskManager implements AthenaTaskManager {
       rejectedPaper?'Manuscript '+rejectedPaper.version+' requires new evidence. Review '+rejectedPaper.reviewId+': '+rejectedPaper.reason:'',
       'Resolve each outstanding finding by collecting or correcting the missing evidence, then request fresh independent review of the exact results against the original goal. Use a supported review for prepare_research_paper. Perform the work now within the authorized scope.',
       'Original request: '+flow.input.slice(0,8000),
+      userDecision?.decision==='continue'?'User decision for this checkpoint: '+userDecision.answer:'',
+      userDecision?.decision==='continue' && adaptive?
+        'If the user changed the goal or protocol, submit the updated adaptive contract. Otherwise resume under the existing contract.':'',
       'Saved evidence: '+JSON.stringify(evidence.slice(-32)).slice(0,4000),
       'Existing tasks: '+JSON.stringify(held).slice(0,8000),
     ].filter(Boolean).join('\n');
@@ -1062,21 +1374,32 @@ export class TaskManager implements AthenaTaskManager {
       phase('LaTeX',version?.compilation?.state==='succeeded'?'Succeeded':version?.compilation?.state==='stopped'?'Stopped':version?.compilation?states(version.compilation.state):'Planned',written?.taskId,version?.compilation?.error)
     ];
     const control=this.#autonomy(run.id);
+    const question=isLatest && control?.state!=='stopped'?this.#researchInput(run):undefined;
     const autonomy=control && (!isLatest && autonomous(control)
       ? {...control,state:'stopped',reason:'A newer request owns this conversation.',canStop:false,nextAttemptAt:undefined}
-      : {...control,canStop:isLatest && autonomous(control)});
+      : {...control,canStop:isLatest && (autonomous(control) || control.state==='blocked' && !!question && question.answer===undefined)});
     const editionMatches=!writing||(current??null)===(writing.versions.at(-1)??writing.baseVersion);
-    const canResume=!pending(latest.status) && isLatest && editionMatches && (control?.state==='blocked' ||
+    const researchQuestion=question && {id:question.id,runId:question.runId,reason:question.reason,answer:question.answer,
+      canAnswer:!pending(latest.status) && control?.state==='blocked' && question.answer===undefined,
+      best:study?missionProgress(study).best:undefined,
+      methods:study?.trials.filter(t=>t.decision?.action==='experiment').slice(-12)
+        .map(t=>t.decision?.action==='experiment'?t.decision.instruction:'')};
+    const canResume=control?.state!=='completed' && !(question && question.answer===undefined) &&
+      !pending(latest.status) && isLatest && editionMatches && (control?.state==='blocked' ||
       !paper || !writing || unfinishedRevision || version?.assessment?.verdict==='insufficient_evidence' ||
       !version?.assessment && writing.stage!=='insufficient_evidence' || writing.stage==='failed' && version?.review.status!=='approved');
     return {autonomy,revisionRecovery,evidenceRevisions:flow.evidenceRevisions,history:history.map(r=>({runId:r.id,title:r.title})),checkpoint,runId:run.id,model:run.model,documentId:paper?.id,manuscriptRunId:writing?.id,version:current,
+      researchQuestion,
+      previousExperiments:this.#archivedTrials(run,study?.version).map(row=>({...row.trial,conditionVersion:row.version,
+        contract:this.#storage.get<ExperimentMission['contract']>('experiment.contract:'+row.version)})),
+      verifications:this.#verifications(run).map(item=>this.#verificationView(item)),
       plan:mission && {missionId:mission.id, objective:mission.objective, stages:mission.stages, acceptanceCriteria:mission.acceptanceCriteria,
         coordinatorModel:flow.planMode ? run.model?.modelId : undefined},
       liveDraft:draft && (!current||drafting && pending(drafting.status))?{...draft,active:!!drafting && pending(drafting.status)}:undefined,
       compilationReceipt:version?.compilation?.pdf?.id,
       sectionBriefs:paper && writing && (current??null)===(writing.versions.at(-1)??writing.baseVersion)?this.#papers.sectionPlan(paper,writing):undefined,
       experimentMission:study?{...study,...missionProgress(study)}:undefined,
-      tables:flow.tables??[],stages,sections:writing?.sections.length?writing.sections:flow.drafts,artifacts:artifacts.map(f=>({...artifactRef(f.file),taskId:f.taskId,inputs:f.evidence})),
+      tables:flow.tables??[],stages:flow.deliverable==='results'&&!paper?stages.slice(0,4):stages,sections:writing?.sections.length?writing.sections:flow.drafts,artifacts:artifacts.map(f=>({...artifactRef(f.file),taskId:f.taskId,inputs:f.evidence})),
       sources:version?.links.map(link=>{
         const passage={quote:link.quote,locator:link.locator};
         const pinned=version.evidence.find(ref=>ref.sourceId===link.sourceId);
@@ -1118,6 +1441,7 @@ export class TaskManager implements AthenaTaskManager {
       return this.#searchAndSave(project,session,search.id,this.#shutdown.signal);
     }
     if(method==='researchFlow')return this.#flowReport(project,text(args.sessionId,'Conversation'),args.runId);
+    if(method==='answerResearch')return this.#answerResearch(project,text(args.sessionId,'Conversation'),args);
     if(method==='researchTableInputs'){
       const session=text(args.sessionId,'Conversation'),run=this.#storage.record<Run>('run',text(args.runId,'Research run'));
       if(!run||session!==this.#active||run.projectId!==project||run.sessionId!==session)throw new ManagerError('EVIDENCE_DENIED','Open the owning research conversation.');
@@ -1275,6 +1599,7 @@ export class TaskManager implements AthenaTaskManager {
     const paperRun=run(),sourceFileIds=paperRun.uploads.map(u=>u.fileId);
     const contextFileIds=paperRun.contextFileIds??[];
     const userBrief=doc.workflow?.sessionId===a.sessionId?upstream?.input??doc.goal:doc.goal;
+    const choice=doc.workflow?this.#researchInput({runId:doc.workflow.runId,sessionId:a.sessionId}):undefined;
     const userContext='User-provided research brief (scope and requirements only; substantive claims require independent evidence): '+
       (JSON.stringify(userBrief).length>2048 && contextFileIds.length?'read the granted user-research-brief.txt file(s).':JSON.stringify(userBrief).slice(0,2048));
     const revisionContext=paperRun.revisionReviewId?
@@ -1312,7 +1637,11 @@ export class TaskManager implements AthenaTaskManager {
         const d=current();d.runs.find(r=>r.id===a.runId)!.attempts.push({role,taskId:next.taskId,attemptId:next.id});this.#papers.put(d);
       },!!prior||!!previous&&a.requestId.startsWith('resume:'),role==='Plan manuscript evidence'&&separatePlanner?'literature':role==='Draft sections'||role==='Plan manuscript evidence'?'writer':'editor');
       const joined=await this.#wait(a,[task.taskId],signal);signal.throwIfAborted();
-      const row=joined.tasks[0];if(!row||row.status!=='succeeded')throw new ManagerError('PAPER_CHILD_FAILED',role+' did not succeed.');
+      const row=joined.tasks[0];
+      if(!row || row.status!=='succeeded') {
+        const reason = row ? 'Attempt '+row.attemptId+' ended '+row.status+'.' : 'The joined task was missing.';
+        throw new ManagerError('PAPER_CHILD_FAILED', role+' did not succeed. '+reason);
+      }
       return row;
     };
     const structuredChild=async<T>(role:string,prompt:string,validate:(reply:unknown)=>T,previous?:string)=>{
@@ -1363,7 +1692,7 @@ export class TaskManager implements AthenaTaskManager {
         }
         const result=priorVersion?.artifact?.taskId?await this.#summary(this.#child(a,priorVersion.artifact.taskId)):await child(cycle?'Revise manuscript':'Edit manuscript',
           (revisionContext?(cycle?'Amend your newly published revision in light of the latest independent review. ':'Revise the prior edition directly. ')+revisionContext:'Read granted sources and edit these sections into Markdown: '+JSON.stringify(sections))+
-          '\n'+userContext+'\nSources: '+description+trialContext+briefContext+
+          '\n'+userContext+(choice?.decision==='continue'?'\nUser decision: '+choice.answer:'')+'\nSources: '+description+trialContext+briefContext+
           (doc.workflow?.tables?.length?'\nFor numeric results you can put ![Caption](athena-plot:sourceId/xKey/yKey) or ![Caption](athena-table:sourceId/xKey/yKey) on a separate line. Use the exact sourceId and numeric field names from these verified arrays: '+JSON.stringify(doc.workflow.tables):'')+
           '\nFor a method diagram, use ![caption](athena-diagram:sourceId/label1/label2) on a separate line. Copy 2–6 short ordered labels from one linked full-text source and URL-encode each label.'+
           '\nUse publish_manuscript exactly once. Supply claim/citation/figure links with exact manuscript and source quotes. Include data units for figures. Unavailable evidence must be disclosed.'+
@@ -1383,7 +1712,7 @@ export class TaskManager implements AthenaTaskManager {
         }
         const evidence=await this.#research.addEvidence(a,{missionId:mission.id,title:'Manuscript '+(cycle+1),artifactIds,fileIds:sourceFileIds},resolver);
         const review=await this.#research.prepareReview(a,{missionId:mission.id,evidenceIds:[evidence.id],question:
-          'Use read_file with each exact artifactId and fileId to read manuscript.md, links.json and all granted sources. Check exact quotes, cited scope, and data variables, units, transformations and captions. Include a separate substantive check beginning Claims:, Citations:, and Figures:. Report unsupported statements, missing citations or unit errors. Do not claim reproduction.\n'+userContext+'\n'+revisionContext},resolver,contextFileIds);
+          'Use read_file with each exact artifactId and fileId to read manuscript.md, links.json and all granted sources. Check exact quotes, cited scope, and data variables, units, transformations and captions. Include a separate substantive check beginning Claims:, Citations:, and Figures:. Report unsupported statements, missing citations or unit errors. Do not claim reproduction.\n'+userContext+(choice?.decision==='continue'?'\nUser decision: '+choice.answer:'')+'\n'+revisionContext},resolver,contextFileIds);
         update(r=>{r.stage='Independent review';});
         const name='Review manuscript '+(cycle+1);
         const prior=run().attempts.findLast(t=>t.role===name);
@@ -1431,7 +1760,8 @@ export class TaskManager implements AthenaTaskManager {
     const result=await this.#analysis(a,raw,{language:'node',script:'publish.mjs',inputs:['draft.txt','map.txt'],outputs:['manuscript.md','links.json']},signal);
     const f=result.artifacts.find(x=>x.name==='manuscript.md');if(!f)throw new ManagerError('PAPER_NO_ARTIFACT','Manuscript publication failed.');
     const artifact=await this.#researchTarget(a,{kind:'artifact',id:f.id});signal.throwIfAborted();
-    const version=this.#papers.save(a.projectId,id,{title:d.title,text:body,evidence:d.evidence,expectedCurrentVersion:expected},{artifact,links,runId:a.runId});
+    const version=this.#papers.save(a.projectId,id,{title:d.title,text:body,evidence:d.evidence,expectedCurrentVersion:expected},
+      {artifact,links,runId:a.runId,continuous:!!(d.workflow && this.#flow(d.workflow.runId)?.verificationVersion)});
     return {version:version.version,artifact:f,issues};
   }
 
@@ -1862,8 +2192,8 @@ export class TaskManager implements AthenaTaskManager {
       this.#storage.putRecord('run',{...run,agentSessionId:a.agentSessionId,attemptId:a.id});
       this.#journal.accept(a,run.title);onAccept?.(a);
       if(first){
-        this.#saveFlow({planMode:'coordinator',runId:run.id,input:String(command.message),fileIds,searchIds:[],drafts:[]});
-        this.#saveAutonomy(run.id,newAutonomy());
+        this.#saveFlow({verificationVersion:1,planMode:'coordinator',runId:run.id,input:String(command.message),fileIds,searchIds:[],drafts:[]});
+        this.#saveAutonomy(run.id,newAutonomy(true));
       }
       this.#storage.putReceipt({sessionId:session.id,requestId,fingerprint,state:'accepted',response});
     });
@@ -2083,8 +2413,13 @@ export class TaskManager implements AthenaTaskManager {
           serverId:p.job.externalMcp?.serverId,tool:p.job.externalMcp?.tool,argumentDigest:p.job.externalMcp?.argumentDigest,
           externalFailure:p.job.externalFailure,artifactIds:(p.job.artifacts??(p.job.artifact?[p.job.artifact]:[])).map(f=>f.id)
         })):undefined;
-      return {...board,...(flow?{originalRequest:flow.input}:{}),...(executionReceipts?{executionReceipts}:{}),
-        ...(study?{experimentMission:{...study,...missionProgress(study)}}:{})};
+      const managed=this.#flow(a.runId)?.verificationVersion;
+      const archive=managed?{
+        evidence:board.evidence.filter(row=>row.createdBy.runId===a.runId).slice(-32),
+        reviews:board.reviews.filter(row=>row.requestedBy.runId===a.runId).slice(-32),
+      }:{};
+      return {...board,...archive,...(flow?{originalRequest:flow.input}:{}),...(executionReceipts?{executionReceipts}:{}),
+        ...(study?{experimentMission:{...study,trials:managed?study.trials.slice(-32):study.trials,...missionProgress(study)}}:{})};
     }
     if (name === 'load_skill') {
       if (Object.keys(args).some(key => !['id','reason','mode'].includes(key)) || args.mode !== undefined && args.mode !== 'automatic' && args.mode !== 'explicit') throw new ManagerError('INVALID_INPUT', 'Invalid skill selection.');
@@ -2098,11 +2433,23 @@ export class TaskManager implements AthenaTaskManager {
     switch (name) {
       case 'plan_research': {
         this.#requireCoordinatorWrites(a);
-        result = this.#research.plan(a, {...args,requestId:args.requestId ?? raw}, this.#flow(a.runId)?.planMode === 'coordinator');
+        const {deliverable,requireReproduction,...plan}=args;
+        if(deliverable!==undefined && deliverable!=='results' && deliverable!=='manuscript')
+          throw new ManagerError('INVALID_INPUT','Choose results or manuscript for the research deliverable.');
+        const flow=this.#flow(a.runId);
+        if(requireReproduction!==undefined && typeof requireReproduction!=='boolean')
+          throw new ManagerError('INVALID_INPUT','Independent reproduction must be true or false.');
+        this.#commit(()=>{
+          result=this.#research.plan(a,{...plan,requestId:args.requestId??raw},flow?.planMode==='coordinator');
+          if(flow?.verificationVersion && (deliverable || requireReproduction!==undefined))
+            this.#saveFlow({...flow,...(deliverable?{deliverable}:{}),
+              ...(typeof requireReproduction==='boolean'?{requireReproduction}:{})});
+        });
         break;
       }
       case 'add_research_evidence': result=await this.#research.addEvidence(a,{...args,requestId:args.requestId ?? raw},resolver); break;
-      case 'submit_review': result=await this.#research.submitReview(a,args,resolver); break;
+      case 'submit_review': result=await this.#research.submitReview(a,args,resolver,
+        a.workerRole==='verification' && this.#flow(a.runId)?.requireReproduction===true); break;
       case 'remember_research': result=this.#research.remember(a,{...args,requestId:args.requestId ?? raw}); break;
       case 'propose_knowledge': {
         this.#requireCoordinatorWrites(a);
@@ -2115,12 +2462,14 @@ export class TaskManager implements AthenaTaskManager {
         this.#requireCoordinatorWrites(a); this.#requireEnabled(a);
         const review=await this.#research.prepareReview(a,{...args,requestId:args.requestId ?? raw},resolver);
         if (review.reviewer) return {review,task:await this.#summary(this.#child(a,review.reviewer.taskId))};
-        const task=await this.#dispatch(a,'spawn_agent','research-review:'+review.id,{
-          title:'Independent evidence review',requestId:'research-review:'+review.id,
-          prompt: this.#reviewPrompt(review),
+        const slot=await this.#verificationSlot(a);
+        const prompt=this.#reviewPrompt(review);
+        const assignment=slot?{taskId:slot,message:prompt}:{title:'Independent evidence review',prompt};
+        const task=await this.#dispatch(a,slot?'send_to_agent':'spawn_agent','research-review:'+review.id,{
+          ...assignment,requestId:'research-review:'+review.id,
           fileIds:[...new Set(review.targets.filter(target=>target.kind==='file').map(target=>target.id))],
           artifactIds:[...new Set(review.targets.filter(target=>target.kind==='artifact').map(target=>target.id))],
-        },signal,next=>this.#research.registerReviewer(a,review.id,next),false,'verification');
+        },signal,next=>this.#research.registerReviewer(a,review.id,next),!!slot,'verification',undefined,{freshSession:!!slot});
         result={review:this.#research.snapshot({projectId:a.projectId,sessionId:a.sessionId}).reviews.find(item=>item.id===review.id),task}; break;
       }
       default: throw new ManagerError('TOOL_DENIED','This research operation is unavailable.');
@@ -2158,7 +2507,10 @@ export class TaskManager implements AthenaTaskManager {
     if (!a.parentTaskId && !a.kind && !paperId && !planningTools.has(name)
         && this.#flow(a.runId)?.planMode === 'coordinator' && !this.#research.hasPlan(a))
       throw new ManagerError('PLAN_REQUIRED','The main coordinator must call plan_research with its own objective, ordered stages and acceptance criteria before starting research work.');
+    if(this.#storage.get<string>('verification.source:'+a.id) && name!=='request_verification')
+      throw new ManagerError('TOOL_DENIED','This turn is for submitting the previously published result.');
     if(name==='run_experiment_mission')return this.#runExperimentMission(a,args,signal);
+    if(name==='request_verification')return this.#requestVerification(a,args,signal);
     if(name==='compose_manuscript'||name==='publish_manuscript'){
       if(!paperId||a.kind==='reconciliation')throw new ManagerError('PAPER_DENIED','Start a manuscript from the project workspace.');
       return name==='compose_manuscript'?this.#composePaper(a,paperId,args,signal):this.#publishPaper(a,paperId,raw,args,signal);
@@ -2281,11 +2633,16 @@ export class TaskManager implements AthenaTaskManager {
     }
   }
   #requireCoordinatorWrites(a: Attempt) {
+    const question=this.#researchInput(a);
+    if(question && question.answer===undefined)
+      throw new ManagerError('RESEARCH_INPUT_REQUIRED','Wait for the research decision in the conversation.');
     if (a.kind === 'reconciliation' || this.#storage.record<Run>('run', a.runId)?.recovery) {
       throw new ManagerError('RECOVERY_READ_ONLY', 'Manual recovery preserves completed work. The coordinator may only inspect child results and produce the final answer.');
     }
   }
-  async #dispatch(a:Attempt,name:'spawn_agent'|'send_to_agent',raw:string,args:Readonly<Record<string,unknown>>,signal:AbortSignal,onAccepted?:(attempt:Attempt)=>void,resumeChild=false,assignedRole?:WorkerRole,resumeFromAttemptId?:string):Promise<Accepted>{
+  async #dispatch(a:Attempt,name:'spawn_agent'|'send_to_agent',raw:string,args:Readonly<Record<string,unknown>>,signal:AbortSignal,onAccepted?:(attempt:Attempt)=>void,resumeChild=false,assignedRole?:WorkerRole,resumeFromAttemptId?:string,
+    options:{freshSession?:boolean;recoverReservation?:boolean}={}):Promise<Accepted>{
+    const {freshSession,recoverReservation}=options;
     const requestId=text(args.requestId??raw,'Request ID');
     const id=hash(canonical([a.sessionId,a.runId,a.taskId,name,requestId]));
     const kind=name==='spawn_agent'?'spawn':'send';
@@ -2294,7 +2651,7 @@ export class TaskManager implements AthenaTaskManager {
     if(existing){
       if(existing.fingerprint!==fingerprint)throw new ManagerError('REQUEST_ID_CONFLICT','Request ID already has different arguments.');
       if(existing.response)return existing.response;
-      throw new ManagerError('DISPATCH_INTERRUPTED','This reservation will not be dispatched again.');
+      if(!freshSession && !recoverReservation)throw new ManagerError('DISPATCH_INTERRUPTED','This reservation will not be dispatched again.');
     }
     const child=kind==='send'?this.#child(a,args.taskId):undefined;
     if (child && this.#retryTasks.has(child.id)) throw new ManagerError('TASK_RETRY_PENDING', 'A manual retry is being prepared for this child.');
@@ -2321,12 +2678,15 @@ export class TaskManager implements AthenaTaskManager {
     if(artifactGrants.length)this.#requireEnabled(a);
     for(const id of artifactGrants){const row=this.#artifact(a,id);await this.#readArtifact(row);transfers.push(artifactRef(row.file));}
     if(child && !resumeChild && (child.status==='cancelled'||child.status==='paused'))throw new ManagerError('TASK_CLOSED','Cannot send to a cancelled or interrupted task.');
-    const taskId=child?.id??randomUUID();
+    const taskId=child?.id??existing?.taskId??randomUUID();
     const title=child?.title??text(args.title,'Child title');
     const message=text(child?args.message:args.prompt,'Child message');
     if(message.length>32768)throw new ManagerError('INPUT_TOO_LARGE','Child message exceeds 32768 characters.');
     const grantInfo=fileIds.map(id=>({fileId:id,name:this.#storage.record<StoredFile>('file',id)?.name}));
-    const prompt=message+'\nGranted input files: '+JSON.stringify(grantInfo)+(transfers.length?'\nGranted result artifacts: '+JSON.stringify(transfers):'');
+    const mission=role==='experiment' && this.#flow(a.runId)?.verificationVersion?
+      this.#research.snapshot(a).missions.findLast(m=>m.runId===a.runId):undefined;
+    const verification=mission?'\nRequest verification of the published result with request_verification using missionId '+mission.id+' and the returned artifact IDs. Finish your turn after the request.':'';
+    const prompt=message+'\nGranted input files: '+JSON.stringify(grantInfo)+(transfers.length?'\nGranted result artifacts: '+JSON.stringify(transfers):'')+verification;
     if(!child && assignedRole!=='mission' && assignedRole!=='experiment' && a.requestId.startsWith('resume:') && this.#flow(a.runId)){
       const tasks=this.#children(a).filter(t=>t.status==='succeeded'&&t.title===title);
       for(const task of tasks){
@@ -2340,12 +2700,12 @@ export class TaskManager implements AthenaTaskManager {
     const reservation:Dispatch={...context(a),id,taskId,fingerprint};
     this.#commit(()=>this.#storage.putRecord(kind,reservation));
     const sessionDir=join(this.#directory,'agents',randomUUID());
-    const storedAgent=child&&resumeChild?this.#storage.record<AgentSession>('agent_session',child.agentSessionId):undefined;
+    const storedAgent=child&&resumeChild&&!freshSession?this.#storage.record<AgentSession>('agent_session',child.agentSessionId):undefined;
     const pin=selected&&model&&this.#models?(this.#workerPins.get(a.runId)?.get(role)??await this.#models.pin(model)):this.#pins.get(a.runId);
     if(selected&&pin&&((model?.authRef&&model.authRef!==pin.authRef)||(model?.endpoint&&model.endpoint!==pin.endpoint)))
       throw new ManagerError('MODEL_UNAVAILABLE','Restore the original account and endpoint for the '+role+' role.');
     const runtime=storedAgent?await this.#retryRuntime(storedAgent,model??null,pin,true,this.#runExtensions(a)):
-      child?this.#registry.get(child.agentSessionId):await this.#make(a.projectId,sessionDir,'child',undefined,pin,this.#runExtensions(a),role);
+      child&&!freshSession?this.#registry.get(child.agentSessionId):await this.#make(a.projectId,sessionDir,'child',undefined,pin,this.#runExtensions(a),role);
     if(!runtime)throw new ManagerError('SESSION_UNAVAILABLE','Child Pi session unavailable.');
     if(model)this.#validateModel(runtime,model);
     signal.throwIfAborted();
@@ -2355,7 +2715,7 @@ export class TaskManager implements AthenaTaskManager {
       ...(resumeFromAttemptId ? {resumeFromAttemptId} : {})};
     const response={taskId,parentTaskId:a.taskId,agentSessionId:runtime.sessionId,attemptId:next.id,status:next.status};
     this.#commit(()=>{
-      if(!child)this.#storage.putRecord('agent_session',{projectId:a.projectId,sessionId:a.sessionId,id:runtime.sessionId,
+      if(!child||freshSession)this.#storage.putRecord('agent_session',{projectId:a.projectId,sessionId:a.sessionId,id:runtime.sessionId,
         role:'child',workerRole:role,sessionDir,sessionFile:runtime.sessionFile,...(model?{model}:{})} satisfies AgentSession);
       this.#journal.accept(next,title);
       // A reviewer must be bound to its durable identity before the scheduler
@@ -2367,7 +2727,86 @@ export class TaskManager implements AthenaTaskManager {
     this.#schedule(next,runtime);
     return response;
   }
+  #publishedBy(a:Attempt) {
+    return this.#storage.records<ArtifactRow>('artifact',a.sessionId)
+      .filter(row=>row.runId===a.runId && row.attemptId===a.id && row.taskId===a.taskId)
+      .map(row=>row.id);
+  }
+
   async #wait(a:Attempt,list:unknown,signal:AbortSignal) {
+    let joined=await this.#join(a,list,signal);
+    if(a.kind==='reconciliation' || !this.#flow(a.runId)?.verificationVersion || this.#experimentMission(a.runId))return joined;
+    for(const task of joined.tasks){
+      const question=this.#researchInput(a);
+      if(question && question.answer===undefined)break;
+      let request=this.#verifications(a).findLast(item=>item.taskId===task.taskId);
+      if(!request){
+        const source=this.#storage.get<string>('verification.source:'+task.attemptId)??task.attemptId;
+        const producer=this.#storage.record<Attempt>('attempt',source);
+        const mission=this.#research.snapshot(a).missions.findLast(entry=>entry.runId===a.runId);
+        if(producer?.workerRole==='experiment' && producer.status!=='cancelled' && mission){
+          const artifacts=this.#publishedBy(producer);
+          if(artifacts.length){
+            request=await this.#collectVerification(a,producer,mission.id,artifacts,signal);
+            if(!request)this.#askResearch(a,'The experiment worker did not submit the saved result for independent verification.');
+          }
+        }
+      }
+      while(request){
+        const review=await this.#settleVerification(a,request,signal);
+        if(review.verdict==='supported')break;
+        const worker=this.#storage.record<Attempt>('attempt',review.attemptId)!;
+        const correctionId='verification-correction:'+review.id;
+        let correction=review.correction;
+        const reviewFindings=(review.findings??[]).join('\n').slice(0,6000);
+        const old=correction?this.#storage.record<Attempt>('attempt',correction.attemptId):undefined;
+        const input=this.#researchInput(a);
+        const answered=input?.decision==='continue' && old?.endedAt && (input.answeredAt??0)>old.endedAt;
+        if(!correction || old?.status==='paused' && !this.#publishedBy(old).length || answered){
+          const previous=old?.status==='paused'?old.id:undefined;
+          const requestId=answered?correctionId+':'+input.id:previous?correctionId+':'+previous:correctionId;
+          correction=await this.#dispatch(a,'send_to_agent',requestId,{
+            taskId:worker.taskId,requestId,fileIds:worker.fileIds,
+            message:'The independent verifier returned '+review.verdict+'. Findings:\n'+reviewFindings+
+              (input?.decision==='continue'?'\nUser decision: '+input.answer:'')+
+              '\nTry a materially different method within the approved research plan. Publish a new result and request verification. '+
+              'If there is no viable alternative within scope, report why and finish without repeating the same operation.',
+          },signal,next=>this.#storage.putRecord('verification',{...review,correction:{taskId:next.taskId,attemptId:next.id}}),
+          true,'experiment',previous,{recoverReservation:true});
+        }
+        const after=await this.#join(a,[correction.taskId],signal);
+        let next=this.#verifications(a).findLast(item=>item.attemptId===correction!.attemptId);
+        if(!next){
+          const producer=this.#storage.record<Attempt>('attempt',correction.attemptId);
+          if(producer && producer.status!=='cancelled'){
+            const artifacts=this.#publishedBy(producer);
+            if(artifacts.length)next=await this.#collectVerification(a,producer,review.missionId,artifacts,signal);
+          }
+        }
+        if(!next){
+          this.#askResearch(a,after.tasks[0]?.result??reviewFindings);
+          break;
+        }
+        request=next;
+      }
+    }
+    if(this.#verifications(a).length){
+      joined=await this.#join(a,list,signal);
+      return {...joined,verifications:this.#verifications(a).map(item=>this.#verificationView(item))};
+    }
+    return joined;
+  }
+
+  #verificationView(item:VerificationRequest) {
+    const attempt=item.reviewer && this.#storage.record<Attempt>('attempt',item.reviewer.attemptId);
+    const status=this.#autonomy(item.runId)?.state==='stopped'?'stopped':
+      attempt?.status==='paused'?'interrupted':attempt?.status??'queued';
+    return {id:item.id,taskId:item.taskId,status,reviewId:item.reviewId,reviewerTaskId:item.reviewer?.taskId,
+      reviewerAttemptId:item.reviewer?.attemptId,correction:item.correction,verdict:item.verdict,
+      findings:item.findings,artifacts:item.targets.filter(t=>t.kind==='artifact').map(t=>({id:t.id,version:t.version}))};
+  }
+
+  async #join(a:Attempt,list:unknown,signal:AbortSignal) {
     if(list!==undefined && !Array.isArray(list))throw new ManagerError('INVALID_INPUT','taskIds must be an array.');
     const tasks=list?.length?list.map(id=>this.#child(a,id)):this.#children(a);
     const current=()=>tasks.map(t=>this.#child(a,t.id));
@@ -2446,6 +2885,19 @@ export class TaskManager implements AthenaTaskManager {
     for(const name of names)if(granted.has(name.toLowerCase()))throw new ManagerError('GRANT_DENIED',
       `Granted upload ${name} is read-only. Put it in run_command.inputs and give outputs a different name.`);
   }
+  #recordExperimentMethod(a:Attempt,processId:string,method:readonly unknown[]) {
+    if(a.workerRole!=='experiment' || !this.#flow(a.runId)?.verificationVersion)return;
+    const mission=this.#experimentMission(a.runId);
+    const scope=mission?.version??this.#researchInput(a)?.answeredAt;
+    const signature=hash(canonical([scope,method]));
+    const previous=this.#verifications(a).filter(item=>item.taskId===a.taskId && item.verdict &&
+      (mission || item.verdict!=='supported'));
+    if(previous.some(item=>item.targets.some(target=>target.processId &&
+      this.#storage.get<string>('research.method:'+target.processId)===signature)))
+      throw new ManagerError('EXPERIMENT_METHOD_REPEATED','A prior result is already recorded for this method and inputs. Choose a different method or explain why no eligible alternative remains.');
+    this.#storage.set('research.method:'+processId,signature);
+  }
+
   async #analysis(a:Attempt,raw:string,args:Readonly<Record<string,unknown>>,signal:AbortSignal) {
     const {language,inputs,outputs,args:argv=[]}=args;
     if(Object.keys(args).some(k=>!['language','inputs','outputs','args','script'].includes(k)) ||
@@ -2462,6 +2914,8 @@ export class TaskManager implements AthenaTaskManager {
     const snapshots=await Promise.all(inputs.map((input,index)=>this.#analysisInput(a,input,index)));
     signal.throwIfAborted();
     const processId=randomUUID();
+    this.#recordExperimentMethod(a,processId,[language,script.name,hash(script.bytes),
+      snapshots.map(input=>[input.name,hash(input.bytes)]),declared,argv]);
     const job=this.#jobs.startAnalysis({projectId:a.projectId,sessionId:a.sessionId,taskId:a.taskId,requestId:raw,attemptId:processId,
       toolId:toolId(a,raw),language,script,inputs:snapshots,outputs:declared,args:argv});
     const cancel=()=>job.cancel();signal.addEventListener('abort',cancel,{once:true});
@@ -2521,6 +2975,7 @@ export class TaskManager implements AthenaTaskManager {
       if (saved) return resultOf(saved.job);
       const token=await this.#externalToken(server.verification.credentialRef);
       signal.throwIfAborted();
+      this.#recordExperimentMethod(a,processId,[server.id,server.verification.digest,tool,argumentDigest]);
       const job=this.#jobs.startExternal({projectId:a.projectId,sessionId:a.sessionId,taskId:a.taskId,attemptId:processId,toolId:toolId(a,raw),requestId:raw,server,tool,arguments:args.arguments,token});
       const cancel=()=>job.cancel(); signal.addEventListener('abort',cancel,{once:true});
       try { return await resultOf(await job.result); }
@@ -2553,6 +3008,7 @@ export class TaskManager implements AthenaTaskManager {
     const tid=toolId(a,raw);
     // A process owns its own attempt key: multiple jobs within one Pi turn remain distinct.
     const processId=randomUUID();
+    this.#recordExperimentMethod(a,processId,[name,f.versionId,wire]);
     const request={projectId:a.projectId,sessionId:a.sessionId,taskId:a.taskId,attemptId:processId,
       toolId:tid,grantId:grant.id,requestId:raw};
     const job=this.#jobs.startMcp(name,request,wire);
@@ -2652,7 +3108,9 @@ export class TaskManager implements AthenaTaskManager {
     return runtime;
   }
   #missionOwnsTask(task:TaskRow) {
-    return this.#experimentMission(task.runId)?.trials.some(t=>t.worker?.taskId===task.id||t.planners.some(p=>p.taskId===task.id));
+    const study=this.#experimentMission(task.runId);
+    return [...(study?.trials??[]),...this.#archivedTrials(task,study?.version).map(row=>row.trial)]
+      .some(t=>t.worker?.taskId===task.id||t.planners.some(p=>p.taskId===task.id));
   }
   async retryTask(taskId: string, options: RetryTaskOptions): Promise<RetryTaskResult> {
     this.#assertReady();

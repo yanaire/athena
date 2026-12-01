@@ -1,0 +1,200 @@
+use athena_storage::{DesktopStore, Store};
+use serde_json::json;
+
+#[test]
+fn project_switches_restore_only_their_scoped_session_and_model() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("private/workspace.sqlite");
+    let cli = Store::open(&path).unwrap();
+    cli.begin_run("cli-session", "cli-run", "private CLI prompt")
+        .unwrap();
+    cli.finish("cli-session", "cli-run", "run.cancelled", &json!({}))
+        .unwrap();
+    drop(cli);
+
+    let store = DesktopStore::open(&path, None).unwrap();
+    assert!(store.selection().unwrap().projects.is_empty());
+    store.create_project("one", " First ").unwrap();
+    store.create_session("one", "first", "Notes").unwrap();
+    store.select_model("one", "local:1", true).unwrap();
+    store.create_project("two", "Second").unwrap();
+    store
+        .create_session("two", "second", "Other notes")
+        .unwrap();
+    assert_eq!(
+        store.select_session("two", "first").unwrap_err().code,
+        "session_not_found"
+    );
+    assert_eq!(
+        store
+            .require_session("two", "cli-session")
+            .unwrap_err()
+            .code,
+        "session_not_found"
+    );
+    assert_eq!(
+        store.session_model("two", "second").unwrap_err().code,
+        "no_model"
+    );
+    assert_eq!(
+        store.selection().unwrap().selected_session_id.as_deref(),
+        Some("second")
+    );
+    assert_eq!(
+        store
+            .select_project("one")
+            .unwrap()
+            .selected_session_id
+            .as_deref(),
+        Some("first")
+    );
+    drop(store);
+
+    let store = DesktopStore::open(&path, None).unwrap();
+    let snapshot = store.selection().unwrap();
+    assert_eq!(snapshot.selected_project_id.as_deref(), Some("one"));
+    assert_eq!(snapshot.selected_session_id.as_deref(), Some("first"));
+    assert_eq!(snapshot.sessions.len(), 1);
+    assert_eq!(snapshot.sessions[0].id, "first");
+    assert_eq!(snapshot.projects[0].name, "First");
+    assert_eq!(
+        store.session_model("one", "first").unwrap(),
+        ("local:1".into(), true)
+    );
+}
+
+#[test]
+fn scoped_recovery_preserves_a_live_writer_and_finishes_a_dead_one_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("private/workspace.sqlite");
+    let writer = DesktopStore::open(&path, None).unwrap();
+    let reader = DesktopStore::open(&path, None).unwrap();
+    writer.create_project("project", "Project").unwrap();
+    writer
+        .create_session("project", "session", "Session")
+        .unwrap();
+    writer
+        .journal()
+        .begin_run("session", "run", "Prompt")
+        .unwrap();
+
+    assert_eq!(
+        reader.recover_session("other", "session").unwrap_err().code,
+        "session_not_found"
+    );
+    reader.recover_session("project", "session").unwrap();
+    assert_eq!(reader.journal().last_seq("session").unwrap(), 1);
+    drop(writer);
+    reader.recover_session("project", "session").unwrap();
+    reader.recover_session("project", "session").unwrap();
+
+    let events = reader.journal().replay("session", 0).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].kind, "run.interrupted");
+    assert!(reader.journal().history("session").unwrap().is_empty());
+}
+
+#[test]
+fn provisioning_is_idempotent_and_direct_sessions_survive_profile_removal() {
+    use athena_storage::{BotDraft, BotRole};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("private/workspace.sqlite");
+    let store = DesktopStore::open(&path, None).unwrap();
+    store.create_project("first", "One").unwrap();
+    store.create_project("second", "Two").unwrap();
+    store
+        .create_bot(
+            "first",
+            "data-analyst",
+            BotDraft {
+                name: "My analyst",
+                role: BotRole::Worker,
+                instructions: "",
+                enabled: false,
+            },
+        )
+        .unwrap();
+    store.ensure_default_team("first").unwrap();
+    assert!(!store.bot("first", "data-analyst").unwrap().enabled);
+    assert_eq!(
+        store.bot("first", "data-analyst").unwrap().name,
+        "My analyst"
+    );
+    let first = store
+        .open_bot_session("first", "paper-explorer", 1, "direct-a")
+        .unwrap();
+    assert_eq!(first.selected_session_id.as_deref(), Some("direct-a"));
+    assert_eq!(first.sessions[0].bot_id.as_deref(), Some("paper-explorer"));
+    let again = store
+        .open_bot_session("first", "paper-explorer", 1, "unused")
+        .unwrap();
+    assert_eq!(again.sessions.len(), 1);
+    assert!(store
+        .require_session_lead("first", "direct-a", None)
+        .is_err());
+    assert!(store
+        .require_session_lead("first", "direct-a", Some("research-verifier"))
+        .is_err());
+    store
+        .require_session_lead("first", "direct-a", Some("paper-explorer"))
+        .unwrap();
+    store.retire_bot("first", "paper-explorer", 1).unwrap();
+    drop(store);
+    let store = DesktopStore::open_existing(&path).unwrap();
+    store.ensure_default_team("first").unwrap();
+    assert_eq!(store.bots("first").unwrap().len(), 4);
+    assert_eq!(store.bot("first", "chief").unwrap().role, BotRole::Overall);
+    assert_eq!(
+        store.retire_bot("first", "chief", 1).unwrap_err().code,
+        "reserved_bot"
+    );
+    assert!(store
+        .open_bot_session("first", "paper-explorer", 2, "unused")
+        .is_err());
+    store.require_session("first", "direct-a").unwrap();
+    store.ensure_default_team("second").unwrap();
+    assert_eq!(store.bots("second").unwrap().len(), 5);
+    assert!(store.require_session("second", "direct-a").is_err());
+}
+
+#[test]
+fn project_model_selection_is_bound_to_the_approved_provider_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("private/native.db");
+    let db = athena_storage::DesktopStore::open(&path, None).unwrap();
+    db.create_project("project", "Project").unwrap();
+    db.create_session("project", "session", "Session").unwrap();
+    db.select_model("project", "shared-name", true).unwrap();
+    assert_eq!(
+        db.bound_session_model("project", "session", "ollama-local", true)
+            .unwrap(),
+        ("shared-name".into(), true)
+    );
+    assert_eq!(
+        db.bound_session_model("project", "session", "hosted", false)
+            .unwrap_err()
+            .code,
+        "model_binding_changed"
+    );
+    db.select_bound_model("project", "shared-name", false, Some("hosted"))
+        .unwrap();
+    drop(db);
+    let db = athena_storage::DesktopStore::open_existing(&path).unwrap();
+    assert_eq!(
+        db.bound_session_model("project", "session", "other-origin", false)
+            .unwrap_err()
+            .code,
+        "model_binding_changed"
+    );
+    assert_eq!(
+        db.bound_session_model("project", "session", "ollama-local", true)
+            .unwrap_err()
+            .code,
+        "model_binding_changed"
+    );
+    assert_eq!(
+        db.bound_session_model("project", "session", "hosted", false)
+            .unwrap(),
+        ("shared-name".into(), false)
+    );
+}

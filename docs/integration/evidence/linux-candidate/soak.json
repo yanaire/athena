@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "started_utc": "2026-11-30T12:56:56+00:00",
+  "source_revision": "4d8250d7c2a5851d43aeb57d022d179322333af4",
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "node": "v24.22.3",
+  "native_cli_sha256": "094808e329f5e51b89e5252b06977a26b9513fd4ba16b5bbda07c3baea1de9fb",
+  "native_driver_sha256": "96d0c10154bfd9fa85dcf574623838c5b41bc4982dfa5b5de623b442a877a017",
+  "target_seconds": 600,
+  "turn_interval_seconds": 15,
+  "turns_completed": {
+    "native": 41,
+    "legacy": 41
+  },
+  "fresh_restore_processes_reaped": 18,
+  "checkpoints": [
+    {
+      "turn": 1,
+      "native_cursor": 5,
+      "legacy_session_entries": 5,
+      "legacy_restored_messages": 2
+    },
+    {
+      "turn": 10,
+      "native_cursor": 50,
+      "legacy_session_entries": 23,
+      "legacy_restored_messages": 20
+    },
+    {
+      "turn": 20,
+      "native_cursor": 100,
+      "legacy_session_entries": 43,
+      "legacy_restored_messages": 40
+    },
+    {
+      "turn": 30,
+      "native_cursor": 150,
+      "legacy_session_entries": 63,
+      "legacy_restored_messages": 60
+    },
+    {
+      "turn": 40,
+      "native_cursor": 200,
+      "legacy_session_entries": 83,
+      "legacy_restored_messages": 80
+    },
+    {
+      "turn": 41,
+      "native_cursor": 205,
+      "legacy_session_entries": 85,
+      "legacy_restored_messages": 82
+    }
+  ],
+  "residents": {
+    "native": {
+      "forced_stop": false,
+      "exit_code": 0,
+      "reaped": true,
+      "output_reader_stopped": true,
+      "stderr_observed": false
+    },
+    "legacy": {
+      "forced_stop": false,
+      "exit_code": 0,
+      "reaped": true,
+      "output_reader_stopped": true,
+      "stderr_observed": false
+    }
+  },
+  "closure_verified": true,
+  "method": [
+    "Native Store, Ollama provider and runtime plus legacy createPiSession held in two resident benchmark drivers. Native and Pi reopen from separate fresh processes at checkpoints.",
+    "One private session per engine and alternating paired text turns against one deterministic loopback fixture. It checks full user/assistant history before sending each two-part response. Connections deliberately close after each response.",
+    "Checks native contiguous event sequences, run/session identities, byte-exact full and exclusive-cursor replay, plus legacy ordered unique persisted branch entries and exact user/assistant message reconstruction. Restores must make zero fixture requests.",
+    "Synthetic workload and host-library integration on one machine. Excludes packaged GUI lifecycle, production providers, fault-injection recovery, resource growth and longer uptime."
+  ],
+  "status": "passed",
+  "fixture_requests": {
+    "native_discovery": 41,
+    "native_inference": 41,
+    "legacy_inference": 41
+  },
+  "fixture_connections": {
+    "accepted": 123,
+    "closed": 123
+  },
+  "fixture_errors": [],
+  "fixture_exact_history_turns": {
+    "native": 41,
+    "legacy": 41
+  },
+  "native_event_count": 205,
+  "native_live_and_replay_sha256": "56914e6b20e1caa02054a685632035d09c23daa10f5687f9259a5d6720c17ad2",
+  "native_live_and_replay_bytes": 43106,
+  "elapsed_seconds": 601.255
+}

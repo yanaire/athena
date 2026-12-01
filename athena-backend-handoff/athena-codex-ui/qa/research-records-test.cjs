@@ -184,3 +184,16 @@ test('opening a historical project revision first keeps the current host version
   assert.equal(store.getDocument('study').draft.text,'my edits');
   store.destroy();
 });
+
+
+test('opening a manuscript edition pins it across incoming project revisions', () => {
+  const store = records();
+  const value = {projectId:'project-rc',documentId:'report',title:'Report',text:'Observed result',version:'1',evidence:[]};
+  store.acceptDocument(value);
+  store.selectVersion('report','1');
+  store.acceptDocument({...value,text:'Revision after review',version:'2'});
+  assert.equal(store.getDocument('report').selectedVersion,'1');
+  assert.equal(store.getDocument('report').currentVersion,'2');
+  assert.throws(()=>store.updateDraft('report','change'),/read-only/);
+  store.destroy();
+});

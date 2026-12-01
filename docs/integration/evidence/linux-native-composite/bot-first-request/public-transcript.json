@@ -1,0 +1,116 @@
+[
+  {
+    "role": "user",
+    "stage": "emg_analysis",
+    "run": "155c9e2a-94f6-4ed2-9a48-3f4b10946757",
+    "seq": 1,
+    "text": "EMG 데이터셋을 분석하고 관련 논문을 찾아 실험 결과를 독립적으로 검증한 뒤 논문 초안을 작성해 줘."
+  },
+  {
+    "role": "workflow",
+    "seq": 7,
+    "state": "completed",
+    "nextAction": "register_hypothesis",
+    "summary": "Condition metrics and numerical cross-check published; literature retrieval failed.",
+    "editions": [
+      "emg-metrics.json@1",
+      "emg-condition-rms.svg@1",
+      "emg-computation-check.json@1",
+      "emg-summary.txt@1",
+      "emg-windows.csv@1"
+    ]
+  },
+  {
+    "role": "workflow",
+    "seq": 9,
+    "state": "completed",
+    "nextAction": "propose_mission",
+    "summary": "Registered a numeric experiment plan.",
+    "editions": [
+      "experiment-plan.json@1"
+    ]
+  },
+  {
+    "role": "workflow",
+    "seq": 11,
+    "state": "completed",
+    "nextAction": "propose_mission",
+    "summary": "Registered a numeric experiment plan.",
+    "editions": [
+      "experiment-plan.json@2"
+    ]
+  },
+  {
+    "role": "workflow",
+    "seq": 14,
+    "state": "completed",
+    "nextAction": "review_proposal",
+    "summary": "Mission proposal requires approval.",
+    "editions": [
+      "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-manifest.json@1",
+      "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-1-proposal.json@1"
+    ]
+  },
+  {
+    "role": "workflow",
+    "seq": 16,
+    "state": "completed",
+    "nextAction": "run_approved",
+    "summary": "Operator approved the pinned proposal.",
+    "editions": [
+      "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-manifest.json@1",
+      "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-1-proposal.json@1",
+      "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-1-approval.json@1"
+    ]
+  },
+  {
+    "role": "workflow",
+    "seq": 18,
+    "state": "completed",
+    "nextAction": "continue_manuscript",
+    "summary": "Separate worker and reviewer reproduced the registered target.",
+    "editions": [
+      "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-manifest.json@1",
+      "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-1-proposal.json@1",
+      "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-1-approval.json@1",
+      "mission-a2571efe-44c3-4043-8cd9-73d2bad172b9-1-checkpoint.json@1",
+      "experiment-plan.json@2"
+    ]
+  },
+  {
+    "role": "workflow",
+    "seq": 37,
+    "state": "completed",
+    "nextAction": "review_manuscript",
+    "summary": "Manuscript review and edition binding completed.",
+    "editions": [
+      "paper-df35ea6e-433a-453f-8440-ea493e504e65-receipt.json@1",
+      "paper-df35ea6e-433a-453f-8440-ea493e504e65-revision.txt@1",
+      "paper-df35ea6e-433a-453f-8440-ea493e504e65-inputs.json@1",
+      "paper-df35ea6e-433a-453f-8440-ea493e504e65-evidence.json@1",
+      "paper-df35ea6e-433a-453f-8440-ea493e504e65-figure.svg@1"
+    ]
+  },
+  {
+    "role": "review",
+    "status": "rejected",
+    "reason": "reviewer_rejected",
+    "claimsVerified": false,
+    "reviewedEdition": {
+      "name": "paper-df35ea6e-433a-453f-8440-ea493e504e65-revision.txt",
+      "version": 1,
+      "sha256": "c3c1e235b72f93db5e5f5d4743031f78e13443daa02ad80b8398341fa9165439",
+      "bytes": 807
+    },
+    "summary": "The revised draft cites internal E1 and describes the 0.75 mV result. The reviewer rejected the claim for insufficient claim-specific numerical and source support. Crossref returned no sources. The registered synthetic arithmetic was reproduced; the manuscript and its claims were not verified."
+  },
+  {
+    "role": "export",
+    "state": "compiled",
+    "pages": 2,
+    "pageLabels": [
+      "rejected",
+      "rejected"
+    ]
+  }
+]

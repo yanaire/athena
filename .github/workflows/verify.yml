@@ -13,6 +13,72 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+      - run: node --test tests/release-distribution.test.mjs tests/native-desktop-payload.test.mjs
+      - run: npm pack --dry-run ./packages/launcher
+
+  candidate-codeql:
+    name: CodeQL (${{ matrix.language }})
+    if: github.ref == 'refs/heads/main' || github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop' || github.head_ref == 'release/athena-universal-distribution' || github.head_ref == 'feat/athena-native-cutover'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, rust]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          upload: never
+          output: codeql-results
+      - name: Check CodeQL findings and reject high-severity alerts
+        run: |
+          python3 - <<'PY'
+          import collections, json, pathlib
+          counts = collections.Counter()
+          high = collections.Counter()
+          reports = list(pathlib.Path('codeql-results').glob('*.sarif'))
+          if not reports:
+              raise SystemExit('CodeQL produced no SARIF reports.')
+          for report in reports:
+              for run in json.loads(report.read_text())['runs']:
+                  components = [run['tool']['driver'], *run['tool'].get('extensions', [])]
+                  rules = {rule['id']: rule for component in components for rule in component.get('rules', [])}
+                  for result in run.get('results', []):
+                      rule_id = result['ruleId']
+                      counts[rule_id] += 1
+                      severity = rules.get(rule_id, {}).get('properties', {}).get('security-severity', '0')
+                      if float(severity) >= 7:
+                          high[rule_id] += 1
+          print(json.dumps({'reportedResults': sum(counts.values()), 'rules': dict(counts), 'highOrCritical': dict(high)}))
+          if high:
+              raise SystemExit('Resolve high and critical CodeQL findings before release.')
+          PY
+      - name: Preserve the candidate scan for review
+        if: always() && hashFiles('codeql-results/*.sarif') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-codeql-${{ matrix.language }}
+          path: codeql-results/*.sarif
+          if-no-files-found: error
+          retention-days: 14
+
   history-secrets:
     runs-on: macos-15
     timeout-minutes: 15
@@ -25,13 +91,15 @@ jobs:
         run: test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
       - name: Validate workflow syntax
         run: |
-          curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_darwin_arm64.tar.gz -o "$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 90 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_darwin_arm64.tar.gz -o "$RUNNER_TEMP/actionlint.tar.gz"
           printf '%s  %s\n' aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f "$RUNNER_TEMP/actionlint.tar.gz" | shasum -a 256 -c -
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck="" -pyflakes="" .github/workflows/verify.yml
       - name: Scan reachable Git history with Gitleaks
         run: |
-          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 90 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
           printf '%s  %s\n' b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 "$RUNNER_TEMP/gitleaks.tar.gz" | shasum -a 256 -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           if "$RUNNER_TEMP/gitleaks" git --no-banner --no-color --redact=100 --log-level=error --report-format=json --report-path="$RUNNER_TEMP/gitleaks.json" --log-opts=--all .; then
@@ -41,14 +109,18 @@ jobs:
             echo "Git history scan reported findings or an error; inspect locally without exposing secrets." >&2
             exit "$status"
           fi
-  apple-silicon:
+  mac-desktop:
+    name: desktop-mac-arm64
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 90
+    env:
+      ATHENA_DESKTOP_TARGET: aarch64-apple-darwin
+      ATHENA_RELEASE_EVIDENCE: ${{ github.workspace }}/release-evidence
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Require the native Apple Silicon runner
+      - name: Require the native Mac architecture
         run: test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -59,13 +131,19 @@ jobs:
             athena-backend-handoff/athena-codex-ui/qa/package-lock.json
       - name: Install locked toolchain and packages
         run: |
-          rustup toolchain install 1.99.1 --profile minimal --target aarch64-apple-darwin
+          rustup toolchain install 1.99.1 --profile minimal --target "$ATHENA_DESKTOP_TARGET"
           rustup override set 1.99.1
           npm ci --ignore-scripts --no-audit --no-fund
       - name: Check types
         run: npm run check
+      - name: Check the legacy model migration baseline
+        run: node scripts/check-native-baseline.mjs
       - name: Prepare the offline runner
         run: npm run analysis:prepare
+      - name: Execute the native CLI with the prepared WASI guests
+        env:
+          ATHENA_TEST_ANALYSIS_RUNTIME: ${{ github.workspace }}/.analysis-runtime/staged
+        run: cargo test --locked -p athena-cli --test native_tools --test native_code_mode -- --ignored
       - name: Run host and controlled provider tests
         run: npm test
       - name: Audit production npm dependencies
@@ -91,13 +169,35 @@ jobs:
           cd qa
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
-          node --test pi-host-adapter-test.mjs runtime-integrity-test.cjs workspace-session-test.cjs connection-manager-test.cjs research-records-test.cjs workspace-views-test.cjs model-profiles-test.cjs
-      - name: Build and verify the arm64 app bundle
+          node --test ui-polish-test.cjs native-engine-contract-test.cjs pi-host-adapter-test.mjs runtime-integrity-test.cjs workspace-session-test.cjs connection-manager-test.cjs research-records-test.cjs workspace-views-test.cjs model-profiles-test.cjs
+      - name: Build and verify the Mac app bundle
         run: npm run desktop:build
       - name: Test desktop startup safeguards
-        run: cargo test --release --target aarch64-apple-darwin --manifest-path src-tauri/Cargo.toml --locked --bin athena-desktop
+        run: cargo test --release --target "$ATHENA_DESKTOP_TARGET" --manifest-path src-tauri/Cargo.toml --locked --bin athena-desktop
       - name: Build the DMG and test Athena installed from it
         run: node scripts/check-macos-dmg.mjs
+
+      - name: Record the verified installer and checkout
+        id: receipt
+        run: node scripts/record-release-candidate.mjs
+      - name: Upload the verified release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: athena-${{ steps.receipt.outputs.version }}-mac-arm64-${{ github.sha }}
+          path: release-evidence/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Retain screenshots from an incomplete installed-app check
+        if: failure() && hashFiles('release-evidence/*.png') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-diagnostics-mac-arm64-${{ github.sha }}
+          path: |
+            release-evidence/*.png
+            release-evidence/*.json
+          retention-days: 14
 
   browser-chat:
     runs-on: ubuntu-24.04
@@ -121,12 +221,34 @@ jobs:
         working-directory: athena-backend-handoff/athena-codex-ui/qa
         run: npx --no-install playwright install --with-deps chromium
       - name: Assemble the UI from this source revision
-        run: python3 athena-backend-handoff/athena-codex-ui/build.py
+        run: |
+          python3 athena-backend-handoff/athena-codex-ui/build.py
+          python3 athena-backend-handoff/athena-codex-ui/build.py --check-native
+          node scripts/native-desktop-types.mjs --check
+      - name: Capture workspace themes, viewports and product surfaces
+        working-directory: athena-backend-handoff/athena-codex-ui
+        env:
+          ATHENA_VISUAL_EVIDENCE: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence/surfaces
+        run: node qa/workspace-visual-test.mjs
+      - name: Exercise the native desktop event contract and bundled entry
+        env:
+          ATHENA_NATIVE_BROWSER_EVIDENCE: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence/native-entry
+          ATHENA_PDF_SCREENSHOT: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence/native-entry/pdf-preview.png
+        working-directory: athena-backend-handoff/athena-codex-ui
+        run: |
+          node --test qa/native-engine-contract-test.cjs qa/naming-regression-test.cjs qa/surfaces-contract-test.cjs
+          node qa/native-desktop-browser-test.mjs
+          node qa/scoped-chat-browser-test.mjs
+          node qa/native-pdf-browser-test.mjs
+          node qa/mcp-app-live-server-test.mjs qa/browser-evidence/mcp-app
+          node qa/native-engineering-surfaces-test.mjs qa/browser-evidence/engineering-surfaces
       - name: Exercise chat and workflow in Chromium
         working-directory: athena-backend-handoff/athena-codex-ui
         env:
           ATHENA_BROWSER_EVIDENCE: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence
-        run: node qa/chat-browser-test.mjs
+        run: |
+          node qa/chat-browser-test.mjs
+          node qa/surfaces-vertical-slice-test.mjs qa/browser-evidence/surfaces-vertical-slice
       - name: Preserve synthetic browser verification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -153,6 +275,7 @@ jobs:
       run:
         shell: bash
     env:
+      ATHENA_RELEASE_EVIDENCE: ${{ github.workspace }}/release-evidence
       ATHENA_EXPECT_PLATFORM: ${{ matrix.platform }}
       ATHENA_EXPECT_ARCH: ${{ matrix.arch }}
       ATHENA_DESKTOP_TARGET: ${{ matrix.target }}
@@ -173,6 +296,7 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal --target "$ATHENA_DESKTOP_TARGET"
           rustup override set 1.99.1
           npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix athena-backend-handoff/athena-codex-ui/qa --ignore-scripts --no-audit --no-fund
       - name: Check types and the generated UI
         run: |
           npm run check
@@ -187,6 +311,8 @@ jobs:
         run: |
           npm run analysis:prepare
           cargo test --release --target "$ATHENA_DESKTOP_TARGET" --manifest-path sandbox/Cargo.toml --locked
+      - name: Exercise the Windows manuscript workflow in isolation before the concurrent suite
+        run: node --test --test-reporter=tap --test-name-pattern="paper outlining, editorial revision" tests/manager-research.test.ts
       - name: Run host and controlled provider tests on this OS
         run: node --test --test-reporter=tap --test-concurrency=2 tests/*.test.*
       - name: Build and verify the native application
@@ -196,3 +322,166 @@ jobs:
       - name: Install the Windows package in an isolated runner directory
         shell: pwsh
         run: ./scripts/check-windows-installer.ps1
+
+      - name: Record the verified installer and checkout
+        id: receipt
+        run: node scripts/record-release-candidate.mjs
+      - name: Upload the verified release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: athena-${{ steps.receipt.outputs.version }}-${{ matrix.name }}-${{ github.sha }}
+          path: release-evidence/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Retain screenshots from an incomplete installed-app check
+        if: failure() && hashFiles('release-evidence/*.png') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-diagnostics-${{ matrix.name }}-${{ github.sha }}
+          path: |
+            release-evidence/*.png
+            release-evidence/*.json
+          retention-days: 14
+
+  native-only-desktop:
+    name: native-only-desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    env:
+      ATHENA_DESKTOP_TARGET: ${{ matrix.target }}
+      ATHENA_NATIVE_EVIDENCE_DIR: ${{ github.workspace }}/native-only-evidence
+      ATHENA_RELEASE_EVIDENCE: ${{ github.workspace }}/native-only-evidence
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+      - name: Install build tools
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target "$ATHENA_DESKTOP_TARGET"
+          rustup override set 1.99.1
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Windows WebView2 smoke harness
+        if: runner.os == 'Windows'
+        run: npm ci --prefix athena-backend-handoff/athena-codex-ui/qa --ignore-scripts --no-audit --no-fund
+      - name: Build and verify the native-only bundle
+        run: npm run desktop:build:native
+      - name: Verify the installed Apple Silicon DMG
+        if: runner.os == 'macOS'
+        run: node scripts/check-macos-dmg.mjs --native-only
+      - name: Verify and uninstall the native-only Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/check-windows-installer.ps1 -NativeOnly
+      - name: Retain file and window evidence for the candidate
+        if: always() && hashFiles('native-only-evidence/*.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-only-evidence-${{ matrix.os }}-${{ github.sha }}
+          path: native-only-evidence/
+          retention-days: 14
+
+  native-engine:
+    name: native-engine (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 55 || 25 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare the Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        run: cargo +1.99.1 fmt --all -- --check
+      - name: Check all native targets
+        run: cargo +1.99.1 clippy --locked --workspace --all-targets -- -D warnings
+      - name: Prepare the Windows storage helper for test executables
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          node scripts/prepare-windows-storage.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $artifacts = cargo +1.99.1 test --locked --workspace --no-run --message-format=json | ForEach-Object { $_ | ConvertFrom-Json }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dirs = @('target/debug') + @($artifacts | Where-Object executable | ForEach-Object { Split-Path -Parent $_.executable })
+          foreach ($dir in ($dirs | Sort-Object -Unique)) {
+            Copy-Item runtime/windows-private-storage.exe* $dir -Force
+          }
+      - name: Test provider contracts, runtime, storage and the standalone CLI
+        run: cargo +1.99.1 test --locked --workspace
+      - name: Build the release engine
+        run: cargo +1.99.1 build --locked --release --workspace
+      - name: Prepare Node for the original legacy analysis exporter
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+      - name: Verify scoped legacy result import and rollback
+        if: runner.os == 'Linux'
+        run: node scripts/accept-legacy-artifact.mjs target/release/athena-native
+      - name: Stage the release storage helper
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Copy-Item runtime/windows-private-storage.exe* target/release/ -Force
+
+      - name: Prepare the offline TeX compiler for candidate research acceptance
+        if: runner.os == 'Linux' && (github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop')
+        run: |
+          if command -v pdflatex && kpsewhich article.cls; then exit 0; fi
+          # Stage the official TeX distribution in the runner temp directory when available.
+          # The asset digest comes directly from the named upstream release.
+          tiny="$RUNNER_TEMP/athena-tinytex"
+          mkdir -p "$tiny"
+          release=https://api.github.com/repos/rstudio/tinytex-releases/releases/tags/v2026.11
+          asset=TinyTeX-1-linux-x86_64.tar.xz
+          download=(curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 120)
+          if "${download[@]}" "$release" -o "$tiny/release.json" &&
+             digest=$(jq -er --arg name "$asset" '.assets[] | select(.name==$name) | .digest | select(test("^sha256:[a-f0-9]{64}$"))' "$tiny/release.json") &&
+             "${download[@]}" "https://github.com/rstudio/tinytex-releases/releases/download/v2026.11/$asset" -o "$tiny/$asset" &&
+             echo "${digest#sha256:}  $tiny/$asset" | sha256sum --check &&
+             tar -xJf "$tiny/$asset" -C "$tiny" --no-same-owner; then
+            for bin in "$tiny/TinyTeX/bin/x86_64-linux" "$tiny/.TinyTeX/bin/x86_64-linux"; do
+              if "$bin/pdflatex" --version && "$bin/kpsewhich" article.cls; then
+                echo "$bin" >> "$GITHUB_PATH"
+                exit 0
+              fi
+            done
+          fi
+          # The manuscript uses the base article class and picture environment.
+          for mirror in https://archive.ubuntu.com/ubuntu https://mirrors.edge.kernel.org/ubuntu; do
+            echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] $mirror noble main universe" > "$RUNNER_TEMP/athena-tex.list"
+            apt_options=(-o "Dir::Etc::sourcelist=$RUNNER_TEMP/athena-tex.list" -o Dir::Etc::sourceparts=- -o Acquire::Retries=2)
+            if sudo apt-get "${apt_options[@]}" update -qq && sudo apt-get "${apt_options[@]}" install -y --no-install-recommends texlive-latex-base; then break; fi
+          done
+          pdflatex --version
+          kpsewhich article.cls
+      - name: Run a live local model on the synthetic EMG research scenario
+        if: runner.os == 'Linux' && (github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop')
+        run: bash scripts/ci-native-emg.sh
+      - name: Upload the available synthetic study receipts and manuscript
+        if: always() && runner.os == 'Linux' && (github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-emg-research-${{ github.sha }}
+          path: emg-acceptance/
+          retention-days: 14
+          if-no-files-found: warn

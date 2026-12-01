@@ -1,0 +1,62 @@
+/* Native mode mounts only the live research workspace. */
+#athena-codex[data-native-desktop] .ac-research-panel { grid-template-rows: auto minmax(0, 1fr); }
+#athena-codex[data-native-desktop] .ac-panel-heading { flex-wrap: wrap; }
+#athena-codex[data-native-desktop] .ac-project-label.ac-selected { color: var(--ac-text); font-weight: 650; }
+#athena-codex .ac-native-model {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+#athena-codex .ac-native-model .ac-select { width: min(220px, 100%); min-width: 0; margin: 0; }
+#athena-codex .ac-native-empty { margin: 24px auto; color: var(--ac-muted); text-align: center; }
+#athena-codex .ac-native-rounds { padding-inline-start: 22px; margin: 12px 0; }
+#athena-codex .ac-native-rounds li + li { margin-top: 12px; }
+#athena-codex .ap-native-receipt { margin-block: 8px; white-space: normal; }
+#athena-codex .ac-native-edition-list { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
+#athena-codex .ac-native-edition-list > li, #athena-codex .ac-native-edition-preview {
+  border: 1px solid var(--ac-line); border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere;
+}
+#athena-codex .ac-native-edition-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+#athena-codex .ac-native-edition-preview { margin-top: 14px; }
+#athena-codex .ac-native-edition-preview pre { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#athena-codex .ac-native-edition-outcome { display: grid; gap: 3px; margin: 12px 0; }
+#athena-codex .ac-native-measurements { overflow-wrap: anywhere; }
+#athena-codex .art-native-members { display: grid; gap: 8px; min-width: 0; border: 1px solid var(--ac-line); border-radius: 9px; padding: 10px; }
+#athena-codex .art-native-members legend { padding-inline: 4px; font-weight: 650; }
+#athena-codex .art-native-members label { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
+#athena-codex .art-native-members input { flex: none; accent-color: var(--ac-accent); }
+#athena-codex .art-team-result + .art-team-result { margin-top: 12px; }
+#athena-codex .art-team-result p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#athena-codex[data-native-desktop] #ac-pi-statuses > :last-child { margin-inline-start: 10px; }
+
+#athena-codex .ac-native-knowledge,
+#athena-codex .ac-native-knowledge fieldset,
+#athena-codex .ac-native-knowledge label { display: grid; gap: 6px; min-width: 0; }
+#athena-codex .ac-native-knowledge { gap: 12px; }
+#athena-codex .ac-native-knowledge fieldset { border: 1px solid var(--ac-line); border-radius: 8px; padding: 10px; }
+#athena-codex .ac-native-knowledge textarea { height: auto; min-height: 58px; resize: vertical; }
+#athena-codex .ac-native-notes-list { max-height: 190px; overflow-y: auto; display: grid; gap: 4px; }
+#athena-codex .ac-native-notes-list button { justify-content: start; }
+#athena-codex .ac-native-note-detail p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#athena-codex .ac-native-flow-branches {
+  list-style: none;
+  margin: 8px 0 0 8px;
+  padding-inline-start: 14px;
+  border-inline-start: 1px solid var(--ac-line);
+}
+#athena-codex .ac-native-flow-branches li {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0;
+}
+#athena-codex .ac-native-flow-branches li::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -14px;
+  inset-block-start: .7em;
+  width: 10px;
+  border-block-start: 1px solid var(--ac-line);
+}

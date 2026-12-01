@@ -1,0 +1,42 @@
+{
+  "capturedOn": "2026-11-30",
+  "surface": "Signed Athena.app native Tauri WKWebView, operated with macOS accessibility controls",
+  "platform": { "os": "macOS 27.2", "build": "26B123", "architecture": "arm64" },
+  "desktopBinarySha256": "38e24e61ed30a2f1b2bc57b031ffd1365ab540567c1bb9b18c5d3fe689c4c6d8",
+  "workspace": "Synthetic numerical reproducibility",
+  "board": {
+    "edition": { "name": "experiment-plan.json", "version": 2, "sha256": "2f3db2f19ce9d997ac2a4722aa5108bce3406a996094dc2c76c0c9b124647129" },
+    "attemptsShown": [
+      { "role": "Worker", "botId": "measure", "revision": 1, "status": "Completed" },
+      { "role": "Reviewer", "botId": "check", "revision": 1, "status": "Completed", "registeredPrerequisiteShown": true }
+    ],
+    "expectedMean": 5,
+    "tolerance": 0.000001,
+    "observedMean": 5,
+    "units": "arbitrary units",
+    "knowledgeDecisionsShown": ["Observation", "Verified"],
+    "reproduced": true,
+    "hypothesisSupported": true
+  },
+  "paperDiscovery": {
+    "source": "Crossref",
+    "query": "reproducible computational research",
+    "liveSearchSubmitted": true,
+    "paidApiUsed": false,
+    "recordsShown": 5,
+    "firstDoiShown": "10.7490/f1000research.1113332.1",
+    "retrievedUnix": 1796029865,
+    "openedVia": "Open published edition",
+    "edition": { "name": "discovery-crossref.json", "version": 2, "mediaType": "application/json", "bytes": 61805, "sha256": "81bc11088daeaa2b12f5f99c0570ea33979a18a001428c861d8158fd3acefcca" },
+    "previewVerifiedSha256Shown": true
+  },
+  "restart": {
+    "quitAndRelaunchedSameIsolatedWorkspace": true,
+    "restoredConversation": "Paper review",
+    "sameBoardAndRecordedDecisionsReopened": true,
+    "sameCrossrefEditionAndPreviewSha256Reopened": true,
+    "bothPersistedPublicationHashesRecomputedAndMatched": true,
+    "sqliteQuickCheck": "ok",
+    "testAppExitedNormally": true
+  }
+}

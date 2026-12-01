@@ -1,37 +1,52 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(not(feature = "native-only"))]
 mod legacy_keychain;
+mod native;
+#[cfg(not(feature = "native-only"))]
 mod sidecar;
 
-use anyhow::{ensure, Context as _, Result};
+#[cfg(not(feature = "native-only"))]
+use anyhow::Context as _;
+use anyhow::{ensure, Result};
+#[cfg(not(feature = "native-only"))]
 use sidecar::{Notice, Sidecar};
 use std::{
-    path::Path,
+    env,
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex,
+        Arc,
     },
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+#[cfg(not(feature = "native-only"))]
+use std::{path::Path, sync::Mutex, thread, time::Instant};
+#[cfg(not(feature = "native-only"))]
+use tauri::webview::{cookie::SameSite, Cookie, DownloadEvent};
 use tauri::{
-    webview::{cookie::SameSite, Cookie, DownloadEvent, NewWindowResponse},
-    AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    webview::NewWindowResponse, AppHandle, Manager, RunEvent, State, Url, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
 
 #[derive(Default)]
 struct Desktop {
+    #[cfg(not(feature = "native-only"))]
     origin: Mutex<Option<Url>>,
     stopping: AtomicBool,
     stopped: AtomicBool,
 }
 
+#[cfg(not(feature = "native-only"))]
 fn show_workspace(app: &AppHandle, ready: sidecar::Ready) -> Result<()> {
     let url = Url::parse(&format!("http://127.0.0.1:{}/", ready.port))?;
     let window = app
         .get_webview_window("main")
         .context("Window was closed")?;
+    // WebKitGTK withholds Secure cookies from this numeric loopback HTTP
+    // origin. Keep the nonpersistent session and navigation scoped to the
+    // sidecar. See the transport check in docs/integration/acceptance-report.md.
     window.set_cookie(
         Cookie::build(("athena_desktop", ready.token.clone()))
             .domain("127.0.0.1")
@@ -74,6 +89,7 @@ fn show_workspace(app: &AppHandle, ready: sidecar::Ready) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(feature = "native-only"))]
 fn is_workspace(app: &AppHandle, url: &Url) -> bool {
     app.state::<Desktop>().origin.lock().is_ok_and(|allowed| {
         allowed.as_ref().is_some_and(|base| {
@@ -82,6 +98,17 @@ fn is_workspace(app: &AppHandle, url: &Url) -> bool {
     })
 }
 
+fn is_local_app_asset(url: &Url) -> bool {
+    ((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+        || (cfg!(target_os = "windows")
+            && url.scheme() == "http"
+            && url.host_str() == Some("tauri.localhost")))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+}
+
+#[cfg(not(feature = "native-only"))]
 fn is_artifact(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("/api/artifacts/") else {
         return false;
@@ -97,12 +124,14 @@ fn is_artifact(path: &str) -> bool {
     })
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(feature = "native-only")))]
 fn windows_download_path(download: &Path, proposed: &Path) -> Option<std::path::PathBuf> {
     // WebView2 does not supply WebKit's Downloads collision policy. Keep each
     // scoped response under Downloads and choose a fresh name before accepting.
     let name = proposed.file_name()?.to_str()?;
-    if name.is_empty() || name.contains(['/', '\\', ':', '\0']) { return None; }
+    if name.is_empty() || name.contains(['/', '\\', ':', '\0']) {
+        return None;
+    }
     let file = Path::new(name);
     let stem = file.file_stem()?.to_str()?;
     let mut random = [0_u8; 8];
@@ -116,11 +145,19 @@ fn windows_download_path(download: &Path, proposed: &Path) -> Option<std::path::
 }
 
 fn focus(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = workspace_window(app) {
         if let Err(error) = window.unminimize().and_then(|()| window.set_focus()) {
             eprintln!("Could not focus Athena: {error}");
         }
     }
+}
+
+fn workspace_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    #[cfg(not(feature = "native-only"))]
+    if let Some(window) = app.get_webview_window("main") {
+        return Some(window);
+    }
+    app.get_webview_window(native::WINDOW)
 }
 
 fn show_failure(app: &AppHandle, headline: &str, detail: &str) {
@@ -130,12 +167,13 @@ fn show_failure(app: &AppHandle, headline: &str, detail: &str) {
         .message(detail)
         .title(headline)
         .kind(MessageDialogKind::Error);
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = workspace_window(app) {
         dialog = dialog.parent(&window);
     }
     dialog.show(move |_| exit.exit(1));
 }
 
+#[cfg(not(feature = "native-only"))]
 fn supervise(app: AppHandle, sidecar: Sidecar) {
     let desktop = app.state::<Desktop>();
     let result = sidecar.run(&desktop.stopping, |notice| match notice {
@@ -155,7 +193,49 @@ fn supervise(app: AppHandle, sidecar: Sidecar) {
     }
 }
 
-fn startup(app: &mut tauri::App) -> Result<()> {
+fn startup_native(app: &tauri::App) -> Result<()> {
+    let data = match env::var_os("ATHENA_NATIVE_DATA_DIR") {
+        Some(path) => PathBuf::from(path),
+        None => app
+            .path()
+            .local_data_dir()?
+            .join(format!("{}-native", app.config().identifier)),
+    };
+    ensure!(
+        data.is_absolute(),
+        "ATHENA_NATIVE_DATA_DIR must be absolute"
+    );
+    #[cfg(target_os = "windows")]
+    let helper = Some(
+        app.path()
+            .resource_dir()?
+            .join("host/runtime/windows-private-storage.exe"),
+    );
+    #[cfg(not(target_os = "windows"))]
+    let helper = None;
+    let host = native::NativeHost::with_provider(
+        &data.join("athena-core.sqlite"),
+        helper,
+        athena_providers::desktop_provider()?,
+    )?;
+    app.manage(Arc::clone(&host));
+    WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
+        .title("Athena")
+        .inner_size(1340.0, 900.0)
+        .min_inner_size(680.0, 480.0)
+        .incognito(true)
+        .disable_drag_drop_handler()
+        .devtools(false)
+        .center()
+        .on_navigation(|url| is_local_app_asset(url) && url.path() == "/native.html")
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build()?;
+    host.start_scheduler(app.handle().clone());
+    Ok(())
+}
+
+#[cfg(not(feature = "native-only"))]
+fn startup_legacy(app: &tauri::App) -> Result<()> {
     let main = app.handle().clone();
     let download = app
         .path()
@@ -170,19 +250,20 @@ fn startup(app: &mut tauri::App) -> Result<()> {
         .devtools(false)
         .center()
         .on_navigation(move |url| {
-            (((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-                || (cfg!(target_os = "windows") && url.scheme() == "http" && url.host_str() == Some("tauri.localhost")))
-                && url.username().is_empty() && url.password().is_none() && url.port().is_none()
-                && matches!(url.path(), "/" | "/index.html"))
+            (is_local_app_asset(url) && matches!(url.path(), "/" | "/index.html"))
                 || (is_workspace(&main, url) && (url.path() == "/" || is_artifact(url.path())))
         })
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(move |view, event| match event {
             DownloadEvent::Requested { url, destination } => {
-                if !is_workspace(view.app_handle(), &url) || !is_artifact(url.path()) { return false; }
+                if !is_workspace(view.app_handle(), &url) || !is_artifact(url.path()) {
+                    return false;
+                }
                 #[cfg(target_os = "windows")]
                 {
-                    let Some(path) = windows_download_path(&download, destination) else { return false; };
+                    let Some(path) = windows_download_path(&download, destination) else {
+                        return false;
+                    };
                     *destination = path;
                 }
                 // Wry's macOS delegate already supplies a collision-free name.
@@ -211,19 +292,48 @@ fn startup(app: &mut tauri::App) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(feature = "native-only"))]
+fn startup(app: &tauri::App) -> Result<()> {
+    match env::var("ATHENA_DESKTOP_ENGINE").as_deref() {
+        Ok("native") => startup_native(app),
+        Ok("legacy") | Err(env::VarError::NotPresent) => startup_legacy(app),
+        _ => anyhow::bail!("ATHENA_DESKTOP_ENGINE must be native or legacy"),
+    }
+}
+
+#[cfg(feature = "native-only")]
+fn startup(app: &tauri::App) -> Result<()> {
+    startup_native(app)
+}
+
 fn wait_for_shutdown(app: &AppHandle, state: &State<'_, Desktop>) {
     if !state.stopping.swap(true, Ordering::AcqRel) {
         let exit = app.clone();
-        // Closing stdin is the clean shutdown signal. Bound shutdown even if
-        // the backend cannot finish draining its active requests.
+        if let Some(host) = app.try_state::<Arc<native::NativeHost>>() {
+            let host = Arc::clone(host.inner());
+            host.stop();
+            tauri::async_runtime::spawn(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(12), host.drain()).await;
+                finish_shutdown(&exit);
+            });
+            return;
+        }
+        #[cfg(feature = "native-only")]
+        finish_shutdown(&exit);
+        #[cfg(not(feature = "native-only"))]
         thread::spawn(move || {
+            // Closing stdin is the clean shutdown signal for the legacy host.
             thread::sleep(Duration::from_secs(12));
-            exit.state::<Desktop>()
-                .stopped
-                .store(true, Ordering::Release);
-            exit.exit(0);
+            finish_shutdown(&exit);
         });
     }
+}
+
+fn finish_shutdown(app: &AppHandle) {
+    app.state::<Desktop>()
+        .stopped
+        .store(true, Ordering::Release);
+    app.exit(0);
 }
 
 fn main() -> Result<()> {
@@ -231,6 +341,60 @@ fn main() -> Result<()> {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| focus(app)))
         .plugin(tauri_plugin_dialog::init())
         .manage(Desktop::default())
+        .invoke_handler(tauri::generate_handler![
+            native::native_bootstrap,
+            native::native_create_project,
+            native::native_select_project,
+            native::native_create_session,
+            native::native_select_session,
+            native::native_list_models,
+            native::native_select_model,
+            native::native_send,
+            native::native_cancel,
+            native::native_replay,
+            native::scheduler::native_list_reminders,
+            native::scheduler::native_reminder_schedules,
+            native::scheduler::native_reminder_create,
+            native::scheduler::native_reminder_stop,
+            native::scheduler::native_measurement_snapshot,
+            native::scheduler::native_measurement_create,
+            native::scheduler::native_measurement_stop,
+            native::bots::native_bot_list,
+            native::bots::native_bot_create,
+            native::bots::native_bot_configure,
+            native::bots::native_bot_delete,
+            native::bots::native_bot_open_session,
+            native::bots::native_bot_send,
+            native::team::native_team_send,
+            native::team::native_conversation_send,
+            native::extensions::native_extension_snapshot,
+            native::extensions::native_extension_change,
+            native::engineering::native_engineering_run,
+            native::engineering::native_engineering_catalog,
+            native::engineering::native_engineering_configure,
+            native::engineering::native_engineering_status,
+            native::engineering::native_engineering_submit,
+            native::engineering::native_engineering_chat,
+            native::analysis::native_analysis_run,
+            native::knowledge::native_knowledge_read,
+            native::knowledge::native_knowledge_write,
+            native::research_api::native_paper_search,
+            native::research_api::native_research_board,
+            native::research_api::workflow::native_emg_analyze,
+            native::research_api::workflow::native_numeric_mission,
+            native::research_api::workflow::native_paper_write,
+            native::research_api::workflow::native_paper_export,
+            native::research_api::native_verify_citation,
+            native::browser::native_browser_references,
+            native::browser::native_browser_open,
+            native::browser::native_browser_acquire_pdf,
+            native::publications::native_publication_list,
+            native::publications::native_publication_read,
+            native::publications::native_publication_pdf,
+            native::publications::native_publication_figure,
+            native::publications::native_attachment_import,
+            native::publications::native_publication_save
+        ])
         .setup(|app| {
             if let Err(error) = startup(app) {
                 app.state::<Desktop>()

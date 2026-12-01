@@ -1,0 +1,641 @@
+[
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 1,
+    "kind": "run.started",
+    "payload": {
+      "message": {
+        "content": "Write and review this measurement",
+        "role": "user"
+      }
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 2,
+    "kind": "workflow.started",
+    "payload": {
+      "source": {
+        "name": "experiment-plan.json",
+        "sha256": "2deaf5abad3a7d19191763f2147cbacf4ea799729414cbe8e303f3759a2ed266",
+        "version": 1
+      },
+      "stage": "paper_writing"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 3,
+    "kind": "workflow.task_started",
+    "payload": {
+      "botId": "chief",
+      "botRevision": 1,
+      "delegated": false,
+      "inputEditions": [],
+      "operation": "paper_outline",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 4,
+    "kind": "workflow.task_completed",
+    "payload": {
+      "botId": "chief",
+      "botRevision": 1,
+      "delegated": false,
+      "editions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        }
+      ],
+      "operation": "paper_outline",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 5,
+    "kind": "workflow.task_started",
+    "payload": {
+      "botId": "paper-explorer",
+      "botRevision": 1,
+      "delegated": true,
+      "inputEditions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        }
+      ],
+      "operation": "paper_plot",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 6,
+    "kind": "workflow.task_completed",
+    "payload": {
+      "botId": "paper-explorer",
+      "botRevision": 1,
+      "delegated": true,
+      "editions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot",
+          "sha256": "948ea84fe7aa1e7604b41320ca4b4d740cd9e27d4a845ce125cdaad22cfafcad",
+          "size": 22,
+          "version": 1
+        },
+        {
+          "media_type": "image/svg+xml",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-figure.svg",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot",
+          "sha256": "e00e01b5f950ab8d8741054e106ea992835ef5889ea49ae03b3ac2dac2e691e5",
+          "size": 848,
+          "version": 1
+        }
+      ],
+      "operation": "paper_plot",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 7,
+    "kind": "workflow.task_started",
+    "payload": {
+      "botId": "chief",
+      "botRevision": 1,
+      "delegated": false,
+      "inputEditions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        },
+        {
+          "media_type": "image/svg+xml",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-figure.svg",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot",
+          "sha256": "e00e01b5f950ab8d8741054e106ea992835ef5889ea49ae03b3ac2dac2e691e5",
+          "size": 848,
+          "version": 1
+        }
+      ],
+      "operation": "paper_literature",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 8,
+    "kind": "workflow.task_completed",
+    "payload": {
+      "botId": "chief",
+      "botRevision": 1,
+      "delegated": false,
+      "editions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        }
+      ],
+      "operation": "paper_literature",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 9,
+    "kind": "workflow.task_started",
+    "payload": {
+      "botId": "data-analyst",
+      "botRevision": 1,
+      "delegated": true,
+      "inputEditions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-outline",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        },
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        },
+        {
+          "media_type": "image/svg+xml",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-figure.svg",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot",
+          "sha256": "e00e01b5f950ab8d8741054e106ea992835ef5889ea49ae03b3ac2dac2e691e5",
+          "size": 848,
+          "version": 1
+        }
+      ],
+      "operation": "paper_draft",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 10,
+    "kind": "workflow.task_completed",
+    "payload": {
+      "botId": "data-analyst",
+      "botRevision": 1,
+      "delegated": true,
+      "editions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        }
+      ],
+      "operation": "paper_draft",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 11,
+    "kind": "workflow.task_started",
+    "payload": {
+      "botId": "data-analyst",
+      "botRevision": 1,
+      "delegated": true,
+      "inputEditions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-literature",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        },
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-draft",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        },
+        {
+          "media_type": "image/svg+xml",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-figure.svg",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot",
+          "sha256": "e00e01b5f950ab8d8741054e106ea992835ef5889ea49ae03b3ac2dac2e691e5",
+          "size": 848,
+          "version": 1
+        }
+      ],
+      "operation": "paper_refine",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 12,
+    "kind": "workflow.task_completed",
+    "payload": {
+      "botId": "data-analyst",
+      "botRevision": 1,
+      "delegated": true,
+      "editions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        }
+      ],
+      "operation": "paper_refine",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 13,
+    "kind": "workflow.task_started",
+    "payload": {
+      "botId": "research-verifier",
+      "botRevision": 1,
+      "delegated": true,
+      "inputEditions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        },
+        {
+          "media_type": "image/svg+xml",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-figure.svg",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot",
+          "sha256": "e00e01b5f950ab8d8741054e106ea992835ef5889ea49ae03b3ac2dac2e691e5",
+          "size": 848,
+          "version": 1
+        }
+      ],
+      "operation": "paper_review",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 14,
+    "kind": "workflow.task_completed",
+    "payload": {
+      "botId": "research-verifier",
+      "botRevision": 1,
+      "delegated": true,
+      "editions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review",
+          "sha256": "5c67dcec060a787bd77d5436cca40e5e87464a6998b93d32089e5929550e0516",
+          "size": 69,
+          "version": 1
+        }
+      ],
+      "editorialStatus": "rejected",
+      "operation": "paper_review",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 15,
+    "kind": "workflow.task_started",
+    "payload": {
+      "botId": "data-analyst",
+      "botRevision": 1,
+      "delegated": true,
+      "inputEditions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-refine",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        },
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review",
+          "sha256": "5c67dcec060a787bd77d5436cca40e5e87464a6998b93d32089e5929550e0516",
+          "size": 69,
+          "version": 1
+        },
+        {
+          "media_type": "image/svg+xml",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-figure.svg",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot",
+          "sha256": "e00e01b5f950ab8d8741054e106ea992835ef5889ea49ae03b3ac2dac2e691e5",
+          "size": 848,
+          "version": 1
+        }
+      ],
+      "operation": "paper_revision",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 16,
+    "kind": "workflow.task_completed",
+    "payload": {
+      "botId": "data-analyst",
+      "botRevision": 1,
+      "delegated": true,
+      "editions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        }
+      ],
+      "operation": "paper_revision",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 17,
+    "kind": "workflow.task_started",
+    "payload": {
+      "botId": "research-verifier",
+      "botRevision": 1,
+      "delegated": true,
+      "inputEditions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision",
+          "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+          "size": 19,
+          "version": 1
+        },
+        {
+          "media_type": "image/svg+xml",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-figure.svg",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-plot",
+          "sha256": "e00e01b5f950ab8d8741054e106ea992835ef5889ea49ae03b3ac2dac2e691e5",
+          "size": 848,
+          "version": 1
+        }
+      ],
+      "operation": "paper_review_revision",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review_revision-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review_revision",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review_revision-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 18,
+    "kind": "workflow.task_completed",
+    "payload": {
+      "botId": "research-verifier",
+      "botRevision": 1,
+      "delegated": true,
+      "editions": [
+        {
+          "media_type": "text/plain",
+          "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review_revision.txt",
+          "project": "study",
+          "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review_revision-run",
+          "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review_revision",
+          "sha256": "5c67dcec060a787bd77d5436cca40e5e87464a6998b93d32089e5929550e0516",
+          "size": 69,
+          "version": 1
+        }
+      ],
+      "editorialStatus": "rejected",
+      "operation": "paper_review_revision",
+      "runId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review_revision-run",
+      "sessionId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review_revision",
+      "taskId": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-review_revision-task"
+    }
+  },
+  {
+    "version": 1,
+    "session_id": "study-chat",
+    "run_id": "paper-parent",
+    "bot_id": "chief",
+    "task_id": "paper-parent",
+    "seq": 19,
+    "kind": "run.completed",
+    "payload": {
+      "summary": "Manuscript workflow: rejected.",
+      "workflowReceipt": {
+        "editions": [
+          {
+            "media_type": "application/json",
+            "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-receipt.json",
+            "project": "study",
+            "run": null,
+            "session": null,
+            "sha256": "7f5d68a287d63a2e31e9a10746f01e116ba3c62ab79d838107f7ccd9c194d3a4",
+            "size": 14158,
+            "version": 1
+          },
+          {
+            "media_type": "text/plain",
+            "name": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision.txt",
+            "project": "study",
+            "run": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision-run",
+            "session": "paper-b3283427-69c0-48ee-807a-7f30cfc4efb9-revision",
+            "sha256": "c7b30b91ba77a5b868c4c9e652eb01cb787ef973c2c6594cbb7550a96bc0cab3",
+            "size": 19,
+            "version": 1
+          }
+        ]
+      }
+    }
+  }
+]
