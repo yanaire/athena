@@ -53,7 +53,7 @@ ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
 ### 최초 실행, 보안, 데이터 보존
 
 - **macOS.** 후보 빌드는 Ad-hoc 서명을 사용하며 Apple 공증을 받지 않았습니다. Gatekeeper 경고가 뜨면 파일 출처와 SHA-256을 확인한 뒤 Apple 공식 안내를 따르세요. [Apple 지원](https://support.apple.com/ko-kr/102445)
-- **Windows.** 후보 NSIS 설치 파일은 미서명 상태입니다. SmartScreen 또는 Smart App Control이 경고를 표시하거나 실행을 차단할 수 있습니다. 게시자 정보와 공개된 SHA-256을 확인하세요. [Microsoft 안내](https://support.microsoft.com/en-us/windows/app-browser-control-in-the-windows-security-app-8f68fb65-ebb4-3cfb-4bd7-ef0f37f35ad7)
+- **Windows.** 후보 NSIS 설치 파일은 미서명 상태입니다. SmartScreen 또는 Smart App Control이 경고를 표시하거나 실행을 차단할 수 있습니다. 게시자 정보와 공개된 SHA-256을 확인하세요. [Microsoft 안내](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
 - **업데이트와 제거.** 설치할 때 사용한 경로로 앱을 교체하거나 제거하세요. 소스 빌드는 macOS에서 앱 번들을 교체하고, Windows에서는 새 NSIS 설치 파일로 업데이트하거나 **설치된 앱**에서 제거합니다. 먼저 연구 데이터를 백업하세요. Pi 작업 공간은 기본적으로 `~/.athena/workspace`에 있으며 `ATHENA_DATA_DIR`로 바꿀 수 있습니다. Native Rust는 별도의 작업 공간을 사용합니다. 대화, 모델 설정, 플러그인 설정, 결과물을 보존하려면 두 작업 공간과 별도로 지정한 프로젝트 폴더를 유지하세요. [개인정보와 데이터](PRIVACY.md) · [Native Rust 인수 기록](docs/integration/unified-engineering-release-acceptance.md)
 
 ## 엔지니어링 플러그인과 Surfaces

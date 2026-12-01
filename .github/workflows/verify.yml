@@ -13,9 +13,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+      - run: node --test tests/release-distribution.test.mjs
+      - run: npm pack --dry-run ./packages/launcher
+
   candidate-codeql:
     name: CodeQL (${{ matrix.language }})
-    if: github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop'
+    if: github.ref == 'refs/heads/main' || github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop' || github.head_ref == 'release/athena-universal-distribution'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -70,7 +83,8 @@ jobs:
           "$RUNNER_TEMP/actionlint" -shellcheck="" -pyflakes="" .github/workflows/verify.yml
       - name: Scan reachable Git history with Gitleaks
         run: |
-          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 90 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
           printf '%s  %s\n' b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 "$RUNNER_TEMP/gitleaks.tar.gz" | shasum -a 256 -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           if "$RUNNER_TEMP/gitleaks" git --no-banner --no-color --redact=100 --log-level=error --report-format=json --report-path="$RUNNER_TEMP/gitleaks.json" --log-opts=--all .; then
@@ -161,11 +175,12 @@ jobs:
         run: node scripts/check-macos-dmg.mjs
 
       - name: Record the verified installer and checkout
+        id: receipt
         run: node scripts/record-release-candidate.mjs
       - name: Upload the verified release candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: athena-0.0.1-${{ matrix.name }}-${{ github.sha }}
+          name: athena-${{ steps.receipt.outputs.version }}-${{ matrix.name }}-${{ github.sha }}
           path: release-evidence/
           compression-level: 0
           retention-days: 14
@@ -306,11 +321,12 @@ jobs:
         run: ./scripts/check-windows-installer.ps1
 
       - name: Record the verified installer and checkout
+        id: receipt
         run: node scripts/record-release-candidate.mjs
       - name: Upload the verified release candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: athena-0.0.1-${{ matrix.name }}-${{ github.sha }}
+          name: athena-${{ steps.receipt.outputs.version }}-${{ matrix.name }}-${{ github.sha }}
           path: release-evidence/
           compression-level: 0
           retention-days: 14

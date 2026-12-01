@@ -1,0 +1,12 @@
+{
+  "name": "@yanaire/athena",
+  "version": "0.0.1",
+  "description": "Launcher for the Athena research desktop",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": { "athena": "athena.mjs" },
+  "files": ["athena.mjs", "platform.mjs", "LICENSE"],
+  "engines": { "node": ">=22" },
+  "repository": { "type": "git", "url": "git+https://github.com/yanaire/athena.git", "directory": "packages/launcher" },
+  "publishConfig": { "access": "public", "provenance": true }
+}

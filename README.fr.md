@@ -53,7 +53,7 @@ La commande prévue `athena doctor` vérifiera la compatibilité de la plateform
 ### Premier lancement, sécurité et conservation des données
 
 - **macOS.** Les versions candidates portent une signature ad hoc et ne sont pas notariées par Apple. Si Gatekeeper affiche un avertissement, vérifiez la provenance et le SHA-256, puis suivez les indications d’Apple. [Assistance Apple](https://support.apple.com/fr-fr/102445)
-- **Windows.** L’installeur NSIS candidat est non signé. SmartScreen ou Smart App Control peut afficher un avertissement ou bloquer l’installation. Vérifiez les informations de l’éditeur et le SHA-256 publié. [Aide Microsoft](https://support.microsoft.com/en-us/windows/app-browser-control-in-the-windows-security-app-8f68fb65-ebb4-3cfb-4bd7-ef0f37f35ad7)
+- **Windows.** L’installeur NSIS candidat est non signé. SmartScreen ou Smart App Control peut afficher un avertissement ou bloquer l’installation. Vérifiez les informations de l’éditeur et le SHA-256 publié. [Aide Microsoft](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
 - **Mise à jour et désinstallation.** Utilisez le canal d’installation d’origine. Pour une compilation locale, remplacez l’application sous macOS, ou utilisez le nouvel installeur NSIS et **Applications installées** sous Windows. Sauvegardez d’abord vos données. Pi utilise par défaut `~/.athena/workspace`, modifiable via `ATHENA_DATA_DIR`. Conservez aussi l’espace séparé de Native Rust et les dossiers de projets pour préserver conversations, réglages et résultats. [Confidentialité et données](PRIVACY.md)
 
 ## Extensions d’ingénierie et Surfaces

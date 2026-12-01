@@ -53,7 +53,7 @@ ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
 ### 初回起動、セキュリティ、データの保持
 
 - **macOS.** 候補ビルドにはアドホック署名が付いており、Apple の公証は受けていません。Gatekeeper の警告が出たら配布元と SHA-256 を確認し、Apple の案内に従ってください。[Apple サポート](https://support.apple.com/ja-jp/102445)
-- **Windows.** 候補の NSIS インストーラーは未署名です。SmartScreen や Smart App Control が警告またはブロックする場合があります。発行元と公開済みの SHA-256 を確認してください。[Microsoft の案内](https://support.microsoft.com/en-us/windows/app-browser-control-in-the-windows-security-app-8f68fb65-ebb4-3cfb-4bd7-ef0f37f35ad7)
+- **Windows.** 候補の NSIS インストーラーは未署名です。SmartScreen や Smart App Control が警告またはブロックする場合があります。発行元と公開済みの SHA-256 を確認してください。[Microsoft の案内](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
 - **更新と削除.** インストール時と同じ配布チャネルを使います。ソースビルドの場合、macOS ではアプリを入れ替えます。Windows では新しい NSIS インストーラーで更新し、「インストールされているアプリ」から削除できます。先にバックアップを取ってください。Pi の既定の保存先は `~/.athena/workspace` で、`ATHENA_DATA_DIR` で変更できます。Native Rust の保存先と指定したプロジェクトフォルダーも維持してください。[プライバシーとデータ](PRIVACY.md)
 
 ## エンジニアリングプラグインと Surfaces

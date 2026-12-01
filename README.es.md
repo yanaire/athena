@@ -53,7 +53,7 @@ El comando previsto `athena doctor` comprobará la compatibilidad de la platafor
 ### Primer inicio, seguridad y conservación de datos
 
 - **macOS.** Las compilaciones candidatas llevan firma ad hoc y carecen de notarización de Apple. Si Gatekeeper muestra una advertencia, comprueba el origen y el SHA-256 antes de seguir las indicaciones de Apple. [Soporte de Apple](https://support.apple.com/es-es/102445)
-- **Windows.** El instalador NSIS candidato no está firmado. SmartScreen o Smart App Control pueden mostrar avisos o bloquearlo. Comprueba los datos del editor y el SHA-256 publicado. [Guía de Microsoft](https://support.microsoft.com/en-us/windows/app-browser-control-in-the-windows-security-app-8f68fb65-ebb4-3cfb-4bd7-ef0f37f35ad7)
+- **Windows.** El instalador NSIS candidato no está firmado. SmartScreen o Smart App Control pueden mostrar avisos o bloquearlo. Comprueba los datos del editor y el SHA-256 publicado. [Guía de Microsoft](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
 - **Actualización y desinstalación.** Utiliza el mismo canal con el que instalaste Athena. Si compilaste desde el código fuente, sustituye la aplicación en macOS, o usa el nuevo instalador NSIS y **Aplicaciones instaladas** en Windows. Haz antes una copia de seguridad. Pi usa `~/.athena/workspace` de forma predeterminada y admite `ATHENA_DATA_DIR`. Conserva también el espacio independiente de Native Rust y las carpetas de proyectos para guardar conversaciones, ajustes y resultados. [Privacidad y datos](PRIVACY.md)
 
 ## Complementos de ingeniería y Surfaces

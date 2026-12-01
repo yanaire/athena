@@ -53,7 +53,7 @@ ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
 ### 首次启动、安全提示与数据保留
 
 - **macOS.** 候选版本采用临时签名（ad hoc），尚未通过 Apple 公证。若 Gatekeeper 提示风险，请先核对来源和 SHA-256，再参考 Apple 指引。[Apple 支持](https://support.apple.com/zh-cn/102445)
-- **Windows.** 候选 NSIS 安装程序未签名，SmartScreen 或 Smart App Control 可能发出警告或阻止运行。请核对发布者和已公布的 SHA-256。[Microsoft 指引](https://support.microsoft.com/en-us/windows/app-browser-control-in-the-windows-security-app-8f68fb65-ebb4-3cfb-4bd7-ef0f37f35ad7)
+- **Windows.** 候选 NSIS 安装程序未签名，SmartScreen 或 Smart App Control 可能发出警告或阻止运行。请核对发布者和已公布的 SHA-256。[Microsoft 指引](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
 - **更新与卸载.** 使用原来的安装渠道。源码构建版可在 macOS 上替换应用，在 Windows 上用新版 NSIS 更新、通过“已安装的应用”卸载。请先备份工作区。Pi 默认使用 `~/.athena/workspace`，可用 `ATHENA_DATA_DIR` 修改。请保留独立的 Native Rust 工作区及自定义项目目录，以保留对话、设置和研究成果。[隐私与数据](PRIVACY.md)
 
 ## 工程插件与 Surfaces

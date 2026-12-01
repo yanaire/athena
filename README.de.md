@@ -53,7 +53,7 @@ Der geplante Befehl `athena doctor` prüft die Plattform und den Installationsst
 ### Erster Start, Sicherheit und Datenerhalt
 
 - **macOS.** Kandidaten sind ad hoc signiert und haben keine Apple-Notarisierung. Prüfen Sie bei einem Gatekeeper-Hinweis die Herkunft und den SHA-256-Wert, bevor Sie der Anleitung von Apple folgen. [Apple Support](https://support.apple.com/de-de/102445)
-- **Windows.** Der NSIS-Installer des Kandidaten ist unsigniert. SmartScreen oder Smart App Control kann warnen oder die Ausführung blockieren. Prüfen Sie die Herausgeberangaben und den veröffentlichten SHA-256-Wert. [Microsoft-Hilfe](https://support.microsoft.com/en-us/windows/app-browser-control-in-the-windows-security-app-8f68fb65-ebb4-3cfb-4bd7-ef0f37f35ad7)
+- **Windows.** Der NSIS-Installer des Kandidaten ist unsigniert. SmartScreen oder Smart App Control kann warnen oder die Ausführung blockieren. Prüfen Sie die Herausgeberangaben und den veröffentlichten SHA-256-Wert. [Microsoft-Hilfe](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
 - **Aktualisieren und deinstallieren.** Nutzen Sie den ursprünglichen Installationskanal. Ersetzen Sie bei einem Quellcode-Build die App unter macOS, oder verwenden Sie unter Windows den neuen NSIS-Installer und „Installierte Apps“. Sichern Sie vorher Ihren Arbeitsbereich. Pi nutzt standardmäßig `~/.athena/workspace`, konfigurierbar über `ATHENA_DATA_DIR`. Behalten Sie auch den separaten Native-Rust-Arbeitsbereich und eigene Projektordner, um Gespräche, Einstellungen und Ergebnisse zu erhalten. [Datenschutz und Daten](PRIVACY.md)
 
 ## Engineering-Plugins und Surfaces

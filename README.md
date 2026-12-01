@@ -53,7 +53,7 @@ The planned launcher’s `athena doctor` command will check platform support and
 ### First launch, security and data
 
 - **macOS.** Candidate builds use ad hoc signing and are not Apple-notarized. Read the Gatekeeper message and verify the source and SHA-256 before following Apple’s guidance. [Apple support](https://support.apple.com/en-us/102445)
-- **Windows.** The candidate NSIS installer is unsigned. SmartScreen or Smart App Control may warn or block it. Check the publisher information and the published digest when one is available. [Microsoft guidance](https://support.microsoft.com/en-us/windows/app-browser-control-in-the-windows-security-app-8f68fb65-ebb4-3cfb-4bd7-ef0f37f35ad7)
+- **Windows.** The candidate NSIS installer is unsigned. SmartScreen or Smart App Control may warn or block it. Check the publisher information and the published digest when one is available. [Microsoft guidance](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
 - **Updates and removal.** Use the same installation channel to replace or remove the app. For a source-built app, replace the app bundle on macOS, or use the generated NSIS installer and Windows **Installed apps** on Windows. Back up your workspace first. The default Pi workspace is `~/.athena/workspace` and can be set with `ATHENA_DATA_DIR`. The native engine uses a separate workspace. Keep those locations and any configured project folders to retain conversations, models, plugin settings and artifacts. [Privacy and data](PRIVACY.md) · [Native engine](docs/integration/unified-engineering-release-acceptance.md)
 
 ## Engineering plugins and Surfaces
