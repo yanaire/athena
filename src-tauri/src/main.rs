@@ -1,34 +1,44 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(not(feature = "native-only"))]
 mod legacy_keychain;
 mod native;
+#[cfg(not(feature = "native-only"))]
 mod sidecar;
 
-use anyhow::{ensure, Context as _, Result};
+#[cfg(not(feature = "native-only"))]
+use anyhow::Context as _;
+use anyhow::{ensure, Result};
+#[cfg(not(feature = "native-only"))]
 use sidecar::{Notice, Sidecar};
 use std::{
     env,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc,
     },
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+#[cfg(not(feature = "native-only"))]
+use std::{path::Path, sync::Mutex, thread, time::Instant};
+#[cfg(not(feature = "native-only"))]
+use tauri::webview::{cookie::SameSite, Cookie, DownloadEvent};
 use tauri::{
-    webview::{cookie::SameSite, Cookie, DownloadEvent, NewWindowResponse},
-    AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    webview::NewWindowResponse, AppHandle, Manager, RunEvent, State, Url, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
 
 #[derive(Default)]
 struct Desktop {
+    #[cfg(not(feature = "native-only"))]
     origin: Mutex<Option<Url>>,
     stopping: AtomicBool,
     stopped: AtomicBool,
 }
 
+#[cfg(not(feature = "native-only"))]
 fn show_workspace(app: &AppHandle, ready: sidecar::Ready) -> Result<()> {
     let url = Url::parse(&format!("http://127.0.0.1:{}/", ready.port))?;
     let window = app
@@ -79,6 +89,7 @@ fn show_workspace(app: &AppHandle, ready: sidecar::Ready) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(feature = "native-only"))]
 fn is_workspace(app: &AppHandle, url: &Url) -> bool {
     app.state::<Desktop>().origin.lock().is_ok_and(|allowed| {
         allowed.as_ref().is_some_and(|base| {
@@ -97,6 +108,7 @@ fn is_local_app_asset(url: &Url) -> bool {
         && url.port().is_none()
 }
 
+#[cfg(not(feature = "native-only"))]
 fn is_artifact(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("/api/artifacts/") else {
         return false;
@@ -112,7 +124,7 @@ fn is_artifact(path: &str) -> bool {
     })
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(feature = "native-only")))]
 fn windows_download_path(download: &Path, proposed: &Path) -> Option<std::path::PathBuf> {
     // WebView2 does not supply WebKit's Downloads collision policy. Keep each
     // scoped response under Downloads and choose a fresh name before accepting.
@@ -141,8 +153,11 @@ fn focus(app: &AppHandle) {
 }
 
 fn workspace_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
-    app.get_webview_window("main")
-        .or_else(|| app.get_webview_window(native::WINDOW))
+    #[cfg(not(feature = "native-only"))]
+    if let Some(window) = app.get_webview_window("main") {
+        return Some(window);
+    }
+    app.get_webview_window(native::WINDOW)
 }
 
 fn show_failure(app: &AppHandle, headline: &str, detail: &str) {
@@ -158,6 +173,7 @@ fn show_failure(app: &AppHandle, headline: &str, detail: &str) {
     dialog.show(move |_| exit.exit(1));
 }
 
+#[cfg(not(feature = "native-only"))]
 fn supervise(app: AppHandle, sidecar: Sidecar) {
     let desktop = app.state::<Desktop>();
     let result = sidecar.run(&desktop.stopping, |notice| match notice {
@@ -218,6 +234,7 @@ fn startup_native(app: &tauri::App) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(feature = "native-only"))]
 fn startup_legacy(app: &tauri::App) -> Result<()> {
     let main = app.handle().clone();
     let download = app
@@ -275,12 +292,18 @@ fn startup_legacy(app: &tauri::App) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(feature = "native-only"))]
 fn startup(app: &tauri::App) -> Result<()> {
     match env::var("ATHENA_DESKTOP_ENGINE").as_deref() {
         Ok("native") => startup_native(app),
         Ok("legacy") | Err(env::VarError::NotPresent) => startup_legacy(app),
         _ => anyhow::bail!("ATHENA_DESKTOP_ENGINE must be native or legacy"),
     }
+}
+
+#[cfg(feature = "native-only")]
+fn startup(app: &tauri::App) -> Result<()> {
+    startup_native(app)
 }
 
 fn wait_for_shutdown(app: &AppHandle, state: &State<'_, Desktop>) {
@@ -291,23 +314,26 @@ fn wait_for_shutdown(app: &AppHandle, state: &State<'_, Desktop>) {
             host.stop();
             tauri::async_runtime::spawn(async move {
                 let _ = tokio::time::timeout(Duration::from_secs(12), host.drain()).await;
-                exit.state::<Desktop>()
-                    .stopped
-                    .store(true, Ordering::Release);
-                exit.exit(0);
+                finish_shutdown(&exit);
             });
             return;
         }
-        // Closing stdin is the clean shutdown signal. Bound shutdown even if
-        // the backend cannot finish draining its active requests.
+        #[cfg(feature = "native-only")]
+        finish_shutdown(&exit);
+        #[cfg(not(feature = "native-only"))]
         thread::spawn(move || {
+            // Closing stdin is the clean shutdown signal for the legacy host.
             thread::sleep(Duration::from_secs(12));
-            exit.state::<Desktop>()
-                .stopped
-                .store(true, Ordering::Release);
-            exit.exit(0);
+            finish_shutdown(&exit);
         });
     }
+}
+
+fn finish_shutdown(app: &AppHandle) {
+    app.state::<Desktop>()
+        .stopped
+        .store(true, Ordering::Release);
+    app.exit(0);
 }
 
 fn main() -> Result<()> {

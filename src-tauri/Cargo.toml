@@ -3,7 +3,11 @@ name = "athena-desktop"
 version = "0.2.0"
 edition = "2021"
 
+[features]
+native-only = []
+
 [build-dependencies]
+serde_json = "1"
 tauri-build = { version = "=2.7.6", features = [] }
 # Windows codegen uses the application icon resource API in the matching Tauri release.
 tauri-codegen = "=2.7.6"

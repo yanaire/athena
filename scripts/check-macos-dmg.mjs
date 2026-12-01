@@ -6,13 +6,16 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detachMacOSImage, macOSEjectTarget, macOSImageAttachment, MACOS_IMAGE_EJECT_ATTEMPTS, resolveDesktopPlatform, runPackagingCommand } from './desktop-platform.mjs';
+import { nativeReleaseDirectory } from './native-desktop-payload.mjs';
 
 const { platform, target } = resolveDesktopPlatform();
 assert.equal(platform, 'darwin', 'DMG verification requires a native Mac build.');
-assert.equal(process.argv.length, 2, 'Usage: node scripts/check-macos-dmg.mjs');
+const nativeOnly = process.argv[2] === '--native-only';
+assert.equal(process.argv.length, nativeOnly ? 3 : 2, 'Usage: node scripts/check-macos-dmg.mjs [--native-only]');
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const bundles = join(root, 'src-tauri', 'target', target, 'release', 'bundle');
+const release = nativeOnly ? nativeReleaseDirectory(root, target) : join(root, 'src-tauri', 'target', target, 'release');
+const bundles = join(release, 'bundle');
 const app = join(bundles, 'macos', 'Athena.app');
 const name = `Athena-${target}.dmg`;
 const artifact = join(bundles, 'dmg', name);
@@ -42,8 +45,7 @@ function attach(path, readOnly = false) {
   image('attach', readOnly ? '-readonly' : '-readwrite', '-nobrowse', '-noautoopen', '-mountpoint', mount, path);
   const attachment = readAttachment();
   assert.equal(attachment.state, 'mounted', 'Could not identify the newly mounted private disk image.');
-  // Record the persistent media UUID before copying the app. On Intel CI, querying
-  // Disk Arbitration just after the copy can stall while the volume is busy.
+  // Identify the image before copying, since Disk Arbitration can stall while the volume is busy.
   const probeStarted = performance.now();
   const partition = readPlist('/usr/sbin/diskutil', ['info', '-plist', attachment.partition], 120_000);
   const current = readAttachment();
@@ -111,8 +113,9 @@ try {
   const installed = join(installation, 'Athena.app');
   run('/usr/bin/ditto', [join(mount, 'Athena.app'), installed]);
   await detach();
-  run(process.execPath, ['scripts/check-desktop-bundle.mjs', '--verify-only', installed]);
-  run(process.execPath, ['scripts/smoke-installed-desktop.mjs', installed]);
+  run(process.execPath, nativeOnly ? ['scripts/check-native-desktop-bundle.mjs', installed]
+    : ['scripts/check-desktop-bundle.mjs', '--verify-only', installed]);
+  run(process.execPath, ['scripts/smoke-installed-desktop.mjs', installed, ...(nativeOnly ? ['--native-only'] : [])]);
 } catch (error) {
   failures.push(error);
 }

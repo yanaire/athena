@@ -48,6 +48,7 @@ const receipt = {
   pullRequestHead: event.pull_request?.head?.sha ?? null, pullRequestBase: event.pull_request?.base?.sha ?? null,
   run: process.env.GITHUB_RUN_ID ?? null, attempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
   filename: names[0], bytes: (await stat(dest)).size, sha256: hash.digest('hex'), signing,
+  runtimeProfile: 'dual-engine',
   acceptance: 'Installed app and native WebView restarts with an isolated loopback catalog'
 };
 await writeFile(join(directory, 'installer.json'), JSON.stringify(receipt, null, 2) + '\n');

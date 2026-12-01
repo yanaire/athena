@@ -55,7 +55,9 @@ export async function prepareAnalysis(destination, binaryDestination) {
     if (!platform || !arch || (process.platform === 'win32' && process.arch !== 'x64')) throw new Error('Analysis requires a supported native macOS, Linux or Windows x64 build host.');
     const target = `${arch}-${platform}`;
     const exe = process.platform === 'win32' ? '.exe' : '';
-    execFileSync('cargo', ['build', '--release', '--locked', '--target', target, '--manifest-path', join(root, 'sandbox/Cargo.toml')], { stdio: 'inherit', env: buildEnvironment() });
+    const sandboxTarget = join(root, 'sandbox', 'target');
+    execFileSync('cargo', ['build', '--release', '--locked', '--target', target, '--target-dir', sandboxTarget,
+      '--manifest-path', join(root, 'sandbox/Cargo.toml')], { stdio: 'inherit', env: buildEnvironment() });
     const provenance = await lockedSandboxIdentity();
     const out = join(work, 'runtime');
     await mkdir(join(out, 'python'), { recursive: true });
@@ -66,9 +68,9 @@ export async function prepareAnalysis(destination, binaryDestination) {
       execFileSync(join(systemRoot, 'System32', 'tar.exe'), ['-xf', python, '-C', join(out, 'python')]);
     } else execFileSync('unzip', ['-q', python, '-d', join(out, 'python')]);
     await rename(join(out, 'python/python.wasm'), join(out, 'python.wasm'));
-    preparePythonBytecode(out, join(root, 'sandbox', 'target', target, 'release', `athena-prepare-python${exe}`));
+    preparePythonBytecode(out, join(sandboxTarget, target, 'release', `athena-prepare-python${exe}`));
     await copyFile(javascript, join(out, 'qjs.wasm'));
-    const helper = join(root, 'sandbox', 'target', target, 'release', `athena-sandbox${exe}`);
+    const helper = join(sandboxTarget, target, 'release', `athena-sandbox${exe}`);
     const binary = binaryDestination ?? join(out, `athena-sandbox${exe}`);
     await copyFile(helper, binary);
     await chmod(binary, 0o755);

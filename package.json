@@ -14,7 +14,9 @@
     "preanalysis:prepare": "node scripts/prepare-windows-storage.mjs",
     "analysis:prepare": "node scripts/prepare-analysis.mjs",
     "desktop:prepare": "node scripts/prepare-desktop.mjs",
+    "desktop:prepare:native": "node scripts/prepare-native-desktop.mjs",
     "desktop:build": "node scripts/build-desktop.mjs",
+    "desktop:build:native": "node scripts/build-desktop.mjs --native-only",
     "desktop:build:windows": "node scripts/build-desktop.mjs --target x86_64-pc-windows-msvc",
     "desktop:build:local-chatgpt": "node scripts/build-desktop.mjs --local-chatgpt"
   },

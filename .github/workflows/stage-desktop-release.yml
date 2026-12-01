@@ -81,6 +81,7 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name "athena-desktop-release-staging-$GITHUB_SHA" --dir "$RUNNER_TEMP/staged"
           cd "$RUNNER_TEMP/staged/release"
           sha256sum -c SHA256SUMS.txt
+          jq -e '.runtimeProfile == "native-only"' release-manifest.json
           tag="$(jq -er --arg sha "$GITHUB_SHA" 'select(.sourceCommit == $sha) | .tag' release-manifest.json)"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag"; then
@@ -99,5 +100,5 @@ jobs:
           [Installation](https://github.com/yanaire/athena/blob/main/docs/installation.md) · [Known limitations](https://github.com/yanaire/athena/blob/main/docs/known-limitations.md)
           NOTES
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "Athena $tag developer preview" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --title "Athena $tag — Native Rust Developer Preview" --notes-file "$RUNNER_TEMP/release-notes.md" \
             --generate-notes ./*.dmg ./*-setup.exe SHA256SUMS.txt release-manifest.json

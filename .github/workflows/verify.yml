@@ -23,12 +23,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24.22.3'
-      - run: node --test tests/release-distribution.test.mjs
+      - run: node --test tests/release-distribution.test.mjs tests/native-desktop-payload.test.mjs
       - run: npm pack --dry-run ./packages/launcher
 
   candidate-codeql:
     name: CodeQL (${{ matrix.language }})
-    if: github.ref == 'refs/heads/main' || github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop' || github.head_ref == 'release/athena-universal-distribution'
+    if: github.ref == 'refs/heads/main' || github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop' || github.head_ref == 'release/athena-universal-distribution' || github.head_ref == 'feat/athena-native-cutover'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -342,6 +342,54 @@ jobs:
           path: |
             release-evidence/*.png
             release-evidence/*.json
+          retention-days: 14
+
+  native-only-desktop:
+    name: native-only-desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    env:
+      ATHENA_DESKTOP_TARGET: ${{ matrix.target }}
+      ATHENA_NATIVE_EVIDENCE_DIR: ${{ github.workspace }}/native-only-evidence
+      ATHENA_RELEASE_EVIDENCE: ${{ github.workspace }}/native-only-evidence
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+      - name: Install build tools
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target "$ATHENA_DESKTOP_TARGET"
+          rustup override set 1.99.1
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build and verify the native-only bundle
+        run: npm run desktop:build:native
+      - name: Verify the installed Apple Silicon DMG
+        if: runner.os == 'macOS'
+        run: node scripts/check-macos-dmg.mjs --native-only
+      - name: Verify and uninstall the native-only Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/check-windows-installer.ps1 -NativeOnly
+      - name: Retain file and window evidence for the candidate
+        if: always() && hashFiles('native-only-evidence/*.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-only-evidence-${{ matrix.os }}-${{ github.sha }}
+          path: native-only-evidence/
           retention-days: 14
 
   native-engine:
