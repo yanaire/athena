@@ -608,7 +608,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("private/workspace.sqlite");
         let helper = cfg!(windows).then(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/windows-private-storage.exe")
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../native/bin/windows-private-storage.exe")
         });
         let probe = TcpListener::bind("127.0.0.1:0").unwrap();
         probe.set_nonblocking(true).unwrap();
