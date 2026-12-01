@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { platformKey, supported } from '../packages/launcher/platform.mjs';
+import { releaseInstaller } from '../packages/launcher/release-manifest.mjs';
 
 const root = new URL('../', import.meta.url);
 const run = (relative, ...args) => spawnSync(process.execPath, [fileURLToPath(new URL(relative, root)), ...args],
@@ -90,7 +91,48 @@ test('release staging binds all installers to one accepted checkout and verifies
     assert.equal(mixedProfile.status, 1);
     assert.match(mixedProfile.stderr, /same runtime profile/);
 
-    await writeFile(join(path, 'installer.json'), JSON.stringify(receipt));
+    for (const { path, receipt } of receipts) {
+      await writeFile(join(path, 'installer.json'), JSON.stringify({ ...receipt, runtimeProfile: 'native-only' }));
+    }
+    assert.equal(stage(join(work, 'missing-distribution-evidence')).status, 1);
+    const evidencePath = join(input, 'athena-release-compliance-' + checkout);
+    await mkdir(evidencePath);
+    const evidenceFiles = {
+      'SBOM.spdx.json': JSON.stringify({ spdxVersion: 'SPDX-2.3', packages: [{ name: 'fixture' }] }),
+      'THIRD_PARTY_NOTICES.md': 'Notice fixture\n',
+      'SOURCE_OFFER.md': 'Source fixture\n',
+    };
+    const files = {};
+    for (const [name, contents] of Object.entries(evidenceFiles)) {
+      await writeFile(join(evidencePath, name), contents);
+      files[name] = createHash('sha256').update(contents).digest('hex');
+    }
+    const installerHashes = Object.fromEntries(targets.map(([platform], index) => [platform, receipts[index].receipt.sha256]));
+    const evidence = { sourceCommit: checkout, sourceTree: tree, verificationRun: 12, verificationAttempt: 1, installerHashes, files };
+    const evidenceReceipt = join(evidencePath, 'distribution-evidence.json');
+    await writeFile(evidenceReceipt, JSON.stringify({ ...evidence, verificationAttempt: 2 }));
+    const staleEvidence = stage(join(work, 'stale-distribution-evidence'));
+    assert.equal(staleEvidence.status, 1);
+    assert.match(staleEvidence.stderr, /evidence must match/);
+    await writeFile(evidenceReceipt, JSON.stringify(evidence));
+    const nativeOutput = join(work, 'native-release');
+    const nativeResult = stage(nativeOutput);
+    assert.equal(nativeResult.status, 0, nativeResult.stderr);
+    const nativeManifest = JSON.parse(await readFile(join(nativeOutput, 'release/release-manifest.json'), 'utf8'));
+    assert.deepEqual(nativeManifest.distributionEvidence, files);
+    const platform = supported['darwin-arm64'];
+    assert.equal(releaseInstaller(nativeManifest, version, platform).sha256, installerHashes['mac-arm64']);
+    assert.throws(() => releaseInstaller(manifest, version, platform), /cannot verify a native-only installer/);
+    assert.throws(() => releaseInstaller({ ...nativeManifest, distributionEvidence: {} }, version, platform),
+      /cannot verify a native-only installer/);
+    const sums = await readFile(join(nativeOutput, 'release/SHA256SUMS.txt'), 'utf8');
+    for (const [name, digest] of Object.entries(files)) assert.ok(sums.includes(digest + '  ' + name));
+    await writeFile(join(evidencePath, 'SOURCE_OFFER.md'), 'Changed source fixture\n');
+    const changedNotice = stage(join(work, 'altered-distribution-evidence'));
+    assert.equal(changedNotice.status, 1);
+    assert.match(changedNotice.stderr, /Evidence SHA-256 mismatch/);
+
+    for (const { path, receipt } of receipts) await writeFile(join(path, 'installer.json'), JSON.stringify(receipt));
     const tampered = Buffer.from(payload);
     tampered[0] ^= 0xff;
     await writeFile(join(path, receipt.filename), tampered);

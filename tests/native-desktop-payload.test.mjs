@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { desktopBuildPlan } from '../scripts/build-desktop.mjs';
-import { nativeFrontend, verifyNativeHost } from '../scripts/native-desktop-payload.mjs';
+import { nativeFrontend, payloadFiles, verifyNativeHost } from '../scripts/native-desktop-payload.mjs';
 
 const darwin = { platform: 'darwin', arch: 'arm64', target: 'aarch64-apple-darwin' };
 const root = new URL('../', import.meta.url);
@@ -50,6 +50,8 @@ test('native resource audit rejects legacy packages, WASM and runtime files', as
       if (license !== 'README.md') await copyFile(new URL(license, wasi), join(host, 'licenses/wasi', license));
     }
     await verifyNativeHost(host, darwin);
+    const paths = await payloadFiles(host);
+    assert.ok(paths.indexOf('analysis-runtime/python.wasm') < paths.indexOf('analysis-runtime/python/LICENSE'));
     for (const path of ['analysis-runtime/python/lib/python3.15/node_modules/pi/package.json',
       'analysis-runtime/python/lib/python3.15/photon_rs_bg.wasm',
       'analysis-runtime/python/lib/python3.15/proxy-agent-negotiate/package.json',

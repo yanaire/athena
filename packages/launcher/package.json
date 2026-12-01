@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "bin": { "athena": "athena.mjs" },
-  "files": ["athena.mjs", "platform.mjs", "LICENSE"],
+  "files": ["athena.mjs", "platform.mjs", "release-manifest.mjs", "LICENSE"],
   "engines": { "node": ">=22" },
   "repository": { "type": "git", "url": "git+https://github.com/yanaire/athena.git", "directory": "packages/launcher" },
   "publishConfig": { "access": "public", "provenance": true }

@@ -28,7 +28,7 @@ jobs:
 
   candidate-codeql:
     name: CodeQL (${{ matrix.language }})
-    if: github.ref == 'refs/heads/main' || github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop' || github.head_ref == 'release/athena-universal-distribution' || github.head_ref == 'feat/athena-native-cutover'
+    if: github.ref == 'refs/heads/main' || github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop' || github.head_ref == 'release/athena-universal-distribution' || github.head_ref == 'feat/athena-native-cutover' || github.head_ref == 'feat/athena-native-release-preparation'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:

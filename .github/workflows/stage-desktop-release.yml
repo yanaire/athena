@@ -46,12 +46,15 @@ jobs:
           ' "$RUNNER_TEMP/verify.json"
           version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh run download "$VERIFY_RUN_ID" --pattern "athena-$version-*-$GITHUB_SHA" --dir "$RUNNER_TEMP/installers"
+          gh run download "$VERIFY_RUN_ID" --pattern "athena-$version-*-$GITHUB_SHA" \
+            --pattern "athena-release-compliance-$GITHUB_SHA" --dir "$RUNNER_TEMP/installers"
           node scripts/stage-desktop-release.mjs "$RUNNER_TEMP/installers" release-staging \
             "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')" "$VERIFY_RUN_ID" "$(jq -r .run_attempt "$RUNNER_TEMP/verify.json")"
       - name: Verify the staged installer bytes and Cask syntax
         run: |
           (cd release-staging/release && sha256sum -c SHA256SUMS.txt)
+          jq -e '.runtimeProfile == "native-only" and (.distributionEvidence | has("SBOM.spdx.json")
+            and has("THIRD_PARTY_NOTICES.md") and has("SOURCE_OFFER.md"))' release-staging/release/release-manifest.json
           ruby -c release-staging/homebrew/Casks/athena.rb
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -81,7 +84,8 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name "athena-desktop-release-staging-$GITHUB_SHA" --dir "$RUNNER_TEMP/staged"
           cd "$RUNNER_TEMP/staged/release"
           sha256sum -c SHA256SUMS.txt
-          jq -e '.runtimeProfile == "native-only"' release-manifest.json
+          jq -e '.runtimeProfile == "native-only" and (.distributionEvidence | has("SBOM.spdx.json")
+            and has("THIRD_PARTY_NOTICES.md") and has("SOURCE_OFFER.md"))' release-manifest.json
           tag="$(jq -er --arg sha "$GITHUB_SHA" 'select(.sourceCommit == $sha) | .tag' release-manifest.json)"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag"; then
@@ -99,6 +103,8 @@ jobs:
 
           [Installation](https://github.com/yanaire/athena/blob/main/docs/installation.md) · [Known limitations](https://github.com/yanaire/athena/blob/main/docs/known-limitations.md)
           NOTES
+          evidence=(SBOM.spdx.json THIRD_PARTY_NOTICES.md SOURCE_OFFER.md)
+          if [[ -f MPL-SOURCES.tar.gz ]]; then evidence+=(MPL-SOURCES.tar.gz); fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Athena $tag — Native Rust Developer Preview" --notes-file "$RUNNER_TEMP/release-notes.md" \
-            --generate-notes ./*.dmg ./*-setup.exe SHA256SUMS.txt release-manifest.json
+            --generate-notes ./*.dmg ./*-setup.exe SHA256SUMS.txt release-manifest.json "${evidence[@]}"

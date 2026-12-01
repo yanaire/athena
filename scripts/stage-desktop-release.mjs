@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
+import { nativeReleaseEvidence } from './native-release-evidence.mjs';
 
 const [input, output, checkout, tree, run, attempt] = process.argv.slice(2);
 assert.ok(input && output && /^[a-f0-9]{40}$/.test(checkout) && /^[a-f0-9]{40}$/.test(tree)
@@ -65,17 +66,26 @@ for (const [platform, target] of Object.entries(targets)) {
     sha256: receipt.sha256, signing: receipt.signing };
   sources.push([source, join(release, target.filename)]);
 }
+const manifest = {
+  schemaVersion: 1, version, tag: 'v' + version, sourceCommit: checkout, sourceTree: tree,
+  verificationRun: Number(run), verificationAttempt: Number(attempt), runtimeProfile, installers,
+};
+const checksums = Object.values(installers).map(installer => [installer.filename, installer.sha256]);
+if (runtimeProfile === 'native-only') {
+  const evidenceDirectory = resolve(input, 'athena-release-compliance-' + checkout);
+  manifest.distributionEvidence = await nativeReleaseEvidence(evidenceDirectory, manifest);
+  for (const [name, sha256] of Object.entries(manifest.distributionEvidence)) {
+    sources.push([join(evidenceDirectory, name), join(release, name)]);
+    checksums.push([name, sha256]);
+  }
+}
 await mkdir(resolve(output), { recursive: true });
 assert.deepEqual(await readdir(resolve(output)), [], 'Provide an empty staging directory.');
 await Promise.all([release, brew, winget].map(directory => mkdir(directory, { recursive: true })));
 await Promise.all(sources.map(([source, destination]) => copyFile(source, destination)));
 
-await writeFile(join(release, 'release-manifest.json'), JSON.stringify({
-  schemaVersion: 1, version, tag: 'v' + version, sourceCommit: checkout, sourceTree: tree,
-  verificationRun: Number(run), verificationAttempt: Number(attempt), runtimeProfile, installers,
-}, null, 2) + '\n');
-await writeFile(join(release, 'SHA256SUMS.txt'), Object.values(installers)
-  .map(installer => `${installer.sha256}  ${installer.filename}\n`).join(''));
+await writeFile(join(release, 'release-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+await writeFile(join(release, 'SHA256SUMS.txt'), checksums.map(([name, sha256]) => `${sha256}  ${name}\n`).join(''));
 
 await writeFile(join(brew, 'athena.rb'), `cask "athena" do
   version "${version}"

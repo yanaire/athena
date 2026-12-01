@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { releaseInstaller } from './release-manifest.mjs';
 import { applicationExists, directories, existingApplication, exists, installMac, installWindows,
   launch, mac, platformKey, platformPrerequisite, releaseBase, sameLocation, supported, uninstallWindows,
   verifyMacBundle, windowsRegistrations } from './platform.mjs';
@@ -22,18 +23,6 @@ async function confirm(prompt) {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   try { return /^y(es)?$/i.test((await terminal.question(prompt + ' [y/N] ')).trim()); }
   finally { terminal.close(); }
-}
-
-function asset(manifest, requested) {
-  const installer = manifest?.installers?.[platform.key];
-  if (manifest?.schemaVersion !== 1 || manifest.version !== requested || manifest.tag !== 'v' + requested
-    || !/^[a-f0-9]{40}$/.test(manifest.sourceCommit) || installer?.filename !== platform.filename
-    || installer.target !== platform.target
-    || !/^[a-f0-9]{64}$/.test(installer.sha256) || !Number.isSafeInteger(installer.bytes)
-    || installer.bytes <= 0 || installer.bytes > 2_000_000_000) {
-    throw new Error('The release manifest cannot verify this platform and version.');
-  }
-  return installer;
 }
 
 async function fetchRelease(url, timeout) {
@@ -119,7 +108,7 @@ async function setup(paths, selected, updating) {
 
     const base = `${releaseBase}/v${selected}`;
     const response = await fetchRelease(base + '/release-manifest.json', 20_000);
-    const receipt = asset(await response.json(), selected);
+    const receipt = releaseInstaller(await response.json(), selected, platform);
     if (!await confirm(`Install Athena ${selected} from GitHub Releases? Review the release signing details before proceeding.`)) return;
 
     const work = await mkdtemp(join(paths.root, 'install-'));

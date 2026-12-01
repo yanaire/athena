@@ -39,7 +39,8 @@ export async function payloadFiles(root, relative = '') {
   for (const name of children) {
     files.push(...await payloadFiles(root, relative ? `${relative}/${name}` : name));
   }
-  return files;
+  // Sort the complete paths for comparisons across directory layouts.
+  return files.sort();
 }
 
 export async function verifyNativeHost(host, { platform, target }) {
