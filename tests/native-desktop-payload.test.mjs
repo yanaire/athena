@@ -15,9 +15,11 @@ test('native-only uses its own Cargo feature, frontend and exact Tauri payload',
   const normal = desktopBuildPlan([], darwin);
   const native = desktopBuildPlan(['--native-only'], darwin);
   assert.equal(normal.nativeOnly, false);
+  assert.deepEqual(normal.tauriArgs.slice(5), ['--', '--locked']);
   assert.equal(native.nativeOnly, true);
   assert.deepEqual(native.tauriArgs.slice(5), [
     '--config', 'src-tauri/tauri.native-only.conf.json', '--features', 'native-only', '--no-sign', '--', '--locked',
+    '--no-default-features',
   ]);
   assert.throws(() => desktopBuildPlan(['--native-only', '--local-chatgpt'], darwin), /Choose one desktop build profile/);
   const base = await config('tauri.conf.json');
