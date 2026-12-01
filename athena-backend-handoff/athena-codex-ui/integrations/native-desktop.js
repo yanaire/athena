@@ -397,8 +397,11 @@
     icons,native:true,defaultTheme:'system', getSidebarOpen:()=>leftOpen,onSidebarChange:toggleSidebar,
     onResetLayout:()=>layout.reset(), isRuntimeConnected:()=>!!snapshot,
     onChange(preferences){ composer.setSendKey?.(preferences.sendKey); },
-    onSectionChange(section){ providerSettings.update(section === 'models' && settings.isOpen()); },
-    onClose(){ providerSettings.update(false); },
+    onSectionChange(section){
+      providerSettings.update(section === 'models' && settings.isOpen());
+      migration.show(section === 'files' && settings.isOpen());
+    },
+    onClose(){ providerSettings.update(false); migration.show(false); },
   });
   const settingsButton=button('Settings','ac-nav-button cursor-interaction');
   settingsButton.dataset.action='settings';
@@ -420,6 +423,11 @@
   });
   settingsAction('#ast-agent-model-settings-slot','Run limits',()=>runLimits.click());
   settingsAction('#ast-files-contract-slot','Research publications',()=>openPanel('results'));
+  const migration = window.AthenaNativeMigration.mount(q('#ast-native-migration-slot'), {
+    noticeAnchor: scroller, invoke, failure, mutate: mutateMigration,
+    openFiles: () => openSettings('files'), openModels: () => settings.open('models'),
+    onDismiss: () => q('#ac-command-palette-trigger').focus(),
+  });
   const res=q('[data-action="pi-resources"]');
   if (res) res.addEventListener('click',()=>{settings.close(false);openPanel('skills');});
   const about=q('.ast-about-brand');
@@ -1407,6 +1415,7 @@
 
   async function bootstrap() {
     if (connecting) return;
+    void migration.detect();
     connecting = true;
     workspaceError = '';
     scheduleRender();
@@ -1437,6 +1446,24 @@
     } catch (error) {
       workspaceError = failure(error);
       return false;
+    } finally {
+      changing = false;
+      scheduleRender();
+    }
+  }
+
+  async function mutateMigration(command, args) {
+    if (!snapshot || isBlocked() || runActive(latest())) throw new Error('Wait for the current workspace operation to finish.');
+    changing = true;
+    workspaceError = '';
+    scheduleRender();
+    try {
+      const receipt = await invoke(command, args);
+      if (receipt?.selection) {
+        try { applySnapshot({ ...snapshot, ...receipt.selection }); }
+        catch (_) { workspaceError = 'The migration receipt was saved. Reopen Athena to refresh the workspace selection.'; }
+      }
+      return receipt;
     } finally {
       changing = false;
       scheduleRender();

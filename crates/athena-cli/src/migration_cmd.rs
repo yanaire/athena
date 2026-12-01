@@ -1,10 +1,44 @@
 use athena_core::EngineError;
 use athena_storage::{migration, DesktopStore};
 use clap::Subcommand;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Subcommand)]
 pub enum MigrationCommand {
+    /// Preview a legacy workspace import and report its approval hash.
+    PlanWorkspace {
+        #[arg(long)]
+        source_dir: PathBuf,
+    },
+    /// Import the reviewed workspace into the native database and retain a backup.
+    ImportWorkspace {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        source_dir: PathBuf,
+        #[arg(long)]
+        backup_dir: PathBuf,
+        #[arg(long)]
+        plan_sha256: String,
+        #[arg(long)]
+        approve: bool,
+    },
+    /// Verify a recorded workspace import and its backup.
+    VerifyWorkspace {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        migration_id: String,
+    },
+    /// Remove an eligible workspace import while retaining the backup.
+    RollbackWorkspace {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        migration_id: String,
+        #[arg(long)]
+        approve: bool,
+    },
     /// Import one selected legacy analysis result. Supply its original downloaded bytes on stdin.
     ImportArtifact {
         #[arg(long)]
@@ -134,6 +168,44 @@ pub enum MigrationCommand {
 
 pub fn execute(command: MigrationCommand) -> Result<(), EngineError> {
     let receipt = match command {
+        MigrationCommand::PlanWorkspace { source_dir } => {
+            let plan = migration::plan_workspace_migration(&source_dir)?;
+            return super::write_json(&plan);
+        }
+        MigrationCommand::ImportWorkspace {
+            db,
+            source_dir,
+            backup_dir,
+            plan_sha256,
+            approve,
+        } => {
+            require_workspace_approval(approve)?;
+            require_separate_destination(&source_dir, &db)?;
+            let store = DesktopStore::open(&db, None)?;
+            let receipt = migration::execute_workspace_migration(
+                &store,
+                &source_dir,
+                &backup_dir,
+                &plan_sha256,
+                approve,
+            )?;
+            return super::write_json(&receipt);
+        }
+        MigrationCommand::VerifyWorkspace { db, migration_id } => {
+            let store = DesktopStore::open_existing(&db)?;
+            let receipt = migration::verify_workspace_migration(&store, &migration_id)?;
+            return super::write_json(&receipt);
+        }
+        MigrationCommand::RollbackWorkspace {
+            db,
+            migration_id,
+            approve,
+        } => {
+            require_workspace_approval(approve)?;
+            let store = DesktopStore::open_existing(&db)?;
+            let receipt = migration::rollback_workspace_migration(&store, &migration_id, approve)?;
+            return super::write_json(&receipt);
+        }
         MigrationCommand::ImportArtifact {
             db,
             snapshot,
@@ -281,4 +353,84 @@ pub fn execute(command: MigrationCommand) -> Result<(), EngineError> {
         }
     };
     super::write_json(&receipt)
+}
+
+fn require_workspace_approval(approved: bool) -> Result<(), EngineError> {
+    if approved {
+        Ok(())
+    } else {
+        Err(EngineError::new(
+            "migration_approval_required",
+            "Explicitly approve the workspace change with --approve.",
+        ))
+    }
+}
+
+fn require_separate_destination(source: &Path, db: &Path) -> Result<(), EngineError> {
+    let source = source.canonicalize().map_err(|_| {
+        EngineError::new(
+            "legacy_workspace_path",
+            "The legacy workspace is unavailable.",
+        )
+    })?;
+    let error = || {
+        EngineError::new(
+            "migration_destination_path",
+            "Choose a native database outside the legacy workspace.",
+        )
+    };
+    let db = std::path::absolute(db).map_err(|_| error())?;
+    // Check before opening the store, which can create the database and its parent.
+    let ancestor = db
+        .ancestors()
+        .skip(1)
+        .find_map(|path| path.canonicalize().ok())
+        .ok_or_else(error)?;
+    if ancestor.starts_with(source) {
+        return Err(error());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_changes_require_approval_before_opening_the_database() {
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("native.sqlite");
+        let import = execute(MigrationCommand::ImportWorkspace {
+            db: db.clone(),
+            source_dir: root.path().join("source"),
+            backup_dir: root.path().join("backups"),
+            plan_sha256: "0".repeat(64),
+            approve: false,
+        });
+        let rollback = execute(MigrationCommand::RollbackWorkspace {
+            db: db.clone(),
+            migration_id: "missing".to_owned(),
+            approve: false,
+        });
+        for result in [import, rollback] {
+            assert_eq!(result.unwrap_err().code, "migration_approval_required");
+        }
+        assert!(!db.exists());
+    }
+
+    #[test]
+    fn import_does_not_initialize_a_destination_inside_the_source() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("native");
+        let error = execute(MigrationCommand::ImportWorkspace {
+            db: destination.join("native.sqlite"),
+            source_dir: root.path().to_owned(),
+            backup_dir: root.path().join("backups"),
+            plan_sha256: "0".repeat(64),
+            approve: true,
+        })
+        .unwrap_err();
+        assert_eq!(error.code, "migration_destination_path");
+        assert!(!destination.exists());
+    }
 }

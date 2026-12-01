@@ -46,6 +46,8 @@ impl DesktopStore {
                 .map_err(sql_error)?;
             tx.execute_batch(include_str!("providers.sql"))
                 .map_err(sql_error)?;
+            tx.execute_batch(include_str!("migration-workspace.sql"))
+                .map_err(sql_error)?;
             super::providers::collect_provider_keys(&store, &tx)?;
             tx.commit().map_err(sql_error)?;
         }

@@ -1,7 +1,7 @@
 //! Read-only display projection of a verified Pi v3 backup.
 
 mod continuation;
-mod redact;
+pub(in crate::migration) mod redact;
 
 pub use continuation::{PiBranchEligibility, PiContinuationReceipt};
 
@@ -281,6 +281,58 @@ fn branch_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PiArchiveBranch> {
     })
 }
 
+pub(super) fn check_projection(source: &PiTreeReceipt, bytes: &[u8]) -> Result<usize> {
+    Ok(project_branches("", source, &tree(bytes)?)?.len())
+}
+
+pub(super) fn import_projection(
+    tx: &Transaction<'_>,
+    project: &str,
+    source_session: &str,
+    source: &PiTreeReceipt,
+    bytes: &[u8],
+) -> Result<PiArchiveReceipt> {
+    let nodes = tree(bytes)?;
+    let branches = project_branches(project, source, &nodes)?;
+    for branch in &branches {
+        let info = &branch.receipt;
+        let saved = tx
+            .query_row(
+                "SELECT session,ordinal,leaf_sha256,messages FROM pi_archive_branches
+                WHERE project=?1 AND source_session=?2 AND source_sha256=?3 AND ordinal=?4",
+                params![project, source_session, source.sha256, info.ordinal as i64],
+                branch_row,
+            )
+            .optional()
+            .map_err(sql_error)?;
+        if let Some(saved) = saved {
+            if saved != *info {
+                return Err(invalid());
+            }
+            continue;
+        }
+        insert_session(
+            tx,
+            project,
+            &info.session_id,
+            &format!("Pi archive · branch {}", info.ordinal),
+        )?;
+        tx.execute("INSERT INTO pi_archive_branches(session,project,source_session,source_sha256,leaf_sha256,ordinal,messages)
+                VALUES(?1,?2,?3,?4,?5,?6,?7)", params![info.session_id,project,source_session,source.sha256,info.leaf_sha256,info.ordinal as i64,info.messages as i64]).map_err(sql_error)?;
+        add_entries(tx, branch, &nodes)?;
+    }
+    Ok(PiArchiveReceipt {
+        source_session_sha256: hash(source_session.as_bytes()),
+        source_sha256: source.sha256.clone(),
+        project: project.to_owned(),
+        continuation_eligibility: branches
+            .iter()
+            .map(|branch| branch.eligibility.clone())
+            .collect(),
+        branches: branches.into_iter().map(|branch| branch.receipt).collect(),
+    })
+}
+
 impl DesktopStore {
     /// Build a visible archive from an exact private backup without creating native model runs.
     pub fn import_pi_archive(
@@ -290,51 +342,15 @@ impl DesktopStore {
         sha256: &str,
     ) -> Result<PiArchiveReceipt> {
         let (source, bytes) = self.verified_pi_tree(project, source_session, sha256)?;
-        let nodes = tree(&bytes)?;
-        let branches = project_branches(project, &source, &nodes)?;
         let mut state = self.journal().state()?;
         let tx = state
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
-        for branch in &branches {
-            let info = &branch.receipt;
-            let saved = tx
-                .query_row(
-                    "SELECT session,ordinal,leaf_sha256,messages FROM pi_archive_branches
-                WHERE project=?1 AND source_session=?2 AND source_sha256=?3 AND ordinal=?4",
-                    params![project, source_session, source.sha256, info.ordinal as i64],
-                    branch_row,
-                )
-                .optional()
-                .map_err(sql_error)?;
-            if let Some(saved) = saved {
-                if saved != *info {
-                    return Err(invalid());
-                }
-                continue;
-            }
-            insert_session(
-                &tx,
-                project,
-                &info.session_id,
-                &format!("Pi archive · branch {}", info.ordinal),
-            )?;
-            tx.execute("INSERT INTO pi_archive_branches(session,project,source_session,source_sha256,leaf_sha256,ordinal,messages)
-                VALUES(?1,?2,?3,?4,?5,?6,?7)", params![info.session_id,project,source_session,source.sha256,info.leaf_sha256,info.ordinal as i64,info.messages as i64]).map_err(sql_error)?;
-            add_entries(&tx, branch, &nodes)?;
-        }
+        let mut receipt = import_projection(&tx, project, source_session, &source, &bytes)?;
+        receipt.source_session_sha256 = hash(source.session_id.as_bytes());
         tx.commit().map_err(sql_error)?;
-        Ok(PiArchiveReceipt {
-            source_session_sha256: hash(source.session_id.as_bytes()),
-            source_sha256: source.sha256,
-            project: project.to_owned(),
-            continuation_eligibility: branches
-                .iter()
-                .map(|branch| branch.eligibility.clone())
-                .collect(),
-            branches: branches.into_iter().map(|branch| branch.receipt).collect(),
-        })
+        Ok(receipt)
     }
 
     pub fn read_pi_archive(
