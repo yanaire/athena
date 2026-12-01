@@ -231,6 +231,12 @@ try {
   const compareText = await page.locator('#ac-surface-workspace-slot').textContent();
   assert.match(compareText, /159\.1549 Hz/);
   assert.match(compareText, /79\.5775 Hz/);
+  const primary = page.locator('[data-asw-pane="primary"]');
+  const secondary = page.locator('[data-asw-pane="secondary"]');
+  await primary.locator('[data-asr-layout="zoom-in"]').click();
+  assert.equal(await primary.locator('.asr-zoom-val').textContent(), '115%');
+  assert.equal(await secondary.locator('.asr-zoom-val').textContent(), '100%');
+  assert.equal(submitLog.length, 1, 'Local comparison controls must not submit another engineering run');
   if (evidenceDir) await page.screenshot({ path: join(evidenceDir, 'native-eng-01-bode-compare.png') });
 
   // ── Scenario A, C & D: EMG Signal (select channel & window), CAD 3D, FEM Field, ML Training Dashboard ──

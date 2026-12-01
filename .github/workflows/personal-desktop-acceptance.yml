@@ -69,19 +69,19 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal --target "$ATHENA_DESKTOP_TARGET"
           rustup override set 1.99.1
           npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare Playwright for the Windows WebView2 smoke test
+        if: runner.os == 'Windows'
+        working-directory: athena-backend-handoff/athena-codex-ui/qa
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install chromium
       - name: Check types and the generated UI
         run: |
           npm run check
-          python3 athena-backend-handoff/athena-codex-ui/build.py
-          git diff --exit-code -- athena-backend-handoff/athena-codex-ui/athena-preview.html
-      - name: Build the personal app and verify controlled PKCE readiness
-        # The build prepares the native runtimes and runs the bundle verifier once.
-        # It checks browser readiness and cancellation with an isolated workspace;
-        # no real account sign-in, consent, or inference is performed.
-        run: npm run desktop:build:local-chatgpt
-      - name: Start and stop the built personal app in an isolated workspace
-        # Exercise the built app directly. The standard DMG/NSIS acceptance
-        # wrappers require the ChatGPT-disabled variant and are separate checks.
+          python3 athena-backend-handoff/athena-codex-ui/build.py --check-native
+      - name: Build and verify the native app
+        run: npm run desktop:build
+      - name: Start and stop the built app in an isolated workspace
         run: |
           athena_personal_app="src-tauri/target/$ATHENA_DESKTOP_TARGET/release"
           if [ "$ATHENA_EXPECT_PLATFORM" = darwin ]; then

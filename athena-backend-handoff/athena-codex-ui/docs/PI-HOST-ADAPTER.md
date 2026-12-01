@@ -1,5 +1,7 @@
 # Native Pi host adapter
 
+> Historical reference for the original runtime handoff. See the [workspace README](../README.md#build-and-verify) for current desktop verification.
+
 The framework-independent bridge lives in **integrations/pi-host-adapter.mjs**. It adapts an existing SDK session/runtime to Athena's request/event contract. It contains no SDK imports and never creates a backend process, calls a model, executes a shell, searches for credentials, or binds extensions during construction.
 
 It targets **@earendil-works/pi-coding-agent 1.5.2**, commit **653f332b6fe22e2e927dd3d553d20234a3de27f0**. Exact source references and supported operations are in [PI-CAPABILITIES.md](PI-CAPABILITIES.md).
@@ -181,13 +183,6 @@ Attachment storage/reference resolution can be supplied explicitly through `file
 
 Destroy unsubscribes the bridge, clears pending dialog work and releases only a runtime hook it explicitly owns. It does not abort, dispose or shut down the caller's session.
 
-Verification commands:
-
-~~~sh
-node --check integrations/pi-host-adapter.mjs
-node --test qa/pi-host-adapter-test.mjs
-~~~
-
-The mocked Node contract suite covers observation-only attachment, capability gating, accepted prompts versus completion, concurrent cancellation, queues, model lookup, secret-safe projection, session replacement and hook ownership, durable history cursors, extension shell interception, normalized resources, dialog correlation, timeouts, aborts, teardown and raw-thinking removal.
+The historical mocked Node contract suite covered observation-only attachment, capability gating, accepted prompts versus completion, concurrent cancellation, queues, model lookup, secret-safe projection, session replacement and hook ownership, durable history cursors, extension shell interception, normalized resources, dialog correlation, timeouts, aborts, teardown and raw-thinking removal.
 
 These tests do not start the real SDK or a provider and do not verify a browser. The host must supply a real initialized SDK runtime and its event/transport/filesystem boundaries before the UI controls operate on live work.

@@ -13,8 +13,13 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const platform = resolveDesktopPlatform();
 const { target, exe } = platform;
 const macOS = platform.platform === 'darwin';
-const [bundlePath, ...extra] = process.argv.slice(2);
-assert.equal(extra.length, 0, 'Usage: node scripts/check-native-desktop-bundle.mjs [installed bundle]');
+const args = process.argv.slice(2);
+const nativeFlag = args.indexOf('--native-only');
+if (nativeFlag !== -1) args.splice(nativeFlag, 1);
+const transported = args[0] === '--installed';
+const [bundlePath, ...extra] = transported ? args.slice(1) : args;
+assert.ok(extra.length === 0 && !bundlePath?.startsWith('--') && (!transported || (macOS && bundlePath)),
+  'Usage: node scripts/check-native-desktop-bundle.mjs [--native-only] [installed bundle | --installed <Athena.app> (macOS)]');
 const release = nativeReleaseDirectory(root, target);
 const builtBundle = macOS ? join(release, 'bundle/macos/Athena.app') : release;
 const bundle = bundlePath ? resolve(bundlePath) : builtBundle;
@@ -30,16 +35,25 @@ const run = (command, args) => execFileSync(command, args, { encoding: 'utf8', e
 
 const files = await verifyNativeHost(host, platform);
 const stagedHost = join(staged, 'host');
-const expectedHost = await payloadInventory(stagedHost, await verifyNativeHost(stagedHost, platform));
+const expectedHost = transported ? undefined : await payloadInventory(stagedHost, await verifyNativeHost(stagedHost, platform));
 let installedFiles;
-if (macOS || !bundlePath) await verifyPayloadInventory(host, files, expectedHost);
+if (!transported && (macOS || !bundlePath)) await verifyPayloadInventory(host, files, expectedHost);
 if (macOS) {
   await verifyPayloadInventory(executables, await payloadFiles(executables), [
     { path: 'athena-desktop' }, { path: 'athena-sandbox' },
   ]);
   // Also scan the rest of the app, including Resources and any nested framework.
   installedFiles = await payloadFiles(bundle);
-  if (bundlePath) {
+  if (transported) {
+    await verifyPayloadInventory(bundle, installedFiles, [
+      { path: 'Contents/Info.plist' },
+      { path: 'Contents/MacOS/athena-desktop' },
+      { path: 'Contents/MacOS/athena-sandbox' },
+      { path: 'Contents/Resources/icon.icns' },
+      { path: 'Contents/_CodeSignature/CodeResources' },
+      ...files.map(path => ({ path: `Contents/Resources/host/${path}` })),
+    ]);
+  } else if (bundlePath) {
     await verifyPayloadInventory(bundle, installedFiles, await payloadInventory(builtBundle, await payloadFiles(builtBundle)));
   }
   assert.equal(run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(bundle, 'Contents/Info.plist')]),

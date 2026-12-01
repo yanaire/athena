@@ -1217,31 +1217,8 @@ try {
   await waitText(reviewInFlow,'Inputs from Manuscript outline');
   await waitText(reviewInFlow,'Completed · Draft rejected');
   assert.deepEqual(failures, []);
-  const legacy = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
-  const preview = await readFile(new URL('../athena-preview.html', import.meta.url));
-  await legacy.route('https://athena-preview.test/legacy.html', route => route.fulfill({ contentType: 'text/html', body: preview }));
-  await legacy.goto('https://athena-preview.test/legacy.html');
-  await legacy.locator('#ac-command-palette-trigger').click();
-  for (const alias of ['Hyra','PaperOrchestra','3-Pane Studio','Autonomous Research']) {
-    await legacy.locator('#acp-search-input').fill(alias);
-    assert.equal(await legacy.locator('#acp-results [role="option"]').count(),0);
-  }
-  await legacy.keyboard.press('Escape');
-  for (const shell of [page,legacy]) {
-    const labels = await shell.locator('nav:visible button:visible').allTextContents();
-    assert.doesNotMatch(labels.join(' '),/Hyra|PaperOrchestra|3-Pane Studio|Autonomous Research/i);
-  }
-  const raster = await readFile(new URL('../icons/icon.png', frontend));
-  await legacy.locator('.acm-file-input').setInputFiles([
-    { name: 'Circuit <A> & B.png', mimeType: 'image/png', buffer: raster },
-    { name: 'Vector & label.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>') }
-  ]);
-  const attachments = legacy.locator('.acm-attachment-chip');
-  await attachments.getByText('Circuit <A> & B.png', { exact: true }).waitFor({ state: 'visible' });
-  await attachments.getByText('Vector & label.svg', { exact: true }).waitFor({ state: 'visible' });
-  await attachments.locator('canvas').waitFor({ state: 'visible' });
-  assert.equal(await attachments.locator('img, .acm-chip-name a').count(), 0);
-  assert.equal(await attachments.count(), 2);
+  const labels = await page.locator('nav:visible button:visible').allTextContents();
+  assert.doesNotMatch(labels.join(' '),/Hyra|PaperOrchestra|3-Pane Studio|Autonomous Research/i);
 
   const providerPage = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   const providerErrors = [];

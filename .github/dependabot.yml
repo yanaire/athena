@@ -11,12 +11,6 @@ updates:
       time: "09:00"
       timezone: "Asia/Seoul"
     open-pull-requests-limit: 2
-    groups:
-      pi-sdk:
-        applies-to: "version-updates"
-        patterns:
-          - "@earendil-works/pi-ai"
-          - "@earendil-works/pi-coding-agent"
     commit-message:
       prefix: "chore"
       include: "scope"

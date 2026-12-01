@@ -1,5 +1,7 @@
 # Runtime readiness and implementation report
 
+> Historical reference for the original runtime handoff. See the [workspace README](../README.md#build-and-verify) for current desktop verification.
+
 This report describes the supplied Athena source and its optional host contracts. The existing composer, model picker, geometric agent marks, workflow, inline execution records, artifact views, Knowledge, settings, resize controls, and keyboard behavior are reused.
 
 **The supplied preview has no initialized Pi provider, Athena TaskManager, connection service, document storage service, PDF exporter, or extraction service.** The adapters call those services only when the embedding application supplies them. A capability, a locally saved preference, a displayed PDF, or a passed fixture test is not evidence of a successful live connection, durable write, or completed analysis.
@@ -102,9 +104,7 @@ Knowledge's extraction state is separate from review and understanding. A ready 
 
 The automated checks execute the real source using **Node and LinkeDOM** with controlled clocks, storage, focus, geometry, and host fixtures. They check contracts and DOM behavior, not browser layout or a live backend. Relevant suites are:
 
-- [integration-test.cjs](../qa/integration-test.cjs): application wiring, settings routing, interaction states, keyboard/focus behavior, and lifecycle fixtures.
-- [runtime-integrity-test.cjs](../qa/runtime-integrity-test.cjs): complete input handling, file references, pending request retention, cancellation failures, and completion deduplication.
-- [pi-host-adapter-test.mjs](../qa/pi-host-adapter-test.mjs): native adapter capability/event/request contracts using controlled SDK-like objects.
+- The original integration, integrity and host adapter checks used controlled fixtures. Their recorded results remain in [integration-results.json](../qa/integration-results.json) and [runtime-contract-results.json](../qa/runtime-contract-results.json).
 - [workspace-session-test.cjs](../qa/workspace-session-test.cjs): runtime/demo separation, snapshot scoping, lifecycle capability gates, and model scope behavior.
 - [connection-manager-test.cjs](../qa/connection-manager-test.cjs): configuration, checking, and creation receipts.
 - [research-records-test.cjs](../qa/research-records-test.cjs): revision immutability, exact receipts, failed saves/exports, project isolation, source storage/extraction, and original-file versions.

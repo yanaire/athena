@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { circuits, measurements } = require('./mcp-result-fixture.cjs');
 const dependencyPaths = [__dirname, ...(process.env.ATHENA_QA_DEPENDENCIES ? [process.env.ATHENA_QA_DEPENDENCIES] : [])];
 const { parseHTML } = require(require.resolve('linkedom', { paths: dependencyPaths }));
 const sourceRoot = path.resolve(__dirname, '..');
@@ -184,8 +185,7 @@ test('workspace activity hides runtime identities in summaries and preserves age
   } finally { view.destroy(); }
 });
 
-test('registered RC tools and process phases use readable labels without exposing file or execution IDs', async () => {
-  const { circuits } = await import(path.resolve(sourceRoot, '../../runtime/mcp-contract.mjs'));
+test('registered RC tools and process phases use readable labels without exposing file or execution IDs', () => {
   const e = environment(['activity-labels', 'pi-activity', 'result-files', 'workspace-chrome']);
   const presentation = e.window.AthenaPiActivity.toolPresentation(circuits.alias, { fileId: ids.tool }, 'running');
   assert.equal(presentation.label, 'Calculating RC response');
@@ -209,14 +209,13 @@ test('registered RC tools and process phases use readable labels without exposin
   } finally { view.destroy(); }
 });
 
-test('measurement activity keeps failed tool outcomes after child or process completion', async () => {
-  const { measurements: metadata } = await import(path.resolve(sourceRoot, '../../runtime/mcp-contract.mjs'));
+test('measurement activity keeps failed tool outcomes after child or process completion', () => {
   const e = environment(['activity-labels', 'pi-activity', 'result-files', 'workspace-chrome']);
   e.window.AthenaAvatars = { html: () => '<span aria-hidden="true">●</span>' };
   const task = { id: ids.task, title: 'Summarize measurements', status: 'succeeded', attemptId: ids.attempt, agentSessionId: ids.agentSession };
   const program = '/Applications/Athena.app/Contents/MacOS/athena-node';
   const tool = { id: ids.tool, taskId: task.id, name: 'calculate_csv', sdkToolName: 'calculate_csv', args: { column: 'measurement_mV' }, source: 'host', status: 'failed', logs: [{ at: 1, text: 'measurement_mV · Unclosed quoted CSV field.' }], command: 'calculate_csv', cwd: '/work' };
-  const process = { id: ids.process, processId: ids.process, taskId: task.id, attemptId: ids.attempt, toolId: tool.id, status: 'failed', job: { mcp: { ...metadata, phase: 'tools/call' }, program, args: [], stdout: 'MCP tools/call', stderr: '', error: 'Unclosed quoted CSV field.' } };
+  const process = { id: ids.process, processId: ids.process, taskId: task.id, attemptId: ids.attempt, toolId: tool.id, status: 'failed', job: { mcp: { ...measurements, phase: 'tools/call' }, program, args: [], stdout: 'MCP tools/call', stderr: '', error: 'Unclosed quoted CSV field.' } };
   let snapshot = { mode: 'runtime', revision: 1, sessionId: ids.session, run: { id: ids.run, status: 'succeeded' }, tasks: [task], attempts: [{ id: ids.attempt, taskId: task.id, status: 'succeeded' }], agents: [{ id: ids.agent, name: 'Measurement worker', role: 'worker', taskId: task.id, agentSessionId: ids.agentSession, status: 'succeeded' }], tools: [tool], processes: [process], artifacts: [], events: [], approvals: [], capabilities: {} };
   let update;
   const store = { getState: () => snapshot, subscribe(fn) { update = fn; fn(snapshot); return () => {}; } };

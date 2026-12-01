@@ -1,10 +1,9 @@
 // Assemble GitHub Release assets and package-manager metadata from the
 // installed-app acceptance receipts emitted by verify.yml.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
+import { sha256 } from './native-desktop-payload.mjs';
 
 const [input, output, checkout, tree, run, attempt] = process.argv.slice(2);
 assert.ok(input && output && /^[a-f0-9]{40}$/.test(checkout) && /^[a-f0-9]{40}$/.test(tree)
@@ -23,15 +22,8 @@ const base = repository + '/releases/download/v' + version;
 const release = resolve(output, 'release');
 const brew = resolve(output, 'homebrew/Casks');
 const winget = resolve(output, 'winget/manifests/y/Yanaire/Athena', version);
-const sha256 = async path => {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest('hex');
-};
-
 const installers = {};
 const sources = [];
-let runtimeProfile;
 for (const [platform, target] of Object.entries(targets)) {
   const directory = resolve(input, `athena-${version}-${platform}-${checkout}`);
   const receipt = JSON.parse(await readFile(join(directory, 'installer.json'), 'utf8'));
@@ -42,10 +34,7 @@ for (const [platform, target] of Object.entries(targets)) {
     `Wrong source or verification run for ${platform}.`,
   );
   assert.ok(typeof receipt.acceptance === 'string' && receipt.acceptance.length > 0);
-  const profile = receipt.runtimeProfile ?? 'dual-engine';
-  assert.ok(['dual-engine', 'native-only'].includes(profile), 'Unrecognized installer runtime profile.');
-  runtimeProfile ??= profile;
-  assert.equal(profile, runtimeProfile, 'Both installers must use the same runtime profile.');
+  assert.equal(receipt.runtimeProfile, 'native-only', 'Expected a native-only installer receipt.');
   assert.equal(basename(receipt.filename), receipt.filename, 'Invalid installer filename.');
   if (platform === 'windows-x64') {
     assert.equal(receipt.filename, `Athena_${version}_x64-setup.exe`);
@@ -72,7 +61,7 @@ await Promise.all(sources.map(([source, destination]) => copyFile(source, destin
 
 await writeFile(join(release, 'release-manifest.json'), JSON.stringify({
   schemaVersion: 1, version, tag: 'v' + version, sourceCommit: checkout, sourceTree: tree,
-  verificationRun: Number(run), verificationAttempt: Number(attempt), runtimeProfile, installers,
+  verificationRun: Number(run), verificationAttempt: Number(attempt), runtimeProfile: 'native-only', installers,
 }, null, 2) + '\n');
 await writeFile(join(release, 'SHA256SUMS.txt'), Object.values(installers)
   .map(installer => `${installer.sha256}  ${installer.filename}\n`).join(''));

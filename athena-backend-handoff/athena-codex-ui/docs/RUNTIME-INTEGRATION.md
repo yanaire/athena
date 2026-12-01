@@ -1,5 +1,7 @@
 # Runtime integration handoff
 
+> Historical reference for the original runtime handoff. See the [workspace README](../README.md#build-and-verify) for current desktop verification.
+
 For the current 15-requirement implementation matrix, exact host attachment APIs, session activation, four model scopes, versioned records, and verification limits, see [RUNTIME-READINESS.md](RUNTIME-READINESS.md). The execution-store API below is the retained development fixture, not the real scheduler.
 
 This version implements the UI, a capability-aware Pi control bridge, reply/event presentation, an optional native host adapter, and deterministic local demos. The supplied preview has no live SDK session. It does not invoke Pi, OmO, Python, a shell, or a remote service unless a host explicitly binds a connection and the user invokes an action. Keep operation/tool UI driven by actual Pi events and command results.

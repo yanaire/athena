@@ -1,5 +1,7 @@
 # Pi capabilities exposed by Athena
 
+> Historical reference for the original runtime handoff. See the [workspace README](../README.md#build-and-verify) for current desktop verification.
+
 Verified against **@earendil-works/pi-coding-agent 1.5.2**, repository commit **653f332b6fe22e2e927dd3d553d20234a3de27f0**, on November 19, 2026.
 
 This implementation covers **33 official RPC commands**, **18 additional native-host commands**, and **9 extension UI request methods**. Availability comes from the connected host. The standalone preview does not create a Pi session, run a shell, discover credentials, or contact a model.

@@ -1,5 +1,7 @@
 # Pi activity presentation
 
+> Historical reference for the original runtime handoff. See the [workspace README](../README.md#build-and-verify) for current desktop verification.
+
 Verified against the Pi repository on 2026-11-19. This module consumes event objects and returns UI state. It does not import the SDK, create a session, run tools, open a transport, or send a prompt.
 
 ## Primary references

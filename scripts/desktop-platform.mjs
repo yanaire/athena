@@ -1,22 +1,11 @@
-import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, win32 } from 'node:path';
+import { delimiter, join, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export const NODE_VERSION = '24.22.3';
-
-// Pinned upstream checksums, verified against:
-// https://nodejs.org/dist/v24.22.3/SHASUMS256.txt
 const platforms = Object.freeze({
-  'darwin-arm64': {
-    target: 'aarch64-apple-darwin', exe: '', bundle: 'app',
-    archiveSha256: 'ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd',
-  },
-  'win32-x64': {
-    target: 'x86_64-pc-windows-msvc', exe: '.exe', bundle: 'nsis',
-    archiveSha256: 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f',
-  },
+  'darwin-arm64': { target: 'aarch64-apple-darwin', exe: '', bundle: 'app' },
+  'win32-x64': { target: 'x86_64-pc-windows-msvc', exe: '.exe', bundle: 'nsis' },
 });
 
 export function resolveDesktopPlatform({ platform = process.platform, arch = process.arch,
@@ -26,11 +15,7 @@ export function resolveDesktopPlatform({ platform = process.platform, arch = pro
   if (target && target !== selected.target) {
     throw new Error(`Desktop target ${target} does not match this ${platform}/${arch} build host (${selected.target}). Use a native runner for that target.`);
   }
-  const release = `node-v${NODE_VERSION}-${platform === 'win32' ? 'win' : platform}-${arch}`;
-  const archive = `${release}.${platform === 'win32' ? 'zip' : 'tar.gz'}`;
-  return Object.freeze({ ...selected, platform, arch, version: NODE_VERSION, release, archive,
-    nodeInArchive: `${release}/${platform === 'win32' ? 'node.exe' : 'bin/node'}`,
-    url: `https://nodejs.org/dist/v${NODE_VERSION}/${archive}` });
+  return Object.freeze({ ...selected, platform, arch });
 }
 
 // Shell-free tool invocation works from PowerShell, cmd and Unix shells, even
@@ -38,15 +23,6 @@ export function resolveDesktopPlatform({ platform = process.platform, arch = pro
 export function buildEnvironment(environment = process.env) {
   const key = Object.keys(environment).find(name => name.toLowerCase() === 'path') ?? 'PATH';
   return { ...environment, [key]: [join(homedir(), '.cargo', 'bin'), environment[key] ?? ''].join(delimiter) };
-}
-
-export function runNpm(args, { cwd, env = buildEnvironment(), ...options } = {}) {
-  const candidate = process.env.npm_execpath;
-  const cli = candidate && isAbsolute(candidate) && existsSync(candidate) ? candidate
-    : join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-  if (existsSync(cli)) return execFileSync(process.execPath, [cli, ...args], { cwd, env, ...options });
-  if (process.platform === 'win32') throw new Error('Run desktop preparation through npm run desktop:prepare so npm-cli.js can be located safely.');
-  return execFileSync('npm', args, { cwd, env, ...options });
 }
 
 export function isolatedRuntimeEnvironment(home, environment = process.env, platform = process.platform) {

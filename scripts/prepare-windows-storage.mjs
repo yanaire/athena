@@ -11,7 +11,7 @@ const expectedVersion = 'athena-windows-private-storage/1 .NETFramework/4.8';
 const sha256 = async path => createHash('sha256').update(await readFile(path)).digest('hex');
 
 /** Build only on native Windows; no compiler or source is distributed with the host. */
-export async function prepareWindowsStorage(outputDirectory = join(root, 'runtime')) {
+export async function prepareWindowsStorage(outputDirectory = join(root, 'native', 'bin')) {
   if (process.platform !== 'win32') return undefined;
   if (process.arch !== 'x64') throw new Error('Athena Windows storage requires a native x64 build host.');
   const systemKey = Object.keys(process.env).find(key => key.toUpperCase() === 'SYSTEMROOT')

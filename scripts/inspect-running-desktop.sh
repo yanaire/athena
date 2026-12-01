@@ -21,33 +21,14 @@ case "$exe" in
   *) printf 'The desktop process is not running from a macOS app bundle.\n' >&2; exit 1 ;;
 esac
 
-node=$(/usr/bin/pgrep -P "$pid" -x athena-node) || {
-  printf 'Athena has no running Node child.\n' >&2
-  exit 1
-}
-case "$node" in
-  ''|*[!0-9]*) printf 'Expected exactly one Athena Node child.\n' >&2; exit 1 ;;
-esac
-node_exe=$(/bin/ps -ww -p "$node" -o comm=)
-if [ "$node_exe" != "$app/Contents/MacOS/athena-node" ]; then
-  printf 'Athena Node is not running from the same bundle.\n' >&2
+if /usr/bin/pgrep -P "$pid" -x 'athena-node|node' >/dev/null; then
+  printf 'Unexpected Node child in the running app.\n' >&2
   exit 1
 fi
 
 /usr/bin/codesign --verify --deep --strict "$app"
-listeners=$(/usr/sbin/lsof -nP -a -p "$node" -iTCP -sTCP:LISTEN -Fn) || {
-  printf 'Could not observe a TCP listener for the bundled Node process.\n' >&2
-  exit 1
-}
-listener=$(printf '%s\n' "$listeners" | /usr/bin/awk '
-  /^n/ { count++; if ($0 ~ /^n127[.]0[.]0[.]1:[0-9]+$/) address=substr($0, 2) }
-  END { if (count != 1 || !address) exit 1; print address }') || {
-  printf 'Expected exactly one Node listener bound to 127.0.0.1.\n' >&2
-  exit 1
-}
-
-printf 'Athena PID: %s\nBundled Node PID: %s\nNode listener: %s\n' "$pid" "$node" "$listener"
-for name in athena-desktop athena-node athena-sandbox; do
+printf 'Athena PID: %s\n' "$pid"
+for name in athena-desktop athena-sandbox; do
   digest=$(/usr/bin/shasum -a 256 < "$app/Contents/MacOS/$name")
   printf '%s SHA-256: %s\n' "$name" "${digest%% *}"
 done

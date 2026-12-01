@@ -4,7 +4,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const dependencyPaths=[__dirname,...(process.env.ATHENA_QA_DEPENDENCIES?[process.env.ATHENA_QA_DEPENDENCIES]:[])];
 const {parseHTML}=require(require.resolve('linkedom',{paths:dependencyPaths}));
 const base=path.resolve(__dirname,'..')+path.sep;
-const publicMcpContract=import(path.resolve(base,'../../runtime/mcp-contract.mjs'));
+const publicMcpContract=require('./mcp-result-fixture.cjs');
 const rcFile={schemaVersion:1,timeConstantSeconds:0.001,cutoffHz:159.15494309189535,samples:[{timeSeconds:0,outputVolt:0},{timeSeconds:0.001,outputVolt:0.6321205588285577},{timeSeconds:0.001,outputVolt:0.6321205588285577},{timeSeconds:0.005,outputVolt:0.9932620530009145}]};
 const csvFile={schemaVersion:1,rowCount:5,columns:['measurement_mV'],statistics:[{column:'measurement_mV',count:4,missing:1,nonNumeric:0,min:7,mean:19,max:35}]};
 function mcpFixture(metadata){
@@ -228,7 +228,7 @@ test('measurement board follows the process and reads the published artifact URL
 });
 
 test('registered CSV and RC results share scoped file routes and render the saved values with units',async()=>{
- const contract=await publicMcpContract,csv=mcpFixture(contract.measurements),rc=mcpFixture(contract.circuits),reads=[];
+ const contract=publicMcpContract,csv=mcpFixture(contract.measurements),rc=mcpFixture(contract.circuits),reads=[];
  const e=env({run:{id:'run-mcp',status:'succeeded'},processes:[csv.process,rc.process],artifacts:[csv.artifact,rc.artifact],tasks:[csv.task,rc.task]},async(url,options)=>{
   reads.push({url,options});return{ok:true,json:async()=>url===rc.artifact.location.uri?rcFile:csvFile};
  });
@@ -253,7 +253,7 @@ test('registered CSV and RC results share scoped file routes and render the save
 });
 
 test('structured MCP previews require matching registered identities and output receipts',async()=>{
- const {circuits}=await publicMcpContract;
+ const {circuits}=publicMcpContract;
  const changes=[{server:'athena-measurements'},{tool:'calculate_csv'},{alias:'calculate_csv'},{resultKind:'csv-statistics'},{registryVersion:2},{version:'2.0.0'},{protocol:'unknown'}];
  for(const change of changes){
   const f=mcpFixture(circuits);f.process.job.mcp={...f.process.job.mcp,...change};let reads=0;
@@ -268,7 +268,7 @@ test('structured MCP previews require matching registered identities and output 
 });
 
 test('unknown RC schemas and malformed samples never become a result table',async()=>{
- const {circuits}=await publicMcpContract;
+ const {circuits}=publicMcpContract;
  const cases=[{...rcFile,schemaVersion:2},{...rcFile,timeConstantSeconds:0},{...rcFile,cutoffHz:'159 Hz'},{...rcFile,samples:[]},{...rcFile,samples:[{timeSeconds:-1,outputVolt:0}]},{...rcFile,samples:[{timeSeconds:0,outputVolt:Infinity}]}];
  for(const saved of cases){
   const f=mcpFixture(circuits),e=env({processes:[f.process],artifacts:[f.artifact]},async()=>({ok:true,json:async()=>saved}));
@@ -279,7 +279,7 @@ test('unknown RC schemas and malformed samples never become a result table',asyn
 });
 
 test('failed and unlinked MCP artifacts expose no result preview or download',async()=>{
- const {circuits}=await publicMcpContract;
+ const {circuits}=publicMcpContract;
  for(const status of ['queued','running','failed','cancelled','timed_out','interrupted']){
   const f=mcpFixture(circuits);f.process.status=status;f.artifact.location.uri='https://example.invalid/result.json';let reads=0;
   const e=env({run:{id:'run-mcp'},processes:[f.process],artifacts:[f.artifact],tasks:[f.task]},async()=>{reads++;return{ok:true,json:async()=>rcFile}});
@@ -290,7 +290,7 @@ test('failed and unlinked MCP artifacts expose no result preview or download',as
 });
 
 test('new MCP receipts without their process expose no download or original link',async()=>{
- const contract=await publicMcpContract;
+ const contract=publicMcpContract;
  for(const metadata of [contract.measurements,contract.circuits])for(const externalLocation of [false,true]){
   const f=mcpFixture(metadata);if(externalLocation)f.artifact.location.uri='https://example.invalid/result.json';let reads=0;
   const e=env({processes:[],artifacts:[f.artifact],tasks:[f.task]},async()=>{reads++;return{ok:true,json:async()=>rcFile}});
@@ -299,7 +299,7 @@ test('new MCP receipts without their process expose no download or original link
 });
 
 test('late RC replies cannot replace a selected CSV, a changed process contract or another conversation',async()=>{
- const contract=await publicMcpContract,rc=mcpFixture(contract.circuits),csv=mcpFixture(contract.measurements),pending=[];
+ const contract=publicMcpContract,rc=mcpFixture(contract.circuits),csv=mcpFixture(contract.measurements),pending=[];
  const e=env({run:{id:'run-mcp'},processes:[rc.process,csv.process],artifacts:[rc.artifact,csv.artifact]},url=>url===rc.artifact.location.uri?new Promise(resolve=>pending.push(resolve)):Promise.resolve({ok:true,json:async()=>csvFile}));
  try{
   e.api.open('artifacts',{artifactId:rc.artifact.id});assert.equal(pending.length,1);
