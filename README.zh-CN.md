@@ -10,7 +10,7 @@
 
 Athena 将模型对话、Research Bot、项目和研究成果集中在一个桌面应用中。通过 Research Inspector 的 **Team**、**Flow**、**Results** 和 **Tools**，可以跟踪委派任务、查看运行记录和下载成果。模型、插件、MCP、技能和设备可在工作区和 Settings 中管理。使用远程模型时，推理所需的输入会发送给提供方。
 
-## 实际运行演示
+## 浏览器端运行演示
 
 ![Athena 接收 CSV 和电路文件、执行计算，并在 Research Inspector 中显示流程和保存的结果。](ui-evidence/recordings/athena-live-workflow.gif)
 
@@ -19,6 +19,8 @@ Athena 将模型对话、Research Bot、项目和研究成果集中在一个桌�
 ## 快速开始
 
 **Athena v0.2.0 开发者预览版**正在准备发布。现有 v0.0.1 发行版提供源码归档，桌面安装程序及下列分发渠道尚待公开。[GitHub Releases](https://github.com/yanaire/athena/releases) · [集成验收记录](docs/integration/unified-engineering-release-acceptance.md)
+
+M7 原生 Rust 候选版可在 Apple Silicon 和 Windows x64 上使用 `npm run desktop:build:native` 单独构建。公开发布前仍需验证模型提供商及认证功能、工作区迁移、实际安装和再分发合规性。[M7 状态与构建说明](docs/native-engine/m7-cutover.md)
 
 在 macOS 或 Linux 上运行此版本需要 Node.js 24.22.3、Python 3 和支持流式输出及工具调用的 OpenAI 兼容模型服务器。请将地址和模型 ID 替换为服务器的实际配置。
 

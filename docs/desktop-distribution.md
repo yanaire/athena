@@ -6,11 +6,11 @@ Use the [installation guide](installation.md) for source builds and the [integra
 
 Complete [desktop acceptance](release-checklist.md) on Apple Silicon and Windows x64. In the **Stage Athena desktop release** workflow, supply a successful **Verify Athena** push run for the selected `main` commit. The workflow requires both installer receipts from that run attempt, verifies the source revision and every installer’s size and SHA-256, and creates one staging artifact containing:
 
-- `release/` with the Apple Silicon DMG, the Windows x64 NSIS EXE, `SHA256SUMS.txt` and `release-manifest.json`. The manifest records the commit, tree, CI run, target, size, digest and observed signing status.
+- `release/` with the Apple Silicon DMG, the Windows x64 NSIS EXE, `SHA256SUMS.txt` and `release-manifest.json`. The manifest records the commit, tree, CI run, runtime profile, target, size, digest and observed signing status.
 - `homebrew/Casks/athena.rb` with the Apple Silicon DMG digest and the `Athena.app` installation target.
 - `winget/manifests/y/Yanaire/Athena/`, with the same Windows installer, digest, user scope and NSIS switches.
 
-Use a fresh full verification run after any failed jobs were retried separately. Every receipt must come from the same attempt. Once the desktop acceptance and distribution gates are cleared, enable `publish_preview` in the staging workflow. The publication job uses the `desktop-release` environment and rejects existing tags. Use the files from that same staging run when updating `yanaire/homebrew-tap` and submitting to `microsoft/winget-pkgs`. Validate the Cask with Homebrew on macOS and validate/install the manifest with `winget validate` and `winget install --manifest` on Windows before submission. Record application launch from Launchpad or Spotlight and the Windows Start menu. Keep Gatekeeper, quarantine and Windows trust settings active.
+Use a fresh full verification run after any failed jobs were retried separately. Every receipt must come from the same attempt. Enable `publish_preview` after completing the [M7 desktop acceptance and distribution gates](native-engine/m7-cutover.md). The publication job requires two Native-only receipts and uses the `desktop-release` environment. Use the files from that same staging run when updating `yanaire/homebrew-tap` and submitting to `microsoft/winget-pkgs`. Validate the Cask with Homebrew on macOS and validate/install the manifest with `winget validate` and `winget install --manifest` on Windows before submission. Record application launch from Launchpad or Spotlight and the Windows Start menu. Keep Gatekeeper, quarantine and Windows trust settings active.
 
 ## Launcher acceptance and publication
 
