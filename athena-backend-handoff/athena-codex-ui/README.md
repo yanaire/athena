@@ -1,12 +1,25 @@
 # Athena · Research workspace
 
-A self-contained research-workspace UI that preserves the existing English interface, Athena beta icon, warm ivory appearance, resizable panels, geometric agent marks, and quiet inline tool activity. This revision fixes input/request integrity and prepares explicit runtime, model, project, and document contracts.
+The packaged workspace runs in Tauri and uses the Rust Native Engine. Its editable shell, styles and scripts live here, and the generated desktop assets live in [src-tauri/frontend](../../src-tauri/frontend).
 
-Open **athena-preview.html** in a browser. It embeds the application scripts, styles, Lucide icons, brand assets, and the original authored sample PDF; no server is needed to inspect the preview.
+## Build and verify
 
-**The downloaded preview is disconnected.** It does not create a Pi provider, Athena TaskManager, connection service, file store, extraction service, or PDF exporter. An embedding host must supply those adapters. Unsupported actions remain unavailable, and local preferences or sample outputs are not labeled as successful backend operations.
+From this directory:
 
-The complete implementation/remaining-backend mapping for all 15 requested requirements is in [Runtime readiness](docs/RUNTIME-READINESS.md).
+```sh
+python3 build.py --check-native
+node ../../scripts/native-desktop-types.mjs --check
+npm --prefix qa ci --ignore-scripts --no-audit --no-fund
+(cd qa && npx --no-install playwright install chromium)
+npm --prefix qa test
+npm --prefix qa run test:browser
+```
+
+Run `python3 build.py --native` after changing a native asset input. The browser suite exercises the packaged UI with controlled Tauri responses. It captures four viewports in both themes and writes evidence to `qa/browser-evidence`. See the [installation guide](../../docs/installation.md) for a desktop run.
+
+## Original standalone UI reference
+
+The following sections document the original handoff and its authored preview. The preview remains a design reference for the disconnected shell and demonstration data.
 
 ## Where to see the changes
 
@@ -112,19 +125,3 @@ The fixed root 520px minimum height is removed. Shrinkable content regions, scro
 - `qa/` — deterministic Node/DOM and adapter-contract suites, with generated result files.
 
 `DESIGN.md`, `export/`, `athena-authored-scenes.json`, and scene scripts preserve earlier design references. They are not captures of this updated application. Earlier standalone agent-manager/cute-avatar files are retained as source history and are not loaded by the build.
-
-## Build and verify
-
-```sh
-python3 build.py
-cd qa
-npm ci
-npm test
-node --test pi-host-adapter-test.mjs runtime-integrity-test.cjs workspace-session-test.cjs connection-manager-test.cjs research-records-test.cjs workspace-views-test.cjs
-```
-
-The app is dependency-free at runtime. LinkeDOM is a development-only test dependency. The focused WorkspaceViews suite also accepts `ATHENA_QA_DEPENDENCIES` as an optional dependency-search directory when a shared development installation is used.
-
-Use the current command output and `qa/integration-results.json` source hashes for pass/fail evidence; old fixed counts are not carried forward as proof for this revision. Bundle validation only checks the generated artifact and included sources.
-
-For an M2 browser regression check, run `bun qa/m2-browser-test.js` from this directory after building. It launches the generated preview on a local wire fixture in Bun WebView, then checks agent history isolation, Workflow and Execution, task/run cancellation, result file links, replay, and reset. Set `ATHENA_BROWSER_WIDTH=390` for a narrow viewport and `ATHENA_BROWSER_EVIDENCE` to save screenshots to an existing directory. This fixture does not start a model or run a real job. See [Runtime readiness](docs/RUNTIME-READINESS.md#verification-evidence-and-remaining-acceptance-work) for separate backend acceptance.

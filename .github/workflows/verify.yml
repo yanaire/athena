@@ -116,6 +116,7 @@ jobs:
     env:
       ATHENA_DESKTOP_TARGET: aarch64-apple-darwin
       ATHENA_RELEASE_EVIDENCE: ${{ github.workspace }}/release-evidence
+      ATHENA_NATIVE_EVIDENCE_DIR: ${{ github.workspace }}/release-evidence
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -136,15 +137,13 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
       - name: Check types
         run: npm run check
-      - name: Check the legacy model migration baseline
-        run: node scripts/check-native-baseline.mjs
       - name: Prepare the offline runner
         run: npm run analysis:prepare
       - name: Execute the native CLI with the prepared WASI guests
         env:
           ATHENA_TEST_ANALYSIS_RUNTIME: ${{ github.workspace }}/.analysis-runtime/staged
         run: cargo test --locked -p athena-cli --test native_tools --test native_code_mode -- --ignored
-      - name: Run host and controlled provider tests
+      - name: Test native packaging and release contracts
         run: npm test
       - name: Audit production npm dependencies
         run: npm audit --omit=dev
@@ -164,17 +163,14 @@ jobs:
       - name: Check generated UI and exercise DOM contracts
         working-directory: athena-backend-handoff/athena-codex-ui
         run: |
-          python3 build.py
-          git diff --exit-code -- athena-preview.html
-          cd qa
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm test
-          node --test ui-polish-test.cjs native-engine-contract-test.cjs pi-host-adapter-test.mjs runtime-integrity-test.cjs workspace-session-test.cjs connection-manager-test.cjs research-records-test.cjs workspace-views-test.cjs model-profiles-test.cjs
+          python3 build.py --check-native
+          npm ci --prefix qa --ignore-scripts --no-audit --no-fund
+          npm --prefix qa test
       - name: Build and verify the Mac app bundle
         run: npm run desktop:build
       - name: Test desktop startup safeguards
         run: cargo test --release --target "$ATHENA_DESKTOP_TARGET" --manifest-path src-tauri/Cargo.toml --locked --bin athena-desktop
-      - name: Build the DMG and test Athena installed from it
+      - name: Verify the DMG and smoke-test the installed app
         run: node scripts/check-macos-dmg.mjs
 
       - name: Record the verified installer and checkout
@@ -190,7 +186,7 @@ jobs:
           if-no-files-found: error
 
       - name: Retain screenshots from an incomplete installed-app check
-        if: failure() && hashFiles('release-evidence/*.png') != ''
+        if: failure() && hashFiles('release-evidence/*.png', 'release-evidence/*.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-diagnostics-mac-arm64-${{ github.sha }}
@@ -213,42 +209,26 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             athena-backend-handoff/athena-codex-ui/qa/package-lock.json
-      - name: Install locked host and browser test dependencies
+      - name: Install locked build and browser test dependencies
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix athena-backend-handoff/athena-codex-ui/qa --ignore-scripts --no-audit --no-fund
       - name: Install Chromium for isolated application tests
         working-directory: athena-backend-handoff/athena-codex-ui/qa
         run: npx --no-install playwright install --with-deps chromium
-      - name: Assemble the UI from this source revision
+      - name: Check the bundled UI and generated declarations
         run: |
-          python3 athena-backend-handoff/athena-codex-ui/build.py
           python3 athena-backend-handoff/athena-codex-ui/build.py --check-native
           node scripts/native-desktop-types.mjs --check
-      - name: Capture workspace themes, viewports and product surfaces
+      - name: Exercise the native UI contracts
         working-directory: athena-backend-handoff/athena-codex-ui
-        env:
-          ATHENA_VISUAL_EVIDENCE: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence/surfaces
-        run: node qa/workspace-visual-test.mjs
-      - name: Exercise the native desktop event contract and bundled entry
+        run: npm --prefix qa test
+      - name: Exercise native desktop chat, migration and workspace surfaces
         env:
           ATHENA_NATIVE_BROWSER_EVIDENCE: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence/native-entry
           ATHENA_PDF_SCREENSHOT: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence/native-entry/pdf-preview.png
         working-directory: athena-backend-handoff/athena-codex-ui
-        run: |
-          node --test qa/native-engine-contract-test.cjs qa/naming-regression-test.cjs qa/surfaces-contract-test.cjs
-          node qa/native-desktop-browser-test.mjs
-          node qa/scoped-chat-browser-test.mjs
-          node qa/native-pdf-browser-test.mjs
-          node qa/mcp-app-live-server-test.mjs qa/browser-evidence/mcp-app
-          node qa/native-engineering-surfaces-test.mjs qa/browser-evidence/engineering-surfaces
-      - name: Exercise chat and workflow in Chromium
-        working-directory: athena-backend-handoff/athena-codex-ui
-        env:
-          ATHENA_BROWSER_EVIDENCE: ${{ github.workspace }}/athena-backend-handoff/athena-codex-ui/qa/browser-evidence
-        run: |
-          node qa/chat-browser-test.mjs
-          node qa/surfaces-vertical-slice-test.mjs qa/browser-evidence/surfaces-vertical-slice
+        run: npm --prefix qa run test:browser
       - name: Preserve synthetic browser verification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -276,6 +256,7 @@ jobs:
         shell: bash
     env:
       ATHENA_RELEASE_EVIDENCE: ${{ github.workspace }}/release-evidence
+      ATHENA_NATIVE_EVIDENCE_DIR: ${{ github.workspace }}/release-evidence
       ATHENA_EXPECT_PLATFORM: ${{ matrix.platform }}
       ATHENA_EXPECT_ARCH: ${{ matrix.arch }}
       ATHENA_DESKTOP_TARGET: ${{ matrix.target }}
@@ -287,7 +268,9 @@ jobs:
         with:
           node-version: '24.22.3'
           cache: npm
-          cache-dependency-path: package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            athena-backend-handoff/athena-codex-ui/qa/package-lock.json
       - name: Require the native platform and architecture
         run: |
           node --input-type=module -e 'import assert from "node:assert/strict"; assert.equal(process.platform, process.env.ATHENA_EXPECT_PLATFORM); assert.equal(process.arch, process.env.ATHENA_EXPECT_ARCH); console.log(process.version, process.platform, process.arch);'
@@ -297,29 +280,24 @@ jobs:
           rustup override set 1.99.1
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix athena-backend-handoff/athena-codex-ui/qa --ignore-scripts --no-audit --no-fund
+      - name: Prepare Playwright for the Windows WebView2 smoke test
+        working-directory: athena-backend-handoff/athena-codex-ui/qa
+        run: npx --no-install playwright install chromium
       - name: Check types and the generated UI
         run: |
           npm run check
-          python3 athena-backend-handoff/athena-codex-ui/build.py
-          git diff --exit-code -- athena-backend-handoff/athena-codex-ui/athena-preview.html
-      - name: Check Windows credential permissions before the native build
-        timeout-minutes: 10
-        run: |
-          npm run windows:prepare
-          node --test --test-reporter=tap tests/local-credentials.test.ts tests/private-storage.test.ts
+          python3 athena-backend-handoff/athena-codex-ui/build.py --check-native
       - name: Prepare and test the native analysis runtime
         run: |
           npm run analysis:prepare
           cargo test --release --target "$ATHENA_DESKTOP_TARGET" --manifest-path sandbox/Cargo.toml --locked
-      - name: Exercise the Windows manuscript workflow in isolation before the concurrent suite
-        run: node --test --test-reporter=tap --test-name-pattern="paper outlining, editorial revision" tests/manager-research.test.ts
-      - name: Run host and controlled provider tests on this OS
-        run: node --test --test-reporter=tap --test-concurrency=2 tests/*.test.*
+      - name: Test native packaging and release contracts
+        run: npm test
       - name: Build and verify the native application
         run: npm run desktop:build
       - name: Compile the desktop test target
         run: cargo test --release --target "$ATHENA_DESKTOP_TARGET" --manifest-path src-tauri/Cargo.toml --locked --bin athena-desktop
-      - name: Install the Windows package in an isolated runner directory
+      - name: Verify the Windows installer and smoke-test the installed app
         shell: pwsh
         run: ./scripts/check-windows-installer.ps1
 
@@ -335,65 +313,14 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Retain screenshots from an incomplete installed-app check
-        if: failure() && hashFiles('release-evidence/*.png') != ''
+      - name: Retain diagnostics from an incomplete installed-app check
+        if: failure() && hashFiles('release-evidence/*.png', 'release-evidence/*.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-diagnostics-${{ matrix.name }}-${{ github.sha }}
           path: |
             release-evidence/*.png
             release-evidence/*.json
-          retention-days: 14
-
-  native-only-desktop:
-    name: native-only-desktop (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-          - os: windows-2022
-            target: x86_64-pc-windows-msvc
-    env:
-      ATHENA_DESKTOP_TARGET: ${{ matrix.target }}
-      ATHENA_NATIVE_EVIDENCE_DIR: ${{ github.workspace }}/native-only-evidence
-      ATHENA_RELEASE_EVIDENCE: ${{ github.workspace }}/native-only-evidence
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: '24.22.3'
-      - name: Install build tools
-        run: |
-          rustup toolchain install 1.99.1 --profile minimal --target "$ATHENA_DESKTOP_TARGET"
-          rustup override set 1.99.1
-          npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install Windows WebView2 smoke harness
-        if: runner.os == 'Windows'
-        run: npm ci --prefix athena-backend-handoff/athena-codex-ui/qa --ignore-scripts --no-audit --no-fund
-      - name: Build and verify the native-only bundle
-        run: npm run desktop:build:native
-      - name: Verify the installed Apple Silicon DMG
-        if: runner.os == 'macOS'
-        run: node scripts/check-macos-dmg.mjs --native-only
-      - name: Verify and uninstall the native-only Windows application
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/check-windows-installer.ps1 -NativeOnly
-      - name: Retain file and window evidence for the candidate
-        if: always() && hashFiles('native-only-evidence/*.json') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: native-only-evidence-${{ matrix.os }}-${{ github.sha }}
-          path: native-only-evidence/
           retention-days: 14
 
   native-engine:
@@ -424,24 +351,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $dirs = @('target/debug') + @($artifacts | Where-Object executable | ForEach-Object { Split-Path -Parent $_.executable })
           foreach ($dir in ($dirs | Sort-Object -Unique)) {
-            Copy-Item runtime/windows-private-storage.exe* $dir -Force
+            Copy-Item native/bin/windows-private-storage.exe* $dir -Force
           }
       - name: Test provider contracts, runtime, storage and the standalone CLI
         run: cargo +1.99.1 test --locked --workspace
       - name: Build the release engine
         run: cargo +1.99.1 build --locked --release --workspace
-      - name: Prepare Node for the original legacy analysis exporter
-        if: runner.os == 'Linux'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: '24.22.3'
-      - name: Verify scoped legacy result import and rollback
-        if: runner.os == 'Linux'
-        run: node scripts/accept-legacy-artifact.mjs target/release/athena-native
       - name: Stage the release storage helper
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Copy-Item runtime/windows-private-storage.exe* target/release/ -Force
+        run: Copy-Item native/bin/windows-private-storage.exe* target/release/ -Force
 
       - name: Prepare the offline TeX compiler for candidate research acceptance
         if: runner.os == 'Linux' && (github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop')

@@ -1,11 +1,10 @@
 // Called after the installer smoke tests have returned successfully.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { appendFile, copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveDesktopPlatform } from './desktop-platform.mjs';
+import { nativeReleaseDirectory, sha256 } from './native-desktop-payload.mjs';
 
 const platform = resolveDesktopPlatform();
 const directory = process.env.ATHENA_RELEASE_EVIDENCE;
@@ -13,7 +12,7 @@ assert.ok(directory, 'ATHENA_RELEASE_EVIDENCE is required.');
 const mac = platform.platform === 'darwin';
 const version = JSON.parse(await readFile('src-tauri/tauri.conf.json', 'utf8')).version;
 assert.match(version, /^\d+\.\d+\.\d+$/);
-const bundles = join('src-tauri', 'target', platform.target, 'release', 'bundle');
+const bundles = join(nativeReleaseDirectory('.', platform.target), 'bundle');
 const source = join(bundles, mac ? 'dmg' : 'nsis');
 const names = (await readdir(source)).filter(name => mac
   ? name === 'Athena-' + platform.target + '.dmg'
@@ -22,8 +21,6 @@ assert.equal(names.length, 1, 'Expected exactly one verified installer.');
 await mkdir(directory, { recursive: true });
 const dest = join(directory, names[0]);
 await copyFile(join(source, names[0]), dest);
-const hash = createHash('sha256');
-for await (const block of createReadStream(dest)) hash.update(block);
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 let signing;
 if (mac) {
@@ -47,8 +44,8 @@ const receipt = {
   version, target: platform.target, checkout: git('rev-parse', 'HEAD'), tree: git('rev-parse', 'HEAD^{tree}'),
   pullRequestHead: event.pull_request?.head?.sha ?? null, pullRequestBase: event.pull_request?.base?.sha ?? null,
   run: process.env.GITHUB_RUN_ID ?? null, attempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
-  filename: names[0], bytes: (await stat(dest)).size, sha256: hash.digest('hex'), signing,
-  runtimeProfile: 'dual-engine',
+  filename: names[0], bytes: (await stat(dest)).size, sha256: await sha256(dest), signing,
+  runtimeProfile: 'native-only',
   acceptance: 'Installed app and native WebView restarts with an isolated loopback catalog'
 };
 await writeFile(join(directory, 'installer.json'), JSON.stringify(receipt, null, 2) + '\n');

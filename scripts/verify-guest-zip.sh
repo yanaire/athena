@@ -9,8 +9,9 @@ zip=$1
 expected=$2
 case "$expected" in *[!a-f0-9]*|'') exit 2 ;; esac
 [ "${#expected}" -eq 64 ] || exit 2
-verifier=$(dirname "$0")/check-desktop-bundle.mjs
+verifier=$(dirname "$0")/check-native-desktop-bundle.mjs
 [ -r "$verifier" ] || { printf 'Missing companion bundle verifier.\n' >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { printf 'Node.js must be on PATH to run the companion verifier.\n' >&2; exit 1; }
 
 # Check the copy we will extract, even if the read-only share changes on its host.
 umask 077
@@ -24,4 +25,4 @@ actual=$(/usr/bin/shasum -a 256 < "$work/input.zip")
 app="$work/Athena.app"
 /usr/bin/codesign --verify --deep --strict "$app"
 printf 'macOS %s (%s), %s; ZIP SHA-256: %s\n' "$(/usr/bin/sw_vers -productVersion)" "$(/usr/bin/sw_vers -buildVersion)" "$(/usr/bin/uname -m)" "$expected"
-"$app/Contents/MacOS/athena-node" "$verifier" --verify-only "$app"
+node "$verifier" --installed "$app"

@@ -4,8 +4,8 @@
   },
   "private": true,
   "scripts": {
-    "test": "node integration-test.cjs && node --test activity-labels-test.cjs conversation-stream-test.cjs extensions-test.cjs research-flow-test.cjs project-graph-test.cjs surfaces-capabilities-test.cjs workflow-graph-test.cjs",
-    "test:browser": "node chat-browser-test.mjs"
+    "test": "node --test *-test.cjs",
+    "test:browser": "cd .. && node qa/workspace-visual-test.mjs && node qa/native-migration-browser-test.mjs && node qa/scoped-chat-browser-test.mjs && node qa/native-pdf-browser-test.mjs && node qa/mcp-app-live-server-test.mjs qa/browser-evidence/mcp-app && node qa/native-engineering-surfaces-test.mjs qa/browser-evidence/engineering-surfaces"
   },
   "devDependencies": {
     "playwright": "1.62.1"

@@ -10,11 +10,12 @@ import { nativeReleaseDirectory } from './native-desktop-payload.mjs';
 
 const { platform, target } = resolveDesktopPlatform();
 assert.equal(platform, 'darwin', 'DMG verification requires a native Mac build.');
-const nativeOnly = process.argv[2] === '--native-only';
-assert.equal(process.argv.length, nativeOnly ? 3 : 2, 'Usage: node scripts/check-macos-dmg.mjs [--native-only]');
+const args = process.argv.slice(2);
+assert.ok(args.length === 0 || (args.length === 1 && args[0] === '--native-only'),
+  'Usage: node scripts/check-macos-dmg.mjs [--native-only]');
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const release = nativeOnly ? nativeReleaseDirectory(root, target) : join(root, 'src-tauri', 'target', target, 'release');
+const release = nativeReleaseDirectory(root, target);
 const bundles = join(release, 'bundle');
 const app = join(bundles, 'macos', 'Athena.app');
 const name = `Athena-${target}.dmg`;
@@ -113,9 +114,8 @@ try {
   const installed = join(installation, 'Athena.app');
   run('/usr/bin/ditto', [join(mount, 'Athena.app'), installed]);
   await detach();
-  run(process.execPath, nativeOnly ? ['scripts/check-native-desktop-bundle.mjs', installed]
-    : ['scripts/check-desktop-bundle.mjs', '--verify-only', installed]);
-  run(process.execPath, ['scripts/smoke-installed-desktop.mjs', installed, ...(nativeOnly ? ['--native-only'] : [])]);
+  run(process.execPath, ['scripts/check-native-desktop-bundle.mjs', installed]);
+  run(process.execPath, ['scripts/smoke-installed-desktop.mjs', installed]);
 } catch (error) {
   failures.push(error);
 }
