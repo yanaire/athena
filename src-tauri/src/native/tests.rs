@@ -402,6 +402,8 @@ fn directed_bot_uses_persisted_profile_model_and_scoped_journal() {
                 instructions: "Verify independently.".into(),
                 enabled: true,
                 model: model.map(str::to_owned),
+                provider_profile_id: None,
+                reasoning_level: None,
             };
             let bot = host
                 .save_bot("p", None, profile("First name", Some("fixture:1")))
@@ -696,7 +698,8 @@ fn configured_desktop_chat_requires_a_bound_selection_and_uses_the_selected_tran
             let boot = owner.snapshot(owner.store.selection().unwrap()).unwrap();
             assert_eq!(boot.provider_id, "openai-compatible");
             assert!(boot.selection.projects[0].model.is_none());
-            assert!(!boot.capabilities.numeric_mission && !boot.capabilities.team_mode);
+            assert!(!boot.capabilities.numeric_mission && !boot.capabilities.paper_writing);
+            assert!(!boot.capabilities.team_mode && !boot.capabilities.descriptive_stats);
             assert_eq!(
                 owner
                     .session_model(&owner.active_provider().unwrap(), "p", "s")
@@ -706,6 +709,10 @@ fn configured_desktop_chat_requires_a_bound_selection_and_uses_the_selected_tran
             );
             assert_eq!(owner.models().await.unwrap(), ["fixture-chat"]);
             owner.select_model("p", "fixture-chat").await.unwrap();
+            let engineering = owner
+                .prepare_engineering_chat("p", "s", "Check a circuit.")
+                .await;
+            assert_eq!(engineering.err().unwrap().code, "unsupported_capability");
             let (tx, done) = tokio::sync::oneshot::channel();
             let mut tx = Some(tx);
             let started = owner
@@ -729,6 +736,116 @@ fn configured_desktop_chat_requires_a_bound_selection_and_uses_the_selected_tran
             assert!(page.events.iter().any(
                 |e| e.kind == "model.text_delta" && e.payload["text"] == "Transport confirmed."
             ));
+        })
+        .await
+        .unwrap();
+    });
+    fixture.join().unwrap();
+}
+
+#[test]
+fn openai_compatible_tool_model_runs_engineering_chat() {
+    use athena_providers::ProviderKind;
+    use athena_runtime::engineering::{bot::Approver, ApprovalPreview};
+
+    struct NoLocalProcess;
+    impl Approver for NoLocalProcess {
+        fn confirm(
+            &self,
+            _: ApprovalPreview<'_>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+            panic!("This fixture performs no local engineering action");
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let fixture = thread::spawn(move || {
+        let advertise = || {
+            reply(
+                request(&listener, "/v1/models").0,
+                r#"{"data":[{"id":"fixture-tools"}]}"#,
+            );
+            let (props, target, _) = request_any(&listener);
+            assert!(target.starts_with("/props?"));
+            reply(
+                props,
+                r#"{"chat_template_caps":{"supports_tools":true,"supports_tool_calls":true}}"#,
+            );
+        };
+        advertise();
+        advertise();
+        let (mut socket, bytes) = request(&listener, "/v1/chat/completions");
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["model"], "fixture-tools");
+        assert!(body["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty()));
+        assert!(body["messages"]
+            .to_string()
+            .contains("Engineering fixture request."));
+        let message = json!({"choices":[{"index":0,"delta":{"content":"Engineering transport confirmed."},"finish_reason":"stop"}]});
+        let data = format!("data: {message}\n\ndata: [DONE]\n\n");
+        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}", data.len()).unwrap();
+    });
+
+    let root = tempfile::tempdir().unwrap();
+    let owner = NativeHost::with_provider(
+        &root.path().join("private/native.db"),
+        None,
+        ConfiguredProvider::new(ProviderKind::LlamaCpp, Some(&endpoint), None, None).unwrap(),
+    )
+    .unwrap();
+    owner.store.create_project("p", "Project").unwrap();
+    owner.store.create_session("p", "s", "Session").unwrap();
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(12), async {
+            owner.select_model("p", "fixture-tools").await.unwrap();
+            let snapshot = owner.snapshot(owner.store.selection().unwrap()).unwrap();
+            assert!(snapshot.capabilities.team_mode && snapshot.capabilities.descriptive_stats);
+            let scope = owner.research_scope("p", "s", None).unwrap();
+            for requires_tools in [false, true] {
+                let research = research_api::workflow::prepare_research_provider(
+                    &owner,
+                    "p",
+                    "s",
+                    &scope,
+                    requires_tools,
+                )
+                .await;
+                assert_eq!(
+                    research.err().unwrap().code,
+                    "research_receipt_provider_unsupported"
+                );
+            }
+            let prompt = "Engineering fixture request.";
+            let (route, selected, limits) = owner
+                .prepare_engineering_chat("p", "s", prompt)
+                .await
+                .unwrap();
+            let mut events = Vec::new();
+            run_engineering_project(
+                Access {
+                    store: &owner.store,
+                    project: "p",
+                    approver: &NoLocalProcess,
+                },
+                route.provider().adapter(),
+                RunInput {
+                    session: "s",
+                    run: "engineering-fixture",
+                    model: &selected.model,
+                    prompt,
+                },
+                &limits,
+                CancellationToken::new(),
+                |event| events.push(event.clone()),
+            )
+            .await
+            .unwrap();
+            assert!(events
+                .iter()
+                .any(|event| event.payload["text"] == "Engineering transport confirmed."));
         })
         .await
         .unwrap();

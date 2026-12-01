@@ -1,12 +1,12 @@
 //! Operator-initiated workflows scoped to the selected native conversation.
-use super::super::{emit_to_native, host, NativeHost, Reservation, Result, WINDOW};
+use super::super::{emit_to_native, host, NativeHost, ProviderRoute, Reservation, Result, WINDOW};
 use crate::native::team::{ResearchScope, Scope};
 use athena_core::EngineError;
 use athena_research::{
     emg::{self, Hypothesis, Pin},
     mission, trial, writing,
 };
-use athena_storage::{publication::Receipt, DesktopStore};
+use athena_storage::{publication::Receipt, BoundModel, DesktopStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
@@ -69,6 +69,7 @@ pub(in crate::native) fn start(
     Ok(task)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_scoped(
     app: &AppHandle,
     owner: &std::sync::Arc<NativeHost>,
@@ -77,13 +78,57 @@ fn start_scoped(
     label: &str,
     scope: &ResearchScope,
     slots: usize,
+    provider_profile_id: Option<&str>,
 ) -> Result<Reservation> {
     require_selection(&owner.store, project, session)?;
     scope.recheck(owner, project, session)?;
-    let task = owner.reserve_with_slots(session, slots)?;
+    let task = owner.reserve_slots(session, slots, provider_profile_id)?;
     let event = scope.begin_run(&owner.store, project, session, &task.run, label)?;
     emit_to_native(app.clone())(project, &event);
     Ok(task)
+}
+
+pub(in crate::native) fn supports_research_receipts(provider_id: &str) -> bool {
+    // The research crate still verifies isolated run receipts against this adapter.
+    provider_id == "ollama"
+}
+
+pub(in crate::native) async fn prepare_research_provider(
+    owner: &NativeHost,
+    project: &str,
+    session: &str,
+    scope: &ResearchScope,
+    requires_tools: bool,
+) -> Result<(ProviderRoute, BoundModel)> {
+    let mut route = owner.active_provider()?;
+    let provider_id = route.provider().adapter().id();
+    scope.authorize_provider(provider_id)?;
+    if !supports_research_receipts(provider_id) {
+        return Err(EngineError::new(
+            "research_receipt_provider_unsupported",
+            "The research receipt verifier does not yet support this provider.",
+        ));
+    }
+    let selected = owner.session_model(&route, project, session)?;
+    let caps = route.model_capabilities(&selected.model).await?;
+    if requires_tools && !(selected.tools && caps.model_tools_verified()) {
+        return Err(EngineError::new(
+            "unsupported_capability",
+            "The selected provider model must support tool calling for the numeric trial.",
+        ));
+    }
+    route.prepare_model(&selected).await?;
+    Ok((route, selected))
+}
+
+fn require_mission_model(selected: &str, candidate: Option<&str>) -> Result<()> {
+    if candidate != Some(selected) {
+        return Err(EngineError::new(
+            "model_binding_changed",
+            "Select the configured model used by the frozen numeric mission.",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -412,6 +457,7 @@ pub(crate) async fn native_emg_analyze(
         goal,
         &scope,
         concurrent_tools,
+        None,
     )?;
     let deadline = tokio::time::Instant::now() + scope.timeout;
     let result = async {
@@ -548,12 +594,53 @@ pub(crate) async fn native_numeric_mission(
         _ => {}
     }
     let approved = owner.research_scope(project, &session_id, scope.as_ref())?;
+    if let MissionAction::Approve {
+        mission: id,
+        proposal_sha256,
+        note,
+    } = &action
+    {
+        let task = start_scoped(
+            &app,
+            &owner,
+            project,
+            &session_id,
+            "Research mission action",
+            &approved,
+            1,
+            None,
+        )?;
+        return finish_stage(
+            &app,
+            project,
+            &task,
+            "Research mission",
+            mission::approve(&owner.store, project, id, proposal_sha256, note)
+                .and_then(|status| encode(&status)),
+            Some(WorkflowStage::Mission),
+        );
+    }
     let limits = approved.for_inference(&owner, timeout_seconds, max_tokens, 600)?;
-    let route = owner.active_provider()?;
-    let provider = limits.bind(route.local_research()?);
+    let trial = matches!(&action, MissionAction::Run { .. });
+    let (route, selected) = if matches!(&action, MissionAction::PlanEmg(_)) {
+        let route = owner.active_provider()?;
+        let selected = owner.session_model(&route, project, &session_id)?;
+        (route, selected)
+    } else {
+        prepare_research_provider(&owner, project, &session_id, &approved, trial).await?
+    };
+    if let MissionAction::Run { mission } | MissionAction::Next { mission } = &action {
+        let frozen = encode(&mission::status(&owner.store, project, mission)?)?;
+        require_mission_model(
+            &selected.model,
+            frozen["manifest"]["data"]["model"].as_str(),
+        )?;
+    }
+    let provider = limits.bind(route.provider().adapter());
     let task = {
         let _edit = owner.provider_edit()?;
         owner.require_active_provider(&route)?;
+        owner.require_project_model(&route, project, &session_id, &selected)?;
         start_scoped(
             &app,
             &owner,
@@ -562,6 +649,7 @@ pub(crate) async fn native_numeric_mission(
             "Research mission action",
             &approved,
             1,
+            route.profile_id(),
         )?
     };
     let stage = if matches!(&action, MissionAction::PlanEmg(_)) {
@@ -575,7 +663,6 @@ pub(crate) async fn native_numeric_mission(
             MissionAction::PlanEmg(data) => {
                 approved.require_actor(&data.worker, None)?;
                 approved.require_actor(&data.reviewer, None)?;
-                let selected = owner.session_model(&route, project, &session_id)?;
                 encode(&emg::make_plan(store, project, &selected.model, data)?)
             }
             MissionAction::Propose {
@@ -600,6 +687,7 @@ pub(crate) async fn native_numeric_mission(
                 approved.require_actor(&planner, None)?;
                 for version in &versions {
                     let (_, plan) = trial::load_plan(store, project, *version)?;
+                    require_mission_model(&selected.model, Some(&plan.input.model))?;
                     approved.require_actor(&plan.input.worker, Some(plan.worker_revision))?;
                     approved.require_actor(&plan.input.reviewer, Some(plan.reviewer_revision))?;
                 }
@@ -634,17 +722,6 @@ pub(crate) async fn native_numeric_mission(
                     .await?,
                 )
             }
-            MissionAction::Approve {
-                mission: id,
-                proposal_sha256,
-                note,
-            } => encode(&mission::approve(
-                store,
-                project,
-                &id,
-                &proposal_sha256,
-                &note,
-            )?),
             MissionAction::Run { mission: id } => encode(
                 &mission::advance_authorized(
                     store,
@@ -667,7 +744,9 @@ pub(crate) async fn native_numeric_mission(
                 )
                 .await?,
             ),
-            MissionAction::Status { .. } | MissionAction::Stop { .. } => unreachable!(),
+            MissionAction::Status { .. }
+            | MissionAction::Stop { .. }
+            | MissionAction::Approve { .. } => unreachable!(),
         }
     }
     .await;
@@ -727,16 +806,23 @@ pub(crate) async fn native_paper_write(
         pin.open(&owner.store, project)?;
         pins.push((pin.name.as_str(), pin.version));
     }
-    let mut route = owner.active_provider()?;
-    route.local_research()?;
-    let selected = owner.session_model(&route, project, &session_id)?;
-    route.prepare_model(&selected).await?;
-    let provider = limits.bind(route.local_research()?);
+    let (route, selected) =
+        prepare_research_provider(&owner, project, &session_id, &approved, false).await?;
+    let provider = limits.bind(route.provider().adapter());
     let task = {
         let _edit = owner.provider_edit()?;
         owner.require_active_provider(&route)?;
         owner.require_project_model(&route, project, &session_id, &selected)?;
-        start_scoped(&app, &owner, project, &session_id, goal, &approved, 1)?
+        start_scoped(
+            &app,
+            &owner,
+            project,
+            &session_id,
+            goal,
+            &approved,
+            1,
+            route.profile_id(),
+        )?
     };
     let emit = |event: &athena_core::Event| emit_to_native(app.clone())(project, event);
     let parent = emg_tasks::Parent {
@@ -806,6 +892,7 @@ pub(crate) async fn native_paper_export(
         "Export the selected reviewed manuscript edition",
         &approved,
         1,
+        None,
     )?;
     let project = project_id.clone();
     let cancel = task.cancel.clone();

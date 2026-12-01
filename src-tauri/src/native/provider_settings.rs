@@ -302,6 +302,7 @@ fn profile_binding(profile: &ProviderProfile) -> String {
     format!("profile:{:x}", Sha256::digest(bytes))
 }
 
+#[derive(Clone)]
 pub(super) struct ProviderRoute {
     pub(super) provider: ConfiguredProvider,
     profile: Option<ProviderProfile>,
@@ -313,14 +314,8 @@ impl ProviderRoute {
         matches!(self.provider, ConfiguredProvider::Ollama(_))
     }
 
-    pub(super) fn local_research(&self) -> Result<&athena_providers::Ollama> {
-        match &self.provider {
-            ConfiguredProvider::Ollama(ollama) => Ok(ollama),
-            _ => Err(EngineError::new(
-                "unsupported_provider",
-                "This research workflow requires the desktop's local Ollama provider.",
-            )),
-        }
+    pub(super) fn provider(&self) -> &ConfiguredProvider {
+        &self.provider
     }
 
     pub(super) fn binding(&self) -> &str {
@@ -329,6 +324,14 @@ impl ProviderRoute {
 
     pub(super) fn profile_id(&self) -> Option<&str> {
         self.profile.as_ref().map(|profile| profile.id.as_str())
+    }
+
+    pub(super) fn default_model(&self) -> Option<&str> {
+        self.profile.as_ref()?.default_model.as_deref()
+    }
+
+    pub(super) fn default_reasoning_level(&self) -> Option<&str> {
+        self.profile.as_ref()?.reasoning_level.as_deref()
     }
 
     pub(super) fn legacy_unbound_model(&self) -> bool {
@@ -342,18 +345,14 @@ impl ProviderRoute {
         Ok(models)
     }
 
-    async fn model_capabilities(&self, model: &str) -> Result<ProviderCapabilities> {
+    pub(super) async fn model_capabilities(&self, model: &str) -> Result<ProviderCapabilities> {
         if !self.models().await?.iter().any(|tag| tag == model) {
             return Err(EngineError::new(
                 "model_not_found",
                 "Select a model from the configured provider's catalog.",
             ));
         }
-        let caps = if self.profile.is_some() {
-            self.provider.negotiated_capabilities(model).await?
-        } else {
-            self.provider.capabilities(model).await?
-        };
+        let caps = self.provider.negotiated_capabilities(model).await?;
         if !caps.streaming() {
             return Err(EngineError::new(
                 "unsupported_capability",
@@ -391,7 +390,10 @@ impl NativeHost {
             .map_or_else(|| self.launcher_id.clone(), |profile| profile.adapter_id))
     }
 
-    pub(super) fn provider_selection(&self) -> Result<(String, Option<String>, Option<String>)> {
+    pub(super) fn provider_selection(
+        &self,
+    ) -> Result<(String, Option<String>, Option<String>, bool)> {
+        let _edit = self.provider_edit()?;
         let Some(profile) = self.store.active_provider_profile()? else {
             return Ok((
                 self.launcher_id.clone(),
@@ -400,15 +402,25 @@ impl NativeHost {
                     .as_ref()
                     .ok()
                     .map(ConfiguredProvider::binding_id),
+                self.launcher.is_ok(),
             ));
         };
         let binding = profile_binding(&profile);
-        Ok((profile.adapter_id, Some(profile.id), Some(binding)))
+        let ready = self.resolve_profile(profile.clone()).is_ok();
+        Ok((profile.adapter_id, Some(profile.id), Some(binding), ready))
     }
 
     pub(super) fn active_provider(&self) -> Result<ProviderRoute> {
+        self.provider(None)
+    }
+
+    pub(super) fn provider(&self, profile_id: Option<&str>) -> Result<ProviderRoute> {
         let _edit = self.provider_edit()?;
-        match self.store.active_provider_profile()? {
+        let selected = match profile_id {
+            Some(id) => Some(self.store.provider_profile(id)?),
+            None => self.store.active_provider_profile()?,
+        };
+        match selected {
             Some(profile) => self.resolve_profile(profile),
             None => self.launcher_provider(),
         }
@@ -471,6 +483,18 @@ impl NativeHost {
         }
     }
 
+    pub(super) fn require_route(&self, route: &ProviderRoute, explicit: bool) -> Result<()> {
+        if explicit {
+            if let Some(expected) = &route.profile {
+                if self.store.provider_profile(&expected.id)?.revision == expected.revision {
+                    return Ok(());
+                }
+            }
+            return Err(revision_changed());
+        }
+        self.require_active_provider(route)
+    }
+
     fn provider_for_request(
         &self,
         id: Option<&str>,
@@ -494,13 +518,7 @@ impl NativeHost {
 
     fn require_provider_request(&self, route: &ProviderRoute) -> Result<()> {
         let _edit = self.provider_edit()?;
-        if let Some(profile) = &route.profile {
-            if self.store.provider_profile(&profile.id)?.revision == profile.revision {
-                return Ok(());
-            }
-            return Err(revision_changed());
-        }
-        self.require_active_provider(route)
+        self.require_route(route, route.profile.is_some())
     }
 
     fn credential_view(&self, profile: &ProviderProfile) -> Result<ProviderCredentialView> {

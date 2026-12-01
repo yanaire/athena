@@ -2,7 +2,10 @@
 
 pub(crate) mod schema;
 
-use crate::{cancelled, digest};
+use crate::{
+    cancelled, digest,
+    mcp::content::{bounded_text, Request, MAX_ITEMS},
+};
 use athena_core::EngineError;
 use reqwest::{
     header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE},
@@ -22,6 +25,7 @@ const PROTOCOL: &str = "2025-06-18";
 const TRANSPORT: &str = "streamable-http";
 const REQUEST_LIMIT: usize = 256 * 1024;
 const RESPONSE_LIMIT: usize = 512 * 1024;
+const MAX_PAGES: usize = 8;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -70,10 +74,11 @@ fn expired() -> EngineError {
     error("mcp_timeout", "The MCP operation reached its deadline.")
 }
 
-fn bounded_text(value: Option<&Value>, limit: usize) -> Option<&str> {
-    value
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty() && s.len() <= limit && !s.chars().any(char::is_control))
+pub(super) fn schema_changed() -> EngineError {
+    error(
+        "mcp_schema_changed",
+        "The pinned MCP endpoint, server identity, or tool schemas changed. Approve the current configuration explicitly.",
+    )
 }
 
 fn tool_name(name: &str) -> bool {
@@ -83,7 +88,8 @@ fn tool_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
 }
 
-fn canonical_digest(mut value: Value) -> String {
+pub(super) fn tool_schema_sha256(input: &Value, output: Option<&Value>) -> String {
+    let mut value = json!({"inputSchema":input,"outputSchema":output});
     value.sort_all_objects();
     digest(value.to_string().as_bytes())
 }
@@ -93,7 +99,17 @@ impl HttpMcpConfig {
         let invalid = || {
             error("mcp_invalid_endpoint", "Use an explicit loopback HTTP or HTTPS endpoint without embedded credentials, a query, or a fragment.")
         };
-        if self.endpoint.len() > 2048 {
+        if self.endpoint.len() > 2048
+            || self
+                .endpoint
+                .chars()
+                .any(|ch| ch.is_control() || ch.is_whitespace() || ch == '\\')
+            || self.endpoint.split_once("://").is_none_or(|(_, rest)| {
+                rest.split('/')
+                    .next()
+                    .is_some_and(|authority| authority.is_empty() || authority.contains('@'))
+            })
+        {
             return Err(invalid());
         }
         let url = Url::parse(&self.endpoint).map_err(|_| invalid())?;
@@ -115,13 +131,10 @@ impl HttpMcpConfig {
                 ));
             }
         }
-        if self.tool_names.is_empty()
-            || self.tool_names.len() > 16
-            || self.tool_names.iter().any(|name| !tool_name(name))
-        {
+        if self.tool_names.len() > 16 || self.tool_names.iter().any(|name| !tool_name(name)) {
             return Err(error(
                 "mcp_tool_selection",
-                "Choose one to sixteen exact MCP tool names.",
+                "Choose at most sixteen exact MCP tool names.",
             ));
         }
         self.tool_names.sort();
@@ -139,8 +152,10 @@ impl HttpMcpConfig {
 fn loopback(url: &Url) -> bool {
     match url.host() {
         Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        Some(url::Host::Domain(host)) => host == "localhost",
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
+        }
+        Some(url::Host::Domain(host)) => matches!(host, "localhost" | "localhost."),
         None => false,
     }
 }
@@ -177,6 +192,7 @@ impl<'a> Session<'a> {
             .retry(reqwest::retry::never())
             .no_proxy()
             .resolve("localhost", SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+            .resolve("localhost.", SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
             .connect_timeout(Duration::from_secs(4))
             .build()
             .map_err(|_| error("mcp_transport", "Could not initialize the HTTP transport."))?;
@@ -217,6 +233,15 @@ impl<'a> Session<'a> {
                 "The MCP request exceeds its byte limit.",
             ));
         }
+        if self.bearer.is_some_and(|token| {
+            body.windows(token.len())
+                .any(|bytes| bytes == token.as_bytes())
+        }) {
+            return Err(error(
+                "mcp_credentials",
+                "The MCP request contains the bearer token outside its authentication header.",
+            ));
+        }
         self.client
             .post(&self.config.endpoint)
             .headers(self.headers()?)
@@ -234,18 +259,35 @@ impl<'a> Session<'a> {
         let response = self
             .post(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
+        if response.status().as_u16() == 404 && self.session.is_some() {
+            return Err(error(
+                "mcp_session_expired",
+                "The MCP session is no longer available.",
+            ));
+        }
         if !response.status().is_success() {
             return Err(error(
                 "mcp_http_error",
                 "The MCP endpoint rejected the request.",
             ));
         }
+        self.check_session_header(&response, method == "initialize")?;
+        let result = response_value(response, id, self.bearer).await;
+        self.pending = None;
+        result
+    }
+
+    fn check_session_header(
+        &mut self,
+        response: &Response,
+        initializing: bool,
+    ) -> Result<(), EngineError> {
         let mut sessions = response.headers().get_all("Mcp-Session-Id").iter();
         if let Some(header) = sessions.next() {
             if sessions.next().is_some() {
                 return Err(protocol());
             }
-            if method == "initialize" {
+            if initializing {
                 let token = header
                     .to_str()
                     .ok()
@@ -264,40 +306,69 @@ impl<'a> Session<'a> {
                 return Err(protocol());
             }
         }
-        let result = response_value(response, id, self.bearer).await;
-        self.pending = None;
-        result
+        Ok(())
     }
 
-    async fn discovery(&mut self) -> Result<HttpMcpPin, EngineError> {
+    async fn discovery(
+        &mut self,
+        capability: Option<&str>,
+        expected: Option<&HttpMcpPin>,
+    ) -> Result<HttpMcpPin, EngineError> {
         let initialized = self.request("initialize", json!({"protocolVersion":PROTOCOL,"clientInfo":{"name":"Athena Native","version":"0.1.0"},"capabilities":{}})).await?;
         if initialized["protocolVersion"] != PROTOCOL
-            || !initialized["capabilities"]["tools"].is_object()
+            || !initialized["capabilities"].is_object()
+            || !self.config.tool_names.is_empty()
+                && !initialized["capabilities"]["tools"].is_object()
         {
             return Err(error(
                 "mcp_incompatible",
-                "The endpoint did not negotiate the pinned MCP version and tools capability.",
+                "The endpoint did not negotiate the pinned MCP version and requested capabilities.",
             ));
         }
         let name = bounded_text(initialized["serverInfo"].get("name"), 256).ok_or_else(protocol)?;
         let version =
             bounded_text(initialized["serverInfo"].get("version"), 256).ok_or_else(protocol)?;
+        if expected.is_some_and(|pin| name != pin.server_name || version != pin.server_version) {
+            return Err(schema_changed());
+        }
+        if capability.is_some_and(|key| !initialized["capabilities"][key].is_object()) {
+            return Err(error(
+                "mcp_capability_unavailable",
+                "The MCP endpoint does not advertise the requested capability.",
+            ));
+        }
         let ready = self
             .post(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
             .await?;
-        if ready.status().as_u16() != 202 {
+        if ready.status().as_u16() != 202 || ready.content_length().is_some_and(|len| len != 0) {
             return Err(protocol());
         }
+        self.check_session_header(&ready, false)?;
+        let tools = if self.config.tool_names.is_empty() {
+            BTreeMap::new()
+        } else {
+            self.discover_tools().await?
+        };
+        Ok(HttpMcpPin {
+            config: self.config.clone(),
+            transport: TRANSPORT.into(),
+            protocol_version: PROTOCOL.into(),
+            server_name: name.into(),
+            server_version: version.into(),
+            tools,
+        })
+    }
+
+    async fn discover_tools(&mut self) -> Result<BTreeMap<String, HttpMcpTool>, EngineError> {
         let mut tools = BTreeMap::new();
         let mut seen = BTreeSet::new();
         let mut cursors = BTreeSet::new();
-        let mut cursor: Option<String> = None;
-        for _ in 0..8 {
-            let params = cursor.map_or_else(|| json!({}), |cursor| json!({"cursor":cursor}));
+        let mut params = json!({});
+        for _ in 0..MAX_PAGES {
             let page = self.request("tools/list", params).await?;
             let items = page["tools"]
                 .as_array()
-                .filter(|items| items.len() + seen.len() <= 64)
+                .filter(|items| items.len() + seen.len() <= MAX_ITEMS)
                 .ok_or_else(protocol)?;
             for item in items {
                 let name = bounded_text(item.get("name"), 128)
@@ -318,9 +389,7 @@ impl<'a> Session<'a> {
                     if let Some(output) = &output_schema {
                         schema::validate(output)?;
                     }
-                    let schema_sha256 = canonical_digest(
-                        json!({"inputSchema":input_schema,"outputSchema":output_schema}),
-                    );
+                    let schema_sha256 = tool_schema_sha256(&input_schema, output_schema.as_ref());
                     tools.insert(
                         name.into(),
                         HttpMcpTool {
@@ -331,7 +400,7 @@ impl<'a> Session<'a> {
                     );
                 }
             }
-            cursor = match page.get("nextCursor") {
+            params = match next_page(&page, &mut cursors)? {
                 None => {
                     if tools.len() != self.config.tool_names.len() {
                         return Err(error(
@@ -339,25 +408,41 @@ impl<'a> Session<'a> {
                             "An approved tool was absent from the discovered list.",
                         ));
                     }
-                    return Ok(HttpMcpPin {
-                        config: self.config.clone(),
-                        transport: TRANSPORT.into(),
-                        protocol_version: PROTOCOL.into(),
-                        server_name: name.into(),
-                        server_version: version.into(),
-                        tools,
-                    });
+                    return Ok(tools);
                 }
-                Some(value) => {
-                    let cursor = bounded_text(Some(value), 2048)
-                        .ok_or_else(protocol)?
-                        .to_owned();
-                    if !cursors.insert(cursor.clone()) {
-                        return Err(protocol());
-                    }
-                    Some(cursor)
-                }
+                Some(params) => params,
             };
+        }
+        Err(protocol())
+    }
+
+    async fn content_list(
+        &mut self,
+        request: Request<'_>,
+        method: &str,
+        mut params: Value,
+    ) -> Result<Value, EngineError> {
+        let (field, key) = request.list_key().ok_or_else(protocol)?;
+        let mut entries = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut cursors = BTreeSet::new();
+        let mut bytes = 0;
+        for _ in 0..MAX_PAGES {
+            let page = request.validate(self.request(method, params).await?)?;
+            for entry in page[field].as_array().ok_or_else(protocol)? {
+                bytes += entry.to_string().len();
+                if entries.len() >= MAX_ITEMS
+                    || bytes > RESPONSE_LIMIT
+                    || !seen.insert(entry[key].to_string())
+                {
+                    return Err(protocol());
+                }
+                entries.push(entry.clone());
+            }
+            match next_page(&page, &mut cursors)? {
+                Some(next) => params = next,
+                None => return Ok(json!({field:entries})),
+            }
         }
         Err(protocol())
     }
@@ -379,11 +464,27 @@ impl<'a> Session<'a> {
             .headers(headers)
             .send();
         match tokio::time::timeout(Duration::from_millis(500), deletion).await {
-            Ok(Ok(response)) if response.status().is_success() => "terminated",
+            Ok(Ok(response))
+                if response.status().is_success() || response.status().as_u16() == 404 =>
+            {
+                "terminated"
+            }
             Ok(Ok(response)) if response.status().as_u16() == 405 => "unsupported",
             _ => "failed",
         }
     }
+}
+
+fn next_page(page: &Value, cursors: &mut BTreeSet<String>) -> Result<Option<Value>, EngineError> {
+    page.get("nextCursor")
+        .map(|cursor| {
+            let cursor = bounded_text(Some(cursor), 2048).ok_or_else(protocol)?;
+            if !cursors.insert(cursor.to_owned()) {
+                return Err(protocol());
+            }
+            Ok(json!({"cursor":cursor}))
+        })
+        .transpose()
 }
 
 fn parse_message(bytes: &[u8], id: u64, token: Option<&str>) -> Result<Option<Value>, EngineError> {
@@ -454,6 +555,8 @@ async fn response_value(
     }
     let mut bytes = Vec::new();
     let mut event = Vec::new();
+    let mut first_line = true;
+    let mut after_cr = false;
     let mut consumed = 0;
     while let Some(chunk) = response
         .chunk()
@@ -464,26 +567,39 @@ async fn response_value(
         if consumed > RESPONSE_LIMIT {
             return Err(oversized());
         }
-        bytes.extend_from_slice(&chunk);
         if !event_stream {
+            bytes.extend_from_slice(&chunk);
             continue;
         }
-        let mut start = 0;
-        while let Some(end) = bytes[start..].iter().position(|byte| *byte == b'\n') {
-            let line = &bytes[start..start + end];
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
-            start += end + 1;
-            if line.is_empty() && !event.is_empty() {
-                if let Some(result) = parse_message(&event, id, token)? {
-                    return Ok(result);
+        for byte in chunk {
+            if std::mem::take(&mut after_cr) && byte == b'\n' {
+                continue;
+            }
+            if !matches!(byte, b'\r' | b'\n') {
+                bytes.push(byte);
+                continue;
+            }
+            after_cr = byte == b'\r';
+            let line = if std::mem::take(&mut first_line) {
+                bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)
+            } else {
+                &bytes
+            };
+            if line.is_empty() {
+                if !event.is_empty() && event != b"\n" {
+                    if let Some(result) = parse_message(&event, id, token)? {
+                        return Ok(result);
+                    }
                 }
                 event.clear();
+            } else if line == b"data" {
+                event.push(b'\n');
             } else if let Some(data) = line.strip_prefix(b"data:") {
                 event.extend_from_slice(data.strip_prefix(b" ").unwrap_or(data));
                 event.push(b'\n');
             }
+            bytes.clear();
         }
-        bytes.drain(..start);
     }
     if event_stream {
         return Err(protocol());
@@ -491,12 +607,13 @@ async fn response_value(
     parse_message(&bytes, id, token)?.ok_or_else(protocol)
 }
 
-pub async fn discover(
+async fn with_session<'a, T>(
     config: HttpMcpConfig,
-    token: Option<&str>,
+    token: Option<&'a str>,
     duration: Duration,
     cancel: &CancellationToken,
-) -> HttpMcpOutcome<HttpMcpPin> {
+    operation: impl AsyncFnOnce(&mut Session<'a>) -> Result<T, EngineError>,
+) -> HttpMcpOutcome<T> {
     let mut session = match Session::new(config, token) {
         Ok(session) => session,
         Err(error) => {
@@ -509,7 +626,7 @@ pub async fn discover(
     let result = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(cancelled()),
-        result = tokio::time::timeout(duration, session.discovery()) => result.unwrap_or_else(|_| Err(expired())),
+        result = tokio::time::timeout(duration, operation(&mut session)) => result.unwrap_or_else(|_| Err(expired())),
     };
     let termination = session
         .close(
@@ -522,6 +639,58 @@ pub async fn discover(
         result,
         termination,
     }
+}
+
+pub async fn discover(
+    config: HttpMcpConfig,
+    token: Option<&str>,
+    duration: Duration,
+    cancel: &CancellationToken,
+) -> HttpMcpOutcome<HttpMcpPin> {
+    with_session(config, token, duration, cancel, async |session| {
+        session.discovery(None, None).await
+    })
+    .await
+}
+
+fn check_pin(pin: &HttpMcpPin, config: &HttpMcpConfig) -> Result<(), EngineError> {
+    if pin.config != *config
+        || pin.transport != TRANSPORT
+        || pin.protocol_version != PROTOCOL
+        || !pin.tools.keys().eq(pin.config.tool_names.iter())
+        || pin.tools.values().any(|tool| {
+            tool.schema_sha256
+                != tool_schema_sha256(&tool.input_schema, tool.output_schema.as_ref())
+                || schema::validate(&tool.input_schema).is_err()
+                || tool
+                    .output_schema
+                    .as_ref()
+                    .is_some_and(|output| schema::validate(output).is_err())
+        })
+    {
+        return Err(schema_changed());
+    }
+    Ok(())
+}
+
+async fn refresh_pin(
+    session: &mut Session<'_>,
+    pin: &HttpMcpPin,
+    capability: Option<&str>,
+) -> Result<HttpMcpPin, EngineError> {
+    session
+        .discovery(capability, Some(pin))
+        .await
+        .map_err(|error| {
+            if matches!(
+                error.code,
+                "mcp_incompatible" | "mcp_unsupported_schema" | "mcp_tool_selection"
+            ) {
+                schema_changed()
+            } else {
+                error
+            }
+        })
 }
 
 pub async fn invoke(
@@ -533,66 +702,221 @@ pub async fn invoke(
     cancel: &CancellationToken,
     before_dispatch: impl FnOnce() -> Result<(), EngineError>,
 ) -> HttpMcpOutcome<Value> {
-    let mut session = match Session::new(pin.config.clone(), token) {
-        Ok(session) => session,
-        Err(error) => {
-            return HttpMcpOutcome {
-                result: Err(error),
-                termination: "not_started",
+    invoke_tool(pin, (tool, arguments), token, duration, cancel, before_dispatch, || {
+        error("mcp_pin_changed", "The tool input schema changed. Register the current configuration explicitly before calling.")
+    }).await
+}
+
+/// Invoke one pinned tool, rejecting any schema drift before dispatch.
+pub async fn call_tool(
+    pin: &HttpMcpPin,
+    tool: &str,
+    arguments: &Value,
+    token: Option<&str>,
+    duration: Duration,
+    cancel: &CancellationToken,
+    before_dispatch: impl FnOnce() -> Result<(), EngineError>,
+) -> HttpMcpOutcome<Value> {
+    invoke_tool(
+        pin,
+        (tool, arguments),
+        token,
+        duration,
+        cancel,
+        before_dispatch,
+        schema_changed,
+    )
+    .await
+}
+
+async fn invoke_tool(
+    pin: &HttpMcpPin,
+    (tool, arguments): (&str, &Value),
+    token: Option<&str>,
+    duration: Duration,
+    cancel: &CancellationToken,
+    before_dispatch: impl FnOnce() -> Result<(), EngineError>,
+    input_schema_changed: fn() -> EngineError,
+) -> HttpMcpOutcome<Value> {
+    with_session(
+        pin.config.clone(),
+        token,
+        duration,
+        cancel,
+        async |session| {
+            check_pin(pin, &session.config)?;
+            let expected = pin.tools.get(tool).ok_or_else(|| {
+                error(
+                    "mcp_tool_selection",
+                    "The tool is absent from the approved registration.",
+                )
+            })?;
+            let encoded = arguments.to_string();
+            if encoded.len() > REQUEST_LIMIT - 2048
+                || !schema::matches(&expected.input_schema, arguments)?
+            {
+                return Err(error(
+                    "mcp_invalid_arguments",
+                    "Tool arguments do not match the approved schema.",
+                ));
             }
-        }
-    };
-    let result = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => Err(cancelled()),
-        result = tokio::time::timeout(duration, async {
-            let expected = pin.tools.get(tool).ok_or_else(|| error("mcp_tool_selection", "The tool is absent from the approved registration."))?;
-            if arguments.to_string().len() > REQUEST_LIMIT - 2048 || !schema::matches(&expected.input_schema, arguments)? {
-                return Err(error("mcp_invalid_arguments", "Tool arguments do not match the approved schema."));
+            if token.is_some_and(|token| encoded.contains(token)) {
+                return Err(error(
+                    "mcp_credentials",
+                    "The MCP arguments contain the bearer token.",
+                ));
             }
-            if session.discovery().await? != *pin {
-                return Err(error("mcp_pin_changed", "Server identity or tool schemas changed. Register the current configuration explicitly before calling."));
+
+            let current = refresh_pin(session, pin, None).await?;
+            if current
+                .tools
+                .iter()
+                .any(|(name, tool)| tool.output_schema != pin.tools[name].output_schema)
+            {
+                return Err(schema_changed());
+            }
+            if current != *pin {
+                return Err(input_schema_changed());
             }
             if cancel.is_cancelled() {
                 return Err(cancelled());
             }
             before_dispatch()?;
-            let result = session.request("tools/call", json!({"name":tool,"arguments":arguments})).await?;
-            let items = result["content"].as_array().filter(|items| items.len() <= 128 && items.iter().all(|item| item["type"] == "text" && item["text"].is_string())).ok_or_else(protocol)?;
-            if result.get("isError").is_some_and(|value| !value.is_boolean()) || result.get("structuredContent").is_some_and(|value| !value.is_object()) {
-                return Err(protocol());
-            }
-            if result["isError"] == true {
-                return Err(error("mcp_tool_failed", "The MCP tool reported failure."));
-            }
-            if let Some(output) = &expected.output_schema {
-                if !schema::matches(output, &result["structuredContent"])? {
-                    return Err(error("mcp_invalid_result", "The MCP result does not match the approved output schema."));
-                }
-            }
-            let mut safe = json!({"content":items.iter().map(|item| json!({"type":"text","text":item["text"]})).collect::<Vec<_>>()});
-            if let Some(structured) = result.get("structuredContent") {
-                safe["structuredContent"] = structured.clone();
-            }
-            Ok(safe)
-        }) => result.unwrap_or_else(|_| Err(expired())),
-    };
-    let termination = session
-        .close(
-            result
-                .as_ref()
-                .is_err_and(|err| matches!(err.code, "cancelled" | "mcp_timeout")),
-        )
-        .await;
-    HttpMcpOutcome {
-        result,
-        termination,
+            let result = session
+                .request("tools/call", json!({"name":tool,"arguments":arguments}))
+                .await?;
+            tool_result(&result, expected.output_schema.as_ref())
+        },
+    )
+    .await
+}
+
+fn tool_result(result: &Value, output_schema: Option<&Value>) -> Result<Value, EngineError> {
+    let items = result["content"]
+        .as_array()
+        .filter(|items| {
+            items.len() <= 128
+                && items
+                    .iter()
+                    .all(|item| item["type"] == "text" && item["text"].is_string())
+        })
+        .ok_or_else(protocol)?;
+    if result
+        .get("isError")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err(protocol());
     }
+    if result["isError"] == true {
+        return Err(error("mcp_tool_failed", "The MCP tool reported failure."));
+    }
+    if let Some(output) = output_schema {
+        if !schema::matches(output, &result["structuredContent"])? {
+            return Err(error(
+                "mcp_invalid_result",
+                "The MCP result does not match the approved output schema.",
+            ));
+        }
+    }
+    let mut safe = json!({"content":items.iter().map(|item| json!({"type":"text","text":item["text"]})).collect::<Vec<_>>()});
+    if let Some(structured) = result.get("structuredContent") {
+        if !structured.is_object() {
+            return Err(protocol());
+        }
+        safe["structuredContent"] = structured.clone();
+    }
+    Ok(safe)
+}
+
+async fn content_operation(
+    pin: &HttpMcpPin,
+    request: Request<'_>,
+    token: Option<&str>,
+    duration: Duration,
+    cancel: &CancellationToken,
+) -> HttpMcpOutcome<Value> {
+    with_session(
+        pin.config.clone(),
+        token,
+        duration,
+        cancel,
+        async |session| {
+            check_pin(pin, &session.config)?;
+            let (method, params) = request.rpc()?;
+            if params.to_string().len() > REQUEST_LIMIT - 128 {
+                return Err(error(
+                    "mcp_request_limit",
+                    "The MCP request exceeds its byte limit.",
+                ));
+            }
+            if refresh_pin(session, pin, Some(request.capability())).await? != *pin {
+                return Err(schema_changed());
+            }
+            if request.list_key().is_some() {
+                session.content_list(request, method, params).await
+            } else {
+                request.validate(session.request(method, params).await?)
+            }
+        },
+    )
+    .await
+}
+
+/// List resources from the exact approved endpoint, subject to the catalog limits.
+pub async fn list_resources(
+    pin: &HttpMcpPin,
+    token: Option<&str>,
+    duration: Duration,
+    cancel: &CancellationToken,
+) -> HttpMcpOutcome<Value> {
+    content_operation(pin, Request::ListResources, token, duration, cancel).await
+}
+
+/// Read the URI through the approved MCP endpoint without dereferencing it locally.
+pub async fn read_resource(
+    pin: &HttpMcpPin,
+    uri: &str,
+    token: Option<&str>,
+    duration: Duration,
+    cancel: &CancellationToken,
+) -> HttpMcpOutcome<Value> {
+    content_operation(pin, Request::ReadResource(uri), token, duration, cancel).await
+}
+
+/// List prompts from the exact approved endpoint, subject to the catalog limits.
+pub async fn list_prompts(
+    pin: &HttpMcpPin,
+    token: Option<&str>,
+    duration: Duration,
+    cancel: &CancellationToken,
+) -> HttpMcpOutcome<Value> {
+    content_operation(pin, Request::ListPrompts, token, duration, cancel).await
+}
+
+/// Retrieve a prompt from the approved endpoint with an object of string arguments.
+pub async fn get_prompt(
+    pin: &HttpMcpPin,
+    name: &str,
+    arguments: &Value,
+    token: Option<&str>,
+    duration: Duration,
+    cancel: &CancellationToken,
+) -> HttpMcpOutcome<Value> {
+    content_operation(
+        pin,
+        Request::GetPrompt(name, arguments),
+        token,
+        duration,
+        cancel,
+    )
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod fixture;
 
     #[test]
     fn refuses_secret_echoes_or_reverse_requests() {

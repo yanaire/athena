@@ -64,6 +64,15 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn pin_body(mut pin: Value) -> Result<(Value, String)> {
+    pin.sort_all_objects();
+    let body = pin.to_string();
+    if body.len() > 1024 * 1024 {
+        return Err(invalid());
+    }
+    Ok((pin, body))
+}
+
 fn registration(id: String, sha256: String, body: String) -> Result<McpRegistration> {
     if hash(body.as_bytes()) != sha256 {
         return Err(invalid());
@@ -90,7 +99,7 @@ impl DesktopStore {
         &self,
         project: &str,
         id: &str,
-        mut pin: Value,
+        pin: Value,
         previous: Option<&str>,
     ) -> Result<McpRegistration> {
         self.require_project(project)?;
@@ -102,11 +111,7 @@ impl DesktopStore {
         {
             return Err(invalid());
         }
-        pin.sort_all_objects();
-        let body = pin.to_string();
-        if body.len() > 1024 * 1024 {
-            return Err(invalid());
-        }
+        let (pin, body) = pin_body(pin)?;
         let digest = hash(body.as_bytes());
         let mut state = self.journal().state()?;
         let tx = state
@@ -197,6 +202,10 @@ impl DesktopStore {
         mut args: Value,
     ) -> Result<()> {
         self.require_project(project)?;
+        let (_, body) = pin_body(registration.pin.clone())?;
+        if hash(body.as_bytes()) != registration.sha256 {
+            return Err(changed());
+        }
         args.sort_all_objects();
         let args_digest = hash(args.to_string().as_bytes());
         let mut state = self.journal().state()?;
@@ -278,5 +287,60 @@ impl DesktopStore {
             .transpose()
             .map_err(decode_error)?;
         Ok(audit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn dispatch_requires_the_exact_project_pin_body_and_current_digest() {
+        let files = tempfile::tempdir().unwrap();
+        let store = DesktopStore::open(&files.path().join("mcp.sqlite"), None).unwrap();
+        store.create_project("one", "First").unwrap();
+        store.create_project("two", "Second").unwrap();
+        let original =
+            json!({"config":{"endpoint":"https://fixture.invalid/mcp"},"tools":{"tool":{}}});
+        let mut pin = store
+            .save_http_mcp("one", "server", original.clone(), None)
+            .unwrap();
+        assert_eq!(
+            store
+                .prepare_http_mcp_call("two", "other-project", &pin, "tool", json!({}))
+                .unwrap_err()
+                .code,
+            "mcp_registration_changed"
+        );
+        pin.pin["config"]["endpoint"] = json!("https://other.invalid/mcp");
+        assert_eq!(
+            store
+                .prepare_http_mcp_call("one", "tampered", &pin, "tool", json!({}))
+                .unwrap_err()
+                .code,
+            "mcp_registration_changed"
+        );
+        let new_pin = store
+            .save_http_mcp("one", "server", pin.pin.clone(), Some(&pin.sha256))
+            .unwrap();
+        pin.pin = original;
+        assert_eq!(
+            store
+                .prepare_http_mcp_call("one", "stale", &pin, "tool", json!({}))
+                .unwrap_err()
+                .code,
+            "mcp_registration_changed"
+        );
+        store
+            .prepare_http_mcp_call("one", "fresh", &new_pin, "tool", json!({}))
+            .unwrap();
+        assert_eq!(
+            store
+                .http_mcp_audit("one", "fresh")
+                .unwrap()
+                .registration_sha256,
+            new_pin.sha256
+        );
     }
 }

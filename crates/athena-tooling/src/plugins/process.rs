@@ -31,6 +31,18 @@ pub(super) fn command(program: &Path, work: &Path) -> Command {
     command
 }
 
+pub(super) fn macos_command(program: &Path, work: &Path) -> Result<Command, EngineError> {
+    // Seatbelt's writable subpath must match the physical temporary directory.
+    let work = work.canonicalize().map_err(io_error)?;
+    let mut child = command(Path::new("/usr/bin/sandbox-exec"), &work);
+    child
+        .arg("-D")
+        .arg(format!("WORK={}", work.display()))
+        .args(["-p", "(version 1) (allow default) (deny network*) (deny file-write*) (allow file-write* (subpath (param \"WORK\")))"])
+        .arg(program);
+    Ok(child)
+}
+
 #[cfg(unix)]
 struct ProcessGroup(Option<rustix::process::Pid>);
 

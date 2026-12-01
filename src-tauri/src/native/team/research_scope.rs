@@ -142,7 +142,7 @@ impl ResearchScope {
         legacy_seconds: u64,
     ) -> Result<WorkflowLimits> {
         if self.local_only {
-            CostLimit::LocalOnly.authorize(&host.provider_id()?)?;
+            self.authorize_provider(&host.provider_id()?)?;
         }
         let seconds = seconds.unwrap_or(if self.scoped {
             self.timeout.as_secs()
@@ -155,6 +155,13 @@ impl ResearchScope {
             seconds.min(self.timeout.as_secs()),
             tokens.min(self.max_tokens),
         )
+    }
+
+    pub(in crate::native) fn authorize_provider(&self, provider: &str) -> Result<()> {
+        if self.local_only {
+            CostLimit::LocalOnly.authorize(provider)?;
+        }
+        Ok(())
     }
 
     pub(in crate::native) fn recheck(

@@ -5,7 +5,9 @@ use athena_core::{EngineError, Event};
 use athena_providers::ConfiguredProvider;
 #[cfg(test)]
 use athena_providers::Ollama;
-use athena_runtime::team::{run_actor_team, TeamLimits, TeamMember, TeamRoute};
+use athena_runtime::team::{
+    run_routed_actor_team, RoutedTeam, TeamLimits, TeamMember, TeamRoute, TeamWorkerRoute,
+};
 use athena_runtime::{
     engineering::bot::Access, run_bot, run_engineering_project, run_project, BotRunInput,
     CancellationToken, Limits, RunInput,
@@ -78,7 +80,7 @@ struct Activity {
 }
 
 struct ActiveSession {
-    provider_profile_id: Option<String>,
+    provider_profile_ids: Vec<String>,
     run: String,
     cancel: CancellationToken,
     slots: usize,
@@ -108,7 +110,7 @@ enum RunTarget {
     },
     Team {
         prompt: String,
-        members: Vec<team::MemberInput>,
+        members: Vec<team::ResolvedMember>,
         lead_task: Option<String>,
     },
 }
@@ -147,8 +149,16 @@ fn native_snapshot(
     selection: Selection,
     provider_id: String,
     active_provider_profile_id: Option<String>,
+    provider_ready: bool,
 ) -> Snapshot {
-    let local_research = provider_id == "ollama";
+    let research_ready =
+        provider_ready && research_api::workflow::supports_research_receipts(&provider_id);
+    let tool_model_ready = provider_ready
+        && selection.projects.iter().any(|project| {
+            Some(project.id.as_str()) == selection.selected_project_id.as_deref()
+                && project.model.is_some()
+                && project.model_tools
+        });
     Snapshot {
         engine_kind: EngineKind::Native,
         provider_id,
@@ -159,8 +169,8 @@ fn native_snapshot(
             engineering_runs: true,
             attachment_import: true,
             emg_analysis: true,
-            numeric_mission: local_research,
-            paper_writing: local_research,
+            numeric_mission: research_ready,
+            paper_writing: research_ready,
             paper_export: true,
             pdf_preview: true,
             figure_preview: true,
@@ -174,13 +184,13 @@ fn native_snapshot(
             streaming: true,
             replay: true,
             cancellation: true,
-            descriptive_stats: local_research,
+            descriptive_stats: tool_model_ready,
             scheduled_reminders: true,
             reminder_management: true,
             measurement_scheduling: true,
             bot_registry: true,
             bot_direct: true,
-            team_mode: local_research,
+            team_mode: tool_model_ready,
             extensions: true,
             mention_routing: true,
             paper_discovery: true,
@@ -235,7 +245,7 @@ impl NativeHost {
     }
 
     fn snapshot(&self, mut selection: Selection) -> Result<Snapshot> {
-        let (provider_id, profile_id, binding) = self.provider_selection()?;
+        let (provider_id, profile_id, binding, ready) = self.provider_selection()?;
         let legacy = profile_id.is_none() && provider_id == "ollama" && binding.is_some();
         for project in &mut selection.projects {
             if !project
@@ -248,7 +258,7 @@ impl NativeHost {
                 project.reasoning_level = None;
             }
         }
-        Ok(native_snapshot(selection, provider_id, profile_id))
+        Ok(native_snapshot(selection, provider_id, profile_id, ready))
     }
 
     fn session_model(
@@ -263,31 +273,6 @@ impl NativeHost {
             route.binding(),
             route.legacy_unbound_model(),
         )
-    }
-
-    fn bot_model(
-        &self,
-        route: &ProviderRoute,
-        project: &str,
-        session: &str,
-        profile_model: Option<String>,
-        profile_tools: bool,
-    ) -> Result<BoundModel> {
-        let Some(model) = profile_model else {
-            return self.session_model(route, project, session);
-        };
-        // Only launcher Ollama can run legacy unbound bot overrides.
-        if route.legacy_unbound_model() {
-            return Ok(BoundModel {
-                model,
-                tools: profile_tools,
-                reasoning_level: None,
-            });
-        }
-        let mut selected = self.session_model(route, project, session)?;
-        Self::require_approved_model(&selected.model, &model)?;
-        selected.tools = profile_tools;
-        Ok(selected)
     }
 
     fn reserve_for_provider(
@@ -322,16 +307,6 @@ impl NativeHost {
         Ok(())
     }
 
-    fn require_approved_model(approved: &str, bot_model: &str) -> Result<()> {
-        if approved != bot_model {
-            return Err(EngineError::new(
-                "model_binding_changed",
-                "Select this model for the project or remove the bot's prior model override.",
-            ));
-        }
-        Ok(())
-    }
-
     fn activity(&self) -> Result<MutexGuard<'_, Activity>> {
         self.activity.lock().map_err(|_| unavailable())
     }
@@ -349,6 +324,15 @@ impl NativeHost {
         session: &str,
         slots: usize,
         provider_profile_id: Option<&str>,
+    ) -> Result<Reservation> {
+        self.reserve_slots_for_providers(session, slots, provider_profile_id.into_iter().collect())
+    }
+
+    fn reserve_slots_for_providers(
+        self: &Arc<Self>,
+        session: &str,
+        slots: usize,
+        provider_profile_ids: Vec<&str>,
     ) -> Result<Reservation> {
         let mut state = self.activity()?;
         if state.stopping {
@@ -378,7 +362,10 @@ impl NativeHost {
         state.sessions.insert(
             session.to_owned(),
             ActiveSession {
-                provider_profile_id: provider_profile_id.map(str::to_owned),
+                provider_profile_ids: provider_profile_ids
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
                 run: run.clone(),
                 cancel: cancel.clone(),
                 slots,
@@ -515,7 +502,7 @@ impl NativeHost {
             };
             let result = match &spec.target {
                 RunTarget::Chief { prompt } | RunTarget::ChiefWithImages { prompt, .. } => {
-                    let provider = spec.route.provider.adapter();
+                    let provider = spec.route.provider().adapter();
                     let attached = images.map(|images| {
                         athena_providers::WithRunImages::new(provider, &images.parts)
                     });
@@ -542,7 +529,7 @@ impl NativeHost {
                             project: &project,
                             approver,
                         },
-                        spec.route.provider.adapter(),
+                        spec.route.provider().adapter(),
                         RunInput {
                             session,
                             run: &reservation.run,
@@ -558,7 +545,7 @@ impl NativeHost {
                 RunTarget::Bot { task } => {
                     run_bot(
                         &host.store,
-                        spec.route.provider.adapter(),
+                        spec.route.provider().adapter(),
                         BotRunInput {
                             project: &project,
                             session,
@@ -577,6 +564,15 @@ impl NativeHost {
                     members,
                     lead_task,
                 } => {
+                    let worker_routes: Vec<_> = members
+                        .iter()
+                        .map(|member| TeamWorkerRoute {
+                            bot_id: &member.bot_id,
+                            revision: member.revision,
+                            provider: member.resolved.route.provider().adapter(),
+                            model: &member.resolved.selected.model,
+                        })
+                        .collect();
                     let members: Vec<_> = members
                         .iter()
                         .map(|member| TeamMember {
@@ -584,13 +580,16 @@ impl NativeHost {
                             revision: Some(member.revision),
                         })
                         .collect();
-                    run_actor_team(
+                    run_routed_actor_team(
                         &host.store,
                         TeamRoute {
                             project: &project,
                             lead_task: lead_task.as_deref(),
                         },
-                        spec.route.provider.adapter(),
+                        RoutedTeam {
+                            lead: spec.route.provider().adapter(),
+                            workers: &worker_routes,
+                        },
                         RunInput {
                             session,
                             run: &reservation.run,
@@ -645,7 +644,7 @@ impl NativeHost {
             for run in activity
                 .sessions
                 .values()
-                .filter(|run| run.provider_profile_id.as_deref() == Some(id))
+                .filter(|run| run.provider_profile_ids.iter().any(|profile| profile == id))
             {
                 run.cancel.cancel();
             }

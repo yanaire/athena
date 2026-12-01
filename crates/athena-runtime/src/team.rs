@@ -26,12 +26,25 @@ pub struct TeamMember<'a> {
     pub revision: Option<i64>,
 }
 
+pub struct TeamWorkerRoute<'a> {
+    pub bot_id: &'a str,
+    pub revision: i64,
+    pub provider: &'a dyn Provider,
+    pub model: &'a str,
+}
+
+pub struct RoutedTeam<'a> {
+    pub lead: &'a dyn Provider,
+    pub workers: &'a [TeamWorkerRoute<'a>],
+}
+
 pub(crate) struct Plan<'a> {
     store: &'a DesktopStore,
     pub(super) project: &'a str,
     model: &'a str,
     pub(super) lead: Option<BotTask>,
     selected: Vec<BotProfile>,
+    worker_routes: &'a [TeamWorkerRoute<'a>],
     child_tokens: u64,
 }
 
@@ -80,6 +93,48 @@ pub async fn run_actor_team(
     cancel: CancellationToken,
     on_event: impl FnMut(&Event) + Send,
 ) -> Result<(), EngineError> {
+    run_team_plan(
+        store,
+        route,
+        (provider, None),
+        input,
+        limits,
+        cancel,
+        on_event,
+    )
+    .await
+}
+
+pub async fn run_routed_actor_team(
+    store: &DesktopStore,
+    route: TeamRoute<'_>,
+    providers: RoutedTeam<'_>,
+    input: RunInput<'_>,
+    limits: &TeamLimits<'_>,
+    cancel: CancellationToken,
+    on_event: impl FnMut(&Event) + Send,
+) -> Result<(), EngineError> {
+    run_team_plan(
+        store,
+        route,
+        (providers.lead, Some(providers.workers)),
+        input,
+        limits,
+        cancel,
+        on_event,
+    )
+    .await
+}
+
+async fn run_team_plan(
+    store: &DesktopStore,
+    route: TeamRoute<'_>,
+    providers: (&dyn Provider, Option<&[TeamWorkerRoute<'_>]>),
+    input: RunInput<'_>,
+    limits: &TeamLimits<'_>,
+    cancel: CancellationToken,
+    on_event: impl FnMut(&Event) + Send,
+) -> Result<(), EngineError> {
     let project = route.project;
     store.require_writable_session(project, input.session)?;
     let lead = route
@@ -102,6 +157,12 @@ pub async fn run_actor_team(
         || ids.len() != limits.members.len()
     {
         return Err(invalid("Select one to four distinct registered bot IDs."));
+    }
+    let (provider, worker_routes) = providers;
+    if worker_routes.is_some_and(|routes| routes.len() != limits.members.len()) {
+        return Err(invalid(
+            "Resolve a provider and model for every selected Team member.",
+        ));
     }
     if input.run.is_empty()
         || input.run.len() > 96
@@ -135,6 +196,17 @@ pub async fn run_actor_team(
         if !bot.enabled {
             return Err(invalid("A selected Team bot is disabled."));
         }
+        if worker_routes.is_some_and(|routes| {
+            !routes.iter().any(|route| {
+                route.bot_id == bot.id
+                    && route.revision == bot.revision
+                    && !route.model.trim().is_empty()
+            })
+        }) {
+            return Err(invalid(
+                "Use the resolved route for each current Team member.",
+            ));
+        }
         selected.push(bot);
     }
     let chief_tokens = limits.max_tokens / 2;
@@ -145,6 +217,7 @@ pub async fn run_actor_team(
         model: input.model,
         lead,
         selected,
+        worker_routes: worker_routes.unwrap_or_default(),
         child_tokens,
     };
     run_internal(
@@ -343,15 +416,28 @@ impl Plan<'_> {
             max_tokens: Some(self.child_tokens),
             tools_enabled: false,
         };
+        let (provider, model) = self
+            .worker_routes
+            .iter()
+            .find(|route| route.bot_id == job.bot.id)
+            .map_or_else(
+                || {
+                    (
+                        context.provider,
+                        job.bot.model.as_deref().unwrap_or(self.model),
+                    )
+                },
+                |route| (route.provider, route.model),
+            );
         let result = Box::pin(run_bot_isolated(
             self.store,
-            context.provider,
+            provider,
             BotRunInput {
                 project: self.project,
                 session: &job.session,
                 run: &job.run,
                 task: &job.task,
-                model: job.bot.model.as_deref().unwrap_or(self.model),
+                model,
             },
             &limits,
             context.cancel.child_token(),

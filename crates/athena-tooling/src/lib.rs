@@ -8,7 +8,7 @@ mod engineering;
 pub mod freecad;
 pub mod http_mcp;
 mod matlab;
-mod mcp;
+pub mod mcp;
 pub mod plugins;
 
 pub use analysis::{run_analysis, AnalysisJob, AnalysisResult, Edition, Language};

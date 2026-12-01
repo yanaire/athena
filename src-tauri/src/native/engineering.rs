@@ -1,15 +1,21 @@
 //! Operator-approved, fixed local engineering operations.
-use super::{host, research_api::workflow, Result};
+use super::{host, research_api::workflow, NativeHost, ProviderRoute, Result};
 use athena_core::{
     desktop::Started,
-    engineering::{ExecutionRequest, ExecutionResult, ExecutionStatus, Invocation, PluginInfo, PluginPin, Policy},
+    engineering::{
+        ExecutionRequest, ExecutionResult, ExecutionStatus, Invocation, PluginInfo, PluginPin,
+        Policy,
+    },
     EngineError,
 };
 use athena_runtime::{
     engineering::{self, bot::Approver, ApprovalPreview, Preparation},
     Limits,
 };
-use athena_storage::publication::{Publication, Receipt};
+use athena_storage::{
+    publication::{Publication, Receipt},
+    BoundModel,
+};
 use athena_tooling::{freecad, measure_rc_low_pass, RcInput};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -45,8 +51,8 @@ pub(crate) async fn native_engineering_run(
     let (label, description) = match &operation {
         Operation::FreecadBlock(b) => (
             "Create and verify a FreeCAD block",
-            format!("Create a {} × {} × {} mm block with a {} mm through-hole and verify the native and STEP files.",
-                b.length, b.width, b.height, b.diameter),
+            format!("Create a {} × {} × {} mm block with a {} mm through-hole and verify the native and STEP files.\nProcess policy: {}",
+                b.length, b.width, b.height, b.diameter, freecad::process_policy(std::env::consts::OS)),
         ),
         Operation::RcLowPass { resistance_ohms, capacitance_farads, frequency_hz } => (
             "Measure an RC low-pass filter",
@@ -194,22 +200,62 @@ impl Approver for DesktopApprover {
     }
 }
 
+impl NativeHost {
+    pub(super) async fn prepare_engineering_chat(
+        &self,
+        project: &str,
+        session: &str,
+        prompt: &str,
+    ) -> Result<(ProviderRoute, BoundModel, Limits)> {
+        self.store.require_session_lead(project, session, None)?;
+        let limits = Limits::default();
+        if prompt.trim().is_empty() || prompt.len() > limits.max_context_bytes {
+            return Err(EngineError::new(
+                "engineering_chat_input",
+                "Provide a bounded research request.",
+            ));
+        }
+        let mut route = self.active_provider()?;
+        let selected = self.session_model(&route, project, session)?;
+        if !selected.tools || !route.model_tools(&selected.model).await? {
+            return Err(EngineError::new(
+                "unsupported_capability",
+                "The selected provider model must support tool calling.",
+            ));
+        }
+        route.prepare_model(&selected).await?;
+        Ok((route, selected, limits))
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn native_engineering_chat(
-    app: AppHandle, project_id: String, session_id: String, prompt: String,
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    prompt: String,
 ) -> Result<Started> {
     let owner = host(&app)?;
     workflow::require_selection(&owner.store, &project_id, &session_id)?;
-    let mut route = owner.active_provider()?;
-    route.local_research()?;
-    let selected = owner.session_model(&route, &project_id, &session_id)?;
-    let limits = Limits { tools_enabled: selected.tools, ..Limits::default() };
-    if !selected.tools || prompt.trim().is_empty() || prompt.len() > limits.max_context_bytes {
-        return Err(EngineError::new("engineering_chat_input", "Select a local tool-capable model and provide a bounded research request."));
-    }
-    route.prepare_model(&selected).await?;
-    let task = owner.reserve_for_provider(&route, &session_id, 1, Some((&project_id, &selected)))?;
-    owner.start_run(project_id, task, super::RunSpec {
-        route, model: selected.model, limits, target:super::RunTarget::Engineering {prompt, approver:DesktopApprover(app.clone())},
-    }, super::emit_to_native(app)).await
+    let (route, selected, limits) = owner
+        .prepare_engineering_chat(&project_id, &session_id, &prompt)
+        .await?;
+    let task =
+        owner.reserve_for_provider(&route, &session_id, 1, Some((&project_id, &selected)))?;
+    owner
+        .start_run(
+            project_id,
+            task,
+            super::RunSpec {
+                route,
+                model: selected.model,
+                limits,
+                target: super::RunTarget::Engineering {
+                    prompt,
+                    approver: DesktopApprover(app.clone()),
+                },
+            },
+            super::emit_to_native(app),
+        )
+        .await
 }
