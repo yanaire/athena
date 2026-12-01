@@ -74,7 +74,7 @@ fn project_id(snapshot: &str, project: &str) -> String {
 
 // Keep the hashed database and the queried rows on the same private copy even if the
 // operator replaces the source pathname between opening SQLite and reading its digest.
-fn stage_snapshot(store: &Store, source: &Path) -> Result<NamedTempFile> {
+pub(super) fn stage_snapshot(store: &Store, source: &Path) -> Result<NamedTempFile> {
     let source = sqlite_file(source)?;
     check_sidecars(&source, false)?;
     let mut options = OpenOptions::new();

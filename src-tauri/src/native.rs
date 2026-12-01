@@ -29,6 +29,7 @@ pub(crate) mod browser;
 pub(crate) mod engineering;
 pub(crate) mod extensions;
 pub(crate) mod knowledge;
+pub(crate) mod migration;
 pub(crate) mod provider_settings;
 pub(crate) mod publications;
 pub(crate) mod research_api;
@@ -63,6 +64,7 @@ fn open_test_store(root: &Path) -> DesktopStore {
 
 pub struct NativeHost {
     store: DesktopStore,
+    migration_backups: PathBuf,
     launcher: Result<ConfiguredProvider>,
     launcher_id: String,
     provider_edit: Mutex<()>,
@@ -224,6 +226,7 @@ impl NativeHost {
             launcher_id,
             provider_edit: Mutex::default(),
             store: DesktopStore::open(path, helper)?,
+            migration_backups: path.with_file_name("migration-backups"),
             activity: Mutex::default(),
             drained: Notify::new(),
         }))

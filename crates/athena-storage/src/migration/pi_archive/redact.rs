@@ -87,7 +87,7 @@ fn token_byte(byte: u8) -> bool {
 
 // Credential metadata is never imported. Recognizable tokens in otherwise
 // public text are also replaced; the original bytes stay in the private backup.
-pub(super) fn redact_credentials(text: &str) -> String {
+pub(in crate::migration) fn redact_credentials(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut offset = 0;
     let bytes = text.as_bytes();

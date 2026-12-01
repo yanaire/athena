@@ -22,6 +22,42 @@ Baseline main is `de1b59050d3a8501672412e8e049f131a0d9e04e`. Branch from this re
 5. Compare counts and hashes, restore conversations against their active leaves, verify causal links on retries and re-open the destination from a second process. Test interrupted import, insufficient space, malformed history, revoked permissions, legacy and verification-branch formats and mixed schema versions. Run a clean second import and prove that the reports agree.
 6. Switch the engine selector only after parity review. Keep the pre-cutover source and backup available for rollback. If there were post-cutover writes, retain that native journal separately and reconcile/export those new sessions before returning a project to a writable legacy host. Never allow two writers to a single legacy project store. There is no automatic reverse converter in M1.
 
+### Review and import a legacy workspace
+
+Open the migration section in native Settings to detect a source and review a dry run. Desktop detection checks `ATHENA_LEGACY_DATA_DIR` when set and otherwise checks `~/.athena/workspace`, the installed legacy desktop default. If the source lives elsewhere, set the variable to its absolute path before starting the app. The CLI takes the workspace directory explicitly.
+
+Review the counts, warnings, provider sign-ins and items awaiting approval. Approve the displayed plan hash to execute. The import records a migration ID and leaves a source backup under `migration-backups` in the native data directory. For a CLI import, choose a native database and private backup directory outside the legacy workspace. Provider credentials require native sign-in. The plan and receipt identify disabled items that require explicit approval before use.
+
+```sh
+athena-native migration plan-workspace --source-dir "$legacy_dir"
+athena-native migration import-workspace --db "$native_db" --source-dir "$legacy_dir" \
+  --backup-dir "$backup_dir" --plan-sha256 "$reviewed_plan_sha" --approve
+athena-native migration verify-workspace --db "$native_db" --migration-id "$migration_id"
+athena-native migration rollback-workspace --db "$native_db" --migration-id "$migration_id" --approve
+```
+
+Use verification to check the saved receipt, backup digest and database integrity. Repeating an import of the same source snapshot returns the existing migration receipt. Rollback is available for an eligible import and retains its backup. If native activity has made rollback ineligible, preserve that activity for reconciliation.
+
+The backup file contains `workspace.sqlite` only. It uses the same SQLite snapshot path as the standalone command below and includes committed WAL changes in a standalone database. The plan digest also binds the scanned contents of a supported `connections.sqlite` and the file observations used by the importer. These files and the originals remain in the legacy workspace. Retain that workspace for recovery of connections, session trees and artifacts. An import writes its records in one native transaction after checking that the captured source still matches the reviewed plan.
+
+The supported workspace schemas are the original `de1b590` layout and the layout with the additional `records_project_kind` index. Each database scan accepts up to 100,000 rows, 24 MiB per text or BLOB field and 256 MiB of text and BLOB data. The importer reads up to 256 MiB of external files in total. Individual limits are 32 MiB and 100,000 entries for a Pi v3 tree, 16 MiB for a general file edition, 8 MiB for a project library original and 1 MiB for an analysis result. The Pi projection limits below also apply. A file must pass its scope, format and digest checks before it can become a native edition. The redacted archive uses a digest reference when a body exceeds 128 KiB or the combined archive bodies reach 64 MiB.
+
+#### Native migration IPC
+
+The native window has access to the following migration commands. Request argument names use camelCase. Migration response fields use snake_case. The nested workspace selection uses Core's camelCase fields. These payloads belong to the local migration commands. The generated `desktop-v1.schema.json` describes the Core desktop wire payloads.
+
+| Command | Request arguments | Response |
+| --- | --- | --- |
+| `native_migration_detect` | Optional `sourceDir` | `{ detected, source_dir, source_dir_label, source_fingerprint, inventory }` |
+| `native_migration_plan` | Optional `sourceDir` | `{ plan_sha256, source_dir_label, source_snapshot_sha256, counts, warnings, reauth_required, reapproval_required }` |
+| `native_migration_execute` | Optional `sourceDir`, required `planSha256` and `approve` | Receipt fields with `selection` |
+| `native_migration_status` | Optional `migrationId`, `offset` and `limit` | `{ runs, reauth_required, reapproval_required, legacy_archive_count, legacy_archive }` |
+| `native_migration_rollback` | Required `migrationId` and `approve` | Receipt fields with `selection` |
+
+`sourceDir` accepts an absolute path. Detection inventory reports which supported source databases and directories are present. The source fingerprint identifies a canonical source directory for notice dismissal and completed-run matching. `selection` uses the native workspace selection shape. Count fields describe projects, conversations, branches, bots, memory, provider profiles, artifacts, extensions, permission grants, schedules, archived records and provider reauthentication. `reauth_required` entries have `{ provider_id, profile_name, reason }`. `reapproval_required` entries have `{ item_kind, item_key, label, status }`.
+
+Each receipt has `{ migration_id, source_dir_label, source_fingerprint, source_snapshot_sha256, backup_path, backup_sha256, plan_sha256, status, already_migrated, duplicates_created, counts, foreign_key_ok, quick_check_ok, reauth_required, reapproval_required }`. The integrity flags record checks performed by the committed transaction. Run `verify-workspace` to check current integrity. The status command returns a page of the requested migration's redacted archive or uses the latest recorded run when `migrationId` is omitted. `legacy_archive` is null before any import. Pages have `{ items, total, offset, limit }`, and each item has `{ seq, category, source_id, reason, redacted_body, source_sha256 }`. The default limit is 25, with a permitted range of 1 to 100 and a default offset of zero.
+
 ### Capture a legacy SQLite rollback copy
 
 Create a private staging directory and choose a destination filename that does not exist. Save the JSON receipt alongside the copy and pass its `sha256` to validation.
