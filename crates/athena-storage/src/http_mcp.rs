@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn dispatch_requires_the_exact_project_pin_body_and_current_digest() {
         let files = tempfile::tempdir().unwrap();
-        let store = DesktopStore::open(&files.path().join("mcp.sqlite"), None).unwrap();
+        let store = DesktopStore::open(&files.path().join("private/mcp.sqlite"), None).unwrap();
         store.create_project("one", "First").unwrap();
         store.create_project("two", "Second").unwrap();
         let original =
