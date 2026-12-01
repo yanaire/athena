@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { appendFile, copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveDesktopPlatform } from './desktop-platform.mjs';
 
@@ -20,8 +20,7 @@ const names = (await readdir(source)).filter(name => mac
   : name.endsWith('-setup.exe'));
 assert.equal(names.length, 1, 'Expected exactly one verified installer.');
 await mkdir(directory, { recursive: true });
-const dest = join(directory, names[0]);
-await copyFile(join(source, names[0]), dest);
+const dest = join(source, names[0]);
 const hash = createHash('sha256');
 for await (const block of createReadStream(dest)) hash.update(block);
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -43,13 +42,17 @@ if (mac) {
 }
 const event = process.env.GITHUB_EVENT_PATH
   ? JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8')) : {};
+const auditBytes = await readFile(join(directory, 'installed-node-audit.json'));
+const audit = JSON.parse(auditBytes);
+assert.equal(audit.target, platform.target, 'Installed license audit must match the installer target.');
+assert.equal(audit.status, 'BLOCKED_EXTERNAL', 'The legacy review cannot approve desktop redistribution.');
 const receipt = {
   version, target: platform.target, checkout: git('rev-parse', 'HEAD'), tree: git('rev-parse', 'HEAD^{tree}'),
   pullRequestHead: event.pull_request?.head?.sha ?? null, pullRequestBase: event.pull_request?.base?.sha ?? null,
   run: process.env.GITHUB_RUN_ID ?? null, attempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
   filename: names[0], bytes: (await stat(dest)).size, sha256: hash.digest('hex'), signing,
+  distributionAudit: { status: audit.status, sha256: createHash('sha256').update(auditBytes).digest('hex') },
   acceptance: 'Installed app and native WebView restarts with an isolated loopback catalog'
 };
 await writeFile(join(directory, 'installer.json'), JSON.stringify(receipt, null, 2) + '\n');
-if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `version=${version}\n`);
 console.log(JSON.stringify(receipt));

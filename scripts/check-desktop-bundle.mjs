@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { lockedSandboxIdentity } from './analysis-provenance.mjs';
+import { auditInstalledNode } from './audit-installed-node.mjs';
 import { isolatedRuntimeEnvironment, resolveDesktopPlatform } from './desktop-platform.mjs';
 
 const platform = resolveDesktopPlatform();
@@ -116,6 +117,11 @@ assert.equal(execFileSync(sandbox, ['--version'], { encoding: 'utf8', env: envir
 const provenance = JSON.parse(await readFile(join(host, 'provenance.json'), 'utf8'));
 assert.equal(provenance.node.target, platform.target);
 assert.equal(provenance.node.archiveSha256, platform.archiveSha256);
+if (mode === '--verify-only' && process.env.ATHENA_RELEASE_EVIDENCE) {
+  const audit = await auditInstalledNode(host, platform.target, process.env.ATHENA_RELEASE_EVIDENCE);
+  assert.equal(audit.lockSha256, provenance.npm.packageLockSha256, 'The installed host and audit must use the same npm lock.');
+  console.log(`Installed npm audit inspected ${audit.packages.length} packages: ${audit.status}.`);
+}
 if (macOS) {
   assert.equal(existsSync(windowsStorage), false, 'The Windows storage helper must not enter the Mac signing scope.');
   assert.equal(existsSync(windowsStorage + '.config'), false, 'The Windows CLR config must not enter the Mac bundle.');

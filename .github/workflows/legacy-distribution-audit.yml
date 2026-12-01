@@ -1,0 +1,60 @@
+name: Athena legacy dependency audit
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/legacy-distribution-audit.yml
+      - scripts/rebuild-photon.sh
+      - scripts/collect-photon-notices.py
+      - scripts/check-photon-rebuild.mjs
+      - package-lock.json
+      - tests/desktop-proxy-compatibility.test.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  photon-and-proxy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+      - name: Install and audit the locked production graph
+        run: |
+          npm ci --omit=dev --ignore-scripts --no-bin-links --no-audit --no-fund
+          node scripts/audit-installed-node.mjs . x86_64-unknown-linux-gnu license-evidence
+          npm audit --omit=dev --json > license-evidence/npm-audit.json
+          node --test tests/desktop-proxy-compatibility.test.mjs
+      - name: Build the reviewed Photon source twice
+        run: |
+          bash scripts/rebuild-photon.sh "$RUNNER_TEMP/photon-a"
+          bash scripts/rebuild-photon.sh "$RUNNER_TEMP/photon-b"
+          cmp "$RUNNER_TEMP/photon-a/SHA256SUMS.txt" "$RUNNER_TEMP/photon-b/SHA256SUMS.txt"
+          for path in "$RUNNER_TEMP"/photon-a/photon_rs*; do
+            cmp "$path" "$RUNNER_TEMP/photon-b/$(basename "$path")"
+          done
+          (cd "$RUNNER_TEMP/photon-a" && sha256sum -c SHA256SUMS.txt)
+          cp "$RUNNER_TEMP/photon-a/"{SHA256SUMS.txt,photon-inventory.json,photon-rebuild.spdx.json,Cargo.lock} license-evidence/
+          cp -R "$RUNNER_TEMP/photon-a/notices" license-evidence/
+      - name: Test Pi with rebuilt Photon in this disposable checkout
+        run: |
+          cp "$RUNNER_TEMP"/photon-a/photon_rs* node_modules/@silvia-odwyer/photon-node/
+          node scripts/check-photon-rebuild.mjs "$RUNNER_TEMP/photon-a/photon-inventory.json"
+      - name: Audit the Photon lockfile for Rust advisories
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo +1.99.1 install cargo-audit --version 0.22.2 --locked
+          cargo +1.99.1 audit --target-arch wasm32 --target-os unknown --file license-evidence/Cargo.lock --json > license-evidence/photon-rustsec.json
+      - name: Retain license, inventory and advisory evidence
+        if: always() && hashFiles('license-evidence/*.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: legacy-license-evidence-${{ github.sha }}
+          path: license-evidence/
+          if-no-files-found: error
+          retention-days: 14

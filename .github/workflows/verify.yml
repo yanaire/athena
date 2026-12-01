@@ -28,7 +28,7 @@ jobs:
 
   candidate-codeql:
     name: CodeQL (${{ matrix.language }})
-    if: github.ref == 'refs/heads/main' || github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop' || github.head_ref == 'release/athena-universal-distribution'
+    if: github.ref == 'refs/heads/main' || github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop' || github.head_ref == 'release/athena-universal-distribution' || github.head_ref == 'feat/athena-binary-clearance'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -177,22 +177,12 @@ jobs:
         run: node scripts/check-macos-dmg.mjs
 
       - name: Record the verified installer and checkout
-        id: receipt
         run: node scripts/record-release-candidate.mjs
-      - name: Upload the verified release candidate
+      - name: Retain installed-app audit evidence
+        if: always() && (hashFiles('release-evidence/*.json') != '' || hashFiles('release-evidence/*.png') != '')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: athena-${{ steps.receipt.outputs.version }}-mac-arm64-${{ github.sha }}
-          path: release-evidence/
-          compression-level: 0
-          retention-days: 14
-          if-no-files-found: error
-
-      - name: Retain screenshots from an incomplete installed-app check
-        if: failure() && hashFiles('release-evidence/*.png') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: desktop-diagnostics-mac-arm64-${{ github.sha }}
+          name: desktop-license-evidence-mac-arm64-${{ github.sha }}
           path: |
             release-evidence/*.png
             release-evidence/*.json
@@ -323,22 +313,12 @@ jobs:
         run: ./scripts/check-windows-installer.ps1
 
       - name: Record the verified installer and checkout
-        id: receipt
         run: node scripts/record-release-candidate.mjs
-      - name: Upload the verified release candidate
+      - name: Retain installed-app audit evidence
+        if: always() && (hashFiles('release-evidence/*.json') != '' || hashFiles('release-evidence/*.png') != '')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: athena-${{ steps.receipt.outputs.version }}-${{ matrix.name }}-${{ github.sha }}
-          path: release-evidence/
-          compression-level: 0
-          retention-days: 14
-          if-no-files-found: error
-
-      - name: Retain screenshots from an incomplete installed-app check
-        if: failure() && hashFiles('release-evidence/*.png') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: desktop-diagnostics-${{ matrix.name }}-${{ github.sha }}
+          name: desktop-license-evidence-${{ matrix.name }}-${{ github.sha }}
           path: |
             release-evidence/*.png
             release-evidence/*.json

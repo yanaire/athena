@@ -56,8 +56,16 @@ for (const [platform, target] of Object.entries(targets)) {
   assert.ok(file.isFile() && size > 0 && size === receipt.bytes, `Unexpected installer size for ${platform}.`);
   assert.match(receipt.sha256, /^[a-f0-9]{64}$/);
   assert.equal(await sha256(source), receipt.sha256, `Installer SHA-256 mismatch for ${platform}.`);
+  if (receipt.distributionAudit) {
+    const audit = await readFile(join(directory, 'installed-node-audit.json'));
+    assert.equal(createHash('sha256').update(audit).digest('hex'), receipt.distributionAudit.sha256);
+    const report = JSON.parse(audit);
+    assert.equal(report.target, target.triple, 'Distribution audit must match the installer target.');
+    assert.equal(report.status, receipt.distributionAudit.status);
+  }
   installers[platform] = { target: target.triple, filename: target.filename, bytes: size,
-    sha256: receipt.sha256, signing: receipt.signing };
+    sha256: receipt.sha256, signing: receipt.signing,
+    ...(receipt.distributionAudit && { distributionAudit: receipt.distributionAudit }) };
   sources.push([source, join(release, target.filename)]);
 }
 await mkdir(resolve(output), { recursive: true });

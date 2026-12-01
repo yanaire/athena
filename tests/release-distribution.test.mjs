@@ -18,7 +18,7 @@ const targets = [
 ];
 
 test('product manifests, lockfiles and About shell share the release version', async () => {
-  const text = async path => readFile(new URL(path, root), 'utf8');
+  const text = async path => (await readFile(new URL(path, root), 'utf8')).replaceAll('\r\n', '\n');
   const json = async path => JSON.parse(await text(path));
   assert.equal((await json('package.json')).version, version);
   const lock = await json('package-lock.json');
@@ -83,6 +83,19 @@ test('release staging binds all installers to one accepted checkout and verifies
     const mixedRun = stage(join(work, 'mixed-run'));
     assert.equal(mixedRun.status, 1);
     assert.match(mixedRun.stderr, /Wrong source or verification run/);
+
+    await writeFile(join(path, 'installer.json'), JSON.stringify(receipt));
+    const audit = JSON.stringify({ status: 'BLOCKED_EXTERNAL', target: receipt.target });
+    const auditPath = join(path, 'installed-node-audit.json');
+    await writeFile(auditPath, audit);
+    await writeFile(join(path, 'installer.json'), JSON.stringify({ ...receipt,
+      distributionAudit: { status: 'BLOCKED_EXTERNAL', sha256: createHash('sha256').update(audit).digest('hex') } }));
+    const gatedStage = join(work, 'blocked-redistribution');
+    assert.equal(stage(gatedStage).status, 0);
+    const gatedManifest = JSON.parse(await readFile(join(gatedStage, 'release/release-manifest.json'), 'utf8'));
+    assert.equal(gatedManifest.installers['mac-arm64'].distributionAudit.status, 'BLOCKED_EXTERNAL');
+    await writeFile(auditPath, JSON.stringify({ status: 'CLEARED' }));
+    assert.equal(stage(join(work, 'altered-audit')).status, 1);
 
     await writeFile(join(path, 'installer.json'), JSON.stringify(receipt));
     const tampered = Buffer.from(payload);

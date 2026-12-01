@@ -1,8 +1,8 @@
 # proxy-agent-negotiate 1.1.0 notice review
 
-Status: **BLOCKED_EXTERNAL** for redistribution notice completion. The production lock and the two consuming proxy agents pin 1.1.0. The locked archive's SHA-512 was rechecked and all five members were read. None supplies copyright attribution, MIT text, or an SPDX header. The [release commit package manifest](https://github.com/TooTallNate/proxy-agents/tree/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate) declares MIT; the release tree and the subsequently inspected upstream tree at `890a2080267b35f5accfa3ee0edd165f158a3c4d` supply no license text for this package. The earlier [release audit](../release-audit.md) verifies SLSA provenance; that ties tarball to source, not notice to package.
+Status: **BLOCKED_EXTERNAL** for redistribution notice completion of 1.1.0. The historical production lock and its consuming agents pin 1.1.0. The locked archive's SHA-512 was rechecked and all five members were read. None supplies copyright attribution, MIT text, or an SPDX header. The [release commit package manifest](https://github.com/TooTallNate/proxy-agents/tree/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate) declares MIT; the release tree and the subsequently inspected upstream tree at `890a2080267b35f5accfa3ee0edd165f158a3c4d` supply no license text for this package. The earlier [release audit](../release-audit.md) ties the tarball to its source through SLSA provenance.
 
-Before including this package in a distributed payload, obtain a package-specific notice from upstream or replace the pinned dependency chain with a verified equivalent and rerun proxy and dependency checks. Do not copy a sibling package's copyright line or treat a downstream reconstruction as authoritative. The dependency and lockfile are unchanged.
+Before including this package in a distributed payload, obtain a package-specific notice from upstream. The [v0.2.0 clearance review](binary-clearance-2026-12-01.md#proxy-agents) tests a separate chain using the original MIT notices for each 9.0.0 release.
 
 ## Integration verification, 2026-11-22
 

@@ -81,6 +81,9 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name "athena-desktop-release-staging-$GITHUB_SHA" --dir "$RUNNER_TEMP/staged"
           cd "$RUNNER_TEMP/staged/release"
           sha256sum -c SHA256SUMS.txt
+          jq -e '(.installers | keys == ["mac-arm64", "windows-x64"]) and
+            (.installers | all(.distributionAudit.status == "CLEARED" and
+              (.distributionAudit.sha256 | test("^[a-f0-9]{64}$"))))' release-manifest.json
           tag="$(jq -er --arg sha "$GITHUB_SHA" 'select(.sourceCommit == $sha) | .tag' release-manifest.json)"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag"; then

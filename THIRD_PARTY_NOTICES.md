@@ -4,6 +4,8 @@ This inventory identifies upstream material and remaining distribution obligatio
 
 The [source distribution evidence](docs/m42/notices/source-distribution.md) records the 2026-11-22 checks against the integration overlay and exact npm lock digest. A source archive that excludes installed dependencies still needs to preserve notices for copied upstream material. A recipient's later npm install does not resolve the missing notice or exact-build evidence recorded here.
 
+The [v0.2.0 binary clearance review](docs/m42/notices/binary-clearance-2026-12-01.md) records the separate Photon rebuild, RustSec findings, proxy-agent replacement and installed npm evidence contract. The proxy-agent 9.0.0 notices were checked against the exact upstream release. Public redistribution remains blocked.
+
 The project owner stated on 2026-11-22 that they made the UI, and selected Apache-2.0 for Athena-owned code. This does not identify every imported or derived asset, establish permissions for third-party studies, or complete the notices below.
 
 | Material | License evidence and distribution action |

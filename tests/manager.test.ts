@@ -195,6 +195,7 @@ test('session switches isolate snapshots, reject stale RPC and preserve staged U
   assert.deepEqual(manager.getSnapshot().tools, []);
   assert.deepEqual(manager.getSnapshot().events, []);
   assert.throws(() => manager.stageFiles(second.sessionId, [{ name: 'binary.pdf', mimeType: 'application/pdf', data: 'JVBERg==' }]), { code: 'UNSUPPORTED_FILE' });
+  assert.throws(() => manager.stageFiles(second.sessionId, [{ name: 'attachment.png', mimeType: 'image/png', data: 'iVBORw0KGgo=' }]), { code: 'UNSUPPORTED_FILE' });
 });
 
 test('attachment transport stays in the Pi dispatch while live and restored user messages retain exact input', { timeout: 20000 }, async t => {

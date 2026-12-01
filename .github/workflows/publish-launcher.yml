@@ -38,7 +38,9 @@ jobs:
           gh release download "$tag" --pattern release-manifest.json --dir "$RUNNER_TEMP"
           jq -e --arg sha "$GITHUB_SHA" --arg version "$version" '
             .schemaVersion == 1 and .version == $version and .tag == ("v" + $version) and
-            .sourceCommit == $sha and (.installers | keys == ["mac-arm64", "windows-x64"])
+            .sourceCommit == $sha and (.installers | keys == ["mac-arm64", "windows-x64"]) and
+            (.installers | all(.distributionAudit.status == "CLEARED" and
+              (.distributionAudit.sha256 | test("^[a-f0-9]{64}$"))))
           ' "$RUNNER_TEMP/release-manifest.json"
       - name: Check package contents
         working-directory: packages/launcher
