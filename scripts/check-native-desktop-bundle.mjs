@@ -54,7 +54,11 @@ if (macOS) {
   if (bundlePath) {
     installedFiles = await payloadFiles(bundle);
     await verifyPayloadInventory(bundle, installedFiles, [
-      ...await payloadInventory(release, ['athena-desktop.exe', 'athena-sandbox.exe']),
+      // Tauri patches athena-desktop.exe with NSIS bundle-type metadata during
+      // packaging; its PE x64 header is verified below, its installed SHA-256
+      // is recorded in installed-files.json, and smoke-installed-desktop executes it.
+      { path: 'athena-desktop.exe' },
+      ...await payloadInventory(release, ['athena-sandbox.exe']),
       ...expectedHost.map(entry => ({ ...entry, path: `host/${entry.path}` })),
       // NSIS generates the uninstaller. Its installed digest is recorded with the evidence.
       { path: 'uninstall.exe' },
