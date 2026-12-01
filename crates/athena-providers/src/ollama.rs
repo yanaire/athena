@@ -6,7 +6,7 @@ use reqwest::{header, Client, Method, RequestBuilder, Response, StatusCode, Url}
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::stream::ChatStream;
+use crate::{reasoning, stream::ChatStream, ReasoningEffort};
 
 const MAX_REQUEST: usize = 2 << 20;
 const MAX_METADATA: usize = 2 << 20;
@@ -22,9 +22,17 @@ pub struct ModelCapabilities {
     pub structured_output: bool,
     pub image_input: bool,
     pub reasoning_effort: bool,
+    pub reasoning_efforts: Vec<ReasoningEffort>,
     pub cost_tracking: bool,
     /// Model maximum reported by the provider. The active server context may be smaller.
     pub model_context_window: Option<u64>,
+}
+
+impl ModelCapabilities {
+    pub(crate) fn set_reasoning_efforts(&mut self, efforts: Vec<ReasoningEffort>) {
+        self.reasoning_effort = !efforts.is_empty();
+        self.reasoning_efforts = efforts;
+    }
 }
 
 #[derive(Deserialize)]
@@ -44,6 +52,13 @@ struct Show {
     remote_host: Option<String>,
     remote_model: Option<String>,
     model_info: Option<Value>,
+    thinking: Option<Thinking>,
+}
+
+#[derive(Deserialize)]
+struct Thinking {
+    #[serde(default)]
+    values: Vec<Value>,
 }
 
 fn transport(err: reqwest::Error) -> EngineError {
@@ -98,9 +113,11 @@ fn local_model(model: &str) -> Result<(), EngineError> {
 }
 
 /// HTTP transport for an explicitly configured, trusted local Ollama daemon.
+#[derive(Clone)]
 pub struct Ollama {
     base: Url,
     http: Client,
+    pub(crate) reasoning: Option<(String, ReasoningEffort)>,
 }
 
 impl Ollama {
@@ -144,7 +161,11 @@ impl Ollama {
             .timeout(Duration::from_secs(120))
             .build()
             .map_err(transport)?;
-        Ok(Self { base, http })
+        Ok(Self {
+            base,
+            http,
+            reasoning: None,
+        })
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
@@ -232,7 +253,7 @@ impl Ollama {
             let architecture = info.get("general.architecture")?.as_str()?;
             info.get(format!("{architecture}.context_length"))?.as_u64()
         });
-        Ok(ModelCapabilities {
+        let mut caps = ModelCapabilities {
             model: model.to_owned(),
             streaming: completion,
             system_messages: completion,
@@ -242,9 +263,37 @@ impl Ollama {
             structured_output: false,
             image_input: false,
             reasoning_effort: false,
+            reasoning_efforts: vec![],
             cost_tracking: false,
             model_context_window,
-        })
+        };
+        if completion {
+            if let Some(thinking) = info.thinking {
+                let efforts: Vec<_> = ReasoningEffort::ALL
+                    .into_iter()
+                    .filter(|effort| thinking.values.contains(&effort.ollama()))
+                    .collect();
+                if efforts.iter().any(|effort| *effort != ReasoningEffort::Off) {
+                    caps.set_reasoning_efforts(efforts);
+                }
+            } else if info
+                .capabilities
+                .iter()
+                .any(|capability| capability == "thinking")
+                && info
+                    .model_info
+                    .as_ref()
+                    .is_some_and(|model| model["general.architecture"] == "gptoss")
+            {
+                // Older servers advertise GPT-OSS thinking without listing its supported levels.
+                caps.set_reasoning_efforts(vec![
+                    ReasoningEffort::Low,
+                    ReasoningEffort::Medium,
+                    ReasoningEffort::High,
+                ]);
+            }
+        }
+        Ok(caps)
     }
 }
 
@@ -297,6 +346,12 @@ impl Provider for Ollama {
             "shift": false,
             "options": {"num_predict": 2048}
         });
+        if let Some(effort) = reasoning::for_model(&self.reasoning, &request.model) {
+            if !caps.reasoning_efforts.contains(&effort) {
+                return Err(reasoning::unsupported());
+            }
+            body["think"] = effort.ollama();
+        }
         if !request.tools.is_empty() {
             body["tools"] = request.tools.iter().map(|tool| json!({
                 "type":"function", "function":{"name":tool.name,"description":tool.description,"parameters":tool.parameters}

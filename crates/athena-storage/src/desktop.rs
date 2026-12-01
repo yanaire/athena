@@ -6,6 +6,13 @@ use std::path::{Path, PathBuf};
 
 pub struct DesktopStore(Store);
 
+#[derive(Debug)]
+pub struct BoundModel {
+    pub model: String,
+    pub tools: bool,
+    pub reasoning_level: Option<String>,
+}
+
 impl DesktopStore {
     pub fn open(path: &Path, windows_acl_helper: Option<PathBuf>) -> Result<Self> {
         Self::open_path(path, true, windows_acl_helper)
@@ -37,6 +44,9 @@ impl DesktopStore {
                 .map_err(sql_error)?;
             tx.execute_batch(include_str!("engineering.sql"))
                 .map_err(sql_error)?;
+            tx.execute_batch(include_str!("providers.sql"))
+                .map_err(sql_error)?;
+            super::providers::collect_provider_keys(&store, &tx)?;
             tx.commit().map_err(sql_error)?;
         }
         Ok(Self(store))
@@ -52,7 +62,10 @@ impl DesktopStore {
         snapshot(&tx)
     }
 
-    fn change(&self, mutate: impl FnOnce(&Transaction<'_>) -> Result<()>) -> Result<Selection> {
+    pub(super) fn change(
+        &self,
+        mutate: impl FnOnce(&Transaction<'_>) -> Result<()>,
+    ) -> Result<Selection> {
         let mut state = self.0.state()?;
         let tx = state
             .db
@@ -268,34 +281,12 @@ impl DesktopStore {
         tools: bool,
         binding: Option<&str>,
     ) -> Result<Selection> {
-        self.change(|tx| {
-            let updated = tx
-                .execute(
-                    "UPDATE desktop_projects SET model=?2,model_tools=?3 WHERE id=?1",
-                    params![project, model, tools],
-                )
-                .map_err(sql_error)?;
-            if updated == 0 {
-                return Err(missing_project());
-            }
-            tx.execute(
-                "DELETE FROM desktop_model_bindings WHERE project=?1",
-                [project],
-            )
-            .map_err(sql_error)?;
-            if let Some(binding) = binding {
-                tx.execute(
-                    "INSERT INTO desktop_model_bindings(project,binding) VALUES(?1,?2)",
-                    params![project, binding],
-                )
-                .map_err(sql_error)?;
-            }
-            Ok(())
-        })
+        self.change(|tx| write_bound_model(tx, project, model, tools, binding, None))
     }
 
     pub fn session_model(&self, project: &str, session: &str) -> Result<(String, bool)> {
-        self.read_model(project, session, None)
+        let model = self.read_selection(project, session, None)?;
+        Ok((model.model, model.tools))
     }
 
     pub fn bound_session_model(
@@ -305,23 +296,37 @@ impl DesktopStore {
         binding: &str,
         accept_legacy: bool,
     ) -> Result<(String, bool)> {
-        self.read_model(project, session, Some((binding, accept_legacy)))
+        let model = self.bound_session_selection(project, session, binding, accept_legacy)?;
+        Ok((model.model, model.tools))
     }
 
-    fn read_model(
+    pub fn bound_session_selection(
+        &self,
+        project: &str,
+        session: &str,
+        binding: &str,
+        accept_legacy: bool,
+    ) -> Result<BoundModel> {
+        self.read_selection(project, session, Some((binding, accept_legacy)))
+    }
+
+    fn read_selection(
         &self,
         project: &str,
         session: &str,
         expected: Option<(&str, bool)>,
-    ) -> Result<(String, bool)> {
+    ) -> Result<BoundModel> {
         let state = self.0.state()?;
-        let (model, tools, binding): (Option<String>, bool, Option<String>) = state
+        let (model, tools, binding, reasoning_level): (Option<String>, _, Option<String>, _) = state
             .db
             .query_row(
-                "SELECT p.model,p.model_tools,b.binding FROM desktop_sessions s
-                 JOIN desktop_projects p ON p.id=s.project LEFT JOIN desktop_model_bindings b ON b.project=p.id WHERE s.project=?1 AND s.session=?2",
+                "SELECT p.model,p.model_tools,b.binding,r.reasoning_level FROM desktop_sessions s
+                 JOIN desktop_projects p ON p.id=s.project
+                 LEFT JOIN desktop_model_bindings b ON b.project=p.id
+                 LEFT JOIN desktop_project_reasoning r ON r.project=b.project
+                 WHERE s.project=?1 AND s.session=?2",
                 params![project, session],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
             .map_err(sql_error)?
@@ -338,10 +343,11 @@ impl DesktopStore {
                 ));
             }
         }
-        Ok((
-            model.ok_or_else(|| EngineError::new("no_model", "Select a model first."))?,
+        Ok(BoundModel {
+            model: model.ok_or_else(|| EngineError::new("no_model", "Select a model first."))?,
             tools,
-        ))
+            reasoning_level,
+        })
     }
 
     /// Reopening a selected conversation reconciles a dead writer before replay.
@@ -371,6 +377,45 @@ impl DesktopStore {
         interrupt(&tx, session, &run)?;
         tx.commit().map_err(sql_error)
     }
+}
+
+pub(super) fn write_bound_model(
+    tx: &Transaction<'_>,
+    project: &str,
+    model: &str,
+    tools: bool,
+    binding: Option<&str>,
+    reasoning_level: Option<&str>,
+) -> Result<()> {
+    let updated = tx
+        .execute(
+            "UPDATE desktop_projects SET model=?2,model_tools=?3 WHERE id=?1",
+            params![project, model, tools],
+        )
+        .map_err(sql_error)?;
+    if updated == 0 {
+        return Err(missing_project());
+    }
+    tx.execute(
+        "DELETE FROM desktop_model_bindings WHERE project=?1",
+        [project],
+    )
+    .map_err(sql_error)?;
+    if let Some(binding) = binding {
+        tx.execute(
+            "INSERT INTO desktop_model_bindings(project,binding) VALUES(?1,?2)",
+            params![project, binding],
+        )
+        .map_err(sql_error)?;
+    }
+    if let Some(reasoning_level) = reasoning_level {
+        tx.execute(
+            "INSERT INTO desktop_project_reasoning(project,reasoning_level) VALUES (?1,?2)",
+            params![project, reasoning_level],
+        )
+        .map_err(sql_error)?;
+    }
+    Ok(())
 }
 
 pub(super) fn checked_name(name: &str) -> Result<&str> {
@@ -451,8 +496,9 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
         .map_err(sql_error)?;
     let mut projects = tx
         .prepare(
-            "SELECT p.id,p.name,p.model,p.model_tools,b.binding FROM desktop_projects p
-                  LEFT JOIN desktop_model_bindings b ON b.project=p.id ORDER BY p.seq",
+            "SELECT p.id,p.name,p.model,p.model_tools,b.binding,r.reasoning_level FROM desktop_projects p
+             LEFT JOIN desktop_model_bindings b ON b.project=p.id
+             LEFT JOIN desktop_project_reasoning r ON r.project=b.project ORDER BY p.seq",
         )
         .map_err(sql_error)?;
     let projects = projects
@@ -463,6 +509,7 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
                 model: row.get(2)?,
                 model_tools: row.get(3)?,
                 model_binding: row.get(4)?,
+                reasoning_level: row.get(5)?,
             })
         })
         .map_err(sql_error)?

@@ -7650,6 +7650,25 @@ html[data-athena-theme="dark"] body {
 #athena-codex .art-team-result p { white-space: pre-wrap; overflow-wrap: anywhere; }
 #athena-codex[data-native-desktop] #ac-pi-statuses > :last-child { margin-inline-start: 10px; }
 
+#athena-codex .anp { color: var(--ac-text); font-size: 13px; overflow-wrap: anywhere; }
+#athena-codex .anp .ast-section-heading { margin-bottom: 16px; }
+#athena-codex .anp .ast-section-heading p, #athena-codex .anp-meta { color: var(--ac-muted); }
+#athena-codex .anp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: 12px; align-items: end; }
+#athena-codex .anp label { display: grid; gap: 5px; min-width: 0; }
+#athena-codex .anp label[hidden] { display: none; }
+#athena-codex .anp .ams-input, #athena-codex .anp .ams-button { background: var(--ac-surface); color: var(--ac-text); border-color: var(--ac-line); }
+#athena-codex .anp .ams-button:hover:not(:disabled) { background: var(--ac-surface-hover); }
+#athena-codex .anp .ams-button:focus-visible, #athena-codex .anp .ams-input:focus-visible { outline: 2px solid var(--ac-accent); outline-offset: 2px; }
+#athena-codex .anp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+#athena-codex .anp-actions[hidden] { display: none; }
+#athena-codex .anp-card, #athena-codex .anp-confirm { margin-top: 16px; padding: 14px; border: 1px solid var(--ac-line); border-radius: 9px; }
+#athena-codex .anp-card h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+#athena-codex .anp-card form { margin-top: 12px; }
+#athena-codex .anp-meta, #athena-codex .anp-notice { margin: 8px 0 0; line-height: 1.55; }
+#athena-codex .anp-meta:empty, #athena-codex .anp-notice:empty { margin: 0; }
+#athena-codex .anp-error { color: var(--ac-danger, #a63c35); font-weight: 550; }
+#athena-codex[data-theme="dark"] .anp-error { color: #ffaaa2; }
+
 #athena-codex .ac-native-knowledge,
 #athena-codex .ac-native-knowledge fieldset,
 #athena-codex .ac-native-knowledge label { display: grid; gap: 6px; min-width: 0; }

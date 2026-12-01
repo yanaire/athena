@@ -2,7 +2,7 @@ use super::{busy, invalid_store, sql_error, Result};
 use athena_core::EngineError;
 use rusqlite::{Connection, OpenFlags};
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 fn path_error() -> EngineError {
@@ -63,6 +63,110 @@ pub(super) fn protect_temporary(path: &Path, windows_acl_helper: Option<&Path>) 
     #[cfg(windows)]
     windows_acl(path, "protect", windows_acl_helper)?;
     validate_file(path, windows_acl_helper)
+}
+
+const PROVIDER_KEY_PREFIX: &str = "key-";
+const PROVIDER_KEY_RANDOM_LEN: usize = 24;
+pub(super) const MAX_PROVIDER_KEY_BYTES: usize = 8192;
+
+fn provider_key_error() -> EngineError {
+    EngineError::new(
+        "provider_credential_unavailable",
+        "The private provider credential storage is unavailable.",
+    )
+}
+
+pub(super) fn provider_key_directory(
+    database: &Path,
+    create: bool,
+    windows_acl_helper: Option<&Path>,
+) -> Result<PathBuf> {
+    let dir = private_directory(
+        &database.with_added_extension("provider-credentials"),
+        create,
+        windows_acl_helper,
+    )
+    .map_err(|_| provider_key_error())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if dir
+            .metadata()
+            .map_err(|_| provider_key_error())?
+            .permissions()
+            .mode()
+            & 0o077
+            != 0
+        {
+            return Err(provider_key_error());
+        }
+    }
+    Ok(dir)
+}
+
+pub(super) fn is_provider_key_file(name: &str) -> bool {
+    name.strip_prefix(PROVIDER_KEY_PREFIX)
+        .is_some_and(|suffix| {
+            suffix.len() == PROVIDER_KEY_RANDOM_LEN
+                && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
+pub(super) fn stage_provider_key(
+    directory: &Path,
+    key: &str,
+    windows_acl_helper: Option<&Path>,
+) -> Result<tempfile::NamedTempFile> {
+    let mut candidate = tempfile::Builder::new()
+        .prefix(PROVIDER_KEY_PREFIX)
+        .rand_bytes(PROVIDER_KEY_RANDOM_LEN)
+        .tempfile_in(directory)
+        .map_err(|_| provider_key_error())?;
+    protect_temporary(candidate.path(), windows_acl_helper).map_err(|_| provider_key_error())?;
+    candidate
+        .write_all(key.as_bytes())
+        .and_then(|()| candidate.as_file().sync_all())
+        .map_err(|_| provider_key_error())?;
+    #[cfg(unix)]
+    {
+        // The parent and entry must be durable before SQLite publishes the file name.
+        let parent = directory.parent().ok_or_else(provider_key_error)?;
+        for dir in [directory, parent] {
+            File::open(dir)
+                .and_then(|f| f.sync_all())
+                .map_err(|_| provider_key_error())?;
+        }
+    }
+    Ok(candidate)
+}
+
+pub(super) fn valid_provider_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_PROVIDER_KEY_BYTES
+        && key.bytes().all(|b| b.is_ascii_graphic())
+}
+
+pub(super) fn read_provider_key(
+    directory: &Path,
+    name: &str,
+    windows_acl_helper: Option<&Path>,
+) -> Result<String> {
+    if !is_provider_key_file(name) {
+        return Err(provider_key_error());
+    }
+    let path = directory.join(name);
+    validate_file(&path, windows_acl_helper).map_err(|_| provider_key_error())?;
+    let mut key = String::new();
+    File::open(path)
+        .and_then(|file| {
+            file.take((MAX_PROVIDER_KEY_BYTES + 1) as u64)
+                .read_to_string(&mut key)
+        })
+        .map_err(|_| provider_key_error())?;
+    if !valid_provider_key(&key) {
+        return Err(provider_key_error());
+    }
+    Ok(key)
 }
 
 fn initialize(path: &Path, parent: &Path, _windows_acl_helper: Option<&Path>) -> Result<()> {

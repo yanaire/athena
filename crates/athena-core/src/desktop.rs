@@ -3,6 +3,8 @@ use crate::{pi_archive::PiArchivePage, Event};
 use schemars::JsonSchema;
 use serde::Serialize;
 
+pub mod providers;
+
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
@@ -10,6 +12,7 @@ pub struct Project {
     pub name: String,
     pub model: Option<String>,
     pub model_tools: bool,
+    pub reasoning_level: Option<String>,
     /// Server-side routing state read in the same snapshot as the project model.
     #[serde(skip)]
     pub model_binding: Option<String>,
@@ -63,6 +66,8 @@ pub struct NativeCapabilities {
     pub sessions: bool,
     #[serde(rename = "modelSelection")]
     pub model_selection: bool,
+    #[serde(rename = "nativeProviderSettings")]
+    pub native_provider_settings: bool,
     pub streaming: bool,
     pub replay: bool,
     pub cancellation: bool,
@@ -99,6 +104,7 @@ pub enum EngineKind {
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub provider_id: String,
+    pub active_provider_profile_id: Option<String>,
     pub engine_kind: EngineKind,
     pub capabilities: NativeCapabilities,
     #[serde(flatten)]
@@ -135,14 +141,21 @@ pub enum DesktopPayload<'a> {
     Live(LiveEvent<'a>),
     Started(Started),
     Replay(ReplayPage),
+    ProviderProfile(providers::ProviderProfileView),
+    ProviderProfiles(Vec<providers::ProviderProfileView>),
+    ProviderCatalog(Vec<providers::ProviderAdapterView>),
+    ProviderModels(Vec<providers::ProviderModelView>),
+    ProviderCredential(providers::ProviderCredentialView),
+    ProviderConnection(providers::ProviderConnectionView),
 }
 
 /// Generate the serialization contract, including nullable fields always written by the host.
 pub fn schema() -> schemars::Schema {
-    schemars::generate::SchemaSettings::draft2020_12()
+    let mut generator = schemars::generate::SchemaSettings::draft2020_12()
         .for_serialize()
-        .into_generator()
-        .into_root_schema_for::<DesktopPayload>()
+        .into_generator();
+    generator.subschema_for::<providers::ProviderProfileInput>();
+    generator.into_root_schema_for::<DesktopPayload>()
 }
 
 #[cfg(test)]

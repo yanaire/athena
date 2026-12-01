@@ -443,7 +443,8 @@ fn native_team_delivers_real_children_and_emits_terminal_replay() {
                     .unwrap();
             }
             let snapshot =
-                serde_json::to_value(host.snapshot(host.store.selection().unwrap())).unwrap();
+                serde_json::to_value(host.snapshot(host.store.selection().unwrap()).unwrap())
+                    .unwrap();
             assert_eq!(snapshot["capabilities"]["team_mode"], true);
             let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
             let started = host
@@ -556,12 +557,15 @@ fn configured_desktop_chat_requires_a_bound_selection_and_uses_the_selected_tran
             owner.store.create_project("p", "Project").unwrap();
             owner.store.create_session("p", "s", "Session").unwrap();
             owner.store.select_model("p", "fixture-chat", true).unwrap();
-            let boot = owner.snapshot(owner.store.selection().unwrap());
+            let boot = owner.snapshot(owner.store.selection().unwrap()).unwrap();
             assert_eq!(boot.provider_id, "openai-compatible");
             assert!(boot.selection.projects[0].model.is_none());
             assert!(!boot.capabilities.numeric_mission && !boot.capabilities.team_mode);
             assert_eq!(
-                owner.session_model("p", "s").unwrap_err().code,
+                owner
+                    .session_model(&owner.active_provider().unwrap(), "p", "s")
+                    .unwrap_err()
+                    .code,
                 "model_binding_changed"
             );
             assert_eq!(owner.models().await.unwrap(), ["fixture-chat"]);

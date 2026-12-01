@@ -22,6 +22,7 @@ export function desktopBuildPlan(args, host = {}) {
   if (localChatGPT) tauriArgs.push('--config', 'src-tauri/tauri.local-chatgpt.conf.json', '--no-sign');
   if (nativeOnly) tauriArgs.push('--config', 'src-tauri/tauri.native-only.conf.json', '--features', 'native-only', '--no-sign');
   tauriArgs.push('--', '--locked');
+  if (nativeOnly) tauriArgs.push('--no-default-features');
   return { platform, localChatGPT, nativeOnly, tauriArgs };
 }
 

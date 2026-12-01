@@ -1,4 +1,4 @@
-use super::{emit_to_native, host, NativeHost, Result, RunSpec, RunTarget, Started};
+use super::{emit_to_native, host, NativeHost, ProviderRoute, Result, RunSpec, RunTarget, Started};
 use athena_core::{EngineError, Event};
 use athena_runtime::Limits;
 use athena_storage::{BotDispatch, BotProfile};
@@ -37,6 +37,7 @@ impl NativeHost {
 
     fn validate_delegates(
         &self,
+        route: &ProviderRoute,
         project: &str,
         approved_model: &str,
         lead: &str,
@@ -53,10 +54,7 @@ impl NativeHost {
             let bot = self.pinned_bot(project, member)?;
             // The runtime rechecks this revision before dispatch. Check its model
             // here, before the lead can contact any external provider.
-            if !matches!(
-                self.provider,
-                athena_providers::ConfiguredProvider::Ollama(_)
-            ) {
+            if !route.legacy_unbound_model() {
                 if let Some(model) = bot.model.as_deref() {
                     Self::require_approved_model(approved_model, model)?;
                 }
@@ -86,20 +84,24 @@ impl NativeHost {
             ));
         }
         self.store.require_session_lead(&project, &session, None)?;
-        let (model, advertised_tools) = self.session_model(&project, &session)?;
-        self.validate_delegates(&project, &model, "chief", &members)?;
-        if !advertised_tools || !self.model_tools(&model).await? {
+        let mut route = self.active_provider()?;
+        let selected = self.session_model(&route, &project, &session)?;
+        self.validate_delegates(&route, &project, &selected.model, "chief", &members)?;
+        if !selected.tools || !route.model_tools(&selected.model).await? {
             return Err(EngineError::new(
                 "unsupported_capability",
                 "Team requires a local Ollama model with tool support.",
             ));
         }
-        let reservation = self.reserve_with_slots(&session, 2)?;
+        route.prepare_model(&selected).await?;
+        let reservation =
+            self.reserve_for_provider(&route, &session, 2, Some((&project, &selected)))?;
         self.start_run(
             project,
             reservation,
             RunSpec {
-                model,
+                route,
+                model: selected.model,
                 limits: Limits {
                     max_tokens: Some(32_768),
                     timeout: Duration::from_secs(120),
@@ -210,7 +212,8 @@ impl NativeHost {
         scope: Scope,
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
-        scope.cost_limit.authorize(self.provider.adapter().id())?;
+        let mut route = self.active_provider()?;
+        scope.cost_limit.authorize(route.provider.adapter().id())?;
         if prompt.trim().is_empty() || prompt.len() > 16 * 1024 || prompt.contains('\0') {
             return Err(EngineError::new(
                 "invalid_input",
@@ -242,19 +245,23 @@ impl NativeHost {
             .as_ref()
             .map(|pin| self.pinned_bot(&project, pin))
             .transpose()?;
-        let (model, grant) = self.bot_model(
+        let project_bound =
+            !route.legacy_unbound_model() || lead.as_ref().is_none_or(|bot| bot.model.is_none());
+        let selected = self.bot_model(
+            &route,
             &project,
             &session,
             lead.as_ref().and_then(|bot| bot.model.clone()),
             lead.as_ref().is_some_and(|bot| bot.model_tools),
         )?;
         self.validate_delegates(
+            &route,
             &project,
-            &model,
+            &selected.model,
             lead.as_ref().map_or("chief", |bot| bot.id.as_str()),
             &scope.members,
         )?;
-        let tools = self.model_tools(&model).await? && grant;
+        let tools = route.model_tools(&selected.model).await? && selected.tools;
         let team = scope.allow_delegation && !scope.members.is_empty();
         if team && !tools {
             return Err(EngineError::new(
@@ -262,7 +269,13 @@ impl NativeHost {
                 "The selected lead model cannot delegate tasks.",
             ));
         }
-        let reservation = self.reserve_with_slots(&session, if team { 2 } else { 1 })?;
+        route.prepare_model(&selected).await?;
+        let reservation = self.reserve_for_provider(
+            &route,
+            &session,
+            if team { 2 } else { 1 },
+            project_bound.then_some((&project, &selected)),
+        )?;
         let task = if let Some(bot) = lead {
             let id = Uuid::new_v4().to_string();
             self.store.dispatch_bot_revision(
@@ -303,7 +316,8 @@ impl NativeHost {
             project,
             reservation,
             RunSpec {
-                model,
+                route,
+                model: selected.model,
                 limits,
                 target,
             },
@@ -350,7 +364,12 @@ mod tests {
         host.store.create_project("p", "Project").unwrap();
         host.store.create_session("p", "s", "Conversation").unwrap();
         host.store
-            .select_bound_model("p", "project-model", true, Some(&host.provider_binding))
+            .select_bound_model(
+                "p",
+                "project-model",
+                true,
+                Some(host.active_provider().unwrap().binding()),
+            )
             .unwrap();
         let profile = host
             .store
@@ -433,7 +452,13 @@ mod tests {
         )
         .unwrap();
         local
-            .validate_delegates("p", "project-model", "chief", &[pin()])
+            .validate_delegates(
+                &local.active_provider().unwrap(),
+                "p",
+                "project-model",
+                "chief",
+                &[pin()],
+            )
             .unwrap();
     }
 
