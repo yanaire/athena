@@ -10,17 +10,21 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
+    reasoning,
+    secret::{self, Output},
     vendor::{check_model, emit_text, invalid_request, invalid_stream, stream_error, Vendor},
-    CompatibleCapabilities,
+    CompatibleCapabilities, ReasoningEffort,
 };
 
-const ORIGIN: &str = "https://generativelanguage.googleapis.com/";
+pub(crate) const ORIGIN: &str = "https://generativelanguage.googleapis.com/";
 const MAX_CALLS: usize = 64;
 const MAX_SIGNATURE: usize = 64 << 10;
 const MAX_CACHE_BYTES: usize = 2 << 20;
 
+#[derive(Clone)]
 pub struct Gemini {
     vendor: Vendor,
+    pub(crate) reasoning: Option<(String, ReasoningEffort)>,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +40,8 @@ struct Model {
     name: String,
     #[serde(default)]
     supported_generation_methods: Vec<String>,
+    input_token_limit: Option<u64>,
+    thinking: Option<bool>,
 }
 
 impl Gemini {
@@ -45,11 +51,12 @@ impl Gemini {
 
     fn connect(origin: &str, api_key: &str) -> Result<Self, EngineError> {
         Ok(Self {
+            reasoning: None,
             vendor: Vendor::new("Gemini", origin, "x-goog-api-key", api_key, None)?,
         })
     }
 
-    pub async fn models(&self) -> Result<Vec<String>, EngineError> {
+    async fn catalog(&self) -> Result<Vec<Model>, EngineError> {
         let catalog: Catalog = self.vendor.metadata("v1beta/models?pageSize=1000").await?;
         if catalog
             .next_page_token
@@ -69,17 +76,102 @@ impl Gemini {
                     .iter()
                     .any(|method| method == "generateContent")
             })
-            .map(|model| model.name)
-            .filter(|model| model_name(model).is_ok())
+            .filter(|entry| {
+                model_name(&entry.name).is_ok()
+                    && !secret::contains(&entry.name, self.vendor.token())
+            })
             .collect();
-        names.sort_unstable();
-        names.dedup();
+        names.sort_by(|a, b| a.name.cmp(&b.name));
+        names.dedup_by(|a, b| a.name == b.name);
         Ok(names)
     }
 
+    pub async fn models(&self) -> Result<Vec<String>, EngineError> {
+        Ok(self
+            .catalog()
+            .await?
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect())
+    }
+
+    pub(crate) async fn discover_models(
+        &self,
+    ) -> Result<Vec<(String, CompatibleCapabilities)>, EngineError> {
+        self.catalog()
+            .await?
+            .into_iter()
+            .map(|entry| Ok((entry.name.clone(), self.model_capabilities(&entry)?)))
+            .collect()
+    }
+
+    pub(crate) async fn negotiated_capabilities(
+        &self,
+        model: &str,
+    ) -> Result<CompatibleCapabilities, EngineError> {
+        let baseline = self.capabilities(model)?;
+        match self
+            .catalog()
+            .await?
+            .into_iter()
+            .find(|entry| entry.name == model)
+        {
+            Some(entry) => self.model_capabilities(&entry),
+            None => Ok(baseline),
+        }
+    }
+
+    fn model_capabilities(&self, entry: &Model) -> Result<CompatibleCapabilities, EngineError> {
+        let mut caps = self.capabilities(&entry.name)?;
+        caps.adapter.model_context_window = entry.input_token_limit.filter(|limit| *limit > 0);
+        if entry.thinking == Some(false) {
+            caps.adapter.set_reasoning_efforts(vec![]);
+        }
+        Ok(caps)
+    }
+
     pub fn capabilities(&self, model: &str) -> Result<CompatibleCapabilities, EngineError> {
-        model_name(model)?;
-        Ok(CompatibleCapabilities::text_tools(model))
+        use ReasoningEffort::*;
+        let name = model_name(model)?;
+        secret::check(model, self.vendor.token())?;
+        let mut caps = CompatibleCapabilities::text_tools(model);
+        // https://aistudio.google.com/docs/thinking#thinking-levels
+        let levels: &[ReasoningEffort] = match name {
+            "gemini-4-neon" | "gemini-4-hydrogen" => &[Low, Medium, High, Xhigh],
+            "gemini-4-carbon"
+            | "gemini-4-argon"
+            | "gemini-3.8-flash"
+            | "gemini-3.1-pro-preview"
+            | "gemini-2.5-pro" => &[Low, Medium, High],
+            "gemini-3.6-flash"
+            | "gemini-3.5-flash-lite"
+            | "gemini-3.1-flash-lite"
+            | "gemini-3-flash-preview" => &[Minimal, Low, Medium, High],
+            "gemini-3-pro-preview" => &[Low, High],
+            "gemini-2.5-flash" | "gemini-2.5-flash-lite" => &[Off, Low, Medium, High],
+            _ => return Ok(caps),
+        };
+        caps.attest_tools(true);
+        caps.adapter.set_reasoning_efforts(levels.to_vec());
+        Ok(caps)
+    }
+}
+
+fn thinking_config(model: &str, effort: ReasoningEffort) -> Value {
+    if matches!(
+        model,
+        "gemini-2.5-pro" | "gemini-2.5-flash" | "gemini-2.5-flash-lite"
+    ) {
+        let budget = match effort {
+            ReasoningEffort::Off => 0,
+            ReasoningEffort::Low => 512,
+            ReasoningEffort::Medium => 2048,
+            ReasoningEffort::High => 4096,
+            _ => unreachable!(),
+        };
+        json!({"thinkingBudget":budget})
+    } else {
+        json!({"thinkingLevel":effort.as_str().to_ascii_uppercase()})
     }
 }
 
@@ -111,6 +203,16 @@ struct Continuation {
 }
 
 impl Continuation {
+    fn check(&self, token: Option<&str>) -> Result<(), EngineError> {
+        for value in [self.wire_id.as_deref(), self.signature.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            secret::check(value, token)?;
+        }
+        Ok(())
+    }
+
     fn size(&self) -> usize {
         self.id.len()
             + self.wire_id.as_ref().map_or(0, String::len)
@@ -168,6 +270,7 @@ fn push_parts(messages: &mut Vec<Value>, role: &str, parts: Vec<Value>) {
 fn request_body(
     request: &ModelRequest,
     continuations: &Continuations,
+    token: Option<&str>,
 ) -> Result<Value, EngineError> {
     let mut messages = Vec::new();
     let mut system = Vec::new();
@@ -213,6 +316,11 @@ fn request_body(
                         && turn.calls == message.tool_calls
                         && turn.assistant_text == message.content
                 });
+                if let Some(continued) = continued {
+                    for entry in &continued.entries {
+                        entry.check(token)?;
+                    }
+                }
                 for call in &message.tool_calls {
                     let entry = continued
                         .and_then(|turn| turn.entries.iter().find(|entry| entry.id == call.id));
@@ -281,10 +389,16 @@ impl Provider for Gemini {
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
         let model = model_name(&request.model)?;
+        secret::check(model, self.vendor.token())?;
         let history = state.state::<Continuations>()?;
-        let body = request_body(request, history)?;
+        let token = self.vendor.token();
+        let mut body = request_body(request, history, token)?;
+        if let Some(effort) = reasoning::for_model(&self.reasoning, &request.model) {
+            body["generationConfig"]["thinkingConfig"] = thinking_config(model, effort);
+        }
         let mut text = String::new();
         let mut filter = PublicText::default();
+        let mut output = Output::new(self.vendor.token());
         let mut events = Events::default();
         self.vendor
             .sse(
@@ -293,7 +407,7 @@ impl Provider for Gemini {
                 |bytes| {
                     events.accept(bytes, &mut |ModelDelta::Text(fragment)| {
                         text.push_str(&filter.push(&fragment));
-                        emit(ModelDelta::Text(fragment))
+                        output.text(fragment, emit)
                     })?;
                     // Gemini may append usage metadata after the candidate finish reason.
                     Ok(false)
@@ -301,7 +415,11 @@ impl Provider for Gemini {
             )
             .await?;
         let (turn, continued) = events.finish()?;
+        output.finish(&turn, emit)?;
         if !continued.is_empty() {
+            for entry in &continued {
+                entry.check(token)?;
+            }
             history.record(request, &turn.tool_calls, text, continued)?;
         }
         Ok(turn)
@@ -508,15 +626,21 @@ mod tests {
         );
         let (origin, server) = fixture(vec![
             response("200 OK", "application/json", json!({"models":[
-                {"name":"models/gemini-fixture","supportedGenerationMethods":["generateContent"]},
+                {"name":"models/gemini-3.8-flash","supportedGenerationMethods":["generateContent"]},
                 {"name":"models/embedding-fixture","supportedGenerationMethods":["embedContent"]}
             ]}).to_string()),
             response("200 OK", "text/event-stream", first),
             response("200 OK", "text/event-stream", second),
         ]);
-        let gemini = Gemini::connect(&origin, "synthetic-fixture").unwrap();
-        assert_eq!(gemini.models().await.unwrap(), ["models/gemini-fixture"]);
-        let mut request = model("models/gemini-fixture");
+        let mut configured = crate::ConfiguredProvider::Gemini(
+            Gemini::connect(&origin, "synthetic-fixture").unwrap(),
+        );
+        configured
+            .configure_reasoning("models/gemini-3.8-flash", Some(ReasoningEffort::Medium))
+            .await
+            .unwrap();
+        let gemini = configured.adapter();
+        let mut request = model("models/gemini-3.8-flash");
         let mut state = ProviderRunState::default();
         let mut public = Vec::new();
         let turn = gemini
@@ -558,7 +682,11 @@ mod tests {
         );
         assert_eq!(
             requests[1].line,
-            "POST /v1beta/models/gemini-fixture:streamGenerateContent?alt=sse HTTP/1.1"
+            "POST /v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse HTTP/1.1"
+        );
+        assert_eq!(
+            requests[1].body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            "MEDIUM"
         );
         assert_eq!(
             requests[1].body["systemInstruction"]["parts"][0]["text"],
@@ -584,6 +712,7 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_wire_ids_do_not_reuse_gemini_signatures_across_runs() {
+        const CANARY: &str = "synthetic-fixture";
         let signed = |signature: &str| {
             event(json!({"candidates":[{"content":{"role":"model","parts":[
             {"thought":true,"text":"private thought"}, {"text":"Checking."},
@@ -599,8 +728,9 @@ mod tests {
             response("200 OK", "text/event-stream", final_response.clone()),
             response("200 OK", "text/event-stream", final_response.clone()),
             response("200 OK", "text/event-stream", final_response),
+            response("200 OK", "text/event-stream", signed(CANARY)),
         ]);
-        let gemini = Gemini::connect(&origin, "synthetic-fixture").unwrap();
+        let gemini = Gemini::connect(&origin, CANARY).unwrap();
         let mut a = model("gemini-fixture");
         let mut b = a.clone();
         let (mut state_a, mut state_b) = (ProviderRunState::default(), ProviderRunState::default());
@@ -631,7 +761,7 @@ mod tests {
 
         let mut altered = a.clone();
         altered.messages[2].tool_calls[0].arguments = json!({"value":8});
-        let body = request_body(&altered, state_a.state::<Continuations>().unwrap()).unwrap();
+        let body = request_body(&altered, state_a.state::<Continuations>().unwrap(), None).unwrap();
         assert!(body["contents"][1]["parts"][1]
             .get("thoughtSignature")
             .is_none());
@@ -639,6 +769,16 @@ mod tests {
             .get("id")
             .is_none());
 
+        assert_eq!(
+            request_body(
+                &a,
+                state_a.state::<Continuations>().unwrap(),
+                Some(&signature_a)
+            )
+            .unwrap_err()
+            .code,
+            "provider_protocol"
+        );
         for (request, state) in [(&a, &mut state_a), (&b, &mut state_b)] {
             gemini
                 .stream_in_run(request, state, &mut |_| Ok(()))
@@ -649,7 +789,24 @@ mod tests {
             .stream_in_run(&a, &mut state_b, &mut |_| Ok(()))
             .await
             .unwrap();
+        let mut reflected_state = ProviderRunState::default();
+        let error = gemini
+            .stream_in_run(&model("gemini-fixture"), &mut reflected_state, &mut |_| {
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "provider_protocol");
+        assert!(!error.message.contains(CANARY));
+        assert!(reflected_state
+            .state::<Continuations>()
+            .unwrap()
+            .turns
+            .is_empty());
         let requests = server.join().unwrap();
+        assert!(requests
+            .iter()
+            .all(|request| !request.body.to_string().contains(CANARY)));
         assert_eq!(
             requests[2].body["contents"][1]["parts"][1]["thoughtSignature"],
             signature_a

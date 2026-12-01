@@ -9,10 +9,12 @@ use crate::event_stream::EventStream;
 
 const MAX_BODY: usize = 2 << 20;
 
+#[derive(Clone)]
 pub(crate) struct Vendor {
     name: &'static str,
     base: Url,
     client: Client,
+    credential: header::HeaderValue,
 }
 
 impl Vendor {
@@ -46,7 +48,7 @@ impl Vendor {
             header::HeaderValue::from_str(&format!("{prefix}{token}")).map_err(|_| incorrect())?;
         value.set_sensitive(true);
         let mut headers = header::HeaderMap::new();
-        headers.insert(header::HeaderName::from_static(header_name), value);
+        headers.insert(header::HeaderName::from_static(header_name), value.clone());
         if let Some((header, value)) = protocol {
             headers.insert(
                 header::HeaderName::from_static(header),
@@ -65,7 +67,16 @@ impl Vendor {
             builder = builder.https_only(true);
         }
         let client = builder.build().map_err(|error| transport(name, error))?;
-        Ok(Self { name, base, client })
+        Ok(Self {
+            name,
+            base,
+            client,
+            credential: value,
+        })
+    }
+
+    pub(crate) fn token(&self) -> Option<&str> {
+        crate::secret::token(&self.credential)
     }
 
     fn url(&self, route: &str) -> Result<Url, EngineError> {
@@ -194,9 +205,18 @@ pub(crate) fn invalid_stream() -> EngineError {
 
 pub(crate) fn stream_error(code: Option<&str>) -> EngineError {
     let code = match code {
-        Some("overloaded_error" | "UNAVAILABLE" | "INTERNAL") => "provider_unavailable",
-        Some("rate_limit_error" | "RESOURCE_EXHAUSTED") => "provider_rate_limit",
-        Some("authentication_error" | "PERMISSION_DENIED" | "UNAUTHENTICATED") => "provider_auth",
+        Some("overloaded_error" | "UNAVAILABLE" | "INTERNAL" | "server_error") => {
+            "provider_unavailable"
+        }
+        Some(
+            "rate_limit_error"
+            | "rate_limit_exceeded"
+            | "insufficient_quota"
+            | "RESOURCE_EXHAUSTED",
+        ) => "provider_rate_limit",
+        Some(
+            "authentication_error" | "invalid_api_key" | "PERMISSION_DENIED" | "UNAUTHENTICATED",
+        ) => "provider_auth",
         _ => "provider_stream_error",
     };
     EngineError::new(code, "Provider reported an inference error.")

@@ -6,18 +6,25 @@ use reqwest::{header, Client, Method, RequestBuilder, Response, StatusCode, Url}
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{sse::ChatStream, ModelCapabilities};
+use crate::{
+    reasoning,
+    secret::{self, Output},
+    sse::ChatStream,
+    ModelCapabilities, ReasoningEffort,
+};
 
 const MAX_REQUEST: usize = 2 << 20;
 const MAX_METADATA: usize = 2 << 20;
 
 /// An explicitly configured Chat Completions endpoint. URL settings are trusted
 /// operator input. It never follows redirects or consults system proxy settings.
+#[derive(Clone)]
 pub struct OpenAiCompatible {
     base: Url,
     http: Client,
     credential: Option<(header::HeaderName, header::HeaderValue)>,
     selection: Selection,
+    pub(crate) reasoning: Option<(String, ReasoningEffort)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,10 +103,16 @@ impl CompatibleCapabilities {
                 structured_output: false,
                 image_input: false,
                 reasoning_effort: false,
+                reasoning_efforts: vec![],
                 cost_tracking: false,
                 model_context_window: None,
             },
         }
+    }
+
+    pub(crate) fn attest_tools(&mut self, tools: bool) {
+        self.model_capabilities_verified = true;
+        self.adapter.tools = tools;
     }
 }
 
@@ -112,6 +125,10 @@ struct Models {
 struct Model {
     id: String,
     capabilities: Option<Value>,
+    supported_parameters: Option<Value>,
+    reasoning: Option<Value>,
+    context_length: Option<Value>,
+    max_context_length: Option<Value>,
 }
 
 fn transport(error: reqwest::Error) -> EngineError {
@@ -278,6 +295,7 @@ impl OpenAiCompatible {
             http,
             credential,
             selection: Selection::Generic,
+            reasoning: None,
         })
     }
 
@@ -357,11 +375,23 @@ impl OpenAiCompatible {
         Ok(provider)
     }
 
+    fn token(&self) -> Option<&str> {
+        self.credential
+            .as_ref()
+            .and_then(|(_, value)| secret::token(value))
+    }
+
     fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, EngineError> {
         let url = self
             .base
             .join(path)
             .map_err(|_| EngineError::new("invalid_endpoint", "Invalid API base"))?;
+        if url.origin() != self.base.origin() {
+            return Err(EngineError::new(
+                "invalid_endpoint",
+                "Provider URL escaped its origin.",
+            ));
+        }
         let mut request = self.http.request(method, url);
         if let Some((name, value)) = &self.credential {
             request = request.header(name, value.clone());
@@ -378,8 +408,11 @@ impl OpenAiCompatible {
         }
     }
 
-    pub async fn models(&self) -> Result<Vec<String>, EngineError> {
-        let mut response = Self::send(self.request(Method::GET, "models")?).await?;
+    async fn metadata<T: serde::de::DeserializeOwned>(
+        &self,
+        request: RequestBuilder,
+    ) -> Result<T, EngineError> {
+        let mut response = Self::send(request).await?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(transport)? {
             if bytes.len().saturating_add(chunk.len()) > MAX_METADATA {
@@ -390,8 +423,12 @@ impl OpenAiCompatible {
             }
             bytes.extend_from_slice(&chunk);
         }
-        let models: Models = serde_json::from_slice(&bytes)
-            .map_err(|_| EngineError::new("provider_protocol", "Invalid model list"))?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| EngineError::new("provider_protocol", "Invalid model metadata"))
+    }
+
+    async fn catalog(&self) -> Result<Vec<Model>, EngineError> {
+        let models: Models = self.metadata(self.request(Method::GET, "models")?).await?;
         let mut names: Vec<_> = models
             .data
             .into_iter()
@@ -403,20 +440,265 @@ impl OpenAiCompatible {
                         .and_then(|caps| caps["completion_chat"].as_bool())
                         == Some(true)
             })
-            .map(|model| model.id)
-            .filter(|name| validate_model(name).is_ok())
+            .filter(|entry| {
+                validate_model(&entry.id).is_ok() && !secret::contains(&entry.id, self.token())
+            })
             .collect();
-        names.sort_unstable();
-        names.dedup();
+        names.sort_by(|a, b| a.id.cmp(&b.id));
+        names.dedup_by(|a, b| a.id == b.id);
         Ok(names)
+    }
+
+    pub async fn models(&self) -> Result<Vec<String>, EngineError> {
+        Ok(self
+            .catalog()
+            .await?
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect())
+    }
+
+    pub(crate) async fn discover_models(
+        &self,
+    ) -> Result<Vec<(String, CompatibleCapabilities)>, EngineError> {
+        let catalog = self.catalog().await?;
+        let lm_studio = self.lm_studio_catalog().await?;
+        let mut models = Vec::with_capacity(catalog.len());
+        for entry in catalog {
+            if self.validate_model_argument(&entry.id).is_err() {
+                continue;
+            }
+            let mut caps = self.catalog_capabilities(&entry)?;
+            self.enrich_loopback(&entry.id, &lm_studio, &mut caps)
+                .await?;
+            models.push((entry.id, caps));
+        }
+        Ok(models)
+    }
+
+    pub(crate) async fn negotiated_capabilities(
+        &self,
+        model: &str,
+    ) -> Result<CompatibleCapabilities, EngineError> {
+        let mut caps = self.capabilities(model)?;
+        if matches!(
+            self.selection,
+            Selection::Preset(
+                ChatCompletionsPreset::Mistral
+                    | ChatCompletionsPreset::OpenRouter
+                    | ChatCompletionsPreset::Xai
+            )
+        ) {
+            if let Some(entry) = self
+                .catalog()
+                .await?
+                .into_iter()
+                .find(|entry| entry.id == model)
+            {
+                caps = self.catalog_capabilities(&entry)?;
+            }
+        }
+        let lm_studio = self.lm_studio_catalog().await?;
+        self.enrich_loopback(model, &lm_studio, &mut caps).await?;
+        Ok(caps)
+    }
+
+    fn catalog_capabilities(&self, entry: &Model) -> Result<CompatibleCapabilities, EngineError> {
+        use ChatCompletionsPreset::*;
+        let mut caps = self.capabilities(&entry.id)?;
+        match self.selection {
+            Selection::Preset(Mistral) => {
+                caps.adapter.model_context_window = entry
+                    .max_context_length
+                    .as_ref()
+                    .and_then(Value::as_u64)
+                    .filter(|limit| *limit > 0);
+                if let Some(tools) = entry
+                    .capabilities
+                    .as_ref()
+                    .and_then(|info| info["function_calling"].as_bool())
+                {
+                    // Mistral thinking blocks stay private and cannot yet be replayed to tool turns.
+                    caps.attest_tools(tools && caps.adapter.reasoning_efforts.is_empty());
+                }
+            }
+            Selection::Preset(OpenRouter) => {
+                // https://openrouter.ai/docs/guides/overview/models
+                caps.adapter.model_context_window = entry
+                    .context_length
+                    .as_ref()
+                    .and_then(Value::as_u64)
+                    .filter(|limit| *limit > 0);
+                if let Some(parameters) = entry
+                    .supported_parameters
+                    .as_ref()
+                    .and_then(Value::as_array)
+                {
+                    let supported = |key: &str| parameters.iter().any(|parameter| parameter == key);
+                    if supported("reasoning") {
+                        if let Some(info) = &entry.reasoning {
+                            caps.adapter
+                                .set_reasoning_efforts(reasoning::reported_levels(
+                                    &info["supported_efforts"],
+                                ));
+                        }
+                    }
+                    // Reasoning-enabled upstreams may require replaying private reasoning details.
+                    caps.attest_tools(
+                        supported("tools")
+                            && !supported("reasoning")
+                            && !supported("reasoning_effort"),
+                    );
+                }
+            }
+            Selection::Preset(Xai) => {
+                caps.adapter.model_context_window = entry
+                    .context_length
+                    .as_ref()
+                    .and_then(Value::as_u64)
+                    .filter(|limit| *limit > 0);
+                if let Some(capabilities) = &entry.capabilities {
+                    let mut efforts = reasoning::reported_levels(&capabilities["reasoning_effort"]);
+                    // Gate catalog values to levels and IDs documented for Chat Completions.
+                    efforts.retain(|effort| caps.adapter.reasoning_efforts.contains(effort));
+                    if capabilities["reasoning_effort"].is_array() {
+                        caps.adapter.set_reasoning_efforts(efforts);
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(caps)
+    }
+
+    async fn optional_metadata(&self, request: RequestBuilder) -> Result<Value, EngineError> {
+        match self.metadata(request).await {
+            Err(error) if matches!(error.code, "provider_not_found" | "provider_rejected") => {
+                Ok(Value::Null)
+            }
+            result => result,
+        }
+    }
+
+    async fn lm_studio_catalog(&self) -> Result<Value, EngineError> {
+        if self.selection != Selection::Preset(ChatCompletionsPreset::LmStudio) {
+            return Ok(Value::Null);
+        }
+        self.optional_metadata(self.request(Method::GET, "../api/v1/models")?)
+            .await
+    }
+
+    async fn enrich_loopback(
+        &self,
+        model: &str,
+        lm_studio: &Value,
+        caps: &mut CompatibleCapabilities,
+    ) -> Result<(), EngineError> {
+        use ChatCompletionsPreset::*;
+        match self.selection {
+            Selection::Preset(LlamaCpp) => {
+                // https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+                let props = self
+                    .optional_metadata(
+                        self.request(Method::GET, "../props")?
+                            .query(&[("model", model), ("autoload", "false")]),
+                    )
+                    .await?;
+                let template = &props["chat_template_caps"];
+                if let Some((tools, calls)) = template["supports_tools"]
+                    .as_bool()
+                    .zip(template["supports_tool_calls"].as_bool())
+                {
+                    caps.attest_tools(tools && calls);
+                }
+                caps.adapter.model_context_window = props["default_generation_settings"]["n_ctx"]
+                    .as_u64()
+                    .filter(|limit| *limit > 0);
+                caps.adapter
+                    .set_reasoning_efforts(reasoning::reported_levels(
+                        &template["reasoning_effort_levels"],
+                    ));
+            }
+            Selection::Preset(LmStudio) => {
+                // https://lmstudio.ai/docs/developer/rest/list
+                if let Some(entry) = lm_studio["models"].as_array().and_then(|models| {
+                    models.iter().find(|entry| {
+                        entry["type"] == "llm"
+                            && (entry["key"] == model
+                                || entry["loaded_instances"]
+                                    .as_array()
+                                    .is_some_and(|instances| {
+                                        instances.iter().any(|instance| instance["id"] == model)
+                                    }))
+                    })
+                }) {
+                    caps.adapter.model_context_window = entry["max_context_length"]
+                        .as_u64()
+                        .filter(|limit| *limit > 0);
+                    if let Some(tools) = entry["capabilities"]["trained_for_tool_use"].as_bool() {
+                        caps.attest_tools(tools);
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     pub fn capabilities(&self, model: &str) -> Result<CompatibleCapabilities, EngineError> {
         self.validate_model_argument(model)?;
-        Ok(CompatibleCapabilities::text_tools(model))
+        let mut caps = CompatibleCapabilities::text_tools(model);
+        if self.selection == Selection::Preset(ChatCompletionsPreset::OpenAi) {
+            reasoning::openai_capabilities(&mut caps, model, false);
+            return Ok(caps);
+        }
+        use ChatCompletionsPreset::*;
+        use ReasoningEffort::*;
+        let (efforts, tools, context): (&[ReasoningEffort], bool, Option<u64>) =
+            match (self.selection, model) {
+                // https://api-docs.deepseek.com/api/create-chat-completion
+                (Selection::Preset(DeepSeek), "deepseek-flash" | "deepseek-v4-pro") => {
+                    (&[Off, Low, High, Max], false, Some(1_000_000))
+                }
+                // https://console.groq.com/docs/reasoning
+                (Selection::Preset(Groq), "openai/gpt-oss-20b" | "openai/gpt-oss-120b") => {
+                    (&[Low, Medium, High], true, Some(131_072))
+                }
+                (Selection::Preset(Groq), "qwen/qwen3.8-27b") => {
+                    (&[Off, Low, Medium, High], true, None)
+                }
+                (Selection::Preset(Groq), "meta-models/muse-spark-open") => {
+                    (&[Low, Medium, High, Xhigh], true, None)
+                }
+                (Selection::Preset(Groq), "llama-3.3-70b-versatile" | "llama-3.1-8b-instant") => {
+                    (&[], true, Some(131_072))
+                }
+                // https://docs.x.ai/developers/model-capabilities/text/reasoning
+                (Selection::Preset(Xai), "grok-4.7" | "grok-4.6") => {
+                    (&[Low, Medium, High, Xhigh], false, None)
+                }
+                (Selection::Preset(Xai), "grok-4.5") => (&[Low, Medium, High], false, None),
+                (Selection::Preset(Xai), "grok-4.3") => (&[Off, Low, Medium], false, None),
+                // https://docs.mistral.ai/inference/conversations/reasoning
+                (Selection::Preset(Mistral), "mistral-large-4" | "mistral-large-4-0") => {
+                    (&[Low, Medium, High], false, None)
+                }
+                (Selection::Preset(Mistral), "mistral-medium-3-5" | "mistral-small-2603") => {
+                    (&[Off, High], false, None)
+                }
+                (Selection::Preset(Mistral), "zai-glm-5-3" | "zai-glm-5-3-flash") => {
+                    (&[Low, High, Max], false, None)
+                }
+                _ => return Ok(caps),
+            };
+        caps.attest_tools(tools);
+        caps.adapter.set_reasoning_efforts(efforts.to_vec());
+        caps.adapter.model_context_window = context;
+        Ok(caps)
     }
 
     fn validate_model_argument(&self, model: &str) -> Result<(), EngineError> {
+        secret::check(model, self.token())?;
         if self.selection != Selection::Azure {
             return validate_model(model);
         }
@@ -527,8 +809,42 @@ impl Provider for OpenAiCompatible {
         ) {
             body["stream_options"] = json!({"include_usage":true});
         }
+        let effort = reasoning::for_model(&self.reasoning, &request.model);
         if preset == Some(ChatCompletionsPreset::DeepSeek) {
-            body["thinking"] = json!({"type":"disabled"});
+            body["thinking"] = json!({"type": if effort.is_some_and(|e| e != ReasoningEffort::Off) {
+                "enabled"
+            } else {
+                "disabled"
+            }});
+        }
+        if let Some(effort) = effort {
+            if !request.tools.is_empty()
+                && matches!(
+                    preset,
+                    Some(
+                        ChatCompletionsPreset::DeepSeek
+                            | ChatCompletionsPreset::Mistral
+                            | ChatCompletionsPreset::OpenRouter
+                            | ChatCompletionsPreset::Xai
+                    )
+                )
+                && effort != ReasoningEffort::Off
+            {
+                return Err(EngineError::new(
+                    "unsupported_capability",
+                    "This adapter cannot continue tool calls at the selected reasoning level.",
+                ));
+            }
+            if preset == Some(ChatCompletionsPreset::OpenRouter) {
+                body["reasoning"] = json!({"effort":effort.openai(),"exclude":true});
+            } else {
+                body["reasoning_effort"] = json!(effort.openai());
+            }
+        }
+        if preset == Some(ChatCompletionsPreset::OpenRouter)
+            && (effort.is_some() || !request.tools.is_empty())
+        {
+            body["provider"] = json!({"require_parameters":true});
         }
         if !request.tools.is_empty() {
             body["tools"] = request.tools.iter().map(|tool| json!({
@@ -564,12 +880,17 @@ impl Provider for OpenAiCompatible {
             ));
         }
         let mut stream = ChatStream::new(preset);
+        let mut output = Output::new(self.token());
         while let Some(chunk) = response.chunk().await.map_err(transport)? {
-            if stream.push(&chunk, emit)? {
+            if stream.push(&chunk, &mut |ModelDelta::Text(fragment)| {
+                output.text(fragment, emit)
+            })? {
                 break;
             }
         }
-        stream.finish()
+        let turn = stream.finish()?;
+        output.finish(&turn, emit)?;
+        Ok(turn)
     }
 }
 
@@ -578,6 +899,168 @@ mod tests {
     use super::*;
     use crate::vendor_fixture::{event, fixture, history, model, response};
     use std::io::Write;
+
+    #[tokio::test]
+    async fn profile_catalog_attests_levels_and_authenticated_streams_reject_reflected_credentials()
+    {
+        const CANARY: &str = "canary-secret-8bb5b0";
+        let listing = json!({"data":[
+            {"id":CANARY},
+            {"id":"reasoning-model","supported_parameters":["reasoning","tools"],"context_length":32768,
+                "reasoning":{"supported_efforts":["high","low"]}},
+            {"id":"plain","supported_parameters":["tools"]}
+        ]}).to_string();
+        let chunk = |delta: Value, finish: Option<&str>| {
+            event(json!({"choices":[{"index":0,"delta":delta,"finish_reason":finish}]}))
+        };
+        let terminal = "data: [DONE]\r\n\r\n";
+        let stream = |parts: &[&str]| {
+            let mut output = String::new();
+            for part in parts {
+                output.push_str(&chunk(json!({"content":part}), None));
+            }
+            output.push_str(&chunk(json!({}), Some("stop")));
+            output.push_str(terminal);
+            output
+        };
+        let (origin, server) = fixture(vec![
+            response("200 OK", "application/json", listing.clone()),
+            response("200 OK", "application/json", listing),
+            response("200 OK", "text/event-stream", stream(&["Answer."])),
+            response("200 OK", "text/event-stream", stream(&["Safe text. canary-", "secret-8bb5b0"])),
+            response("200 OK", "text/event-stream", stream(&["Safe text. canary-<thi", "nk>private</think>secret-8bb5b0"])),
+            response("200 OK", "text/event-stream", [
+                chunk(json!({"tool_calls":[{"index":0,"id":"call-1","type":"function",
+                    "function":{"name":"double","arguments":json!({"value":CANARY}).to_string()}}]}), None),
+                chunk(json!({}), Some("tool_calls")),
+                terminal.into(),
+            ].concat()),
+            response("429 Too Many Requests", "application/json", CANARY.into()),
+        ]);
+        let mut adapter =
+            OpenAiCompatible::for_preset(ChatCompletionsPreset::OpenRouter, None, Some(CANARY))
+                .unwrap();
+        adapter.base = Url::parse(&origin).unwrap();
+        let mut provider = crate::ConfiguredProvider::OpenAiCompatible(adapter);
+        let catalog = provider.discover_models().await.unwrap();
+        assert_eq!(
+            catalog
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            ["plain", "reasoning-model"]
+        );
+        assert!(catalog[0].1.model_tools_verified());
+        assert!(!catalog[1].1.model_tools_verified());
+        assert_eq!(catalog[1].1.context_window(), Some(32768));
+        assert_eq!(
+            catalog[1].1.reasoning_efforts(),
+            [ReasoningEffort::Low, ReasoningEffort::High]
+        );
+        provider
+            .configure_reasoning("reasoning-model", Some(ReasoningEffort::High))
+            .await
+            .unwrap();
+        let mut request = model("reasoning-model");
+        request.tools.clear();
+        let mut output = String::new();
+        provider
+            .adapter()
+            .stream(&request, &mut |ModelDelta::Text(fragment)| {
+                output.push_str(&fragment);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(output, "Answer.");
+        for request in [&request, &request, &model("plain")] {
+            let mut output = String::new();
+            let error = provider
+                .adapter()
+                .stream(request, &mut |ModelDelta::Text(fragment)| {
+                    output.push_str(&fragment);
+                    Ok(())
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "provider_protocol");
+            assert!(!output.contains(CANARY));
+            assert!(!error.message.contains(CANARY));
+        }
+        let error = provider
+            .adapter()
+            .stream(&request, &mut |_| Ok(()))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "provider_rate_limit");
+        assert!(!error.message.contains(CANARY));
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0].line, "GET /models HTTP/1.1");
+        assert_eq!(
+            requests[2].body["reasoning"],
+            json!({"effort":"high","exclude":true})
+        );
+        assert_eq!(requests[2].body["provider"]["require_parameters"], true);
+        assert!(requests
+            .iter()
+            .all(
+                |request| request.headers["authorization"] == format!("Bearer {CANARY}")
+                    && !request.body.to_string().contains(CANARY)
+            ));
+    }
+
+    #[tokio::test]
+    async fn llama_cpp_discovers_the_model_template_without_autoloading_and_forwards_effort() {
+        let properties = json!({
+            "chat_template_caps":{"supports_tools":true,"supports_tool_calls":true,
+                "reasoning_effort_levels":["low","high"]},
+            "default_generation_settings":{"n_ctx":8192}
+        });
+        let stream = event(
+            json!({"choices":[{"index":0,"delta":{"content":"Four."},"finish_reason":"stop"}]}),
+        ) + "data: [DONE]\r\n\r\n";
+        let (origin, server) = fixture(vec![
+            response(
+                "200 OK",
+                "application/json",
+                json!({"data":[{"id":"llama-local"}]}).to_string(),
+            ),
+            response("200 OK", "application/json", properties.to_string()),
+            response("200 OK", "application/json", properties.to_string()),
+            response("200 OK", "text/event-stream", stream),
+        ]);
+        let mut provider = crate::ConfiguredProvider::with_secret(
+            crate::ProviderKind::LlamaCpp,
+            Some(&format!("{origin}v1/")),
+            None,
+            None,
+        )
+        .unwrap();
+        let discovered = provider.discover_models().await.unwrap();
+        assert_eq!(discovered[0].0, "llama-local");
+        assert!(discovered[0].1.model_tools_verified());
+        assert_eq!(discovered[0].1.context_window(), Some(8192));
+        provider
+            .configure_reasoning("llama-local", Some(ReasoningEffort::High))
+            .await
+            .unwrap();
+        let mut output = String::new();
+        provider
+            .adapter()
+            .stream(&model("llama-local"), &mut |ModelDelta::Text(fragment)| {
+                output.push_str(&fragment);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(output, "Four.");
+        let requests = server.join().unwrap();
+        assert_eq!(
+            requests[1].line,
+            "GET /props?model=llama-local&autoload=false HTTP/1.1"
+        );
+        assert_eq!(requests[3].body["reasoning_effort"], "high");
+    }
 
     #[test]
     fn azure_configuration_pins_the_header_to_one_resource_origin() {

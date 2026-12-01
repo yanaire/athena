@@ -203,3 +203,54 @@ async fn retries_busy_before_stream_and_sanitizes_status_errors() {
     );
     assert_eq!(server.join().unwrap().len(), 4);
 }
+
+#[tokio::test]
+async fn forwards_only_an_attested_ollama_reasoning_level() {
+    use athena_providers::{ConfiguredProvider, ReasoningEffort};
+
+    let show = (
+        "200 OK",
+        "",
+        r#"{"capabilities":["completion","thinking"],"thinking":{"values":["low","medium","high"],"default":"medium"}}"#,
+    );
+    let (provider, server) = fixture(vec![
+        show,
+        show,
+        show,
+        (
+            "200 OK",
+            "",
+            r#"{"done":true,"message":{"role":"assistant","thinking":"private","content":"four"}}"#,
+        ),
+    ]);
+    let mut configured = ConfiguredProvider::Ollama(provider);
+    assert_eq!(
+        configured
+            .configure_reasoning("chosen", Some(ReasoningEffort::Max))
+            .await
+            .unwrap_err()
+            .code,
+        "unsupported_reasoning_effort"
+    );
+    configured
+        .configure_reasoning("chosen", Some(ReasoningEffort::High))
+        .await
+        .unwrap();
+    let request = ModelRequest {
+        model: "chosen".into(),
+        messages: vec![Message::text(Role::User, "Twice two?")],
+        tools: vec![],
+    };
+    let mut output = String::new();
+    configured
+        .adapter()
+        .stream(&request, &mut |athena_core::ModelDelta::Text(text)| {
+            output.push_str(&text);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(output, "four");
+    let requests = server.join().unwrap();
+    assert_eq!(requests[3].1["think"], "high");
+}

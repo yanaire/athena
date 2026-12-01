@@ -102,3 +102,56 @@ async fn live_desktop_model_discovery_and_stream() {
         "Expected the requested word"
     );
 }
+
+#[test]
+fn profile_secrets_preserve_the_same_destination_and_authentication_rules() {
+    use athena_providers::ProviderKind;
+
+    for &kind in ProviderKind::ALL {
+        assert_eq!(kind.id().parse::<ProviderKind>().unwrap(), kind);
+        if let Some(origin) = kind.official_origin() {
+            assert!(origin.starts_with("https://"));
+            ConfiguredProvider::validate_profile(kind, None, None, false).unwrap();
+            assert_eq!(
+                ConfiguredProvider::with_secret(kind, None, None, None)
+                    .err()
+                    .unwrap()
+                    .code,
+                "invalid_credentials"
+            );
+            let provider =
+                ConfiguredProvider::with_secret(kind, None, Some("synthetic-value"), None).unwrap();
+            assert_eq!(provider.adapter().id(), kind.id());
+            assert_eq!(
+                ConfiguredProvider::with_secret(
+                    kind,
+                    Some("http://127.0.0.1:9"),
+                    Some("synthetic-value"),
+                    None
+                )
+                .err()
+                .unwrap()
+                .code,
+                "invalid_endpoint"
+            );
+        }
+    }
+    let generic = ProviderKind::OpenAiCompatible;
+    let endpoint = Some("https://one.example.test/v1");
+    let matching_origin = Some("https://one.example.test");
+    ConfiguredProvider::validate_profile(generic, endpoint, matching_origin, true).unwrap();
+    assert_eq!(
+        ConfiguredProvider::with_secret(
+            generic,
+            endpoint,
+            Some("synthetic-value"),
+            Some("https://two.example.test")
+        )
+        .err()
+        .unwrap()
+        .code,
+        "credential_origin_mismatch"
+    );
+    assert!(ConfiguredProvider::with_secret(ProviderKind::LmStudio, None, None, None).is_ok());
+    assert!(ConfiguredProvider::new(ProviderKind::LmStudio, None, None, None).is_err());
+}

@@ -7,8 +7,10 @@ mod gemini;
 mod mistral;
 mod ollama;
 mod openai_compatible;
+mod reasoning;
 mod responses;
 mod retry;
+mod secret;
 mod sse;
 mod stream;
 mod vendor;
@@ -23,3 +25,5 @@ pub use openai_compatible::{
     BoundBearer, ChatCompletionsPreset, CompatibleCapabilities, OpenAiCompatible,
 };
 pub use responses::OpenAiResponses;
+
+pub use reasoning::ReasoningEffort;

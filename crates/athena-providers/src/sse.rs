@@ -158,11 +158,14 @@ impl Events {
             return Ok(());
         }
         let frame: Frame = serde_json::from_slice(data).map_err(|_| protocol())?;
-        if frame.error.is_some() {
-            return Err(EngineError::new(
-                "provider_stream_error",
-                "Chat Completions reported an inference error",
-            ));
+        if let Some(error) = frame.error {
+            let code = match error["code"].as_u64() {
+                Some(429) => Some("rate_limit_exceeded"),
+                Some(401 | 403) => Some("invalid_api_key"),
+                Some(500..=599) => Some("server_error"),
+                _ => error["code"].as_str().or_else(|| error["type"].as_str()),
+            };
+            return Err(crate::vendor::stream_error(code));
         }
         let usage = match (frame.usage, frame.x_groq) {
             (None, Some(metadata)) if self.preset == Some(ChatCompletionsPreset::Groq) => {

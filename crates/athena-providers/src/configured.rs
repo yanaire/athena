@@ -1,12 +1,12 @@
 //! Shared host-side provider selection. API keys are resolved only by a trusted caller.
 use crate::{
     Anthropic, BoundBearer, ChatCompletionsPreset, CompatibleCapabilities, Gemini,
-    ModelCapabilities, Ollama, OpenAiCompatible, OpenAiResponses,
+    ModelCapabilities, Ollama, OpenAiCompatible, OpenAiResponses, ReasoningEffort,
 };
 use athena_core::{EngineError, Provider};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::str::FromStr;
+use std::{borrow::Cow, str::FromStr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderKind {
@@ -28,6 +28,24 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
+    pub const ALL: &'static [Self] = &[
+        Self::Ollama,
+        Self::OpenAiCompatible,
+        Self::OpenAiChatCompletions,
+        Self::OpenAiResponses,
+        Self::Azure,
+        Self::OpenRouter,
+        Self::DeepSeek,
+        Self::Xai,
+        Self::Groq,
+        Self::Mistral,
+        Self::LlamaCpp,
+        Self::LmStudio,
+        Self::MlxLm,
+        Self::Anthropic,
+        Self::Gemini,
+    ];
+
     pub const NAMES: &'static [&'static str] = &[
         "ollama",
         "openai-compatible",
@@ -47,6 +65,58 @@ impl ProviderKind {
         "anthropic",
         "gemini",
     ];
+
+    pub fn id(self) -> &'static str {
+        match self.chat_preset() {
+            Some(preset) => preset.id(),
+            None => match self {
+                Self::Ollama => "ollama",
+                Self::OpenAiCompatible => "openai-compatible",
+                Self::OpenAiResponses => "openai-responses",
+                Self::Azure => "azure",
+                Self::Anthropic => "anthropic",
+                Self::Gemini => "gemini",
+                _ => unreachable!(),
+            },
+        }
+    }
+
+    pub fn official_origin(self) -> Option<&'static str> {
+        let base = match self {
+            Self::Anthropic => crate::anthropic::ORIGIN,
+            Self::Gemini => crate::gemini::ORIGIN,
+            Self::OpenAiResponses => crate::responses::ORIGIN,
+            kind => kind.chat_preset()?.official_base()?,
+        };
+        let authority_end = base["https://".len()..]
+            .find('/')
+            .map_or(base.len(), |index| index + "https://".len());
+        Some(&base[..authority_end])
+    }
+
+    pub fn default_endpoint(self) -> Option<&'static str> {
+        match self {
+            Self::Ollama => Some("http://127.0.0.1:11434"),
+            Self::LlamaCpp | Self::MlxLm => Some("http://127.0.0.1:8080/v1"),
+            Self::LmStudio => Some("http://127.0.0.1:1234/v1"),
+            _ => None,
+        }
+    }
+
+    fn chat_preset(self) -> Option<ChatCompletionsPreset> {
+        Some(match self {
+            Self::OpenAiChatCompletions => ChatCompletionsPreset::OpenAi,
+            Self::OpenRouter => ChatCompletionsPreset::OpenRouter,
+            Self::DeepSeek => ChatCompletionsPreset::DeepSeek,
+            Self::Xai => ChatCompletionsPreset::Xai,
+            Self::Groq => ChatCompletionsPreset::Groq,
+            Self::Mistral => ChatCompletionsPreset::Mistral,
+            Self::LlamaCpp => ChatCompletionsPreset::LlamaCpp,
+            Self::LmStudio => ChatCompletionsPreset::LmStudio,
+            Self::MlxLm => ChatCompletionsPreset::MlxLm,
+            _ => return None,
+        })
+    }
 }
 
 impl FromStr for ProviderKind {
@@ -99,8 +169,38 @@ impl ProviderCapabilities {
             Self::Compatible(c) => c.model_capabilities_verified && c.adapter.tools,
         }
     }
+
+    pub fn model_structured_output_verified(&self) -> bool {
+        match self {
+            Self::Ollama(c) => c.structured_output,
+            Self::Compatible(c) => c.model_capabilities_verified && c.adapter.structured_output,
+        }
+    }
+
+    pub fn model_image_input_verified(&self) -> bool {
+        match self {
+            Self::Ollama(c) => c.image_input,
+            Self::Compatible(c) => c.model_capabilities_verified && c.adapter.image_input,
+        }
+    }
+
+    pub fn context_window(&self) -> Option<u64> {
+        self.model().model_context_window
+    }
+
+    pub fn reasoning_efforts(&self) -> &[ReasoningEffort] {
+        &self.model().reasoning_efforts
+    }
+
+    fn model(&self) -> &ModelCapabilities {
+        match self {
+            Self::Ollama(c) => c,
+            Self::Compatible(c) => &c.adapter,
+        }
+    }
 }
 
+#[derive(Clone)]
 pub enum ConfiguredProvider {
     Ollama(Ollama),
     OpenAiCompatible(OpenAiCompatible),
@@ -116,7 +216,62 @@ impl ConfiguredProvider {
         api_key_env: Option<&str>,
         api_key_origin: Option<&str>,
     ) -> Result<Self, EngineError> {
-        let compatible = |preset: ChatCompletionsPreset| {
+        Self::build(
+            kind,
+            endpoint,
+            api_key_env.map(Credential::Environment),
+            api_key_origin,
+        )
+    }
+
+    pub fn with_secret(
+        kind: ProviderKind,
+        endpoint: Option<&str>,
+        api_key: Option<&str>,
+        api_key_origin: Option<&str>,
+    ) -> Result<Self, EngineError> {
+        Self::build(
+            kind,
+            endpoint.or(kind.default_endpoint()),
+            api_key.map(Credential::Secret),
+            api_key_origin,
+        )
+    }
+
+    /// Validates the destination and credential binding without a secret or any network request.
+    pub fn validate_profile(
+        kind: ProviderKind,
+        endpoint: Option<&str>,
+        api_key_origin: Option<&str>,
+        authenticated: bool,
+    ) -> Result<(), EngineError> {
+        let requires_key = kind.official_origin().is_some() || kind == ProviderKind::Azure;
+        Self::with_secret(
+            kind,
+            endpoint,
+            (authenticated || requires_key).then_some("profile-validation-placeholder"),
+            api_key_origin,
+        )
+        .map(drop)
+    }
+
+    fn build(
+        kind: ProviderKind,
+        endpoint: Option<&str>,
+        credential: Option<Credential<'_>>,
+        api_key_origin: Option<&str>,
+    ) -> Result<Self, EngineError> {
+        let require_key = || {
+            credential
+                .ok_or_else(|| {
+                    EngineError::new(
+                        "invalid_credentials",
+                        "This provider requires an explicit API key.",
+                    )
+                })?
+                .read()
+        };
+        if let Some(preset) = kind.chat_preset() {
             let key = if preset.official_base().is_some() {
                 if endpoint.is_some() || api_key_origin.is_some() {
                     return Err(EngineError::new(
@@ -124,14 +279,9 @@ impl ConfiguredProvider {
                         "This provider uses its fixed official HTTPS API base",
                     ));
                 }
-                Some(read_key(api_key_env.ok_or_else(|| {
-                    EngineError::new(
-                        "invalid_credentials",
-                        "Specify the name of the host environment variable holding this provider’s API key",
-                    )
-                })?)?)
+                Some(require_key()?)
             } else {
-                if api_key_env.is_some() || api_key_origin.is_some() {
+                if credential.is_some() || api_key_origin.is_some() {
                     return Err(EngineError::new(
                         "invalid_credentials",
                         "Local Chat Completions providers use unauthenticated loopback HTTP",
@@ -139,40 +289,35 @@ impl ConfiguredProvider {
                 }
                 None
             };
-            OpenAiCompatible::for_preset(preset, endpoint, key.as_deref())
-                .map(Self::OpenAiCompatible)
-        };
+            return OpenAiCompatible::for_preset(preset, endpoint, key.as_deref())
+                .map(Self::OpenAiCompatible);
+        }
         match kind {
             ProviderKind::Ollama => {
-                if api_key_env.is_some() || api_key_origin.is_some() {
+                if credential.is_some() || api_key_origin.is_some() {
                     return Err(EngineError::new(
                         "invalid_credentials",
                         "The Ollama provider uses local unauthenticated HTTP",
                     ));
                 }
-                Ok(Self::Ollama(Ollama::new(
-                    endpoint.unwrap_or("http://127.0.0.1:11434"),
-                )?))
+                Ollama::new(endpoint.unwrap_or("http://127.0.0.1:11434")).map(Self::Ollama)
             }
             ProviderKind::OpenAiCompatible => {
                 let endpoint = endpoint.ok_or_else(|| {
                     EngineError::new("invalid_endpoint", "Specify the Chat Completions API base")
                 })?;
-                if api_key_env.is_some() != api_key_origin.is_some() {
+                if credential.is_some() != api_key_origin.is_some() {
                     return Err(EngineError::new(
                         "invalid_credentials",
-                        "Specify both the key variable name and its authorized HTTPS origin.",
+                        "Authorize the HTTPS origin for the supplied API key.",
                     ));
                 }
-                let token = api_key_env.map(read_key).transpose()?;
+                let token = credential.map(Credential::read).transpose()?;
                 let bearer = api_key_origin
                     .zip(token.as_deref())
                     .map(|(origin, token)| BoundBearer { origin, token });
-                Ok(Self::OpenAiCompatible(OpenAiCompatible::new(
-                    endpoint, bearer,
-                )?))
+                OpenAiCompatible::new(endpoint, bearer).map(Self::OpenAiCompatible)
             }
-            ProviderKind::OpenAiChatCompletions => compatible(ChatCompletionsPreset::OpenAi),
             ProviderKind::Azure => {
                 let endpoint = endpoint.ok_or_else(|| {
                     EngineError::new(
@@ -180,23 +325,15 @@ impl ConfiguredProvider {
                         "Specify the Azure resource origin or /openai/v1 base",
                     )
                 })?;
-                let Some((key_env, origin)) = api_key_env.zip(api_key_origin) else {
-                    return Err(EngineError::new(
+                let origin = api_key_origin.ok_or_else(|| {
+                    EngineError::new(
                         "invalid_credentials",
-                        "Specify the Azure resource key variable and its authorized HTTPS origin",
-                    ));
-                };
-                OpenAiCompatible::for_azure(endpoint, origin, &read_key(key_env)?)
+                        "Authorize the HTTPS origin for the Azure resource API key",
+                    )
+                })?;
+                OpenAiCompatible::for_azure(endpoint, origin, &require_key()?)
                     .map(Self::OpenAiCompatible)
             }
-            ProviderKind::OpenRouter => compatible(ChatCompletionsPreset::OpenRouter),
-            ProviderKind::DeepSeek => compatible(ChatCompletionsPreset::DeepSeek),
-            ProviderKind::Xai => compatible(ChatCompletionsPreset::Xai),
-            ProviderKind::Groq => compatible(ChatCompletionsPreset::Groq),
-            ProviderKind::Mistral => compatible(ChatCompletionsPreset::Mistral),
-            ProviderKind::LlamaCpp => compatible(ChatCompletionsPreset::LlamaCpp),
-            ProviderKind::LmStudio => compatible(ChatCompletionsPreset::LmStudio),
-            ProviderKind::MlxLm => compatible(ChatCompletionsPreset::MlxLm),
             ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::OpenAiResponses => {
                 if endpoint.is_some() || api_key_origin.is_some() {
                     return Err(EngineError::new(
@@ -204,12 +341,7 @@ impl ConfiguredProvider {
                         "This provider's API key is bound to its built-in official origin.",
                     ));
                 }
-                let key = read_key(api_key_env.ok_or_else(|| {
-                    EngineError::new(
-                        "invalid_credentials",
-                        "Specify the name of the host environment variable holding this provider’s API key.",
-                    )
-                })?)?;
+                let key = require_key()?;
                 match kind {
                     ProviderKind::Anthropic => Anthropic::new(&key).map(Self::Anthropic),
                     ProviderKind::Gemini => Gemini::new(&key).map(Self::Gemini),
@@ -219,6 +351,7 @@ impl ConfiguredProvider {
                     _ => unreachable!(),
                 }
             }
+            _ => unreachable!(),
         }
     }
 
@@ -229,6 +362,21 @@ impl ConfiguredProvider {
             Self::OpenAiResponses(provider) => provider,
             Self::Anthropic(provider) => provider,
             Self::Gemini(provider) => provider,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Credential<'a> {
+    Environment(&'a str),
+    Secret(&'a str),
+}
+
+impl<'a> Credential<'a> {
+    fn read(self) -> Result<Cow<'a, str>, EngineError> {
+        match self {
+            Self::Environment(name) => read_key(name).map(Cow::Owned),
+            Self::Secret(key) => Ok(Cow::Borrowed(key)),
         }
     }
 }
@@ -272,6 +420,82 @@ impl ConfiguredProvider {
             Self::Anthropic(p) => p.capabilities(model).map(ProviderCapabilities::Compatible),
             Self::Gemini(p) => p.capabilities(model).map(ProviderCapabilities::Compatible),
         }
+    }
+
+    /// Read one catalog and include its model-specific signals where available.
+    pub async fn discover_models(
+        &self,
+    ) -> Result<Vec<(String, ProviderCapabilities)>, EngineError> {
+        let entries = match self {
+            Self::OpenAiCompatible(p) => p.discover_models().await?,
+            Self::Anthropic(p) => p.discover_models().await?,
+            Self::Gemini(p) => p.discover_models().await?,
+            Self::Ollama(_) | Self::OpenAiResponses(_) => {
+                let mut models = self.models().await?;
+                models.sort_unstable();
+                models.dedup();
+                let mut entries = Vec::with_capacity(models.len());
+                for model in models {
+                    match self.capabilities(&model).await {
+                        Ok(caps) => entries.push((model, caps)),
+                        Err(error)
+                            if matches!(
+                                error.code,
+                                "invalid_model" | "unsupported_model" | "provider_not_found"
+                            ) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                return Ok(entries);
+            }
+        };
+        Ok(entries
+            .into_iter()
+            .map(|(model, caps)| (model, ProviderCapabilities::Compatible(caps)))
+            .collect())
+    }
+
+    pub async fn negotiated_capabilities(
+        &self,
+        model: &str,
+    ) -> Result<ProviderCapabilities, EngineError> {
+        match self {
+            Self::Ollama(_) | Self::OpenAiResponses(_) => self.capabilities(model).await,
+            Self::OpenAiCompatible(p) => p
+                .negotiated_capabilities(model)
+                .await
+                .map(ProviderCapabilities::Compatible),
+            Self::Anthropic(p) => p
+                .negotiated_capabilities(model)
+                .await
+                .map(ProviderCapabilities::Compatible),
+            Self::Gemini(p) => p
+                .negotiated_capabilities(model)
+                .await
+                .map(ProviderCapabilities::Compatible),
+        }
+    }
+
+    pub async fn configure_reasoning(
+        &mut self,
+        model: &str,
+        effort: Option<ReasoningEffort>,
+    ) -> Result<(), EngineError> {
+        if let Some(effort) = effort {
+            let capabilities = self.negotiated_capabilities(model).await?;
+            if !capabilities.reasoning_efforts().contains(&effort) {
+                return Err(crate::reasoning::unsupported());
+            }
+        }
+        let setting = effort.map(|effort| (model.to_owned(), effort));
+        match self {
+            Self::Ollama(p) => p.reasoning = setting,
+            Self::OpenAiCompatible(p) => p.reasoning = setting,
+            Self::OpenAiResponses(p) => p.reasoning = setting,
+            Self::Anthropic(p) => p.reasoning = setting,
+            Self::Gemini(p) => p.reasoning = setting,
+        }
+        Ok(())
     }
 
     /// A non-secret selection namespace. Changing a host-controlled destination
