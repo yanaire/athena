@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveDesktopPlatform } from './desktop-platform.mjs';
 
@@ -12,7 +12,7 @@ const directory = process.env.ATHENA_RELEASE_EVIDENCE;
 assert.ok(directory, 'ATHENA_RELEASE_EVIDENCE is required.');
 const mac = platform.platform === 'darwin';
 const version = JSON.parse(await readFile('src-tauri/tauri.conf.json', 'utf8')).version;
-assert.equal(version, '0.0.1');
+assert.match(version, /^\d+\.\d+\.\d+$/);
 const bundles = join('src-tauri', 'target', platform.target, 'release', 'bundle');
 const source = join(bundles, mac ? 'dmg' : 'nsis');
 const names = (await readdir(source)).filter(name => mac
@@ -31,7 +31,9 @@ if (mac) {
   const info = spawnSync('/usr/bin/codesign', ['-dvv', app], { encoding: 'utf8' });
   assert.equal(info.status, 0, 'Could not inspect the verified app signature.');
   const stapled = spawnSync('/usr/bin/xcrun', ['stapler', 'validate', dest], { timeout: 30_000 }).status === 0;
-  signing = { appSignature: /Signature=adhoc/.test(info.stderr) ? 'ad hoc' : 'signed',
+  const appSignature = /Signature=adhoc/.test(info.stderr) ? 'ad hoc'
+    : /^Authority=Developer ID Application:/m.test(info.stderr) ? 'Developer ID' : 'other';
+  signing = { appSignature,
     notarization: stapled ? 'stapled ticket verified on DMG' : 'no verified stapled ticket on DMG' };
 } else {
   const status = execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command',
@@ -49,4 +51,5 @@ const receipt = {
   acceptance: 'Installed app and native WebView restarts with an isolated loopback catalog'
 };
 await writeFile(join(directory, 'installer.json'), JSON.stringify(receipt, null, 2) + '\n');
+if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `version=${version}\n`);
 console.log(JSON.stringify(receipt));
