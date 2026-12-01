@@ -10,7 +10,7 @@
 
 Athena réunit les échanges avec les modèles, les Research Bots, les projets et les résultats dans une application de bureau. Les onglets **Team**, **Flow**, **Results** et **Tools** du Research Inspector permettent de suivre les tâches déléguées, de consulter leur exécution et de télécharger les résultats. Les modèles, extensions, connexions MCP, compétences et appareils se gèrent dans l’espace de travail et dans Settings. Avec un modèle distant, les données nécessaires à l’inférence sont envoyées à son fournisseur.
 
-## Athena en action
+## Démonstration dans le navigateur
 
 ![Athena traite un fichier CSV et un fichier de circuit, puis affiche le déroulement du travail et les résultats enregistrés.](ui-evidence/recordings/athena-live-workflow.gif)
 
@@ -19,6 +19,8 @@ Capture du serveur Athena en fonctionnement sous Linux, avec l’interface ouver
 ## Démarrage rapide
 
 La **version de prévisualisation Athena v0.2.0 destinée aux développeurs** est en préparation. La version v0.0.1 contient des archives de code source. Les installeurs de bureau et les canaux de distribution ci-dessous sont en attente de publication. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Compte rendu de validation](docs/integration/unified-engineering-release-acceptance.md)
+
+La version candidate M7 en Rust natif se compile séparément sur Apple Silicon et Windows x64 avec `npm run desktop:build:native`. La publication exige de vérifier les fournisseurs, la migration de l’espace de travail, l’installation et les conditions de redistribution. [État et compilation de M7](docs/native-engine/m7-cutover.md)
 
 Pour essayer cette version sous macOS ou Linux, utilisez Node.js 24.22.3, Python 3 et un serveur compatible OpenAI qui accepte les réponses en streaming et les appels d’outils. Remplacez l’adresse et l’identifiant du modèle par ceux de votre serveur.
 

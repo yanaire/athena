@@ -10,7 +10,7 @@
 
 Athena reúne el chat con modelos, los Research Bots, los proyectos y los resultados de investigación en una aplicación de escritorio. En **Team**, **Flow**, **Results** y **Tools** del Research Inspector puedes seguir las tareas delegadas, consultar su ejecución y descargar los resultados. Los modelos, complementos, conexiones MCP, habilidades y dispositivos se gestionan desde el espacio de trabajo y Settings. Si utilizas un modelo remoto, los datos necesarios para la inferencia se envían a su proveedor.
 
-## Athena en funcionamiento
+## Demostración en el navegador
 
 ![Athena recibe un CSV y un archivo de circuito, hace los cálculos y muestra el flujo de trabajo y los resultados guardados.](ui-evidence/recordings/athena-live-workflow.gif)
 
@@ -19,6 +19,8 @@ Grabado con el servidor de Athena en Linux y la interfaz abierta en un navegador
 ## Inicio rápido
 
 La **versión preliminar para desarrolladores de Athena v0.2.0** está en preparación. v0.0.1 ofrece archivos de código fuente. Los instaladores de escritorio y los canales de distribución indicados abajo están pendientes de publicación. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Registro de aceptación](docs/integration/unified-engineering-release-acceptance.md)
+
+La compilación candidata de M7 con Rust nativo se genera por separado en Apple Silicon y Windows x64 con `npm run desktop:build:native`. La publicación requiere validar los proveedores, la migración del espacio de trabajo, la instalación y las condiciones de redistribución. [Estado y compilación de M7](docs/native-engine/m7-cutover.md)
 
 Para probar este código en macOS o Linux, utiliza Node.js 24.22.3, Python 3 y un servidor compatible con OpenAI que admita respuestas en streaming y llamadas a herramientas. Sustituye la dirección y el identificador del modelo por los de tu servidor.
 

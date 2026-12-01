@@ -15,14 +15,45 @@ const exec = promisify(execFile);
 const { platform, arch } = resolveDesktopPlatform();
 const macOS = platform === 'darwin';
 const [bundle, ...extra] = process.argv.slice(2);
-const sampleIdle = extra.length === 1 && extra[0] === '--idle-rss' && macOS;
-assert.ok(bundle && (extra.length === 0 || sampleIdle), 'Usage: node scripts/smoke-installed-desktop.mjs <installed bundle> [--idle-rss (macOS)]');
+const sampleIdle = extra.includes('--idle-rss') && macOS;
+const nativeOnly = extra.includes('--native-only');
+assert.ok(bundle && extra.length === Number(sampleIdle) + Number(nativeOnly),
+  'Usage: node scripts/smoke-installed-desktop.mjs <installed bundle> [--native-only] [--idle-rss (macOS)]');
 // Tauri rejects executable paths containing symlink components on macOS.
 const installation = macOS ? await realpath(bundle) : bundle;
 const application = resolve(installation, macOS ? 'Contents/MacOS/athena-desktop' : 'athena-desktop.exe');
 assert.ok(existsSync(application), 'The installed desktop executable is missing.');
 
 const powershell = command => exec('pwsh', ['-NoProfile', '-NonInteractive', '-Command', command], { timeout: 8000 });
+
+async function verifyNativeProcessTree(pid) {
+  let processes;
+  if (macOS) {
+    const { stdout } = await exec('/bin/ps', ['-axww', '-o', 'pid=,ppid=,comm='], { timeout: 8000 });
+    processes = stdout.split('\n').map(line => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean)
+      .map(([, id, parent, name]) => ({ id: Number(id), parent: Number(parent), name: basename(name) }));
+  } else {
+    const { stdout } = await powershell(`
+      $processes = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name -ErrorAction Stop |
+        Select-Object @{n='id';e={$_.ProcessId}}, @{n='parent';e={$_.ParentProcessId}}, @{n='name';e={$_.Name}})
+      ConvertTo-Json -InputObject $processes -Compress
+    `);
+    processes = JSON.parse(stdout);
+  }
+  const target = processes.find(process => process.id === pid);
+  assert.equal(target?.name, macOS ? 'athena-desktop' : 'athena-desktop.exe', 'Expected the launched desktop process.');
+  const subtree = [target];
+  const seen = new Set([pid]);
+  for (const parent of subtree) {
+    for (const child of processes.filter(process => process.parent === parent.id && !seen.has(process.id))) {
+      seen.add(child.id);
+      subtree.push(child);
+    }
+  }
+  for (const { name } of subtree) assert.doesNotMatch(name, /^(?:athena-node|node)(?:\.exe)?$/i);
+  console.log(JSON.stringify({ nativeProcessTree: subtree }));
+}
+
 async function probe(pid) {
   if (!macOS) {
     const { stdout } = await powershell(`
@@ -109,7 +140,8 @@ async function verifyNativeLaunch(home, database, launch, endpoint, witness) {
   try {
     child = spawn(application, [], {
       cwd: home, stdio: ['ignore', 'ignore', 'inherit'],
-      env: { ...isolatedRuntimeEnvironment(home), ...(!macOS && webViewTestEnvironment(profile)), ATHENA_DESKTOP_ENGINE: 'native',
+      env: { ...isolatedRuntimeEnvironment(home), ...(!macOS && webViewTestEnvironment(profile)),
+        ...(!nativeOnly && { ATHENA_DESKTOP_ENGINE: 'native' }),
         ATHENA_NATIVE_DATA_DIR: database, ATHENA_OLLAMA_ENDPOINT: endpoint },
     });
     child.once('error', error => { launchError = error; });
@@ -128,6 +160,7 @@ async function verifyNativeLaunch(home, database, launch, endpoint, witness) {
     if (launch === 2 && process.env.ATHENA_RELEASE_EVIDENCE) {
       await captureInstalledWindow(child.pid, process.env.ATHENA_RELEASE_EVIDENCE);
     }
+    if (nativeOnly) await verifyNativeProcessTree(child.pid);
     await recordIdle('native', launch, child.pid);
     await closeWindow(child.pid);
     assert.deepEqual(await waitFor(() => stopped, 18000, 'native host shutdown'), { code: 0, signal: null });
@@ -159,8 +192,7 @@ let desktop;
 let exit;
 let launchError;
 let sidecarPid;
-try {
-  await mkdir(join(home, 'Downloads'));
+async function verifyLegacyLaunch() {
   desktop = spawn(application, [], { cwd: home, stdio: ['ignore', 'ignore', 'inherit'],
     env: { ...isolatedRuntimeEnvironment(home), ATHENA_DATA_DIR: workspace } });
   desktop.once('error', error => { launchError = error; });
@@ -186,10 +218,15 @@ try {
   assert.deepEqual(closed, { code: 0, signal: null }, 'Installed desktop quit with an error.');
   await waitFor(() => !alive(sidecarPid), 10000, 'the installed desktop sidecar to stop');
   console.log(`Installed desktop startup and shutdown verified (${platform} ${arch}, ${macOS ? ready.webview : `WebView2 ${ready.webview}`}).`);
+}
+
+try {
+  await mkdir(join(home, 'Downloads'));
+  if (!nativeOnly) await verifyLegacyLaunch();
   const nativeData = join(home, 'native workspace');
   await runNativeRestartPair((launch, endpoint, witness) =>
     verifyNativeLaunch(home, nativeData, launch, endpoint, witness));
-  console.log(`Installed opt-in native WebView negotiated its Rust host, queried a loopback catalog, reopened its private SQLite database and quit cleanly twice (${platform} ${arch}).`);
+  console.log(`Installed ${nativeOnly ? 'native-only' : 'opt-in native'} WebView negotiated its Rust host, queried a loopback catalog, reopened its private SQLite database and quit cleanly twice (${platform} ${arch}).`);
 } finally {
   if (desktop?.pid && !exit) {
     desktop.kill('SIGKILL');

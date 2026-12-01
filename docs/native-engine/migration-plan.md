@@ -31,9 +31,11 @@ athena-native migration snapshot --source "$legacy_dir/workspace.sqlite" \
   --destination "$staging_dir/workspace.backup.sqlite"
 athena-native migration validate --snapshot "$staging_dir/workspace.backup.sqlite" \
   --sha256 "$recorded_sha256"
+athena-native migration plan --snapshot "$staging_dir/workspace.backup.sqlite" \
+  --sha256 "$recorded_sha256"
 ```
 
-The command captures one committed SQLite view, including WAL changes from an active writer. It accepts the original workspace layout at `de1b590` and the subsequent layout with the `records_project_kind` lookup index. The captured file retains its original indexes. Before publishing a standalone database, the command checks row counts and compares SQLite's resolved schema with the selected legacy layout. It checks column types and nullability, primary and unique keys, foreign-key mappings and actions, and index columns, order and collation. Validation also checks the file digest, integrity and foreign keys. This step covers `workspace.sqlite` only. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
+The snapshot captures one committed SQLite view, including WAL changes from an active writer. It accepts the original workspace layout at `de1b590` and the subsequent layout with the `records_project_kind` lookup index. The captured file retains its original indexes. Before publishing a standalone database, the command checks row counts and compares SQLite's resolved schema with the selected legacy layout. It checks column types and nullability, primary and unique keys, foreign-key mappings and actions, and index columns, order and collation. Validation also checks the file digest, integrity and foreign keys. The plan command revalidates the receipt and reports counts for projects, sessions, artifact records and other records without opening a destination database or displaying private records. The count includes all legacy artifact records. The selected analysis import below checks individual eligibility and file bytes. The Pi session trees, files referenced by the workspace and other databases require their own coordinated backup before an import or rollback.
 
 ### Import selected analysis results
 

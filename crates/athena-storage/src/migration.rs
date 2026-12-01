@@ -56,6 +56,14 @@ pub struct Receipt {
     schema: Schema,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    snapshot: Receipt,
+    artifact_records: i64,
+    other_records: i64,
+}
+
 /// Capture one consistent, committed snapshot into a fresh private destination.
 pub fn snapshot(source: &Path, destination: &Path) -> Result<Receipt> {
     let source = sqlite_file(source)?;
@@ -192,6 +200,33 @@ impl SourceGuard {
 
 /// Check a standalone copy without editing it. Supply the hash from its snapshot receipt.
 pub fn validate(path: &Path, expected_sha256: &str) -> Result<Receipt> {
+    verified_snapshot(path, expected_sha256, |_, receipt| Ok(receipt))
+}
+
+/// Count records in a verified standalone snapshot without opening a native store
+/// or exposing record bodies. Artifact counts describe inventory, not eligibility.
+pub fn plan(path: &Path, expected_sha256: &str) -> Result<Plan> {
+    verified_snapshot(path, expected_sha256, |db, receipt| {
+        let artifact_records = db
+            .query_row(
+                "SELECT COUNT(*) FROM records WHERE kind = 'artifact'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        Ok(Plan {
+            other_records: receipt.schema.counts["records"] - artifact_records,
+            artifact_records,
+            snapshot: receipt,
+        })
+    })
+}
+
+fn verified_snapshot<T>(
+    path: &Path,
+    expected_sha256: &str,
+    read: impl FnOnce(&Connection, Receipt) -> Result<T>,
+) -> Result<T> {
     if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(EngineError::new(
@@ -199,14 +234,15 @@ pub fn validate(path: &Path, expected_sha256: &str) -> Result<Receipt> {
             "Expected the 64-digit SHA-256 from the snapshot receipt.",
         ));
     }
-    let receipt = inspect_snapshot(path)?;
-    if !receipt.sha256.eq_ignore_ascii_case(expected_sha256) {
-        return Err(EngineError::new(
-            "snapshot_digest_mismatch",
-            "Snapshot bytes differ from the recorded SHA-256.",
-        ));
-    }
-    Ok(receipt)
+    inspect_snapshot_with(path, |db, receipt| {
+        if !receipt.sha256.eq_ignore_ascii_case(expected_sha256) {
+            return Err(EngineError::new(
+                "snapshot_digest_mismatch",
+                "Snapshot bytes differ from the recorded SHA-256.",
+            ));
+        }
+        read(db, receipt)
+    })
 }
 
 fn copy_database(source: &Connection, output: &mut Connection) -> Result<()> {

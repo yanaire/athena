@@ -1,3 +1,4 @@
+param([switch]$NativeOnly)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Installer acceptance requires Windows.' }
 
@@ -7,7 +8,8 @@ if ($env:CI -ne 'true' -or -not $env:RUNNER_TEMP) {
   throw 'Run installer acceptance on an isolated CI runner with RUNNER_TEMP.'
 }
 $repo = Split-Path -Parent $PSScriptRoot
-$installers = @(Get-ChildItem -LiteralPath (Join-Path $repo 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis') -Filter '*-setup.exe')
+$targetRoot = if ($NativeOnly) { 'src-tauri/target/native-only' } else { 'src-tauri/target' }
+$installers = @(Get-ChildItem -LiteralPath (Join-Path $repo "$targetRoot/x86_64-pc-windows-msvc/release/bundle/nsis") -Filter '*-setup.exe')
 if ($installers.Count -ne 1) { throw 'Expected exactly one freshly built NSIS installer.' }
 $destination = Join-Path $env:RUNNER_TEMP ('athena-install-' + [Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $destination) { throw 'Installer destination must not already exist.' }
@@ -16,8 +18,9 @@ if (Test-Path -LiteralPath $destination) { throw 'Installer destination must not
 # the path, including spaces, so do not surround that value in embedded quotes.
 $installer = Start-Process -FilePath $installers[0].FullName -ArgumentList "/S /D=$destination" -Wait -PassThru
 if ($installer.ExitCode -ne 0) { throw "NSIS installation failed: $($installer.ExitCode)." }
-$requiredFiles = @('athena-desktop.exe', 'athena-node.exe', 'athena-sandbox.exe', 'host/runtime/server.ts',
+$requiredFiles = @('athena-desktop.exe', 'athena-sandbox.exe',
   'host/runtime/windows-private-storage.exe', 'host/runtime/windows-private-storage.exe.config', 'uninstall.exe')
+if (-not $NativeOnly) { $requiredFiles += @('athena-node.exe', 'host/runtime/server.ts') }
 $verificationFailure = $null
 $cleanupFailure = $null
 try {
@@ -26,9 +29,16 @@ try {
       throw "Installed component is missing: $relative."
     }
   }
-  & node (Join-Path $repo 'scripts/check-desktop-bundle.mjs') --verify-only $destination
+  if ($NativeOnly) {
+    # Compare the complete installed inventory and hashes against this checkout's build inputs.
+    & node (Join-Path $repo 'scripts/check-native-desktop-bundle.mjs') $destination
+  } else {
+    & node (Join-Path $repo 'scripts/check-desktop-bundle.mjs') --verify-only $destination
+  }
   if ($LASTEXITCODE -ne 0) { throw 'Installed application failed functional verification.' }
-  & node (Join-Path $repo 'scripts/smoke-installed-desktop.mjs') $destination
+  $smokeArgs = @($destination)
+  if ($NativeOnly) { $smokeArgs += '--native-only' }
+  & node (Join-Path $repo 'scripts/smoke-installed-desktop.mjs') @smokeArgs
   if ($LASTEXITCODE -ne 0) { throw 'Installed application failed native WebView verification.' }
   $digest = (Get-FileHash -LiteralPath $installers[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 } catch {

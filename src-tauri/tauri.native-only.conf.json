@@ -1,0 +1,13 @@
+{
+  "build": {
+    "beforeBuildCommand": "npm run desktop:prepare:native",
+    "frontendDist": "desktop-generated/native-only/frontend"
+  },
+  "bundle": {
+    "externalBin": ["desktop-generated/native-only/bin/athena-sandbox"],
+    "resources": {
+      "desktop-generated/host": null,
+      "desktop-generated/native-only/host": "host"
+    }
+  }
+}

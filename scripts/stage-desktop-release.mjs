@@ -31,6 +31,7 @@ const sha256 = async path => {
 
 const installers = {};
 const sources = [];
+let runtimeProfile;
 for (const [platform, target] of Object.entries(targets)) {
   const directory = resolve(input, `athena-${version}-${platform}-${checkout}`);
   const receipt = JSON.parse(await readFile(join(directory, 'installer.json'), 'utf8'));
@@ -41,6 +42,10 @@ for (const [platform, target] of Object.entries(targets)) {
     `Wrong source or verification run for ${platform}.`,
   );
   assert.ok(typeof receipt.acceptance === 'string' && receipt.acceptance.length > 0);
+  const profile = receipt.runtimeProfile ?? 'dual-engine';
+  assert.ok(['dual-engine', 'native-only'].includes(profile), 'Unrecognized installer runtime profile.');
+  runtimeProfile ??= profile;
+  assert.equal(profile, runtimeProfile, 'Both installers must use the same runtime profile.');
   assert.equal(basename(receipt.filename), receipt.filename, 'Invalid installer filename.');
   if (platform === 'windows-x64') {
     assert.equal(receipt.filename, `Athena_${version}_x64-setup.exe`);
@@ -67,7 +72,7 @@ await Promise.all(sources.map(([source, destination]) => copyFile(source, destin
 
 await writeFile(join(release, 'release-manifest.json'), JSON.stringify({
   schemaVersion: 1, version, tag: 'v' + version, sourceCommit: checkout, sourceTree: tree,
-  verificationRun: Number(run), verificationAttempt: Number(attempt), installers,
+  verificationRun: Number(run), verificationAttempt: Number(attempt), runtimeProfile, installers,
 }, null, 2) + '\n');
 await writeFile(join(release, 'SHA256SUMS.txt'), Object.values(installers)
   .map(installer => `${installer.sha256}  ${installer.filename}\n`).join(''));

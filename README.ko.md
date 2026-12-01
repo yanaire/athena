@@ -10,7 +10,7 @@
 
 Athena는 모델 채팅, Research Bot, 프로젝트, 연구 결과를 한 데스크톱 앱에 모읍니다. Research Inspector의 **Team**, **Flow**, **Results**, **Tools** 탭에서 위임한 작업과 실행 흐름을 확인하고 결과물을 내려받을 수 있습니다. 모델, Plugins, MCP, Skills, Devices는 작업 공간과 Settings에서 관리합니다. 원격 모델을 연결하면 추론에 필요한 입력이 해당 제공자에게 전송됩니다.
 
-## 실제 실행 화면
+## 브라우저 실행 데모
 
 ![Athena가 CSV와 회로 파일을 받아 계산하고, Research Inspector에 작업 흐름과 저장된 결과를 표시하는 화면.](ui-evidence/recordings/athena-live-workflow.gif)
 
@@ -19,6 +19,8 @@ Linux에서 실행한 Athena 브라우저 호스트를 녹화했습니다. CSV�
 ## 빠른 시작
 
 **Athena v0.2.0 개발자 프리뷰**를 준비 중입니다. 기존 v0.0.1 릴리즈에는 소스 압축 파일이 올라와 있습니다. 데스크톱 설치 파일과 아래 패키지 배포 경로는 공개 대기 상태입니다. [GitHub Releases](https://github.com/yanaire/athena/releases) · [통합 인수 기록](docs/integration/unified-engineering-release-acceptance.md)
+
+M7 Native Rust 후보는 Apple Silicon과 Windows x64에서 `npm run desktop:build:native`로 별도 빌드합니다. 공개 전에는 모델·인증 기능과 작업 공간 이전, 실제 설치, 재배포 고지를 검증해야 합니다. [M7 진행 상황 및 빌드](docs/native-engine/m7-cutover.md)
 
 macOS 또는 Linux에서 이 체크아웃을 실행하려면 Node.js 24.22.3, Python 3, 스트리밍과 도구 호출을 지원하는 OpenAI 호환 모델 서버가 필요합니다. 아래 주소와 모델 ID를 서버 설정에 맞게 바꾸세요.
 

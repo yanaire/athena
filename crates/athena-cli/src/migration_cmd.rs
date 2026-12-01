@@ -123,6 +123,13 @@ pub enum MigrationCommand {
         #[arg(long)]
         sha256: String,
     },
+    /// Report project, session and record counts for a verified private snapshot.
+    Plan {
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        sha256: String,
+    },
 }
 
 pub fn execute(command: MigrationCommand) -> Result<(), EngineError> {
@@ -269,6 +276,9 @@ pub fn execute(command: MigrationCommand) -> Result<(), EngineError> {
             destination,
         } => migration::snapshot(&source, &destination)?,
         MigrationCommand::Validate { snapshot, sha256 } => migration::validate(&snapshot, &sha256)?,
+        MigrationCommand::Plan { snapshot, sha256 } => {
+            return super::write_json(&migration::plan(&snapshot, &sha256)?);
+        }
     };
     super::write_json(&receipt)
 }
