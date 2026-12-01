@@ -74,12 +74,13 @@ export class ProviderManager {
     return new ProviderManager(runtime, credentials, directory, registrations, options.openRouterEnabled, options.nativeBrowser);
   }
 
-  async #prepareChatGPTLogin(ref: string | undefined, signal: AbortSignal): Promise<ModelRuntime> {
+  async #prepareChatGPTLogin(ref: string | undefined, signal: AbortSignal) {
     const registrations = this.#registrations;
     if (!registrations || !this.#directory) throw new ProviderError('UNSUPPORTED_AUTH', 'ChatGPT sign-in is unavailable.');
     const previous = ref ? await registrations.lookup(ref, { signal }) : undefined;
     if (ref && !previous) throw new ProviderError('AUTH_REQUIRED', 'The selected ChatGPT registration no longer exists.');
     const local = new InMemoryCredentialStore();
+    let committedAccountRef: string | undefined;
     const credentials: CredentialStore = {
       read: (id, options) => local.read(id, options),
       list: options => local.list(options),
@@ -90,7 +91,8 @@ export class ProviderManager {
         }
         const displayName = typeof next.displayName === 'string' ? next.displayName : undefined;
         const email = typeof next.email === 'string' ? next.email : undefined;
-        await registrations.registerVerified(next, { label: email ?? displayName, email, displayName }, options);
+        const registration = await registrations.registerVerified(next, { label: email ?? displayName, email, displayName }, options);
+        committedAccountRef = registration.authRef;
         return next;
       }, options),
       delete: async () => { throw new ProviderError('UNSUPPORTED_AUTH', 'Use account sign-out to remove this credential.'); },
@@ -99,7 +101,7 @@ export class ProviderManager {
     registerOpenAIOAuth(runtime, { credentials: ref ? registrations.forAuthorization(ref) : credentials,
       deviceIdDirectory: this.#directory, previousRegistration: previous, nativeBrowser: this.#nativeBrowser,
       requestConsent: previous?.state === 'connected' && previous.planUsage === 'disabled' });
-    return runtime;
+    return { runtime, readAccountRef: async () => committedAccountRef };
   }
 
   async chatGPTAccounts() {

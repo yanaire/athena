@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, lstat, open, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Credential, CredentialStore } from '@earendil-works/pi-ai';
+import type { CredentialStore } from '@earendil-works/pi-ai';
 import { CredentialSynchronizationError } from '@earendil-works/pi-coding-agent';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { createOpenAIAuthorization, OPENAI_AUTHORIZE_URL, OpenAIRequestUnavailable } from './openai-authorization.ts';
@@ -24,7 +24,12 @@ export interface ProviderOAuthControllerOptions extends OpenAIOAuthRegistrationO
   readonly runtime: ModelRuntime;
   readonly openAI?: boolean;
   readonly openRouter?: boolean;
-  readonly prepareOpenAI?: (accountRef: string | undefined, signal: AbortSignal) => Promise<ModelRuntime>;
+  readonly prepareOpenAI?: (accountRef: string | undefined, signal: AbortSignal) => Promise<PreparedOAuthLogin>;
+}
+
+interface PreparedOAuthLogin {
+  readonly runtime: ModelRuntime;
+  readonly readAccountRef: () => Promise<string | undefined>;
 }
 
 export class ProviderOAuthError extends Error {
@@ -132,6 +137,7 @@ interface ActiveFlow {
 
 export class ProviderOAuthController {
   readonly #runtime: ModelRuntime;
+  readonly #credentials: Pick<CredentialStore, 'read'>;
   readonly #enabled: ReadonlySet<string>;
   readonly #prepareOpenAI: ProviderOAuthControllerOptions['prepareOpenAI'];
   readonly #nativeBrowser: boolean;
@@ -147,6 +153,7 @@ export class ProviderOAuthController {
     if (openAI && !options.prepareOpenAI) registerOpenAIOAuth(options.runtime, options);
     this.#enabled = new Set([...(openAI ? ['openai'] : []), ...(options.openRouter ? ['openrouter'] : [])]);
     this.#runtime = options.runtime;
+    this.#credentials = options.credentials;
     this.#prepareOpenAI = options.prepareOpenAI;
     this.#nativeBrowser = options.nativeBrowser === true;
   }
@@ -159,34 +166,46 @@ export class ProviderOAuthController {
     const id = randomUUID();
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]);
-    const target = providerId === 'openai' && this.#prepareOpenAI ? this.#prepareOpenAI(accountRef, signal) : Promise.resolve(this.#runtime);
-    const succeed = (credential?: Credential) => {
-      const ref = providerId === 'openai' && credential?.type === 'oauth' ? chatGPTAccountRef(credential) : undefined;
+    const target = providerId === 'openai' && this.#prepareOpenAI ? this.#prepareOpenAI(accountRef, signal) : Promise.resolve({
+      runtime: this.#runtime,
+      readAccountRef: async () => {
+        if (providerId !== 'openai') return undefined;
+        const stored = await this.#credentials.read('openai', { signal: AbortSignal.timeout(3000) });
+        return stored?.type === 'oauth' ? chatGPTAccountRef(stored) : undefined;
+      },
+    });
+    const done = target.then(async ({ runtime, readAccountRef }) => {
+      try {
+        await runtime.login(providerId, 'oauth', {
+          signal,
+          notify: event => {
+            if (event.type === 'auth_url' && this.#active?.id === id && !controller.signal.aborted) {
+              this.#active.authorizeUrl = checkedAuthorizeUrl(providerId, event.url, this.#nativeBrowser);
+            }
+          },
+          prompt: async prompt => {
+            if (prompt.type !== 'manual_code' || providerId !== 'openrouter') {
+              throw new ProviderOAuthError('UNSUPPORTED_AUTH', 'This sign-in requires the loopback callback.');
+            }
+            // Pi races manual input against its listener. Keep the manual branch
+            // pending until the listener wins or the flow is cancelled.
+            const timeout = AbortSignal.any(prompt.signal ? [signal, prompt.signal] : [signal]);
+            timeout.throwIfAborted();
+            return new Promise<string>((_, reject) => timeout.addEventListener('abort', () => reject(timeout.reason), { once: true }));
+          },
+        });
+      } catch (error) {
+        // Pi raises this after the credential has been committed.
+        if (!(error instanceof CredentialSynchronizationError)) throw error;
+      }
+      // The account reference comes from the committed, verified registration.
+      const ref = await readAccountRef().catch(() => undefined);
       this.#finish(id, 'succeeded', undefined, ref);
-    };
-    const done = target.then(runtime => runtime.login(providerId, 'oauth', {
-      signal,
-      notify: event => {
-        if (event.type === 'auth_url' && this.#active?.id === id && !controller.signal.aborted) {
-          this.#active.authorizeUrl = checkedAuthorizeUrl(providerId, event.url, this.#nativeBrowser);
-        }
-      },
-      prompt: async prompt => {
-        if (prompt.type !== 'manual_code' || providerId !== 'openrouter') {
-          throw new ProviderOAuthError('UNSUPPORTED_AUTH', 'This sign-in requires the loopback callback.');
-        }
-        // Pi races manual input against its listener. Keep the manual branch
-        // pending until the listener wins or the flow is cancelled.
-        const timeout = AbortSignal.any(prompt.signal ? [signal, prompt.signal] : [signal]);
-        timeout.throwIfAborted();
-        return new Promise<string>((_, reject) => timeout.addEventListener('abort', () => reject(timeout.reason), { once: true }));
-      },
-    })).then(succeed, (error: unknown) => {
+    }).catch((error: unknown) => {
       // Pi can abort a queued write, but once its commit starts, it owns the write.
       // A synchronization error is raised only after Pi commits the credential.
       const cause = error instanceof Error ? error.cause : undefined;
-      if (error instanceof CredentialSynchronizationError) succeed(error.credential);
-      else if (cause instanceof CredentialPersistenceError || (cause instanceof CredentialVaultError && cause.code === 'VAULT_WRITE_FAILED')) {
+      if (cause instanceof CredentialPersistenceError || (cause instanceof CredentialVaultError && cause.code === 'VAULT_WRITE_FAILED')) {
         this.#finish(id, 'failed', 'credential_save_failed');
       } else if (controller.signal.aborted) this.#finish(id, 'cancelled');
       else if (error instanceof OpenAIRequestUnavailable) this.#finish(id, 'failed', error.reason);
