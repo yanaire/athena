@@ -28,6 +28,7 @@ function asset(manifest, requested) {
   const installer = manifest?.installers?.[platform.key];
   if (manifest?.schemaVersion !== 1 || manifest.version !== requested || manifest.tag !== 'v' + requested
     || !/^[a-f0-9]{40}$/.test(manifest.sourceCommit) || installer?.filename !== platform.filename
+    || installer.target !== platform.target
     || !/^[a-f0-9]{64}$/.test(installer.sha256) || !Number.isSafeInteger(installer.bytes)
     || installer.bytes <= 0 || installer.bytes > 2_000_000_000) {
     throw new Error('The release manifest cannot verify this platform and version.');
@@ -184,7 +185,7 @@ async function main([command, ...args]) {
     process.exitCode = result.status ?? 1;
     return;
   }
-  if (!platform) throw new Error('Desktop launcher supports macOS arm64/x64 and Windows x64. Linux supports the source browser host.');
+  if (!platform) throw new Error('Desktop launcher supports Apple Silicon macOS and Windows x64. Linux supports the source browser host.');
   const paths = directories();
   if (command === 'setup' && !args.length) return setup(paths, version, false);
   if (command === 'update' && (!args.length || (args.length === 2 && args[0] === '--version' && numericVersion.test(args[1])))) {

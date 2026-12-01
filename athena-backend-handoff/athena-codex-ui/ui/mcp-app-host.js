@@ -262,7 +262,7 @@
       if (msg.method === 'ui/initialize') {
         respond({
           protocolVersion: SPEC_VERSION,
-          hostInfo: { name: 'Athena Desktop', version: '0.0.1' },
+          hostInfo: { name: 'Athena Desktop', version: document.getElementById('athena-codex')?.dataset.athenaVersion || '0.0.0-dev' },
           hostCapabilities: {
             openLinks: {},
             serverTools: { listChanged: false },

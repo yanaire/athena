@@ -76,6 +76,8 @@
     let catalogCache = [];
     let selectedPluginId = '';
     let selectedToolId = '';
+    let inputSelector = null;
+    let inputEditions = [];
 
     async function loadCatalog() {
       sdkBox.replaceChildren(node('p', 'Loading registered engineering plugins…', 'art-mini-meta'));
@@ -148,12 +150,64 @@
 
     function renderParamEditor(tool) {
       fields.replaceChildren();
+      inputSelector = null;
+      inputEditions = [];
       const label = node('label', 'Tool parameters (JSON) · ' + (tool?.description || selectedToolId));
       label.append(paramTextarea);
       fields.append(label);
+      if (!tool.inputMediaType) return;
+
+      const select = node('select');
+      select.setAttribute('aria-label', 'Published input edition');
+      inputSelector = select;
+      const inputLabel = node('label', 'Published input (' + tool.inputMediaType + ')');
+      inputLabel.append(select);
+      const previous = node('button', 'Previous inputs', 'ac-text-button cursor-interaction');
+      const next = node('button', 'Next inputs', 'ac-text-button cursor-interaction');
+      previous.type = next.type = 'button';
+      fields.append(inputLabel, previous, next);
+      let after = null, nextAfter = null;
+      const history = [];
+
+      async function loadPage(cursor) {
+        inputEditions = [];
+        select.replaceChildren(new Option('Loading published inputs…', ''));
+        select.disabled = previous.disabled = next.disabled = true;
+        try {
+          const page = await invoke('publication_list', { projectId: scope.projectId, after: cursor });
+          if (inputSelector !== select) return;
+          const entries = Array.isArray(page?.editions) ? page.editions : [];
+          inputEditions = entries.filter(edition => edition.media_type === tool.inputMediaType
+            && window.AthenaNativeResults.validEdition(edition, scope.projectId));
+          select.replaceChildren(new Option(inputEditions.length ? 'Select a published edition' : 'No matching editions on this page', ''));
+          for (const [index, edition] of inputEditions.entries()) {
+            select.append(new Option(edition.name + ' · v' + edition.version + ' · ' + edition.sha256.slice(0, 12), String(index)));
+          }
+          after = cursor;
+          nextAfter = page?.nextAfter ?? null;
+          select.disabled = inputEditions.length === 0;
+          previous.disabled = history.length === 0;
+          next.disabled = nextAfter === null;
+        } catch (error) {
+          if (inputSelector === select) {
+            select.replaceChildren(new Option('Could not load published inputs', ''));
+            status.textContent = failure(error);
+          }
+        }
+      }
+
+      previous.addEventListener('click', () => void loadPage(history.pop()));
+      next.addEventListener('click', () => {
+        history.push(after);
+        void loadPage(nextAfter);
+      });
+      void loadPage(null);
     }
 
     function render() {
+      selectedPluginId = selectedToolId = '';
+      inputSelector = null;
+      inputEditions = [];
       fields.replaceChildren();
       sdkBox.replaceChildren();
       if (picker.value === 'sdk_catalog') {
@@ -185,6 +239,15 @@
         let parameters;
         try { parameters = JSON.parse(paramTextarea.value || '{}'); }
         catch (_) { status.textContent = 'Parameters must be valid JSON.'; return false; }
+        const inputs = [];
+        if (inputSelector) {
+          const edition = inputSelector.value ? inputEditions[Number(inputSelector.value)] : null;
+          if (!edition) {
+            status.textContent = 'Select a published input edition before running.';
+            return false;
+          }
+          inputs.push({ name: edition.name, version: edition.version, sha256: edition.sha256 });
+        }
         try {
           const result = await submitTool({
             invoke,
@@ -192,7 +255,8 @@
             sessionId: scope.sessionId,
             pluginId: selectedPluginId,
             toolId: selectedToolId,
-            parameters
+            parameters,
+            inputs
           });
           status.textContent = result.status === 'completed'
             ? 'Completed · ' + (result.files || []).map(f => f.name + ' · v' + f.version).join(', ')

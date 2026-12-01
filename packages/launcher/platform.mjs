@@ -8,22 +8,24 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 export const releaseBase = 'https://github.com/yanaire/athena/releases/download';
 export const supported = Object.freeze({
-  'darwin-arm64': { key: 'mac-arm64', filename: 'Athena-aarch64-apple-darwin.dmg' },
-  'darwin-x64': { key: 'mac-intel', filename: 'Athena-x86_64-apple-darwin.dmg' },
-  'win32-x64': { key: 'windows-x64', filename: 'Athena-windows-x64-setup.exe' },
+  'darwin-arm64': { key: 'mac-arm64', target: 'aarch64-apple-darwin', filename: 'Athena-aarch64-apple-darwin.dmg' },
+  'win32-x64': { key: 'windows-x64', target: 'x86_64-pc-windows-msvc', filename: 'Athena-windows-x64-setup.exe' },
 });
 export const mac = process.platform === 'darwin';
 const uninstallKey = 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Athena';
 
-export function platformKey() {
-  if (mac && process.arch === 'x64') {
-    const { stdout } = spawnSync('/usr/sbin/sysctl', ['-n', 'hw.optional.arm64'], { encoding: 'utf8' });
-    if (stdout?.trim() === '1') return 'darwin-arm64';
-  }
-  if (process.platform === 'win32' && process.env.PROCESSOR_ARCHITEW6432?.toUpperCase() === 'ARM64') {
+function macHasArm64() {
+  const { stdout } = spawnSync('/usr/sbin/sysctl', ['-n', 'hw.optional.arm64'], { encoding: 'utf8' });
+  return stdout?.trim() === '1';
+}
+
+export function platformKey({ platform = process.platform, arch = process.arch,
+  hasArm64 = macHasArm64, windowsNativeArch = process.env.PROCESSOR_ARCHITEW6432 } = {}) {
+  if (platform === 'darwin' && arch === 'x64' && hasArm64()) return 'darwin-arm64';
+  if (platform === 'win32' && windowsNativeArch?.toUpperCase() === 'ARM64') {
     return 'win32-arm64';
   }
-  return `${process.platform}-${process.arch}`;
+  return `${platform}-${arch}`;
 }
 
 export async function exists(path) {

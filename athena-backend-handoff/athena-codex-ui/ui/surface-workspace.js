@@ -352,11 +352,15 @@
               });
               tabs.push({ tabId: item.tabId, title: item.title, ref: extRef, restoredWithoutLiveHtml: true, status: 'ready' });
             } else {
-              const resolved = resolvePublicationRef?.(item.artifactId, item.version);
+              const resolved = resolvePublicationRef?.(item.artifactId, item.version, item.sha256);
               tabs.push({
                 tabId: item.tabId,
                 title: resolved?.ref?.name || item.name || 'Artifact',
-                ref: resolved?.ref || contract.createPublicationRef({ id: item.artifactId, name: item.name, version: item.version, sha256: item.sha256, mediaType: item.mediaType }),
+                ref: resolved?.ref || contract.createPublicationRef({
+                  projectId: snapshot.projectId, sessionId: convId,
+                  artifactId: item.artifactId, name: item.name, version: item.version,
+                  sha256: item.sha256, mediaType: item.mediaType
+                }),
                 resultKind: resolved?.resultKind || item.resultKind || null,
                 data: null,
                 text: null,
@@ -381,7 +385,7 @@
       let changed = false;
       for (const tab of tabs) {
         if (tab.ref?.kind === 'publication_ref' && tab.ref.artifactId) {
-          const resolved = resolvePublicationRef?.(tab.ref.artifactId, tab.ref.version);
+          const resolved = resolvePublicationRef?.(tab.ref.artifactId, tab.ref.version, tab.ref.sha256);
           if (resolved && (tab.status === 'unavailable' || tab.ref.uri !== resolved.ref.uri || tab.ref.verificationState !== resolved.ref.verificationState)) {
             tab.ref = resolved.ref;
             tab.resultKind = resolved.resultKind || tab.resultKind;

@@ -1,13 +1,13 @@
 # Desktop distribution preview
 
-Use the [installation guide](installation.md) for source builds and the [integration acceptance record](integration/unified-engineering-release-acceptance.md) for the candidate’s runtime scope. The existing v0.0.1 release is source-only. Its tag is reserved. Before staging a public desktop release, choose a new numeric version, update the desktop and launcher versions together, and use the GitHub prerelease flag for developer previews. Preserve the existing tag and release.
+Use the [installation guide](installation.md) for source builds and the [integration acceptance record](integration/unified-engineering-release-acceptance.md) for the candidate’s runtime scope. The existing v0.0.1 release is source-only. Its tag is reserved. Stage the desktop and launcher at v0.2.0 and use the GitHub prerelease flag for the Developer Preview.
 
 ## Stage binaries
 
-Complete [desktop acceptance](release-checklist.md) on Apple Silicon, Intel macOS and Windows x64. In the **Stage Athena desktop release** workflow, supply a successful **Verify Athena** push run for the selected `main` commit. The workflow requires all three installer receipts from that run attempt, verifies the source revision and every installer’s size and SHA-256, and creates one staging artifact containing:
+Complete [desktop acceptance](release-checklist.md) on Apple Silicon and Windows x64. In the **Stage Athena desktop release** workflow, supply a successful **Verify Athena** push run for the selected `main` commit. The workflow requires both installer receipts from that run attempt, verifies the source revision and every installer’s size and SHA-256, and creates one staging artifact containing:
 
-- `release/` with both DMGs, the NSIS EXE, `SHA256SUMS.txt` and `release-manifest.json`. The manifest records the commit, tree, CI run, target, size, digest and observed signing status.
-- `homebrew/Casks/athena.rb`, with separate digests for Apple Silicon and Intel and the `Athena.app` installation target.
+- `release/` with the Apple Silicon DMG, the Windows x64 NSIS EXE, `SHA256SUMS.txt` and `release-manifest.json`. The manifest records the commit, tree, CI run, target, size, digest and observed signing status.
+- `homebrew/Casks/athena.rb` with the Apple Silicon DMG digest and the `Athena.app` installation target.
 - `winget/manifests/y/Yanaire/Athena/`, with the same Windows installer, digest, user scope and NSIS switches.
 
 Use a fresh full verification run after any failed jobs were retried separately. Every receipt must come from the same attempt. Once the desktop acceptance and distribution gates are cleared, enable `publish_preview` in the staging workflow. The publication job uses the `desktop-release` environment and rejects existing tags. Use the files from that same staging run when updating `yanaire/homebrew-tap` and submitting to `microsoft/winget-pkgs`. Validate the Cask with Homebrew on macOS and validate/install the manifest with `winget validate` and `winget install --manifest` on Windows before submission. Record application launch from Launchpad or Spotlight and the Windows Start menu. Keep Gatekeeper, quarantine and Windows trust settings active.

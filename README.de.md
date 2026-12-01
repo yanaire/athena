@@ -18,7 +18,7 @@ Aufgezeichnet mit dem laufenden Athena-Server unter Linux und der Oberfläche im
 
 ## Schnellstart
 
-Die Integration liegt als Quellcode-Vorschau vor. v0.0.1 enthält Quellcode-Archive. Desktop-Installationsdateien und die unten genannten Vertriebskanäle stehen noch zur Veröffentlichung aus. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Integrationsabnahme](docs/integration/unified-engineering-release-acceptance.md)
+Die **Entwicklervorschau für Athena v0.2.0** ist in Vorbereitung. v0.0.1 enthält Quellcode-Archive. Desktop-Installationsdateien und die unten genannten Vertriebskanäle stehen noch zur Veröffentlichung aus. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Integrationsabnahme](docs/integration/unified-engineering-release-acceptance.md)
 
 Für einen Test unter macOS oder Linux benötigen Sie Node.js 24.22.3, Python 3 und einen OpenAI-kompatiblen Server mit Streaming und Werkzeugaufrufen. Ersetzen Sie Adresse und Modell-ID durch die Werte Ihres Servers.
 
@@ -35,7 +35,6 @@ ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
 | Plattform | Build aus dem Quellcode | Geplanter Download |
 | --- | --- | --- |
 | macOS ab 13.5 · Apple Silicon | `npm run desktop:build` | DMG für Apple Silicon |
-| macOS ab 13.5 · Intel | `npm run desktop:build:mac-intel` | DMG für Intel |
 | Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
 | Linux | Browser-Host und Entwicklertests | Kein Desktop-Installer |
 

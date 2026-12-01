@@ -1,5 +1,7 @@
 # Athena v0.0.1 Unified Integration, Engineering & Release Acceptance Report
 
+This report records the original integration candidate. See the [installation guide](../installation.md) for the v0.2.0 desktop targets.
+
 > Branch: `integration/athena-unified-engineering-desktop`
 > Target Version: `0.0.1`
 > Target Platforms: macOS Apple Silicon (`aarch64-apple-darwin`), macOS Intel (`x86_64-apple-darwin`), Windows x64 (`x86_64-pc-windows-msvc`); Linux x86_64 used as development and CI verification host.

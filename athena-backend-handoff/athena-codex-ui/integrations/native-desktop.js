@@ -212,15 +212,15 @@
     const raw = String(artifactId || '');
     const atIdx = raw.lastIndexOf('@');
     const name = atIdx > 0 ? raw.slice(0, atIdx) : raw;
-    const verNum = Number(version || (atIdx > 0 ? raw.slice(atIdx + 1) : 1)) || 1;
+    const verNum = Number(version ?? (atIdx > 0 ? raw.slice(atIdx + 1) : NaN));
     return { name, version: verNum };
   }
-  function resolveNativeSurfaceRef(artifactId, version) {
+  function resolveNativeSurfaceRef(artifactId, version, sha256) {
     const entries = results?.getEntries?.() || [];
     const executions = results?.getExecutions?.() || [];
     const { name, version: verNum } = parseArtifactKey(artifactId, version);
-    const edition = entries.find(e => e.name === name && Number(e.version) === verNum)
-      || entries.find(e => e.name === name);
+    const edition = entries.find(e => e.name === name && Number(e.version) === verNum &&
+      (!sha256 || e.sha256 === sha256));
     if (!edition) return null;
     const exec = executions.find(ex =>
       (ex.surfaces || []).some(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256)
@@ -238,7 +238,7 @@
     if (res?.receipt?.media_type === 'application/json' && typeof res.text === 'string' && !res.truncated) {
       try { data = JSON.parse(res.text); } catch (_) { data = null; }
     }
-    const resolved = resolveNativeSurfaceRef(ref.artifactId || ref.name, verNum);
+    const resolved = resolveNativeSurfaceRef(ref.artifactId || ref.name, verNum, ref.sha256);
     return { data, text: res?.text ?? null, execution: resolved?.execution || null, resultKind: resolved?.resultKind || ref.resultKind || null };
   }
   async function loadNativeBinaryFigure(ref, stage) {
@@ -299,7 +299,7 @@
     }
   }
   const surfaceWorkspace = window.AthenaSurfaceWorkspace?.mount(root, q('#ac-surface-workspace-slot'), {
-    store: surfaceStore,
+    surfaceStore,
     readNativePublication,
     loadBinaryFigure: loadNativeBinaryFigure,
     onSaveOriginal: ref => {

@@ -1,14 +1,13 @@
 # Installation from source
 
-GitHub Actions verifies desktop builds on **Apple Silicon macOS** and **Windows x64**. The Intel Mac target is available for manual builds. The [Korean installation guide](installation.ko.md) includes the platform-specific commands.
+GitHub Actions verifies desktop builds on **Apple Silicon macOS** and **Windows x64**. The [Korean installation guide](installation.ko.md) includes the platform-specific commands.
 
 | Build computer | Rust target | Build command | Output |
 | --- | --- | --- | --- |
 | Apple Silicon Mac, macOS 13.5+ | `aarch64-apple-darwin` | `npm run desktop:build` | `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Athena.app` |
-| Intel Mac, macOS 13.5+ | `x86_64-apple-darwin` | `npm run desktop:build:mac-intel` | `src-tauri/target/x86_64-apple-darwin/release/bundle/macos/Athena.app` |
 | Windows 10/11 x64 | `x86_64-pc-windows-msvc` | `npm run desktop:build:windows` | `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe` |
 
-`npm run desktop:build` selects the native architecture on all three computers. The explicit commands verify the host architecture and reject cross-compilation. Windows ARM64, 32-bit Windows, Linux desktop packaging and a universal macOS binary are outside this candidate. Linux can still run the browser host and analysis tests.
+`npm run desktop:build` selects the native architecture on both supported platforms. The explicit commands verify the host architecture and reject cross-compilation. Intel Mac, Windows ARM64, 32-bit Windows, Linux desktop packaging and a universal macOS binary are outside this candidate. Linux can still run the browser host and analysis tests.
 
 These are developer builds. The Mac application is locally sealed ad hoc; the Windows installer is not Authenticode signed. No official signed/notarized download or public release is produced by these commands or CI. Existing [release gates](release-checklist.md) remain separate from source build verification.
 
@@ -33,11 +32,10 @@ Build on Windows x64 with `npm run desktop:build:windows`, then open the generat
 
 Use supported API credentials or a compatible endpoint with the standard installer. For ChatGPT plan sign-in, build the personal local variant described below. The Windows CI job installs NSIS into a fresh disposable directory, verifies the installed runtime, starts the desktop with WebView2, quits it and runs the uninstaller. Publisher signing, SmartScreen and real-account acceptance on a user's PC have separate release checks.
 
-## Manual Intel Mac installation
+## Apple Silicon DMG
 
-Use native **x64 Node** on the Intel Mac and install the `x86_64-apple-darwin` Rust target. Run `npm run desktop:build:mac-intel`; the resulting `.app` contains Intel versions of the application, Node and the analysis helper. Copy the complete `Athena.app` to the desired Applications directory. An Apple Silicon `.app` is not the Intel build, and this candidate does not require Rosetta on an Intel Mac.
 
-On either Mac architecture, run `node scripts/check-macos-dmg.mjs` after `npm run desktop:build` to create a DMG under the target's `release/bundle/dmg` directory. The script verifies the image, copies the app from its read-only mount, then verifies and starts that copy with a temporary workspace. The local app has an ad hoc seal. Developer ID signing, Apple notarization and Gatekeeper distribution checks remain part of the release process. See [model providers](model-providers.md) to connect a supported model.
+On Apple Silicon, run `node scripts/check-macos-dmg.mjs` after `npm run desktop:build` to create a DMG under the target's `release/bundle/dmg` directory. The script verifies the image, copies the app from its read-only mount, then verifies and starts that copy with a temporary workspace. The local app has an ad hoc seal. Developer ID signing, Apple notarization and Gatekeeper distribution checks remain part of the release process. See [model providers](model-providers.md) to connect a supported model.
 
 The Apple Silicon and Windows x64 CI jobs record package names and SHA-256 digests in their logs. The verification images and installers stay on the runner.
 

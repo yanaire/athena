@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse
 import base64
+import json
 import re
 
 ROOT = Path(__file__).resolve().parent
@@ -23,6 +24,14 @@ def source(name):
     return (ROOT / name).read_text(encoding="utf-8")
 
 
+def versioned_shell(body):
+    config = ROOT.parents[1] / "src-tauri" / "tauri.conf.json"
+    version = json.loads(config.read_text(encoding="utf-8"))["version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Athena product version must use three numeric components")
+    return body.replace('id="athena-codex"', f'id="athena-codex" data-athena-version="{version}"', 1)
+
+
 def asset_uri(name):
     mime = "application/pdf" if name.endswith(".pdf") else "image/png"
     return "data:" + mime + ";base64," + base64.b64encode((ROOT / name).read_bytes()).decode("ascii")
@@ -40,7 +49,7 @@ def script(content):
 
 def build(inline_path=None, show_settings=False, show_agents=False):
     styles = "<style>\n" + "\n".join(source(name) for name in CSS_FILES) + "\n</style>\n"
-    body = embed_assets(source("app.html"))
+    body = embed_assets(versioned_shell(source("app.html")))
     scripts = "".join(script(source(name)) for name in JS_FILES)
     fragment = styles + body + "\n" + scripts
     standalone = (
@@ -74,7 +83,7 @@ def build_native(check=False):
     shared_shell = re.sub(r"<!-- legacy-only -->.*?<!-- /legacy-only -->", "", source("app.html"), flags=re.DOTALL)
     shared_shell = shared_shell.replace("RC filter validation", "Research workspace")
     shared_shell = shared_shell.replace("Biosignal circuits", "").replace("UI preview · sample data", "")
-    body = embed_assets(shared_shell).replace(
+    body = embed_assets(versioned_shell(shared_shell)).replace(
         'id="athena-codex"', 'id="athena-codex" data-native-desktop="true"', 1
     )
     files = {

@@ -136,7 +136,7 @@
               <div class="ast-section-heading"><h2>About</h2><p>Your research workspace.</p></div>
               <div class="ast-about-brand"><img src="assets/athena-icon-128.png" width="64" height="64" alt=""><div><h3>Athena</h3><p>Desktop UI preview</p></div></div>
               <p class="ast-about-description">A focused workspace for research conversations, evidence, and connected tools.</p>
-              <dl class="ast-about-details"><div><dt>Interface</dt><dd>Local prototype</dd></div><div><dt>Default language</dt><dd>English</dd></div><div><dt>Preferences</dt><dd data-ast-storage>Saved on this device</dd></div></dl>
+              <dl class="ast-about-details"><div><dt>Interface</dt><dd>Local prototype</dd></div><div><dt>Version</dt><dd data-ast-version></dd></div><div><dt>Default language</dt><dd>English</dd></div><div><dt>Preferences</dt><dd data-ast-storage>Saved on this device</dd></div></dl>
               <p class="ast-about-note">This preview demonstrates the interface. Research answers, execution logs, and connection states use example data.</p>
             </section>
           </div>
@@ -171,6 +171,7 @@
     oldSections.get('appearance').querySelector('h2').textContent = 'Appearance & notifications';
     const notificationNote = document.createElement('p'); notificationNote.className = 'ast-connection-footnote'; notificationNote.textContent = 'Extension notifications follow the connected session. Operating-system notification permissions are managed by the host.'; oldSections.get('appearance').appendChild(notificationNote);
     categoryPanels.get('about').appendChild(oldSections.get('about'));
+    oldSections.get('about').querySelector('[data-ast-version]').textContent = root.dataset.athenaVersion || 'Development';
     oldSections.get('about').querySelector('h2').textContent = 'About & diagnostics';
     oldSections.get('about').querySelector('.ast-about-note').textContent = 'The preview remains disconnected until an execution host is attached. Live state and development examples are kept separate.';
     const demoControl = document.createElement('div'); demoControl.className = 'ast-setting-row';

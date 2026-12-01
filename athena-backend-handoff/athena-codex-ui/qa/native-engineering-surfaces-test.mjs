@@ -57,7 +57,7 @@ const initialEditions = [
   boundFem.surfaces[0].artifact,
   boundMl.surfaces[0].artifact
 ];
-const v2RcEdition = { ...boundRcV2.surfaces[0].artifact, version: 2 };
+const v2RcEdition = { ...boundRcV2.surfaces[0].artifact, name: boundRcV1.surfaces[0].artifact.name, version: 2 };
 const boundRcV2Fixed = {
   ...boundRcV2,
   surfaces: boundRcV2.surfaces.map((s, i) => i === 0 ? { ...s, artifact: v2RcEdition } : s),
@@ -123,6 +123,7 @@ try {
   // Persist mutable mock host state across page.reload() in Node via exposed bindings
   let editions = [...initialEditions];
   let executions = [boundEmg, boundRcV1, boundCad, boundFem, boundMl];
+  let olderEditionsOnly = false;
   const submitLog = [];
 
   await page.exposeFunction('__nativeHostInvoke', async (cmd, args) => {
@@ -156,7 +157,7 @@ try {
     if (cmd === 'native_list_models') return ['qwen3:0.6b'];
     if (cmd === 'native_bot_list') return [{ id: 'chief', name: 'Chief', role: 'Coordinator', enabled: true, model: 'qwen3:0.6b', revision: 1 }];
     if (cmd === 'native_replay') return { highWater: 0, events: [] };
-    if (cmd === 'native_publication_list') return { editions, nextAfter: null };
+    if (cmd === 'native_publication_list') return { editions: olderEditionsOnly ? initialEditions : editions, nextAfter: null };
     if (cmd === 'native_engineering_status') return executions;
     if (cmd === 'native_engineering_catalog') {
       return [{
@@ -168,12 +169,16 @@ try {
           category: 'circuits',
           runtime: 'local_process',
           plugin: boundRcV1.request.invocation.plugin,
-          tools: [{ id: 'rc_analysis', description: 'RC AC/DC/Transient analysis' }]
+          tools: [
+            { id: 'rc_analysis', description: 'RC AC/DC/Transient analysis' },
+            { id: 'csv_input', description: 'Analyze a published CSV', inputMediaType: 'text/csv' },
+          ]
         }
       }];
     }
     if (cmd === 'native_engineering_submit') {
       submitLog.push(args);
+      if (args.invocation.toolId === 'csv_input') return { status: 'completed', files: [], surfaces: [] };
       if (!editions.some(e => e.sha256 === v2RcEdition.sha256)) {
         editions = [...editions, v2RcEdition];
         executions = [...executions, boundRcV2Fixed];
@@ -254,6 +259,7 @@ try {
 
   // ── Scenario F: App Reload / Restart Restoration WITHOUT Auto-Re-execution ──
   const submitsBeforeReload = submitLog.length;
+  olderEditionsOnly = true;
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => {
     const sw = window.AthenaApp?.getState()?.surfaceWorkspace;
@@ -261,16 +267,39 @@ try {
   }, null, { timeout: 15000 });
 
   assert.equal(submitLog.length, submitsBeforeReload, 'Restart restoration must NEVER automatically re-execute past engineering tools');
+  const restored = await page.evaluate(() => window.AthenaApp.getState().surfaceWorkspace.tabs);
+  const circuit = restored.filter(tab => tab.ref.name === rcName);
+  assert.equal(circuit.length, 2);
+  const missing = circuit.find(tab => Number(tab.ref.version) === 2);
+  assert.equal(missing?.ref.sha256, v2RcEdition.sha256, 'A paged-out publication retains its exact edition and digest');
+  assert.equal(missing?.status, 'unavailable');
 
   // Switch back to restored EMG tab and confirm channel/window selection survived restart!
   await page.locator('#ac-surface-workspace-slot .asw-tab', { hasText: boundEmg.surfaces[0].artifact.name }).click();
   await page.locator('#ac-surface-workspace-slot [data-asr-kind="scientific_signal"]').waitFor({ state: 'visible', timeout: 10000 });
   assert.match(await page.locator('#ac-surface-workspace-slot [data-asr-kind="scientific_signal"] [data-asr-selection-bar]').textContent(), /CH1_EMG/);
+  const submitsAfterReload = submitLog.length;
 
   // Verify Dark Mode contrast on restored Native Engineering Surface Workspace
   await page.evaluate(() => { document.getElementById('athena-codex').dataset.theme = 'dark'; });
   await page.waitForTimeout(120);
   if (evidenceDir) await page.screenshot({ path: join(evidenceDir, 'native-eng-03-restored-dark.png') });
+
+  await page.locator('[data-asw-action="exit-workspace"]').click();
+  await page.locator('[data-action="command-palette"]').click();
+  await page.locator('#acp-search-input').fill('Engineering workspace');
+  await page.getByRole('option', { name: /Engineering workspace/ }).click();
+  await page.getByRole('combobox', { name: 'Engineering operation' }).selectOption('sdk_catalog');
+  await page.getByRole('button', { name: 'csv_input', exact: true }).click();
+  const input = page.getByRole('combobox', { name: 'Published input edition' });
+  const pinned = boundEmg.surfaces[0].artifact;
+  const option = input.getByRole('option', { name: new RegExp(pinned.sha256.slice(0, 12)) });
+  await option.waitFor({ state: 'attached' });
+  await page.getByRole('button', { name: 'Review and run', exact: true }).click();
+  assert.equal(submitLog.length, submitsAfterReload, 'Required input must be selected before submitting');
+  await input.selectOption(await option.getAttribute('value'));
+  await page.getByRole('button', { name: 'Review and run', exact: true }).click();
+  assert.deepEqual(submitLog.at(-1).invocation.inputs, [{ name: pinned.name, version: pinned.version, sha256: pinned.sha256 }]);
 
   // Zero removed brand names anywhere in the live rendered DOM!
   const visibleDomText = await page.locator('#athena-codex').innerText();
@@ -284,7 +313,8 @@ try {
     scenariosVerified: ['A: EMG Signal', 'B: ngspice Bode + R=2000 re-sim + Compare', 'C: CadQuery CAD3D + Gmsh/scikit-fem Field', 'D: PyTorch ML Dashboard + Leakage Check', 'F: Reload Restoration without auto-re-execution'],
     restoredTabs: 6,
     submitsBeforeReload,
-    submitsAfterReload: submitLog.length,
+    submitsAfterReload,
+    pinnedToolInput: submitLog.at(-1).invocation.inputs[0],
     pageErrors
   };
   if (evidenceDir) await writeFile(join(evidenceDir, 'native-engineering-surfaces-report.json'), JSON.stringify(report, null, 2));

@@ -30,34 +30,62 @@
    */
   function parseCsv(text, maxRows = 512) {
     if (typeof text !== 'string' || !text.trim()) return { headers: [], rows: [], totalRows: 0 };
-    const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').filter(l => l.trim().length > 0);
-    if (!lines.length) return { headers: [], rows: [], totalRows: 0 };
-    const splitLine = line => {
-      const out = [];
-      let cur = '', inQ = false;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (ch === '"') {
-          if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
-          else inQ = !inQ;
-        } else if (ch === ',' && !inQ) {
-          out.push(cur.trim()); cur = '';
-        } else {
-          cur += ch;
+    let headers = null;
+    const rows = [];
+    let totalRows = 0;
+    let fields = [];
+    let value = '';
+    let quoted = false;
+    let inQuote = false;
+    let recordStart = 0;
+
+    function finishField() {
+      fields.push(quoted ? value : value.trim());
+      value = '';
+      quoted = false;
+    }
+
+    function finishRecord(end) {
+      finishField();
+      if (fields.length > 1 || text.slice(recordStart, end).trim()) {
+        if (headers === null) headers = fields;
+        else {
+          totalRows++;
+          if (rows.length < maxRows) {
+            rows.push(Object.fromEntries(headers.map((name, index) => [name, fields[index] ?? ''])));
+          }
         }
       }
-      out.push(cur.trim());
-      return out;
-    };
-    const headers = splitLine(lines[0]);
-    const rows = [];
-    for (let i = 1; i < lines.length && rows.length < maxRows; i++) {
-      const cells = splitLine(lines[i]);
-      const obj = {};
-      headers.forEach((h, idx) => { obj[h] = cells[idx] ?? ''; });
-      rows.push(obj);
+      fields = [];
     }
-    return { headers, rows, totalRows: Math.max(0, lines.length - 1) };
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQuote) {
+        if (ch === '"' && text[i + 1] === '"') {
+          value += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuote = false;
+        } else {
+          value += ch;
+        }
+      } else if (ch === '"' && !quoted && !value.trim()) {
+        value = '';
+        quoted = true;
+        inQuote = true;
+      } else if (ch === ',') {
+        finishField();
+      } else if (ch === '\r' || ch === '\n') {
+        finishRecord(i);
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        recordStart = i + 1;
+      } else {
+        value += ch;
+      }
+    }
+    finishRecord(text.length);
+    return { headers: headers || [], rows, totalRows };
   }
 
   /**
@@ -515,13 +543,13 @@
 
     function renderDataTable(layout, selection) {
       const headers = csv?.headers || [];
-      let rows = csv?.rows ? [...csv.rows] : [];
+      const rows = (csv?.rows || []).map((row, sourceIndex) => ({ row, sourceIndex }));
       if (layout.sortColumn && headers.includes(layout.sortColumn)) {
         const col = layout.sortColumn, dir = layout.sortDir === 'desc' ? -1 : 1;
         rows.sort((a, b) => {
-          const na = Number(a[col]), nb = Number(b[col]);
+          const na = Number(a.row[col]), nb = Number(b.row[col]);
           if (Number.isFinite(na) && Number.isFinite(nb)) return (na - nb) * dir;
-          return String(a[col]).localeCompare(String(b[col])) * dir;
+          return String(a.row[col]).localeCompare(String(b.row[col])) * dir;
         });
       }
       const selCols = new Set(selection?.selectedColumns || []);
@@ -534,8 +562,8 @@
           ? '<div class="asr-table-wrap"><table class="awv-table asr-table"><thead><tr>'
             + headers.map(h => '<th><button type="button" class="asr-sort-btn" data-asr-sort="' + esc(h) + '">' + esc(h) + (layout.sortColumn === h ? (layout.sortDir === 'desc' ? ' ↓' : ' ↑') : '') + '</button></th>').join('')
             + '</tr></thead><tbody>'
-            + rows.slice(0, 120).map((r, idx) => '<tr class="asr-selectable-row' + (selRows.has(idx) ? ' is-selected' : '') + '" data-aer-row="' + idx + '" data-aer-col="' + esc(headers[0]) + '">'
-              + headers.map(h => '<td class="' + (selCols.has(h) ? 'is-selected' : '') + '">' + esc(r[h]) + '</td>').join('') + '</tr>').join('')
+            + rows.slice(0, 120).map(({ row, sourceIndex }) => '<tr class="asr-selectable-row' + (selRows.has(sourceIndex) ? ' is-selected' : '') + '" data-aer-row="' + sourceIndex + '" data-aer-col="' + esc(headers[0]) + '">'
+              + headers.map(h => '<td class="' + (selCols.has(h) ? 'is-selected' : '') + '">' + esc(row[h]) + '</td>').join('') + '</tr>').join('')
             + '</tbody></table></div>'
           : '<p class="asr-muted">No tabular rows available in this preview.</p>')
         + '</section>';

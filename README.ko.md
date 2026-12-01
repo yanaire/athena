@@ -18,7 +18,7 @@ Linux에서 실행한 Athena 브라우저 호스트를 녹화했습니다. CSV�
 
 ## 빠른 시작
 
-현재 통합본은 **소스 프리뷰**입니다. 기존 v0.0.1 릴리즈에는 소스 압축 파일이 올라와 있습니다. 데스크톱 설치 파일과 아래 패키지 배포 경로는 공개 대기 상태입니다. [GitHub Releases](https://github.com/yanaire/athena/releases) · [통합 인수 기록](docs/integration/unified-engineering-release-acceptance.md)
+**Athena v0.2.0 개발자 프리뷰**를 준비 중입니다. 기존 v0.0.1 릴리즈에는 소스 압축 파일이 올라와 있습니다. 데스크톱 설치 파일과 아래 패키지 배포 경로는 공개 대기 상태입니다. [GitHub Releases](https://github.com/yanaire/athena/releases) · [통합 인수 기록](docs/integration/unified-engineering-release-acceptance.md)
 
 macOS 또는 Linux에서 이 체크아웃을 실행하려면 Node.js 24.22.3, Python 3, 스트리밍과 도구 호출을 지원하는 OpenAI 호환 모델 서버가 필요합니다. 아래 주소와 모델 ID를 서버 설정에 맞게 바꾸세요.
 
@@ -35,7 +35,6 @@ ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
 | 플랫폼 | 소스 빌드 | 배포 예정 파일 |
 | --- | --- | --- |
 | macOS 13.5 이상 · Apple Silicon | `npm run desktop:build` | Apple Silicon DMG |
-| macOS 13.5 이상 · Intel | `npm run desktop:build:mac-intel` | Intel DMG |
 | Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
 | Linux | 브라우저 호스트 및 개발 테스트 | 데스크톱 설치 파일 미지원 |
 

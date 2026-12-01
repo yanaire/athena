@@ -47,17 +47,31 @@ jobs:
         with:
           upload: never
           output: codeql-results
-      - name: Summarize findings by rule
+      - name: Check CodeQL findings and reject high-severity alerts
         run: |
           python3 - <<'PY'
           import collections, json, pathlib
           counts = collections.Counter()
-          for report in pathlib.Path('codeql-results').glob('*.sarif'):
+          high = collections.Counter()
+          reports = list(pathlib.Path('codeql-results').glob('*.sarif'))
+          if not reports:
+              raise SystemExit('CodeQL produced no SARIF reports.')
+          for report in reports:
               for run in json.loads(report.read_text())['runs']:
-                  counts.update(result['ruleId'] for result in run.get('results', []))
-          print(json.dumps({'reportedResults': sum(counts.values()), 'rules': dict(counts)}))
+                  components = [run['tool']['driver'], *run['tool'].get('extensions', [])]
+                  rules = {rule['id']: rule for component in components for rule in component.get('rules', [])}
+                  for result in run.get('results', []):
+                      rule_id = result['ruleId']
+                      counts[rule_id] += 1
+                      severity = rules.get(rule_id, {}).get('properties', {}).get('security-severity', '0')
+                      if float(severity) >= 7:
+                          high[rule_id] += 1
+          print(json.dumps({'reportedResults': sum(counts.values()), 'rules': dict(counts), 'highOrCritical': dict(high)}))
+          if high:
+              raise SystemExit('Resolve high and critical CodeQL findings before release.')
           PY
       - name: Preserve the candidate scan for review
+        if: always() && hashFiles('codeql-results/*.sarif') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: candidate-codeql-${{ matrix.language }}
@@ -95,24 +109,18 @@ jobs:
             exit "$status"
           fi
   mac-desktop:
-    name: desktop-${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: desktop-mac-arm64
+    runs-on: macos-15
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: mac-arm64, os: macos-15, arch: arm64, target: aarch64-apple-darwin }
-          - { name: mac-intel, os: macos-15-intel, arch: x86_64, target: x86_64-apple-darwin }
     env:
-      ATHENA_DESKTOP_TARGET: ${{ matrix.target }}
+      ATHENA_DESKTOP_TARGET: aarch64-apple-darwin
       ATHENA_RELEASE_EVIDENCE: ${{ github.workspace }}/release-evidence
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Require the native Mac architecture
-        run: test "$(uname -s)" = Darwin && test "$(uname -m)" = "${{ matrix.arch }}"
+        run: test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24.22.3'
@@ -136,13 +144,7 @@ jobs:
           ATHENA_TEST_ANALYSIS_RUNTIME: ${{ github.workspace }}/.analysis-runtime/staged
         run: cargo test --locked -p athena-cli --test native_tools --test native_code_mode -- --ignored
       - name: Run host and controlled provider tests
-        run: |
-          if [[ "$(uname -m)" == x86_64 ]]; then
-            # Isolate host process starts and the genuine 500ms worker deadline on Intel.
-            node --test --test-concurrency=1 tests/*.test.*
-          else
-            npm test
-          fi
+        run: npm test
       - name: Audit production npm dependencies
         run: npm audit --omit=dev
       - name: Check declared production npm licenses
@@ -180,7 +182,7 @@ jobs:
       - name: Upload the verified release candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: athena-${{ steps.receipt.outputs.version }}-${{ matrix.name }}-${{ github.sha }}
+          name: athena-${{ steps.receipt.outputs.version }}-mac-arm64-${{ github.sha }}
           path: release-evidence/
           compression-level: 0
           retention-days: 14
@@ -190,7 +192,7 @@ jobs:
         if: failure() && hashFiles('release-evidence/*.png') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: desktop-diagnostics-${{ matrix.name }}-${{ github.sha }}
+          name: desktop-diagnostics-mac-arm64-${{ github.sha }}
           path: |
             release-evidence/*.png
             release-evidence/*.json

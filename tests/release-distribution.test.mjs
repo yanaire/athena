@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { platformKey, supported } from '../packages/launcher/platform.mjs';
 
 const root = new URL('../', import.meta.url);
 const run = (relative, ...args) => spawnSync(process.execPath, [fileURLToPath(new URL(relative, root)), ...args],
@@ -13,9 +14,30 @@ const run = (relative, ...args) => spawnSync(process.execPath, [fileURLToPath(ne
 const { version } = JSON.parse(await readFile(new URL('src-tauri/tauri.conf.json', root), 'utf8'));
 const targets = [
   ['mac-arm64', 'aarch64-apple-darwin', 'Athena-aarch64-apple-darwin.dmg'],
-  ['mac-intel', 'x86_64-apple-darwin', 'Athena-x86_64-apple-darwin.dmg'],
   ['windows-x64', 'x86_64-pc-windows-msvc', `Athena_${version}_x64-setup.exe`],
 ];
+
+test('product manifests, lockfiles and About shell share the release version', async () => {
+  const text = async path => readFile(new URL(path, root), 'utf8');
+  const json = async path => JSON.parse(await text(path));
+  assert.equal((await json('package.json')).version, version);
+  const lock = await json('package-lock.json');
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages[''].version, version);
+  assert.equal((await json('packages/launcher/package.json')).version, version);
+  assert.ok((await text('src-tauri/Cargo.toml')).includes('name = "athena-desktop"\nversion = "' + version + '"'));
+  assert.ok((await text('src-tauri/Cargo.lock')).includes('name = "athena-desktop"\nversion = "' + version + '"'));
+  for (const path of ['src-tauri/frontend/native.html', 'athena-backend-handoff/athena-codex-ui/athena-preview.html']) {
+    assert.ok((await text(path)).includes('data-athena-version="' + version + '"'));
+  }
+});
+
+test('Rosetta selects the Apple Silicon installer and Intel Mac has no desktop target', () => {
+  const hardware = { platform: 'darwin', arch: 'x64' };
+  assert.equal(supported[platformKey({ ...hardware, hasArm64: () => true })].key, 'mac-arm64');
+  assert.equal(supported[platformKey({ ...hardware, hasArm64: () => false })], undefined);
+  assert.equal(supported[platformKey({ platform: 'win32', arch: 'x64', windowsNativeArch: 'ARM64' })], undefined);
+});
 
 test('release staging binds all installers to one accepted checkout and verifies their exact bytes', async () => {
   const work = await mkdtemp(join(tmpdir(), 'athena-release-test-'));
@@ -52,7 +74,9 @@ test('release staging binds all installers to one accepted checkout and verifies
     const winget = await readFile(join(output, 'winget/manifests/y/Yanaire/Athena', version, 'Yanaire.Athena.installer.yaml'), 'utf8');
     assert.ok(winget.includes(manifest.installers['windows-x64'].sha256.toUpperCase()));
     const cask = await readFile(join(output, 'homebrew/Casks/athena.rb'), 'utf8');
-    assert.ok(cask.includes(manifest.installers['mac-arm64'].sha256) && cask.includes(manifest.installers['mac-intel'].sha256));
+    assert.ok(cask.includes(manifest.installers['mac-arm64'].sha256));
+    assert.match(cask, /depends_on arch: :arm64/);
+    assert.deepEqual(Object.keys(manifest.installers).sort(), ['mac-arm64', 'windows-x64']);
 
     const { path, receipt, payload } = receipts[0];
     await writeFile(join(path, 'installer.json'), JSON.stringify({ ...receipt, attempt: '2' }));

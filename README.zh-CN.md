@@ -18,7 +18,7 @@ Athena 将模型对话、Research Bot、项目和研究成果集中在一个桌�
 
 ## 快速开始
 
-当前集成版本为源码预览。现有 v0.0.1 发行版提供源码归档，桌面安装程序及下列分发渠道尚待公开。[GitHub Releases](https://github.com/yanaire/athena/releases) · [集成验收记录](docs/integration/unified-engineering-release-acceptance.md)
+**Athena v0.2.0 开发者预览版**正在准备发布。现有 v0.0.1 发行版提供源码归档，桌面安装程序及下列分发渠道尚待公开。[GitHub Releases](https://github.com/yanaire/athena/releases) · [集成验收记录](docs/integration/unified-engineering-release-acceptance.md)
 
 在 macOS 或 Linux 上运行此版本需要 Node.js 24.22.3、Python 3 和支持流式输出及工具调用的 OpenAI 兼容模型服务器。请将地址和模型 ID 替换为服务器的实际配置。
 
@@ -35,7 +35,6 @@ ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
 | 平台 | 源码构建 | 计划提供的安装文件 |
 | --- | --- | --- |
 | macOS 13.5 或更高版本 · Apple Silicon | `npm run desktop:build` | Apple Silicon DMG |
-| macOS 13.5 或更高版本 · Intel | `npm run desktop:build:mac-intel` | Intel DMG |
 | Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
 | Linux | 浏览器端和开发测试 | 暂无桌面安装程序 |
 

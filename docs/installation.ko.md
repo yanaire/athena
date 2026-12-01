@@ -1,16 +1,15 @@
-# Athena 윈도우·인텔 맥 설치 안내
+# Athena Apple Silicon·Windows x64 설치 안내
 
-GitHub Actions는 Apple Silicon Mac과 Windows x64에서 데스크톱 앱을 빌드하고 설치를 검증합니다. Intel Mac은 같은 소스에서 수동으로 빌드할 수 있습니다. 검토 중인 빌드를 재현할 때는 PR 또는 Actions에 표시된 커밋을 체크아웃합니다.
+GitHub Actions는 Apple Silicon Mac과 Windows x64에서 데스크톱 앱을 빌드하고 설치를 검증합니다. 검토 중인 빌드를 재현할 때는 PR 또는 Actions에 표시된 커밋을 체크아웃합니다.
 
 ## 어떤 버전을 만들면 되나요?
 
 | 사용 컴퓨터 | 빌드 대상 | 생성되는 파일 |
 | --- | --- | --- |
 | Apple Silicon 맥 | `aarch64-apple-darwin` | Apple Silicon용 `Athena.app` |
-| 애플 인텔 맥 | `x86_64-apple-darwin` | Intel용 `Athena.app` |
 | Windows 10/11, Intel·AMD 64비트 | `x86_64-pc-windows-msvc` | `Athena_…_x64-setup.exe` |
 
-각 버전은 해당 운영체제와 CPU 아키텍처에서 빌드합니다. 일반 명령 `npm run desktop:build`도 현재 컴퓨터를 자동 판별합니다. 인텔 맥에 Apple Silicon 앱을 설치하는 방식이 아니며, Intel용 Node와 분석 실행기가 앱에 함께 포함됩니다. Windows ARM64·32비트와 macOS Universal 앱은 이번 범위에 포함하지 않습니다.
+각 버전은 해당 운영체제와 CPU 아키텍처에서 빌드합니다. 일반 명령 `npm run desktop:build`도 현재 컴퓨터를 자동 판별합니다. 인텔 맥, Windows ARM64·32비트, macOS Universal 앱의 데스크톱 빌드와 배포는 지원하지 않습니다.
 
 현재 제공하는 경로는 개발용 소스 빌드입니다. 코드 서명된 공식 Windows 설치 파일이나 Apple 공증을 받은 배포판의 제공을 뜻하지 않습니다. CI 성공, 실제 계정 연결, 개인 컴퓨터 설치 확인은 각각 별도로 기록합니다.
 
@@ -60,40 +59,20 @@ src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/
 
 컴파일러를 찾지 못한다면 C++ 워크로드/Windows SDK 설치를 확인하고 Developer PowerShell을 다시 엽니다. `arm64` 또는 `ia32`가 표시되면 이번 빌드 대상과 다른 Node가 실행되고 있는 것입니다. 출처·서명에 관한 운영체제 경고는 공식 배포 서명을 추가해야 해결되는 별도 항목이며, 보호 기능을 끄는 절차는 이 설치 안내에 포함하지 않습니다.
 
-## 2. 인텔 맥에서 앱 만들기
+## 2. Apple Silicon에서 설치 파일 만들기
 
-macOS 13.5 이상인 인텔 맥에서 진행합니다. [Node.js 24.22.3의 macOS x64 버전](https://nodejs.org/dist/v24.22.3/)과 Python 3, Rustup이 필요합니다. 터미널에서 Xcode Command Line Tools를 설치합니다.
-
-```sh
-xcode-select --install
-```
-
-설치가 끝난 뒤:
+macOS 13.5 이상, Xcode Command Line Tools, Python 3, ARM64 Node.js 24.22.3을 사용합니다. 빌드 전 `node -p process.arch`가 `arm64`인지 확인하세요. 이미 설치된 npm 런처에서 Rosetta로 x64 Node를 실행하면 런처가 실제 하드웨어를 확인해 ARM64 설치 파일을 선택합니다.
 
 ```sh
-git clone https://github.com/yanaire/athena.git
-cd athena
-node -p "process.version + ' ' + process.platform + ' ' + process.arch"
-rustup toolchain install 1.99.1 --profile minimal --target x86_64-apple-darwin
+rustup toolchain install 1.99.1 --profile minimal --target aarch64-apple-darwin
 rustup override set 1.99.1
 npm ci --ignore-scripts --no-audit --no-fund
 python3 athena-backend-handoff/athena-codex-ui/build.py
-npm run check
-npm run analysis:prepare
-npm run desktop:build:mac-intel
+npm run desktop:build
+node scripts/check-macos-dmg.mjs
 ```
 
-Node 확인 결과는 `v24.22.3 darwin x64`여야 합니다. 생성된 앱은 다음 위치에 있습니다.
-
-```text
-src-tauri/target/x86_64-apple-darwin/release/bundle/macos/Athena.app
-```
-
-`Athena.app` 전체를 원하는 응용 프로그램 폴더로 복사해 실행합니다. 앱 내부의 파일을 따로 옮기면 포함된 호스트와 분석 실행기를 찾을 수 없습니다. 이 로컬 빌드의 ad-hoc 서명은 Developer ID 서명·Apple 공증과 구분합니다.
-
-Apple Silicon 맥에서는 macOS **arm64용 Node 24.22.3**을 사용하고 Rust 대상을 `aarch64-apple-darwin`으로 선택한 뒤 `npm run desktop:build`를 실행합니다. Node 확인 결과는 `v24.22.3 darwin arm64`여야 합니다.
-
-두 Mac에서 모두 앱 빌드 후 `node scripts/check-macos-dmg.mjs`를 실행하면 대상별 `release/bundle/dmg`에 DMG가 생성됩니다. DMG를 읽기 전용으로 열어 복사한 앱을 임시 작업공간에서 시작하고 종료한 뒤 결과를 기록합니다.
+설치 파일은 `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/Athena-aarch64-apple-darwin.dmg`에 생성됩니다. DMG에서 `Athena.app`을 응용 프로그램 폴더로 복사합니다. 프리뷰의 ad hoc 서명과 공증 상태는 릴리즈 매니페스트에서 확인하세요.
 
 ## 3. 처음 실행한 뒤 모델 연결
 

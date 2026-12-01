@@ -1,6 +1,6 @@
 {
   "name": "athena-host",
-  "version": "0.0.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
@@ -15,7 +15,6 @@
     "analysis:prepare": "node scripts/prepare-analysis.mjs",
     "desktop:prepare": "node scripts/prepare-desktop.mjs",
     "desktop:build": "node scripts/build-desktop.mjs",
-    "desktop:build:mac-intel": "node scripts/build-desktop.mjs --target x86_64-apple-darwin",
     "desktop:build:windows": "node scripts/build-desktop.mjs --target x86_64-pc-windows-msvc",
     "desktop:build:local-chatgpt": "node scripts/build-desktop.mjs --local-chatgpt"
   },

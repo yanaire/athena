@@ -18,7 +18,7 @@ Linux で動作する Athena のブラウザーホストを録画しました。
 
 ## クイックスタート
 
-現在の統合版はソースプレビューです。v0.0.1 にはソースアーカイブがあり、デスクトップインストーラーと各配布チャネルは公開待ちです。[GitHub Releases](https://github.com/yanaire/athena/releases) · [統合版の受け入れ記録](docs/integration/unified-engineering-release-acceptance.md)
+**Athena v0.2.0 開発者プレビュー**は公開準備中です。v0.0.1 にはソースアーカイブがあり、デスクトップインストーラーと各配布チャネルは公開待ちです。[GitHub Releases](https://github.com/yanaire/athena/releases) · [統合版の受け入れ記録](docs/integration/unified-engineering-release-acceptance.md)
 
 macOS または Linux で試すには、Node.js 24.22.3、Python 3、ストリーミングとツール呼び出しをサポートする OpenAI 互換サーバーが必要です。接続先とモデル ID は実際の値に置き換えてください。
 
@@ -35,7 +35,6 @@ ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
 | プラットフォーム | ソースからのビルド | 配布予定 |
 | --- | --- | --- |
 | macOS 13.5 以降 · Apple Silicon | `npm run desktop:build` | Apple Silicon 用 DMG |
-| macOS 13.5 以降 · Intel | `npm run desktop:build:mac-intel` | Intel 用 DMG |
 | Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
 | Linux | ブラウザーホストと開発テスト | インストーラー対象外 |
 

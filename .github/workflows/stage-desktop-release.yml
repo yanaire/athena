@@ -92,7 +92,7 @@ jobs:
           cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
           ## Developer preview
 
-          Choose the DMG for Apple Silicon or Intel macOS 13.5+, or the NSIS setup executable for Windows 10/11 x64. Linux is a development platform.
+          Choose the DMG for Apple Silicon on macOS 13.5+ or the NSIS setup executable for Windows 10/11 x64. Linux is a development platform.
 
           Compare your installer with SHA256SUMS.txt. The release manifest records the source commit, verification run and observed signing state. macOS ad-hoc signatures do not provide Apple notarization. Windows unsigned installers may trigger SmartScreen or Smart App Control.
 

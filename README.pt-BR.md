@@ -18,7 +18,7 @@ Gravação do Athena rodando em Linux com a interface aberta no navegador. As fe
 
 ## Início rápido
 
-A integração está em versão preliminar de código-fonte. A versão v0.0.1 oferece arquivos de código-fonte. Os instaladores de desktop e os canais abaixo aguardam publicação. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Registro de aceitação da integração](docs/integration/unified-engineering-release-acceptance.md)
+A **prévia para desenvolvedores do Athena v0.2.0** está em preparação. A versão v0.0.1 oferece arquivos de código-fonte. Os instaladores de desktop e os canais abaixo aguardam publicação. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Registro de aceitação da integração](docs/integration/unified-engineering-release-acceptance.md)
 
 Para testar no macOS ou Linux, use Node.js 24.22.3, Python 3 e um servidor compatível com OpenAI com suporte a respostas em streaming e chamadas de ferramentas. Substitua o endereço e o ID do modelo pelos valores do seu servidor.
 
@@ -35,7 +35,6 @@ Abra <http://127.0.0.1:4317>. Em **Settings → Models & connections**, selecion
 | Plataforma | Compilação | Instalador previsto |
 | --- | --- | --- |
 | macOS 13.5 ou posterior · Apple Silicon | `npm run desktop:build` | DMG para Apple Silicon |
-| macOS 13.5 ou posterior · Intel | `npm run desktop:build:mac-intel` | DMG para Intel |
 | Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
 | Linux | Servidor para navegador e testes de desenvolvimento | Sem instalador de desktop |
 

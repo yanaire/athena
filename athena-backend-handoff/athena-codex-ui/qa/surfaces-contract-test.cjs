@@ -413,3 +413,32 @@ test('Engineering Renderers deterministically render all 10 PR #45 surface kinds
   assert.deepEqual([...ctx.timeRangeSeconds], [0, 0.005]);
   assert.equal(ctx.experimentConditions.resistance_ohms, '2000');
 });
+
+test('multiline CSV rows keep their publication indices through table sorting', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/surfaces-contract.js');
+  loadScript(win, 'ui/surface-renderer.js');
+  loadScript(win, 'ui/engineering-renderers.js');
+  const C = win.AthenaSurfaceContract;
+  const E = win.AthenaEngineeringRenderers;
+  const text = 'condition,value\r\n"control\r\nbaseline",20\r\n"treated ""A""",10\r\n';
+  const parsed = E.parseCsv(text);
+  assert.equal(parsed.totalRows, 2);
+  assert.equal(parsed.rows[0].condition, 'control\r\nbaseline');
+  assert.equal(parsed.rows[1].condition, 'treated "A"');
+  const ref = C.createPublicationRefFromReceipt({
+    project: 'p1', name: 'sample.csv', version: 1, media_type: 'text/csv', sha256: SAMPLE_SHA, size: text.length
+  });
+  const store = C.createSurfaceStore();
+  const host = win.document.createElement('div');
+  const surface = E.mountEngineeringSurface(host, { pubRef: ref, text, store, viewId: 'sorted-csv' });
+  const click = selector => host.querySelector(selector).dispatchEvent(new win.Event('click', { bubbles: true }));
+  click('[data-asr-sort="value"]');
+  assert.equal(host.querySelector('tbody tr').dataset.aerRow, '1');
+  click('tbody tr td');
+  assert.equal(host.querySelector('tr.is-selected').dataset.aerRow, '1');
+  click('[data-asr-sort="value"]');
+  assert.equal(host.querySelector('tbody tr').dataset.aerRow, '0');
+  assert.equal(host.querySelector('tr.is-selected').dataset.aerRow, '1');
+  surface.destroy();
+});

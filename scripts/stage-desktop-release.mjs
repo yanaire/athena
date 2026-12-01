@@ -16,7 +16,6 @@ const launcher = JSON.parse(await readFile(new URL('../packages/launcher/package
 assert.equal(launcher.version, version, 'Launcher and desktop versions must match.');
 const targets = {
   'mac-arm64': { triple: 'aarch64-apple-darwin', filename: 'Athena-aarch64-apple-darwin.dmg' },
-  'mac-intel': { triple: 'x86_64-apple-darwin', filename: 'Athena-x86_64-apple-darwin.dmg' },
   'windows-x64': { triple: 'x86_64-pc-windows-msvc', filename: 'Athena-windows-x64-setup.exe' },
 };
 const repository = 'https://github.com/yanaire/athena';
@@ -74,16 +73,15 @@ await writeFile(join(release, 'SHA256SUMS.txt'), Object.values(installers)
   .map(installer => `${installer.sha256}  ${installer.filename}\n`).join(''));
 
 await writeFile(join(brew, 'athena.rb'), `cask "athena" do
-  arch arm: "aarch64", intel: "x86_64"
   version "${version}"
-  sha256 arm:   "${installers['mac-arm64'].sha256}",
-         intel: "${installers['mac-intel'].sha256}"
+  sha256 "${installers['mac-arm64'].sha256}"
 
-  url "${repository}/releases/download/v#{version}/Athena-#{arch}-apple-darwin.dmg"
+  url "${repository}/releases/download/v#{version}/${installers['mac-arm64'].filename}"
   name "Athena"
   desc "Local-first workspace for AI-assisted research"
   homepage "${repository}"
 
+  depends_on arch: :arm64
   depends_on macos: ">= :ventura"
 
   app "Athena.app"

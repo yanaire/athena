@@ -184,7 +184,6 @@ test('macOS packaging finds the owned partition after unmount and retries with i
 test('each native platform selects a distinct pinned Node archive and matching sidecar ABI', () => {
   const variants = [
     [{ platform: 'darwin', arch: 'arm64' }, 'aarch64-apple-darwin', 'darwin-arm64.tar.gz', '', 'app'],
-    [{ platform: 'darwin', arch: 'x64' }, 'x86_64-apple-darwin', 'darwin-x64.tar.gz', '', 'app'],
     [{ platform: 'win32', arch: 'x64' }, 'x86_64-pc-windows-msvc', 'win-x64.zip', '.exe', 'nsis'],
   ];
   const hashes = new Set();
@@ -199,18 +198,19 @@ test('each native platform selects a distinct pinned Node archive and matching s
     hashes.add(platform.archiveSha256);
     assert.ok(platform.nodeInArchive.endsWith(exe ? 'node.exe' : 'bin/node'));
   }
-  assert.equal(hashes.size, 3);
+  assert.equal(hashes.size, 2);
 });
 
 test('packaging rejects a mismatched or unsupported host instead of mixing executable architectures', () => {
   assert.throws(() => resolveDesktopPlatform({ platform: 'darwin', arch: 'arm64', target: 'x86_64-apple-darwin' }), /does not match/);
+  assert.throws(() => resolveDesktopPlatform({ platform: 'darwin', arch: 'x64' }), /requires native/);
   assert.throws(() => resolveDesktopPlatform({ platform: 'win32', arch: 'arm64' }), /requires native/);
   assert.throws(() => resolveDesktopPlatform({ platform: 'linux', arch: 'x64' }), /requires native/);
 });
 
 test('native build plans preserve locked compilation and explicitly opt in to the local ChatGPT build', () => {
-  const mac = desktopBuildPlan([], { platform: 'darwin', arch: 'x64', target: 'x86_64-apple-darwin' });
-  assert.deepEqual(mac.tauriArgs, ['build', '--target', 'x86_64-apple-darwin', '--bundles', 'app', '--', '--locked']);
+  const mac = desktopBuildPlan([], { platform: 'darwin', arch: 'arm64', target: 'aarch64-apple-darwin' });
+  assert.deepEqual(mac.tauriArgs, ['build', '--target', 'aarch64-apple-darwin', '--bundles', 'app', '--', '--locked']);
   const windows = desktopBuildPlan(['--local-chatgpt'], { platform: 'win32', arch: 'x64', target: 'x86_64-pc-windows-msvc' });
   assert.deepEqual(windows.tauriArgs, ['build', '--target', 'x86_64-pc-windows-msvc', '--bundles', 'nsis',
     '--config', 'src-tauri/tauri.local-chatgpt.conf.json', '--no-sign', '--', '--locked']);

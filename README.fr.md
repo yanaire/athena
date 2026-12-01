@@ -18,7 +18,7 @@ Capture du serveur Athena en fonctionnement sous Linux, avec l’interface ouver
 
 ## Démarrage rapide
 
-Cette intégration est un aperçu du code source. La version v0.0.1 contient des archives de code source. Les installeurs de bureau et les canaux de distribution ci-dessous sont en attente de publication. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Compte rendu de validation](docs/integration/unified-engineering-release-acceptance.md)
+La **version de prévisualisation Athena v0.2.0 destinée aux développeurs** est en préparation. La version v0.0.1 contient des archives de code source. Les installeurs de bureau et les canaux de distribution ci-dessous sont en attente de publication. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Compte rendu de validation](docs/integration/unified-engineering-release-acceptance.md)
 
 Pour essayer cette version sous macOS ou Linux, utilisez Node.js 24.22.3, Python 3 et un serveur compatible OpenAI qui accepte les réponses en streaming et les appels d’outils. Remplacez l’adresse et l’identifiant du modèle par ceux de votre serveur.
 
@@ -35,7 +35,6 @@ Ouvrez <http://127.0.0.1:4317>. Dans **Settings → Models & connections**, choi
 | Plateforme | Compilation depuis les sources | Fichier prévu |
 | --- | --- | --- |
 | macOS 13.5 ou ultérieur · Apple Silicon | `npm run desktop:build` | DMG pour Apple Silicon |
-| macOS 13.5 ou ultérieur · Intel | `npm run desktop:build:mac-intel` | DMG pour Intel |
 | Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
 | Linux | Serveur pour navigateur et tests de développement | Pas d’installeur de bureau |
 

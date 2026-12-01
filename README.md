@@ -18,7 +18,7 @@ Recorded from the running Athena browser host on Linux. The CSV and RC workers c
 
 ## Quick start
 
-The integration is a **source preview**. The existing v0.0.1 release contains source archives. The desktop installers and the package-manager channels below are pending. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Integration acceptance](docs/integration/unified-engineering-release-acceptance.md)
+**Athena v0.2.0 Developer Preview** is being prepared. The existing v0.0.1 release contains source archives. The desktop installers and the package-manager channels below are pending. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Integration acceptance](docs/integration/unified-engineering-release-acceptance.md)
 
 To try the current checkout on macOS or Linux, use Node.js 24.22.3, Python 3 and an OpenAI-compatible server that supports streaming and tool calls. Replace the endpoint and model ID with the ones your server provides.
 
@@ -35,7 +35,6 @@ Open <http://127.0.0.1:4317>. In **Settings → Models & connections**, select a
 | Platform | Source build | Planned download |
 | --- | --- | --- |
 | macOS 13.5+ · Apple Silicon | `npm run desktop:build` | Apple Silicon DMG |
-| macOS 13.5+ · Intel | `npm run desktop:build:mac-intel` | Intel DMG |
 | Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
 | Linux | Browser host and development tests | Desktop installer unavailable |
 

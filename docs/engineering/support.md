@@ -21,7 +21,7 @@
 | --- | --- |
 | Linux x86_64 | Live CLI coverage for the eight first-party entries. Python uses verified local wheel imports. The acceptance kernel exposed seccomp; Landlock was unavailable. Local ngspice and KiCad use process groups and `prlimit`. |
 | Linux aarch64 | SDK path declared where matching wheels and system providers exist. The PyTorch CPU lock is x86_64 only. A native ARM execution is pending. |
-| macOS arm64 and Intel | Managed Python and the CLI adapters have a platform policy path through `sandbox-exec`. Compatible CPython, wheels and local executables must be installed. Live native integration and installed-app verification are pending. |
+| macOS Apple Silicon | Managed Python and the CLI adapters have a platform policy path through `sandbox-exec`. Compatible CPython, wheels and local executables must be installed. Live native integration and installed-app verification are pending. |
 | Windows x64 | Added manifests report `unsupported` where the managed process policy and termination path are required. Existing Athena desktop workflows remain available through their separate contracts. |
 
 Project publications retain the native 8 MiB file cap. Recipes accept at most one exact input edition of 4 MiB, and the standalone importer has its existing 1 MiB limit. Managed blob storage, general notebook kernels, large-data performance and GPU backends are pending. One-time approvals and terminal receipts support result recovery. A live external MCP App, fully integrated Team delegation and installed desktop acceptance remain separate gates.
