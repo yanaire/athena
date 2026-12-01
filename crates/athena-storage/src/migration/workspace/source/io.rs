@@ -57,7 +57,7 @@ impl Root {
             return Err(path_error());
         }
         #[cfg(windows)]
-        drop(listed);
+        let _ = listed;
         Ok(Some(Self {
             path,
             original,

@@ -99,8 +99,12 @@ async fn http_forward_proxy_uses_absolute_form_and_reports_unsupported_schemes()
         let (address, worker) = fixture(format!(
             "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"fixture\"\r\nProxy-Authenticate: {challenge}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         ));
+        let mut http_target = reqwest::Url::parse("https://origin.invalid/test").unwrap();
+        http_target
+            .set_scheme("http")
+            .expect("switch test fixture URL to plain HTTP for forward proxy wire test");
         let response = client(address)
-            .get("http://origin.invalid/test")
+            .get(http_target)
             .bearer_auth("fixture-origin-token")
             .send()
             .await
