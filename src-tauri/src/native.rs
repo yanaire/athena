@@ -382,7 +382,7 @@ impl NativeHost {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn send(
         self: &Arc<Self>,
         project: String,

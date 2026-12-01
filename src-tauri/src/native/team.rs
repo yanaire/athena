@@ -459,7 +459,12 @@ mod tests {
         let file = dir.path().join("private/workspace.sqlite");
         tauri::async_runtime::block_on(async {
             tokio::time::timeout(Duration::from_secs(8), async {
-                let host = NativeHost::open(&file, None, "http://127.0.0.1:1").unwrap();
+                let host = NativeHost::open(
+                    &file,
+                    crate::native::test_storage_helper(),
+                    "http://127.0.0.1:1",
+                )
+                .unwrap();
                 host.store.create_project("p", "Project").unwrap();
                 host.store.create_session("p", "s", "Shared").unwrap();
                 let provider = |adapter: &str, endpoint: String, default_model: &str| {

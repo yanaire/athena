@@ -1,4 +1,7 @@
-use super::{capture, detect, read, sha};
+#[cfg(unix)]
+use super::capture;
+use super::{detect, read, sha};
+#[cfg(unix)]
 use crate::migration;
 use rusqlite::{params, Connection};
 use serde_json::json;
