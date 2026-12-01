@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS desktop_model_bindings (
     project TEXT PRIMARY KEY REFERENCES desktop_projects(id),
     binding TEXT NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS desktop_project_reasoning (
+    project TEXT PRIMARY KEY REFERENCES desktop_model_bindings(project) ON DELETE CASCADE,
+    reasoning_level TEXT NOT NULL
+) STRICT;
 
 -- Internal worker journals retain their runtime receipts outside the user's conversation list.
 CREATE TABLE IF NOT EXISTS desktop_internal_sessions (

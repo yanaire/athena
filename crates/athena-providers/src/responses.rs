@@ -11,16 +11,20 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
+    reasoning,
+    secret::{self, Output},
     vendor::{check_model, emit_text, invalid_request, invalid_stream, Vendor},
-    CompatibleCapabilities,
+    CompatibleCapabilities, ReasoningEffort,
 };
 
-const ORIGIN: &str = "https://api.openai.com/";
+pub(crate) const ORIGIN: &str = "https://api.openai.com/";
 const MAX_ITEMS: usize = 64;
 const MAX_CONTINUATION_BYTES: usize = 2 << 20;
 
+#[derive(Clone)]
 pub struct OpenAiResponses {
     vendor: Vendor,
+    pub(crate) reasoning: Option<(String, ReasoningEffort)>,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +44,7 @@ impl OpenAiResponses {
 
     fn connect(origin: &str, api_key: &str) -> Result<Self, EngineError> {
         Ok(Self {
+            reasoning: None,
             vendor: Vendor::bearer("OpenAI Responses", origin, api_key)?,
         })
     }
@@ -50,7 +55,9 @@ impl OpenAiResponses {
             .data
             .into_iter()
             .map(|entry| entry.id)
-            .filter(|name| check_model(name).is_ok())
+            .filter(|name| {
+                check_model(name).is_ok() && !secret::contains(name, self.vendor.token())
+            })
             .collect();
         names.sort_unstable();
         names.dedup();
@@ -59,7 +66,10 @@ impl OpenAiResponses {
 
     pub fn capabilities(&self, model: &str) -> Result<CompatibleCapabilities, EngineError> {
         check_model(model)?;
-        Ok(CompatibleCapabilities::text_tools(model))
+        secret::check(model, self.vendor.token())?;
+        let mut caps = CompatibleCapabilities::text_tools(model);
+        reasoning::openai_capabilities(&mut caps, model, true);
+        Ok(caps)
     }
 }
 
@@ -122,6 +132,7 @@ impl Continuations {
 fn request_body(
     request: &ModelRequest,
     continuations: &Continuations,
+    token: Option<&str>,
 ) -> Result<Value, EngineError> {
     let mut input = Vec::new();
     let mut pending = HashSet::<&str>::new();
@@ -158,6 +169,7 @@ fn request_body(
                         && turn.calls == message.tool_calls
                         && turn.assistant_text == message.content
                 }) {
+                    secret::check_values(&turn.items, token)?;
                     input.extend(turn.items.iter().cloned());
                     continue;
                 }
@@ -223,8 +235,13 @@ impl Provider for OpenAiResponses {
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
         check_model(&request.model)?;
+        secret::check(&request.model, self.vendor.token())?;
         let turns = state.state::<Continuations>()?;
-        let body = request_body(request, turns)?;
+        let token = self.vendor.token();
+        let mut body = request_body(request, turns, token)?;
+        if let Some(effort) = reasoning::for_model(&self.reasoning, &request.model) {
+            body["reasoning"] = json!({"effort":effort.openai()});
+        }
         let allowed: HashSet<_> = request
             .tools
             .iter()
@@ -233,20 +250,23 @@ impl Provider for OpenAiResponses {
         let mut events = Events::default();
         let mut text = String::new();
         let mut filter = PublicText::default();
+        let mut output = Output::new(self.vendor.token());
         self.vendor
             .sse("v1/responses", &body, |bytes| {
                 events.accept(
                     bytes,
                     &mut |ModelDelta::Text(fragment)| {
                         text.push_str(&filter.push(&fragment));
-                        emit(ModelDelta::Text(fragment))
+                        output.text(fragment, emit)
                     },
                     &allowed,
                 )
             })
             .await?;
         let (turn, items) = events.terminal.ok_or_else(invalid_stream)?;
+        output.finish(&turn, emit)?;
         if !turn.tool_calls.is_empty() {
+            secret::check_values(&items, token)?;
             turns.record(request, &turn.tool_calls, text, items)?;
         }
         Ok(turn)
@@ -776,7 +796,7 @@ mod tests {
             response(
                 "200 OK",
                 "application/json",
-                json!({"data":[{"id":"fixture-v1"},{"id":"invalid / name"}]}).to_string(),
+                json!({"data":[{"id":"gpt-6.2-sol"},{"id":"invalid / name"}]}).to_string(),
             ),
             Box::new(move |mut socket| {
                 socket.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n").unwrap();
@@ -805,9 +825,16 @@ mod tests {
                 ),
             ),
         ]);
-        let provider = OpenAiResponses::connect(&origin, "synthetic-fixture").unwrap();
-        assert_eq!(provider.models().await.unwrap(), ["fixture-v1"]);
-        let mut request = model("fixture-v1");
+        let mut configured = crate::ConfiguredProvider::OpenAiResponses(
+            OpenAiResponses::connect(&origin, "synthetic-fixture").unwrap(),
+        );
+        assert_eq!(configured.models().await.unwrap(), ["gpt-6.2-sol"]);
+        configured
+            .configure_reasoning("gpt-6.2-sol", Some(ReasoningEffort::Xhigh))
+            .await
+            .unwrap();
+        let provider = configured.adapter();
+        let mut request = model("gpt-6.2-sol");
         let mut run_state = ProviderRunState::default();
         let first = provider
             .stream_in_run(&request, &mut run_state, &mut |ModelDelta::Text(text)| {
@@ -857,6 +884,7 @@ mod tests {
             json!({"role":"developer","content":"Guide"})
         );
         assert_eq!(requests[1].body["store"], false);
+        assert_eq!(requests[1].body["reasoning"]["effort"], "xhigh");
         assert!(requests[1].body.get("previous_response_id").is_none());
         assert_eq!(requests[1].body["tools"][0]["type"], "function");
         assert_eq!(requests[1].body["tools"][0]["strict"], false);
@@ -872,7 +900,7 @@ mod tests {
         let mut other = request.clone();
         other.messages[1].content = "Unrelated conversation".to_owned();
         let cache = run_state.state::<Continuations>().unwrap();
-        assert!(!request_body(&other, cache)
+        assert!(!request_body(&other, cache, None)
             .unwrap()
             .to_string()
             .contains("opaque-reasoning"));
@@ -880,6 +908,7 @@ mod tests {
 
     #[tokio::test]
     async fn identical_concurrent_runs_keep_separate_private_continuations() {
+        const CANARY: &str = "synthetic-fixture";
         fn first_round(ciphertext: &str) -> String {
             let (lead, commentary) = message(1, "Checking.");
             let (function_events, call) = function();
@@ -919,8 +948,9 @@ mod tests {
             ),
             response("200 OK", "text/event-stream", final_frame.clone()),
             response("200 OK", "text/event-stream", final_frame),
+            response("200 OK", "text/event-stream", first_round(CANARY)),
         ]);
-        let provider = OpenAiResponses::connect(&origin, "synthetic-fixture").unwrap();
+        let provider = OpenAiResponses::connect(&origin, CANARY).unwrap();
         let mut a = model("fixture-v1");
         let mut b = a.clone();
         let mut state_a = ProviderRunState::default();
@@ -948,10 +978,20 @@ mod tests {
         let mut changed = a.clone();
         changed.messages[2].content = "Different public response.".into();
         assert!(
-            !request_body(&changed, state_a.state::<Continuations>().unwrap())
+            !request_body(&changed, state_a.state::<Continuations>().unwrap(), None)
                 .unwrap()
                 .to_string()
                 .contains(&cipher_a)
+        );
+        assert_eq!(
+            request_body(
+                &a,
+                state_a.state::<Continuations>().unwrap(),
+                Some(&cipher_a)
+            )
+            .unwrap_err()
+            .code,
+            "provider_protocol"
         );
         for (request, state) in [(&a, &mut state_a), (&b, &mut state_b)] {
             provider
@@ -959,7 +999,22 @@ mod tests {
                 .await
                 .unwrap();
         }
+        let mut reflected_state = ProviderRunState::default();
+        let error = provider
+            .stream_in_run(&model("fixture-v1"), &mut reflected_state, &mut |_| Ok(()))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "provider_protocol");
+        assert!(!error.message.contains(CANARY));
+        assert!(reflected_state
+            .state::<Continuations>()
+            .unwrap()
+            .turns
+            .is_empty());
         let requests = server.join().unwrap();
+        assert!(requests
+            .iter()
+            .all(|request| !request.body.to_string().contains(CANARY)));
         assert_eq!(requests[2].body["input"][2]["encrypted_content"], cipher_a);
         assert_eq!(requests[3].body["input"][2]["encrypted_content"], cipher_b);
     }
@@ -1035,7 +1090,7 @@ mod tests {
             .messages
             .push(Message::text(Role::Tool, "unassociated result"));
         assert_eq!(
-            request_body(&request, &Continuations::default())
+            request_body(&request, &Continuations::default(), None)
                 .unwrap_err()
                 .code,
             "provider_request"

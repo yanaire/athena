@@ -11,11 +11,12 @@ pub mod http_mcp;
 pub mod knowledge;
 pub mod measurement;
 pub mod migration;
+pub mod providers;
 pub mod publication;
 pub mod reminder;
 
 pub use bots::{BotDelivery, BotDispatch, BotDraft, BotProfile, BotRole, BotRunReceipt, BotTask};
-pub use desktop::{DesktopStore, Project, Selection, Session};
+pub use desktop::{BoundModel, DesktopStore, Project, Selection, Session};
 
 use athena_core::{EngineError, Event, Message, Role};
 use rusqlite::{

@@ -142,7 +142,7 @@ impl ResearchScope {
         legacy_seconds: u64,
     ) -> Result<WorkflowLimits> {
         if self.local_only {
-            CostLimit::LocalOnly.authorize(host.provider.adapter().id())?;
+            CostLimit::LocalOnly.authorize(&host.provider_id()?)?;
         }
         let seconds = seconds.unwrap_or(if self.scoped {
             self.timeout.as_secs()

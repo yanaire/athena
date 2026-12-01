@@ -9,17 +9,21 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
+    reasoning,
+    secret::{self, Output},
     vendor::{check_model, emit_text, invalid_request, invalid_stream, stream_error, Vendor},
-    CompatibleCapabilities,
+    CompatibleCapabilities, ReasoningEffort,
 };
 
-const ORIGIN: &str = "https://api.anthropic.com/";
+pub(crate) const ORIGIN: &str = "https://api.anthropic.com/";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 const MAX_PRIVATE_BYTES: usize = 2 << 20;
 
+#[derive(Clone)]
 pub struct Anthropic {
     vendor: Vendor,
+    pub(crate) reasoning: Option<(String, ReasoningEffort)>,
 }
 
 #[derive(Deserialize)]
@@ -32,6 +36,8 @@ struct Catalog {
 #[derive(Deserialize)]
 struct Model {
     id: String,
+    capabilities: Option<Value>,
+    max_input_tokens: Option<u64>,
 }
 
 impl Anthropic {
@@ -41,6 +47,7 @@ impl Anthropic {
 
     fn connect(origin: &str, key: &str) -> Result<Self, EngineError> {
         Ok(Self {
+            reasoning: None,
             vendor: Vendor::new(
                 "Anthropic",
                 origin,
@@ -51,7 +58,7 @@ impl Anthropic {
         })
     }
 
-    pub async fn models(&self) -> Result<Vec<String>, EngineError> {
+    async fn catalog(&self) -> Result<Vec<Model>, EngineError> {
         let catalog: Catalog = self.vendor.metadata("v1/models?limit=1000").await?;
         if catalog.has_more {
             return Err(EngineError::new(
@@ -62,17 +69,103 @@ impl Anthropic {
         let mut names: Vec<_> = catalog
             .data
             .into_iter()
-            .map(|entry| entry.id)
-            .filter(|name| check_model(name).is_ok())
+            .filter(|entry| {
+                check_model(&entry.id).is_ok() && !secret::contains(&entry.id, self.vendor.token())
+            })
             .collect();
-        names.sort_unstable();
-        names.dedup();
+        names.sort_by(|a, b| a.id.cmp(&b.id));
+        names.dedup_by(|a, b| a.id == b.id);
         Ok(names)
+    }
+
+    pub async fn models(&self) -> Result<Vec<String>, EngineError> {
+        Ok(self
+            .catalog()
+            .await?
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect())
+    }
+
+    pub(crate) async fn discover_models(
+        &self,
+    ) -> Result<Vec<(String, CompatibleCapabilities)>, EngineError> {
+        self.catalog()
+            .await?
+            .into_iter()
+            .map(|entry| Ok((entry.id.clone(), self.model_capabilities(&entry)?)))
+            .collect()
+    }
+
+    pub(crate) async fn negotiated_capabilities(
+        &self,
+        model: &str,
+    ) -> Result<CompatibleCapabilities, EngineError> {
+        let baseline = self.capabilities(model)?;
+        match self
+            .catalog()
+            .await?
+            .into_iter()
+            .find(|entry| entry.id == model)
+        {
+            Some(entry) => self.model_capabilities(&entry),
+            None => Ok(baseline),
+        }
+    }
+
+    fn model_capabilities(&self, entry: &Model) -> Result<CompatibleCapabilities, EngineError> {
+        let mut caps = self.capabilities(&entry.id)?;
+        caps.adapter.model_context_window = entry.max_input_tokens.filter(|limit| *limit > 0);
+        if let Some(info) = &entry.capabilities {
+            // https://platform.claude.com/docs/en/api/models/list
+            let thinking = &info["thinking"]["types"];
+            let efforts = &info["effort"];
+            let adaptive = thinking["adaptive"]["supported"] == true;
+            let mut levels = Vec::new();
+            if thinking["disabled"]["supported"] == true {
+                levels.push(ReasoningEffort::Off);
+            }
+            if adaptive && efforts["supported"] == true {
+                levels.extend(
+                    ReasoningEffort::ALL
+                        .into_iter()
+                        .filter(|effort| efforts[effort.as_str()]["supported"] == true),
+                );
+            }
+            caps.adapter.set_reasoning_efforts(levels);
+        }
+        Ok(caps)
     }
 
     pub fn capabilities(&self, model: &str) -> Result<CompatibleCapabilities, EngineError> {
         check_model(model)?;
-        Ok(CompatibleCapabilities::text_tools(model))
+        secret::check(model, self.vendor.token())?;
+        let mut caps = CompatibleCapabilities::text_tools(model);
+        // https://platform.claude.com/docs/en/models/overview
+        if matches!(
+            model,
+            "claude-fable-5"
+                | "claude-fable-5-1"
+                | "claude-fable-5-2"
+                | "claude-haiku-4-5"
+                | "claude-haiku-4-5-20251001"
+                | "claude-haiku-5-5"
+                | "claude-opus-4-5"
+                | "claude-opus-4-5-20251101"
+                | "claude-opus-4-6"
+                | "claude-opus-4-7"
+                | "claude-opus-4-8"
+                | "claude-opus-5"
+                | "claude-opus-5-5"
+                | "claude-sonnet-4-5"
+                | "claude-sonnet-4-5-20250929"
+                | "claude-sonnet-4-6"
+                | "claude-sonnet-5"
+                | "claude-sonnet-5-5"
+        ) {
+            caps.attest_tools(true);
+        }
+        Ok(caps)
     }
 }
 
@@ -143,7 +236,11 @@ impl Thinking {
     }
 }
 
-fn request_body(request: &ModelRequest, thinking: &Thinking) -> Result<Value, EngineError> {
+fn request_body(
+    request: &ModelRequest,
+    thinking: &Thinking,
+    token: Option<&str>,
+) -> Result<Value, EngineError> {
     let mut messages = Vec::new();
     let mut system = Vec::new();
     for (index, message) in request.messages.iter().enumerate() {
@@ -158,6 +255,7 @@ fn request_body(request: &ModelRequest, thinking: &Thinking) -> Result<Value, En
                     && turn.calls == message.tool_calls
                     && turn.assistant_text == message.content
             }) {
+                secret::check_values(&turn.blocks, token)?;
                 insert_blocks(&mut messages, "assistant", turn.blocks.clone());
                 continue;
             }
@@ -232,21 +330,34 @@ impl Provider for Anthropic {
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
         check_model(&request.model)?;
+        secret::check(&request.model, self.vendor.token())?;
         let thinking = state.state::<Thinking>()?;
-        let body = request_body(request, thinking)?;
+        let token = self.vendor.token();
+        let mut body = request_body(request, thinking, token)?;
+        if let Some(effort) = reasoning::for_model(&self.reasoning, &request.model) {
+            if effort == ReasoningEffort::Off {
+                body["thinking"] = json!({"type":"disabled"});
+            } else {
+                body["thinking"] = json!({"type":"adaptive"});
+                body["output_config"] = json!({"effort":effort.as_str()});
+            }
+        }
         let mut text = String::new();
         let mut filter = PublicText::default();
+        let mut output = Output::new(self.vendor.token());
         let mut events = Events::default();
         self.vendor
             .sse("v1/messages", &body, |bytes| {
                 events.accept(bytes, &mut |ModelDelta::Text(fragment)| {
                     text.push_str(&filter.push(&fragment));
-                    emit(ModelDelta::Text(fragment))
+                    output.text(fragment, emit)
                 })
             })
             .await?;
         let (turn, blocks) = events.finish()?;
+        output.finish(&turn, emit)?;
         if let Some(blocks) = blocks {
+            secret::check_values(&blocks, token)?;
             thinking.record(request, &turn.tool_calls, text, blocks)?;
         }
         Ok(turn)
@@ -526,7 +637,10 @@ mod tests {
     async fn streams_text_before_finish_and_correlates_fragmented_anthropic_calls() {
         let (seen, wait) = mpsc::channel();
         let (origin, server) = fixture(vec![
-            response("200 OK", "application/json", json!({"data":[{"id":"claude-fixture"}]}).to_string()),
+            response("200 OK", "application/json", json!({"data":[{"id":"claude-fixture","max_input_tokens":200000,"capabilities":{
+                "thinking":{"types":{"adaptive":{"supported":true}}},
+                "effort":{"supported":true,"high":{"supported":true}}
+            }}]}).to_string()),
             Box::new(move |mut socket| {
                 socket.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n").unwrap();
                 let prefix = [
@@ -556,8 +670,14 @@ mod tests {
                 finish("end_turn"),
             ].concat()),
         ]);
-        let anthropic = Anthropic::connect(&origin, "synthetic-fixture").unwrap();
-        assert_eq!(anthropic.models().await.unwrap(), ["claude-fixture"]);
+        let mut configured = crate::ConfiguredProvider::Anthropic(
+            Anthropic::connect(&origin, "synthetic-fixture").unwrap(),
+        );
+        configured
+            .configure_reasoning("claude-fixture", Some(ReasoningEffort::High))
+            .await
+            .unwrap();
+        let anthropic = configured.adapter();
         let mut request = model("claude-fixture");
         let mut state = ProviderRunState::default();
         let first = anthropic
@@ -595,6 +715,9 @@ mod tests {
         assert_eq!(requests[0].line, "GET /v1/models?limit=1000 HTTP/1.1");
         assert_eq!(requests[1].line, "POST /v1/messages HTTP/1.1");
         assert_eq!(requests[1].body["system"], "Guide");
+        assert_eq!(requests[1].body["thinking"]["type"], "adaptive");
+        assert_eq!(requests[1].body["output_config"]["effort"], "high");
+        assert_eq!(requests[2].body["output_config"]["effort"], "high");
         assert_eq!(
             requests[1].body["tools"][0]["input_schema"]["type"],
             "object"
@@ -613,6 +736,7 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_tool_ids_cannot_share_anthropic_thinking_across_runs() {
+        const CANARY: &str = "synthetic-fixture";
         fn signed(signature: &str) -> String {
             [
                 start(),
@@ -638,8 +762,9 @@ mod tests {
             response("200 OK", "text/event-stream", final_response.clone()),
             response("200 OK", "text/event-stream", final_response.clone()),
             response("200 OK", "text/event-stream", final_response),
+            response("200 OK", "text/event-stream", signed(CANARY)),
         ]);
-        let anthropic = Anthropic::connect(&origin, "synthetic-fixture").unwrap();
+        let anthropic = Anthropic::connect(&origin, CANARY).unwrap();
         let mut a = model("claude-fixture");
         let mut b = a.clone();
         let (mut state_a, mut state_b) = (ProviderRunState::default(), ProviderRunState::default());
@@ -667,17 +792,23 @@ mod tests {
         let mut altered = a.clone();
         altered.messages[1].content = "New context".into();
         let a_state = state_a.state::<Thinking>().unwrap();
-        assert!(!request_body(&altered, a_state)
+        assert!(!request_body(&altered, a_state, None)
             .unwrap()
             .to_string()
             .contains("signature"));
         altered.messages[1] = a.messages[1].clone();
         altered.messages[2].content = "Different public assistant text".into();
-        assert!(!request_body(&altered, a_state)
+        assert!(!request_body(&altered, a_state, None)
             .unwrap()
             .to_string()
             .contains("signature"));
 
+        assert_eq!(
+            request_body(&a, state_a.state::<Thinking>().unwrap(), Some(&signature_a))
+                .unwrap_err()
+                .code,
+            "provider_protocol"
+        );
         for (request, state) in [(&a, &mut state_a), (&b, &mut state_b)] {
             anthropic
                 .stream_in_run(request, state, &mut |_| Ok(()))
@@ -685,7 +816,24 @@ mod tests {
                 .unwrap();
         }
         anthropic.stream(&a, &mut |_| Ok(())).await.unwrap();
+        let mut reflected_state = ProviderRunState::default();
+        let error = anthropic
+            .stream_in_run(&model("claude-fixture"), &mut reflected_state, &mut |_| {
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "provider_protocol");
+        assert!(!error.message.contains(CANARY));
+        assert!(reflected_state
+            .state::<Thinking>()
+            .unwrap()
+            .turns
+            .is_empty());
         let requests = server.join().unwrap();
+        assert!(requests
+            .iter()
+            .all(|request| !request.body.to_string().contains(CANARY)));
         assert_eq!(
             requests[2].body["messages"][1]["content"][0]["signature"],
             signature_a

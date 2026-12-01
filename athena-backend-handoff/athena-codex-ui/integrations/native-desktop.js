@@ -19,7 +19,7 @@
   const defaultBotIds = ['paper-explorer','data-analyst','engineering-bot','research-verifier'];
   let maxTokens = 16384, timeoutSeconds = 120, costLimit = 'local_only';
   const attachments = new Map();
-  let connecting = false, changing = false, listing = false, listening = false;
+  let connecting = false, changing = false, listing = false, listening = false, modelRequest = 0;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
   let browserReturnTab = 'tools';
   let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
@@ -394,9 +394,11 @@
   });
   window.AthenaControls.tooltip(root);
   const settings = window.AthenaSettings.mount(root, {
-    icons,defaultTheme:'system', getSidebarOpen:()=>leftOpen,onSidebarChange:toggleSidebar,
+    icons,native:true,defaultTheme:'system', getSidebarOpen:()=>leftOpen,onSidebarChange:toggleSidebar,
     onResetLayout:()=>layout.reset(), isRuntimeConnected:()=>!!snapshot,
     onChange(preferences){ composer.setSendKey?.(preferences.sendKey); },
+    onSectionChange(section){ providerSettings.update(section === 'models' && settings.isOpen()); },
+    onClose(){ providerSettings.update(false); },
   });
   const settingsButton=button('Settings','ac-nav-button cursor-interaction');
   settingsButton.dataset.action='settings';
@@ -410,6 +412,12 @@
   }
   q('#ast-model-settings-slot').append(currentProvider);
   settingsAction('#ast-model-settings-slot','Select project model',()=>modelSelect.focus());
+  const providerSettings = window.AthenaNativeProviderSettings.mount(q('#ast-provider-profiles-slot'), {
+    invoke, mutate: mutateProviderSettings, failure,
+    getContext: () => ({ available: capabilities().nativeProviderSettings === true,
+      activeProfileId: snapshot?.activeProviderProfileId, providerId: snapshot?.providerId,
+      modelSelection: capabilities().modelSelection === true, project, locked: isBlocked() || runActive(latest()) }),
+  });
   settingsAction('#ast-agent-model-settings-slot','Run limits',()=>runLimits.click());
   settingsAction('#ast-files-contract-slot','Research publications',()=>openPanel('results'));
   const res=q('[data-action="pi-resources"]');
@@ -1107,7 +1115,9 @@
     root.dataset.runStatus = state.run?.status || '';
     renderNavigation();
     renderModels(state);
+    q('#ast-model-settings-slot').hidden = capabilities().nativeProviderSettings === true;
     currentProvider.textContent = snapshot ? 'Provider · '+(snapshot.providerId || 'Ollama')+' · '+(project?.model || 'No project model selected') : 'Connecting to the desktop host…';
+    providerSettings.update(settings.isOpen() && settings.getSection() === 'models');
     const canMention = !!binding && !binding.archive && (scopedRouting() || teamMode !== 'team') && mentionsAvailable();
     const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(modelFor(bot))) : [];
     const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
@@ -1326,21 +1336,27 @@
     return scope.replaying;
   }
 
-  async function loadModels() {
-    if (listing || !capabilities().modelSelection) return;
+  async function loadModels({ reset = false } = {}) {
+    if ((listing && !reset) || !capabilities().modelSelection) return;
+    const request = ++modelRequest;
+    if (reset) models = [];
     listing = true;
     modelsError = '';
     scheduleRender();
     try {
       const values = await invoke('list_models');
+      if (request !== modelRequest) return;
       if (!Array.isArray(values) || !values.every(id)) throw new Error('The desktop engine returned an invalid model list.');
       models = [...new Set(values)];
     } catch (error) {
+      if (request !== modelRequest) return;
       models = [];
       modelsError = failure(error);
     } finally {
-      listing = false;
-      scheduleRender();
+      if (request === modelRequest) {
+        listing = false;
+        scheduleRender();
+      }
     }
   }
 
@@ -1421,6 +1437,37 @@
     } catch (error) {
       workspaceError = failure(error);
       return false;
+    } finally {
+      changing = false;
+      scheduleRender();
+    }
+  }
+
+  async function mutateProviderSettings(command, args) {
+    if (isBlocked() || runActive(latest())) throw new Error('Wait for the current workspace operation to finish.');
+    changing = true;
+    workspaceError = '';
+    scheduleRender();
+    const activeId = snapshot?.activeProviderProfileId;
+    const touchesActive = Boolean(activeId && (args.profileId === activeId || args.profile?.id === activeId));
+    async function refreshProviderSelection() {
+      try { applySnapshot(await invoke('bootstrap')); }
+      catch (_) { workspaceError = 'The provider change was saved. The workspace could not refresh its selection.'; }
+    }
+    try {
+      const result = await invoke(command, args);
+      if (result?.engineKind === 'native') applySnapshot(result);
+      else if (touchesActive) await refreshProviderSelection();
+      if (command === 'activate_provider_profile' || (touchesActive && command !== 'select_provider_model')) {
+        void loadModels({ reset: true });
+      }
+      return result;
+    } catch (error) {
+      if (touchesActive && error?.code === 'provider_credential_cleanup') {
+        await refreshProviderSelection();
+        void loadModels({ reset: true });
+      }
+      throw error;
     } finally {
       changing = false;
       scheduleRender();
