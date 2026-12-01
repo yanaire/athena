@@ -11,11 +11,16 @@
   const citationStatuses = new Map([['metadata_match', 'Metadata match'], ['partial_metadata_match', 'Partial metadata match'],
     ['metadata_difference', 'Metadata differences'], ['not_found_at_crossref', 'DOI not found at Crossref']]);
   const citationStatus = key => citationStatuses.get(key);
-  function mount(host, { invoke, failure, onBrowse, onMeasurements, onCommitted, getContext = () => ({}) }) {
+  function mount(host, { invoke, failure, onBrowse, onMeasurements, onCommitted, onEntriesLoaded, onOpenSurfaceTab, onAskBot, onRerun, onEngineeringSubmit, surfaceStore, getContext = () => ({}) }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
     let active = false, state = null;
-    let pdfView;
+    let pdfView, activeSurfaceHandle = null;
+    function clearSurface() {
+      if (!activeSurfaceHandle) return;
+      try { activeSurfaceHandle.destroy(); } catch (_) { /* ignore */ }
+      activeSurfaceHandle = null;
+    }
     function clearPdf() {
       if (!pdfView) return;
       pdfView.dispose?.();
@@ -214,8 +219,28 @@
       return section;
     }
 
+    function matchingExecution(edition) {
+      if (!state?.executions?.length || !edition) return null;
+      return state.executions.find(exec =>
+        (exec.surfaces || []).some(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256)
+        || (exec.files || []).some(f => f?.name === edition.name && f.version === edition.version && f.sha256 === edition.sha256)
+      ) || null;
+    }
+
+    function surfaceDescriptor(edition, exec) {
+      return (exec?.surfaces || []).find(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256) || null;
+    }
+
+    function toPubRef(edition, exec) {
+      const desc = surfaceDescriptor(edition, exec);
+      return window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(edition, {
+        surfaceKind: desc?.kind || null
+      }) || null;
+    }
+
     function render() {
       if (!active || !state) return;
+      clearSurface();
       const focused = document.activeElement?.dataset.editionAction;
       const header = element('header', null, 'art-inspector-head');
       header.append(element('h2', 'Published artifacts'));
@@ -228,14 +253,24 @@
         const list = element('ul', null, 'ac-native-edition-list');
         for (const edition of state.entries) {
           const key = editionKey(edition);
+          const exec = matchingExecution(edition);
+          const desc = surfaceDescriptor(edition, exec);
           const item = element('li');
-          const meta = [edition.media_type, edition.size + ' bytes', edition.run ? 'Published run' : 'Project publication'].join(' · ');
+          const meta = [edition.media_type, edition.size + ' bytes', desc?.kind ? 'Surface: ' + desc.kind : (edition.run ? 'Published run' : 'Project publication')].join(' · ');
           const actions = element('div', null, 'ac-native-edition-actions');
           const reader = control('Read', 'read:' + key, () => void read(edition), state.reading === key || state.loading);
           reader.setAttribute('aria-label', 'Read ' + editionTitle(edition));
           const saver = control('Save…', 'save:' + key, () => void save(edition), state.saving || state.loading);
           saver.setAttribute('aria-label', 'Save ' + editionTitle(edition));
           actions.append(reader, saver);
+          if (onOpenSurfaceTab) {
+            const tabBtn = control('Open Tab', 'open-tab:' + key, () => {
+              const ref = toPubRef(edition, exec);
+              if (ref) onOpenSurfaceTab(ref, { receipt: edition, execution: exec, resultKind: desc?.kind || null });
+            }, state.loading);
+            tabBtn.setAttribute('aria-label', 'Open ' + editionTitle(edition) + ' in Surface Workspace tab');
+            actions.append(tabBtn);
+          }
           if (state.boardEnabled && edition.name === 'experiment-plan.json' && edition.media_type === 'application/json') {
             const board = control('Research Plan', 'board:' + key, () => void read(edition, true), state.reading === key || state.loading);
             board.setAttribute('aria-label', 'Research Plan for ' + editionTitle(edition));
@@ -264,6 +299,9 @@
       }
       if (state.preview) {
         const { receipt, text, truncated } = state.preview;
+        const exec = matchingExecution(receipt);
+        const desc = surfaceDescriptor(receipt, exec);
+        const pubRef = toPubRef(receipt, exec);
         const preview = element('section', null, 'ac-native-edition-preview');
         preview.append(element('h3', editionTitle(receipt)));
         const scope = state, selection = scope.preview;
@@ -280,6 +318,33 @@
         const summary = researchSummary(state.preview);
         if (summary) preview.append(summary);
         if (scope.actions) preview.append(scope.actions);
+        let parsedJson = null;
+        if (receipt.media_type === 'application/json' && !truncated && typeof text === 'string') {
+          try { parsedJson = JSON.parse(text); } catch (_) { parsedJson = null; }
+        }
+        const eng = window.AthenaEngineeringRenderers;
+        const inferred = eng && pubRef ? eng.inferSurfaceKind(pubRef, parsedJson, text) : null;
+        if (eng && pubRef && !summary && inferred && inferred !== 'json' && receipt.media_type !== 'application/pdf') {
+          const surfaceHost = element('div', null, 'ac-native-surface-detail');
+          activeSurfaceHandle = eng.mountEngineeringSurface(surfaceHost, {
+            pubRef,
+            data: parsedJson,
+            text,
+            execution: exec,
+            store: surfaceStore,
+            viewId: 'native-inspector:' + editionKey(receipt),
+            onAskBot: (ref, sel) => onAskBot?.(ref, sel),
+            onRerun: (ref, sel) => onRerun?.(ref, sel),
+            onEngineeringSubmit: payload => onEngineeringSubmit?.(payload),
+            onOpenWorkspaceTab: onOpenSurfaceTab ? (ref, d, k) => onOpenSurfaceTab(ref, { receipt, data: parsedJson, text, execution: exec, resultKind: k || desc?.kind }) : null,
+            onSaveOriginal: () => void save(receipt),
+            loadBinaryFigure: (ref, stage) => {
+              const figNode = binaryPreview(receipt);
+              stage.replaceChildren(figNode);
+            }
+          });
+          preview.append(surfaceHost);
+        }
         preview.append(element('p', 'Verified SHA-256', 'art-mini-meta'), element('code', receipt.sha256));
         if (typeof text === 'string') preview.append(element('pre', text));
         else if (receipt.media_type === 'application/pdf' && getContext().capabilities?.pdfPreview ||
@@ -287,6 +352,9 @@
         else preview.append(element('p', 'Edition verified. Save a copy to open this format.', 'art-empty-note'));
         if (truncated) preview.append(element('p', 'Preview limited to 64 KiB.', 'art-mini-meta'));
         preview.append(control('Save open edition…', 'save-preview', () => void save(receipt), state.saving));
+        if (onOpenSurfaceTab && pubRef) {
+          preview.append(control('Open in Surface Tab', 'open-tab-preview', () => onOpenSurfaceTab(pubRef, { receipt, data: parsedJson, text, execution: exec, resultKind: desc?.kind || inferred })));
+        }
         if (state.browserEnabled && discoveryEdition(receipt)) preview.append(control('Browse open edition references', 'browse-preview', () => onBrowse(receipt)));
         body.push(preview);
       }
@@ -321,6 +389,10 @@
         scope.next = response.nextAfter ?? null;
         scope.after = after;
         scope.previous = previous;
+        if (scope.sessionId && getContext().capabilities?.engineeringRuns && window.AthenaNativeEngineering?.listStatus) {
+          scope.executions = await window.AthenaNativeEngineering.listStatus({ invoke, projectId: scope.projectId, sessionId: scope.sessionId });
+        }
+        onEntriesLoaded?.();
       } catch (error) {
         scope.error = failure(error);
       } finally {
@@ -335,6 +407,7 @@
       scope.reading = editionKey(edition);
       scope.loadingBoard = board;
       clearPdf();
+      clearSurface();
       scope.preview = null;
       scope.board = null;
       scope.message = '';
@@ -390,7 +463,8 @@
         }
         if (changed) {
           clearPdf();
-          state = { projectId, sessionId, enabled, boardEnabled, browserEnabled, measurementEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
+          clearSurface();
+          state = { projectId, sessionId, enabled, boardEnabled, browserEnabled, measurementEnabled, entries: [], executions: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
           if (enabled && projectId) { void list(null, []); return; }
         }
         if (changed || !wasActive || !container.firstElementChild) render();
@@ -401,9 +475,12 @@
           void read(edition);
         }
       },
+      getEntries: () => state?.entries || [],
+      getExecutions: () => state?.executions || [],
       hide() {
         active = false;
         clearPdf();
+        clearSurface();
         state?.actions?.querySelector('dialog[open]')?.close();
       }
     });

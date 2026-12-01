@@ -1,0 +1,816 @@
+/* Athena Surfaces — Inline Cards, Results Explorer/Detail, Interactive Charts,
+ * 4-State Verification Badges, Multi-Tab Expanded Workspace, and MCP Apps Host.
+ * Built strictly on PR #42 neutral Light & Warm-Charcoal Dark tokens. */
+
+/* 1. 4-State Verification Badges (Published / Integrity Verified / Independently Verified / Rejected) */
+#athena-codex .asr-verify-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-text-secondary);
+  white-space: nowrap;
+}
+
+#athena-codex .asr-verify-badge[data-tone="info"] {
+  background: #edf3fb;
+  border-color: #c8dbf5;
+  color: #24579a;
+}
+
+#athena-codex[data-theme="dark"] .asr-verify-badge[data-tone="info"] {
+  background: #1b2738;
+  border-color: #2d4466;
+  color: #8cb9f4;
+}
+
+#athena-codex .asr-verify-badge[data-tone="ok"] {
+  background: var(--ac-status-ok-bg);
+  border-color: rgba(46, 125, 82, 0.25);
+  color: var(--ac-status-ok);
+}
+
+#athena-codex .asr-verify-badge[data-tone="err"] {
+  background: var(--ac-status-err-bg);
+  border-color: rgba(184, 66, 51, 0.28);
+  color: var(--ac-status-err);
+}
+
+#athena-codex .asr-version-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--ac-surface-subtle);
+  border: 1px solid var(--ac-line);
+  color: var(--ac-muted);
+  font-variant-numeric: tabular-nums;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 2. Inline Chat Surface Cards */
+#athena-codex .asr-inline-strip {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+#athena-codex .asr-inline-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--ac-line);
+  border-radius: 10px;
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .asr-inline-main {
+  min-width: 0;
+  flex: 1;
+}
+
+#athena-codex .asr-inline-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ac-text);
+}
+
+#athena-codex .asr-inline-meta {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .asr-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* 3. Results Inspector Explorer vs Detail Switcher */
+#athena-codex .awv-results-modebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ac-line);
+}
+
+#athena-codex .awv-explorer-list {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+#athena-codex .awv-explorer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  background: var(--ac-surface);
+  text-align: left;
+  color: var(--ac-text);
+}
+
+#athena-codex .awv-explorer-row:hover {
+  background: var(--ac-surface-subtle);
+  border-color: var(--ac-border);
+}
+
+#athena-codex .awv-explorer-row[aria-current="true"] {
+  border-color: var(--ac-text);
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .awv-explorer-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+#athena-codex .awv-explorer-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+#athena-codex .awv-explorer-meta {
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+/* 4. Interactive Native Surface */
+#athena-codex .asr-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ac-line);
+  border-radius: 10px;
+  background: var(--ac-surface);
+}
+
+#athena-codex .asr-surface-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#athena-codex .asr-surface-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#athena-codex .asr-surface-title h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+
+#athena-codex .asr-surface-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+#athena-codex .asr-zoom-val {
+  font-size: 11px;
+  color: var(--ac-muted);
+  min-width: 34px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+#athena-codex .asr-muted {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ac-muted);
+  line-height: 1.5;
+}
+
+#athena-codex .asr-btn,
+#athena-codex .asr-btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--ac-border);
+  border-radius: 6px;
+  background: var(--ac-surface);
+  color: var(--ac-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 9px;
+  min-height: 27px;
+  text-decoration: none;
+}
+
+#athena-codex .asr-btn:hover,
+#athena-codex .asr-btn-sm:hover {
+  background: var(--ac-surface-hover);
+}
+
+#athena-codex .asr-btn-primary {
+  background: var(--ac-button-primary-bg);
+  border-color: var(--ac-button-primary-bg);
+  color: var(--ac-button-primary-text);
+}
+
+#athena-codex .asr-btn-primary:hover {
+  background: var(--ac-button-primary-hover);
+}
+
+#athena-codex .asr-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ac-muted);
+}
+
+#athena-codex .awv-explorer-row .asr-btn-sm {
+  flex: none;
+}
+
+#athena-codex .asr-chart-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .asr-chart-scroll svg.asr-svg,
+#athena-codex .asr-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+}
+
+#athena-codex .asr-table-wrap {
+  overflow-x: auto;
+}
+
+#athena-codex .asr-table th,
+#athena-codex .asr-table td {
+  white-space: nowrap;
+}
+
+#athena-codex .asr-svg-hit {
+  fill: transparent;
+  cursor: pointer;
+}
+
+#athena-codex .asr-svg-row:hover .asr-svg-hit {
+  fill: var(--ac-surface-hover);
+}
+
+#athena-codex .asr-svg-row.is-selected .asr-svg-hit {
+  fill: rgba(201, 100, 66, 0.14);
+  stroke: var(--ac-accent);
+  stroke-width: 1;
+}
+
+#athena-codex .asr-svg-label {
+  font-size: 11.5px;
+  fill: var(--ac-text);
+  font-weight: 500;
+}
+
+#athena-codex .asr-svg-axis,
+#athena-codex .asr-svg-muted {
+  font-size: 10px;
+  fill: var(--ac-muted);
+}
+
+#athena-codex .asr-range-line {
+  stroke: var(--ac-text-secondary);
+  stroke-width: 2;
+}
+
+#athena-codex .asr-range-end {
+  fill: var(--ac-text-secondary);
+}
+
+#athena-codex .asr-range-mean {
+  fill: var(--ac-accent);
+}
+
+#athena-codex .asr-brush-rect {
+  fill: rgba(201, 100, 66, 0.15);
+  stroke: var(--ac-accent);
+  stroke-dasharray: 3 3;
+}
+
+#athena-codex .asr-sample-dot {
+  fill: var(--ac-accent);
+  cursor: pointer;
+}
+
+#athena-codex .asr-sample-dot.is-selected {
+  fill: var(--ac-text);
+  stroke: var(--ac-accent);
+  stroke-width: 2;
+}
+
+#athena-codex .asr-condition-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .asr-chip {
+  border: 1px solid var(--ac-line);
+  border-radius: 999px;
+  background: var(--ac-surface-subtle);
+  color: var(--ac-text-secondary);
+  font-size: 11px;
+  padding: 3px 9px;
+}
+
+#athena-codex .asr-chip.is-active {
+  border-color: var(--ac-accent);
+  color: var(--ac-accent);
+  background: rgba(201, 100, 66, 0.09);
+  font-weight: 500;
+}
+
+#athena-codex .asr-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--ac-accent);
+  border-radius: 8px;
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .asr-selection-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--ac-text);
+}
+
+#athena-codex .asr-selection-summary span {
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .asr-selection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#athena-codex .asr-sort-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+
+#athena-codex .asr-selectable-row {
+  cursor: pointer;
+}
+
+#athena-codex .asr-selectable-row:hover {
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .asr-selectable-row.is-selected {
+  background: rgba(201, 100, 66, 0.12);
+}
+
+/* 5. Dynamic Dashboard & LargeDatasetReference */
+#athena-codex .asr-dashboard,
+#athena-codex .asr-large-dataset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--ac-line);
+  border-radius: 10px;
+  background: var(--ac-surface);
+}
+
+#athena-codex .asr-dash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#athena-codex .asr-dash-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+#athena-codex .asr-boundary-pill {
+  font-size: 11px;
+  color: var(--ac-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .asr-dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+#athena-codex .asr-dash-widget {
+  padding: 10px 12px;
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .asr-dash-widget h4 {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#athena-codex .asr-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+#athena-codex .asr-kpi-grid dt {
+  font-size: 10.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .asr-kpi-grid dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ac-text);
+}
+
+#athena-codex .asr-bars {
+  display: grid;
+  gap: 6px;
+}
+
+#athena-codex .asr-bar-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 110px) 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+#athena-codex .asr-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ac-line);
+  overflow: hidden;
+}
+
+#athena-codex .asr-bar-fill {
+  height: 100%;
+  background: var(--ac-accent);
+  border-radius: 999px;
+}
+
+#athena-codex .asr-schema-error {
+  padding: 12px;
+  border: 1px solid var(--ac-status-err);
+  border-radius: 8px;
+  background: var(--ac-status-err-bg);
+  color: var(--ac-status-err);
+}
+
+/* 6. Expanded Multi-Tab Surface Workspace */
+#athena-codex[data-surface-workspace-open="true"] .ac-workspace {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+#athena-codex[data-surface-workspace-open="true"] .ac-conversation,
+#athena-codex[data-surface-workspace-open="true"] #ac-panel-resizer,
+#athena-codex[data-surface-workspace-open="true"] #ac-workbench-slot,
+#athena-codex[data-surface-workspace-open="true"] #ac-research-slot,
+#athena-codex[data-surface-workspace-open="true"] #ac-inspector-team-slot,
+#athena-codex[data-surface-workspace-open="true"] #ac-inspector-tools-slot,
+#athena-codex[data-surface-workspace-open="true"] #ac-inspector-hyra-slot,
+#athena-codex[data-surface-workspace-open="true"] #ac-surface-slot,
+#athena-codex[data-surface-workspace-open="true"] #ac-knowledge-slot,
+#athena-codex[data-surface-workspace-open="true"] #ac-flow-nav {
+  display: none !important;
+}
+
+#athena-codex[data-surface-workspace-open="true"] #ac-surface-workspace-slot {
+  display: flex !important;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#athena-codex .asw-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ac-canvas);
+}
+
+#athena-codex .asw-tabbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ac-line);
+  background: var(--ac-sidebar);
+  flex: none;
+}
+
+#athena-codex .asw-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  min-width: 0;
+}
+
+#athena-codex .asw-tab-wrap {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--ac-line);
+  border-radius: 7px;
+  background: var(--ac-surface-subtle);
+  overflow: hidden;
+  flex: none;
+}
+
+#athena-codex .asw-tab-wrap.is-active {
+  background: var(--ac-surface);
+  border-color: var(--ac-border);
+}
+
+#athena-codex .asw-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ac-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 8px 5px 10px;
+}
+
+#athena-codex .asw-tab-wrap.is-active .asw-tab {
+  color: var(--ac-text);
+  font-weight: 600;
+}
+
+#athena-codex .asw-tab-ver {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .asw-tab-close {
+  border: 0;
+  background: transparent;
+  color: var(--ac-muted);
+  padding: 4px 7px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+#athena-codex .asw-tab-close:hover {
+  color: var(--ac-text);
+  background: var(--ac-surface-hover);
+}
+
+#athena-codex .asw-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+#athena-codex .asw-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 18px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+#athena-codex .asw-shell[data-asw-compare="true"] .asw-panes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#athena-codex .asw-pane {
+  min-width: 0;
+}
+
+#athena-codex .asw-empty,
+#athena-codex .asw-loading {
+  padding: 24px;
+  border: 1px solid var(--ac-line);
+  border-radius: 10px;
+  background: var(--ac-surface-subtle);
+  color: var(--ac-text-secondary);
+  font-size: 13px;
+}
+
+/* 7. Independent MCP Apps Host Sandbox Boundary */
+#athena-codex .asw-mcp-host {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ac-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ac-surface);
+}
+
+#athena-codex .asw-mcp-boundary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  font-size: 11px;
+}
+
+#athena-codex .asw-boundary-badge {
+  font-weight: 600;
+  color: var(--ac-text);
+}
+
+#athena-codex .asw-boundary-meta {
+  color: var(--ac-muted);
+}
+
+#athena-codex .asw-mcp-ephemeral-notice {
+  padding: 18px;
+  font-size: 12.5px;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .asw-mcp-ephemeral-notice h4 {
+  margin: 0 0 6px;
+  color: var(--ac-text);
+}
+
+/* 8. Engineering Surface Renderers (.aer-*) */
+#athena-codex .aer-notice,
+#athena-codex .aer-leakage-box {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  font-size: 11.5px;
+  color: var(--ac-text-secondary);
+  line-height: 1.45;
+}
+
+#athena-codex .aer-leakage-box[data-aer-leakage="true"] {
+  border-color: rgba(46, 125, 82, 0.35);
+  background: var(--ac-status-ok-bg);
+  color: var(--ac-status-ok);
+}
+
+#athena-codex .aer-param-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--ac-line);
+  border-radius: 8px;
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .aer-param-bar label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+#athena-codex .aer-param-bar input {
+  width: 126px;
+  padding: 4px 7px;
+  border: 1px solid var(--ac-border);
+  border-radius: 6px;
+  background: var(--ac-surface);
+  color: var(--ac-text);
+  font-size: 12px;
+}
+
+#athena-codex .aer-checks {
+  border-top: 1px solid var(--ac-line);
+  padding-top: 8px;
+}
+
+#athena-codex .aer-checks h5 {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ac-text-secondary);
+}
+
+#athena-codex .aer-checks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+#athena-codex .aer-checks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--ac-surface-subtle);
+}
+
+#athena-codex .aer-checks li.is-pass strong {
+  color: var(--ac-status-ok);
+}
+
+#athena-codex .aer-checks li.is-fail strong {
+  color: var(--ac-status-err);
+}
+
+#athena-codex .aer-code-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  color: var(--ac-text);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 360px;
+}
+
+#athena-codex .aer-figure-stage img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--ac-line);
+}

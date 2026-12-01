@@ -207,9 +207,127 @@
     onSave: (projectId, { name, version, sha256 }) => invoke('publication_save', { projectId, name, version, sha256 }),
     onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
   });
+  const surfaceStore = window.AthenaSurfaceContract?.createSurfaceStore() || null;
+  function parseArtifactKey(artifactId, version) {
+    const raw = String(artifactId || '');
+    const atIdx = raw.lastIndexOf('@');
+    const name = atIdx > 0 ? raw.slice(0, atIdx) : raw;
+    const verNum = Number(version || (atIdx > 0 ? raw.slice(atIdx + 1) : 1)) || 1;
+    return { name, version: verNum };
+  }
+  function resolveNativeSurfaceRef(artifactId, version) {
+    const entries = results?.getEntries?.() || [];
+    const executions = results?.getExecutions?.() || [];
+    const { name, version: verNum } = parseArtifactKey(artifactId, version);
+    const edition = entries.find(e => e.name === name && Number(e.version) === verNum)
+      || entries.find(e => e.name === name);
+    if (!edition) return null;
+    const exec = executions.find(ex =>
+      (ex.surfaces || []).some(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256)
+      || (ex.files || []).some(f => f?.name === edition.name && f.version === edition.version && f.sha256 === edition.sha256)
+    ) || null;
+    const desc = (exec?.surfaces || []).find(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256) || null;
+    const ref = window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(edition, { surfaceKind: desc?.kind || null });
+    return ref ? { ref, resultKind: desc?.kind || null, execution: exec } : null;
+  }
+  async function readNativePublication(ref) {
+    if (!project || !ref?.name || !ref?.sha256) return null;
+    const verNum = Number(String(ref.version || '1').replace(/^v/i, '')) || 1;
+    const res = await invoke('publication_read', { projectId: project.id, name: ref.name, version: verNum, sha256: ref.sha256 });
+    let data = null;
+    if (res?.receipt?.media_type === 'application/json' && typeof res.text === 'string' && !res.truncated) {
+      try { data = JSON.parse(res.text); } catch (_) { data = null; }
+    }
+    const resolved = resolveNativeSurfaceRef(ref.artifactId || ref.name, verNum);
+    return { data, text: res?.text ?? null, execution: resolved?.execution || null, resultKind: resolved?.resultKind || ref.resultKind || null };
+  }
+  async function loadNativeBinaryFigure(ref, stage) {
+    if (!project || !ref?.name || !ref?.sha256 || !stage) return;
+    const verNum = Number(String(ref.version || '1').replace(/^v/i, '')) || 1;
+    const payload = await invoke('publication_figure', { projectId: project.id, name: ref.name, version: verNum, sha256: ref.sha256 });
+    const bytes = payload instanceof ArrayBuffer || ArrayBuffer.isView(payload) || Array.isArray(payload) ? new Uint8Array(payload) : null;
+    if (!bytes || (ref.bytes != null && bytes.length !== ref.bytes) || bytes.length > 8 * 1024 * 1024) throw new Error('Invalid figure bytes');
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const digest = Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
+    if (digest !== ref.sha256) throw new Error('Figure SHA-256 mismatch');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = document.createElement('img');
+      img.alt = ref.name + ' · v' + verNum;
+      img.src = reader.result;
+      stage.replaceChildren(img);
+    };
+    reader.readAsDataURL(new Blob([bytes], { type: ref.mediaType || 'image/png' }));
+  }
+  async function handleNativeSurfaceBotAction(pubRef, selection, mode = 'ask') {
+    const contract = window.AthenaSurfaceContract;
+    const actionKind = mode === 'rerun' ? 'rerun_analysis' : 'submit_bot_selection_task';
+    if (!contract?.classifyAction(actionKind)?.requiresHostPolicy) return;
+    const structured = contract.buildStructuredSelectionContext(pubRef, selection);
+    const promptText = contract.formatSelectionPrompt(pubRef, selection, mode);
+    surfaceWorkspace?.setOpen(false);
+    composer.setValue(promptText);
+    if (binding && !binding.archive && project && capabilities().engineeringRuns && mode === 'rerun' && !runActive(latest())) {
+      try {
+        await invoke('engineering_chat', { projectId: project.id, sessionId: binding.sessionId, prompt: promptText + '\n[SurfaceSelectionContext ' + JSON.stringify(structured) + ']' });
+        composer.setValue('');
+        await refreshWorkflow();
+        return;
+      } catch (_) {
+        // Fall back to standard composer focus when local engineering chat model is not selected.
+      }
+    }
+    composer.focus();
+  }
+  async function handleNativeEngineeringSubmit({ pluginId, toolId, parameters, pubRef, selection }) {
+    if (!project || !binding || binding.archive) return;
+    try {
+      const result = await window.AthenaNativeEngineering.submitTool({
+        invoke, projectId: project.id, sessionId: binding.sessionId, pluginId, toolId, parameters
+      });
+      await refreshWorkflow();
+      if (result?.status === 'completed' && result.surfaces?.length) {
+        const first = result.surfaces[0];
+        const nextRef = window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(first.artifact, { surfaceKind: first.kind });
+        if (nextRef) {
+          openPanel('results');
+          surfaceWorkspace?.openTab({ ref: nextRef, resultKind: first.kind, execution: result }, { expand: true });
+        }
+      }
+    } catch (error) {
+      if (binding) { binding.operationError = failure(error); scheduleRender(); }
+    }
+  }
+  const surfaceWorkspace = window.AthenaSurfaceWorkspace?.mount(root, q('#ac-surface-workspace-slot'), {
+    store: surfaceStore,
+    readNativePublication,
+    loadBinaryFigure: loadNativeBinaryFigure,
+    onSaveOriginal: ref => {
+      if (!project || !ref?.name || !ref?.sha256) return;
+      const verNum = Number(String(ref.version || '1').replace(/^v/i, '')) || 1;
+      void invoke('publication_save', { projectId: project.id, name: ref.name, version: verNum, sha256: ref.sha256 });
+    },
+    onAskBot: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'ask'),
+    onRerun: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'rerun'),
+    onEngineeringSubmit: payload => void handleNativeEngineeringSubmit(payload),
+    onVisibilityChange: () => { syncOverlay(); }
+  }) || null;
+
   const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), {
     invoke, failure, onBrowse: edition => openBrowser(null, edition), onMeasurements: openMeasurementSchedules,
-    getContext, onCommitted:refreshWorkflow,
+    getContext, onCommitted: refreshWorkflow, surfaceStore,
+    onEntriesLoaded() {
+      if (binding?.sessionId && surfaceWorkspace) {
+        surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
+      }
+    },
+    onOpenSurfaceTab(ref, payload = {}) {
+      openPanel('results');
+      surfaceWorkspace?.openTab({ ref, resultKind: payload.resultKind || ref.resultKind, data: payload.data ?? null, text: payload.text ?? null, execution: payload.execution || null }, { expand: true });
+    },
+    onAskBot: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'ask'),
+    onRerun: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'rerun'),
+    onEngineeringSubmit: payload => void handleNativeEngineeringSubmit(payload),
   });
   const extensions = window.AthenaNativeExtensions.mount(root, {
     invoke, icons,
@@ -806,7 +924,17 @@
   function refreshWorkflow() { if(binding) return replay(binding); }
   function openEngineering() {
     if(!binding || binding.archive || !capabilities().engineeringRuns || isBlocked()) return;
-    window.AthenaNativeEngineering?.open({invoke,getContext,openEditor,node,failure,onCommitted:refreshWorkflow});
+    window.AthenaNativeEngineering?.open({
+      invoke, getContext, openEditor, node, failure, onCommitted: refreshWorkflow,
+      onOpenSurface(surface, execution) {
+        const ref = window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(surface?.artifact, { surfaceKind: surface?.kind });
+        if (ref) {
+          closeDialog();
+          openPanel('results');
+          surfaceWorkspace?.openTab({ ref, resultKind: surface.kind, execution }, { expand: true });
+        }
+      }
+    });
   }
   function openCodeMode() {
     if (!binding || binding.archive || !capabilities().code_mode || isBlocked()) return;
@@ -841,12 +969,19 @@
   function renderWorkbench(state) {
     papersButton.hidden = capabilities().paperDiscovery !== true || panel.hidden || panelTab !== 'results';
     syncExtensions();
+    if (binding?.sessionId && surfaceWorkspace) {
+      surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
+      if (surfaceWorkspace.isOpen() && panel.hidden) openPanel('results');
+    }
     if (panel.hidden || panelTab !== 'results') results.hide();
     if (panel.hidden) return;
     if (panelTab === 'results') {
       const { navigation, citationVerification } = browserCapabilities();
       results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true,
         navigation || citationVerification, capabilities().measurementScheduling === true);
+      if (binding?.sessionId && surfaceWorkspace) {
+        surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
+      }
       return;
     }
     if (panelTab !== 'flow') return;
@@ -1522,6 +1657,16 @@
   toggleSidebar(leftOpen);
   icons();
   render();
-  window.AthenaApp = Object.freeze({ getState: () => ({ ...latest(), projectId: project?.id || null, sessionId: binding?.sessionId || null, capabilities: capabilities() }) });
+  window.AthenaApp = Object.freeze({
+    openSurfaceTab: (entry, opts) => { openPanel('results'); return surfaceWorkspace?.openTab(entry, opts); },
+    getSurfaceStore: () => surfaceStore,
+    getState: () => ({
+      ...latest(),
+      projectId: project?.id || null,
+      sessionId: binding?.sessionId || null,
+      capabilities: capabilities(),
+      surfaceWorkspace: { open: Boolean(surfaceWorkspace?.isOpen()), tabs: surfaceWorkspace?.getTabs() || [] }
+    })
+  });
   void bootstrap();
 })();

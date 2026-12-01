@@ -2593,6 +2593,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         copyText(raw, copyMsg);
         return;
       }
+      const inlineBtn = event.target?.closest?.('[data-asr-inline-action]');
+      if (inlineBtn) {
+        const act = inlineBtn.dataset.asrInlineAction;
+        const artifactId = inlineBtn.dataset.artifactId;
+        const version = inlineBtn.dataset.artifactVersion || undefined;
+        if (act === 'inspect') options.onInspectArtifact?.(artifactId, version, inlineBtn);
+        else if (act === 'open-tab') options.onOpenArtifactTab?.(artifactId, version, inlineBtn);
+        return;
+      }
       const exportMsg = event.target?.closest?.('[data-ac-export-message]');
       if (exportMsg) {
         const article = exportMsg.closest('.ac-stream-message');
@@ -2844,6 +2853,65 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               for (const file of entry.attachments) { const label = document.createElement('span'); label.className = 'ac-message-attachment'; label.textContent = file.name; attachmentList.appendChild(label); }
             }
           } else attachmentList?.remove();
+        }
+      }
+      // Attach verified Inline Surface cards once on the final completed assistant message per run.
+      const ws = options.getWorkspace?.();
+      const contract = window.AthenaSurfaceContract;
+      const renderer = window.AthenaSurfaceRenderer;
+      const lastAssistantByRun = new Map();
+      for (const entry of entries) {
+        if (entry.kind === 'message' && entry.role === 'assistant' && entry.text && entry.athena?.runId) {
+          lastAssistantByRun.set(entry.athena.runId, entry.key);
+        }
+      }
+      for (const entry of entries) {
+        const node = nodes.get(entry.key);
+        if (!node || entry.kind !== 'message') continue;
+        const runId = entry.athena?.runId;
+        const isFinalRunAnchor = Boolean(runId && lastAssistantByRun.get(runId) === entry.key && !entry.partial);
+        const runArtifacts = isFinalRunAnchor && ws?.mode === 'runtime' && contract && renderer
+          ? (ws.artifacts || []).filter(item => {
+            if (!item || item.status === 'unavailable') return false;
+            const proc = (ws.processes || []).find(p => p.id === item.processId);
+            const itemRun = item.runId || proc?.runId;
+            if (itemRun !== runId) return false;
+            return Boolean(window.AthenaResultFiles?.href(ws.sessionId, item, proc));
+          })
+          : [];
+        let strip = node.querySelector('.asr-inline-strip');
+        if (runArtifacts.length) {
+          const sig = JSON.stringify(runArtifacts.map(a => [a.id, a.version, a.file?.name || a.title, a.file?.sha256, a.review?.status]));
+          if (!strip) { strip = document.createElement('div'); strip.className = 'asr-inline-strip'; node.appendChild(strip); }
+          if (strip.dataset.inlineSig !== sig) {
+            strip.dataset.inlineSig = sig;
+            strip.innerHTML = runArtifacts.map(item => {
+              const proc = (ws.processes || []).find(p => p.id === item.processId);
+              const reg = proc && window.AthenaResultFiles?.mcpOutput(proc, item);
+              const file = item.file || item;
+              const pubRef = contract.createPublicationRef({
+                projectId: item.projectId || ws.projectId || 'default',
+                sessionId: item.sessionId || ws.sessionId || null,
+                artifactId: item.id,
+                name: file.name || item.title || 'Result file',
+                version: item.version != null ? String(item.version) : '1',
+                mediaType: file.mimeType || item.mimeType || 'application/octet-stream',
+                bytes: file.bytes ?? item.bytes ?? null,
+                sha256: file.sha256 || item.sha256 || null,
+                uri: window.AthenaResultFiles?.href(ws.sessionId, item, proc) || null,
+                resultKind: reg?.resultKind || null,
+                runId,
+                taskId: item.taskId || proc?.taskId || null,
+                processId: item.processId || proc?.id || null,
+                review: item.review || null,
+                verification: item.verification || null,
+                verificationContext: { receiptMatched: true }
+              });
+              return renderer.inlineCardHTML(pubRef, reg?.name ? reg.name + ' · ' + pubRef.mediaType : '');
+            }).join('');
+          }
+        } else {
+          strip?.remove();
         }
       }
       layout();
@@ -5098,6 +5166,2654 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 })();
 
 ;
+/* Athena Surfaces — Explicit Reference Contracts, 4-State Verification,
+ * Action Trust Policy, and Separated Data-Selection vs Per-View Layout Store. */
+(() => {
+  'use strict';
+
+  const INLINE_PUBLICATION_MAX_BYTES = 8 * 1024 * 1024;
+  const INLINE_PUBLICATION_MEDIA_TYPES = Object.freeze([
+    'application/json',
+    'application/x-extension-fcstd',
+    'model/step',
+    'model/stl',
+    'application/x-gmsh',
+    'application/vnd.vtk',
+    'application/x-nifti',
+    'application/x-kicad-pcb',
+    'application/x-kicad-schematic',
+    'application/pdf',
+    'text/csv',
+    'text/plain',
+    'text/markdown',
+    'application/x-tex',
+    'application/x-bibtex',
+    'image/png',
+    'image/svg+xml'
+  ]);
+
+  const ENGINEERING_SURFACE_KINDS = Object.freeze([
+    'json',
+    'data_table',
+    'chart',
+    'scientific_signal',
+    'medical_imaging',
+    'circuit',
+    'cad3d',
+    'mesh',
+    'scientific_field',
+    'training_dashboard'
+  ]);
+
+  const LARGE_DATASET_MEDIA_TYPES = Object.freeze([
+    'application/vnd.apache.parquet',
+    'application/x-hdf5',
+    'application/vnd.apache.arrow.file',
+    'application/vnd.apache.arrow.stream',
+    'application/x-netcdf',
+    'text/csv',
+    'application/json',
+    'image/tiff',
+    'application/dicom',
+    'application/x-nifti',
+    'application/vnd.vtk',
+    'application/x-gmsh',
+    'model/gltf-binary',
+    'model/step',
+    'model/stl'
+  ]);
+
+  const LARGE_DATASET_FORMATS = Object.freeze([
+    'parquet', 'hdf5', 'arrow', 'netcdf', 'csv-chunked', 'json-chunked',
+    'tiff-stack', 'dicom', 'nifti', 'vtk', 'gmsh', 'gltf', 'step', 'stl'
+  ]);
+
+  const VERIFICATION_STATES = Object.freeze({
+    published: Object.freeze({ id: 'published', label: 'Published', tone: 'neutral', description: 'Immutable edition recorded by the host.' }),
+    integrity_verified: Object.freeze({ id: 'integrity_verified', label: 'Integrity Verified', tone: 'info', description: 'SHA-256 digest and host publication receipt verified (not independent scientific verification).' }),
+    independently_verified: Object.freeze({ id: 'independently_verified', label: 'Independently Verified', tone: 'ok', description: 'Reproduced and verified by an independent reviewer run.' }),
+    rejected: Object.freeze({ id: 'rejected', label: 'Rejected', tone: 'err', description: 'Rejected by independent review or verification checks.' })
+  });
+
+  const LOCAL_VIEW_ACTIONS = Object.freeze([
+    'select_data_range', 'select_data_row', 'select_data_column', 'select_channel',
+    'toggle_series', 'sort_table', 'zoom_pan_view', 'switch_workspace_tab', 'toggle_compare'
+  ]);
+
+  const HOST_EXECUTION_ACTIONS = Object.freeze([
+    'invoke_mcp_tool', 'submit_bot_selection_task', 'rerun_analysis',
+    'engineering_submit', 'open_external_link', 'export_published_file'
+  ]);
+
+  const SHA256_RE = /^[a-f0-9]{64}$/;
+  const ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
+  const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,179}$/;
+
+  const validId = value => typeof value === 'string' && ID_RE.test(value);
+  const validSha256 = value => typeof value === 'string' && SHA256_RE.test(value);
+
+  /**
+   * Resolves the 4 mutually exclusive verification states cleanly.
+   * Never elevates SHA-256 integrity alone to Independently Verified.
+   */
+  function resolveVerificationState(ref, context = {}) {
+    const reviewStatus = String(context.reviewStatus || ref?.review?.status || '').toLowerCase();
+    const verification = context.verification || ref?.verification || null;
+
+    if (
+      reviewStatus === 'rejected'
+      || verification?.status === 'rejected'
+      || verification?.reproduced === false
+      || verification?.hypothesis_supported === false
+    ) {
+      return 'rejected';
+    }
+
+    const independentReviewer = Boolean(
+      verification
+      && verification.reproduced === true
+      && (verification.independent === true || (verification.reviewerRunId && verification.workerRunId && verification.reviewerRunId !== verification.workerRunId))
+    );
+    if (
+      independentReviewer
+      || reviewStatus === 'independently_verified'
+      || reviewStatus === 'verified_independent'
+    ) {
+      return 'independently_verified';
+    }
+
+    const hasReceiptIntegrity = Boolean(
+      validSha256(ref?.sha256)
+      && Number.isSafeInteger(ref?.bytes)
+      && ref.bytes >= 0
+      && (context.receiptMatched !== false)
+    );
+    if (hasReceiptIntegrity) return 'integrity_verified';
+    return 'published';
+  }
+
+  /**
+   * Explicit Contract 1: Durable, versioned, host-published artifact reference.
+   */
+  function createPublicationRef(input = {}) {
+    const sha256 = validSha256(input.sha256) ? input.sha256 : null;
+    const bytes = Number.isSafeInteger(input.bytes) && input.bytes >= 0 ? input.bytes : null;
+    const version = input.version != null && String(input.version).trim() ? String(input.version).trim() : '1';
+    const mediaType = typeof input.mediaType === 'string' && input.mediaType ? input.mediaType
+      : typeof input.mimeType === 'string' && input.mimeType ? input.mimeType : 'application/octet-stream';
+    const verificationState = input.verificationState && VERIFICATION_STATES[input.verificationState]
+      ? input.verificationState
+      : resolveVerificationState({ sha256, bytes, review: input.review, verification: input.verification }, input.verificationContext);
+    const projectId = input.projectId ? String(input.projectId) : 'default';
+    const artifactId = String(input.artifactId || input.id || '');
+    const dataVersionKey = [projectId, artifactId || input.name || 'artifact', version, sha256 || 'unhashed'].join(':');
+
+    return Object.freeze({
+      kind: 'publication_ref',
+      trustBoundary: 'native_renderer',
+      downloadable: Boolean(input.uri && artifactId),
+      projectId,
+      sessionId: input.sessionId ? String(input.sessionId) : null,
+      artifactId,
+      name: String(input.name || input.title || 'Artifact'),
+      version,
+      mediaType,
+      bytes,
+      sha256,
+      uri: typeof input.uri === 'string' ? input.uri : null,
+      resultKind: input.resultKind ? String(input.resultKind) : null,
+      runId: input.runId ? String(input.runId) : null,
+      taskId: input.taskId ? String(input.taskId) : null,
+      attemptId: input.attemptId ? String(input.attemptId) : null,
+      processId: input.processId ? String(input.processId) : null,
+      verificationState,
+      dataVersionKey
+    });
+  }
+
+  /**
+   * Explicit Contract 2: Ephemeral run-scoped tool execution receipt.
+   * Explicitly NOT downloadable unless backed by a separate PublicationReference.
+   */
+  function createToolResultRef(input = {}) {
+    const pubRef = input.publicationRef?.kind === 'publication_ref' ? input.publicationRef : null;
+    return Object.freeze({
+      kind: 'tool_result_ref',
+      trustBoundary: 'native_renderer',
+      downloadable: Boolean(pubRef?.downloadable),
+      runId: String(input.runId || ''),
+      taskId: String(input.taskId || ''),
+      round: Number.isSafeInteger(input.round) ? input.round : 1,
+      toolCallId: String(input.toolCallId || input.id || ''),
+      toolName: String(input.toolName || input.name || 'tool'),
+      status: String(input.status || 'running'),
+      structuredContent: input.structuredContent && typeof input.structuredContent === 'object' ? input.structuredContent : null,
+      textContent: typeof input.textContent === 'string' ? input.textContent : null,
+      publicationRef: pubRef,
+      dataVersionKey: pubRef ? pubRef.dataVersionKey : ['tool', input.runId || 'run', input.round || 1, input.toolCallId || 'call'].join(':')
+    });
+  }
+
+  /**
+   * Explicit Contract 3: Ephemeral sandboxed third-party MCP App instance (SEP-1865).
+   * Host NEVER arbitrarily serializes or clones unsupported internal app state.
+   */
+  function createExternalAppInstance(input = {}) {
+    const resourceUri = typeof input.resourceUri === 'string' ? input.resourceUri.trim() : '';
+    if (!resourceUri.startsWith('ui://')) {
+      throw new TypeError('ExternalAppInstance requires a ui:// resourceUri per SEP-1865.');
+    }
+    const mimeType = input.mimeType || 'text/html;profile=mcp-app';
+    if (mimeType !== 'text/html;profile=mcp-app') {
+      throw new TypeError('ExternalAppInstance requires text/html;profile=mcp-app MIME type.');
+    }
+    return Object.freeze({
+      kind: 'external_app_instance',
+      trustBoundary: 'mcp_apps_host',
+      protocol: 'io.modelcontextprotocol/ui',
+      specVersion: '2026-01-26',
+      instanceId: String(input.instanceId || 'mcp-app-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)),
+      server: String(input.server || 'external-mcp'),
+      tool: String(input.tool || ''),
+      title: String(input.title || input.tool || 'MCP App'),
+      resourceUri,
+      mimeType,
+      cspPolicy: Object.freeze({
+        connectDomains: Array.isArray(input.csp?.connectDomains) ? Object.freeze([...input.csp.connectDomains]) : Object.freeze([]),
+        resourceDomains: Array.isArray(input.csp?.resourceDomains) ? Object.freeze([...input.csp.resourceDomains]) : Object.freeze([])
+      }),
+      boundResultRef: input.boundResultRef || null,
+      statePersistence: 'ephemeral_host_unserialized',
+      downloadable: false
+    });
+  }
+
+  /**
+   * Explicit Contract 4: Content-addressed reference for large scientific datasets
+   * exceeding Rust's 8 MiB inline publication cap or outside inline MIME allowlist.
+   */
+  function createLargeDatasetRef(input = {}) {
+    const totalBytes = Number(input.totalBytes);
+    const chunkCount = Number(input.chunkCount);
+    const chunkSizeBytes = Number(input.chunkSizeBytes);
+    const mediaType = String(input.mediaType || '');
+    const format = String(input.format || '');
+    const requiresExternal = totalBytes > INLINE_PUBLICATION_MAX_BYTES || !INLINE_PUBLICATION_MEDIA_TYPES.includes(mediaType);
+
+    if (
+      input.schemaVersion !== 1
+      || !validId(input.datasetId)
+      || !validId(input.projectId)
+      || !NAME_RE.test(String(input.name || ''))
+      || !Number.isSafeInteger(input.version) || input.version < 1
+      || !LARGE_DATASET_FORMATS.includes(format)
+      || !LARGE_DATASET_MEDIA_TYPES.includes(mediaType)
+      || !Number.isSafeInteger(totalBytes) || totalBytes <= 0 || !requiresExternal
+      || !validSha256(input.sha256)
+      || !Number.isSafeInteger(chunkCount) || chunkCount < 1
+      || !Number.isSafeInteger(chunkSizeBytes) || chunkSizeBytes < 64 * 1024 || chunkSizeBytes > 16 * 1024 * 1024
+      || input.accessPolicy !== 'host_stream_range_only'
+    ) {
+      throw new TypeError('Invalid LargeDatasetReference: violates schema v1, SHA-256, chunk bounds, or >8 MiB / external scientific MIME rules.');
+    }
+    const preview = input.previewPublication ? createPublicationRef(input.previewPublication) : null;
+    if (preview && preview.projectId !== input.projectId) {
+      throw new TypeError('LargeDatasetReference previewPublication must share the same projectId.');
+    }
+    return Object.freeze({
+      kind: 'large_dataset_ref',
+      trustBoundary: 'native_renderer',
+      schemaVersion: 1,
+      datasetId: input.datasetId,
+      projectId: input.projectId,
+      name: input.name,
+      version: input.version,
+      format,
+      mediaType,
+      totalBytes,
+      sha256: input.sha256,
+      chunkCount,
+      chunkSizeBytes,
+      accessPolicy: 'host_stream_range_only',
+      verificationState: input.verificationState && VERIFICATION_STATES[input.verificationState]
+        ? input.verificationState : 'integrity_verified',
+      previewPublication: preview,
+      dataVersionKey: [input.projectId, input.datasetId, String(input.version), input.sha256].join(':')
+    });
+  }
+
+  /**
+   * Classifies any surface interaction against the Rust/host trust policy boundary.
+   * Local GUI actions never require approval prompts; backend executions always do
+   * and never overwrite prior published versions.
+   */
+  function classifyAction(actionKind) {
+    if (LOCAL_VIEW_ACTIONS.includes(actionKind)) {
+      return Object.freeze({
+        actionKind,
+        trustScope: 'local_view_only',
+        requiresHostPolicy: false,
+        requiresApprovalGate: false,
+        mutatesExistingPublication: false
+      });
+    }
+    if (HOST_EXECUTION_ACTIONS.includes(actionKind)) {
+      return Object.freeze({
+        actionKind,
+        trustScope: 'host_execution',
+        requiresHostPolicy: true,
+        requiresApprovalGate: true,
+        mutatesExistingPublication: false
+      });
+    }
+    return Object.freeze({
+      actionKind: String(actionKind || 'unknown'),
+      trustScope: 'denied_unknown',
+      requiresHostPolicy: true,
+      requiresApprovalGate: true,
+      mutatesExistingPublication: false
+    });
+  }
+
+  function shortVersionLabel(version) {
+    const raw = String(version || '').trim();
+    if (!raw) return 'v1';
+    if (/^v?\d{1,5}$/i.test(raw)) return raw.startsWith('v') || raw.startsWith('V') ? 'v' + raw.slice(1) : 'v' + raw;
+    if (raw.length > 10) return 'rev:' + raw.slice(0, 8);
+    return 'v' + raw;
+  }
+
+  /**
+   * Formats a researcher's interactive chart/table selection into a structured,
+   * provenance-grounded prompt for Bot task input or non-overwriting re-analysis.
+   */
+  function formatSelectionPrompt(pubRef, selection, mode = 'ask') {
+    const name = pubRef?.name || 'artifact';
+    const version = pubRef?.version ? shortVersionLabel(pubRef.version) : 'current';
+    const digestShort = pubRef?.sha256 ? pubRef.sha256.slice(0, 12) : 'unhashed';
+    const parts = [];
+    if (Array.isArray(selection?.selectedColumns) && selection.selectedColumns.length) {
+      parts.push('column(s): ' + selection.selectedColumns.join(', '));
+    }
+    if (Array.isArray(selection?.selectedChannels) && selection.selectedChannels.length) {
+      parts.push('channel(s): ' + selection.selectedChannels.join(', '));
+    }
+    if (Array.isArray(selection?.timeRange) && selection.timeRange.length === 2) {
+      parts.push('time window: [' + selection.timeRange[0] + ' s, ' + selection.timeRange[1] + ' s]');
+    }
+    if (Array.isArray(selection?.selectedRows) && selection.selectedRows.length) {
+      parts.push('row indices: [' + selection.selectedRows.slice(0, 12).join(', ') + (selection.selectedRows.length > 12 ? ', …' : '') + ']');
+    }
+    if (selection?.experimentConditions && typeof selection.experimentConditions === 'object') {
+      const entries = Object.entries(selection.experimentConditions);
+      if (entries.length) {
+        parts.push('conditions: ' + entries.map(([k, v]) => k + '=' + v).join(', '));
+      }
+    }
+    const scope = parts.length ? parts.join(' · ') : 'full dataset';
+    if (mode === 'rerun') {
+      return 'Re-run analysis on ' + name + ' (' + version + ', sha256:' + digestShort + ') focusing on ' + scope + '. Publish a new versioned result without overwriting existing outputs.';
+    }
+    return 'Analyze the selected subset of ' + name + ' (' + version + ', sha256:' + digestShort + ') — ' + scope + '. Explain anomalies, uncertainty, and next verification steps.';
+  }
+
+  /**
+   * Adapts a Native Rust `Receipt` (`{ project, name, version, media_type, sha256, size, session, run }`)
+   * plus optional Engineering `SurfaceKind` & verification into an explicit `PublicationReference`.
+   */
+  function createPublicationRefFromReceipt(receipt, extra = {}) {
+    if (!receipt || typeof receipt !== 'object') return null;
+    const versionNum = Number.isSafeInteger(receipt.version) ? receipt.version : Number(receipt.version) || 1;
+    return createPublicationRef({
+      id: receipt.name + '@' + versionNum,
+      artifactId: receipt.name + '@' + versionNum,
+      projectId: receipt.project || extra.projectId || 'default',
+      sessionId: receipt.session ?? extra.sessionId ?? null,
+      runId: receipt.run ?? extra.runId ?? null,
+      name: receipt.name,
+      version: String(versionNum),
+      mediaType: receipt.media_type || extra.mediaType || 'application/octet-stream',
+      sha256: receipt.sha256,
+      bytes: receipt.size,
+      resultKind: extra.surfaceKind || extra.resultKind || null,
+      verification: extra.verification || null,
+      verificationContext: { receiptMatched: true, ...(extra.verificationContext || {}) }
+    });
+  }
+
+  /**
+   * Builds a structured `SurfaceSelectionContext` matching `crates/athena-core/src/surface.rs`
+   * so user interactions transmit exact artifact pins, channels, ranges, and parameter overrides
+   * rather than relying solely on free-text prompt strings.
+   */
+  function buildStructuredSelectionContext(pubRef, selection) {
+    const versionNum = Number(String(pubRef?.version || '1').replace(/^v/i, ''));
+    return Object.freeze({
+      projectId: String(pubRef?.projectId || 'default'),
+      artifactName: String(pubRef?.name || 'artifact'),
+      artifactVersion: Number.isSafeInteger(versionNum) && versionNum > 0 ? versionNum : 1,
+      artifactSha256: validSha256(pubRef?.sha256) ? pubRef.sha256 : null,
+      surfaceKind: pubRef?.resultKind || null,
+      selectedColumns: Array.isArray(selection?.selectedColumns) ? [...selection.selectedColumns] : [],
+      selectedChannels: Array.isArray(selection?.selectedChannels) ? [...selection.selectedChannels] : [],
+      selectedRows: Array.isArray(selection?.selectedRows) ? [...selection.selectedRows] : [],
+      timeRangeSeconds: Array.isArray(selection?.timeRange) && selection.timeRange.length === 2
+        ? [Number(selection.timeRange[0]), Number(selection.timeRange[1])]
+        : null,
+      experimentConditions: selection?.experimentConditions && typeof selection.experimentConditions === 'object'
+        ? { ...selection.experimentConditions }
+        : {}
+    });
+  }
+
+  /**
+   * Shared Data Selection Store + Independent Per-View Layout Store.
+   * Multiple surfaces pointing to the same immutable dataVersionKey share selection
+   * state while maintaining completely isolated zoom/sort/table/layout states.
+   */
+  function createSurfaceStore() {
+    const selectionsByVersion = new Map();
+    const layoutsByView = new Map();
+    const listeners = new Set();
+
+    function notify(change) {
+      for (const fn of [...listeners]) {
+        try { fn(change); } catch (_) { /* ignore subscriber errors */ }
+      }
+    }
+
+    function getSelection(dataVersionKey) {
+      if (!dataVersionKey) return null;
+      const cur = selectionsByVersion.get(dataVersionKey);
+      return cur ? {
+        dataVersionKey,
+        selectedColumns: [...cur.selectedColumns],
+        selectedChannels: [...cur.selectedChannels],
+        selectedRows: [...cur.selectedRows],
+        timeRange: cur.timeRange ? [...cur.timeRange] : null,
+        experimentConditions: { ...cur.experimentConditions },
+        summary: cur.summary || ''
+      } : null;
+    }
+
+    function setSelection(dataVersionKey, next) {
+      if (!dataVersionKey) return null;
+      if (!next) {
+        selectionsByVersion.delete(dataVersionKey);
+        notify({ kind: 'selection', dataVersionKey, selection: null });
+        return null;
+      }
+      const normalized = {
+        dataVersionKey,
+        selectedColumns: Array.isArray(next.selectedColumns) ? [...new Set(next.selectedColumns.map(String))] : [],
+        selectedChannels: Array.isArray(next.selectedChannels) ? [...new Set(next.selectedChannels.map(String))] : [],
+        selectedRows: Array.isArray(next.selectedRows) ? [...new Set(next.selectedRows.filter(Number.isInteger))] : [],
+        timeRange: Array.isArray(next.timeRange) && next.timeRange.length === 2 && next.timeRange.every(Number.isFinite)
+          ? [Math.min(next.timeRange[0], next.timeRange[1]), Math.max(next.timeRange[0], next.timeRange[1])] : null,
+        experimentConditions: next.experimentConditions && typeof next.experimentConditions === 'object' ? { ...next.experimentConditions } : {},
+        summary: String(next.summary || '')
+      };
+      const empty = !normalized.selectedColumns.length && !normalized.selectedChannels.length
+        && !normalized.selectedRows.length && !normalized.timeRange && !Object.keys(normalized.experimentConditions).length;
+      if (empty) {
+        selectionsByVersion.delete(dataVersionKey);
+        notify({ kind: 'selection', dataVersionKey, selection: null });
+        return null;
+      }
+      selectionsByVersion.set(dataVersionKey, normalized);
+      notify({ kind: 'selection', dataVersionKey, selection: getSelection(dataVersionKey) });
+      return getSelection(dataVersionKey);
+    }
+
+    function getLayout(viewId) {
+      return {
+        zoom: 1,
+        sortColumn: null,
+        sortDir: 'asc',
+        showTable: true,
+        showChart: true,
+        ...(layoutsByView.get(viewId) || {})
+      };
+    }
+
+    function setLayout(viewId, patch) {
+      if (!viewId) return null;
+      const merged = { ...getLayout(viewId), ...(patch || {}) };
+      layoutsByView.set(viewId, merged);
+      notify({ kind: 'layout', viewId, layout: merged });
+      return merged;
+    }
+
+    function exportSelections() {
+      const out = {};
+      for (const [k, v] of selectionsByVersion.entries()) out[k] = getSelection(k);
+      return out;
+    }
+
+    function restoreSelections(saved) {
+      if (!saved || typeof saved !== 'object') return;
+      for (const [k, v] of Object.entries(saved)) {
+        if (v && typeof v === 'object') setSelection(k, v);
+      }
+    }
+
+    function subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    }
+
+    return Object.freeze({
+      getSelection,
+      setSelection,
+      clearSelection: key => setSelection(key, null),
+      getLayout,
+      setLayout,
+      exportSelections,
+      restoreSelections,
+      subscribe
+    });
+  }
+
+  window.AthenaSurfaceContract = Object.freeze({
+    INLINE_PUBLICATION_MAX_BYTES,
+    INLINE_PUBLICATION_MEDIA_TYPES,
+    ENGINEERING_SURFACE_KINDS,
+    LARGE_DATASET_MEDIA_TYPES,
+    LARGE_DATASET_FORMATS,
+    VERIFICATION_STATES,
+    resolveVerificationState,
+    createPublicationRef,
+    createPublicationRefFromReceipt,
+    createToolResultRef,
+    createExternalAppInstance,
+    createLargeDatasetRef,
+    classifyAction,
+    shortVersionLabel,
+    formatSelectionPrompt,
+    buildStructuredSelectionContext,
+    createSurfaceStore
+  });
+})();
+
+;
+/* Athena MCP Apps Host — Independent Untrusted Sandbox Boundary (SEP-1865 / io.modelcontextprotocol/ui).
+ * Implements official 2026-01-26 JSON-RPC 2.0 over postMessage lifecycle without
+ * ever granting same-origin host access or arbitrarily serializing external app memory. */
+(() => {
+  'use strict';
+
+  const PROTOCOL_EXTENSION = 'io.modelcontextprotocol/ui';
+  const SPEC_VERSION = '2026-01-26';
+  const SUPPORTED_MIME = 'text/html;profile=mcp-app';
+  const SAFE_ORIGIN_RE = /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?$/i;
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function advertiseCapabilities() {
+    return Object.freeze({
+      extensions: Object.freeze({
+        [PROTOCOL_EXTENSION]: Object.freeze({
+          mimeTypes: Object.freeze([SUPPORTED_MIME]),
+          specVersion: SPEC_VERSION
+        })
+      })
+    });
+  }
+
+  /**
+   * Resolves SEP-1865 tool metadata (_meta.ui.resourceUri) with strict validation.
+   */
+  function resolveUiResource(toolDef) {
+    const uiMeta = toolDef?._meta?.ui;
+    const uri = typeof uiMeta?.resourceUri === 'string' ? uiMeta.resourceUri.trim() : null;
+    if (!uri || !uri.startsWith('ui://')) return null;
+    const csp = uiMeta.csp && typeof uiMeta.csp === 'object' ? uiMeta.csp : {};
+    const connectDomains = Array.isArray(csp.connectDomains) ? csp.connectDomains.filter(d => typeof d === 'string' && SAFE_ORIGIN_RE.test(d)) : [];
+    const resourceDomains = Array.isArray(csp.resourceDomains) ? csp.resourceDomains.filter(d => typeof d === 'string' && SAFE_ORIGIN_RE.test(d)) : [];
+    return Object.freeze({
+      resourceUri: uri,
+      mimeType: SUPPORTED_MIME,
+      csp: Object.freeze({
+        connectDomains: Object.freeze(connectDomains),
+        resourceDomains: Object.freeze(resourceDomains)
+      })
+    });
+  }
+
+  /**
+   * Builds restrictive default CSP for sandboxed MCP App iframes per SEP-1865.
+   * Never blindly allows domains requested by an external MCP server: requested
+   * domains MUST also appear in `hostPolicy.allowedCspDomains` (default: empty).
+   */
+  function buildContentSecurityPolicy(csp = {}, hostPolicy = {}) {
+    const allowedSet = new Set(
+      Array.isArray(hostPolicy?.allowedCspDomains)
+        ? hostPolicy.allowedCspDomains.filter(d => typeof d === 'string' && SAFE_ORIGIN_RE.test(d))
+        : []
+    );
+    const admit = list => Array.isArray(list)
+      ? list.filter(d => typeof d === 'string' && SAFE_ORIGIN_RE.test(d) && allowedSet.has(d))
+      : [];
+    const admittedConnect = admit(csp?.connectDomains);
+    const admittedResource = admit(csp?.resourceDomains);
+    const connect = admittedConnect.length ? admittedConnect.join(' ') : "'none'";
+    const resources = admittedResource.length ? "'unsafe-inline' " + admittedResource.join(' ') : "'unsafe-inline'";
+    const imgSrc = admittedResource.length ? 'data: ' + admittedResource.join(' ') : 'data:';
+    return [
+      "default-src 'none'",
+      "script-src 'unsafe-inline'",
+      'style-src ' + resources,
+      'img-src ' + imgSrc,
+      'connect-src ' + connect,
+      "form-action 'none'",
+      "base-uri 'none'",
+      "frame-ancestors 'none'"
+    ].join('; ');
+  }
+
+  function auditRequestedCsp(csp = {}, hostPolicy = {}) {
+    const allowedSet = new Set(
+      Array.isArray(hostPolicy?.allowedCspDomains)
+        ? hostPolicy.allowedCspDomains.filter(d => typeof d === 'string' && SAFE_ORIGIN_RE.test(d))
+        : []
+    );
+    const requested = [
+      ...(Array.isArray(csp?.connectDomains) ? csp.connectDomains : []),
+      ...(Array.isArray(csp?.resourceDomains) ? csp.resourceDomains : [])
+    ].filter(d => typeof d === 'string');
+    const admitted = requested.filter(d => SAFE_ORIGIN_RE.test(d) && allowedSet.has(d));
+    const blocked = requested.filter(d => !SAFE_ORIGIN_RE.test(d) || !allowedSet.has(d));
+    return Object.freeze({ admitted: Object.freeze(admitted), blocked: Object.freeze(blocked) });
+  }
+
+  /**
+   * Injects CSP <meta> header into an HTML UI resource template without executing it in host DOM.
+   */
+  function wrapSandboxedHtml(rawHtml, csp, hostPolicy) {
+    const policy = buildContentSecurityPolicy(csp, hostPolicy);
+    const metaTag = '<meta http-equiv="Content-Security-Policy" content="' + esc(policy) + '">';
+    const html = String(rawHtml || '');
+    if (/<head[^>]*>/i.test(html)) {
+      return html.replace(/<head[^>]*>/i, match => match + metaTag);
+    }
+    return '<!doctype html><html><head><meta charset="utf-8">' + metaTag + '<' + '/head><body>' + html + '<' + '/body><' + '/html>';
+  }
+
+  /**
+   * Mounts an isolated SEP-1865 MCP App instance inside a sandboxed iframe.
+   * Trust boundary guarantees:
+   * - sandbox="allow-scripts" ONLY (no allow-same-origin, no allow-top-navigation)
+   * - External CSP domains denied unless explicitly approved by hostPolicy.allowedCspDomains
+   * - Auditable JSON-RPC 2.0 over postMessage with theme & displayMode sync
+   * - All tools/call requests pass through host Permission Broker & approval gate
+   * - Ephemeral instance: never serializes or clones unsupported external app state.
+   */
+  function mount(container, instance, options = {}) {
+    if (!container || instance?.kind !== 'external_app_instance') {
+      throw new TypeError('AthenaMcpAppHost.mount requires a container and an ExternalAppInstance.');
+    }
+    const hostPolicy = options.hostPolicy || {};
+    const cspAudit = auditRequestedCsp(instance.cspPolicy, hostPolicy);
+    const controller = new AbortController();
+    const { signal } = controller;
+    let destroyed = false;
+    let initialized = false;
+    let frame = null;
+    const auditLog = [];
+
+    const shell = document.createElement('section');
+    shell.className = 'asw-mcp-host';
+    shell.dataset.trustBoundary = 'mcp_apps_host';
+    shell.dataset.instanceId = instance.instanceId;
+    shell.dataset.statePersistence = instance.statePersistence;
+
+    const banner = document.createElement('div');
+    banner.className = 'asw-mcp-boundary-bar';
+    banner.innerHTML = '<span class="asw-boundary-badge">Sandboxed MCP App · SEP-1865</span>'
+      + '<span class="asw-boundary-meta">' + esc(instance.server) + ' · ' + esc(instance.resourceUri) + ' · Ephemeral (unserialized)</span>';
+    shell.append(banner);
+
+    if (options.restoredWithoutLiveHtml) {
+      const notice = document.createElement('div');
+      notice.className = 'asw-mcp-ephemeral-notice';
+      notice.innerHTML = '<h4>External MCP App state is not serialized across restarts</h4>'
+        + '<p>Per SEP-1865 trust boundaries, Athena does not snapshot or clone third-party iframe memory. Re-invoke <code>'
+        + esc(instance.tool || instance.resourceUri) + '</code> through the host policy gate to start a fresh instance.</p>';
+      shell.append(notice);
+      container.replaceChildren(shell);
+      return Object.freeze({
+        instance,
+        isInitialized: () => false,
+        getAuditLog: () => [...auditLog],
+        sendToolInput: () => false,
+        sendToolResult: () => false,
+        destroy() { destroyed = true; controller.abort(); shell.remove(); }
+      });
+    }
+
+    frame = document.createElement('iframe');
+    frame.className = 'asw-mcp-iframe';
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.setAttribute('title', instance.title + ' (Sandboxed MCP App)');
+    frame.style.width = '100%';
+    let currentTheme = options.getTheme?.() || 'light';
+    let currentDisplayMode = ['inline', 'fullscreen', 'pip'].includes(options.displayMode) ? options.displayMode : 'inline';
+    frame.style.minHeight = '260px';
+    frame.style.border = '0';
+    shell.dataset.displayMode = currentDisplayMode;
+    const loadHtml = (rawHtml, resourceCsp) => {
+      if (destroyed || !frame) return;
+      const mergedCsp = resourceCsp || instance.cspPolicy;
+      frame.srcdoc = wrapSandboxedHtml(rawHtml || '<p>No UI resource HTML loaded.</p>', mergedCsp, hostPolicy);
+    };
+    if (typeof options.loadResource === 'function' && !options.html) {
+      loadHtml('<p style="font-family:system-ui,sans-serif;font-size:13px;color:#666">Loading SEP-1865 UI resource…</p>', instance.cspPolicy);
+      Promise.resolve(options.loadResource(instance.resourceUri, instance)).then(res => {
+        if (destroyed) return;
+        const mime = res?.mimeType || SUPPORTED_MIME;
+        if (mime !== SUPPORTED_MIME) {
+          auditLog.push({ direction: 'host', method: 'resource-rejected', reason: 'unsupported_mime:' + mime });
+          loadHtml('<p>Rejected UI resource: unsupported MIME type.</p>', {});
+          return;
+        }
+        loadHtml(res?.html || res?.text || '', res?.csp || instance.cspPolicy);
+      }).catch(err => {
+        if (destroyed) return;
+        auditLog.push({ direction: 'host', method: 'resource-error', reason: String(err?.message || err) });
+        loadHtml('<p>Failed to load UI resource: ' + esc(err?.message || 'Host rejected resource') + '</p>', {});
+      });
+    } else {
+      loadHtml(options.html || '<p>No UI resource HTML loaded.</p>', instance.cspPolicy);
+    }
+    shell.append(frame);
+    container.replaceChildren(shell);
+
+    function postToView(message) {
+      if (destroyed || !frame?.contentWindow) return false;
+      frame.contentWindow.postMessage(message, '*');
+      auditLog.push({ direction: 'host->view', method: message.method || 'response', id: message.id ?? null });
+      return true;
+    }
+
+    function sendToolInput(args) {
+      if (!initialized) return false;
+      return postToView({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-input',
+        params: { arguments: args && typeof args === 'object' ? args : {} }
+      });
+    }
+
+    function sendToolResult(result) {
+      if (!initialized) return false;
+      return postToView({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-result',
+        params: {
+          content: Array.isArray(result?.content) ? result.content : [],
+          ...(result?.structuredContent && typeof result.structuredContent === 'object' ? { structuredContent: result.structuredContent } : {}),
+          isError: Boolean(result?.isError)
+        }
+      });
+    }
+
+    function setTheme(theme) {
+      const normalized = theme === 'dark' ? 'dark' : 'light';
+      currentTheme = normalized;
+      shell.dataset.theme = normalized;
+      if (!initialized) return false;
+      return postToView({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/host-context-changed',
+        params: { theme: normalized, displayMode: currentDisplayMode }
+      });
+    }
+
+    function setDisplayMode(mode) {
+      const normalized = ['inline', 'fullscreen', 'pip'].includes(mode) ? mode : 'inline';
+      currentDisplayMode = normalized;
+      shell.dataset.displayMode = normalized;
+      if (!initialized) return false;
+      return postToView({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/host-context-changed',
+        params: { theme: currentTheme, displayMode: normalized }
+      });
+    }
+
+    async function handleMessage(event) {
+      if (destroyed || !frame || event.source !== frame.contentWindow) return;
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return;
+      auditLog.push({ direction: 'view->host', method: msg.method, id: msg.id ?? null });
+
+      const respond = (result) => {
+        if (msg.id !== undefined) postToView({ jsonrpc: '2.0', id: msg.id, result });
+      };
+      const respondError = (code, message) => {
+        if (msg.id !== undefined) postToView({ jsonrpc: '2.0', id: msg.id, error: { code, message } });
+      };
+
+      if (msg.method === 'ui/initialize') {
+        respond({
+          protocolVersion: SPEC_VERSION,
+          hostInfo: { name: 'Athena Desktop', version: '0.0.1' },
+          hostCapabilities: {
+            openLinks: {},
+            serverTools: { listChanged: false },
+            logging: {}
+          },
+          hostContext: {
+            theme: options.getTheme?.() || currentTheme,
+            displayMode: currentDisplayMode,
+            availableDisplayModes: ['inline', 'fullscreen', 'pip'],
+            locale: 'en-US'
+          }
+        });
+        return;
+      }
+
+      if (msg.method === 'ui/notifications/initialized') {
+        initialized = true;
+        if (options.initialToolInput) sendToolInput(options.initialToolInput);
+        if (options.initialToolResult) sendToolResult(options.initialToolResult);
+        options.onInitialized?.(instance);
+        return;
+      }
+
+      if (!initialized) {
+        respondError(-32002, 'MCP App must complete ui/initialize and ui/notifications/initialized before invoking host methods.');
+        return;
+      }
+
+      if (msg.method === 'ui/notifications/size-changed') {
+        const height = Number(msg.params?.height);
+        if (Number.isFinite(height) && height >= 120 && height <= 2400) {
+          frame.style.height = Math.round(height) + 'px';
+        }
+        return;
+      }
+
+      if (msg.method === 'ui/request-display-mode') {
+        const reqMode = String(msg.params?.mode || 'inline');
+        if (!['inline', 'fullscreen', 'pip'].includes(reqMode)) {
+          respondError(-32602, 'Unsupported displayMode: ' + reqMode);
+          return;
+        }
+        setDisplayMode(reqMode);
+        options.onDisplayModeChange?.(reqMode, instance);
+        respond({ mode: currentDisplayMode });
+        return;
+      }
+
+      if (msg.method === 'tools/call') {
+        const policy = window.AthenaSurfaceContract?.classifyAction('invoke_mcp_tool');
+        if (!options.onToolCall || !policy?.requiresHostPolicy) {
+          respondError(-32601, 'Tool calls require an active host policy and approval handler.');
+          return;
+        }
+        try {
+          const result = await options.onToolCall({
+            instance,
+            name: String(msg.params?.name || ''),
+            arguments: msg.params?.arguments && typeof msg.params.arguments === 'object' ? msg.params.arguments : {}
+          });
+          respond(result);
+        } catch (err) {
+          respondError(-32001, err?.message || 'Host policy denied or failed tool call.');
+        }
+        return;
+      }
+
+      if (msg.method === 'ui/message') {
+        if (!options.onUiMessage) { respondError(-32601, 'Host message bridge unavailable.'); return; }
+        try {
+          const res = await options.onUiMessage({ instance, params: msg.params || {} });
+          respond(res || { accepted: true });
+        } catch (err) {
+          respondError(-32001, err?.message || 'Message rejected.');
+        }
+        return;
+      }
+
+      if (msg.method === 'ui/update-model-context') {
+        options.onModelContext?.({ instance, params: msg.params || {} });
+        respond({});
+        return;
+      }
+
+      if (msg.method === 'ui/open-link') {
+        const url = String(msg.params?.url || '');
+        if (!/^https?:\/\//i.test(url)) {
+          respondError(-32602, 'Only http(s) URLs may be opened via ui/open-link.');
+          return;
+        }
+        if (options.onOpenLink) {
+          await options.onOpenLink(url, instance);
+          respond({});
+        } else {
+          respondError(-32601, 'Host link opener unavailable.');
+        }
+        return;
+      }
+
+      respondError(-32601, 'Unsupported SEP-1865 method: ' + msg.method);
+    }
+
+    window.addEventListener('message', handleMessage, { signal });
+
+    return Object.freeze({
+      instance,
+      isInitialized: () => initialized,
+      getAuditLog: () => [...auditLog],
+      getCspAudit: () => cspAudit,
+      getDisplayMode: () => currentDisplayMode,
+      setTheme,
+      setDisplayMode,
+      sendToolInput,
+      sendToolResult,
+      destroy() {
+        if (destroyed) return;
+        if (initialized && frame?.contentWindow) {
+          try {
+            frame.contentWindow.postMessage({ jsonrpc: '2.0', method: 'ui/resource-teardown', params: {} }, '*');
+          } catch (_) { /* ignore */ }
+        }
+        destroyed = true;
+        controller.abort();
+        shell.remove();
+      }
+    });
+  }
+
+  window.AthenaMcpAppHost = Object.freeze({
+    PROTOCOL_EXTENSION,
+    SPEC_VERSION,
+    SUPPORTED_MIME,
+    advertiseCapabilities,
+    resolveUiResource,
+    auditRequestedCsp,
+    buildContentSecurityPolicy,
+    wrapSandboxedHtml,
+    mount
+  });
+})();
+
+;
+/* Athena Native Surface Renderer — First-Party Deterministic Trust Boundary.
+ * Renders interactive scientific surfaces (CSV statistics, RC step response,
+ * declarative Dynamic Dashboards, LargeDatasetReferences, Inline cards) using
+ * validated schemas only. Arbitrary JavaScript execution is strictly forbidden. */
+(() => {
+  'use strict';
+
+  const ALLOWED_DASHBOARD_WIDGETS = Object.freeze([
+    'kpi_grid', 'bar_chart', 'line_chart', 'data_table', 'markdown_note', 'verification_banner'
+  ]);
+  const FORBIDDEN_DASHBOARD_KEYS = new Set([
+    'script', 'html', 'innerhtml', 'outerhtml', 'eval', 'function', 'code', 'js', 'javascript', 'onload', 'onclick', 'onerror'
+  ]);
+  const DANGEROUS_TEXT_RE = /<\s*script|javascript\s*:|\bon[a-z]+\s*=|\beval\s*\(|new\s+Function\s*\(/i;
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes < 0) return '—';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KiB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MiB';
+  }
+
+  function shortVer(version) {
+    return window.AthenaSurfaceContract?.shortVersionLabel?.(version) || ('v' + String(version || '1').slice(0, 8));
+  }
+
+  function verificationBadgeHTML(stateId) {
+    const states = window.AthenaSurfaceContract?.VERIFICATION_STATES;
+    const spec = states?.[stateId] || states?.published || { id: 'published', label: 'Published', tone: 'neutral', description: 'Recorded publication' };
+    return '<span class="asr-verify-badge" data-verification-state="' + esc(spec.id) + '" data-tone="' + esc(spec.tone) + '" title="' + esc(spec.description) + '">' + esc(spec.label) + '</span>';
+  }
+
+  function containsForbiddenKey(obj, depth = 0) {
+    if (depth > 8 || !obj || typeof obj !== 'object') return false;
+    if (Array.isArray(obj)) return obj.some(item => containsForbiddenKey(item, depth + 1));
+    for (const [key, val] of Object.entries(obj)) {
+      const lower = key.toLowerCase();
+      if (FORBIDDEN_DASHBOARD_KEYS.has(lower) || lower.startsWith('on')) return true;
+      if (typeof val === 'string' && DANGEROUS_TEXT_RE.test(val)) return true;
+      if (val && typeof val === 'object' && containsForbiddenKey(val, depth + 1)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Validates a declarative Dynamic Dashboard schema (`athena-dashboard-v1`).
+   * Strictly forbids arbitrary JS, raw HTML, unknown widget types, or unbound fake data.
+   */
+  function validateDashboardSchema(schema, availableRefs = new Map()) {
+    if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+      return { valid: false, reason: 'Dashboard schema must be a JSON object.' };
+    }
+    if (schema.schemaVersion !== 'athena-dashboard-v1') {
+      return { valid: false, reason: 'Unsupported dashboard schemaVersion; expected athena-dashboard-v1.' };
+    }
+    if (containsForbiddenKey(schema)) {
+      return { valid: false, reason: 'Dashboard schema rejected: executable code, inline script, or raw HTML fields are forbidden.' };
+    }
+    if (!Array.isArray(schema.widgets) || !schema.widgets.length || schema.widgets.length > 24) {
+      return { valid: false, reason: 'Dashboard schema requires 1 to 24 declarative widgets.' };
+    }
+    for (const widget of schema.widgets) {
+      if (!widget || typeof widget !== 'object' || !ALLOWED_DASHBOARD_WIDGETS.includes(widget.type)) {
+        return { valid: false, reason: 'Unsupported widget type: ' + String(widget?.type || 'missing') };
+      }
+      if (widget.type !== 'markdown_note' && widget.type !== 'verification_banner') {
+        const refId = widget.dataRef;
+        if (typeof refId !== 'string' || !refId.trim()) {
+          return { valid: false, reason: 'Widget "' + widget.type + '" must declare a real dataRef.' };
+        }
+        if (availableRefs.size > 0 && !availableRefs.has(refId)) {
+          return { valid: false, reason: 'Widget dataRef "' + refId + '" does not match a verified publication or tool result reference.' };
+        }
+      }
+    }
+    return { valid: true, reason: null };
+  }
+
+  function resolvePath(obj, path) {
+    if (!path || typeof path !== 'string') return obj;
+    return path.split('.').reduce((cur, key) => (cur && typeof cur === 'object' && Object.hasOwn(cur, key) ? cur[key] : undefined), obj);
+  }
+
+  /**
+   * Renders a validated declarative Dynamic Dashboard strictly from real data references.
+   */
+  function renderDynamicDashboard(container, schema, dataMap = new Map()) {
+    const check = validateDashboardSchema(schema, dataMap);
+    if (!check.valid) {
+      container.innerHTML = '<section class="asr-schema-error" role="alert"><h4>Dynamic Dashboard Blocked</h4><p>' + esc(check.reason) + '</p></section>';
+      return { rendered: false, reason: check.reason };
+    }
+    const widgetsHtml = schema.widgets.map(widget => {
+      const bound = widget.dataRef ? dataMap.get(widget.dataRef) : null;
+      const data = bound?.data ?? bound ?? null;
+      const refMeta = bound?.ref || null;
+      if (widget.type === 'verification_banner') {
+        const st = refMeta?.verificationState || 'published';
+        return '<div class="asr-dash-widget asr-dash-banner"><strong>' + esc(widget.title || 'Verification Status') + '</strong>' + verificationBadgeHTML(st) + '</div>';
+      }
+      if (widget.type === 'markdown_note') {
+        return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Note') + '</h4><p>' + esc(widget.text || '') + '</p></div>';
+      }
+      if (widget.type === 'kpi_grid') {
+        const metrics = Array.isArray(widget.metrics) ? widget.metrics : [];
+        return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Summary Metrics') + '</h4><dl class="asr-kpi-grid">'
+          + metrics.map(m => {
+            const raw = resolvePath(data, m.field);
+            return '<div><dt>' + esc(m.label || m.field) + '</dt><dd>' + esc(raw ?? '—') + (m.unit ? '<small> ' + esc(m.unit) + '</small>' : '') + '</dd></div>';
+          }).join('') + '</dl></div>';
+      }
+      if (widget.type === 'bar_chart') {
+        const rows = Array.isArray(resolvePath(data, widget.seriesField)) ? resolvePath(data, widget.seriesField) : [];
+        const labelKey = widget.labelField || 'column';
+        const valueKey = widget.valueField || 'mean';
+        const vals = rows.map(r => Number(r?.[valueKey])).filter(Number.isFinite);
+        const maxVal = Math.max(1, ...vals.map(Math.abs));
+        return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Bar Chart') + '</h4><div class="asr-bars">'
+          + rows.slice(0, 12).map(r => {
+            const v = Number(r?.[valueKey]);
+            const pct = Number.isFinite(v) ? Math.min(100, Math.max(4, Math.round((Math.abs(v) / maxVal) * 100))) : 0;
+            return '<div class="asr-bar-row"><span>' + esc(r?.[labelKey] ?? '—') + '</span><div class="asr-bar-track"><div class="asr-bar-fill" style="width:' + pct + '%"></div></div><strong>' + esc(Number.isFinite(v) ? v : '—') + '</strong></div>';
+          }).join('') + '</div></div>';
+      }
+      if (widget.type === 'line_chart') {
+        const rows = Array.isArray(resolvePath(data, widget.seriesField)) ? resolvePath(data, widget.seriesField) : [];
+        const xKey = widget.xField || 'timeSeconds';
+        const yKey = widget.yField || 'outputVolt';
+        const pts = rows.filter(r => Number.isFinite(Number(r?.[xKey])) && Number.isFinite(Number(r?.[yKey])));
+        if (!pts.length) return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Line Chart') + '</h4><p class="asr-muted">No finite numeric points.</p></div>';
+        const xs = pts.map(p => Number(p[xKey])), ys = pts.map(p => Number(p[yKey]));
+        const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+        const dx = maxX - minX || 1, dy = maxY - minY || 1;
+        const poly = pts.map((p, i) => (i ? 'L' : 'M') + (24 + ((Number(p[xKey]) - minX) / dx) * 312).toFixed(1) + ',' + (120 - ((Number(p[yKey]) - minY) / dy) * 96).toFixed(1)).join(' ');
+        return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Line Chart') + '</h4><svg class="asr-svg" viewBox="0 0 360 140" role="img" aria-label="' + esc(widget.title || 'Line chart') + '"><path d="' + poly + '" fill="none" stroke="var(--ac-accent)" stroke-width="2"/></svg></div>';
+      }
+      if (widget.type === 'data_table') {
+        const rows = Array.isArray(resolvePath(data, widget.rowsField)) ? resolvePath(data, widget.rowsField) : [];
+        const cols = Array.isArray(widget.columns) && widget.columns.length ? widget.columns : Object.keys(rows[0] || {});
+        return '<div class="asr-dash-widget"><h4>' + esc(widget.title || 'Data Table') + '</h4><div class="asr-table-wrap"><table class="asr-table"><thead><tr>'
+          + cols.map(c => '<th scope="col">' + esc(c) + '</th>').join('') + '</tr></thead><tbody>'
+          + rows.slice(0, 20).map(r => '<tr>' + cols.map(c => '<td>' + esc(r?.[c] ?? '—') + '</td>').join('') + '</tr>').join('')
+          + '</tbody></table></div></div>';
+      }
+      return '';
+    }).join('');
+    container.innerHTML = '<section class="asr-dashboard" data-trust-boundary="native_renderer" data-schema-version="athena-dashboard-v1">'
+      + '<header class="asr-dash-head"><h3>' + esc(schema.title || 'Declarative Research Dashboard') + '</h3><span class="asr-boundary-pill">Declarative · No arbitrary JS</span></header>'
+      + '<div class="asr-dash-grid">' + widgetsHtml + '</div></section>';
+    return { rendered: true, reason: null };
+  }
+
+  /**
+   * Renders a LargeDatasetReference descriptor (for >8 MiB or external scientific formats).
+   */
+  function renderLargeDatasetCard(datasetRef) {
+    return '<section class="asr-large-dataset" data-trust-boundary="native_renderer">'
+      + '<div class="asr-surface-head"><h4>' + esc(datasetRef.name) + '</h4>' + verificationBadgeHTML(datasetRef.verificationState) + '</div>'
+      + '<p class="asr-muted">External chunked scientific dataset · ' + esc(datasetRef.format.toUpperCase()) + ' · ' + esc(datasetRef.mediaType) + '</p>'
+      + '<dl class="asr-kpi-grid">'
+      + '<div><dt>Total size</dt><dd>' + esc(formatBytes(datasetRef.totalBytes)) + '</dd></div>'
+      + '<div><dt>Chunks</dt><dd>' + esc(datasetRef.chunkCount) + ' × ' + esc(formatBytes(datasetRef.chunkSizeBytes)) + '</dd></div>'
+      + '<div><dt>Access policy</dt><dd>Range-streamed only</dd></div>'
+      + '<div><dt>SHA-256</dt><dd><code>' + esc(datasetRef.sha256.slice(0, 14)) + '…</code></dd></div>'
+      + '</dl>'
+      + (datasetRef.previewPublication ? '<p class="asr-muted">Bounded preview edition linked: <strong>' + esc(datasetRef.previewPublication.name) + ' · v' + esc(datasetRef.previewPublication.version) + '</strong></p>' : '')
+      + '</section>';
+  }
+
+  /**
+   * Renders the shared Selection Context Action Bar allowing researchers to
+   * send interactive selections directly to a Bot or trigger a non-overwriting re-run.
+   */
+  function selectionActionBarHTML(pubRef, selection) {
+    if (!selection) return '';
+    const bits = [];
+    if (selection.selectedColumns?.length) bits.push('Columns: ' + selection.selectedColumns.join(', '));
+    if (selection.selectedChannels?.length) bits.push('Channels: ' + selection.selectedChannels.join(', '));
+    if (selection.timeRange) bits.push('Time: ' + selection.timeRange[0] + 's–' + selection.timeRange[1] + 's');
+    if (selection.selectedRows?.length) bits.push(selection.selectedRows.length + ' row(s)');
+    if (selection.experimentConditions && Object.keys(selection.experimentConditions).length) {
+      bits.push(Object.entries(selection.experimentConditions).map(([k, v]) => k + '=' + v).join(', '));
+    }
+    return '<div class="asr-selection-bar" data-asr-selection-bar role="region" aria-label="Selected data context">'
+      + '<div class="asr-selection-summary"><strong>Selected context</strong><span>' + esc(bits.join(' · ') || selection.summary || 'Subset') + '</span></div>'
+      + '<div class="asr-selection-actions">'
+      + '<button type="button" class="asr-btn asr-btn-primary cursor-interaction" data-asr-action="ask-bot">Ask Bot about selection</button>'
+      + '<button type="button" class="asr-btn cursor-interaction" data-asr-action="rerun-selection">Re-run as new version</button>'
+      + '<button type="button" class="asr-btn asr-btn-ghost cursor-interaction" data-asr-action="clear-selection">Clear</button>'
+      + '</div></div>';
+  }
+
+  /**
+   * Mounts an interactive First-Party Native Surface bound to an immutable PublicationReference.
+   * Synchronizes shared Data Selection State across all surfaces viewing the same dataVersionKey,
+   * while keeping view layout state (sort, zoom, table toggle) strictly isolated per viewId.
+   */
+  function mountInteractiveSurface(container, options = {}) {
+    const {
+      pubRef,
+      resultKind,
+      data,
+      viewId,
+      store,
+      onAskBot,
+      onRerun,
+      onOpenWorkspaceTab
+    } = options;
+    const dataVersionKey = pubRef?.dataVersionKey || viewId;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let destroyed = false;
+
+    function getSelection() {
+      return store?.getSelection(dataVersionKey) || null;
+    }
+
+    function getLayout() {
+      return store?.getLayout(viewId) || { zoom: 1, sortColumn: null, sortDir: 'asc', showTable: true, showChart: true };
+    }
+
+    function renderCsvStatistics() {
+      const stats = Array.isArray(data?.statistics) ? [...data.statistics] : [];
+      const layout = getLayout();
+      const selection = getSelection();
+      const selectedCols = new Set(selection?.selectedColumns || []);
+      const selectedRows = new Set(selection?.selectedRows || []);
+
+      if (layout.sortColumn) {
+        const col = layout.sortColumn;
+        const dir = layout.sortDir === 'desc' ? -1 : 1;
+        stats.sort((a, b) => {
+          const av = a[col], bv = b[col];
+          if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
+          return String(av ?? '').localeCompare(String(bv ?? '')) * dir;
+        });
+      }
+
+      const allVals = stats.flatMap(s => [s.min, s.mean, s.max]).filter(Number.isFinite);
+      const minV = allVals.length ? Math.min(...allVals) : 0;
+      const maxV = allVals.length ? Math.max(...allVals) : 1;
+      const span = maxV - minV || 1;
+      const plotW = Math.round(360 * Math.max(0.8, Math.min(1.6, layout.zoom || 1)));
+      const rowH = 34;
+      const svgH = Math.max(82, stats.length * rowH + 34);
+      const xPos = v => 118 + ((v - minV) / span) * (plotW - 144);
+
+      const svgBars = stats.map((stat, idx) => {
+        const y = 24 + idx * rowH;
+        const isSel = selectedCols.has(stat.column) || selectedRows.has(idx);
+        const hasFinite = Number.isFinite(stat.min) && Number.isFinite(stat.max) && Number.isFinite(stat.mean);
+        return '<g class="asr-svg-row' + (isSel ? ' is-selected' : '') + '" data-asr-select-col="' + esc(stat.column) + '" data-asr-select-row="' + idx + '" tabindex="0" role="button" aria-pressed="' + isSel + '" aria-label="Select column ' + esc(stat.column) + ' (mean ' + esc(stat.mean) + ')">'
+          + '<rect x="2" y="' + (y - 13) + '" width="' + (plotW - 4) + '" height="26" rx="5" class="asr-svg-hit"/>'
+          + '<text x="10" y="' + (y + 4) + '" class="asr-svg-label">' + esc(stat.column) + '</text>'
+          + (hasFinite
+            ? '<line x1="' + xPos(stat.min).toFixed(1) + '" x2="' + xPos(stat.max).toFixed(1) + '" y1="' + y + '" y2="' + y + '" class="asr-range-line"/>'
+              + '<circle cx="' + xPos(stat.min).toFixed(1) + '" cy="' + y + '" r="3.5" class="asr-range-end"/>'
+              + '<circle cx="' + xPos(stat.max).toFixed(1) + '" cy="' + y + '" r="3.5" class="asr-range-end"/>'
+              + '<circle cx="' + xPos(stat.mean).toFixed(1) + '" cy="' + y + '" r="5.5" class="asr-range-mean"/>'
+            : '<text x="122" y="' + (y + 4) + '" class="asr-svg-muted">No finite numeric values</text>')
+          + '</g>';
+      }).join('');
+
+      const conditionVal = selection?.experimentConditions?.missing_handling || '';
+      const headings = [['column', 'Column'], ['count', 'Numeric'], ['missing', 'Missing'], ['nonNumeric', 'Nonnumeric'], ['min', 'Min'], ['mean', 'Mean'], ['max', 'Max']];
+
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="csv-statistics" data-asr-view="' + esc(viewId) + '">'
+        + '<header class="asr-surface-head">'
+        + '<div class="asr-surface-title"><h4>' + esc(pubRef?.name || 'Measurement statistics') + '</h4>'
+        + '<span class="asr-version-pill" title="' + esc(pubRef?.version || '1') + '">' + esc(shortVer(pubRef?.version)) + '</span>'
+        + verificationBadgeHTML(pubRef?.verificationState) + '</div>'
+        + '<div class="asr-surface-toolbar">'
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="zoom-out" title="Zoom out (local view state)">−</button>'
+        + '<span class="asr-zoom-val">' + Math.round((layout.zoom || 1) * 100) + '%</span>'
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="zoom-in" title="Zoom in (local view state)">+</button>'
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="toggle-table" aria-pressed="' + Boolean(layout.showTable) + '">' + (layout.showTable ? 'Hide table' : 'Show table') + '</button>'
+        + (onOpenWorkspaceTab ? '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-action="open-tab">Open Tab</button>' : '')
+        + '</div></header>'
+        + '<p class="asr-muted">Click any range bar or table row to select a column/condition for Bot follow-up. Local zoom &amp; sort never trigger approval prompts.</p>'
+        + '<div class="asr-chart-scroll"><svg class="asr-svg" viewBox="0 0 ' + plotW + ' ' + svgH + '" style="width:' + plotW + 'px;max-width:100%" role="group" aria-label="Interactive column min-mean-max chart">'
+        + '<text x="118" y="10" class="asr-svg-axis">Min ' + esc(minV) + '</text>'
+        + '<text x="' + (plotW - 26) + '" y="10" text-anchor="end" class="asr-svg-axis">Max ' + esc(maxV) + '</text>'
+        + svgBars + '</svg></div>'
+        + '<div class="asr-condition-strip"><span>Condition filter:</span>'
+        + [['exclude', 'Exclude missing'], ['flag-outliers', 'Flag outliers (>2σ)'], ['impute-median', 'Median check']].map(([val, lbl]) =>
+          '<button type="button" class="asr-chip cursor-interaction' + (conditionVal === val ? ' is-active' : '') + '" data-asr-condition-key="missing_handling" data-asr-condition-val="' + val + '" aria-pressed="' + (conditionVal === val) + '">' + lbl + '</button>'
+        ).join('') + '</div>'
+        + selectionActionBarHTML(pubRef, selection)
+        + (layout.showTable
+          ? '<div class="asr-table-wrap"><table class="awv-table asr-table"><caption>Measurement statistics · ' + esc(data.rowCount) + ' rows</caption><thead><tr>'
+            + headings.map(([key, label]) => '<th scope="col"><button type="button" class="asr-sort-btn" data-asr-sort="' + key + '">' + label + (layout.sortColumn === key ? (layout.sortDir === 'desc' ? ' ↓' : ' ↑') : '') + '</button></th>').join('')
+            + '</tr></thead><tbody>'
+            + stats.map((stat, idx) => {
+              const isSel = selectedCols.has(stat.column) || selectedRows.has(idx);
+              return '<tr class="asr-selectable-row' + (isSel ? ' is-selected' : '') + '" data-asr-select-col="' + esc(stat.column) + '" data-asr-select-row="' + idx + '">'
+                + '<th scope="row">' + esc(stat.column) + '</th>'
+                + '<td>' + esc(stat.count) + '</td><td>' + esc(stat.missing) + '</td><td>' + esc(stat.nonNumeric) + '</td>'
+                + '<td>' + esc(stat.min ?? '—') + '</td><td>' + esc(stat.mean ?? '—') + '</td><td>' + esc(stat.max ?? '—') + '</td></tr>';
+            }).join('') + '</tbody></table></div>'
+          : '')
+        + '</section>';
+    }
+
+    function renderRcStepResponse() {
+      const samples = Array.isArray(data?.samples) ? data.samples : [];
+      const layout = getLayout();
+      const selection = getSelection();
+      const selectedRows = new Set(selection?.selectedRows || []);
+      const range = selection?.timeRange || null;
+
+      const times = samples.map(s => s.timeSeconds);
+      const volts = samples.map(s => s.outputVolt);
+      const minT = times.length ? Math.min(...times) : 0;
+      const maxT = times.length ? Math.max(...times) : 1;
+      const minV = volts.length ? Math.min(0, ...volts) : 0;
+      const maxV = volts.length ? Math.max(...volts) : 1;
+      const dt = maxT - minT || 1, dv = maxV - minV || 1;
+      const w = Math.round(380 * Math.max(0.8, Math.min(1.6, layout.zoom || 1))), h = 156;
+      const xAt = t => 34 + ((t - minT) / dt) * (w - 50);
+      const yAt = v => (h - 26) - ((v - minV) / dv) * (h - 46);
+      const pathD = samples.map((s, i) => (i ? 'L' : 'M') + xAt(s.timeSeconds).toFixed(1) + ',' + yAt(s.outputVolt).toFixed(1)).join(' ');
+      const brushRect = range
+        ? '<rect x="' + xAt(range[0]).toFixed(1) + '" y="16" width="' + Math.max(4, xAt(range[1]) - xAt(range[0])).toFixed(1) + '" height="' + (h - 42) + '" class="asr-brush-rect"/>'
+        : '';
+
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="rc-step-response" data-asr-view="' + esc(viewId) + '" data-awv-rc-response>'
+        + '<header class="asr-surface-head">'
+        + '<div class="asr-surface-title"><h4>' + esc(pubRef?.name || 'RC step response') + '</h4>'
+        + '<span class="asr-version-pill" title="' + esc(pubRef?.version || '1') + '">' + esc(shortVer(pubRef?.version)) + '</span>'
+        + verificationBadgeHTML(pubRef?.verificationState) + '</div>'
+        + '<div class="asr-surface-toolbar">'
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="zoom-out">−</button>'
+        + '<span class="asr-zoom-val">' + Math.round((layout.zoom || 1) * 100) + '%</span>'
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="zoom-in">+</button>'
+        + (onOpenWorkspaceTab ? '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-action="open-tab">Open Tab</button>' : '')
+        + '</div></header>'
+        + '<dl class="awv-metrics"><div><dt>Time constant</dt><dd>' + esc(data.timeConstantSeconds) + '<small> s</small></dd></div>'
+        + '<div><dt>Cutoff frequency</dt><dd>' + esc(data.cutoffHz) + '<small> Hz</small></dd></div></dl>'
+        + '<div class="asr-condition-strip"><span>Time window:</span>'
+        + '<button type="button" class="asr-chip cursor-interaction" data-asr-window="transient">Transient (0–1τ)</button>'
+        + '<button type="button" class="asr-chip cursor-interaction" data-asr-window="settling">Settling (1τ–3τ)</button>'
+        + '<button type="button" class="asr-chip cursor-interaction" data-asr-channel="v_out">Channel: V_out</button></div>'
+        + '<div class="asr-chart-scroll"><svg class="asr-svg" viewBox="0 0 ' + w + ' ' + h + '" style="width:' + w + 'px;max-width:100%" role="group" aria-label="Interactive RC step response waveform">'
+        + brushRect
+        + '<path d="' + pathD + '" fill="none" stroke="var(--ac-accent)" stroke-width="2"/>'
+        + samples.map((s, idx) => '<circle cx="' + xAt(s.timeSeconds).toFixed(1) + '" cy="' + yAt(s.outputVolt).toFixed(1) + '" r="' + (selectedRows.has(idx) ? '5' : '3.2') + '" class="asr-sample-dot' + (selectedRows.has(idx) ? ' is-selected' : '') + '" data-asr-sample-idx="' + idx + '" tabindex="0" role="button" aria-label="Sample ' + idx + ': t=' + s.timeSeconds + 's, V=' + s.outputVolt + 'V"/>').join('')
+        + '</svg></div>'
+        + selectionActionBarHTML(pubRef, selection)
+        + '<div class="asr-table-wrap"><table class="awv-table asr-table"><caption>Saved response · ' + samples.length + ' samples</caption><thead><tr><th scope="col">Time (s)</th><th scope="col">Output (V)</th></tr></thead><tbody>'
+        + samples.map((s, idx) => '<tr class="asr-selectable-row' + (selectedRows.has(idx) ? ' is-selected' : '') + '" data-asr-sample-idx="' + idx + '"><td>' + esc(s.timeSeconds) + '</td><td>' + esc(s.outputVolt) + '</td></tr>').join('')
+        + '</tbody></table></div></section>';
+    }
+
+    function render() {
+      if (destroyed) return;
+      if (resultKind === 'csv-statistics') {
+        container.innerHTML = renderCsvStatistics();
+      } else if (resultKind === 'rc-step-response') {
+        container.innerHTML = renderRcStepResponse();
+      }
+    }
+
+    function handleInteraction(event) {
+      if (destroyed) return;
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function') return;
+
+      const layoutBtn = target.closest('[data-asr-layout]');
+      if (layoutBtn && container.contains(layoutBtn)) {
+        const act = layoutBtn.dataset.asrLayout;
+        const cur = getLayout();
+        if (act === 'zoom-in') store?.setLayout(viewId, { zoom: Math.min(1.6, Number(((cur.zoom || 1) + 0.15).toFixed(2))) });
+        else if (act === 'zoom-out') store?.setLayout(viewId, { zoom: Math.max(0.8, Number(((cur.zoom || 1) - 0.15).toFixed(2))) });
+        else if (act === 'toggle-table') store?.setLayout(viewId, { showTable: !cur.showTable });
+        return;
+      }
+
+      const sortBtn = target.closest('[data-asr-sort]');
+      if (sortBtn && container.contains(sortBtn)) {
+        const col = sortBtn.dataset.asrSort;
+        const cur = getLayout();
+        const nextDir = cur.sortColumn === col && cur.sortDir === 'asc' ? 'desc' : 'asc';
+        store?.setLayout(viewId, { sortColumn: col, sortDir: nextDir });
+        return;
+      }
+
+      const colTarget = target.closest('[data-asr-select-col]');
+      if (colTarget && container.contains(colTarget)) {
+        const col = colTarget.dataset.asrSelectCol;
+        const row = Number(colTarget.dataset.asrSelectRow);
+        const cur = getSelection() || { selectedColumns: [], selectedRows: [], selectedChannels: [], experimentConditions: {} };
+        const cols = new Set(cur.selectedColumns);
+        const rows = new Set(cur.selectedRows);
+        if (cols.has(col)) { cols.delete(col); rows.delete(row); }
+        else { cols.add(col); if (Number.isInteger(row)) rows.add(row); }
+        store?.setSelection(dataVersionKey, { ...cur, selectedColumns: [...cols], selectedRows: [...rows] });
+        return;
+      }
+
+      const condBtn = target.closest('[data-asr-condition-key]');
+      if (condBtn && container.contains(condBtn)) {
+        const k = condBtn.dataset.asrConditionKey;
+        const v = condBtn.dataset.asrConditionVal;
+        const cur = getSelection() || { selectedColumns: [], selectedRows: [], selectedChannels: [], experimentConditions: {} };
+        const nextConds = { ...cur.experimentConditions };
+        if (nextConds[k] === v) delete nextConds[k];
+        else nextConds[k] = v;
+        store?.setSelection(dataVersionKey, { ...cur, experimentConditions: nextConds });
+        return;
+      }
+
+      const winBtn = target.closest('[data-asr-window]');
+      if (winBtn && container.contains(winBtn)) {
+        const tau = Number(data?.timeConstantSeconds) || 0.001;
+        const cur = getSelection() || { selectedColumns: [], selectedRows: [], selectedChannels: [], experimentConditions: {} };
+        const timeRange = winBtn.dataset.asrWindow === 'transient' ? [0, Number(tau.toFixed(6))] : [Number(tau.toFixed(6)), Number((tau * 3).toFixed(6))];
+        const rows = (data?.samples || []).map((s, idx) => (s.timeSeconds >= timeRange[0] && s.timeSeconds <= timeRange[1] ? idx : -1)).filter(i => i >= 0);
+        store?.setSelection(dataVersionKey, { ...cur, timeRange, selectedRows: rows });
+        return;
+      }
+
+      const chBtn = target.closest('[data-asr-channel]');
+      if (chBtn && container.contains(chBtn)) {
+        const ch = chBtn.dataset.asrChannel;
+        const cur = getSelection() || { selectedColumns: [], selectedRows: [], selectedChannels: [], experimentConditions: {} };
+        const chs = new Set(cur.selectedChannels);
+        if (chs.has(ch)) chs.delete(ch); else chs.add(ch);
+        store?.setSelection(dataVersionKey, { ...cur, selectedChannels: [...chs] });
+        return;
+      }
+
+      const sampleTarget = target.closest('[data-asr-sample-idx]');
+      if (sampleTarget && container.contains(sampleTarget)) {
+        const idx = Number(sampleTarget.dataset.asrSampleIdx);
+        const sample = data?.samples?.[idx];
+        const cur = getSelection() || { selectedColumns: [], selectedRows: [], selectedChannels: [], experimentConditions: {} };
+        const rows = new Set(cur.selectedRows);
+        if (rows.has(idx)) rows.delete(idx); else rows.add(idx);
+        const selTimes = [...rows].map(i => data?.samples?.[i]?.timeSeconds).filter(Number.isFinite);
+        const timeRange = selTimes.length >= 2 ? [Math.min(...selTimes), Math.max(...selTimes)] : sample ? [sample.timeSeconds, sample.timeSeconds] : null;
+        store?.setSelection(dataVersionKey, { ...cur, selectedRows: [...rows], timeRange });
+        return;
+      }
+
+      const actionBtn = target.closest('[data-asr-action]');
+      if (actionBtn && container.contains(actionBtn)) {
+        const act = actionBtn.dataset.asrAction;
+        const sel = getSelection();
+        if (act === 'clear-selection') { store?.clearSelection(dataVersionKey); return; }
+        if (act === 'ask-bot') { onAskBot?.(pubRef, sel); return; }
+        if (act === 'rerun-selection') { onRerun?.(pubRef, sel); return; }
+        if (act === 'open-tab') { onOpenWorkspaceTab?.(pubRef, resultKind, data); return; }
+      }
+    }
+
+    container.addEventListener('click', handleInteraction, { signal });
+    container.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        const interactive = event.target?.closest?.('[data-asr-select-col], [data-asr-sample-idx]');
+        if (interactive && container.contains(interactive)) {
+          event.preventDefault();
+          handleInteraction(event);
+        }
+      }
+    }, { signal });
+
+    const unsub = store?.subscribe(change => {
+      if (change.kind === 'selection' && change.dataVersionKey === dataVersionKey) render();
+      else if (change.kind === 'layout' && change.viewId === viewId) render();
+    });
+
+    render();
+
+    return Object.freeze({
+      rerender: render,
+      destroy() {
+        destroyed = true;
+        unsub?.();
+        controller.abort();
+      }
+    });
+  }
+
+  /**
+   * Renders a compact, first-party Inline Surface card for published artifacts in chat.
+   */
+  function inlineCardHTML(pubRef, summaryText = '') {
+    return '<div class="asr-inline-card" data-trust-boundary="native_renderer" data-asr-inline-artifact="' + esc(pubRef.artifactId) + '" data-asr-inline-version="' + esc(pubRef.version) + '">'
+      + '<div class="asr-inline-main">'
+      + '<div class="asr-inline-title"><strong>' + esc(pubRef.name) + '</strong><span class="asr-version-pill" title="' + esc(pubRef.version) + '">' + esc(shortVer(pubRef.version)) + '</span>' + verificationBadgeHTML(pubRef.verificationState) + '</div>'
+      + '<p class="asr-inline-meta">' + esc(summaryText || (pubRef.mediaType + (pubRef.bytes != null ? ' · ' + formatBytes(pubRef.bytes) : ''))) + '</p>'
+      + '</div>'
+      + '<div class="asr-inline-actions">'
+      + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-inline-action="inspect" data-artifact-id="' + esc(pubRef.artifactId) + '" data-artifact-version="' + esc(pubRef.version) + '">Inspect</button>'
+      + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-inline-action="open-tab" data-artifact-id="' + esc(pubRef.artifactId) + '" data-artifact-version="' + esc(pubRef.version) + '">Open Tab</button>'
+      + '</div></div>';
+  }
+
+  window.AthenaSurfaceRenderer = Object.freeze({
+    ALLOWED_DASHBOARD_WIDGETS,
+    validateDashboardSchema,
+    verificationBadgeHTML,
+    renderDynamicDashboard,
+    renderLargeDatasetCard,
+    mountInteractiveSurface,
+    inlineCardHTML
+  });
+})();
+
+;
+/* Athena Engineering Surface Renderers — First-Party Deterministic Trust Boundary.
+ * Connects PR #45 Native Engineering SDK SurfaceKinds (data_table, chart,
+ * scientific_signal, circuit, cad3d, mesh, scientific_field, training_dashboard,
+ * medical_imaging, json/code) to real publication editions & structured re-execution.
+ * Never fabricates example graphs or executes arbitrary JavaScript. */
+(() => {
+  'use strict';
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function shortVer(version) {
+    return window.AthenaSurfaceContract?.shortVersionLabel?.(version) || ('v' + String(version || '1').slice(0, 8));
+  }
+
+  function badgeHTML(stateId) {
+    return window.AthenaSurfaceRenderer?.verificationBadgeHTML?.(stateId) || '';
+  }
+
+  function formatNum(value, digits = 4) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '—';
+    if (Math.abs(n) !== 0 && (Math.abs(n) < 1e-3 || Math.abs(n) >= 1e6)) return n.toExponential(3);
+    return Number(n.toFixed(digits)).toString();
+  }
+
+  /**
+   * Parses RFC-4180-compatible CSV text into { headers, rows } with strict row bounds.
+   */
+  function parseCsv(text, maxRows = 512) {
+    if (typeof text !== 'string' || !text.trim()) return { headers: [], rows: [], totalRows: 0 };
+    const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').filter(l => l.trim().length > 0);
+    if (!lines.length) return { headers: [], rows: [], totalRows: 0 };
+    const splitLine = line => {
+      const out = [];
+      let cur = '', inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQ = !inQ;
+        } else if (ch === ',' && !inQ) {
+          out.push(cur.trim()); cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      out.push(cur.trim());
+      return out;
+    };
+    const headers = splitLine(lines[0]);
+    const rows = [];
+    for (let i = 1; i < lines.length && rows.length < maxRows; i++) {
+      const cells = splitLine(lines[i]);
+      const obj = {};
+      headers.forEach((h, idx) => { obj[h] = cells[idx] ?? ''; });
+      rows.push(obj);
+    }
+    return { headers, rows, totalRows: Math.max(0, lines.length - 1) };
+  }
+
+  /**
+   * Parses basic VTK XML UnstructuredGrid header metadata safely without executing scripts.
+   */
+  function parseVtuMetadata(text) {
+    if (typeof text !== 'string' || !text.includes('<VTKFile')) return null;
+    const points = /NumberOfPoints="(\d+)"/.exec(text);
+    const cells = /NumberOfCells="(\d+)"/.exec(text);
+    const arrays = [...text.matchAll(/<DataArray[^>]*Name="([^"]+)"/g)].map(m => m[1]);
+    return {
+      points: points ? Number(points[1]) : null,
+      cells: cells ? Number(cells[1]) : null,
+      arrays: [...new Set(arrays)]
+    };
+  }
+
+  /**
+   * Deterministically infers the Engineering SurfaceKind from explicit descriptor,
+   * media type, filename, and verified payload shape.
+   */
+  function inferSurfaceKind(pubRef, data, text) {
+    const explicit = pubRef?.resultKind || pubRef?.surfaceKind || null;
+    if (explicit && ['csv-statistics', 'rc-step-response', 'data_table', 'chart', 'scientific_signal', 'medical_imaging', 'circuit', 'cad3d', 'mesh', 'scientific_field', 'training_dashboard', 'json'].includes(explicit)) {
+      return explicit;
+    }
+    const media = String(pubRef?.mediaType || pubRef?.media_type || '');
+    const name = String(pubRef?.name || '').toLowerCase();
+    if (media === 'model/step' || media === 'model/stl' || media === 'application/x-extension-fcstd') return 'cad3d';
+    if (media === 'application/x-gmsh') return 'mesh';
+    if (media === 'application/vnd.vtk') return 'scientific_field';
+    if (media === 'application/x-nifti') return 'medical_imaging';
+    if (media === 'application/x-kicad-pcb' || media === 'application/x-kicad-schematic') return 'circuit';
+    if (media === 'image/png' || media === 'image/svg+xml') return 'chart';
+    if (media === 'text/csv') {
+      if (name.includes('bode')) return 'circuit';
+      if (name.includes('training') || name.includes('confusion')) return 'training_dashboard';
+      if (name.includes('signal') || name.includes('emg') || name.includes('transient')) return 'scientific_signal';
+      if (name.includes('temperature') || name.includes('field')) return 'scientific_field';
+      return 'data_table';
+    }
+    if (data && typeof data === 'object') {
+      if (Array.isArray(data.statistics) && Number.isFinite(data.rowCount)) return 'csv-statistics';
+      if (Array.isArray(data.samples) && Number.isFinite(data.timeConstantSeconds)) return 'rc-step-response';
+      if (Number.isFinite(data.cutoffHz) || typeof data.rulesPassed === 'boolean') return 'circuit';
+      if (Number.isFinite(data.rms) && Number.isFinite(data.samplingHz)) return 'scientific_signal';
+      if (Number.isFinite(data.volumeMm3) || data.dimensionsMm) return 'cad3d';
+      if (Number.isFinite(data.meanAxialStressMpa) || Number.isFinite(data.peakDisplacementMm)) return 'scientific_field';
+      if (Number.isFinite(data.elements) && Number.isFinite(data.nodes)) return 'mesh';
+      if (Number.isFinite(data.testAccuracy) || Number.isFinite(data.validationAccuracy)) return 'training_dashboard';
+      if (Array.isArray(data.shape) && (Number.isFinite(data.sliceMean) || Number.isFinite(data.mean))) return 'medical_imaging';
+    }
+    if (typeof text === 'string' && text.includes('<VTKFile')) return 'scientific_field';
+    return 'json';
+  }
+
+  function verificationChecksHTML(checks) {
+    if (!Array.isArray(checks) || !checks.length) return '';
+    return '<div class="aer-checks"><h5>Engineering verification checks</h5><ul>'
+      + checks.map(c => '<li class="' + (c.passed ? 'is-pass' : 'is-fail') + '">'
+        + '<span>' + esc(c.metric) + '</span>'
+        + '<strong>' + formatNum(c.actual, 5) + '</strong>'
+        + '<small>expected ' + formatNum(c.expected, 5) + ' (±' + formatNum(c.absoluteTolerance, 4) + ') · ' + (c.passed ? 'PASS' : 'FAIL') + '</small>'
+        + '</li>').join('')
+      + '</ul></div>';
+  }
+
+  function svgPolyline(points, xFn, yFn, stroke = 'var(--ac-accent)') {
+    if (!points.length) return '';
+    const d = points.map((p, i) => (i ? 'L' : 'M') + xFn(p[0]).toFixed(1) + ',' + yFn(p[1]).toFixed(1)).join(' ');
+    return '<path d="' + d + '" fill="none" stroke="' + stroke + '" stroke-width="2" stroke-linejoin="round"/>';
+  }
+
+  function selectionBarHTML(pubRef, selection) {
+    if (!selection) return '';
+    const bits = [];
+    if (selection.selectedColumns?.length) bits.push('Columns: ' + selection.selectedColumns.join(', '));
+    if (selection.selectedChannels?.length) bits.push('Channels: ' + selection.selectedChannels.join(', '));
+    if (selection.timeRange?.length === 2) bits.push('Window: [' + formatNum(selection.timeRange[0], 4) + ', ' + formatNum(selection.timeRange[1], 4) + '] s');
+    if (selection.selectedRows?.length) bits.push(selection.selectedRows.length + ' row(s)');
+    const conds = Object.entries(selection.experimentConditions || {});
+    if (conds.length) bits.push(conds.map(([k, v]) => k + '=' + v).join(', '));
+    if (!bits.length) return '';
+    return '<div class="asr-selection-bar" data-asr-selection-bar role="region" aria-label="Selected data context">'
+      + '<div class="asr-selection-summary"><strong>Selected context</strong><span>' + esc(bits.join(' · ')) + '</span></div>'
+      + '<div class="asr-selection-actions">'
+      + '<button type="button" class="asr-btn asr-btn-primary cursor-interaction" data-asr-action="ask-selection">Ask Bot about selection</button>'
+      + '<button type="button" class="asr-btn cursor-interaction" data-asr-action="rerun-selection">Re-run as new version</button>'
+      + '<button type="button" class="asr-btn asr-btn-ghost cursor-interaction" data-asr-action="clear-selection">Clear</button>'
+      + '</div></div>';
+  }
+
+  function headerHTML(pubRef, kindLabel, layout, opts = {}) {
+    return '<header class="asr-surface-head">'
+      + '<div class="asr-surface-title"><h4>' + esc(pubRef?.name || kindLabel) + '</h4>'
+      + '<span class="asr-version-pill" title="' + esc(pubRef?.version || '1') + '">' + esc(shortVer(pubRef?.version)) + '</span>'
+      + '<span class="asr-boundary-pill">' + esc(kindLabel) + '</span>'
+      + badgeHTML(pubRef?.verificationState) + '</div>'
+      + '<div class="asr-surface-toolbar">'
+      + (opts.zoom !== false
+        ? '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="zoom-out" title="Zoom out (local view state)">−</button>'
+          + '<span class="asr-zoom-val">' + Math.round((layout.zoom || 1) * 100) + '%</span>'
+          + '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-layout="zoom-in" title="Zoom in (local view state)">+</button>'
+        : '')
+      + (opts.onOpenWorkspaceTab ? '<button type="button" class="asr-btn-sm cursor-interaction" data-asr-action="open-tab">Open Tab</button>' : '')
+      + (opts.onSaveOriginal ? '<button type="button" class="asr-btn-sm cursor-interaction" data-aer-action="save-original">Save original</button>' : '')
+      + '</div></header>';
+  }
+
+  /**
+   * Mounts any of the 10 deterministic Engineering Surface Renderers.
+   */
+  function mountEngineeringSurface(container, options = {}) {
+    const {
+      pubRef,
+      data = null,
+      text = null,
+      execution = null,
+      store,
+      viewId = 'eng:' + (pubRef?.artifactId || 'view'),
+      onAskBot,
+      onRerun,
+      onEngineeringSubmit,
+      onOpenWorkspaceTab,
+      onSaveOriginal,
+      loadBinaryFigure
+    } = options;
+
+    const kind = inferSurfaceKind(pubRef, data, text);
+    if (kind === 'csv-statistics' || kind === 'rc-step-response') {
+      return window.AthenaSurfaceRenderer.mountInteractiveSurface(container, {
+        pubRef, resultKind: kind, data, store, viewId, onAskBot, onRerun, onOpenWorkspaceTab
+      });
+    }
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    let destroyed = false;
+    const versionKey = pubRef?.dataVersionKey || (pubRef?.artifactId + '@' + pubRef?.version);
+    const getLayout = () => store ? store.getLayout(viewId) : { zoom: 1, sortColumn: null, sortDir: 'asc', showTable: true };
+    const getSelection = () => store ? store.getSelection(versionKey) : null;
+    const csv = typeof text === 'string' && (pubRef?.mediaType === 'text/csv' || String(pubRef?.name || '').endsWith('.csv'))
+      ? parseCsv(text) : null;
+    const checks = Array.isArray(execution?.verification) ? execution.verification : [];
+    const sc = (data && typeof data === 'object' ? data : execution?.structuredContent) || null;
+    const initialParams = execution?.request?.invocation?.parameters || {};
+
+    function updateSelection(patchFn) {
+      if (!store) return;
+      const cur = getSelection() || { selectedColumns: [], selectedChannels: [], selectedRows: [], timeRange: null, experimentConditions: {} };
+      store.setSelection(versionKey, patchFn(cur));
+    }
+
+    function renderSignal(layout, selection) {
+      const w = Math.round(460 * Math.max(0.8, Math.min(1.6, layout.zoom || 1))), h = 164;
+      let points = [];
+      let tLabel = 'Sample', vLabel = sc?.unit || 'mV';
+      if (csv && csv.rows.length) {
+        const headers = csv.headers;
+        const xKey = headers[0], yKey = headers[1] || headers[0];
+        tLabel = xKey; vLabel = yKey;
+        const step = Math.max(1, Math.ceil(csv.rows.length / 240));
+        for (let i = 0; i < csv.rows.length; i += step) {
+          const x = Number(csv.rows[i][xKey]), y = Number(csv.rows[i][yKey]);
+          if (Number.isFinite(x) && Number.isFinite(y)) points.push([x, y]);
+        }
+      }
+      const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+      const minX = xs.length ? Math.min(...xs) : 0, maxX = xs.length ? Math.max(...xs) : 1;
+      const minY = ys.length ? Math.min(...ys) : -1, maxY = ys.length ? Math.max(...ys) : 1;
+      const dx = maxX - minX || 1, dy = maxY - minY || 1;
+      const xAt = x => 36 + ((x - minX) / dx) * (w - 52);
+      const yAt = y => (h - 24) - ((y - minY) / dy) * (h - 42);
+      const range = selection?.timeRange || null;
+      const brush = range && xs.length
+        ? '<rect x="' + xAt(range[0]).toFixed(1) + '" y="14" width="' + Math.max(6, xAt(range[1]) - xAt(range[0])).toFixed(1) + '" height="' + (h - 38) + '" class="asr-brush-rect"/>'
+        : '';
+      const chActive = ch => (selection?.selectedChannels || []).includes(ch);
+      const kpis = [
+        sc?.rms != null && ['RMS', formatNum(sc.rms, 5) + ' ' + (sc.unit || 'mV')],
+        sc?.peakHz != null && ['Peak frequency', formatNum(sc.peakHz, 3) + ' Hz'],
+        sc?.samplingHz != null && ['Sampling rate', formatNum(sc.samplingHz, 1) + ' Hz'],
+        sc?.samples != null && ['Samples', String(sc.samples)]
+      ].filter(Boolean);
+      const filterLine = sc?.filter
+        ? (typeof sc.filter === 'string'
+          ? sc.filter
+          : [sc.filter.family, sc.filter.order != null && 'order ' + sc.filter.order, sc.filter.highPassHz != null && 'high-pass ' + sc.filter.highPassHz + ' Hz', sc.filter.lowPassHz != null && 'low-pass ' + sc.filter.lowPassHz + ' Hz', sc.filter.forwardBackward && 'forward-backward'].filter(Boolean).join(' · ')
+            || Object.entries(sc.filter).map(([k, v]) => k + ': ' + v).join(', '))
+        : '';
+
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="scientific_signal" data-asr-view="' + esc(viewId) + '">'
+        + headerHTML(pubRef, 'Scientific Signal', layout, { onOpenWorkspaceTab, onSaveOriginal })
+        + (kpis.length ? '<dl class="asr-kpi-grid">' + kpis.map(([k, v]) => '<div><dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd></div>').join('') + '</dl>' : '')
+        + (filterLine ? '<p class="asr-muted">Filter: ' + esc(filterLine) + '</p>' : '')
+        + '<div class="asr-condition-strip"><span>Channel &amp; window:</span>'
+        + ['CH1_EMG', 'CH2_REF', 'V_out'].map(ch =>
+          '<button type="button" class="asr-chip cursor-interaction' + (chActive(ch) ? ' is-active' : '') + '" data-aer-channel="' + ch + '" aria-pressed="' + chActive(ch) + '">' + ch + '</button>'
+        ).join('')
+        + (xs.length
+          ? '<button type="button" class="asr-chip cursor-interaction" data-aer-window="' + minX + ',' + (minX + dx * 0.25) + '">First 25%</button>'
+            + '<button type="button" class="asr-chip cursor-interaction" data-aer-window="' + (minX + dx * 0.25) + ',' + (minX + dx * 0.75) + '">Mid 50%</button>'
+            + '<button type="button" class="asr-chip cursor-interaction" data-aer-window="' + (minX + dx * 0.5) + ',' + maxX + '">Late 50%</button>'
+          : '')
+        + '</div>'
+        + (points.length
+          ? '<div class="asr-chart-scroll"><svg class="asr-svg" viewBox="0 0 ' + w + ' ' + h + '" role="group" aria-label="Scientific signal waveform">'
+            + brush + svgPolyline(points, xAt, yAt)
+            + '<text x="36" y="12" class="asr-svg-axis">' + esc(vLabel) + ' [' + formatNum(minY, 4) + ' .. ' + formatNum(maxY, 4) + ']</text>'
+            + '<text x="' + (w - 16) + '" y="' + (h - 6) + '" text-anchor="end" class="asr-svg-axis">' + esc(tLabel) + ' [' + formatNum(minX, 4) + ' .. ' + formatNum(maxX, 4) + ']</text>'
+            + '</svg></div>'
+          : '<p class="asr-muted">Verified signal descriptor loaded. Open the accompanying CSV signal artifact for point-by-point waveform display.</p>')
+        + selectionBarHTML(pubRef, selection)
+        + verificationChecksHTML(checks)
+        + '</section>';
+    }
+
+    function renderCircuit(layout, selection) {
+      const w = Math.round(460 * Math.max(0.8, Math.min(1.6, layout.zoom || 1))), h = 152;
+      const isRules = sc && typeof sc.rulesPassed === 'boolean';
+      if (isRules) {
+        const violations = Array.isArray(sc.violations) ? sc.violations : [];
+        return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="circuit" data-asr-view="' + esc(viewId) + '">'
+          + headerHTML(pubRef, 'Circuit · KiCad Rules', layout, { onOpenWorkspaceTab, onSaveOriginal, zoom: false })
+          + '<dl class="asr-kpi-grid">'
+          + '<div><dt>Rules status</dt><dd>' + (sc.rulesPassed ? 'Passed' : 'Violations found') + '</dd></div>'
+          + '<div><dt>Violation count</dt><dd>' + violations.length + '</dd></div>'
+          + '</dl>'
+          + (violations.length
+            ? '<div class="asr-table-wrap"><table class="awv-table asr-table"><thead><tr><th>Rule</th><th>Severity</th><th>Detail</th></tr></thead><tbody>'
+              + violations.slice(0, 40).map(v => '<tr><td>' + esc(v.type || v.rule || 'rule') + '</td><td>' + esc(v.severity || 'error') + '</td><td>' + esc(v.description || v.message || JSON.stringify(v)) + '</td></tr>').join('')
+              + '</tbody></table></div>'
+            : '<p class="asr-muted">Zero ERC/DRC violations reported by KiCad.</p>')
+          + verificationChecksHTML(checks)
+          + '</section>';
+      }
+
+      const bodeRows = csv && csv.headers.includes('frequency_hz') ? csv.rows : [];
+      const magPts = [], phasePts = [];
+      for (const r of bodeRows) {
+        const f = Number(r.frequency_hz), m = Number(r.magnitude_db), p = Number(r.phase_degrees);
+        if (Number.isFinite(f) && f > 0 && Number.isFinite(m)) magPts.push([Math.log10(f), m]);
+        if (Number.isFinite(f) && f > 0 && Number.isFinite(p)) phasePts.push([Math.log10(f), p]);
+      }
+      const makePlot = (pts, title, unit) => {
+        if (!pts.length) return '';
+        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+        const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+        const dx = maxX - minX || 1, dy = maxY - minY || 1;
+        const xAt = x => 38 + ((x - minX) / dx) * (w - 54);
+        const yAt = y => (h - 22) - ((y - minY) / dy) * (h - 40);
+        const cutoffX = sc?.cutoffHz > 0 ? xAt(Math.log10(sc.cutoffHz)) : null;
+        return '<div class="asr-chart-scroll"><svg class="asr-svg" viewBox="0 0 ' + w + ' ' + h + '" role="group" aria-label="' + esc(title) + '">'
+          + (cutoffX != null && cutoffX >= 38 && cutoffX <= w - 16
+            ? '<line x1="' + cutoffX.toFixed(1) + '" x2="' + cutoffX.toFixed(1) + '" y1="16" y2="' + (h - 22) + '" stroke="var(--ac-muted)" stroke-dasharray="3 3"/>'
+            : '')
+          + svgPolyline(pts, xAt, yAt)
+          + '<text x="38" y="12" class="asr-svg-axis">' + esc(title) + ' (' + esc(unit) + ' · ' + formatNum(minY, 2) + ' .. ' + formatNum(maxY, 2) + ')</text>'
+          + '<text x="' + (w - 16) + '" y="' + (h - 6) + '" text-anchor="end" class="asr-svg-axis">log10(Hz): ' + formatNum(minX, 2) + ' .. ' + formatNum(maxX, 2) + '</text>'
+          + '</svg></div>';
+      };
+
+      const defaultR = Number(selection?.experimentConditions?.resistance_ohms || initialParams.resistanceOhms || 1000);
+      const defaultC = Number(selection?.experimentConditions?.capacitance_farads || initialParams.capacitanceFarads || 1e-6);
+      const analyticFc = defaultR > 0 && defaultC > 0 ? 1 / (2 * Math.PI * defaultR * defaultC) : null;
+
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="circuit" data-asr-view="' + esc(viewId) + '">'
+        + headerHTML(pubRef, 'Circuit · Bode Plot', layout, { onOpenWorkspaceTab, onSaveOriginal })
+        + '<dl class="asr-kpi-grid">'
+        + (sc?.cutoffHz != null ? '<div><dt>Measured cutoff</dt><dd>' + formatNum(sc.cutoffHz, 4) + ' Hz</dd></div>' : '')
+        + (analyticFc != null ? '<div><dt>Analytic f_c = 1/(2πRC)</dt><dd>' + formatNum(analyticFc, 4) + ' Hz</dd></div>' : '')
+        + (sc?.timeConstantSeconds != null ? '<div><dt>Time constant τ</dt><dd>' + formatNum(sc.timeConstantSeconds, 6) + ' s</dd></div>' : '')
+        + (sc?.operatingPointVolts != null ? '<div><dt>DC operating point</dt><dd>' + formatNum(sc.operatingPointVolts, 4) + ' V</dd></div>' : '')
+        + '</dl>'
+        + makePlot(magPts, 'Bode Magnitude', 'dB')
+        + makePlot(phasePts, 'Bode Phase', 'deg')
+        + '<div class="aer-param-bar" data-aer-circuit-params>'
+        + '<label>Resistance (Ω)<input type="number" step="any" min="1" data-aer-param="resistance_ohms" value="' + esc(defaultR) + '"/></label>'
+        + '<label>Capacitance (F)<input type="number" step="any" min="1e-12" data-aer-param="capacitance_farads" value="' + esc(defaultC) + '"/></label>'
+        + '<button type="button" class="asr-btn asr-btn-primary cursor-interaction" data-aer-action="resimulate-circuit">Re-simulate as new version</button>'
+        + '</div>'
+        + selectionBarHTML(pubRef, selection)
+        + verificationChecksHTML(checks)
+        + '</section>';
+    }
+
+    function renderCad3d(layout, selection) {
+      const dims = sc?.dimensionsMm || initialParams || {};
+      const L = Number(dims.length || dims.lengthMm || 0);
+      const W = Number(dims.width || dims.widthMm || 0);
+      const H = Number(dims.height || dims.heightMm || 0);
+      const D = Number(dims.holeDiameter || dims.diameter || dims.diameterMm || 0);
+      const hasDims = L > 0 && W > 0 && H > 0;
+
+      let isoSvg = '';
+      if (hasDims) {
+        const scale = 130 / Math.max(L, W, H);
+        const l = L * scale, w2 = W * scale * 0.55, h2 = H * scale;
+        const ox = 150, oy = 148;
+        const p = (x, y, z) => [ox + x * 0.86 - y * 0.72, oy + x * 0.35 + y * 0.38 - z];
+        const pt = arr => arr.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ');
+        const top = [p(0, 0, h2), p(l, 0, h2), p(l, w2, h2), p(0, w2, h2)];
+        const front = [p(0, w2, 0), p(l, w2, 0), p(l, w2, h2), p(0, w2, h2)];
+        const side = [p(l, 0, 0), p(l, w2, 0), p(l, w2, h2), p(l, 0, h2)];
+        const hc = p(l / 2, w2 / 2, h2);
+        const hr = Math.max(4, (D / 2) * scale * 0.78);
+        isoSvg = '<div class="asr-chart-scroll"><svg class="asr-svg" viewBox="0 0 380 210" role="group" aria-label="Parametric 3D solid isometric preview">'
+          + '<polygon points="' + pt(front) + '" fill="var(--ac-surface-hover)" stroke="var(--ac-text-secondary)" stroke-width="1.3"/>'
+          + '<polygon points="' + pt(side) + '" fill="var(--ac-surface-subtle)" stroke="var(--ac-text-secondary)" stroke-width="1.3"/>'
+          + '<polygon points="' + pt(top) + '" fill="var(--ac-surface)" stroke="var(--ac-text)" stroke-width="1.4"/>'
+          + (D > 0 ? '<ellipse cx="' + hc[0].toFixed(1) + '" cy="' + hc[1].toFixed(1) + '" rx="' + hr.toFixed(1) + '" ry="' + (hr * 0.55).toFixed(1) + '" fill="rgba(201,100,66,0.2)" stroke="var(--ac-accent)" stroke-width="1.5"/>' : '')
+          + '<text x="14" y="18" class="asr-svg-axis">Isometric projection from verified dimensions: ' + formatNum(L, 2) + ' × ' + formatNum(W, 2) + ' × ' + formatNum(H, 2) + ' mm' + (D > 0 ? ' · Ø' + formatNum(D, 2) + ' mm hole' : '') + '</text>'
+          + '</svg></div>';
+      }
+
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="cad3d" data-asr-view="' + esc(viewId) + '">'
+        + headerHTML(pubRef, 'CAD · 3D Preview', layout, { onOpenWorkspaceTab, onSaveOriginal, zoom: false })
+        + '<p class="aer-notice"><strong>3D preview only</strong> — CAD geometry edits execute exclusively through approved CadQuery / FreeCAD tool runs and publish a new immutable STEP/STL edition.</p>'
+        + isoSvg
+        + '<dl class="asr-kpi-grid">'
+        + (sc?.volumeMm3 != null ? '<div><dt>Volume</dt><dd>' + formatNum(sc.volumeMm3, 4) + ' mm³</dd></div>' : '')
+        + (sc?.reopenedVolumeMm3 != null ? '<div><dt>Reopened STEP volume</dt><dd>' + formatNum(sc.reopenedVolumeMm3, 4) + ' mm³</dd></div>' : '')
+        + (sc?.surfaceAreaMm2 != null ? '<div><dt>Surface area</dt><dd>' + formatNum(sc.surfaceAreaMm2, 3) + ' mm²</dd></div>' : '')
+        + '<div><dt>Media type</dt><dd>' + esc(pubRef?.mediaType || 'model/step') + '</dd></div>'
+        + '</dl>'
+        + (hasDims
+          ? '<div class="aer-param-bar">'
+            + '<label>Hole diameter (mm)<input type="number" step="0.5" min="1" data-aer-param="hole_diameter_mm" value="' + esc(D || 6) + '"/></label>'
+            + '<button type="button" class="asr-btn asr-btn-primary cursor-interaction" data-aer-action="rerun-cad">Rebuild CAD as new version</button>'
+            + '</div>'
+          : '')
+        + verificationChecksHTML(checks)
+        + '</section>';
+    }
+
+    function renderMeshOrField(layout, selection) {
+      const vtu = parseVtuMetadata(text);
+      const nodes = sc?.nodes ?? vtu?.points;
+      const elements = sc?.elements ?? vtu?.cells;
+      const w = Math.round(460 * Math.max(0.8, Math.min(1.6, layout.zoom || 1))), h = 152;
+      let fieldPlot = '';
+      if (csv && csv.rows.length >= 2) {
+        const xKey = csv.headers[0], yKey = csv.headers[1];
+        const pts = csv.rows.map(r => [Number(r[xKey]), Number(r[yKey])]).filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+        if (pts.length >= 2) {
+          const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+          const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+          const dx = maxX - minX || 1, dy = maxY - minY || 1;
+          const xAt = x => 38 + ((x - minX) / dx) * (w - 54);
+          const yAt = y => (h - 22) - ((y - minY) / dy) * (h - 40);
+          fieldPlot = '<div class="asr-chart-scroll"><svg class="asr-svg" viewBox="0 0 ' + w + ' ' + h + '" role="group" aria-label="Scientific field profile">'
+            + svgPolyline(pts, xAt, yAt)
+            + '<text x="38" y="12" class="asr-svg-axis">' + esc(yKey) + ' [' + formatNum(minY, 3) + ' .. ' + formatNum(maxY, 3) + ']</text>'
+            + '<text x="' + (w - 16) + '" y="' + (h - 6) + '" text-anchor="end" class="asr-svg-axis">' + esc(xKey) + ' [' + formatNum(minX, 3) + ' .. ' + formatNum(maxX, 3) + ']</text>'
+            + '</svg></div>';
+        }
+      }
+
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="' + esc(kind) + '" data-asr-view="' + esc(viewId) + '">'
+        + headerHTML(pubRef, kind === 'mesh' ? 'Mesh · Gmsh' : 'Scientific Field · FEM', layout, { onOpenWorkspaceTab, onSaveOriginal })
+        + '<dl class="asr-kpi-grid">'
+        + (nodes != null ? '<div><dt>Nodes</dt><dd>' + esc(nodes) + '</dd></div>' : '')
+        + (elements != null ? '<div><dt>Elements / Cells</dt><dd>' + esc(elements) + '</dd></div>' : '')
+        + (sc?.minimumQuality != null ? '<div><dt>Min quality</dt><dd>' + formatNum(sc.minimumQuality, 4) + '</dd></div>' : '')
+        + (sc?.meanAxialStressMpa != null ? '<div><dt>Mean axial stress</dt><dd>' + formatNum(sc.meanAxialStressMpa, 4) + ' MPa</dd></div>' : '')
+        + (sc?.maximumAxialStressErrorMpa != null ? '<div><dt>Max stress error</dt><dd>' + formatNum(sc.maximumAxialStressErrorMpa, 4) + ' MPa</dd></div>' : '')
+        + (sc?.peakDisplacementMm != null ? '<div><dt>Peak displacement</dt><dd>' + formatNum(sc.peakDisplacementMm, 5) + ' mm</dd></div>' : '')
+        + (sc?.maximumAbsoluteError != null ? '<div><dt>Max analytic error</dt><dd>' + formatNum(sc.maximumAbsoluteError, 4) + '</dd></div>' : '')
+        + '</dl>'
+        + (vtu?.arrays?.length ? '<p class="asr-muted">VTU field arrays: ' + vtu.arrays.map(esc).join(', ') + '</p>' : '')
+        + fieldPlot
+        + '<div class="asr-condition-strip">'
+        + '<button type="button" class="asr-chip cursor-interaction" data-aer-condition="mesh_refinement=finer">Refine mesh (0.5× size)</button>'
+        + '<button type="button" class="asr-chip cursor-interaction" data-aer-condition="check=stress_convergence">Verify stress convergence</button>'
+        + '</div>'
+        + selectionBarHTML(pubRef, selection)
+        + verificationChecksHTML(checks)
+        + '</section>';
+    }
+
+    function renderTrainingDashboard(layout, selection) {
+      const w = Math.round(460 * Math.max(0.8, Math.min(1.6, layout.zoom || 1))), h = 156;
+      const isTrainingCsv = csv && csv.headers.includes('epoch') && csv.headers.includes('training_loss');
+      const isConfusionCsv = csv && !isTrainingCsv && csv.rows.length > 0;
+      let curveSvg = '';
+      if (isTrainingCsv) {
+        const lossPts = [], accPts = [];
+        for (const r of csv.rows) {
+          const ep = Number(r.epoch), loss = Number(r.training_loss), acc = Number(r.validation_accuracy);
+          if (Number.isFinite(ep) && Number.isFinite(loss)) lossPts.push([ep, loss]);
+          if (Number.isFinite(ep) && Number.isFinite(acc)) accPts.push([ep, acc]);
+        }
+        const maxEp = Math.max(1, ...lossPts.map(p => p[0]));
+        const maxLoss = Math.max(0.01, ...lossPts.map(p => p[1]));
+        const xAt = ep => 36 + ((ep - 1) / Math.max(1, maxEp - 1)) * (w - 54);
+        const yLoss = v => (h - 24) - (v / maxLoss) * (h - 42);
+        const yAcc = v => (h - 24) - Math.max(0, Math.min(1, v)) * (h - 42);
+        curveSvg = '<div class="asr-chart-scroll"><svg class="asr-svg" viewBox="0 0 ' + w + ' ' + h + '" role="group" aria-label="Training loss and validation accuracy curve">'
+          + svgPolyline(lossPts, xAt, yLoss, 'var(--ac-accent)')
+          + svgPolyline(accPts, xAt, yAcc, '#2e7d52')
+          + '<text x="36" y="12" class="asr-svg-axis">Orange: training_loss (max ' + formatNum(maxLoss, 3) + ') · Green: validation_accuracy (0..1)</text>'
+          + '<text x="' + (w - 16) + '" y="' + (h - 6) + '" text-anchor="end" class="asr-svg-axis">Epochs 1..' + maxEp + '</text>'
+          + '</svg></div>';
+      }
+
+      const leakageVerified = Boolean(
+        sc && Number.isFinite(sc.trainSamples) && Number.isFinite(sc.validationSamples) && Number.isFinite(sc.testSamples)
+        && sc.trainSamples > 0 && sc.testSamples > 0 && typeof sc.datasetSha256 === 'string' && sc.datasetSha256.length === 64
+      );
+
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="training_dashboard" data-asr-view="' + esc(viewId) + '">'
+        + headerHTML(pubRef, 'ML Training Dashboard', layout, { onOpenWorkspaceTab, onSaveOriginal })
+        + '<dl class="asr-kpi-grid">'
+        + (sc?.testAccuracy != null ? '<div><dt>Test accuracy</dt><dd>' + formatNum(sc.testAccuracy * 100, 2) + '%</dd></div>' : '')
+        + (sc?.validationAccuracy != null ? '<div><dt>Validation accuracy</dt><dd>' + formatNum(sc.validationAccuracy * 100, 2) + '%</dd></div>' : '')
+        + (sc?.trainSamples != null ? '<div><dt>Split (train/val/test)</dt><dd>' + esc(sc.trainSamples) + ' / ' + esc(sc.validationSamples ?? 0) + ' / ' + esc(sc.testSamples) + '</dd></div>' : '')
+        + (sc?.seed != null ? '<div><dt>Seed</dt><dd>' + esc(sc.seed) + '</dd></div>' : '')
+        + '</dl>'
+        + '<div class="aer-leakage-box" data-aer-leakage="' + leakageVerified + '">'
+        + '<strong>Data leakage check:</strong> '
+        + (leakageVerified
+          ? 'Disjoint stratified split verified (' + esc(sc.trainSamples) + '/' + esc(sc.validationSamples) + '/' + esc(sc.testSamples) + ', seed ' + esc(sc.seed ?? '—') + ', dataset sha256:' + esc(sc.datasetSha256.slice(0, 12)) + ').'
+          : 'Inspect full training receipt JSON to verify disjoint train/validation/test split and pinned dataset digest.')
+        + '</div>'
+        + curveSvg
+        + (isConfusionCsv
+          ? '<div class="asr-table-wrap"><table class="awv-table asr-table"><caption>Confusion matrix</caption><thead><tr>'
+            + csv.headers.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>'
+            + csv.rows.map(r => '<tr>' + csv.headers.map(h => '<td>' + esc(r[h]) + '</td>').join('') + '</tr>').join('')
+            + '</tbody></table></div>'
+          : '')
+        + '<div class="asr-condition-strip">'
+        + '<button type="button" class="asr-chip cursor-interaction" data-aer-condition="check=data_leakage_audit">Run leakage audit</button>'
+        + '<button type="button" class="asr-chip cursor-interaction" data-aer-condition="compare=baseline_vs_nn">Compare models</button>'
+        + '</div>'
+        + selectionBarHTML(pubRef, selection)
+        + verificationChecksHTML(checks)
+        + '</section>';
+    }
+
+    function renderMedicalImaging(layout) {
+      const shape = Array.isArray(sc?.shape) ? sc.shape.join(' × ') : null;
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="medical_imaging" data-asr-view="' + esc(viewId) + '">'
+        + headerHTML(pubRef, 'Medical Imaging · NIfTI', layout, { onOpenWorkspaceTab, onSaveOriginal, zoom: false })
+        + '<dl class="asr-kpi-grid">'
+        + (shape ? '<div><dt>Volume shape</dt><dd>' + esc(shape) + '</dd></div>' : '')
+        + (sc?.sliceMean != null ? '<div><dt>Axial slice mean</dt><dd>' + formatNum(sc.sliceMean, 4) + '</dd></div>' : '')
+        + (sc?.mean != null ? '<div><dt>Volume mean</dt><dd>' + formatNum(sc.mean, 4) + '</dd></div>' : '')
+        + '<div><dt>Media type</dt><dd>' + esc(pubRef?.mediaType || 'application/x-nifti') + '</dd></div>'
+        + '</dl>'
+        + '<p class="asr-muted">Raw NIfTI voxel bytes remain verified in immutable project storage. Export the original file to inspect in a dedicated medical imaging workstation.</p>'
+        + verificationChecksHTML(checks)
+        + '</section>';
+    }
+
+    function renderDataTable(layout, selection) {
+      const headers = csv?.headers || [];
+      let rows = csv?.rows ? [...csv.rows] : [];
+      if (layout.sortColumn && headers.includes(layout.sortColumn)) {
+        const col = layout.sortColumn, dir = layout.sortDir === 'desc' ? -1 : 1;
+        rows.sort((a, b) => {
+          const na = Number(a[col]), nb = Number(b[col]);
+          if (Number.isFinite(na) && Number.isFinite(nb)) return (na - nb) * dir;
+          return String(a[col]).localeCompare(String(b[col])) * dir;
+        });
+      }
+      const selCols = new Set(selection?.selectedColumns || []);
+      const selRows = new Set(selection?.selectedRows || []);
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="data_table" data-asr-view="' + esc(viewId) + '">'
+        + headerHTML(pubRef, 'Data Table · CSV', layout, { onOpenWorkspaceTab, onSaveOriginal, zoom: false })
+        + '<p class="asr-muted">Click column headers to sort locally or click any row to select data for Bot follow-up. ' + esc(csv?.totalRows || 0) + ' total rows.</p>'
+        + selectionBarHTML(pubRef, selection)
+        + (headers.length
+          ? '<div class="asr-table-wrap"><table class="awv-table asr-table"><thead><tr>'
+            + headers.map(h => '<th><button type="button" class="asr-sort-btn" data-asr-sort="' + esc(h) + '">' + esc(h) + (layout.sortColumn === h ? (layout.sortDir === 'desc' ? ' ↓' : ' ↑') : '') + '</button></th>').join('')
+            + '</tr></thead><tbody>'
+            + rows.slice(0, 120).map((r, idx) => '<tr class="asr-selectable-row' + (selRows.has(idx) ? ' is-selected' : '') + '" data-aer-row="' + idx + '" data-aer-col="' + esc(headers[0]) + '">'
+              + headers.map(h => '<td class="' + (selCols.has(h) ? 'is-selected' : '') + '">' + esc(r[h]) + '</td>').join('') + '</tr>').join('')
+            + '</tbody></table></div>'
+          : '<p class="asr-muted">No tabular rows available in this preview.</p>')
+        + '</section>';
+    }
+
+    function renderChart(layout) {
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="chart" data-asr-view="' + esc(viewId) + '">'
+        + headerHTML(pubRef, 'Scientific Chart', layout, { onOpenWorkspaceTab, onSaveOriginal, zoom: false })
+        + '<div class="aer-figure-stage" data-aer-figure-stage><p class="asr-muted">Loading verified figure bytes…</p></div>'
+        + (sc?.points != null
+          ? '<dl class="asr-kpi-grid"><div><dt>Points</dt><dd>' + esc(sc.points) + '</dd></div>'
+            + '<div><dt>X range</dt><dd>' + formatNum(sc.xMinimum, 3) + ' .. ' + formatNum(sc.xMaximum, 3) + '</dd></div></dl>'
+          : '')
+        + verificationChecksHTML(checks)
+        + '</section>';
+    }
+
+    function renderJsonOrCode(layout) {
+      const pretty = typeof text === 'string' ? text : (sc ? JSON.stringify(sc, null, 2) : 'Binary or unpreviewed artifact — use Save original to export verified bytes.');
+      return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="json" data-asr-view="' + esc(viewId) + '">'
+        + headerHTML(pubRef, pubRef?.mediaType === 'application/json' ? 'Structured JSON' : 'Code / Artifact', layout, { onOpenWorkspaceTab, onSaveOriginal, zoom: false })
+        + '<pre class="aer-code-pre">' + esc(pretty.slice(0, 32768)) + '</pre>'
+        + verificationChecksHTML(checks)
+        + '</section>';
+    }
+
+    function render() {
+      if (destroyed) return;
+      const layout = getLayout();
+      const selection = getSelection();
+      if (kind === 'scientific_signal') container.innerHTML = renderSignal(layout, selection);
+      else if (kind === 'circuit') container.innerHTML = renderCircuit(layout, selection);
+      else if (kind === 'cad3d') container.innerHTML = renderCad3d(layout, selection);
+      else if (kind === 'mesh' || kind === 'scientific_field') container.innerHTML = renderMeshOrField(layout, selection);
+      else if (kind === 'training_dashboard') container.innerHTML = renderTrainingDashboard(layout, selection);
+      else if (kind === 'medical_imaging') container.innerHTML = renderMedicalImaging(layout);
+      else if (kind === 'data_table') container.innerHTML = renderDataTable(layout, selection);
+      else if (kind === 'chart') {
+        container.innerHTML = renderChart(layout);
+        const stage = container.querySelector('[data-aer-figure-stage]');
+        if (stage && typeof loadBinaryFigure === 'function') {
+          Promise.resolve(loadBinaryFigure(pubRef, stage)).catch(() => {
+            if (!destroyed && stage) stage.innerHTML = '<p class="asr-muted">Figure preview unavailable. Use Save original to export the verified file.</p>';
+          });
+        }
+      } else {
+        container.innerHTML = renderJsonOrCode(layout);
+      }
+    }
+
+    container.addEventListener('click', event => {
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function') return;
+
+      const layoutBtn = target.closest('[data-asr-layout]');
+      if (layoutBtn && store) {
+        const cur = getLayout();
+        if (layoutBtn.dataset.asrLayout === 'zoom-in') store.setLayout(viewId, { zoom: Math.min(1.6, Number((cur.zoom + 0.15).toFixed(2))) });
+        if (layoutBtn.dataset.asrLayout === 'zoom-out') store.setLayout(viewId, { zoom: Math.max(0.8, Number((cur.zoom - 0.15).toFixed(2))) });
+        return;
+      }
+
+      const sortBtn = target.closest('[data-asr-sort]');
+      if (sortBtn && store) {
+        const col = sortBtn.dataset.asrSort;
+        const cur = getLayout();
+        store.setLayout(viewId, { sortColumn: col, sortDir: cur.sortColumn === col && cur.sortDir === 'asc' ? 'desc' : 'asc' });
+        return;
+      }
+
+      const chBtn = target.closest('[data-aer-channel]');
+      if (chBtn) {
+        const ch = chBtn.dataset.aerChannel;
+        updateSelection(cur => {
+          const set = new Set(cur.selectedChannels);
+          if (set.has(ch)) set.delete(ch); else set.add(ch);
+          return { ...cur, selectedChannels: [...set] };
+        });
+        return;
+      }
+
+      const winBtn = target.closest('[data-aer-window]');
+      if (winBtn) {
+        const [a, b] = winBtn.dataset.aerWindow.split(',').map(Number);
+        if (Number.isFinite(a) && Number.isFinite(b)) updateSelection(cur => ({ ...cur, timeRange: [a, b] }));
+        return;
+      }
+
+      const condBtn = target.closest('[data-aer-condition]');
+      if (condBtn) {
+        const [k, v] = condBtn.dataset.aerCondition.split('=');
+        updateSelection(cur => {
+          const next = { ...(cur.experimentConditions || {}) };
+          if (next[k] === v) delete next[k]; else next[k] = v;
+          return { ...cur, experimentConditions: next };
+        });
+        return;
+      }
+
+      const rowEl = target.closest('[data-aer-row]');
+      if (rowEl) {
+        const idx = Number(rowEl.dataset.aerRow);
+        const col = rowEl.dataset.aerCol;
+        updateSelection(cur => {
+          const rows = new Set(cur.selectedRows);
+          if (rows.has(idx)) rows.delete(idx); else rows.add(idx);
+          const cols = new Set(cur.selectedColumns);
+          if (col && rows.size) cols.add(col);
+          return { ...cur, selectedRows: [...rows], selectedColumns: [...cols] };
+        });
+        return;
+      }
+
+      const aerAction = target.closest('[data-aer-action]');
+      if (aerAction) {
+        const act = aerAction.dataset.aerAction;
+        if (act === 'save-original') { onSaveOriginal?.(pubRef); return; }
+        if (act === 'resimulate-circuit') {
+          const rInput = container.querySelector('[data-aer-param="resistance_ohms"]');
+          const cInput = container.querySelector('[data-aer-param="capacitance_farads"]');
+          const resistanceOhms = Number(rInput?.value);
+          const capacitanceFarads = Number(cInput?.value);
+          if (!Number.isFinite(resistanceOhms) || !Number.isFinite(capacitanceFarads) || resistanceOhms <= 0 || capacitanceFarads <= 0) return;
+          const nextSel = {
+            ...(getSelection() || { selectedColumns: [], selectedChannels: [], selectedRows: [], timeRange: null }),
+            experimentConditions: {
+              ...(getSelection()?.experimentConditions || {}),
+              resistance_ohms: String(resistanceOhms),
+              capacitance_farads: String(capacitanceFarads)
+            }
+          };
+          store?.setSelection(versionKey, nextSel);
+          if (onEngineeringSubmit) {
+            onEngineeringSubmit({
+              pluginId: 'ngspice',
+              toolId: 'rc_analysis',
+              parameters: { resistanceOhms, capacitanceFarads },
+              pubRef,
+              selection: nextSel
+            });
+          } else {
+            onRerun?.(pubRef, nextSel);
+          }
+          return;
+        }
+        if (act === 'rerun-cad') {
+          const dInput = container.querySelector('[data-aer-param="hole_diameter_mm"]');
+          const holeDiameter = Number(dInput?.value);
+          if (!Number.isFinite(holeDiameter) || holeDiameter <= 0) return;
+          const nextSel = {
+            ...(getSelection() || { selectedColumns: [], selectedChannels: [], selectedRows: [], timeRange: null }),
+            experimentConditions: {
+              ...(getSelection()?.experimentConditions || {}),
+              hole_diameter_mm: String(holeDiameter)
+            }
+          };
+          store?.setSelection(versionKey, nextSel);
+          if (onEngineeringSubmit) {
+            onEngineeringSubmit({
+              pluginId: 'cadquery',
+              toolId: 'drilled_block',
+              parameters: { ...(sc?.dimensionsMm || {}), holeDiameter },
+              pubRef,
+              selection: nextSel
+            });
+          } else {
+            onRerun?.(pubRef, nextSel);
+          }
+          return;
+        }
+      }
+
+      const actionBtn = target.closest('[data-asr-action]');
+      if (actionBtn) {
+        const act = actionBtn.dataset.asrAction;
+        if (act === 'clear-selection') store?.clearSelection(versionKey);
+        else if (act === 'ask-selection') onAskBot?.(pubRef, getSelection());
+        else if (act === 'rerun-selection') onRerun?.(pubRef, getSelection());
+        else if (act === 'open-tab') onOpenWorkspaceTab?.(pubRef, sc || text, kind);
+      }
+    }, { signal });
+
+    const off = store ? store.subscribe(change => {
+      if (destroyed) return;
+      if (change.kind === 'selection' && change.dataVersionKey === versionKey) render();
+      else if (change.kind === 'layout' && change.viewId === viewId) render();
+    }) : () => {};
+
+    render();
+
+    return Object.freeze({
+      kind,
+      destroy() {
+        destroyed = true;
+        off();
+        controller.abort();
+        container.replaceChildren();
+      }
+    });
+  }
+
+  window.AthenaEngineeringRenderers = Object.freeze({
+    parseCsv,
+    parseVtuMetadata,
+    inferSurfaceKind,
+    mountEngineeringSurface
+  });
+})();
+
+;
+/* Athena Expanded Multi-Tab Surface Workspace.
+ * Integrates inside #ac-research-panel without adding global navigation or menus.
+ * Supports multiple open Surface tabs simultaneously, side-by-side comparison,
+ * separated shared data selection vs per-tab layout state, and restart restoration. */
+(() => {
+  'use strict';
+
+  const STORAGE_PREFIX = 'athena:surface-tabs:v1:';
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function mount(root, slot, options = {}) {
+    if (!root || !slot) return null;
+    const contract = window.AthenaSurfaceContract;
+    const renderer = window.AthenaSurfaceRenderer;
+    const mcpHost = window.AthenaMcpAppHost;
+    const store = options.surfaceStore || contract?.createSurfaceStore();
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    let destroyed = false;
+    let isOpen = false;
+    let compareMode = false;
+    let currentConversationId = null;
+    let tabs = [];
+    let activeTabId = null;
+    const mountedViews = new Map();
+    const payloadCache = new Map();
+
+    function storageKey(convId) {
+      return STORAGE_PREFIX + String(convId || 'default');
+    }
+
+    function persistTabs() {
+      if (!currentConversationId) return;
+      try {
+        const serializable = tabs.map(t => {
+          if (t.ref?.kind === 'external_app_instance') {
+            // Never serialize or clone untrusted external MCP App internal memory.
+            return {
+              tabId: t.tabId,
+              kind: 'external_app_instance',
+              server: t.ref.server,
+              tool: t.ref.tool,
+              title: t.ref.title,
+              resourceUri: t.ref.resourceUri,
+              mimeType: t.ref.mimeType
+            };
+          }
+          return {
+            tabId: t.tabId,
+            kind: t.ref?.kind || 'publication_ref',
+            artifactId: t.ref?.artifactId || null,
+            version: t.ref?.version || null,
+            name: t.ref?.name || t.title,
+            sha256: t.ref?.sha256 || null,
+            mediaType: t.ref?.mediaType || null,
+            resultKind: t.resultKind || t.ref?.resultKind || null
+          };
+        });
+        window.localStorage.setItem(storageKey(currentConversationId), JSON.stringify({
+          open: isOpen,
+          compareMode,
+          activeTabId,
+          tabs: serializable,
+          selections: store?.exportSelections?.() || {}
+        }));
+      } catch (_) { /* ignore storage errors */ }
+    }
+
+    function loadPersistedTabs(convId) {
+      if (!convId) return null;
+      try {
+        const raw = window.localStorage.getItem(storageKey(convId));
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed && Array.isArray(parsed.tabs) ? parsed : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function cleanupMounted() {
+      for (const handle of mountedViews.values()) {
+        try { handle?.destroy?.(); } catch (_) { /* ignore */ }
+      }
+      mountedViews.clear();
+    }
+
+    function syncRootState() {
+      if (isOpen && tabs.length) {
+        root.dataset.surfaceWorkspaceOpen = 'true';
+        slot.hidden = false;
+      } else {
+        delete root.dataset.surfaceWorkspaceOpen;
+        slot.hidden = true;
+      }
+      options.onVisibilityChange?.(isOpen && tabs.length > 0);
+    }
+
+    function openTab(entry, opts = {}) {
+      if (destroyed || !entry) return null;
+      const tabId = entry.tabId || (entry.ref?.kind === 'external_app_instance'
+        ? 'ext:' + entry.ref.instanceId
+        : 'pub:' + (entry.ref?.artifactId || entry.title || Date.now()) + ':' + (entry.ref?.version || '1'));
+      const existing = tabs.find(t => t.tabId === tabId);
+      if (existing) {
+        if (entry.data !== undefined) existing.data = entry.data;
+        if (entry.text !== undefined) existing.text = entry.text;
+        if (entry.execution !== undefined) existing.execution = entry.execution;
+        if (entry.ref) existing.ref = entry.ref;
+        if (entry.resultKind) existing.resultKind = entry.resultKind;
+        activeTabId = existing.tabId;
+      } else {
+        tabs.push({
+          tabId,
+          title: entry.title || entry.ref?.name || 'Surface',
+          ref: entry.ref,
+          resultKind: entry.resultKind || entry.ref?.resultKind || null,
+          data: entry.data ?? null,
+          text: entry.text ?? null,
+          execution: entry.execution ?? null,
+          dashboardSchema: entry.dashboardSchema || null,
+          dashboardDataMap: entry.dashboardDataMap || null,
+          mcpHtml: entry.mcpHtml || null,
+          restoredWithoutLiveHtml: Boolean(entry.restoredWithoutLiveHtml),
+          status: entry.status || 'ready'
+        });
+        activeTabId = tabId;
+      }
+      if (opts.expand !== false) isOpen = true;
+      syncRootState();
+      persistTabs();
+      render();
+      return tabId;
+    }
+
+    function closeTab(tabId) {
+      tabs = tabs.filter(t => t.tabId !== tabId);
+      if (activeTabId === tabId) activeTabId = tabs.at(-1)?.tabId || null;
+      if (!tabs.length) isOpen = false;
+      if (tabs.length < 2) compareMode = false;
+      syncRootState();
+      persistTabs();
+      render();
+    }
+
+    function setOpen(next) {
+      isOpen = Boolean(next) && tabs.length > 0;
+      syncRootState();
+      persistTabs();
+      render();
+    }
+
+    async function ensureTabData(tab) {
+      if (tab.data !== null || tab.text !== null || tab.ref?.kind !== 'publication_ref') return tab.data ?? tab.text;
+      const cacheKey = tab.ref.dataVersionKey || tab.ref.uri || tab.tabId;
+      if (payloadCache.has(cacheKey)) {
+        const cached = payloadCache.get(cacheKey);
+        tab.data = cached.data ?? null;
+        tab.text = cached.text ?? null;
+        if (cached.execution && !tab.execution) tab.execution = cached.execution;
+        return tab.data ?? tab.text;
+      }
+      try {
+        if (typeof options.readNativePublication === 'function' && !tab.ref?.uri) {
+          const loaded = await options.readNativePublication(tab.ref);
+          if (loaded) {
+            tab.data = loaded.data ?? null;
+            tab.text = loaded.text ?? null;
+            if (loaded.execution) tab.execution = loaded.execution;
+            if (loaded.resultKind && !tab.resultKind) tab.resultKind = loaded.resultKind;
+            payloadCache.set(cacheKey, { data: tab.data, text: tab.text, execution: tab.execution });
+            tab.status = 'ready';
+            return tab.data ?? tab.text;
+          }
+        }
+        if (!tab.ref?.uri) return null;
+        const res = await window.fetch(tab.ref.uri, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const media = String(tab.ref.mediaType || '');
+        if (media === 'application/json' || String(tab.ref.name || '').endsWith('.json')) {
+          const json = await res.json();
+          payloadCache.set(cacheKey, { data: json, text: JSON.stringify(json, null, 2) });
+          tab.data = json;
+        } else {
+          const txt = await res.text();
+          payloadCache.set(cacheKey, { data: null, text: txt });
+          tab.text = txt;
+        }
+        tab.status = 'ready';
+        return tab.data ?? tab.text;
+      } catch (err) {
+        tab.status = 'load_error';
+        tab.error = err?.message || 'Could not load saved artifact bytes.';
+        return null;
+      }
+    }
+
+    function renderPane(paneEl, tab) {
+      const viewId = 'workspace-tab:' + tab.tabId;
+      if (tab.ref?.kind === 'external_app_instance') {
+        if (!mcpHost) { paneEl.textContent = 'MCP Apps Host unavailable.'; return; }
+        const handle = mcpHost.mount(paneEl, tab.ref, {
+          html: tab.mcpHtml,
+          hostPolicy: options.mcpHostPolicy || {},
+          loadResource: options.loadMcpResource,
+          restoredWithoutLiveHtml: tab.restoredWithoutLiveHtml || (!tab.mcpHtml && !options.loadMcpResource),
+          displayMode: 'fullscreen',
+          getTheme: () => root.dataset.theme === 'dark' ? 'dark' : 'light',
+          onToolCall: options.onMcpToolCall,
+          onUiMessage: options.onMcpUiMessage,
+          onOpenLink: options.onOpenLink
+        });
+        mountedViews.set(viewId, handle);
+        return;
+      }
+      if (tab.ref?.kind === 'large_dataset_ref') {
+        paneEl.innerHTML = renderer?.renderLargeDatasetCard(tab.ref) || '';
+        return;
+      }
+      if (tab.dashboardSchema) {
+        renderer?.renderDynamicDashboard(paneEl, tab.dashboardSchema, tab.dashboardDataMap || new Map());
+        return;
+      }
+      if (tab.status === 'unavailable') {
+        paneEl.innerHTML = '<div class="asw-empty"><h4>Artifact version unavailable</h4><p>The host did not report <strong>' + esc(tab.title) + '</strong> in this conversation. No synthetic data is substituted.</p></div>';
+        return;
+      }
+      if (tab.status === 'load_error') {
+        paneEl.innerHTML = '<div class="asw-empty"><h4>Could not load published data</h4><p>' + esc(tab.error || 'Artifact fetch failed.') + '</p></div>';
+        return;
+      }
+      if ((tab.resultKind === 'csv-statistics' || tab.resultKind === 'rc-step-response') && tab.data) {
+        const handle = renderer?.mountInteractiveSurface(paneEl, {
+          pubRef: tab.ref,
+          resultKind: tab.resultKind,
+          data: tab.data,
+          viewId,
+          store,
+          onAskBot: (ref, sel) => options.onAskBot?.(ref, sel),
+          onRerun: (ref, sel) => options.onRerun?.(ref, sel)
+        });
+        if (handle) mountedViews.set(viewId, handle);
+        return;
+      }
+      const needsLoad = (tab.ref?.uri || typeof options.readNativePublication === 'function')
+        && tab.data === null && tab.text === null
+        && !['image/png', 'image/svg+xml'].includes(tab.ref?.mediaType || '');
+      if (needsLoad) {
+        paneEl.innerHTML = '<div class="asw-loading">Loading verified publication <strong>' + esc(tab.title) + '</strong>…</div>';
+        void ensureTabData(tab).then(() => {
+          if (!destroyed && tabs.some(t => t.tabId === tab.tabId)) render();
+        });
+        return;
+      }
+      const eng = window.AthenaEngineeringRenderers;
+      if (eng && tab.ref?.kind === 'publication_ref') {
+        const handle = eng.mountEngineeringSurface(paneEl, {
+          pubRef: tab.ref,
+          data: tab.data,
+          text: tab.text,
+          execution: tab.execution,
+          viewId,
+          store,
+          onAskBot: (ref, sel) => options.onAskBot?.(ref, sel),
+          onRerun: (ref, sel) => options.onRerun?.(ref, sel),
+          onEngineeringSubmit: payload => options.onEngineeringSubmit?.(payload),
+          onSaveOriginal: ref => options.onSaveOriginal?.(ref),
+          loadBinaryFigure: options.loadBinaryFigure
+        });
+        if (handle) mountedViews.set(viewId, handle);
+        return;
+      }
+      paneEl.innerHTML = '<div class="asw-empty"><h4>' + esc(tab.title) + '</h4>'
+        + (renderer ? renderer.verificationBadgeHTML(tab.ref?.verificationState) : '')
+        + '<p class="asr-muted">Version ' + esc(tab.ref?.version || '1') + ' · ' + esc(tab.ref?.mediaType || 'application/octet-stream') + '</p>'
+        + (tab.ref?.uri ? '<a class="asr-btn" href="' + esc(tab.ref.uri) + '" download>Download verified file</a>' : '')
+        + '</div>';
+    }
+
+    function render() {
+      if (destroyed) return;
+      cleanupMounted();
+      if (!isOpen || !tabs.length) {
+        slot.replaceChildren();
+        return;
+      }
+      const active = tabs.find(t => t.tabId === activeTabId) || tabs[0];
+      activeTabId = active.tabId;
+      const secondary = compareMode && tabs.length >= 2
+        ? (tabs.find(t => t.tabId !== active.tabId) || null)
+        : null;
+
+      slot.innerHTML = '<div class="asw-shell" data-asw-compare="' + Boolean(secondary) + '">'
+        + '<header class="asw-tabbar" role="tablist" aria-label="Open research surfaces">'
+        + '<div class="asw-tabs">'
+        + tabs.map(tab => {
+          const selected = tab.tabId === active.tabId;
+          const ver = tab.ref?.version ? contract.shortVersionLabel(tab.ref.version) : tab.ref?.kind === 'external_app_instance' ? 'MCP App' : '';
+          return '<div class="asw-tab-wrap' + (selected ? ' is-active' : '') + '">'
+            + '<button type="button" role="tab" class="asw-tab cursor-interaction" aria-selected="' + selected + '" data-asw-tab="' + esc(tab.tabId) + '">'
+            + '<span>' + esc(tab.title) + '</span>'
+            + (ver ? '<em class="asw-tab-ver" title="' + esc(tab.ref?.version || ver) + '">' + esc(ver) + '</em>' : '')
+            + '</button>'
+            + '<button type="button" class="asw-tab-close cursor-interaction" data-asw-close="' + esc(tab.tabId) + '" aria-label="Close ' + esc(tab.title) + '">×</button>'
+            + '</div>';
+        }).join('')
+        + '</div>'
+        + '<div class="asw-bar-actions">'
+        + (tabs.length >= 2 ? '<button type="button" class="asr-btn-sm cursor-interaction" data-asw-action="toggle-compare" aria-pressed="' + Boolean(secondary) + '">' + (secondary ? 'Single pane' : 'Compare side-by-side') + '</button>' : '')
+        + '<button type="button" class="asr-btn-sm cursor-interaction" data-asw-action="exit-workspace">Split Chat View</button>'
+        + '</div></header>'
+        + '<div class="asw-panes">'
+        + '<div class="asw-pane" data-asw-pane="primary"></div>'
+        + (secondary ? '<div class="asw-pane asw-pane-secondary" data-asw-pane="secondary"></div>' : '')
+        + '</div></div>';
+
+      const primaryEl = slot.querySelector('[data-asw-pane="primary"]');
+      if (primaryEl) renderPane(primaryEl, active);
+      if (secondary) {
+        const secondaryEl = slot.querySelector('[data-asw-pane="secondary"]');
+        if (secondaryEl) renderPane(secondaryEl, secondary);
+      }
+    }
+
+    /**
+     * Reconciles persisted Surface tabs against a live host workspace snapshot
+     * (including after real host restart + browser reload).
+     */
+    function syncWithSnapshot(snapshot, resolvePublicationRef) {
+      if (destroyed || !snapshot) return;
+      const convId = snapshot.sessionId || null;
+      if (convId && convId !== currentConversationId) {
+        currentConversationId = convId;
+        tabs = [];
+        activeTabId = null;
+        isOpen = false;
+        compareMode = false;
+        const saved = loadPersistedTabs(convId);
+        if (saved?.tabs?.length) {
+          for (const item of saved.tabs) {
+            if (item.kind === 'external_app_instance' && item.resourceUri?.startsWith('ui://')) {
+              const extRef = contract.createExternalAppInstance({
+                server: item.server,
+                tool: item.tool,
+                title: item.title,
+                resourceUri: item.resourceUri,
+                mimeType: item.mimeType
+              });
+              tabs.push({ tabId: item.tabId, title: item.title, ref: extRef, restoredWithoutLiveHtml: true, status: 'ready' });
+            } else {
+              const resolved = resolvePublicationRef?.(item.artifactId, item.version);
+              tabs.push({
+                tabId: item.tabId,
+                title: resolved?.ref?.name || item.name || 'Artifact',
+                ref: resolved?.ref || contract.createPublicationRef({ id: item.artifactId, name: item.name, version: item.version, sha256: item.sha256, mediaType: item.mediaType }),
+                resultKind: resolved?.resultKind || item.resultKind || null,
+                data: null,
+                text: null,
+                execution: resolved?.execution || null,
+                status: resolved ? 'ready' : 'unavailable'
+              });
+            }
+          }
+          if (saved.selections && typeof saved.selections === 'object') {
+            store?.restoreSelections?.(saved.selections);
+          }
+          activeTabId = saved.activeTabId || tabs[0]?.tabId || null;
+          compareMode = Boolean(saved.compareMode) && tabs.length >= 2;
+          isOpen = Boolean(saved.open) && tabs.length > 0;
+        }
+        syncRootState();
+        render();
+        return;
+      }
+
+      // Re-bind any previously unavailable restored tabs once host hydration arrives
+      let changed = false;
+      for (const tab of tabs) {
+        if (tab.ref?.kind === 'publication_ref' && tab.ref.artifactId) {
+          const resolved = resolvePublicationRef?.(tab.ref.artifactId, tab.ref.version);
+          if (resolved && (tab.status === 'unavailable' || tab.ref.uri !== resolved.ref.uri || tab.ref.verificationState !== resolved.ref.verificationState)) {
+            tab.ref = resolved.ref;
+            tab.resultKind = resolved.resultKind || tab.resultKind;
+            tab.execution = resolved.execution || tab.execution;
+            tab.title = resolved.ref.name;
+            tab.status = 'ready';
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        syncRootState();
+        render();
+      }
+    }
+
+    const storeOff = store ? store.subscribe(change => {
+      if (!destroyed && change.kind === 'selection') persistTabs();
+    }) : () => {};
+
+    slot.addEventListener('click', event => {
+      if (destroyed) return;
+      const tabBtn = event.target.closest('[data-asw-tab]');
+      if (tabBtn && slot.contains(tabBtn)) {
+        activeTabId = tabBtn.dataset.aswTab;
+        persistTabs();
+        render();
+        return;
+      }
+      const closeBtn = event.target.closest('[data-asw-close]');
+      if (closeBtn && slot.contains(closeBtn)) {
+        closeTab(closeBtn.dataset.aswClose);
+        return;
+      }
+      const actionBtn = event.target.closest('[data-asw-action]');
+      if (actionBtn && slot.contains(actionBtn)) {
+        const act = actionBtn.dataset.aswAction;
+        if (act === 'toggle-compare') { compareMode = !compareMode; persistTabs(); render(); }
+        else if (act === 'exit-workspace') { setOpen(false); }
+      }
+    }, { signal });
+
+    return Object.freeze({
+      openTab,
+      closeTab,
+      setOpen,
+      isOpen: () => isOpen && tabs.length > 0,
+      getTabs: () => tabs.map(t => ({ tabId: t.tabId, title: t.title, ref: t.ref, status: t.status })),
+      getStore: () => store,
+      syncWithSnapshot,
+      destroy() {
+        destroyed = true;
+        storeOff();
+        cleanupMounted();
+        controller.abort();
+        delete root.dataset.surfaceWorkspaceOpen;
+        slot.replaceChildren();
+      }
+    });
+  }
+
+  window.AthenaSurfaceWorkspace = Object.freeze({ mount });
+})();
+
+;
 (() => {
   'use strict';
   const examples = {
@@ -5176,22 +7892,168 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 })();
 
 ;
+/* Native Engineering SDK UI bridge:
+ * Connects fixed engineering operations (`engineering_run`) and the full PR #45
+ * Engineering SDK IPCs (`engineering_catalog`, `engineering_configure`,
+ * `engineering_status`, `engineering_submit`, `engineering_chat`) to the desktop shell. */
 (() => {
   'use strict';
-  function open({ invoke, getContext, openEditor, node, failure, onCommitted }) {
+
+  function idempotencyKey(pluginId, toolId) {
+    const suffix = typeof crypto?.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    return 'ui-' + pluginId + '-' + toolId + '-' + suffix;
+  }
+
+  /**
+   * Lists persisted Engineering SDK executions for the active project/session.
+   * Returns an empty array if the host does not advertise/implement engineering_status.
+   */
+  async function listStatus({ invoke, projectId, sessionId }) {
+    if (!invoke || !projectId || !sessionId) return [];
+    try {
+      const rows = await invoke('engineering_status', { projectId, sessionId });
+      return Array.isArray(rows) ? rows : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /**
+   * Submits a structured, provenance-pinned Engineering SDK tool invocation
+   * through the Rust Permission Broker (`native_engineering_submit`).
+   * Never overwrites existing publications; generates a fresh idempotencyKey.
+   */
+  async function submitTool({ invoke, projectId, sessionId, pluginId, toolId, parameters, inputs = [], timeoutMs = null }) {
+    const catalog = await invoke('engineering_catalog', { projectId, sessionId, query: pluginId });
+    const entry = Array.isArray(catalog) ? catalog.find(p => p?.manifest?.plugin?.id === pluginId) : null;
+    if (!entry?.manifest?.plugin) {
+      throw new Error('Engineering plugin "' + pluginId + '" is not registered on this host.');
+    }
+    if (entry.state === 'unsupported') {
+      throw new Error(entry.diagnostic || ('Plugin "' + pluginId + '" is unsupported on this platform.'));
+    }
+    const invocation = {
+      idempotencyKey: idempotencyKey(pluginId, toolId),
+      plugin: entry.manifest.plugin,
+      toolId,
+      parameters: parameters && typeof parameters === 'object' ? parameters : {},
+      inputs: Array.isArray(inputs) ? inputs : [],
+      timeoutMs: Number.isSafeInteger(timeoutMs) ? timeoutMs : null
+    };
+    return invoke('engineering_submit', { projectId, sessionId, invocation });
+  }
+
+  function open({ invoke, getContext, openEditor, node, failure, onCommitted, onOpenSurface }) {
     const scope = getContext();
     if (!scope.capabilities?.engineeringRuns || !scope.projectId || !scope.sessionId) return;
+
     const picker = node('select');
-    picker.append(new Option('FreeCAD · block with through-hole', 'freecad_block'), new Option('ngspice · RC low-pass filter', 'rc_low_pass'));
+    picker.append(
+      new Option('FreeCAD · block with through-hole', 'freecad_block'),
+      new Option('ngspice · RC low-pass filter', 'rc_low_pass'),
+      new Option('Engineering SDK · Registered plugins & tools', 'sdk_catalog')
+    );
     picker.setAttribute('aria-label', 'Engineering operation');
-    const fields = node('div'), status = node('p');
+
+    const fields = node('div');
+    const sdkBox = node('div');
+    const status = node('p');
     status.setAttribute('role', 'status');
+
     const definitions = {
       freecad_block: [['length', 'Length (mm)', 40], ['width', 'Width (mm)', 25], ['height', 'Height (mm)', 10], ['diameter', 'Through-hole diameter (mm)', 6]],
       rc_low_pass: [['resistanceOhms', 'Resistance (Ω)', 1000], ['capacitanceFarads', 'Capacitance (F)', 0.000001], ['frequencyHz', 'Frequency (Hz)', 159.154943]]
     };
+
+    let catalogCache = [];
+    let selectedPluginId = '';
+    let selectedToolId = '';
+
+    async function loadCatalog() {
+      sdkBox.replaceChildren(node('p', 'Loading registered engineering plugins…', 'art-mini-meta'));
+      try {
+        const plugins = await invoke('engineering_catalog', { projectId: scope.projectId, sessionId: scope.sessionId, query: null });
+        catalogCache = Array.isArray(plugins) ? plugins : [];
+        renderSdkCatalog();
+      } catch (err) {
+        sdkBox.replaceChildren(node('p', failure(err), 'art-empty-note'));
+      }
+    }
+
+    function renderSdkCatalog() {
+      sdkBox.replaceChildren();
+      if (!catalogCache.length) {
+        sdkBox.append(node('p', 'No Engineering SDK plugins reported by this host.', 'art-empty-note'));
+        return;
+      }
+      const list = node('ul', null, 'ac-native-edition-list');
+      for (const info of catalogCache) {
+        const manifest = info.manifest;
+        const item = node('li');
+        const head = node('strong', manifest.name + ' · v' + manifest.plugin.version + ' (' + info.state + ')');
+        const desc = node('p', [manifest.category, manifest.runtime, info.diagnostic].filter(Boolean).join(' · '), 'art-mini-meta');
+        const row = node('div', null, 'ac-native-edition-actions');
+        const enabled = Boolean(info.policy?.enabled);
+        const toggle = node('button', enabled ? 'Disable plugin' : 'Enable plugin', 'ac-text-button cursor-interaction');
+        toggle.type = 'button';
+        toggle.disabled = info.state === 'unsupported';
+        toggle.addEventListener('click', async () => {
+          status.textContent = (enabled ? 'Disabling ' : 'Enabling ') + manifest.name + '…';
+          try {
+            await invoke('engineering_configure', {
+              projectId: scope.projectId,
+              sessionId: scope.sessionId,
+              plugin: manifest.plugin,
+              revision: info.policy?.revision ?? 0,
+              enabled: !enabled
+            });
+            status.textContent = manifest.name + (enabled ? ' disabled.' : ' enabled for this project.');
+            await loadCatalog();
+          } catch (err) {
+            status.textContent = failure(err);
+          }
+        });
+        row.append(toggle);
+        for (const tool of (manifest.tools || []).slice(0, 3)) {
+          const pick = node('button', tool.id, 'ac-text-button cursor-interaction');
+          pick.type = 'button';
+          pick.disabled = info.state === 'unsupported';
+          pick.addEventListener('click', () => {
+            selectedPluginId = manifest.plugin.id;
+            selectedToolId = tool.id;
+            status.textContent = 'Selected ' + selectedPluginId + '/' + selectedToolId + ' — adjust JSON parameters below and submit.';
+            renderParamEditor(tool);
+          });
+          row.append(pick);
+        }
+        item.append(head, desc, row);
+        list.append(item);
+      }
+      sdkBox.append(list);
+    }
+
+    const paramTextarea = node('textarea');
+    paramTextarea.rows = 4;
+    paramTextarea.style.width = '100%';
+    paramTextarea.setAttribute('aria-label', 'Engineering tool JSON parameters');
+    paramTextarea.value = '{}';
+
+    function renderParamEditor(tool) {
+      fields.replaceChildren();
+      const label = node('label', 'Tool parameters (JSON) · ' + (tool?.description || selectedToolId));
+      label.append(paramTextarea);
+      fields.append(label);
+    }
+
     function render() {
       fields.replaceChildren();
+      sdkBox.replaceChildren();
+      if (picker.value === 'sdk_catalog') {
+        void loadCatalog();
+        return;
+      }
       for (const [key, caption, initial] of definitions[picker.value]) {
         const label = node('label', caption);
         const input = node('input');
@@ -5204,9 +8066,42 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         fields.append(label);
       }
     }
+
     picker.addEventListener('change', render);
     render();
-    openEditor('Engineering workspace', [picker, fields, status], 'Review and run', async () => {
+
+    openEditor('Engineering workspace', [picker, sdkBox, fields, status], 'Review and run', async () => {
+      if (picker.value === 'sdk_catalog') {
+        if (!selectedPluginId || !selectedToolId) {
+          status.textContent = 'Select a registered plugin tool above before running.';
+          return false;
+        }
+        let parameters;
+        try { parameters = JSON.parse(paramTextarea.value || '{}'); }
+        catch (_) { status.textContent = 'Parameters must be valid JSON.'; return false; }
+        try {
+          const result = await submitTool({
+            invoke,
+            projectId: scope.projectId,
+            sessionId: scope.sessionId,
+            pluginId: selectedPluginId,
+            toolId: selectedToolId,
+            parameters
+          });
+          status.textContent = result.status === 'completed'
+            ? 'Completed · ' + (result.files || []).map(f => f.name + ' · v' + f.version).join(', ')
+            : 'Execution ' + result.status + (result.errorCode ? ' (' + result.errorCode + ')' : '');
+          onCommitted?.();
+          if (result.status === 'completed' && result.surfaces?.length && onOpenSurface) {
+            onOpenSurface(result.surfaces[0], result);
+          }
+          return result.status === 'completed';
+        } catch (error) {
+          status.textContent = failure(error);
+          return false;
+        }
+      }
+
       const operation = { kind: picker.value };
       for (const input of fields.querySelectorAll('input')) {
         if (!input.reportValidity()) return false;
@@ -5224,7 +8119,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
     }, false, true);
   }
-  window.AthenaNativeEngineering = Object.freeze({ open });
+
+  window.AthenaNativeEngineering = Object.freeze({ open, submitTool, listStatus });
 })();
 
 ;
@@ -5765,11 +8661,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const citationStatuses = new Map([['metadata_match', 'Metadata match'], ['partial_metadata_match', 'Partial metadata match'],
     ['metadata_difference', 'Metadata differences'], ['not_found_at_crossref', 'DOI not found at Crossref']]);
   const citationStatus = key => citationStatuses.get(key);
-  function mount(host, { invoke, failure, onBrowse, onMeasurements, onCommitted, getContext = () => ({}) }) {
+  function mount(host, { invoke, failure, onBrowse, onMeasurements, onCommitted, onEntriesLoaded, onOpenSurfaceTab, onAskBot, onRerun, onEngineeringSubmit, surfaceStore, getContext = () => ({}) }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
     let active = false, state = null;
-    let pdfView;
+    let pdfView, activeSurfaceHandle = null;
+    function clearSurface() {
+      if (!activeSurfaceHandle) return;
+      try { activeSurfaceHandle.destroy(); } catch (_) { /* ignore */ }
+      activeSurfaceHandle = null;
+    }
     function clearPdf() {
       if (!pdfView) return;
       pdfView.dispose?.();
@@ -5968,8 +8869,28 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       return section;
     }
 
+    function matchingExecution(edition) {
+      if (!state?.executions?.length || !edition) return null;
+      return state.executions.find(exec =>
+        (exec.surfaces || []).some(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256)
+        || (exec.files || []).some(f => f?.name === edition.name && f.version === edition.version && f.sha256 === edition.sha256)
+      ) || null;
+    }
+
+    function surfaceDescriptor(edition, exec) {
+      return (exec?.surfaces || []).find(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256) || null;
+    }
+
+    function toPubRef(edition, exec) {
+      const desc = surfaceDescriptor(edition, exec);
+      return window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(edition, {
+        surfaceKind: desc?.kind || null
+      }) || null;
+    }
+
     function render() {
       if (!active || !state) return;
+      clearSurface();
       const focused = document.activeElement?.dataset.editionAction;
       const header = element('header', null, 'art-inspector-head');
       header.append(element('h2', 'Published artifacts'));
@@ -5982,14 +8903,24 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const list = element('ul', null, 'ac-native-edition-list');
         for (const edition of state.entries) {
           const key = editionKey(edition);
+          const exec = matchingExecution(edition);
+          const desc = surfaceDescriptor(edition, exec);
           const item = element('li');
-          const meta = [edition.media_type, edition.size + ' bytes', edition.run ? 'Published run' : 'Project publication'].join(' · ');
+          const meta = [edition.media_type, edition.size + ' bytes', desc?.kind ? 'Surface: ' + desc.kind : (edition.run ? 'Published run' : 'Project publication')].join(' · ');
           const actions = element('div', null, 'ac-native-edition-actions');
           const reader = control('Read', 'read:' + key, () => void read(edition), state.reading === key || state.loading);
           reader.setAttribute('aria-label', 'Read ' + editionTitle(edition));
           const saver = control('Save…', 'save:' + key, () => void save(edition), state.saving || state.loading);
           saver.setAttribute('aria-label', 'Save ' + editionTitle(edition));
           actions.append(reader, saver);
+          if (onOpenSurfaceTab) {
+            const tabBtn = control('Open Tab', 'open-tab:' + key, () => {
+              const ref = toPubRef(edition, exec);
+              if (ref) onOpenSurfaceTab(ref, { receipt: edition, execution: exec, resultKind: desc?.kind || null });
+            }, state.loading);
+            tabBtn.setAttribute('aria-label', 'Open ' + editionTitle(edition) + ' in Surface Workspace tab');
+            actions.append(tabBtn);
+          }
           if (state.boardEnabled && edition.name === 'experiment-plan.json' && edition.media_type === 'application/json') {
             const board = control('Research Plan', 'board:' + key, () => void read(edition, true), state.reading === key || state.loading);
             board.setAttribute('aria-label', 'Research Plan for ' + editionTitle(edition));
@@ -6018,6 +8949,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       if (state.preview) {
         const { receipt, text, truncated } = state.preview;
+        const exec = matchingExecution(receipt);
+        const desc = surfaceDescriptor(receipt, exec);
+        const pubRef = toPubRef(receipt, exec);
         const preview = element('section', null, 'ac-native-edition-preview');
         preview.append(element('h3', editionTitle(receipt)));
         const scope = state, selection = scope.preview;
@@ -6034,6 +8968,33 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const summary = researchSummary(state.preview);
         if (summary) preview.append(summary);
         if (scope.actions) preview.append(scope.actions);
+        let parsedJson = null;
+        if (receipt.media_type === 'application/json' && !truncated && typeof text === 'string') {
+          try { parsedJson = JSON.parse(text); } catch (_) { parsedJson = null; }
+        }
+        const eng = window.AthenaEngineeringRenderers;
+        const inferred = eng && pubRef ? eng.inferSurfaceKind(pubRef, parsedJson, text) : null;
+        if (eng && pubRef && !summary && inferred && inferred !== 'json' && receipt.media_type !== 'application/pdf') {
+          const surfaceHost = element('div', null, 'ac-native-surface-detail');
+          activeSurfaceHandle = eng.mountEngineeringSurface(surfaceHost, {
+            pubRef,
+            data: parsedJson,
+            text,
+            execution: exec,
+            store: surfaceStore,
+            viewId: 'native-inspector:' + editionKey(receipt),
+            onAskBot: (ref, sel) => onAskBot?.(ref, sel),
+            onRerun: (ref, sel) => onRerun?.(ref, sel),
+            onEngineeringSubmit: payload => onEngineeringSubmit?.(payload),
+            onOpenWorkspaceTab: onOpenSurfaceTab ? (ref, d, k) => onOpenSurfaceTab(ref, { receipt, data: parsedJson, text, execution: exec, resultKind: k || desc?.kind }) : null,
+            onSaveOriginal: () => void save(receipt),
+            loadBinaryFigure: (ref, stage) => {
+              const figNode = binaryPreview(receipt);
+              stage.replaceChildren(figNode);
+            }
+          });
+          preview.append(surfaceHost);
+        }
         preview.append(element('p', 'Verified SHA-256', 'art-mini-meta'), element('code', receipt.sha256));
         if (typeof text === 'string') preview.append(element('pre', text));
         else if (receipt.media_type === 'application/pdf' && getContext().capabilities?.pdfPreview ||
@@ -6041,6 +9002,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         else preview.append(element('p', 'Edition verified. Save a copy to open this format.', 'art-empty-note'));
         if (truncated) preview.append(element('p', 'Preview limited to 64 KiB.', 'art-mini-meta'));
         preview.append(control('Save open edition…', 'save-preview', () => void save(receipt), state.saving));
+        if (onOpenSurfaceTab && pubRef) {
+          preview.append(control('Open in Surface Tab', 'open-tab-preview', () => onOpenSurfaceTab(pubRef, { receipt, data: parsedJson, text, execution: exec, resultKind: desc?.kind || inferred })));
+        }
         if (state.browserEnabled && discoveryEdition(receipt)) preview.append(control('Browse open edition references', 'browse-preview', () => onBrowse(receipt)));
         body.push(preview);
       }
@@ -6075,6 +9039,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         scope.next = response.nextAfter ?? null;
         scope.after = after;
         scope.previous = previous;
+        if (scope.sessionId && getContext().capabilities?.engineeringRuns && window.AthenaNativeEngineering?.listStatus) {
+          scope.executions = await window.AthenaNativeEngineering.listStatus({ invoke, projectId: scope.projectId, sessionId: scope.sessionId });
+        }
+        onEntriesLoaded?.();
       } catch (error) {
         scope.error = failure(error);
       } finally {
@@ -6089,6 +9057,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       scope.reading = editionKey(edition);
       scope.loadingBoard = board;
       clearPdf();
+      clearSurface();
       scope.preview = null;
       scope.board = null;
       scope.message = '';
@@ -6144,7 +9113,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }
         if (changed) {
           clearPdf();
-          state = { projectId, sessionId, enabled, boardEnabled, browserEnabled, measurementEnabled, entries: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
+          clearSurface();
+          state = { projectId, sessionId, enabled, boardEnabled, browserEnabled, measurementEnabled, entries: [], executions: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
           if (enabled && projectId) { void list(null, []); return; }
         }
         if (changed || !wasActive || !container.firstElementChild) render();
@@ -6155,9 +9125,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           void read(edition);
         }
       },
+      getEntries: () => state?.entries || [],
+      getExecutions: () => state?.executions || [],
       hide() {
         active = false;
         clearPdf();
+        clearSurface();
         state?.actions?.querySelector('dialog[open]')?.close();
       }
     });
@@ -7016,9 +9989,127 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     onSave: (projectId, { name, version, sha256 }) => invoke('publication_save', { projectId, name, version, sha256 }),
     onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
   });
+  const surfaceStore = window.AthenaSurfaceContract?.createSurfaceStore() || null;
+  function parseArtifactKey(artifactId, version) {
+    const raw = String(artifactId || '');
+    const atIdx = raw.lastIndexOf('@');
+    const name = atIdx > 0 ? raw.slice(0, atIdx) : raw;
+    const verNum = Number(version || (atIdx > 0 ? raw.slice(atIdx + 1) : 1)) || 1;
+    return { name, version: verNum };
+  }
+  function resolveNativeSurfaceRef(artifactId, version) {
+    const entries = results?.getEntries?.() || [];
+    const executions = results?.getExecutions?.() || [];
+    const { name, version: verNum } = parseArtifactKey(artifactId, version);
+    const edition = entries.find(e => e.name === name && Number(e.version) === verNum)
+      || entries.find(e => e.name === name);
+    if (!edition) return null;
+    const exec = executions.find(ex =>
+      (ex.surfaces || []).some(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256)
+      || (ex.files || []).some(f => f?.name === edition.name && f.version === edition.version && f.sha256 === edition.sha256)
+    ) || null;
+    const desc = (exec?.surfaces || []).find(s => s?.artifact?.name === edition.name && s.artifact.version === edition.version && s.artifact.sha256 === edition.sha256) || null;
+    const ref = window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(edition, { surfaceKind: desc?.kind || null });
+    return ref ? { ref, resultKind: desc?.kind || null, execution: exec } : null;
+  }
+  async function readNativePublication(ref) {
+    if (!project || !ref?.name || !ref?.sha256) return null;
+    const verNum = Number(String(ref.version || '1').replace(/^v/i, '')) || 1;
+    const res = await invoke('publication_read', { projectId: project.id, name: ref.name, version: verNum, sha256: ref.sha256 });
+    let data = null;
+    if (res?.receipt?.media_type === 'application/json' && typeof res.text === 'string' && !res.truncated) {
+      try { data = JSON.parse(res.text); } catch (_) { data = null; }
+    }
+    const resolved = resolveNativeSurfaceRef(ref.artifactId || ref.name, verNum);
+    return { data, text: res?.text ?? null, execution: resolved?.execution || null, resultKind: resolved?.resultKind || ref.resultKind || null };
+  }
+  async function loadNativeBinaryFigure(ref, stage) {
+    if (!project || !ref?.name || !ref?.sha256 || !stage) return;
+    const verNum = Number(String(ref.version || '1').replace(/^v/i, '')) || 1;
+    const payload = await invoke('publication_figure', { projectId: project.id, name: ref.name, version: verNum, sha256: ref.sha256 });
+    const bytes = payload instanceof ArrayBuffer || ArrayBuffer.isView(payload) || Array.isArray(payload) ? new Uint8Array(payload) : null;
+    if (!bytes || (ref.bytes != null && bytes.length !== ref.bytes) || bytes.length > 8 * 1024 * 1024) throw new Error('Invalid figure bytes');
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const digest = Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
+    if (digest !== ref.sha256) throw new Error('Figure SHA-256 mismatch');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = document.createElement('img');
+      img.alt = ref.name + ' · v' + verNum;
+      img.src = reader.result;
+      stage.replaceChildren(img);
+    };
+    reader.readAsDataURL(new Blob([bytes], { type: ref.mediaType || 'image/png' }));
+  }
+  async function handleNativeSurfaceBotAction(pubRef, selection, mode = 'ask') {
+    const contract = window.AthenaSurfaceContract;
+    const actionKind = mode === 'rerun' ? 'rerun_analysis' : 'submit_bot_selection_task';
+    if (!contract?.classifyAction(actionKind)?.requiresHostPolicy) return;
+    const structured = contract.buildStructuredSelectionContext(pubRef, selection);
+    const promptText = contract.formatSelectionPrompt(pubRef, selection, mode);
+    surfaceWorkspace?.setOpen(false);
+    composer.setValue(promptText);
+    if (binding && !binding.archive && project && capabilities().engineeringRuns && mode === 'rerun' && !runActive(latest())) {
+      try {
+        await invoke('engineering_chat', { projectId: project.id, sessionId: binding.sessionId, prompt: promptText + '\n[SurfaceSelectionContext ' + JSON.stringify(structured) + ']' });
+        composer.setValue('');
+        await refreshWorkflow();
+        return;
+      } catch (_) {
+        // Fall back to standard composer focus when local engineering chat model is not selected.
+      }
+    }
+    composer.focus();
+  }
+  async function handleNativeEngineeringSubmit({ pluginId, toolId, parameters, pubRef, selection }) {
+    if (!project || !binding || binding.archive) return;
+    try {
+      const result = await window.AthenaNativeEngineering.submitTool({
+        invoke, projectId: project.id, sessionId: binding.sessionId, pluginId, toolId, parameters
+      });
+      await refreshWorkflow();
+      if (result?.status === 'completed' && result.surfaces?.length) {
+        const first = result.surfaces[0];
+        const nextRef = window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(first.artifact, { surfaceKind: first.kind });
+        if (nextRef) {
+          openPanel('results');
+          surfaceWorkspace?.openTab({ ref: nextRef, resultKind: first.kind, execution: result }, { expand: true });
+        }
+      }
+    } catch (error) {
+      if (binding) { binding.operationError = failure(error); scheduleRender(); }
+    }
+  }
+  const surfaceWorkspace = window.AthenaSurfaceWorkspace?.mount(root, q('#ac-surface-workspace-slot'), {
+    store: surfaceStore,
+    readNativePublication,
+    loadBinaryFigure: loadNativeBinaryFigure,
+    onSaveOriginal: ref => {
+      if (!project || !ref?.name || !ref?.sha256) return;
+      const verNum = Number(String(ref.version || '1').replace(/^v/i, '')) || 1;
+      void invoke('publication_save', { projectId: project.id, name: ref.name, version: verNum, sha256: ref.sha256 });
+    },
+    onAskBot: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'ask'),
+    onRerun: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'rerun'),
+    onEngineeringSubmit: payload => void handleNativeEngineeringSubmit(payload),
+    onVisibilityChange: () => { syncOverlay(); }
+  }) || null;
+
   const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), {
     invoke, failure, onBrowse: edition => openBrowser(null, edition), onMeasurements: openMeasurementSchedules,
-    getContext, onCommitted:refreshWorkflow,
+    getContext, onCommitted: refreshWorkflow, surfaceStore,
+    onEntriesLoaded() {
+      if (binding?.sessionId && surfaceWorkspace) {
+        surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
+      }
+    },
+    onOpenSurfaceTab(ref, payload = {}) {
+      openPanel('results');
+      surfaceWorkspace?.openTab({ ref, resultKind: payload.resultKind || ref.resultKind, data: payload.data ?? null, text: payload.text ?? null, execution: payload.execution || null }, { expand: true });
+    },
+    onAskBot: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'ask'),
+    onRerun: (ref, sel) => void handleNativeSurfaceBotAction(ref, sel, 'rerun'),
+    onEngineeringSubmit: payload => void handleNativeEngineeringSubmit(payload),
   });
   const extensions = window.AthenaNativeExtensions.mount(root, {
     invoke, icons,
@@ -7615,7 +10706,17 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   function refreshWorkflow() { if(binding) return replay(binding); }
   function openEngineering() {
     if(!binding || binding.archive || !capabilities().engineeringRuns || isBlocked()) return;
-    window.AthenaNativeEngineering?.open({invoke,getContext,openEditor,node,failure,onCommitted:refreshWorkflow});
+    window.AthenaNativeEngineering?.open({
+      invoke, getContext, openEditor, node, failure, onCommitted: refreshWorkflow,
+      onOpenSurface(surface, execution) {
+        const ref = window.AthenaSurfaceContract?.createPublicationRefFromReceipt?.(surface?.artifact, { surfaceKind: surface?.kind });
+        if (ref) {
+          closeDialog();
+          openPanel('results');
+          surfaceWorkspace?.openTab({ ref, resultKind: surface.kind, execution }, { expand: true });
+        }
+      }
+    });
   }
   function openCodeMode() {
     if (!binding || binding.archive || !capabilities().code_mode || isBlocked()) return;
@@ -7650,12 +10751,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   function renderWorkbench(state) {
     papersButton.hidden = capabilities().paperDiscovery !== true || panel.hidden || panelTab !== 'results';
     syncExtensions();
+    if (binding?.sessionId && surfaceWorkspace) {
+      surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
+      if (surfaceWorkspace.isOpen() && panel.hidden) openPanel('results');
+    }
     if (panel.hidden || panelTab !== 'results') results.hide();
     if (panel.hidden) return;
     if (panelTab === 'results') {
       const { navigation, citationVerification } = browserCapabilities();
       results.show(project?.id || null, capabilities().publications === true, capabilities().researchBoard === true,
         navigation || citationVerification, capabilities().measurementScheduling === true);
+      if (binding?.sessionId && surfaceWorkspace) {
+        surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
+      }
       return;
     }
     if (panelTab !== 'flow') return;
@@ -8331,6 +11439,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   toggleSidebar(leftOpen);
   icons();
   render();
-  window.AthenaApp = Object.freeze({ getState: () => ({ ...latest(), projectId: project?.id || null, sessionId: binding?.sessionId || null, capabilities: capabilities() }) });
+  window.AthenaApp = Object.freeze({
+    openSurfaceTab: (entry, opts) => { openPanel('results'); return surfaceWorkspace?.openTab(entry, opts); },
+    getSurfaceStore: () => surfaceStore,
+    getState: () => ({
+      ...latest(),
+      projectId: project?.id || null,
+      sessionId: binding?.sessionId || null,
+      capabilities: capabilities(),
+      surfaceWorkspace: { open: Boolean(surfaceWorkspace?.isOpen()), tabs: surfaceWorkspace?.getTabs() || [] }
+    })
+  });
   void bootstrap();
 })();
