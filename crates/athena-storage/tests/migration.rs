@@ -1,5 +1,5 @@
 use athena_storage::{
-    migration::{snapshot, validate},
+    migration::{plan, snapshot, validate},
     Store,
 };
 use rusqlite::{params, Connection};
@@ -106,6 +106,34 @@ fn maybe_capture_child() {
         println!("{RECEIPT}{}", serde_json::to_string(&receipt).unwrap());
         process::exit(0);
     }
+}
+
+#[test]
+fn migration_plan_counts_only_verified_snapshot_records() {
+    let (_temp, directory) = private_fixture();
+    let source = directory.join(SOURCE);
+    let destination = directory.join("backup.sqlite");
+    let db = legacy(&source);
+    insert_scope(&db, "private-project");
+    db.execute(
+        "INSERT INTO records (kind,id,project_id,session_id,body) VALUES ('artifact','a','private-project','private-project','{}')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    let source_bytes = fs::read(&source).unwrap();
+    let receipt = serde_json::to_value(snapshot(&source, &destination).unwrap()).unwrap();
+    let snapshot_bytes = fs::read(&destination).unwrap();
+    let digest = receipt["sha256"].as_str().unwrap();
+    let result = serde_json::to_value(plan(&destination, digest).unwrap()).unwrap();
+    assert_eq!(result["snapshot"], receipt);
+    assert_eq!(result["artifactRecords"], 1);
+    assert_eq!(result["otherRecords"], 1);
+    assert!(!result.to_string().contains("private-project"));
+    assert!(plan(&destination, &"0".repeat(64)).is_err());
+    assert_eq!(fs::read(source).unwrap(), source_bytes);
+    assert_eq!(fs::read(destination).unwrap(), snapshot_bytes);
 }
 
 #[test]
