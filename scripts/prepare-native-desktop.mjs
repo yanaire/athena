@@ -1,9 +1,8 @@
-import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveDesktopPlatform } from './desktop-platform.mjs';
-import { nativeFrontend, payloadFiles, verifyNativeHost } from './native-desktop-payload.mjs';
+import { nativeFrontend, payloadFiles, verifyNativeHost, verifyPayloadInventory } from './native-desktop-payload.mjs';
 import { prepareAnalysis } from './prepare-analysis.mjs';
 import { prepareWindowsStorage } from './prepare-windows-storage.mjs';
 
@@ -25,7 +24,7 @@ try {
     await mkdir(dirname(output), { recursive: true });
     await copyFile(join(root, 'src-tauri/frontend', asset), output);
   }
-  assert.deepEqual(await payloadFiles(frontend), [...nativeFrontend].sort());
+  await verifyPayloadInventory(frontend, await payloadFiles(frontend), nativeFrontend.map(path => ({ path })));
 
   await mkdir(join(licenses, 'wasi'), { recursive: true });
   await copyFile(join(root, 'LICENSE'), join(licenses, 'Athena-LICENSE'));

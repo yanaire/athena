@@ -6,7 +6,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lockedSandboxIdentity } from './analysis-provenance.mjs';
 import { isolatedRuntimeEnvironment, resolveDesktopPlatform } from './desktop-platform.mjs';
-import { nativeReleaseDirectory, payloadFiles, sha256, verifyNativeHost, windowsStorage } from './native-desktop-payload.mjs';
+import { nativeReleaseDirectory, payloadFiles, payloadInventory, sha256, verifyNativeHost,
+  verifyPayloadInventory, windowsStorage } from './native-desktop-payload.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const platform = resolveDesktopPlatform();
@@ -15,22 +16,32 @@ const macOS = platform.platform === 'darwin';
 const [bundlePath, ...extra] = process.argv.slice(2);
 assert.equal(extra.length, 0, 'Usage: node scripts/check-native-desktop-bundle.mjs [installed bundle]');
 const release = nativeReleaseDirectory(root, target);
-const bundle = bundlePath ? resolve(bundlePath) : macOS ? join(release, 'bundle/macos/Athena.app') : release;
+const builtBundle = macOS ? join(release, 'bundle/macos/Athena.app') : release;
+const bundle = bundlePath ? resolve(bundlePath) : builtBundle;
 const executables = macOS ? join(bundle, 'Contents/MacOS') : bundle;
 const application = join(executables, `athena-desktop${exe}`);
 const sandbox = join(executables, `athena-sandbox${exe}`);
 const host = join(bundle, macOS ? 'Contents/Resources/host' : 'host');
+const staged = join(root, 'src-tauri/desktop-generated/native-only');
 const evidence = process.env.ATHENA_NATIVE_EVIDENCE_DIR;
 const environment = isolatedRuntimeEnvironment(tmpdir());
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8', env: environment,
   timeout: 30_000, windowsHide: true }).trim();
 
 const files = await verifyNativeHost(host, platform);
+const stagedHost = join(staged, 'host');
+const expectedHost = await payloadInventory(stagedHost, await verifyNativeHost(stagedHost, platform));
 let installedFiles;
+if (macOS || !bundlePath) await verifyPayloadInventory(host, files, expectedHost);
 if (macOS) {
-  assert.deepEqual(await payloadFiles(executables), ['athena-desktop', 'athena-sandbox']);
+  await verifyPayloadInventory(executables, await payloadFiles(executables), [
+    { path: 'athena-desktop' }, { path: 'athena-sandbox' },
+  ]);
   // Also scan the rest of the app, including Resources and any nested framework.
   installedFiles = await payloadFiles(bundle);
+  if (bundlePath) {
+    await verifyPayloadInventory(bundle, installedFiles, await payloadInventory(builtBundle, await payloadFiles(builtBundle)));
+  }
   assert.equal(run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(bundle, 'Contents/Info.plist')]),
     'com.athena.desktop');
   for (const binary of [application, sandbox]) assert.equal(run('/usr/bin/lipo', ['-archs', binary]), 'arm64');
@@ -42,9 +53,12 @@ if (macOS) {
 } else {
   if (bundlePath) {
     installedFiles = await payloadFiles(bundle);
-    assert.deepEqual(installedFiles, [
-      'athena-desktop.exe', 'athena-sandbox.exe', ...files.map(path => `host/${path}`), 'uninstall.exe',
-    ].sort(), 'Unexpected installed Windows payload.');
+    await verifyPayloadInventory(bundle, installedFiles, [
+      ...await payloadInventory(release, ['athena-desktop.exe', 'athena-sandbox.exe']),
+      ...expectedHost.map(entry => ({ ...entry, path: `host/${entry.path}` })),
+      // NSIS generates the uninstaller. Its installed digest is recorded with the evidence.
+      { path: 'uninstall.exe' },
+    ]);
   } else {
     const installers = (await readdir(join(release, 'bundle/nsis'))).filter(name => name.endsWith('-setup.exe'));
     assert.equal(installers.length, 1, 'Expected exactly one native-only Windows installer.');
@@ -67,12 +81,10 @@ assert.equal(run(sandbox, ['--version']), expectedSandbox.identity);
 for (const guest of ['python.wasm', 'qjs.wasm']) assert.equal(await sha256(join(analysis, guest)), digests[guest]);
 if (!macOS) assert.equal(await sha256(sandbox), digests['athena-sandbox']);
 if (!bundlePath) {
-  const staged = join(root, 'src-tauri/desktop-generated/native-only/bin', `athena-sandbox-${target}${exe}`);
   // macOS seals the installed helper after the build-input digest is recorded.
-  assert.equal(await sha256(staged), digests['athena-sandbox']);
+  assert.equal(await sha256(join(staged, 'bin', `athena-sandbox-${target}${exe}`)), digests['athena-sandbox']);
 } else if (evidence) {
-  const inventory = [];
-  for (const path of installedFiles) inventory.push({ path, sha256: await sha256(join(bundle, path)) });
+  const inventory = await payloadInventory(bundle, installedFiles);
   await mkdir(evidence, { recursive: true });
   await writeFile(join(evidence, 'installed-files.json'),
     JSON.stringify({ profile: 'native-only', target, files: inventory }, null, 2) + '\n');

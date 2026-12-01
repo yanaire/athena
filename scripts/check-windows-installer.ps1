@@ -30,6 +30,7 @@ try {
     }
   }
   if ($NativeOnly) {
+    # Compare the complete installed inventory and hashes against this checkout's build inputs.
     & node (Join-Path $repo 'scripts/check-native-desktop-bundle.mjs') $destination
   } else {
     & node (Join-Path $repo 'scripts/check-desktop-bundle.mjs') --verify-only $destination

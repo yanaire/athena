@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { desktopBuildPlan } from '../scripts/build-desktop.mjs';
-import { nativeFrontend, verifyNativeHost } from '../scripts/native-desktop-payload.mjs';
+import { nativeFrontend, payloadFiles, payloadInventory, verifyNativeHost,
+  verifyPayloadInventory } from '../scripts/native-desktop-payload.mjs';
 
 const darwin = { platform: 'darwin', arch: 'arm64', target: 'aarch64-apple-darwin' };
 const root = new URL('../', import.meta.url);
@@ -28,6 +29,62 @@ test('native-only uses its own Cargo feature, frontend and exact Tauri payload',
   assert.deepEqual(overlay.bundle.externalBin, ['desktop-generated/native-only/bin/athena-sandbox']);
   assert.equal(overlay.build.frontendDist, 'desktop-generated/native-only/frontend');
   assert.equal(nativeFrontend.includes('index.html'), false);
+});
+
+async function inventoryFixture(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'athena-native-inventory-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const paths = [
+    'host/analysis-runtime/python.wasm',
+    'host/analysis-runtime/python/lib/python3.15/os.py',
+    'host/analysis-runtime/python/lib/python3.15/examples/d3-flame-graph/index.js',
+    'host/analysis-runtime/python/lib/python3.15/examples/d3/index.js',
+  ];
+  for (const path of paths) {
+    await mkdir(dirname(join(directory, path)), { recursive: true });
+    await writeFile(join(directory, path), path);
+  }
+  return { directory, paths, allowlist: await payloadInventory(directory, paths) };
+}
+
+test('native inventory accepts the same files in a different order with either path separator', async t => {
+  const { directory, paths, allowlist } = await inventoryFixture(t);
+  assert.deepEqual(await payloadFiles(directory), paths.toSorted());
+  await verifyPayloadInventory(directory, paths.toReversed().map(path => path.replaceAll('/', '\\')), allowlist);
+});
+
+test('native inventory rejects a missing file', async t => {
+  const { directory, paths, allowlist } = await inventoryFixture(t);
+  await rm(join(directory, paths[0]));
+  await assert.rejects(verifyPayloadInventory(directory, await payloadFiles(directory), allowlist), /Missing native payload file/);
+});
+
+test('native inventory rejects an unexpected file', async t => {
+  const { directory, allowlist } = await inventoryFixture(t);
+  await writeFile(join(directory, 'unexpected.txt'), 'extra');
+  await assert.rejects(verifyPayloadInventory(directory, await payloadFiles(directory), allowlist), /Unexpected native payload file/);
+});
+
+test('native inventory rejects duplicate paths after separator normalization', async t => {
+  const { directory, paths, allowlist } = await inventoryFixture(t);
+  const duplicate = paths[0].replaceAll('/', '\\');
+  await assert.rejects(verifyPayloadInventory(directory, [...paths, duplicate], allowlist), /Duplicate native payload path/);
+  await assert.rejects(verifyPayloadInventory(directory, paths, [...allowlist, { path: duplicate }]), /Duplicate native allowlist path/);
+});
+
+test('native inventory rejects a wrong file SHA-256 hash', async t => {
+  const { directory, paths, allowlist } = await inventoryFixture(t);
+  await writeFile(join(directory, paths[0]), 'changed bytes');
+  await assert.rejects(verifyPayloadInventory(directory, await payloadFiles(directory), allowlist), /Native payload SHA-256 mismatch/);
+});
+
+test('native inventory rejects Pi, Legacy Runtime, Photon and proxy-agent-negotiate even if listed', async () => {
+  for (const path of [
+    'host/analysis-runtime/python/lib/python3.15/pi-ai/package.json', 'athena-node.exe',
+    'host/runtime/server.ts', 'host/analysis-runtime/photon_rs_bg.wasm', 'host/proxy-agent-negotiate/package.json',
+  ]) {
+    await assert.rejects(verifyPayloadInventory('.', [path], [{ path }]), /Unexpected legacy or build-only payload/);
+  }
 });
 
 test('native resource audit rejects legacy packages, WASM and runtime files', async () => {

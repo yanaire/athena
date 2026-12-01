@@ -25,21 +25,64 @@ export async function sha256(path) {
   return hash.digest('hex');
 }
 
-export async function payloadFiles(root, relative = '') {
+const comparePaths = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const legacyComponent = /^(?:node(?:\.exe|_modules)?|athena-node(?:[.-].*)?|athena-prepare-python(?:[.-].*)?|@earendil-works|pi(?:-(?:agent-core|ai|coding-agent|codemode|mcp|schema|telemetry|tui))?|@silvia-odwyer|photon(?:[._-].*)?|proxy-agent-negotiate|\.npmrc)$/i;
+
+function normalizePath(path) {
+  const normalized = path.replaceAll('\\', '/');
+  const components = normalized.split('/');
+  assert.ok(components.every(name => name && name !== '.' && name !== '..' && !/[:\0]/.test(name)),
+    `Invalid native payload path: ${path}`);
+  assert.ok(!components.some(name => legacyComponent.test(name)) && !/(?:^|\/)runtime\/server\.ts$/i.test(normalized),
+    `Unexpected legacy or build-only payload: ${path}`);
+  return normalized;
+}
+
+async function readPayloadFiles(root, relative = '') {
   const path = join(root, relative);
   const info = await lstat(path);
   if (relative) {
-    assert.doesNotMatch(relative.split('/').at(-1), /^(?:node(?:\.exe|_modules)?|athena-node(?:[.-].*)?|athena-prepare-python(?:[.-].*)?|@earendil-works|proxy-agent-negotiate|photon(?:[_-].*)?\.wasm|\.npmrc)$/i,
-      `Unexpected legacy or build-only payload: ${relative}`);
+    assert.equal(normalizePath(relative), relative, `Unexpected literal backslash in payload path: ${relative}`);
     if (info.isFile()) return [relative];
   }
   assert.ok(info.isDirectory(), `Expected a regular payload file or directory: ${path}`);
-  const children = (await readdir(path)).sort();
   const files = [];
-  for (const name of children) {
-    files.push(...await payloadFiles(root, relative ? `${relative}/${name}` : name));
+  for (const name of await readdir(path)) {
+    files.push(...await readPayloadFiles(root, relative ? `${relative}/${name}` : name));
   }
   return files;
+}
+
+export async function payloadFiles(root) {
+  return (await readPayloadFiles(root)).sort(comparePaths);
+}
+
+export async function payloadInventory(root, files) {
+  const inventory = [];
+  for (const path of files) inventory.push({ path, sha256: await sha256(join(root, path)) });
+  return inventory;
+}
+
+export async function verifyPayloadInventory(root, files, allowlist) {
+  const actual = files.map(normalizePath).sort(comparePaths);
+  const expected = new Map();
+  for (const entry of allowlist) {
+    const path = normalizePath(entry.path);
+    assert.ok(!expected.has(path), `Duplicate native allowlist path: ${path}`);
+    expected.set(path, entry.sha256);
+  }
+  const seen = new Set();
+  for (const path of actual) {
+    assert.ok(!seen.has(path), `Duplicate native payload path: ${path}`);
+    seen.add(path);
+  }
+  for (const path of expected.keys()) assert.ok(seen.has(path), `Missing native payload file: ${path}`);
+  for (const path of actual) assert.ok(expected.has(path), `Unexpected native payload file: ${path}`);
+  for (const [path, digest] of expected) {
+    if (digest !== undefined) {
+      assert.equal(await sha256(join(root, path)), digest, `Native payload SHA-256 mismatch: ${path}`);
+    }
+  }
 }
 
 export async function verifyNativeHost(host, { platform, target }) {
