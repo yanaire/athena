@@ -411,3 +411,105 @@ fn rollback_refuses_native_activity_without_partially_deleting_an_import() {
         FILE
     );
 }
+
+#[test]
+fn migration_keeps_distinct_manuscripts_separate_and_orders_revisions() {
+    let fixture = Fixture::new();
+    let db = fixture.legacy();
+    db.execute(
+        "INSERT INTO projects VALUES ('p', ?1)",
+        [json!({"id":"p","name":"Manuscript lab"}).to_string()],
+    )
+    .unwrap();
+    let doc_a_v1 = b"# Paper A v1\n";
+    let doc_a_v2 = b"# Paper A v2\n";
+    let doc_b_v1 = b"# Paper B v1\n";
+    // Use keys that sort opposite to revision order ("a-ver-latest" < "z-ver-first").
+    for (kind, id, body) in [
+        (
+            "doc",
+            "doc-a",
+            json!({
+                "id": "doc-a",
+                "projectId": "p",
+                "versions": ["z-ver-first", "a-ver-latest"],
+            }),
+        ),
+        (
+            "version",
+            "a-ver-latest",
+            json!({
+                "projectId": "p",
+                "documentId": "doc-a",
+                "version": "a-ver-latest",
+                "baseVersion": "z-ver-first",
+                "text": std::str::from_utf8(doc_a_v2).unwrap(),
+                "sha256": sha(doc_a_v2),
+            }),
+        ),
+        (
+            "version",
+            "z-ver-first",
+            json!({
+                "projectId": "p",
+                "documentId": "doc-a",
+                "version": "z-ver-first",
+                "baseVersion": null,
+                "text": std::str::from_utf8(doc_a_v1).unwrap(),
+                "sha256": sha(doc_a_v1),
+            }),
+        ),
+        (
+            "version",
+            "b-ver-only",
+            json!({
+                "projectId": "p",
+                "documentId": "doc-b",
+                "version": "b-ver-only",
+                "baseVersion": null,
+                "text": std::str::from_utf8(doc_b_v1).unwrap(),
+                "sha256": sha(doc_b_v1),
+            }),
+        ),
+    ] {
+        let key = format!("papers.v1:{}", json!(["p", kind, id]));
+        db.execute(
+            "INSERT INTO metadata(key, body) VALUES (?1, ?2)",
+            params![key, body.to_string()],
+        )
+        .unwrap();
+    }
+
+    let plan = plan_workspace_migration(&fixture.source).unwrap();
+    assert_eq!(plan.counts.artifacts, 3);
+    let store = fixture.store();
+    let receipt = execute_workspace_migration(
+        &store,
+        &fixture.source,
+        &fixture.backups,
+        &plan.plan_sha256,
+        true,
+    )
+    .unwrap();
+    let verified = verify_workspace_migration(&store, &receipt.migration_id).unwrap();
+    assert_eq!(verified.status, "completed");
+    assert!(verified.foreign_key_ok && verified.quick_check_ok);
+
+    let project_id = &store.selection().unwrap().projects[0].id;
+    let doc_a_name = format!("manuscript-{}.md", &sha(b"doc-a")[..12]);
+    let doc_b_name = format!("manuscript-{}.md", &sha(b"doc-b")[..12]);
+    assert_ne!(doc_a_name, doc_b_name);
+    assert_eq!(
+        store.publication(project_id, &doc_a_name, 1).unwrap().1,
+        doc_a_v1
+    );
+    assert_eq!(
+        store.publication(project_id, &doc_a_name, 2).unwrap().1,
+        doc_a_v2
+    );
+    assert!(store.publication(project_id, &doc_a_name, 3).is_err());
+    assert_eq!(
+        store.publication(project_id, &doc_b_name, 1).unwrap().1,
+        doc_b_v1
+    );
+}

@@ -176,12 +176,13 @@ impl Builder<'_> {
         } else if let Some(parts) = key.strip_prefix("papers.v1:").and_then(parse) {
             let project = parts[0].as_str().unwrap_or_default();
             let kind = parts[1].as_str().unwrap_or_default();
+            let item_id = parts.get(2).and_then(Value::as_str);
             if self.projects.contains(project)
                 && value["projectId"]
                     .as_str()
                     .is_none_or(|scope| scope == project)
             {
-                self.manuscript(key, project, kind, &value, raw);
+                self.manuscript(key, project, kind, item_id, &value, raw);
             } else {
                 self.archive("manuscript", key, "invalid_manuscript_scope", raw, None);
             }

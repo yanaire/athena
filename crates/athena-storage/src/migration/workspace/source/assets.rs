@@ -1,4 +1,6 @@
-use super::{field, io, sha, source_key, valid_id, Artifact, Builder, Tree};
+use super::{
+    field, io, sha, source_key, valid_id, Artifact, BufferedManuscriptVersion, Builder, Tree,
+};
 use crate::{
     migration::{pi_archive, pi_tree},
     publication::{self, Publication},
@@ -6,6 +8,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
+    collections::{HashMap, HashSet},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -281,10 +284,28 @@ impl Builder<'_> {
         key: &str,
         project: &str,
         kind: &str,
+        item_id: Option<&str>,
         value: &Value,
         raw: &str,
     ) {
-        if kind == "version" || kind == "export" {
+        if kind == "doc" {
+            if let Some(doc_id) = value["id"]
+                .as_str()
+                .or(item_id)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                if let Some(versions) = value["versions"].as_array() {
+                    let order = versions
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                    self.manuscript_docs
+                        .insert((project.into(), doc_id.into()), order);
+                }
+            }
+        } else if kind == "version" || kind == "export" {
             let source = source_key(&["artifact", key]);
             let result = if kind == "version" {
                 self.manuscript_version(source, project, value)
@@ -376,11 +397,30 @@ impl Builder<'_> {
             .as_str()
             .filter(|text| text.len() <= FILE_LIMIT)
             .ok_or("invalid_manuscript_edition")?;
+        let doc_id = value["documentId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        let name = doc_id
+            .map(|id| format!("manuscript-{}.md", &sha(id.as_bytes())[..12]))
+            .unwrap_or_else(|| "manuscript.md".to_string());
         let receipt = serde_json::json!({
-            "name": "manuscript.md", "mimeType": "text/markdown",
+            "name": name, "mimeType": "text/markdown",
             "sha256": value["sha256"], "bytes": content.len(),
         });
-        self.artifact(key, project, None, &receipt, content.as_bytes().to_vec())
+        let artifact =
+            self.build_artifact(key, project, None, &receipt, content.as_bytes().to_vec())?;
+        self.manuscript_versions
+            .entry((project.into(), doc_id.unwrap_or_default().into()))
+            .or_default()
+            .push(BufferedManuscriptVersion {
+                version: value["version"].as_str().map(str::to_owned),
+                base_version: value["baseVersion"].as_str().map(str::to_owned),
+                created_at_epoch: value["createdAt"].as_i64(),
+                created_at_text: value["createdAt"].as_str().map(str::to_owned),
+                artifact,
+            });
+        Ok(())
     }
 
     fn manuscript_export(
@@ -407,14 +447,14 @@ impl Builder<'_> {
         self.artifact(key, project, Some(session), value, bytes)
     }
 
-    fn artifact(
-        &mut self,
+    fn build_artifact(
+        &self,
         key: String,
         project: &str,
         session: Option<&str>,
         value: &Value,
         bytes: Vec<u8>,
-    ) -> std::result::Result<(), &'static str> {
+    ) -> std::result::Result<Artifact, &'static str> {
         let (expected_sha, size) = expected(value, FILE_LIMIT).ok_or("invalid_file_receipt")?;
         let digest = sha(&bytes);
         if size != bytes.len() || !digest.eq_ignore_ascii_case(expected_sha) {
@@ -436,7 +476,7 @@ impl Builder<'_> {
             bytes: &bytes,
         })
         .map_err(|_| "unsupported_file_format")?;
-        self.data.artifacts.push(Artifact {
+        Ok(Artifact {
             source_key: key,
             project: project.into(),
             session: session.map(str::to_owned),
@@ -444,9 +484,74 @@ impl Builder<'_> {
             content_type: content_type.into(),
             sha256: digest,
             bytes,
-        });
+        })
+    }
+
+    fn artifact(
+        &mut self,
+        key: String,
+        project: &str,
+        session: Option<&str>,
+        value: &Value,
+        bytes: Vec<u8>,
+    ) -> std::result::Result<(), &'static str> {
+        let artifact = self.build_artifact(key, project, session, value, bytes)?;
+        self.data.artifacts.push(artifact);
         Ok(())
     }
+}
+
+pub(super) fn order_manuscript_versions(
+    mut entries: Vec<BufferedManuscriptVersion>,
+    doc_order: Option<&[String]>,
+) -> Vec<Artifact> {
+    entries.sort_by(|a, b| {
+        a.created_at_epoch
+            .cmp(&b.created_at_epoch)
+            .then_with(|| a.created_at_text.cmp(&b.created_at_text))
+            .then_with(|| a.artifact.source_key.cmp(&b.artifact.source_key))
+    });
+    let (mut ordered, mut remaining) = if let Some(order) = doc_order.filter(|o| !o.is_empty()) {
+        let rank: HashMap<&str, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(index, version)| (version.as_str(), index))
+            .collect();
+        let (mut known, rest): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| {
+            entry
+                .version
+                .as_deref()
+                .is_some_and(|v| rank.contains_key(v))
+        });
+        known.sort_by_key(|entry| rank[entry.version.as_deref().unwrap()]);
+        (known, rest)
+    } else {
+        (Vec::new(), entries)
+    };
+    let mut emitted: HashSet<String> = ordered
+        .iter()
+        .filter_map(|entry| entry.version.clone())
+        .collect();
+    while !remaining.is_empty() {
+        let ready = remaining
+            .iter()
+            .position(|entry| match entry.base_version.as_deref() {
+                None => true,
+                Some(base) => {
+                    emitted.contains(base)
+                        || !remaining
+                            .iter()
+                            .any(|other| other.version.as_deref() == Some(base))
+                }
+            })
+            .unwrap_or(0);
+        let next = remaining.remove(ready);
+        if let Some(version) = next.version.clone() {
+            emitted.insert(version);
+        }
+        ordered.push(next);
+    }
+    ordered.into_iter().map(|entry| entry.artifact).collect()
 }
 
 fn valid_segment(segment: &str) -> bool {

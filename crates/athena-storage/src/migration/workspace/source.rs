@@ -106,6 +106,14 @@ pub(super) struct Artifact {
     pub bytes: Vec<u8>,
 }
 
+pub(super) struct BufferedManuscriptVersion {
+    pub version: Option<String>,
+    pub base_version: Option<String>,
+    pub created_at_epoch: Option<i64>,
+    pub created_at_text: Option<String>,
+    pub artifact: Artifact,
+}
+
 pub(super) struct Schedule {
     pub source_key: String,
     pub project: String,
@@ -422,6 +430,8 @@ struct Builder<'a> {
     provider_ids: BTreeSet<String>,
     external: BTreeMap<String, String>,
     external_bytes: usize,
+    manuscript_docs: HashMap<(String, String), Vec<String>>,
+    manuscript_versions: BTreeMap<(String, String), Vec<BufferedManuscriptVersion>>,
 }
 
 impl<'a> Builder<'a> {
@@ -472,6 +482,8 @@ impl<'a> Builder<'a> {
             provider_ids: BTreeSet::new(),
             external: BTreeMap::new(),
             external_bytes: 0,
+            manuscript_docs: HashMap::new(),
+            manuscript_versions: BTreeMap::new(),
         }
     }
 
@@ -606,6 +618,15 @@ impl<'a> Builder<'a> {
     }
 
     fn finish(mut self, main: String, connections: Option<String>) -> Capture {
+        let manuscript_docs = std::mem::take(&mut self.manuscript_docs);
+        for ((project, doc_id), versions) in std::mem::take(&mut self.manuscript_versions) {
+            let doc_order = (!doc_id.is_empty())
+                .then(|| manuscript_docs.get(&(project, doc_id)).map(Vec::as_slice))
+                .flatten();
+            self.data
+                .artifacts
+                .extend(assets::order_manuscript_versions(versions, doc_order));
+        }
         let plan = &mut self.data.plan;
         plan.source_snapshot_sha256 = main;
         plan.warnings = self.warnings.into_iter().collect();
