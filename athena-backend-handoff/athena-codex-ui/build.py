@@ -102,7 +102,7 @@ def build_native(check=False):
         path = output / name
         data = content.encode("utf-8")
         if check:
-            if not path.is_file() or path.read_bytes() != data:
+            if not path.is_file() or path.read_bytes().replace(b"\r\n", b"\n") != data:
                 raise SystemExit(f"{name} is stale. Run build.py --native.")
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
