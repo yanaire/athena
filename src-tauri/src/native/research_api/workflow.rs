@@ -549,16 +549,21 @@ pub(crate) async fn native_numeric_mission(
     }
     let approved = owner.research_scope(project, &session_id, scope.as_ref())?;
     let limits = approved.for_inference(&owner, timeout_seconds, max_tokens, 600)?;
-    let provider = limits.bind(owner.local_research()?);
-    let task = start_scoped(
-        &app,
-        &owner,
-        project,
-        &session_id,
-        "Research mission action",
-        &approved,
-        1,
-    )?;
+    let route = owner.active_provider()?;
+    let provider = limits.bind(route.local_research()?);
+    let task = {
+        let _edit = owner.provider_edit()?;
+        owner.require_active_provider(&route)?;
+        start_scoped(
+            &app,
+            &owner,
+            project,
+            &session_id,
+            "Research mission action",
+            &approved,
+            1,
+        )?
+    };
     let stage = if matches!(&action, MissionAction::PlanEmg(_)) {
         WorkflowStage::Plan
     } else {
@@ -570,8 +575,8 @@ pub(crate) async fn native_numeric_mission(
             MissionAction::PlanEmg(data) => {
                 approved.require_actor(&data.worker, None)?;
                 approved.require_actor(&data.reviewer, None)?;
-                let (model, _) = owner.session_model(project, &session_id)?;
-                encode(&emg::make_plan(store, project, &model, data)?)
+                let selected = owner.session_model(&route, project, &session_id)?;
+                encode(&emg::make_plan(store, project, &selected.model, data)?)
             }
             MissionAction::Propose {
                 title,
@@ -722,9 +727,17 @@ pub(crate) async fn native_paper_write(
         pin.open(&owner.store, project)?;
         pins.push((pin.name.as_str(), pin.version));
     }
-    let provider = limits.bind(owner.local_research()?);
-    let (model, _) = owner.session_model(project, &session_id)?;
-    let task = start_scoped(&app, &owner, project, &session_id, goal, &approved, 1)?;
+    let mut route = owner.active_provider()?;
+    route.local_research()?;
+    let selected = owner.session_model(&route, project, &session_id)?;
+    route.prepare_model(&selected).await?;
+    let provider = limits.bind(route.local_research()?);
+    let task = {
+        let _edit = owner.provider_edit()?;
+        owner.require_active_provider(&route)?;
+        owner.require_project_model(&route, project, &session_id, &selected)?;
+        start_scoped(&app, &owner, project, &session_id, goal, &approved, 1)?
+    };
     let emit = |event: &athena_core::Event| emit_to_native(app.clone())(project, event);
     let parent = emg_tasks::Parent {
         store: &owner.store,
@@ -740,7 +753,7 @@ pub(crate) async fn native_paper_write(
             project,
             plan_version: version,
             title: &title,
-            model: &model,
+            model: &selected.model,
             planner: &planner,
             writer: &writer,
             reviewer: &reviewer,

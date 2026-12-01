@@ -213,10 +213,10 @@ fn startup_native(app: &tauri::App) -> Result<()> {
     );
     #[cfg(not(target_os = "windows"))]
     let helper = None;
-    let host = native::NativeHost::with_provider(
+    let host = native::NativeHost::with_launcher(
         &data.join("athena-core.sqlite"),
         helper,
-        athena_providers::desktop_provider()?,
+        athena_providers::desktop_provider(),
     )?;
     app.manage(Arc::clone(&host));
     WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
@@ -349,6 +349,16 @@ fn main() -> Result<()> {
             native::native_select_session,
             native::native_list_models,
             native::native_select_model,
+            native::provider_settings::native_provider_catalog,
+            native::provider_settings::native_list_provider_profiles,
+            native::provider_settings::native_save_provider_profile,
+            native::provider_settings::native_remove_provider_profile,
+            native::provider_settings::native_activate_provider_profile,
+            native::provider_settings::native_set_provider_key,
+            native::provider_settings::native_revoke_provider_key,
+            native::provider_settings::native_test_provider_connection,
+            native::provider_settings::native_discover_provider_models,
+            native::provider_settings::native_select_provider_model,
             native::native_send,
             native::native_cancel,
             native::native_replay,

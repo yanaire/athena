@@ -14,6 +14,33 @@
     },
     {
       "$ref": "#/$defs/ReplayPage"
+    },
+    {
+      "$ref": "#/$defs/ProviderProfileView"
+    },
+    {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProviderProfileView"
+      }
+    },
+    {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProviderAdapterView"
+      }
+    },
+    {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProviderModelView"
+      }
+    },
+    {
+      "$ref": "#/$defs/ProviderCredentialView"
+    },
+    {
+      "$ref": "#/$defs/ProviderConnectionView"
     }
   ],
   "$defs": {
@@ -130,6 +157,9 @@
         "modelSelection": {
           "type": "boolean"
         },
+        "nativeProviderSettings": {
+          "type": "boolean"
+        },
         "numericMission": {
           "type": "boolean"
         },
@@ -201,6 +231,7 @@
         "projects",
         "sessions",
         "modelSelection",
+        "nativeProviderSettings",
         "streaming",
         "replay",
         "cancellation",
@@ -362,13 +393,309 @@
         },
         "name": {
           "type": "string"
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "id",
         "name",
         "model",
-        "modelTools"
+        "modelTools",
+        "reasoningLevel"
+      ]
+    },
+    "ProviderAdapterView": {
+      "type": "object",
+      "properties": {
+        "adapterId": {
+          "type": "string"
+        },
+        "apiKey": {
+          "type": "string"
+        },
+        "apiKeyEnvDefault": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "defaultEndpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "endpointMode": {
+          "type": "string"
+        },
+        "oauthNote": {
+          "type": "string"
+        },
+        "supportsImageInput": {
+          "type": "boolean"
+        },
+        "supportsReasoningLevel": {
+          "type": "boolean"
+        },
+        "supportsStructuredOutput": {
+          "type": "boolean"
+        },
+        "supportsTools": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "adapterId",
+        "displayName",
+        "endpointMode",
+        "defaultEndpoint",
+        "apiKey",
+        "apiKeyEnvDefault",
+        "oauthNote",
+        "supportsTools",
+        "supportsReasoningLevel",
+        "supportsStructuredOutput",
+        "supportsImageInput"
+      ]
+    },
+    "ProviderAuthMode": {
+      "type": "string",
+      "enum": [
+        "none",
+        "api_key",
+        "env_var",
+        "oauth_official_unavailable"
+      ]
+    },
+    "ProviderConnectionView": {
+      "type": "object",
+      "properties": {
+        "modelCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "modelCount"
+      ]
+    },
+    "ProviderCredentialStatus": {
+      "type": "string",
+      "enum": [
+        "not_required",
+        "missing",
+        "configured",
+        "expired",
+        "revoked",
+        "unavailable"
+      ]
+    },
+    "ProviderCredentialView": {
+      "type": "object",
+      "properties": {
+        "credentialStatus": {
+          "$ref": "#/$defs/ProviderCredentialStatus"
+        },
+        "hasCredential": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "revision",
+        "hasCredential",
+        "credentialStatus"
+      ]
+    },
+    "ProviderModelView": {
+      "type": "object",
+      "properties": {
+        "contextWindow": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "id": {
+          "type": "string"
+        },
+        "reasoningLevels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "supportsImageInput": {
+          "type": "boolean"
+        },
+        "supportsReasoningLevel": {
+          "type": "boolean"
+        },
+        "supportsStructuredOutput": {
+          "type": "boolean"
+        },
+        "supportsTools": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "supportsTools",
+        "supportsReasoningLevel",
+        "supportsStructuredOutput",
+        "supportsImageInput",
+        "contextWindow",
+        "reasoningLevels"
+      ]
+    },
+    "ProviderProfileInput": {
+      "type": "object",
+      "properties": {
+        "adapterId": {
+          "type": "string"
+        },
+        "apiKeyEnv": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "apiKeyOrigin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authMode": {
+          "$ref": "#/$defs/ProviderAuthMode"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "revision",
+        "adapterId",
+        "displayName",
+        "endpoint",
+        "apiKeyOrigin",
+        "authMode",
+        "apiKeyEnv"
+      ]
+    },
+    "ProviderProfileView": {
+      "type": "object",
+      "properties": {
+        "adapterId": {
+          "type": "string"
+        },
+        "apiKeyEnv": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "apiKeyOrigin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authMode": {
+          "$ref": "#/$defs/ProviderAuthMode"
+        },
+        "credentialStatus": {
+          "$ref": "#/$defs/ProviderCredentialStatus"
+        },
+        "defaultModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hasCredential": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "adapterId",
+        "displayName",
+        "endpoint",
+        "apiKeyOrigin",
+        "authMode",
+        "apiKeyEnv",
+        "defaultModel",
+        "reasoningLevel",
+        "isActive",
+        "updatedAt",
+        "hasCredential",
+        "credentialStatus"
       ]
     },
     "ReplayPage": {
@@ -429,6 +756,12 @@
     "Snapshot": {
       "type": "object",
       "properties": {
+        "activeProviderProfileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "capabilities": {
           "$ref": "#/$defs/NativeCapabilities"
         },
@@ -465,6 +798,7 @@
       },
       "required": [
         "providerId",
+        "activeProviderProfileId",
         "engineKind",
         "capabilities",
         "projects",

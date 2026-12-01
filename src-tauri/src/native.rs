@@ -2,13 +2,16 @@ use athena_core::desktop::{
     EngineKind, LiveEvent, NativeCapabilities, ReplayPage, Snapshot, Started,
 };
 use athena_core::{EngineError, Event};
-use athena_providers::{ConfiguredProvider, Ollama};
+use athena_providers::ConfiguredProvider;
+#[cfg(test)]
+use athena_providers::Ollama;
 use athena_runtime::team::{run_actor_team, TeamLimits, TeamMember, TeamRoute};
 use athena_runtime::{
     engineering::bot::Access, run_bot, run_engineering_project, run_project, BotRunInput,
     CancellationToken, Limits, RunInput,
 };
-use athena_storage::{DesktopStore, Selection};
+use athena_storage::{BoundModel, DesktopStore, Selection};
+use provider_settings::ProviderRoute;
 #[cfg(all(test, unix))]
 use serde_json::{json, Value};
 use std::{
@@ -26,6 +29,7 @@ pub(crate) mod browser;
 pub(crate) mod engineering;
 pub(crate) mod extensions;
 pub(crate) mod knowledge;
+pub(crate) mod provider_settings;
 pub(crate) mod publications;
 pub(crate) mod research_api;
 pub(crate) mod scheduler;
@@ -59,8 +63,9 @@ fn open_test_store(root: &Path) -> DesktopStore {
 
 pub struct NativeHost {
     store: DesktopStore,
-    provider: ConfiguredProvider,
-    provider_binding: String,
+    launcher: Result<ConfiguredProvider>,
+    launcher_id: String,
+    provider_edit: Mutex<()>,
     activity: Mutex<Activity>,
     drained: Notify,
 }
@@ -72,6 +77,7 @@ struct Activity {
 }
 
 struct ActiveSession {
+    provider_profile_id: Option<String>,
     run: String,
     cancel: CancellationToken,
     slots: usize,
@@ -103,6 +109,7 @@ enum RunTarget {
 }
 
 struct RunSpec {
+    route: ProviderRoute,
     model: String,
     limits: Limits,
     target: RunTarget,
@@ -131,11 +138,16 @@ impl Drop for Reservation {
     }
 }
 
-fn native_snapshot(selection: Selection, provider_id: &str) -> Snapshot {
+fn native_snapshot(
+    selection: Selection,
+    provider_id: String,
+    active_provider_profile_id: Option<String>,
+) -> Snapshot {
     let local_research = provider_id == "ollama";
     Snapshot {
         engine_kind: EngineKind::Native,
-        provider_id: provider_id.to_owned(),
+        provider_id,
+        active_provider_profile_id,
         selection,
         capabilities: NativeCapabilities {
             scoped_routing: true,
@@ -153,6 +165,7 @@ fn native_snapshot(selection: Selection, provider_id: &str) -> Snapshot {
             projects: true,
             sessions: true,
             model_selection: true,
+            native_provider_settings: true,
             streaming: true,
             replay: true,
             cancellation: true,
@@ -184,70 +197,124 @@ impl NativeHost {
         )
     }
 
-    pub fn with_provider(
+    #[cfg(test)]
+    fn with_provider(
         path: &Path,
         helper: Option<PathBuf>,
         provider: ConfiguredProvider,
     ) -> Result<Arc<Self>> {
+        Self::with_launcher(path, helper, Ok(provider))
+    }
+
+    pub fn with_launcher(
+        path: &Path,
+        helper: Option<PathBuf>,
+        launcher: Result<ConfiguredProvider>,
+    ) -> Result<Arc<Self>> {
+        let launcher_id = match &launcher {
+            Ok(adapter) => adapter.adapter().id().to_owned(),
+            Err(_) => std::env::var("ATHENA_NATIVE_PROVIDER")
+                .ok()
+                .and_then(|id| id.parse::<athena_providers::ProviderKind>().ok())
+                .map_or("ollama", |kind| kind.id())
+                .to_owned(),
+        };
         Ok(Arc::new(Self {
-            provider_binding: provider.binding_id(),
-            provider,
+            launcher,
+            launcher_id,
+            provider_edit: Mutex::default(),
             store: DesktopStore::open(path, helper)?,
             activity: Mutex::default(),
             drained: Notify::new(),
         }))
     }
 
-    fn snapshot(&self, mut selection: Selection) -> Snapshot {
-        let local = matches!(self.provider, ConfiguredProvider::Ollama(_));
+    fn snapshot(&self, mut selection: Selection) -> Result<Snapshot> {
+        let (provider_id, profile_id, binding) = self.provider_selection()?;
+        let legacy = profile_id.is_none() && provider_id == "ollama" && binding.is_some();
         for project in &mut selection.projects {
             if !project
                 .model_binding
                 .as_deref()
-                .map_or(local, |binding| binding == self.provider_binding)
+                .map_or(legacy, |selected| binding.as_deref() == Some(selected))
             {
                 project.model = None;
                 project.model_tools = false;
+                project.reasoning_level = None;
             }
         }
-        native_snapshot(selection, self.provider.adapter().id())
+        Ok(native_snapshot(selection, provider_id, profile_id))
     }
 
-    fn local_research(&self) -> Result<&Ollama> {
-        match &self.provider {
-            ConfiguredProvider::Ollama(ollama) => Ok(ollama),
-            _ => Err(EngineError::new(
-                "unsupported_provider",
-                "This research workflow requires the desktop's local Ollama provider.",
-            )),
-        }
-    }
-
-    fn session_model(&self, project: &str, session: &str) -> Result<(String, bool)> {
-        self.store.bound_session_model(
+    fn session_model(
+        &self,
+        route: &ProviderRoute,
+        project: &str,
+        session: &str,
+    ) -> Result<BoundModel> {
+        self.store.bound_session_selection(
             project,
             session,
-            &self.provider_binding,
-            matches!(self.provider, ConfiguredProvider::Ollama(_)),
+            route.binding(),
+            route.legacy_unbound_model(),
         )
     }
 
     fn bot_model(
         &self,
+        route: &ProviderRoute,
         project: &str,
         session: &str,
         profile_model: Option<String>,
         profile_tools: bool,
-    ) -> Result<(String, bool)> {
-        if let Some(model) = profile_model {
-            // Legacy bot overrides are unbound local tags. On a hosted provider
-            // the current project's explicitly approved model is the authority.
-            if !matches!(self.provider, ConfiguredProvider::Ollama(_)) {
-                Self::require_approved_model(&self.session_model(project, session)?.0, &model)?;
-            }
-            return Ok((model, profile_tools));
+    ) -> Result<BoundModel> {
+        let Some(model) = profile_model else {
+            return self.session_model(route, project, session);
+        };
+        // Only launcher Ollama can run legacy unbound bot overrides.
+        if route.legacy_unbound_model() {
+            return Ok(BoundModel {
+                model,
+                tools: profile_tools,
+                reasoning_level: None,
+            });
         }
-        self.session_model(project, session)
+        let mut selected = self.session_model(route, project, session)?;
+        Self::require_approved_model(&selected.model, &model)?;
+        selected.tools = profile_tools;
+        Ok(selected)
+    }
+
+    fn reserve_for_provider(
+        self: &Arc<Self>,
+        route: &ProviderRoute,
+        session: &str,
+        slots: usize,
+        project_model: Option<(&str, &BoundModel)>,
+    ) -> Result<Reservation> {
+        let _edit = self.provider_edit()?;
+        self.require_active_provider(route)?;
+        if let Some((project, model)) = project_model {
+            self.require_project_model(route, project, session, model)?;
+        }
+        self.reserve_slots(session, slots, route.profile_id())
+    }
+
+    fn require_project_model(
+        &self,
+        route: &ProviderRoute,
+        project: &str,
+        session: &str,
+        expected: &BoundModel,
+    ) -> Result<()> {
+        let current = self.session_model(route, project, session)?;
+        if current.model != expected.model || current.reasoning_level != expected.reasoning_level {
+            return Err(EngineError::new(
+                "model_binding_changed",
+                "The project model changed. Review the selection and try again.",
+            ));
+        }
+        Ok(())
     }
 
     fn require_approved_model(approved: &str, bot_model: &str) -> Result<()> {
@@ -269,6 +336,15 @@ impl NativeHost {
     }
 
     fn reserve_with_slots(self: &Arc<Self>, session: &str, slots: usize) -> Result<Reservation> {
+        self.reserve_slots(session, slots, None)
+    }
+
+    fn reserve_slots(
+        self: &Arc<Self>,
+        session: &str,
+        slots: usize,
+        provider_profile_id: Option<&str>,
+    ) -> Result<Reservation> {
         let mut state = self.activity()?;
         if state.stopping {
             return Err(EngineError::new("shutting_down", "Athena is quitting."));
@@ -297,6 +373,7 @@ impl NativeHost {
         state.sessions.insert(
             session.to_owned(),
             ActiveSession {
+                provider_profile_id: provider_profile_id.map(str::to_owned),
                 run: run.clone(),
                 cancel: cancel.clone(),
                 slots,
@@ -310,40 +387,6 @@ impl NativeHost {
         })
     }
 
-    async fn models(&self) -> Result<Vec<String>> {
-        let mut models = self.provider.models().await?;
-        models.sort_unstable();
-        models.dedup();
-        Ok(models)
-    }
-
-    async fn select_model(&self, project: &str, model: &str) -> Result<Selection> {
-        self.store.require_project(project)?;
-        self.store.select_bound_model(
-            project,
-            model,
-            self.model_tools(model).await?,
-            Some(&self.provider_binding),
-        )
-    }
-
-    async fn model_tools(&self, model: &str) -> Result<bool> {
-        if !self.provider.models().await?.iter().any(|tag| tag == model) {
-            return Err(EngineError::new(
-                "model_not_found",
-                "Select a model from the configured provider's catalog.",
-            ));
-        }
-        let caps = self.provider.capabilities(model).await?;
-        if !caps.streaming() {
-            return Err(EngineError::new(
-                "unsupported_capability",
-                "The selected model does not support chat.",
-            ));
-        }
-        Ok(caps.model_tools_verified())
-    }
-
     async fn send(
         self: &Arc<Self>,
         project: String,
@@ -352,23 +395,26 @@ impl NativeHost {
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
         self.store.require_session_lead(&project, &session, None)?;
-        let (model, tools_enabled) = self.session_model(&project, &session)?;
-        let limits = Limits {
-            tools_enabled,
-            ..Limits::default()
-        };
+        let mut route = self.active_provider()?;
+        let selected = self.session_model(&route, &project, &session)?;
+        let mut limits = Limits::default();
         if prompt.trim().is_empty() || prompt.len() > limits.max_context_bytes {
             return Err(EngineError::new(
                 "invalid_input",
                 "Prompt is empty or exceeds the context budget.",
             ));
         }
-        let reservation = self.reserve(&session)?;
+        limits.tools_enabled = selected.tools
+            && (route.legacy_unbound_model() || route.model_tools(&selected.model).await?);
+        route.prepare_model(&selected).await?;
+        let reservation =
+            self.reserve_for_provider(&route, &session, 1, Some((&project, &selected)))?;
         self.start_run(
             project,
             reservation,
             RunSpec {
-                model,
+                route,
+                model: selected.model,
                 limits,
                 target: RunTarget::Chief { prompt },
             },
@@ -414,7 +460,7 @@ impl NativeHost {
                     run_project(
                         &host.store,
                         &project,
-                        host.provider.adapter(),
+                        spec.route.provider.adapter(),
                         RunInput {
                             session,
                             run: &reservation.run,
@@ -429,18 +475,28 @@ impl NativeHost {
                 }
                 RunTarget::Engineering { prompt, approver } => {
                     run_engineering_project(
-                        Access { store: &host.store, project: &project, approver },
-                        host.provider.adapter(),
-                        RunInput { session, run: &reservation.run, model: &spec.model, prompt },
+                        Access {
+                            store: &host.store,
+                            project: &project,
+                            approver,
+                        },
+                        spec.route.provider.adapter(),
+                        RunInput {
+                            session,
+                            run: &reservation.run,
+                            model: &spec.model,
+                            prompt,
+                        },
                         &spec.limits,
                         reservation.cancel.clone(),
                         on_event,
-                    ).await
+                    )
+                    .await
                 }
                 RunTarget::Bot { task } => {
                     run_bot(
                         &host.store,
-                        host.provider.adapter(),
+                        spec.route.provider.adapter(),
                         BotRunInput {
                             project: &project,
                             session,
@@ -472,7 +528,7 @@ impl NativeHost {
                             project: &project,
                             lead_task: lead_task.as_deref(),
                         },
-                        host.provider.adapter(),
+                        spec.route.provider.adapter(),
                         RunInput {
                             session,
                             run: &reservation.run,
@@ -518,6 +574,18 @@ impl NativeHost {
             }
         });
         admitted.await.map_err(|_| unavailable())?
+    }
+
+    fn cancel_profile_runs(&self, id: &str) {
+        if let Ok(activity) = self.activity() {
+            for run in activity
+                .sessions
+                .values()
+                .filter(|run| run.provider_profile_id.as_deref() == Some(id))
+            {
+                run.cancel.cancel();
+            }
+        }
     }
 
     fn cancel(&self, project: &str, session: &str, run: &str) -> Result<bool> {
@@ -620,7 +688,7 @@ fn host(app: &AppHandle) -> Result<Arc<NativeHost>> {
 #[tauri::command]
 pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
     let owner = host(&app)?;
-    Ok(owner.snapshot(owner.store.selection()?))
+    owner.snapshot(owner.store.selection()?)
 }
 
 #[tauri::command]
@@ -629,7 +697,7 @@ pub async fn native_create_project(app: AppHandle, name: String) -> Result<Snaps
     owner
         .store
         .create_project(&Uuid::new_v4().to_string(), &name)
-        .map(|selection| owner.snapshot(selection))
+        .and_then(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -638,7 +706,7 @@ pub async fn native_select_project(app: AppHandle, project_id: String) -> Result
     owner
         .store
         .select_project(&project_id)
-        .map(|selection| owner.snapshot(selection))
+        .and_then(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -651,7 +719,7 @@ pub async fn native_create_session(
     owner
         .store
         .create_session(&project_id, &Uuid::new_v4().to_string(), &name)
-        .map(|selection| owner.snapshot(selection))
+        .and_then(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -664,7 +732,7 @@ pub async fn native_select_session(
     owner
         .store
         .select_session(&project_id, &session_id)
-        .map(|selection| owner.snapshot(selection))
+        .and_then(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]
@@ -682,7 +750,7 @@ pub async fn native_select_model(
     owner
         .select_model(&project_id, &model)
         .await
-        .map(|selection| owner.snapshot(selection))
+        .and_then(|selection| owner.snapshot(selection))
 }
 
 #[tauri::command]

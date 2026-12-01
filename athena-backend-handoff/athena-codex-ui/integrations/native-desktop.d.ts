@@ -33,6 +33,7 @@ export type NativeCapabilities = {
   readonly "measurementScheduling": boolean;
   readonly "mention_routing": boolean;
   readonly "modelSelection": boolean;
+  readonly "nativeProviderSettings": boolean;
   readonly "numericMission": boolean;
   readonly "paperDiscovery": boolean;
   readonly "paperExport": boolean;
@@ -87,6 +88,73 @@ export type Project = {
   readonly "model": string | null;
   readonly "modelTools": boolean;
   readonly "name": string;
+  readonly "reasoningLevel": string | null;
+};
+
+export type ProviderAdapterView = {
+  readonly "adapterId": string;
+  readonly "apiKey": string;
+  readonly "apiKeyEnvDefault": string | null;
+  readonly "defaultEndpoint": string | null;
+  readonly "displayName": string;
+  readonly "endpointMode": string;
+  readonly "oauthNote": string;
+  readonly "supportsImageInput": boolean;
+  readonly "supportsReasoningLevel": boolean;
+  readonly "supportsStructuredOutput": boolean;
+  readonly "supportsTools": boolean;
+};
+
+export type ProviderAuthMode = "none" | "api_key" | "env_var" | "oauth_official_unavailable";
+
+export type ProviderConnectionView = {
+  readonly "modelCount": number;
+};
+
+export type ProviderCredentialStatus = "not_required" | "missing" | "configured" | "expired" | "revoked" | "unavailable";
+
+export type ProviderCredentialView = {
+  readonly "credentialStatus": ProviderCredentialStatus;
+  readonly "hasCredential": boolean;
+  readonly "revision": number;
+};
+
+export type ProviderModelView = {
+  readonly "contextWindow": number | null;
+  readonly "id": string;
+  readonly "reasoningLevels": ReadonlyArray<string>;
+  readonly "supportsImageInput": boolean;
+  readonly "supportsReasoningLevel": boolean;
+  readonly "supportsStructuredOutput": boolean;
+  readonly "supportsTools": boolean;
+};
+
+export type ProviderProfileInput = {
+  readonly "adapterId": string;
+  readonly "apiKeyEnv": string | null;
+  readonly "apiKeyOrigin": string | null;
+  readonly "authMode": ProviderAuthMode;
+  readonly "displayName": string;
+  readonly "endpoint": string | null;
+  readonly "id": string | null;
+  readonly "revision": number | null;
+};
+
+export type ProviderProfileView = {
+  readonly "adapterId": string;
+  readonly "apiKeyEnv": string | null;
+  readonly "apiKeyOrigin": string | null;
+  readonly "authMode": ProviderAuthMode;
+  readonly "credentialStatus": ProviderCredentialStatus;
+  readonly "defaultModel": string | null;
+  readonly "displayName": string;
+  readonly "endpoint": string | null;
+  readonly "hasCredential": boolean;
+  readonly "id": string;
+  readonly "isActive": boolean;
+  readonly "reasoningLevel": string | null;
+  readonly "revision": number;
+  readonly "updatedAt": number;
 };
 
 export type ReplayPage = {
@@ -103,6 +171,7 @@ export type Session = {
 };
 
 export type Snapshot = {
+  readonly "activeProviderProfileId": string | null;
   readonly "capabilities": NativeCapabilities;
   readonly "engineKind": EngineKind;
   readonly "projects": ReadonlyArray<Project>;
@@ -116,4 +185,4 @@ export type Started = {
   readonly "runId": string;
 };
 
-export type DesktopPayload = Snapshot | LiveEvent | Started | ReplayPage;
+export type DesktopPayload = Snapshot | LiveEvent | Started | ReplayPage | ProviderProfileView | ReadonlyArray<ProviderProfileView> | ReadonlyArray<ProviderAdapterView> | ReadonlyArray<ProviderModelView> | ProviderCredentialView | ProviderConnectionView;

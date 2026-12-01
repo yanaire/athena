@@ -200,14 +200,16 @@ pub(crate) async fn native_engineering_chat(
 ) -> Result<Started> {
     let owner = host(&app)?;
     workflow::require_selection(&owner.store, &project_id, &session_id)?;
-    owner.local_research()?;
-    let (model, tools_enabled) = owner.session_model(&project_id, &session_id)?;
-    let limits = Limits { tools_enabled, ..Limits::default() };
-    if !tools_enabled || prompt.trim().is_empty() || prompt.len() > limits.max_context_bytes {
+    let mut route = owner.active_provider()?;
+    route.local_research()?;
+    let selected = owner.session_model(&route, &project_id, &session_id)?;
+    let limits = Limits { tools_enabled: selected.tools, ..Limits::default() };
+    if !selected.tools || prompt.trim().is_empty() || prompt.len() > limits.max_context_bytes {
         return Err(EngineError::new("engineering_chat_input", "Select a local tool-capable model and provide a bounded research request."));
     }
-    let task = owner.reserve(&session_id)?;
+    route.prepare_model(&selected).await?;
+    let task = owner.reserve_for_provider(&route, &session_id, 1, Some((&project_id, &selected)))?;
     owner.start_run(project_id, task, super::RunSpec {
-        model, limits, target:super::RunTarget::Engineering {prompt, approver:DesktopApprover(app.clone())},
+        route, model: selected.model, limits, target:super::RunTarget::Engineering {prompt, approver:DesktopApprover(app.clone())},
     }, super::emit_to_native(app)).await
 }

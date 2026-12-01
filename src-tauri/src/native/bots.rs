@@ -36,9 +36,20 @@ impl NativeHost {
     ) -> Result<BotProfile> {
         self.store.require_project(project)?;
         let draft = profile.draft()?;
-        let model = match profile.model.as_deref() {
-            Some(tag) => Some((tag, self.model_tools(tag).await?)),
+        let route = match profile.model.as_deref() {
+            Some(tag) => {
+                let route = self.active_provider()?;
+                let tools = route.model_tools(tag).await?;
+                Some((route, tag, tools))
+            }
             None => None,
+        };
+        let _edit = self.provider_edit()?;
+        let model = if let Some((provider, tag, tools)) = &route {
+            self.require_active_provider(provider)?;
+            Some((*tag, *tools))
+        } else {
+            None
         };
         if let Some((bot, revision)) = existing {
             self.store
@@ -70,9 +81,17 @@ impl NativeHost {
         if !profile.enabled {
             return Err(EngineError::new("bot_disabled", "The bot is disabled."));
         }
-        let (model, granted_tools) =
-            self.bot_model(&project, &session, profile.model, profile.model_tools)?;
-        let tools_enabled = self.model_tools(&model).await? && granted_tools;
+        let mut route = self.active_provider()?;
+        let project_bound = !route.legacy_unbound_model() || profile.model.is_none();
+        let selected = self.bot_model(
+            &route,
+            &project,
+            &session,
+            profile.model,
+            profile.model_tools,
+        )?;
+        let tools_enabled = route.model_tools(&selected.model).await? && selected.tools;
+        route.prepare_model(&selected).await?;
         let limits = Limits {
             max_rounds: 4,
             max_context_bytes: 256 * 1024,
@@ -81,7 +100,12 @@ impl NativeHost {
             max_tokens: Some(16_384),
             tools_enabled,
         };
-        let reservation = self.reserve(&session)?;
+        let reservation = self.reserve_for_provider(
+            &route,
+            &session,
+            1,
+            project_bound.then_some((&project, &selected)),
+        )?;
         let task = Uuid::new_v4().to_string();
         self.store.dispatch_bot_revision(
             BotDispatch {
@@ -98,7 +122,8 @@ impl NativeHost {
             project,
             reservation,
             RunSpec {
-                model,
+                route,
+                model: selected.model,
                 limits,
                 target: RunTarget::Bot { task },
             },
@@ -182,5 +207,5 @@ pub(crate) async fn native_bot_open_session(
         revision,
         &Uuid::new_v4().to_string(),
     )?;
-    Ok(owner.snapshot(selection))
+    owner.snapshot(selection)
 }
