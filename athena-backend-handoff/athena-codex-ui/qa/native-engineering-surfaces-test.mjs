@@ -65,7 +65,14 @@ const boundRcV2Fixed = {
 };
 
 const emgSignalCsv = 'time_s,emg_mv\n' + Array.from({ length: 48 }, (_, i) => `${(i / 4000).toFixed(6)},${(Math.sin(i * 0.45) * 0.052).toFixed(6)}`).join('\n') + '\n';
-const bodeV2Csv = bodeCsv.replaceAll('frequency_hz,gain_v_per_v,magnitude_db,phase_degrees', 'frequency_hz,gain_v_per_v,magnitude_db,phase_degrees');
+const bodeV2Csv = 'frequency_hz,gain_v_per_v,magnitude_db,phase_degrees\n' + bodeCsv.trim().split('\n').slice(1).map(line => {
+  const f = Number(line.split(',')[0]);
+  const w = 2 * Math.PI * f * 2000 * 1e-6;
+  const gain = 1 / Math.sqrt(1 + w * w);
+  const db = 20 * Math.log10(gain);
+  const phase = -Math.atan(w) * (180 / Math.PI);
+  return `${f},${gain.toFixed(6)},${db.toFixed(4)},${phase.toFixed(4)}`;
+}).join('\n') + '\n';
 
 const payloadBySha = {
   [boundEmg.surfaces[0].artifact.sha256]: emgSignalCsv,
@@ -77,9 +84,23 @@ const payloadBySha = {
 };
 
 const mimeTypes = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'application/javascript; charset=utf-8' };
+const allowedAssets = new Map([
+  ['/', join(frontendRoot, 'native.html')],
+  ['/native.html', join(frontendRoot, 'native.html')],
+  ['/index.html', join(frontendRoot, 'index.html')],
+  ['/native-assets/workspace.css', join(frontendRoot, 'native-assets', 'workspace.css')],
+  ['/native-assets/workspace.js', join(frontendRoot, 'native-assets', 'workspace.js')],
+  ['/native-assets/pdf-viewer.mjs', join(frontendRoot, 'native-assets', 'pdf-viewer.mjs')],
+  ['/native-assets/pdfjs/pdf.min.mjs', join(frontendRoot, 'native-assets', 'pdfjs', 'pdf.min.mjs')],
+  ['/native-assets/pdfjs/pdf.worker.min.mjs', join(frontendRoot, 'native-assets', 'pdfjs', 'pdf.worker.min.mjs')]
+]);
 const server = createServer(async (req, res) => {
   const cleanPath = (req.url || '/').split('?')[0];
-  const filePath = cleanPath === '/' ? join(frontendRoot, 'native.html') : join(frontendRoot, cleanPath);
+  const filePath = allowedAssets.get(cleanPath);
+  if (!filePath) {
+    res.writeHead(404).end('not found');
+    return;
+  }
   try {
     const bytes = await readFile(filePath);
     res.writeHead(200, { 'content-type': mimeTypes[extname(filePath)] || 'application/octet-stream' });
