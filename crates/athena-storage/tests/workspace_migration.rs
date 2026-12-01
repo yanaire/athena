@@ -50,7 +50,7 @@ impl Fixture {
             &self.destination,
             cfg!(windows).then(|| {
                 PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../runtime/windows-private-storage.exe")
+                    .join("../../native/bin/windows-private-storage.exe")
             }),
         )
         .unwrap()

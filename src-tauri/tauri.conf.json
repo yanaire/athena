@@ -4,7 +4,7 @@
   "version": "0.2.0",
   "identifier": "com.athena.desktop",
   "build": {
-    "frontendDist": "frontend",
+    "frontendDist": "desktop-generated/native-only/frontend",
     "beforeBuildCommand": "npm run desktop:prepare"
   },
   "app": {
@@ -24,9 +24,9 @@
     "active": true,
     "targets": ["app"],
     "icon": ["icons/icon.png", "icons/icon.icns"],
-    "externalBin": ["desktop-generated/bin/athena-node", "desktop-generated/bin/athena-sandbox"],
+    "externalBin": ["desktop-generated/native-only/bin/athena-sandbox"],
     "resources": {
-      "desktop-generated/host": "host"
+      "desktop-generated/native-only/host": "host"
     },
     "macOS": {
       "minimumSystemVersion": "13.5"

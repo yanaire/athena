@@ -52,7 +52,7 @@ type Result<T> = std::result::Result<T, EngineError>;
 #[cfg(test)]
 fn test_storage_helper() -> Option<PathBuf> {
     cfg!(windows).then(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/windows-private-storage.exe")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../native/bin/windows-private-storage.exe")
     })
 }
 
