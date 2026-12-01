@@ -376,6 +376,9 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal --target "$ATHENA_DESKTOP_TARGET"
           rustup override set 1.99.1
           npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Windows WebView2 smoke harness
+        if: runner.os == 'Windows'
+        run: npm ci --prefix athena-backend-handoff/athena-codex-ui/qa --ignore-scripts --no-audit --no-fund
       - name: Build and verify the native-only bundle
         run: npm run desktop:build:native
       - name: Verify the installed Apple Silicon DMG
