@@ -564,7 +564,13 @@ async fn model_note(
     if receipt.bot_id != stage.actor.id
         || receipt.bot_revision != stage.actor.revision
         || receipt.task_id != task
-        || !store.isolated_ollama_run(project, &session, &run, &manifest.model)?
+        || !store.isolated_provider_run(
+            project,
+            &session,
+            &run,
+            Some(provider.id()),
+            &manifest.model,
+        )?
         || messages.len() != 2
         || messages[0].role != Role::User
         || messages[0].content != stage.prompt
@@ -1325,5 +1331,65 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.code, "mission_timeout");
+    }
+
+    #[tokio::test]
+    async fn openai_compatible_provider_completes_isolated_proposal_and_verified_trial() {
+        use athena_core::{ToolCall, Usage};
+
+        struct RemoteProvider;
+        #[async_trait::async_trait]
+        impl Provider for RemoteProvider {
+            fn id(&self) -> &str {
+                "openai-compatible"
+            }
+
+            async fn stream(
+                &self,
+                request: &ModelRequest,
+                emit: &mut (dyn FnMut(ModelDelta) -> Result<()> + Send),
+            ) -> Result<TurnEnd> {
+                let tool_calls = if request.tools.is_empty()
+                    || request
+                        .messages
+                        .last()
+                        .is_some_and(|message| message.role == Role::Tool)
+                {
+                    emit(ModelDelta::Text(
+                        "Verified isolated outcome: mean 4.".into(),
+                    ))?;
+                    vec![]
+                } else {
+                    vec![ToolCall {
+                        id: "measurement".into(),
+                        name: "descriptive_stats".into(),
+                        arguments: json!({"values": [2, 4, 6]}),
+                    }]
+                };
+                Ok(TurnEnd {
+                    tool_calls,
+                    usage: Usage {
+                        input_tokens: Some(32),
+                        output_tokens: Some(16),
+                    },
+                })
+            }
+        }
+
+        let (_root, store, id) = fixture(1);
+        let cancel = CancellationToken::new();
+        let proposed = propose_with_provider(&store, "study", &id, &RemoteProvider, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(proposed.phase, Phase::ApprovalRequired);
+        let proposal_sha = proposed.iterations[0].proposal.receipt.sha256.clone();
+        approve(&store, "study", &id, &proposal_sha, "Approve remote trial").unwrap();
+        let finished = advance_with_provider(&store, "study", &id, &RemoteProvider, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(finished.phase, Phase::GoalMet);
+        let checkpoint = finished.iterations[0].checkpoint.as_ref().unwrap();
+        assert!(checkpoint.data.assessed.reproduced);
+        assert!(checkpoint.data.assessed.hypothesis_supported);
     }
 }

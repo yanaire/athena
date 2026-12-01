@@ -409,10 +409,11 @@ impl Workflow<'_> {
         if actor.bot_id != bot.id
             || actor.bot_revision != bot.revision
             || actor.state != "run.completed"
-            || !self.store.isolated_ollama_run(
+            || !self.store.isolated_provider_run(
                 self.input.project,
                 &receipt.session,
                 &receipt.run,
+                Some(self.provider.id()),
                 self.input.model,
             )?
         {
@@ -524,8 +525,8 @@ pub async fn orchestrate_observed(
     authorize: impl Fn(&str, i64) -> Result<()>,
     observer: &Observer<'_>,
 ) -> Result<Output> {
-    if provider.id() != "ollama" {
-        return Err(invalid("Paper stages use the local Ollama adapter."));
+    if provider.id().trim().is_empty() {
+        return Err(invalid("Paper stages require a valid provider adapter."));
     }
     if cancel.is_cancelled() {
         return Err(EngineError::new(

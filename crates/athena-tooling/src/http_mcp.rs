@@ -6,11 +6,14 @@ use crate::{
     cancelled, digest,
     mcp::content::{bounded_text, Request, MAX_ITEMS},
 };
-use athena_core::EngineError;
+use athena_core::{
+    network::{detect_unsupported_proxy_auth, invalid_extra_ca, read_extra_ca_cert, NetworkPolicy},
+    EngineError,
+};
 use reqwest::{
-    header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE},
+    header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, PROXY_AUTHENTICATE},
     redirect::Policy,
-    Client, Method, Response, Url,
+    Certificate, Client, Method, Proxy, Response, StatusCode, Url,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -187,13 +190,43 @@ impl<'a> Session<'a> {
                 "Provide one explicit bearer token only for the pinned HTTPS origin.",
             ));
         }
-        let client = Client::builder()
+        let policy = NetworkPolicy::from_env()?;
+        let mut builder = Client::builder()
             .redirect(Policy::none())
             .retry(reqwest::retry::never())
             .no_proxy()
             .resolve("localhost", SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
             .resolve("localhost.", SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-            .connect_timeout(Duration::from_secs(4))
+            .connect_timeout(Duration::from_secs(4));
+        for (scheme, proxy_cfg) in [
+            ("http", policy.http_proxy()),
+            ("https", policy.https_proxy()),
+        ] {
+            let Some(proxy_cfg) = proxy_cfg else {
+                continue;
+            };
+            let address = proxy_cfg.address().clone();
+            let scoped = policy.clone();
+            let mut proxy = Proxy::custom(move |target| {
+                (target.scheme() == scheme && scoped.proxy_for(target).is_some())
+                    .then(|| address.clone())
+            });
+            if let Some((user, password)) = proxy_cfg.basic_auth() {
+                proxy = proxy.basic_auth(user, password);
+            }
+            builder = builder.proxy(proxy);
+        }
+        for path in policy.extra_ca_cert_paths() {
+            let data = read_extra_ca_cert(path)?;
+            let certs = match Certificate::from_pem_bundle(&data) {
+                Ok(list) if !list.is_empty() => list,
+                _ => vec![Certificate::from_der(&data).map_err(|_| invalid_extra_ca())?],
+            };
+            for cert in certs {
+                builder = builder.add_root_certificate(cert);
+            }
+        }
+        let client = builder
             .build()
             .map_err(|_| error("mcp_transport", "Could not initialize the HTTP transport."))?;
         Ok(Self {
@@ -259,6 +292,19 @@ impl<'a> Session<'a> {
         let response = self
             .post(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
+        if response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+            if let Some(unsupported) = response
+                .headers()
+                .get_all(PROXY_AUTHENTICATE)
+                .iter()
+                .find_map(|value| {
+                    let challenge = String::from_utf8_lossy(value.as_bytes());
+                    detect_unsupported_proxy_auth(response.status().as_u16(), &[&challenge])
+                })
+            {
+                return Err(unsupported);
+            }
+        }
         if response.status().as_u16() == 404 && self.session.is_some() {
             return Err(error(
                 "mcp_session_expired",

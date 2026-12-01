@@ -791,6 +791,31 @@ impl DesktopStore {
     }
 
     /// Older journal entries have no context policy and cannot prove blinding.
+    pub fn isolated_provider_run(
+        &self,
+        project: &str,
+        session: &str,
+        run: &str,
+        expected_provider: Option<&str>,
+        model: &str,
+    ) -> Result<bool> {
+        self.require_session(project, session)?;
+        self.journal()
+            .state()?
+            .db
+            .query_row(
+                "SELECT count(*) > 0 AND count(*) = count(CASE WHEN json_extract(payload,'$.context_policy')='isolated-v1'
+                  AND json_extract(payload,'$.model')=?3
+                  AND trim(COALESCE(json_extract(payload,'$.provider'), '')) != ''
+                  AND (?4 IS NULL OR json_extract(payload,'$.provider')=?4) THEN 1 END)
+                  FROM events WHERE session=?1 AND run=?2 AND kind='model.requested'",
+                params![session, run, model, expected_provider],
+                |r| r.get(0),
+            )
+            .map_err(sql_error)
+    }
+
+    /// Older journal entries have no context policy and cannot prove blinding.
     pub fn isolated_ollama_run(
         &self,
         project: &str,
@@ -798,11 +823,7 @@ impl DesktopStore {
         run: &str,
         model: &str,
     ) -> Result<bool> {
-        self.require_session(project, session)?;
-        self.journal().state()?.db.query_row(
-            "SELECT count(*) > 0 AND count(*) = count(CASE WHEN json_extract(payload,'$.context_policy')='isolated-v1'
-              AND json_extract(payload,'$.model')=?3 AND json_extract(payload,'$.provider')='ollama' THEN 1 END)
-              FROM events WHERE session=?1 AND run=?2 AND kind='model.requested'",params![session,run,model],|r|r.get(0)).map_err(sql_error)
+        self.isolated_provider_run(project, session, run, Some("ollama"), model)
     }
 
     pub fn bot_run_messages(

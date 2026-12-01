@@ -698,7 +698,7 @@ fn configured_desktop_chat_requires_a_bound_selection_and_uses_the_selected_tran
             let boot = owner.snapshot(owner.store.selection().unwrap()).unwrap();
             assert_eq!(boot.provider_id, "openai-compatible");
             assert!(boot.selection.projects[0].model.is_none());
-            assert!(!boot.capabilities.numeric_mission && !boot.capabilities.paper_writing);
+            assert!(boot.capabilities.numeric_mission && boot.capabilities.paper_writing);
             assert!(!boot.capabilities.team_mode && !boot.capabilities.descriptive_stats);
             assert_eq!(
                 owner
@@ -773,8 +773,9 @@ fn openai_compatible_tool_model_runs_engineering_chat() {
                 r#"{"chat_template_caps":{"supports_tools":true,"supports_tool_calls":true}}"#,
             );
         };
-        advertise();
-        advertise();
+        for _ in 0..4 {
+            advertise();
+        }
         let (mut socket, bytes) = request(&listener, "/v1/chat/completions");
         let body: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["model"], "fixture-tools");
@@ -805,18 +806,16 @@ fn openai_compatible_tool_model_runs_engineering_chat() {
             assert!(snapshot.capabilities.team_mode && snapshot.capabilities.descriptive_stats);
             let scope = owner.research_scope("p", "s", None).unwrap();
             for requires_tools in [false, true] {
-                let research = research_api::workflow::prepare_research_provider(
+                let (_route, research_model) = research_api::workflow::prepare_research_provider(
                     &owner,
                     "p",
                     "s",
                     &scope,
                     requires_tools,
                 )
-                .await;
-                assert_eq!(
-                    research.err().unwrap().code,
-                    "research_receipt_provider_unsupported"
-                );
+                .await
+                .unwrap();
+                assert_eq!(research_model.model, "fixture-tools");
             }
             let prompt = "Engineering fixture request.";
             let (route, selected, limits) = owner

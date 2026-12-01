@@ -89,8 +89,7 @@ fn start_scoped(
 }
 
 pub(in crate::native) fn supports_research_receipts(provider_id: &str) -> bool {
-    // The research crate still verifies isolated run receipts against this adapter.
-    provider_id == "ollama"
+    !provider_id.trim().is_empty()
 }
 
 pub(in crate::native) async fn prepare_research_provider(

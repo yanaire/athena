@@ -2,7 +2,7 @@
 
 ## Network configuration
 
-Native provider chat, model metadata, literature discovery, and public PDF acquisition use the same Rust HTTP client builder. A new client connects directly by default. Set these variables in the environment that launches the native host.
+Native provider chat, model metadata, Streamable HTTP MCP, literature discovery, and public PDF acquisition use the same Rust `NetworkPolicy` HTTP client configuration. A new client connects directly by default. Set these variables in the environment that launches the native host.
 
 | Variable | Effect |
 | --- | --- |
