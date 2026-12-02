@@ -58,19 +58,27 @@ impl EvidenceIndex {
     /// Bind this handle to the host-authorized project. Separate files keep
     /// both matched rows and BM25 document frequencies project-local.
     pub fn open(directory: &Path, project: &str) -> Result<Self> {
+        Self::open_with_helper(directory, project, None)
+    }
+
+    pub fn open_with_helper(
+        directory: &Path,
+        project: &str,
+        windows_acl_helper: Option<&Path>,
+    ) -> Result<Self> {
         validate_id(project)?;
         let path_error = |_| invalid("Cannot access the private evidence index.");
         let directory = files::private_directory(
             &std::path::absolute(directory).map_err(path_error)?,
             true,
-            None,
+            windows_acl_helper,
         )?;
         let path = directory.join(format!("evidence-{:x}.sqlite", Sha256::digest(project)));
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let stage = tempfile::NamedTempFile::new_in(&directory).map_err(path_error)?;
-                files::protect_temporary(stage.path(), None)?;
+                files::protect_temporary(stage.path(), windows_acl_helper)?;
                 let mut db = Connection::open_with_flags(stage.path(), flags).map_err(sql_error)?;
                 let tx = db.transaction().map_err(sql_error)?;
                 tx.execute_batch(SCHEMA).map_err(sql_error)?;
@@ -87,7 +95,7 @@ impl EvidenceIndex {
             Err(e) => return Err(path_error(e)),
             Ok(_) => (),
         }
-        files::validate_file(&path, None)?;
+        files::validate_file(&path, windows_acl_helper)?;
         let db = Connection::open_with_flags(path, flags).map_err(sql_error)?;
         db.busy_timeout(Duration::from_secs(5)).map_err(sql_error)?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")

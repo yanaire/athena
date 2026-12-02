@@ -147,9 +147,11 @@ async fn literature_action(
     let store = &native.store;
     selected_project(store, project)?;
     let evidence_index = || {
-        EvidenceIndex::open(
-            &native.migration_backups.with_file_name("evidence-index"),
+        let evidence_dir = native.migration_backups.with_file_name("evidence-index");
+        EvidenceIndex::open_with_helper(
+            &evidence_dir,
             project,
+            native.windows_storage_helper.as_deref(),
         )
     };
     let busy = || {

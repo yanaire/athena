@@ -69,6 +69,7 @@ fn open_test_store(root: &Path) -> DesktopStore {
 
 pub struct NativeHost {
     store: DesktopStore,
+    pub(crate) windows_storage_helper: Option<PathBuf>,
     migration_backups: PathBuf,
     launcher: Result<ConfiguredProvider>,
     launcher_id: String,
@@ -195,7 +196,7 @@ fn native_snapshot(
             bot_registry: true,
             bot_direct: true,
             team_mode: tool_model_ready,
-            optimize: std::path::Path::new("/usr/bin/awk").is_file(),
+            optimize: true,
             extensions: true,
             mention_routing: true,
             paper_discovery: true,
@@ -244,6 +245,7 @@ impl NativeHost {
             launcher,
             launcher_id,
             provider_edit: Mutex::default(),
+            windows_storage_helper: helper.clone(),
             store: DesktopStore::open(path, helper)?,
             migration_backups: path.with_file_name("migration-backups"),
             activity: Mutex::default(),
