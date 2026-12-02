@@ -147,10 +147,11 @@ impl NativeSnapshot {
     }
 
     pub fn check_fresh(&self, now: Instant) -> Result<(), ComputerUseError> {
-        match now.checked_duration_since(self.acquired) {
-            Some(age) if age < OBSERVATION_TTL => Ok(()),
-            _ => Err(ComputerUseError::StaleObservation),
+        // Windows can report zero elapsed time for slightly reversed instants.
+        if now < self.acquired || now.duration_since(self.acquired) >= OBSERVATION_TTL {
+            return Err(ComputerUseError::StaleObservation);
         }
+        Ok(())
     }
 
     /// Called during classification and immediately before a bounded semantic event.

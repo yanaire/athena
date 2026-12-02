@@ -60,13 +60,14 @@ fn snapshot(
 
 #[test]
 fn freshness_expires_at_the_ttl_even_for_an_unchanged_target() {
-    let acquired = Instant::now();
+    let tick = Duration::from_nanos(1);
+    let before_acquisition = Instant::now();
+    let acquired = before_acquisition + tick;
     let (snapshot, live) = snapshot(
         macos::geometry(WIDTH, HEIGHT, (0.0, 0.0), 2.0).unwrap(),
         ElementIdentity::Ax(1),
         acquired,
     );
-    let tick = Duration::from_nanos(1);
     assert_eq!(OBSERVATION_TTL, Duration::from_secs(2));
     let expires = acquired + OBSERVATION_TTL;
     for now in [acquired, expires - tick] {
@@ -75,7 +76,7 @@ fn freshness_expires_at_the_ttl_even_for_an_unchanged_target() {
             Ok(None)
         );
     }
-    for now in [acquired - tick, expires, expires + tick] {
+    for now in [before_acquisition, expires, expires + tick] {
         assert_eq!(
             snapshot.validate_target(&InputAction::Focus, &live, now),
             Err(ComputerUseError::StaleObservation)
