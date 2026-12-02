@@ -26,6 +26,7 @@ use tokio::sync::{oneshot, Notify};
 use uuid::Uuid;
 
 pub(crate) mod analysis;
+pub(crate) mod autonomous;
 pub(crate) mod bots;
 pub(crate) mod browser;
 pub(crate) mod engineering;
@@ -193,6 +194,7 @@ fn native_snapshot(
             bot_registry: true,
             bot_direct: true,
             team_mode: tool_model_ready,
+            optimize: std::path::Path::new("/usr/bin/awk").is_file(),
             extensions: true,
             mention_routing: true,
             paper_discovery: true,

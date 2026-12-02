@@ -3,11 +3,14 @@
 //! original wall-clock deadline. Budget units count isolated role attempts.
 mod dag;
 mod journal;
+mod live;
+mod measurement;
 mod rc;
 mod routing;
 
 pub use dag::*;
 pub use journal::*;
+pub use live::{DurableMission, MissionScope};
 pub use rc::{Evaluation, EvaluationMetric, Range, RcBounds, RcCutoffTool, RcParameters};
 pub use routing::{Endpoint, ProviderRouter, ResearchRole, RoleBinding};
 
@@ -104,6 +107,9 @@ impl AutonomousMissionSpec {
             ));
         }
         for role in ResearchRole::ALL {
+            if role == ResearchRole::Moonshot && !self.roles.contains_key(&role) {
+                continue;
+            }
             let route = self
                 .roles
                 .get(&role)
@@ -490,7 +496,9 @@ impl ResearchEngine {
                         .board
                         .append(iteration, JournalEvent::Hypothesis { execution, text })?;
                     for role in [ResearchRole::Worker, ResearchRole::Moonshot] {
-                        dag.add(Task::Propose { role, hypothesis }, &[id])?;
+                        if self.spec().roles.contains_key(&role) {
+                            dag.add(Task::Propose { role, hypothesis }, &[id])?;
+                        }
                     }
                 }
                 Task::Propose { role, hypothesis } => {

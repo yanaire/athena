@@ -163,6 +163,9 @@
         "numericMission": {
           "type": "boolean"
         },
+        "optimize": {
+          "type": "boolean"
+        },
         "paperDiscovery": {
           "type": "boolean"
         },
@@ -242,6 +245,7 @@
         "bot_registry",
         "bot_direct",
         "team_mode",
+        "optimize",
         "extensions",
         "mention_routing",
         "paperDiscovery",

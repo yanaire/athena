@@ -175,7 +175,11 @@ pub struct ProviderRouter<'a> {
 
 impl<'a> ProviderRouter<'a> {
     pub fn register(&mut self, provider: &'a dyn Provider) -> Result<()> {
-        let id = provider.id();
+        self.register_as(provider.id(), provider)
+    }
+
+    /// Pin a trusted desktop destination independently of the adapter family.
+    pub fn register_as(&mut self, id: &str, provider: &'a dyn Provider) -> Result<()> {
         if id.trim().is_empty() || id == "athena-local" || self.providers.contains_key(id) {
             return Err(invalid("Expected a distinct external provider ID."));
         }

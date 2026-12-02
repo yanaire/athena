@@ -82,6 +82,7 @@ pub struct NativeCapabilities {
     pub bot_registry: bool,
     pub bot_direct: bool,
     pub team_mode: bool,
+    pub optimize: bool,
     pub extensions: bool,
     pub mention_routing: bool,
     #[serde(rename = "paperDiscovery")]
