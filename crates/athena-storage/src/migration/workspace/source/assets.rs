@@ -288,7 +288,7 @@ impl Builder<'_> {
         value: &Value,
         raw: &str,
     ) {
-        if kind == "doc" {
+        if matches!(kind, "paper" | "doc") {
             if let Some(doc_id) = value["id"]
                 .as_str()
                 .or(item_id)

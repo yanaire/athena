@@ -513,3 +513,96 @@ fn migration_keeps_distinct_manuscripts_separate_and_orders_revisions() {
         doc_b_v1
     );
 }
+
+#[test]
+fn reopened_import_uses_legacy_paper_order_when_a_middle_edition_is_unreadable() {
+    let fixture = Fixture::new();
+    let db = fixture.legacy();
+    db.execute(
+        "INSERT INTO projects VALUES ('p', ?1)",
+        [json!({"id":"p","name":"Papers"}).to_string()],
+    )
+    .unwrap();
+    let put = |kind, id, body: Value| {
+        let key = format!("papers.v1:{}", json!(["p", kind, id]));
+        db.execute(
+            "INSERT INTO metadata VALUES (?1, ?2)",
+            params![key, body.to_string()],
+        )
+        .unwrap();
+    };
+    // The legacy writer at de1b590 uses the 'paper' key and appends to versions.
+    for (doc, revisions) in [
+        ("alpha", vec!["first", "middle", "last"]),
+        ("beta", vec!["only"]),
+    ] {
+        put(
+            "paper",
+            doc,
+            json!({"id":doc, "projectId":"p", "title":"Draft", "versions":revisions}),
+        );
+    }
+    for (doc, version, parent, day, content) in [
+        ("alpha", "first", None, "03", "Original"),
+        ("alpha", "middle", Some("first"), "02", "Unreadable"),
+        ("alpha", "last", Some("middle"), "01", "Final"),
+        ("beta", "only", None, "01", "Other manuscript"),
+    ] {
+        let digest = if version == "middle" {
+            sha(b"before corruption")
+        } else {
+            sha(content.as_bytes())
+        };
+        put(
+            "version",
+            version,
+            json!({
+                "projectId":"p", "documentId":doc, "version":version, "baseVersion":parent,
+                "createdAt":format!("2026-10-{day}T00:00:00.000Z"), "title":"Draft",
+                "text":content, "sha256":digest,
+            }),
+        );
+    }
+    drop(db);
+
+    let plan = plan_workspace_migration(&fixture.source).unwrap();
+    assert_eq!(plan.counts.artifacts, 3);
+    let import = |store: &DesktopStore| {
+        execute_workspace_migration(
+            store,
+            &fixture.source,
+            &fixture.backups,
+            &plan.plan_sha256,
+            true,
+        )
+        .unwrap()
+    };
+    let store = fixture.store();
+    let receipt = import(&store);
+    drop(store);
+
+    let reopened = fixture.store();
+    let repeat = import(&reopened);
+    assert!(repeat.already_migrated);
+    assert_eq!(repeat.migration_id, receipt.migration_id);
+    verify_workspace_migration(&reopened, &receipt.migration_id).unwrap();
+    let project = &reopened.selection().unwrap().projects[0].id;
+    assert_eq!(
+        reopened
+            .publications_page(project, None)
+            .unwrap()
+            .editions
+            .len(),
+        3
+    );
+    for (doc, version, expected) in [
+        ("alpha", 1, "Original"),
+        ("alpha", 2, "Final"),
+        ("beta", 1, "Other manuscript"),
+    ] {
+        let name = format!("manuscript-{}.md", &sha(doc.as_bytes())[..12]);
+        let (edition, bytes) = reopened.publication(project, &name, version).unwrap();
+        assert_eq!(bytes, expected.as_bytes());
+        assert_eq!(edition.sha256, sha(expected.as_bytes()));
+    }
+}
