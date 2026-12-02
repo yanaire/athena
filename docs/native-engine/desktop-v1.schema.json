@@ -148,6 +148,9 @@
         "figurePreview": {
           "type": "boolean"
         },
+        "literatureEvidence": {
+          "type": "boolean"
+        },
         "measurementScheduling": {
           "type": "boolean"
         },
@@ -245,6 +248,7 @@
         "extensions",
         "mention_routing",
         "paperDiscovery",
+        "literatureEvidence",
         "researchBoard",
         "citationVerification",
         "publications",

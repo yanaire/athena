@@ -196,6 +196,7 @@ fn native_snapshot(
             extensions: true,
             mention_routing: true,
             paper_discovery: true,
+            literature_evidence: true,
             research_board: true,
             citation_verification: true,
             publications: true,

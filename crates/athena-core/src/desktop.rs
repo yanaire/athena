@@ -86,6 +86,8 @@ pub struct NativeCapabilities {
     pub mention_routing: bool,
     #[serde(rename = "paperDiscovery")]
     pub paper_discovery: bool,
+    #[serde(rename = "literatureEvidence")]
+    pub literature_evidence: bool,
     #[serde(rename = "researchBoard")]
     pub research_board: bool,
     #[serde(rename = "citationVerification")]

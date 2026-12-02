@@ -2,6 +2,7 @@
 //! identify works. Only reviewed text spans can contribute to a claim assessment.
 mod evidence;
 mod graph;
+pub mod live;
 mod provider;
 pub use evidence::{
     Claim, ClaimStatus, Document, EvidenceGraph, EvidenceSpan, Finding, Review, ReviewRow,
