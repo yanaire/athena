@@ -1,10 +1,11 @@
 //! Research actions exposed to the operator in the project's native desktop.
 pub(crate) mod workflow;
-use super::{browser::selected_project, host, publications::verified_edition, Result};
+use super::{browser::selected_project, host, publications::verified_edition, NativeHost, Result};
 use athena_core::EngineError;
 use athena_research::{
     citations,
     discovery::{self, Credentials},
+    fts_index::{EvidenceClaim, EvidenceIndex, EvidencePaper},
     intelligence::live::{self, LiveClient, PageQuery, PaperRef, PdfPage},
     trial,
 };
@@ -45,12 +46,82 @@ pub(crate) enum LiteratureAction {
         start_byte: usize,
         end_byte: usize,
     },
+    IndexEvidence {
+        papers: Vec<EvidencePaperInput>,
+    },
+    SearchEvidence {
+        query: String,
+        limit: Option<u32>,
+    },
     ExportCitation {
         paper: PaperRef,
     },
     AddToProject {
         paper: PaperRef,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EvidencePaperInput {
+    citation: String,
+    title: String,
+    #[serde(default)]
+    abstract_text: String,
+    claims: Vec<EvidenceClaimInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EvidenceClaimInput {
+    key: String,
+    text: String,
+    locator: String,
+    source_sha256: String,
+}
+
+fn decode_source_sha256(hex: &str) -> Result<[u8; 32]> {
+    let invalid = || {
+        EngineError::new(
+            "invalid_evidence_index",
+            "Expected a 64-character lowercase SHA-256 digest.",
+        )
+    };
+    if hex.len() != 64
+        || !hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(invalid());
+    }
+    let mut digest = [0; 32];
+    for (i, byte) in digest.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| invalid())?;
+    }
+    Ok(digest)
+}
+
+impl EvidencePaperInput {
+    fn into_paper(self) -> Result<EvidencePaper> {
+        let claims = self
+            .claims
+            .into_iter()
+            .map(|claim| {
+                Ok(EvidenceClaim {
+                    key: claim.key,
+                    text: claim.text,
+                    locator: claim.locator,
+                    source_sha256: decode_source_sha256(&claim.source_sha256)?,
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(EvidencePaper {
+            citation: self.citation,
+            title: self.title,
+            abstract_text: self.abstract_text,
+            claims,
+        })
+    }
 }
 
 type RequestKey = (String, String);
@@ -68,12 +139,19 @@ impl Drop for ActiveSearch {
 }
 
 async fn literature_action(
-    store: &DesktopStore,
+    native: &NativeHost,
     project: &str,
     action: LiteratureAction,
 ) -> Result<Value> {
     use LiteratureAction::*;
+    let store = &native.store;
     selected_project(store, project)?;
+    let evidence_index = || {
+        EvidenceIndex::open(
+            &native.migration_backups.with_file_name("evidence-index"),
+            project,
+        )
+    };
     let busy = || {
         EngineError::new(
             "request_unavailable",
@@ -138,6 +216,39 @@ async fn literature_action(
             start_byte,
             end_byte
         )?),
+        IndexEvidence { papers } => {
+            if papers.len() > 64 {
+                return Err(EngineError::new(
+                    "invalid_evidence_index",
+                    "Index at most 64 papers per request.",
+                ));
+            }
+            let papers = papers
+                .into_iter()
+                .map(EvidencePaperInput::into_paper)
+                .collect::<Result<Vec<_>>>()?;
+            let indexed_claims: usize = papers.iter().map(|paper| paper.claims.len()).sum();
+            evidence_index()?.upsert(&papers)?;
+            json!({ "indexed_papers": papers.len(), "indexed_claims": indexed_claims })
+        }
+        SearchEvidence { query, limit } => {
+            let limit = limit.unwrap_or(20);
+            if !(1..=100).contains(&limit) {
+                return Err(EngineError::new(
+                    "invalid_evidence_index",
+                    "Use a search limit from 1 to 100.",
+                ));
+            }
+            let hits: Vec<_> = evidence_index()?.search(&query, limit)?.into_iter().map(|hit| {
+                let digest = sha2::digest::Output::<sha2::Sha256>::from(hit.claim.source_sha256);
+                json!({
+                    "citation": hit.citation, "title": hit.title, "rank": hit.rank,
+                    "claim": { "key": hit.claim.key, "text": hit.claim.text, "locator": hit.claim.locator, "source_sha256": format!("{digest:x}") }
+                })
+            }).collect();
+            selected_project(store, project)?;
+            json!({ "hits": hits })
+        }
         ExportCitation { paper } => json!(live::export_citation(store, project, &paper)?),
         AddToProject { paper } => json!(live::add_to_project(store, project, &paper)?),
     };
@@ -153,7 +264,7 @@ pub(crate) async fn native_paper_search(
     literature: Option<LiteratureAction>,
 ) -> Result<Value> {
     if let Some(action) = literature {
-        return literature_action(&host(&app)?.store, &project_id, action).await;
+        return literature_action(host(&app)?.as_ref(), &project_id, action).await;
     }
     let source = source.unwrap_or_default();
     let query = query.unwrap_or_default();
@@ -307,6 +418,146 @@ pub(crate) async fn native_verify_citation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn evidence_host() -> (tempfile::TempDir, std::sync::Arc<NativeHost>) {
+        let directory = tempfile::tempdir().unwrap();
+        let native = NativeHost::open(
+            &directory.path().join("private/workspace.sqlite"),
+            crate::native::test_storage_helper(),
+            "http://127.0.0.1:11434",
+        )
+        .unwrap();
+        native.store.create_project("study", "Study").unwrap();
+        (directory, native)
+    }
+
+    async fn action(native: &NativeHost, project: &str, wire: Value) -> Result<Value> {
+        literature_action(native, project, serde_json::from_value(wire).unwrap()).await
+    }
+
+    fn evidence_paper(citation: &str, text: &str) -> Value {
+        json!({
+            "citation": citation, "title": "Field study", "claims": [{
+                "key": "span-1", "text": text, "locator": "study.pdf v2 p.3 [8,24)",
+                "source_sha256": "0123456789abcdef".repeat(4)
+            }]
+        })
+    }
+
+    #[test]
+    fn local_evidence_search_orders_claims_by_bm25_with_exact_provenance() {
+        tauri::async_runtime::block_on(async {
+            let (_directory, native) = evidence_host();
+            let search = json!({"operation": "search_evidence", "query": "radar"});
+            assert_eq!(
+                action(&native, "study", search.clone()).await.unwrap(),
+                json!({"hits": []})
+            );
+            let background = evidence_paper(
+                "10.1234/background",
+                "Single radar observation among several other measurements",
+            );
+            let focused = evidence_paper("10.1234/focused", "radar radar radar");
+            let index = json!({"operation": "index_evidence", "papers": [background, focused]});
+            assert_eq!(
+                action(&native, "study", index).await.unwrap(),
+                json!({"indexed_papers": 2, "indexed_claims": 2})
+            );
+            let result = action(&native, "study", search.clone()).await.unwrap();
+            let hits = result["hits"].as_array().unwrap();
+            assert_eq!(hits.len(), 2);
+            assert!(hits[0]["rank"].as_f64().unwrap() < hits[1]["rank"].as_f64().unwrap());
+            for (hit, paper) in hits.iter().zip([focused, background]) {
+                assert_eq!(hit["citation"], paper["citation"]);
+                assert_eq!(hit["title"], paper["title"]);
+                assert_eq!(hit["claim"], paper["claims"][0]);
+            }
+            let mut limited = search;
+            limited["limit"] = json!(1);
+            assert_eq!(
+                action(&native, "study", limited).await.unwrap()["hits"],
+                json!([hits[0]])
+            );
+        });
+    }
+
+    #[test]
+    fn local_evidence_rejects_invalid_digests_batches_and_queries() {
+        tauri::async_runtime::block_on(async {
+            let (_directory, native) = evidence_host();
+            let paper = evidence_paper("10.1234/sample", "radar");
+            for digest in [
+                "0".repeat(63),
+                "a".repeat(65),
+                "AB".repeat(32),
+                "0g".repeat(32),
+                "é".repeat(32),
+            ] {
+                let mut bad = paper.clone();
+                bad["claims"][0]["source_sha256"] = json!(digest);
+                let index = json!({"operation": "index_evidence", "papers": [paper, bad]});
+                assert_eq!(
+                    action(&native, "study", index).await.unwrap_err().code,
+                    "invalid_evidence_index"
+                );
+            }
+            let oversized = json!({"operation": "index_evidence", "papers": vec![paper; 65]});
+            assert_eq!(
+                action(&native, "study", oversized).await.unwrap_err().code,
+                "invalid_evidence_index"
+            );
+            for (query, limit) in [(" ", 20), ("radar", 0), ("radar", 101)] {
+                let search =
+                    json!({"operation": "search_evidence", "query": query, "limit": limit});
+                assert_eq!(
+                    action(&native, "study", search).await.unwrap_err().code,
+                    "invalid_evidence_index"
+                );
+            }
+            let search = json!({"operation": "search_evidence", "query": "radar", "limit": 100});
+            assert_eq!(
+                action(&native, "study", search).await.unwrap(),
+                json!({"hits": []})
+            );
+        });
+    }
+
+    #[test]
+    fn local_evidence_checks_selection_and_keeps_project_indexes_separate() {
+        tauri::async_runtime::block_on(async {
+            let (_directory, native) = evidence_host();
+            let index = |text| json!({"operation": "index_evidence", "papers": [evidence_paper("shared-citation", text)]});
+            let search = |query| json!({"operation": "search_evidence", "query": query});
+            action(&native, "study", index("radar")).await.unwrap();
+            native.store.create_project("other", "Other").unwrap();
+            for request in [index("foreign"), search("radar")] {
+                assert_eq!(
+                    action(&native, "study", request).await.unwrap_err().code,
+                    "browser_project_changed"
+                );
+            }
+            action(&native, "other", index("optical")).await.unwrap();
+            assert_eq!(
+                action(&native, "other", search("radar")).await.unwrap(),
+                json!({"hits": []})
+            );
+            assert_eq!(
+                action(&native, "other", search("optical")).await.unwrap()["hits"][0]["claim"]
+                    ["text"],
+                "optical"
+            );
+            native.store.select_project("study").unwrap();
+            assert_eq!(
+                action(&native, "study", search("optical")).await.unwrap(),
+                json!({"hits": []})
+            );
+            assert_eq!(
+                action(&native, "study", search("radar")).await.unwrap()["hits"][0]["claim"]
+                    ["text"],
+                "radar"
+            );
+        });
+    }
 
     #[test]
     fn citation_verification_rejects_wrong_project_digest_or_doi_before_crossref() {

@@ -182,6 +182,7 @@ fn read_prompt(value: Option<String>, limit: usize) -> Result<String, EngineErro
 }
 
 async fn execute(cli: Cli) -> Result<(), EngineError> {
+    // Keep the dispatcher small enough for the Windows debug main thread's 1 MiB stack.
     let configure = || {
         ConfiguredProvider::new(
             cli.provider,
@@ -202,24 +203,26 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
                     "Paper writing uses a local Ollama model.",
                 ));
             }
-            paper_cmd::execute(command, cli.endpoint.as_deref()).await
+            Box::pin(paper_cmd::execute(command, cli.endpoint.as_deref())).await
         }
-        Command::Engineering { command } => engineering_cmd::execute(command).await,
-        Command::Plugin { command } => plugin_cmd::execute(command).await,
+        Command::Engineering { command } => Box::pin(engineering_cmd::execute(command)).await,
+        Command::Plugin { command } => Box::pin(plugin_cmd::execute(command)).await,
         Command::Extension { command } => extension_cmd::execute(command),
         Command::Migration { command } => migration_cmd::execute(command),
         Command::Schedule { command } => schedule_cmd::execute(command),
         Command::Research { command } => {
-            research_cmd::execute(command, cli.endpoint.as_deref()).await
+            Box::pin(research_cmd::execute(command, cli.endpoint.as_deref())).await
         }
-        Command::Bot { command } => bot_cmd::execute(command, configure).await,
-        Command::Team { command } => team_cmd::execute(command, configure).await,
-        Command::Tool { command } => tool_cmd::execute(command).await,
+        Command::Bot { command } => Box::pin(bot_cmd::execute(command, configure)).await,
+        Command::Team { command } => Box::pin(team_cmd::execute(command, configure)).await,
+        Command::Tool { command } => Box::pin(tool_cmd::execute(command)).await,
         Command::InternalCsvMcp => {
             athena_tooling::serve_csv_worker(io::stdin().lock(), io::stdout().lock())
         }
-        Command::Models => write_json(&configure()?.models().await?),
-        Command::Capabilities { model } => write_json(&configure()?.capabilities(&model).await?),
+        Command::Models => write_json(&Box::pin(configure()?.models()).await?),
+        Command::Capabilities { model } => {
+            write_json(&Box::pin(configure()?.capabilities(&model)).await?)
+        }
         Command::Replay { db, session, after } => {
             let store = Store::open_existing(&db)?;
             let end = store.last_seq(&session)?;
@@ -321,7 +324,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
             };
             let result = match (desktop.as_ref(), project.as_deref()) {
                 (Some(desktop), Some(project)) => {
-                    run_project(
+                    Box::pin(run_project(
                         desktop,
                         project,
                         provider.adapter(),
@@ -329,18 +332,18 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
                         &limits,
                         cancel.clone(),
                         on_event,
-                    )
+                    ))
                     .await
                 }
                 _ => {
-                    run(
+                    Box::pin(run(
                         &Store::open(&db)?,
                         provider.adapter(),
                         input,
                         &limits,
                         cancel.clone(),
                         on_event,
-                    )
+                    ))
                     .await
                 }
             };
@@ -367,7 +370,7 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    match execute(Cli::parse()).await {
+    match Box::pin(execute(Cli::parse())).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let mut stderr = io::stderr().lock();

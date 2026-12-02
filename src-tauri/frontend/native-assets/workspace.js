@@ -10613,8 +10613,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (active) void call('cancel', {request_id: active}).catch(() => {});
       active = null;
     };
+    const errorMessage = error => error?.message || (typeof error === 'string' ? error : 'The literature operation failed.');
     const showError = (error, version) => {
-      if (current(version)) status.textContent = error?.message || (typeof error === 'string' ? error : 'The literature operation failed.');
+      if (current(version)) status.textContent = errorMessage(error);
     };
     const operation = (label, fn) => button(label, async () => {
       if (disposed) return;
@@ -10636,6 +10637,59 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       );
       return askBot((passage ? 'What does this passage support?' : 'What can we learn from this paper’s metadata?') +
         '\n\n' + context.join('\n'));
+    }
+
+    function localEvidenceSection() {
+      const section = el('section');
+      const heading = 'Local Evidence Index (FTS5)';
+      section.setAttribute('aria-label', heading);
+      const searchForm = el('form');
+      const queryInput = el('input');
+      queryInput.type = 'search';
+      queryInput.className = 'ac-select';
+      queryInput.placeholder = 'Search indexed claims';
+      queryInput.setAttribute('aria-label', 'Search local evidence index');
+      const feedback = el('p');
+      feedback.setAttribute('role', 'status');
+      const list = el('ol');
+      let localGeneration = 0;
+      async function searchLocal(event) {
+        event.preventDefault();
+        if (disposed) return;
+        const version = ++localGeneration;
+        const isCurrent = () => !disposed && version === localGeneration;
+        const query = queryInput.value.trim();
+        list.replaceChildren();
+        if (!query) {
+          feedback.textContent = 'Enter a local evidence search term.';
+          return;
+        }
+        feedback.textContent = 'Searching local evidence…';
+        try {
+          const {hits} = await call('search_evidence', {query, limit: 20});
+          if (!isCurrent()) return;
+          feedback.textContent = hits.length + (hits.length === 1 ? ' indexed claim' : ' indexed claims');
+          for (const {citation, title, claim, rank} of hits) {
+            const provenance = [citation, 'Claim ' + claim.key, claim.locator, 'SHA-256 ' + claim.source_sha256, 'BM25 rank ' + rank];
+            const item = el('li');
+            item.append(el('h4', title), el('blockquote', claim.text), ...provenance.map(line => el('p', line)),
+              button('Ask Research Bot about claim', async () => {
+                if (!isCurrent()) return;
+                try {
+                  await askBot(['What does this claim support?', '', 'Project ' + projectId, title, ...provenance, claim.text].join('\n'));
+                } catch (error) { if (isCurrent()) feedback.textContent = errorMessage(error); }
+              }));
+            list.append(item);
+          }
+        } catch (error) { if (isCurrent()) feedback.textContent = errorMessage(error); }
+      }
+      const searchButton = button('Search local evidence', searchLocal);
+      searchButton.type = 'submit';
+      searchButton.className = 'ac-button';
+      searchForm.addEventListener('submit', searchLocal);
+      searchForm.append(queryInput, searchButton);
+      section.append(el('h3', heading), searchForm, feedback, list);
+      return section;
     }
 
     const graphButton = operation('Citation graph', async version => {
@@ -10741,7 +10795,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               evidence.replaceChildren(el('blockquote', passage.quote),
                 el('p', 'Page ' + passage.page_number + ' · UTF-8 bytes [' + passage.start_byte + ', ' + passage.end_byte + ')'),
                 el('p', 'PDF SHA-256 ' + passage.pdf.sha256), el('p', 'Passage SHA-256 ' + passage.quote_sha256),
-                operation('Ask Research Bot about passage', () => ask(paper, record, passage)));
+                operation('Ask Research Bot about passage', () => ask(paper, record, passage)),
+                el('p', 'Indexing this passage replaces the indexed claims for this citation.'),
+                operation('Index passage in local FTS5', async indexVersion => {
+                  const {pdf, page_number, start_byte, end_byte} = passage;
+                  const claim = {
+                    key: pdf.sha256 + ':' + page_number + ':' + start_byte + '-' + end_byte,
+                    text: passage.quote,
+                    locator: pdf.name + ' v' + pdf.version + ' p.' + page_number + ' [' + start_byte + ',' + end_byte + ')',
+                    source_sha256: passage.quote_sha256
+                  };
+                  await call('index_evidence', {papers: [{citation: record.doi || record.id, title: record.title, claims: [claim]}]});
+                  if (current(indexVersion)) status.textContent = 'Passage indexed in local evidence.';
+                }));
             }), evidence);
         }));
     }
@@ -10785,7 +10851,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (term.value.trim()) void search({provider: source.value, query: term.value.trim(), limit: 10, cursor: null});
     });
     form.append(source, term, submit);
-    root.replaceChildren(form, status, results, graphButton, details);
+    root.replaceChildren(form, status, results, graphButton, details, localEvidenceSection());
     return {dispose() { disposed = true; ++generation; forgetSearch(); root.replaceChildren(); }};
   }
   window.AthenaNativeLiteratureEvidence = Object.freeze({mount});

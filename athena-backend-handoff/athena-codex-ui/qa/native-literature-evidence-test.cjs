@@ -188,3 +188,80 @@ test('credentials, transport errors and late responses stay scoped to the active
   await tick();
   assert.equal(ui.root.childElementCount, 0);
 });
+
+test('index a verified passage, search ranked claims and draft with provenance while ignoring stale local searches', async () => {
+  let indexed, finish;
+  const record = {...row, id: 'provider-record-id'};
+  const source = {...pdf, name: 'study<mark>source</mark>.pdf'};
+  const digest = '0123456789abcdef'.repeat(4);
+  const text = 'Évaluation 🧪.\nHeld-out users.';
+  const start = Buffer.byteLength('Évaluation 🧪.\n');
+  const locator = source.name + ' v2 p.2 [' + start + ',' + (start + 8) + ')';
+  const claim = {key: source.sha256 + ':2:' + start + '-' + (start + 8), text: 'Held-out', locator, source_sha256: digest};
+  const secondClaim = {...claim, key: 'span-2', text: '<img src=x onerror=alert(1)>'};
+  const ui = mount((command, {literature: a}) => {
+    if (command === 'publication_pdf') return [37, 80, 68, 70];
+    assert.equal(command, 'paper_search');
+    switch (a.operation) {
+      case 'search': return ready(a.input, [record]);
+      case 'save_pdf_page': return transcript;
+      case 'evidence_viewer': return {paper, pdf: source, page_number: 2, text};
+      case 'source_passage': {
+        assert.deepEqual(a, {operation: 'source_passage', transcript, start_byte: start, end_byte: start + 8});
+        return {...a, pdf: source, page_number: 2, quote: claim.text, quote_sha256: digest};
+      }
+      case 'index_evidence':
+        [indexed] = a.papers;
+        return {indexed_papers: 1, indexed_claims: 1};
+      case 'search_evidence':
+        if (a.query === 'slow') return new Promise(resolve => { finish = () => resolve({hits: []}); });
+        return {hits: [
+          {...indexed, claim: indexed.claims[0], rank: -2.5},
+          {citation: 'other', title: 'Second hit', claim: secondClaim, rank: -0.25}
+        ]};
+      default: throw Error('Unexpected operation: ' + a.operation);
+    }
+  }, [source]);
+
+  ui.submit('accuracy');
+  await tick();
+  await ui.click(record.title);
+  ui.root.querySelector('[aria-label="Project PDF edition"]').firstElementChild.selected = true;
+  ui.root.querySelector('input[type=number]').value = '2';
+  await ui.click('Open PDF page text');
+  assert.equal(ui.findButton('Index passage in local FTS5'), undefined);
+  const selection = ui.root.querySelector('textarea');
+  selection.selectionStart = text.indexOf(claim.text);
+  selection.selectionEnd = selection.selectionStart + claim.text.length;
+  await ui.click('Show selected passage');
+  await ui.click('Index passage in local FTS5');
+  assert.deepEqual(ui.calls.at(-1).literature, {
+    operation: 'index_evidence', papers: [{citation: record.doi, title: record.title, claims: [claim]}]
+  });
+
+  const input = ui.root.querySelector('[aria-label="Search local evidence index"]');
+  const local = input.closest('section');
+  input.value = 'slow';
+  await ui.click('Search local evidence');
+  input.value = '  held-out  ';
+  await ui.click('Search local evidence');
+  assert.deepEqual(ui.calls.at(-1).literature, {operation: 'search_evidence', query: 'held-out', limit: 20});
+  finish();
+  await tick();
+  const hits = [...local.querySelectorAll('ol li')];
+  assert.equal(hits.length, 2);
+  const provenance = [record.title, record.doi, claim.key, claim.text, locator, digest, 'BM25 rank -2.5'];
+  for (const value of provenance) assert.ok(hits[0].textContent.includes(value), value);
+  assert.ok(hits[1].textContent.includes(secondClaim.text));
+  assert.equal(local.querySelector('em, mark, img'), null);
+  await ui.click('Ask Research Bot about claim');
+  for (const value of ['Project ' + projectId, ...provenance]) assert.ok(ui.prompts[0].includes(value), value);
+
+  input.value = 'slow';
+  await ui.click('Search local evidence');
+  ui.panel.dispose();
+  finish();
+  await tick();
+  assert.equal(ui.root.childElementCount, 0);
+  assert.equal(local.querySelector('[role=status]').textContent, 'Searching local evidence…');
+});
