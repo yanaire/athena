@@ -154,6 +154,25 @@ impl ScientificBlobStore {
         Ok(db)
     }
 
+    /// Immutable byte extent and media type used to plan bounded scientific windows.
+    pub fn metadata(&self, project: &str, sha: &str) -> Result<BlobRef> {
+        blob_metadata(&self.connect()?, project, sha)
+    }
+
+    /// Committed bytes in this project, including unregistered imports.
+    pub fn project_bytes(&self, project: &str) -> Result<u64> {
+        validate_id(project)?;
+        self.connect()?
+            .query_row(
+                "SELECT COALESCE(SUM(size),0) FROM scientific_blobs WHERE project=?1",
+                [project],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(sql_error)?
+            .try_into()
+            .map_err(|_| integrity())
+    }
+
     pub fn registry(&self) -> DatasetRegistry<'_> {
         DatasetRegistry(self)
     }
