@@ -1,5 +1,7 @@
 # Athena v0.2.0 Developer Preview release checklist
 
+For v0.2.1, v0.3.0 and v0.4.0, use the [Phase 3 real-device acceptance and release gates](release/phase3-real-device-acceptance.md).
+
 ## Completed candidate work
 
 - [x] **Phase 5.** Make Native Rust the default and sole desktop runtime. Remove the Pi SDK, legacy `runtime/`, `athena-node`, Photon WASM and `proxy-agent-negotiate`. Verify zero production npm dependencies and close CodeQL `rust/insecure-cookie` Alert #3 by deleting the legacy cookie path. [Cutover record](native-engine/m7-cutover.md)
