@@ -12,3 +12,4 @@ pub mod mission;
 pub mod scheduled_measurement;
 pub mod trial;
 pub mod writing;
+pub use athena_storage::fts_index;

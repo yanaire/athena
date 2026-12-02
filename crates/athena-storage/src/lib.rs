@@ -9,6 +9,7 @@ mod desktop;
 pub mod engineering;
 pub mod extensions;
 mod files;
+pub mod fts_index;
 pub mod http_mcp;
 pub mod knowledge;
 pub mod measurement;
