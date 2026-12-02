@@ -72,12 +72,18 @@ pub enum HostVerification {
     UnverifiedOnHost,
 }
 
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum BackendActivation {
+    DisabledByDefault,
+}
+
 #[derive(Debug)]
 pub struct PlatformDescriptor {
     pub accessibility: &'static str,
     pub capture: &'static str,
     pub targeting: &'static str,
     pub verification: HostVerification,
+    pub activation: BackendActivation,
 }
 
 impl Platform {
@@ -98,6 +104,7 @@ impl Platform {
             accessibility,
             capture,
             targeting,
+            activation: BackendActivation::DisabledByDefault,
             // Even building on the target OS does not constitute a native GUI test.
             verification: if cfg!(target_os = "linux") {
                 HostVerification::UnverifiedOnLinuxHost

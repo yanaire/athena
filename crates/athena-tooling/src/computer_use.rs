@@ -1,13 +1,19 @@
 //! Approval-gated, window-scoped computer use. This module supplies contracts and
 //! a runtime. It installs no native input hooks and opens no desktop connections.
+pub mod cad_fallback;
 mod contracts;
 mod control;
+pub mod macos;
+mod native;
 mod observation;
+mod probe;
+pub mod windows;
 
 pub use contracts::*;
 pub use control::{
     ActionContext, ApprovalGrant, ApprovalLevel, ControlState, EmergencyStop, OperatorControl,
 };
+pub use native::*;
 pub use observation::*;
 
 use serde::Serialize;
@@ -69,6 +75,11 @@ pub enum ComputerUseError {
     ScopeMismatch,
     InvalidCapture,
     InvalidInput,
+    StaleObservation,
+    ElementChanged,
+    GeometryChanged,
+    UnsupportedHost,
+    BackendDisabled,
     ApprovalRequired,
     ApprovalMismatch,
     HumanApprovalRequired,

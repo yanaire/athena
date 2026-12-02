@@ -29,6 +29,30 @@ impl ScreenshotRef {
         })
     }
 
+    /// A trusted native helper has already hashed the captured frame in-process.
+    pub(super) fn from_native_digest(
+        scope: AppWindowScope,
+        width: u32,
+        height: u32,
+        sha256: String,
+    ) -> Result<Self, ComputerUseError> {
+        if width == 0
+            || height == 0
+            || sha256.len() != 64
+            || !sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(ComputerUseError::InvalidCapture);
+        }
+        Ok(Self {
+            scope,
+            width,
+            height,
+            sha256,
+        })
+    }
+
     pub fn scope(&self) -> &AppWindowScope {
         &self.scope
     }
@@ -102,6 +126,10 @@ impl AccessibilityTree {
     pub fn entries(&self) -> &[TreeEntry] {
         &self.entries
     }
+    pub(super) fn mark_truncated(&mut self) {
+        self.truncated = true;
+    }
+
     pub fn truncated(&self) -> bool {
         self.truncated
     }
