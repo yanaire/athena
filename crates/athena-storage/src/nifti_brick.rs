@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const EDGE: usize = 32;
+pub(crate) const EDGE: usize = 32;
 const MAGIC: &[u8; 8] = b"ATHBRICK";
 const VERSION: u16 = 1;
 // Magic, version, edge, project hash, ASCII source SHA-256, original NIfTI header.
@@ -73,7 +73,7 @@ pub struct Header {
     pub intercept: f32,
     // World axis of each voxel axis, and sign of its direction cosine.
     axes: [usize; 3],
-    positive: [bool; 3],
+    pub(crate) positive: [bool; 3],
 }
 
 impl Header {
@@ -201,31 +201,74 @@ impl Header {
         dims
     }
 
+    pub(crate) fn storage_axes(&self, world: [usize; 3]) -> [usize; 3] {
+        world.map(|axis| self.axes.iter().position(|&a| a == axis).unwrap())
+    }
+
+    pub(crate) fn display_index(&self, axis: usize, i: usize) -> usize {
+        if self.positive[axis] {
+            i
+        } else {
+            self.dims[axis] - 1 - i
+        }
+    }
+
     fn required_len(&self) -> u64 {
         self.voxel_offset
             + self.dims.map(|n| n as u64).iter().product::<u64>() * self.datatype.bytes() as u64
     }
 
-    fn sample(&self, planes: &[u8], voxels: usize, i: usize) -> f32 {
-        let bytes2 = || [planes[i], planes[voxels + i]];
-        let bytes4 = || {
-            [
-                planes[i],
-                planes[voxels + i],
-                planes[2 * voxels + i],
-                planes[3 * voxels + i],
-            ]
-        };
-        let sample = match (self.datatype, self.little_endian) {
-            (Datatype::I16, true) => i16::from_le_bytes(bytes2()) as f32,
-            (Datatype::I16, false) => i16::from_be_bytes(bytes2()) as f32,
-            (Datatype::F32, true) => f32::from_le_bytes(bytes4()),
-            (Datatype::F32, false) => f32::from_be_bytes(bytes4()),
-        };
+    fn byte_planes<'a>(&self, data: &'a [u8], voxels: usize) -> BytePlanes<'a> {
+        // Order the lanes once, so both single samples and bulk rows use the
+        // same little-endian conversion regardless of the source byte order.
+        let lane = |n: usize| &data[n * voxels..(n + 1) * voxels];
+        match (self.datatype, self.little_endian) {
+            (Datatype::I16, true) => BytePlanes::I16([lane(0), lane(1)]),
+            (Datatype::I16, false) => BytePlanes::I16([lane(1), lane(0)]),
+            (Datatype::F32, true) => BytePlanes::F32([lane(0), lane(1), lane(2), lane(3)]),
+            (Datatype::F32, false) => BytePlanes::F32([lane(3), lane(2), lane(1), lane(0)]),
+        }
+    }
+
+    pub(crate) fn calibrate(&self, value: f32) -> f32 {
         if self.slope == 1. && self.intercept == 0. {
-            sample
+            value
         } else {
-            sample * self.slope + self.intercept
+            value * self.slope + self.intercept
+        }
+    }
+}
+
+pub(crate) enum BytePlanes<'a> {
+    I16([&'a [u8]; 2]),
+    F32([&'a [u8]; 4]),
+}
+
+impl BytePlanes<'_> {
+    fn sample(&self, i: usize) -> f32 {
+        match self {
+            Self::I16(lanes) => i16::from_le_bytes(lanes.map(|p| p[i])) as f32,
+            Self::F32(lanes) => f32::from_le_bytes(lanes.map(|p| p[i])),
+        }
+    }
+
+    /// Gather a contiguous row from byte-shuffled storage. Checking bounds for
+    /// each lane once allows the inner loop to vectorize.
+    pub(crate) fn read_row(&self, base: usize, row: &mut [f32]) {
+        let end = base + row.len();
+        match self {
+            Self::I16(lanes) => {
+                let [a, b] = lanes.map(|p| &p[base..end]);
+                for (i, dst) in row.iter_mut().enumerate() {
+                    *dst = i16::from_le_bytes([a[i], b[i]]) as f32;
+                }
+            }
+            Self::F32(lanes) => {
+                let [a, b, c, d] = lanes.map(|p| &p[base..end]);
+                for (i, dst) in row.iter_mut().enumerate() {
+                    *dst = f32::from_le_bytes([a[i], b[i], c[i], d[i]]);
+                }
+            }
         }
     }
 }
@@ -496,14 +539,16 @@ fn unpack<'a>(encoded: &'a [u8], size: usize, scratch: &'a mut Vec<u8>) -> Resul
     if !tail.is_empty() {
         return Err(integrity());
     }
-    scratch.clear();
-    scratch.reserve(size);
-    for &index in indices.as_chunks::<2>().0 {
-        scratch.extend_from_slice(
-            blocks
-                .get(u16::from_le_bytes(index) as usize)
-                .ok_or_else(integrity)?,
-        );
+    scratch.resize(size, 0);
+    for (dst, &index) in scratch
+        .as_chunks_mut::<32>()
+        .0
+        .iter_mut()
+        .zip(indices.as_chunks::<2>().0)
+    {
+        *dst = *blocks
+            .get(u16::from_le_bytes(index) as usize)
+            .ok_or_else(integrity)?;
     }
     Ok(scratch)
 }
@@ -597,7 +642,7 @@ pub fn build_with_helper(
                 .map_err(io_error)?;
         }
         Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
-            let mut existing = BrickVolume::open_with_helper(
+            let existing = BrickVolume::open_with_helper(
                 store,
                 project,
                 source,
@@ -607,7 +652,7 @@ pub fn build_with_helper(
             )?;
             let mut buf = Vec::new();
             for entry in &existing.entries {
-                entry.read(&mut existing.file, &mut buf)?;
+                existing.read_entry(entry, &mut buf)?;
             }
         }
         Err(e) => return Err(io_error(e.error)),
@@ -621,27 +666,41 @@ struct Entry {
     digest: [u8; 32],
 }
 
-impl Entry {
-    fn read(&self, file: &mut File, buf: &mut Vec<u8>) -> Result<()> {
-        buf.resize(self.len, 0);
-        file.seek(SeekFrom::Start(self.offset))
-            .and_then(|_| file.read_exact(buf))
-            .map_err(io_error)?;
-        if Sha256::digest(&*buf)[..] != self.digest {
-            return Err(integrity());
-        }
-        Ok(())
-    }
-}
-
 pub struct BrickVolume {
     file: File,
+    #[cfg(not(unix))]
+    cursor: std::sync::Mutex<()>,
     header: Header,
     layout: Layout,
     entries: Vec<Entry>,
 }
 
 impl BrickVolume {
+    fn read_entry(&self, entry: &Entry, buf: &mut Vec<u8>) -> Result<()> {
+        buf.resize(entry.len, 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            self.file
+                .read_exact_at(buf, entry.offset)
+                .map_err(io_error)?;
+        }
+        #[cfg(not(unix))]
+        {
+            // Serialize the seek/read pair on platforms using the shared
+            // file cursor. Hashing and decoding use each reader's own buffer.
+            let _guard = self.cursor.lock().unwrap_or_else(|e| e.into_inner());
+            let mut file = &self.file;
+            file.seek(SeekFrom::Start(entry.offset))
+                .and_then(|_| file.read_exact(buf))
+                .map_err(io_error)?;
+        }
+        if Sha256::digest(&*buf)[..] != entry.digest {
+            return Err(integrity());
+        }
+        Ok(())
+    }
+
     /// Pin the validated manifest in memory. Each slice re-reads and verifies the
     /// entire payload of every intersected brick against these immutable digests.
     pub fn open(
@@ -743,6 +802,8 @@ impl BrickVolume {
         }
         Ok(Self {
             file,
+            #[cfg(not(unix))]
+            cursor: std::sync::Mutex::new(()),
             header,
             layout,
             entries,
@@ -751,6 +812,38 @@ impl BrickVolume {
 
     pub fn header(&self) -> &Header {
         &self.header
+    }
+
+    /// Visit authenticated, unpacked byte planes in file order. Both I/O buffers
+    /// are sized once and reused even when a partial brick precedes a full one.
+    pub(crate) fn visit_bricks(
+        &self,
+        ranges: [std::ops::Range<usize>; 3],
+        mut visit: impl FnMut(&Header, [usize; 3], [usize; 3], BytePlanes<'_>),
+    ) -> Result<(usize, usize)> {
+        let capacity = self.layout.extent([0; 3]).iter().product::<usize>() * self.layout.elem;
+        let mut encoded = Vec::with_capacity(capacity);
+        let mut scratch = Vec::with_capacity(capacity);
+        let mut bricks_read = 0;
+        let mut bytes_read = 0;
+        let [xs, ys, zs] = ranges;
+        for z in zs {
+            for y in ys.clone() {
+                for x in xs.clone() {
+                    let brick = [x, y, z];
+                    let entry = &self.entries[self.layout.ordinal(brick)];
+                    self.read_entry(entry, &mut encoded)?;
+                    let extent = self.layout.extent(brick);
+                    let voxels = extent.iter().product::<usize>();
+                    let data = unpack(&encoded, voxels * self.layout.elem, &mut scratch)?;
+                    let planes = self.header.byte_planes(data, voxels);
+                    visit(&self.header, brick.map(|b| b * EDGE), extent, planes);
+                    bricks_read += 1;
+                    bytes_read += entry.len;
+                }
+            }
+        }
+        Ok((bricks_read, bytes_read))
     }
 
     /// R across, A down, index toward S.
@@ -768,48 +861,27 @@ impl BrickVolume {
 
     fn slice(&mut self, axes: [usize; 3], index: usize) -> Result<Slice> {
         let h = &self.header;
-        let [u, v, fixed] = axes.map(|world| h.axes.iter().position(|&a| a == world).unwrap());
+        let [u, v, fixed] = h.storage_axes(axes);
         if index >= h.dims[fixed] {
             return Err(invalid("Slice index out of bounds."));
         }
-        let display = |axis: usize, i| {
-            if h.positive[axis] {
-                i
-            } else {
-                h.dims[axis] - 1 - i
-            }
-        };
-        let fixed_index = display(fixed, index);
+        let fixed_index = h.display_index(fixed, index);
         let (width, height) = (h.dims[u], h.dims[v]);
         let mut pixels = vec![0.; width * height];
-        let mut encoded = Vec::new();
-        let mut scratch = Vec::new();
-        let mut bricks_read = 0;
-        let mut bytes_read = 0;
-        let mut brick = [0; 3];
-        brick[fixed] = fixed_index / EDGE;
-        for bv in 0..self.layout.grid[v] {
-            brick[v] = bv;
-            for bu in 0..self.layout.grid[u] {
-                brick[u] = bu;
-                let entry = &self.entries[self.layout.ordinal(brick)];
-                entry.read(&mut self.file, &mut encoded)?;
-                bricks_read += 1;
-                bytes_read += encoded.len();
-                let extent = self.layout.extent(brick);
-                let voxels = extent.iter().product::<usize>();
-                let planes = unpack(&encoded, voxels * self.layout.elem, &mut scratch)?;
+        let mut ranges = self.layout.grid.map(|n| 0..n);
+        ranges[fixed] = fixed_index / EDGE..fixed_index / EDGE + 1;
+        let (bricks_read, bytes_read) =
+            self.visit_bricks(ranges, |h, origin, extent, planes| {
                 let stride = [1, extent[0], extent[0] * extent[1]];
                 for j in 0..extent[v] {
                     let base = (fixed_index % EDGE) * stride[fixed] + j * stride[v];
-                    let row = display(v, bv * EDGE + j) * width;
+                    let row = h.display_index(v, origin[v] + j) * width;
                     for i in 0..extent[u] {
-                        pixels[row + display(u, bu * EDGE + i)] =
-                            h.sample(planes, voxels, base + i * stride[u]);
+                        pixels[row + h.display_index(u, origin[u] + i)] =
+                            h.calibrate(planes.sample(base + i * stride[u]));
                     }
                 }
-            }
-        }
+            })?;
         let mut min = f32::INFINITY;
         let mut max = f32::NEG_INFINITY;
         for &p in &pixels {
