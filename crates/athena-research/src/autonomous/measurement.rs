@@ -1,20 +1,8 @@
-//! Fixed ideal-RC response sweep, using the same bounded native launcher as
-//! engineering tools. Only validated numeric component values reach the process.
+//! Fixed, 17-point ideal-RC power response sweep.
 use super::*;
-use athena_runtime::engineering::{policy::ResourceLimits, process};
 use athena_storage::{publication::Publication, DesktopStore};
 use serde_json::json;
-use std::path::Path;
-
-const SWEEP: &str = r#"BEGIN {
-    tau = (2 * atan2(0, -1)) * (r * c)
-    print "frequency_hz,power_gain"
-    for (i = -8; i <= 8; i++) {
-        frequency = (1/tau) * 2^i
-        x = tau * frequency
-        printf "%.17g,%.17g\n", frequency, 1/(1 + x*x)
-    }
-}"#;
+use std::fmt::Write;
 
 pub(super) struct RcSweep<'a> {
     pub store: &'a DesktopStore,
@@ -54,41 +42,31 @@ impl RcCutoffTool for RcSweep<'_> {
         candidate: &str,
         cancel: &CancellationToken,
     ) -> Result<f64> {
-        let work =
-            tempfile::tempdir().map_err(|_| invalid("Cannot open the RC tool workspace."))?;
-        let resistance = format!("r={:.17e}", parameters.resistance_ohm);
-        let capacitance = format!("c={:.17e}", parameters.capacitance_f);
-        let output = process::execute(
-            "ideal-rc-response",
-            Path::new("/usr/bin/awk"),
-            &["-v", &resistance, "-v", &capacitance, SWEEP],
-            work.path(),
-            ResourceLimits {
-                timeout: Duration::from_secs(5),
-                max_stream_bytes: 4096,
-            },
-            cancel,
-        )
-        .await?;
-        if cancel.is_cancelled() || output.receipt.cancelled {
-            return Err(cancelled());
+        let tau = std::f64::consts::TAU * (parameters.resistance_ohm * parameters.capacitance_f);
+        let mut trace = String::from("frequency_hz,power_gain\n");
+        for octave in -8..=8 {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            let hz = tau.recip() * 2.0_f64.powi(octave);
+            let x = tau * hz;
+            let gain = 1.0 / (1.0 + x * x);
+            writeln!(trace, "{hz:.17e},{gain:.17e}").expect("writing to a String");
         }
-        if output.receipt.exit_code != Some(0)
-            || !output.receipt.streams_complete
-            || output.receipt.timed_out
-        {
-            return Err(invalid("The native RC measurement did not complete."));
-        }
-        let trace =
-            std::str::from_utf8(&output.stdout).map_err(|_| invalid("Invalid tool output."))?;
-        let cutoff = half_power(trace)?;
+        let cutoff = half_power(&trace)?;
         let bytes = serde_json::to_vec(&json!({
             "method": "Ideal RC half-power frequency sweep", "parameters": parameters,
             "candidate_sha256": candidate, "cutoff_hz": cutoff, "trace_csv": trace,
-            "execution": output.receipt,
+            "execution": {
+                "tool_id": "ideal-rc-response", "evaluator": "native",
+                "trace_sha256": format!("{:x}", Sha256::digest(trace.as_bytes())),
+            },
         }))
         .map_err(|_| invalid("Cannot encode RC receipt."))?;
         let name = self.scope.measurement_name(candidate);
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
         if !self.store.publish_initial_unless(
             &self.scope.project,
             Publication {

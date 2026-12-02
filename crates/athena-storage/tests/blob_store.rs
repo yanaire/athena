@@ -75,6 +75,10 @@ fn peak_kib() -> u64 {
 }
 
 #[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "run in --release for full 128 MiB / 1 GiB benchmark"
+)]
 fn real_gib_stream_import_ranges_and_verification() {
     let (_dir, store) = fresh(StoreQuota::default());
     #[cfg(target_os = "linux")]

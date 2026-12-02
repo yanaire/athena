@@ -21,6 +21,7 @@
   const attachments = new Map();
   let connecting = false, changing = false, listing = false, listening = false, modelRequest = 0;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
+  let literaturePanel = null;
   let browserReturnTab = 'tools';
   let renderFrame = 0, pollTimer = 0, teamSignature = '', navSignature = '', busySignature = '';
   const pendingIcons = { querySelectorAll: selector => qa(selector + ':not(svg)') };
@@ -541,6 +542,7 @@
   }
 
   function openEditor(title, elements, action, save, closeOnSave = true, requireOperator = false) {
+    disposeLiterature();
     const error = node('p', '', 'ac-project-empty');
     error.setAttribute('role', 'alert');
     const primary = q('#ac-dialog-primary');
@@ -674,11 +676,43 @@
     void read();
   }
 
+  function disposeLiterature() {
+    literaturePanel?.dispose();
+    literaturePanel = null;
+  }
+
+  function openLiteratureEvidence(projectId) {
+    const scope = binding;
+    const panel = node('section', '', 'ac-literature-evidence');
+    openEditor('Workspace Evidence', [panel], '', () => false);
+    q('#ac-dialog-primary').hidden = true;
+    literaturePanel = window.AthenaNativeLiteratureEvidence.mount(panel, {
+      projectId, invoke, getEditions: results.getEntries,
+      openEdition(receipt) { closeDialog(); results.openEdition(receipt); },
+      askBot(prompt) {
+        if (!scope || binding !== scope || scope.archive || project?.id !== projectId || isBlocked() || runActive(latest())) {
+          throw new Error('Open an idle conversation in this project to ask Research Bot.');
+        }
+        const bot = botProfile(scope.directBot || 'paper-explorer');
+        if (!capabilities().bot_direct || !bot?.enabled) throw new Error('Enable the research bot for this conversation.');
+        team.setMode('single');
+        team.selectBot(bot.id);
+        if (routeBot()?.id !== bot.id) throw new Error('Select the research bot in the conversation and try again.');
+        const draft = composer.getValue();
+        closeDialog();
+        composer.setValue(draft ? draft + '\n\n' + prompt : prompt);
+        composer.focus();
+      }
+    });
+    panel.querySelector('input[type="search"]').focus();
+  }
+
   function openPaperDiscovery() {
     if (isBlocked() || !project || capabilities().paperDiscovery !== true) return;
     const projectId = project.id;
     dialogOpener = document.activeElement;
     if (root.clientWidth <= 600) toggleSidebar(false);
+    if (capabilities().literatureEvidence) return openLiteratureEvidence(projectId);
     const providers = new Map([['crossref', 'Crossref'], ['pubmed', 'PubMed'], ['europe-pmc', 'Europe PMC'], ['arxiv','arXiv']]);
     const source = node('select', '', 'ac-select');
     source.id = 'ac-native-paper-index';
@@ -788,6 +822,7 @@
 
   function closeDialog() {
     if (changing) return;
+    disposeLiterature();
     dialog.hidden = true;
     syncOverlay();
     if (dialogOpener?.isConnected && dialogOpener.getClientRects().length) dialogOpener.focus();
@@ -1215,6 +1250,11 @@
     const changedProject = nextProject?.id !== project?.id;
     if (changedProject) { bots = []; botsError = ''; botRequest++; }
     if (nextProject?.id !== project?.id || nextSession?.id !== previous?.sessionId) {
+      if (literaturePanel) {
+        disposeLiterature();
+        dialog.hidden = true;
+        syncOverlay();
+      }
       if (previous) drafts.set(previous.sessionId, composer.captureDraft());
       clearTimeout(pollTimer);
       pollTimer = 0;

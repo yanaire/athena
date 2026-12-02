@@ -9,7 +9,7 @@ use athena_core::{
 use athena_research::autonomous::*;
 use athena_runtime::{
     engineering::{
-        policy::{ExecutionPolicy, Platform, ResourceLimits, WorkerPolicy},
+        policy::{ExecutionPolicy, ResourceLimits},
         process::{execute, ProcessOutput},
     },
     CancellationToken,
@@ -39,14 +39,10 @@ impl NativeWorker {
     fn new() -> Self {
         Self {
             work: tempdir().unwrap(),
-            policy: ExecutionPolicy::for_platform(
-                Platform::host(),
-                WorkerPolicy::Native,
-                ResourceLimits {
-                    timeout: Duration::from_secs(5),
-                    max_stream_bytes: 4096,
-                },
-            ),
+            policy: ExecutionPolicy::for_native_host(ResourceLimits {
+                timeout: Duration::from_secs(5),
+                max_stream_bytes: 4096,
+            }),
         }
     }
 

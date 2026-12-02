@@ -30,7 +30,7 @@ pub(super) struct Installed {
 pub(super) fn supported() -> bool {
     (cfg!(target_os = "linux")
         && Path::new("/usr/bin/prlimit").is_file()
-        && Path::new("/usr/bin/bwrap").is_file())
+        && process::bubblewrap_available())
         || (cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").is_file())
 }
 

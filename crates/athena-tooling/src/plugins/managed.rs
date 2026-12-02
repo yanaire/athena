@@ -86,7 +86,7 @@ fn error(code: &'static str, message: &str) -> EngineError {
 
 pub(super) fn supported() -> bool {
     matches!(std::env::consts::ARCH, "x86_64" | "aarch64")
-        && (cfg!(target_os = "linux") && Path::new("/usr/bin/bwrap").is_file()
+        && (cfg!(target_os = "linux") && process::bubblewrap_available()
             || cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").is_file())
 }
 

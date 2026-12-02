@@ -3,7 +3,7 @@
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix {
     use athena_tooling::plugins::{
-        policy::{ExecutionPolicy, Platform, ResourceLimits, WorkerPolicy},
+        policy::{ExecutionPolicy, PolicyVerification, ResourceLimits},
         process::{execute, execute_pinned},
         sha256,
     };
@@ -22,12 +22,57 @@ mod unix {
         let root = tempfile::tempdir().unwrap();
         let work = root.path().join("work");
         fs::create_dir(&work).unwrap();
+        #[cfg(target_os = "linux")]
+        {
+            // Independently exercise the required namespaces before testing the boundary.
+            let probe = std::process::Command::new("/usr/bin/bwrap")
+                .args([
+                    "--unshare-user",
+                    "--disable-userns",
+                    "--unshare-pid",
+                    "--ro-bind",
+                    "/",
+                    "/",
+                    "--dev",
+                    "/dev",
+                    "--proc",
+                    "/proc",
+                    "--bind",
+                ])
+                .arg(&work)
+                .arg(&work)
+                .args(["--", "/bin/true"])
+                .output();
+            if !probe.is_ok_and(|out| out.status.success()) {
+                let out = execute(
+                    "probe",
+                    Path::new("/bin/true"),
+                    &[],
+                    &work,
+                    limits(4000),
+                    &CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(out.receipt.exit_code, Some(0));
+                assert_eq!(
+                    out.receipt.isolation_verification,
+                    PolicyVerification::UnverifiedByHostOS
+                );
+                eprintln!("Skipping the filesystem boundary check: bubblewrap is unavailable on this host.");
+                return;
+            }
+        }
         fs::write(root.path().join("guard"), b"original").unwrap();
         std::os::unix::fs::symlink(root.path(), work.join("link")).unwrap();
         let output = execute("write", Path::new("/bin/sh"),
             &["-c", "echo ok > allowed && ! (echo forbidden > link/guard) && ! (echo forbidden > ../new)"],
             &work, limits(4000), &CancellationToken::new()).await.unwrap();
         assert_eq!(output.receipt.exit_code, Some(0));
+        assert_eq!(
+            output.receipt.isolation_verification,
+            PolicyVerification::Verified
+        );
         assert_eq!(fs::read(work.join("allowed")).unwrap(), b"ok\n");
         assert_eq!(fs::read(root.path().join("guard")).unwrap(), b"original");
         assert!(!root.path().join("new").exists());
@@ -209,8 +254,7 @@ with open("live", "w") as witness:
     #[tokio::test]
     async fn changed_policy_pin_and_unbounded_limits_rejected_before_spawn() {
         let work = tempfile::tempdir().unwrap();
-        let mut policy =
-            ExecutionPolicy::for_platform(Platform::host(), WorkerPolicy::Native, limits(3000));
+        let mut policy = ExecutionPolicy::for_native_host(limits(3000));
         let pin = policy.hash();
         policy.limits.max_stream_bytes += 1;
         let cancel = CancellationToken::new();

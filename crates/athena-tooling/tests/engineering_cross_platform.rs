@@ -92,7 +92,7 @@ async fn invalid_managed_installation_cannot_be_ready() {
 mod unix {
     use super::*;
     use athena_tooling::plugins::{
-        policy::{ExecutionPolicy, ResourceLimits, WorkerPolicy},
+        policy::{ExecutionPolicy, FilesystemPolicy, ResourceLimits},
         process::execute,
         InstallSource,
     };
@@ -134,13 +134,15 @@ mod unix {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert_eq!(r.stderr_sha256, athena_tooling::plugins::sha256(&[0, 255]));
-        let policy =
-            ExecutionPolicy::for_platform(Platform::host(), WorkerPolicy::Native, limits(3000));
+        let policy = ExecutionPolicy::for_native_host(limits(3000));
         assert_eq!(r.policy_hash, policy.hash());
         assert_eq!(r.isolation_level, policy.isolation);
-        if cfg!(target_os = "linux") {
-            assert_eq!(r.isolation_verification, PolicyVerification::Verified);
-        }
+        let expected = if policy.filesystem == FilesystemPolicy::HostPermissions {
+            PolicyVerification::UnverifiedByHostOS
+        } else {
+            PolicyVerification::Verified
+        };
+        assert_eq!(r.isolation_verification, expected);
     }
 
     #[tokio::test]

@@ -5,6 +5,7 @@ use athena_core::EngineError;
 use athena_research::{
     citations,
     discovery::{self, Credentials},
+    intelligence::live::{self, LiveClient, PageQuery, PaperRef, PdfPage},
     trial,
 };
 use athena_storage::{publication::Receipt, DesktopStore};
@@ -12,13 +13,150 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
+/// Additional literature operations share the registered desktop command. Legacy
+/// callers can continue passing only projectId, source and query.
+#[derive(Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum LiteratureAction {
+    Search {
+        input: PageQuery,
+        request_id: String,
+    },
+    Cancel {
+        request_id: String,
+    },
+    PaperDetails {
+        paper: PaperRef,
+    },
+    OaStatus {
+        paper: PaperRef,
+    },
+    CitationGraph {
+        editions: Vec<Receipt>,
+    },
+    SavePdfPage {
+        page: PdfPage,
+    },
+    EvidenceViewer {
+        transcript: Receipt,
+    },
+    SourcePassage {
+        transcript: Receipt,
+        start_byte: usize,
+        end_byte: usize,
+    },
+    ExportCitation {
+        paper: PaperRef,
+    },
+    AddToProject {
+        paper: PaperRef,
+    },
+}
+
+type RequestKey = (String, String);
+static SEARCHES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::BTreeMap<RequestKey, athena_runtime::CancellationToken>>,
+> = std::sync::LazyLock::new(Default::default);
+
+struct ActiveSearch(RequestKey);
+impl Drop for ActiveSearch {
+    fn drop(&mut self) {
+        if let Ok(mut active) = SEARCHES.lock() {
+            active.remove(&self.0);
+        }
+    }
+}
+
+async fn literature_action(
+    store: &DesktopStore,
+    project: &str,
+    action: LiteratureAction,
+) -> Result<Value> {
+    use LiteratureAction::*;
+    selected_project(store, project)?;
+    let busy = || {
+        EngineError::new(
+            "request_unavailable",
+            "Literature request registry is unavailable.",
+        )
+    };
+    let value = match action {
+        Search { input, request_id } => {
+            if uuid::Uuid::parse_str(&request_id).is_err() {
+                return Err(EngineError::new(
+                    "invalid_request",
+                    "Supply a unique search request ID.",
+                ));
+            }
+            let client = LiveClient::new(&athena_core::network::NetworkPolicy::from_env()?)?;
+            let token = athena_runtime::CancellationToken::new();
+            let key = (project.to_owned(), request_id);
+            {
+                let mut active = SEARCHES.lock().map_err(|_| busy())?;
+                if active.contains_key(&key) {
+                    return Err(EngineError::new(
+                        "duplicate_request",
+                        "This search request is already active.",
+                    ));
+                }
+                active.insert(key.clone(), token.clone());
+            }
+            let _guard = ActiveSearch(key);
+            let result = client
+                .search(
+                    store,
+                    project,
+                    &input,
+                    &live::Credentials::from_env(),
+                    &token,
+                )
+                .await?;
+            selected_project(store, project)?;
+            json!(result)
+        }
+        Cancel { request_id } => {
+            let active = SEARCHES.lock().map_err(|_| busy())?;
+            let token = active.get(&(project.to_owned(), request_id));
+            if let Some(token) = token {
+                token.cancel();
+            }
+            json!({"cancelled": token.is_some()})
+        }
+        PaperDetails { paper } => json!(live::paper_details(store, project, &paper)?),
+        OaStatus { paper } => live::oa_status(store, project, &paper)?,
+        CitationGraph { editions } => live::citation_graph(store, project, &editions)?,
+        SavePdfPage { page } => json!(live::save_pdf_page(store, project, &page)?),
+        EvidenceViewer { transcript } => json!(live::evidence_viewer(store, project, &transcript)?),
+        SourcePassage {
+            transcript,
+            start_byte,
+            end_byte,
+        } => json!(live::source_passage(
+            store,
+            project,
+            &transcript,
+            start_byte,
+            end_byte
+        )?),
+        ExportCitation { paper } => json!(live::export_citation(store, project, &paper)?),
+        AddToProject { paper } => json!(live::add_to_project(store, project, &paper)?),
+    };
+    Ok(value)
+}
+
 #[tauri::command]
 pub(crate) async fn native_paper_search(
     app: AppHandle,
     project_id: String,
-    source: String,
-    query: String,
+    source: Option<String>,
+    query: Option<String>,
+    literature: Option<LiteratureAction>,
 ) -> Result<Value> {
+    if let Some(action) = literature {
+        return literature_action(&host(&app)?.store, &project_id, action).await;
+    }
+    let source = source.unwrap_or_default();
+    let query = query.unwrap_or_default();
     if !matches!(
         source.as_str(),
         "crossref" | "pubmed" | "europe-pmc" | "arxiv"

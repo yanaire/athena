@@ -112,6 +112,27 @@ pub(super) fn linux_command(program: &Path, work: &Path) -> Result<Command, Engi
     Ok(child)
 }
 
+/// An installed bubblewrap may still be unable to create the required namespaces.
+pub(super) fn bubblewrap_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        if !Path::new("/usr/bin/bwrap").is_file() {
+            return false;
+        }
+        let Ok(work) = tempfile::tempdir() else {
+            return false;
+        };
+        linux_command(Path::new("/bin/true"), work.path()).is_ok_and(|probe| {
+            probe
+                .into_std()
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+    })
+}
+
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod windows;
@@ -346,10 +367,16 @@ pub(super) async fn run_tool(
         platform: policy.platform,
         isolation_level: policy.isolation,
         isolation_verification: if output.spawned
+            && policy.platform == Platform::Linux
+            && policy.filesystem == FilesystemPolicy::HostPermissions
+        {
+            PolicyVerification::UnverifiedByHostOS
+        } else if output.spawned
             && matches!(
                 policy.isolation,
                 PlatformIsolation::ProcessGroup | PlatformIsolation::SeatbeltAndProcessGroup
-            ) {
+            )
+        {
             PolicyVerification::Verified
         } else {
             policy.platform.declaration_status()
@@ -392,7 +419,7 @@ pub async fn execute(
     limits: ResourceLimits,
     cancel: &CancellationToken,
 ) -> Result<ProcessOutput, EngineError> {
-    let policy = ExecutionPolicy::for_platform(Platform::host(), WorkerPolicy::Native, limits);
+    let policy = ExecutionPolicy::for_native_host(limits);
     execute_pinned(
         tool_id,
         program,
@@ -418,8 +445,7 @@ pub async fn execute_pinned(
 ) -> Result<ProcessOutput, EngineError> {
     let platform = Platform::host();
     validate_limits(policy.limits)?;
-    if policy != &ExecutionPolicy::for_platform(platform, WorkerPolicy::Native, policy.limits)
-        || policy.hash() != expected_hash
+    if policy != &ExecutionPolicy::for_native_host(policy.limits) || policy.hash() != expected_hash
     {
         return Err(EngineError::new(
             "engineering_policy_changed",
@@ -433,8 +459,17 @@ pub async fn execute_pinned(
         ));
     }
     let work = work.canonicalize().map_err(io_error)?;
+    if work.parent().is_none() || !work.is_dir() {
+        return Err(EngineError::new(
+            "engineering_invalid_request",
+            "A staging directory is required.",
+        ));
+    }
     let mut child = match platform {
         Platform::MacOs => macos_command(program, &work)?,
+        Platform::Linux if policy.filesystem == FilesystemPolicy::HostPermissions => {
+            command(program, &work)
+        }
         Platform::Linux => linux_command(program, &work)?,
         #[cfg(windows)]
         Platform::Windows => windows::launcher(program, &work)?,

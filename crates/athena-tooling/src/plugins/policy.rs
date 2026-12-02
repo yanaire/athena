@@ -75,6 +75,15 @@ impl ExecutionPolicy {
         }
     }
 
+    /// Pin the filesystem policy the trusted native launcher can enforce here.
+    pub fn for_native_host(limits: ResourceLimits) -> Self {
+        let mut policy = Self::for_platform(Platform::host(), WorkerPolicy::Native, limits);
+        if policy.platform == Platform::Linux && !super::process::bubblewrap_available() {
+            policy.filesystem = FilesystemPolicy::HostPermissions;
+        }
+        policy
+    }
+
     /// Identifies the launcher rules and limits, independently of ephemeral work paths.
     pub fn hash(&self) -> String {
         crate::digest(&serde_json::to_vec(&(2, self)).expect("serializable launcher policy"))

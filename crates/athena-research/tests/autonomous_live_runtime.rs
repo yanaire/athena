@@ -237,11 +237,10 @@ async fn routed_rounds_use_sweep_receipts_and_resume_from_disk() {
         let artifact: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(artifact["candidate_sha256"], entries[candidate].sha256);
         assert_eq!(artifact["execution"]["tool_id"], "ideal-rc-response");
-        assert_eq!(artifact["execution"]["exit_code"], 0);
-        assert_eq!(artifact["execution"]["streams_complete"], true);
+        assert_eq!(artifact["execution"]["evaluator"], "native");
         let trace = artifact["trace_csv"].as_str().unwrap();
         assert_eq!(
-            artifact["execution"]["stdout_sha256"],
+            artifact["execution"]["trace_sha256"],
             format!("{:x}", Sha256::digest(trace))
         );
         assert_eq!(trace.lines().count(), 18);

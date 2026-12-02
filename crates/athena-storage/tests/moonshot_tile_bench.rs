@@ -3,8 +3,9 @@ use athena_storage::{
     signal_tile::{self, extrema, SampleFormat, Viewport},
     BlobRef, ScientificBlobStore, StoreQuota,
 };
+#[cfg(target_os = "linux")]
+use std::fs;
 use std::{
-    fs,
     io::{self, Read, Write},
     ops::Range,
     process::Command,
@@ -223,6 +224,10 @@ fn measure(format: SampleFormat) {
 }
 
 #[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "run in --release for full 128 MiB / 1 GiB benchmark"
+)]
 fn full_recording() {
     // Separate fresh processes isolate each RSS high-water measurement from
     // the test harness's other fixtures and from the previous format.
@@ -233,7 +238,12 @@ fn full_recording() {
         _ => {
             for name in ["i16", "f32"] {
                 assert!(Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", "full_recording", "--nocapture"])
+                    .args([
+                        "--exact",
+                        "full_recording",
+                        "--include-ignored",
+                        "--nocapture"
+                    ])
                     .env(MODE, name)
                     .status()
                     .unwrap()
