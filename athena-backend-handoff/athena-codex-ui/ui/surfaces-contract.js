@@ -382,6 +382,7 @@
     const versionNum = Number(String(pubRef?.version || '1').replace(/^v/i, ''));
     return Object.freeze({
       projectId: String(pubRef?.projectId || 'default'),
+      ...(pubRef?.kind === 'artifact_ref' ? { blobRef: pubRef.blobRef, datasetId: pubRef.artifactId, signal: pubRef.signal } : {}),
       artifactName: String(pubRef?.name || 'artifact'),
       artifactVersion: Number.isSafeInteger(versionNum) && versionNum > 0 ? versionNum : 1,
       artifactSha256: validSha256(pubRef?.sha256) ? pubRef.sha256 : null,
@@ -506,7 +507,78 @@
     });
   }
 
+  const scientificSurfaces = Object.freeze({
+    large_csv: Object.freeze({ surfaceKind: 'data_table', status: 'available' }),
+    biomedical_signal: Object.freeze({ surfaceKind: 'scientific_signal', status: 'available' }),
+    nifti_2d: Object.freeze({ surfaceKind: 'medical_imaging', status: 'deferred' })
+  });
+  const scientificViews = Object.freeze(['inline_chat', 'results', 'expanded_workspace', 'research_inspector']);
+  const rangeBytes = 256 * 1024;
+
+  // The registry version pins a dataset edition. The nested blob version pins immutable bytes.
+  function createBlobRef(blob, projectId) {
+    if (!blob || typeof projectId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(projectId)
+        || blob.project_id !== projectId || !validSha256(blob.sha256) || blob.version !== 1
+        || !Number.isSafeInteger(blob.size_bytes) || blob.size_bytes < 0
+        || typeof blob.media_type !== 'string' || !blob.media_type) {
+      throw new TypeError('Invalid blob reference for this project.');
+    }
+    return Object.freeze({ kind: 'blob_ref', project_id: projectId, sha256: blob.sha256,
+      size_bytes: blob.size_bytes, media_type: blob.media_type, version: 1, created_at: blob.created_at });
+  }
+
+  function createArtifactRef(entry, projectId, viewer, signal) {
+    const descriptor = Object.hasOwn(scientificSurfaces, viewer) && scientificSurfaces[viewer];
+    const blob = createBlobRef(entry?.blob, projectId);
+    if (!descriptor || typeof entry.dataset_id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(entry.dataset_id)
+        || !Number.isSafeInteger(entry.version) || entry.version < 1) throw new TypeError('Invalid dataset edition.');
+    let recording = null;
+    if (viewer === 'biomedical_signal') {
+      const names = signal?.channels;
+      if (!['ECG', 'EEG', 'EMG', 'EDA'].includes(signal?.modality) || signal.encoding !== 'float32le-interleaved'
+          || !Number.isFinite(signal.samplingHz) || signal.samplingHz <= 0 || !Array.isArray(names)
+          || !names.length || names.length > 64 || new Set(names).size !== names.length
+          || !names.every(n => typeof n === 'string' && n.trim() && n.length <= 128)
+          || !blob.size_bytes || blob.size_bytes % (4 * names.length)
+          || !Number.isFinite(blob.size_bytes / (4 * names.length * signal.samplingHz))) {
+        throw new TypeError('Invalid interleaved Float32 recording metadata.');
+      }
+      recording = Object.freeze({ modality: signal.modality, encoding: signal.encoding,
+        samplingHz: signal.samplingHz, channels: Object.freeze([...names]) });
+    }
+    return Object.freeze({ kind: 'artifact_ref', artifactId: entry.dataset_id, name: entry.dataset_id,
+      projectId, version: entry.version, sha256: blob.sha256, bytes: blob.size_bytes, mediaType: blob.media_type,
+      resultKind: descriptor.surfaceKind, viewer, signal: recording, blobRef: blob,
+      dataVersionKey: ['blob', projectId, entry.dataset_id, entry.version, blob.sha256].join(':') });
+  }
+
+  function scientificView(ref, view, projectId) {
+    if (!scientificViews.includes(view) || ref?.kind !== 'artifact_ref' || ref.projectId !== projectId
+        || ref.blobRef.project_id !== projectId || ref.sha256 !== ref.blobRef.sha256) {
+      throw new TypeError('Artifact reference outside the active project or view.');
+    }
+    return Object.freeze({ view, artifactRef: ref, blobRef: ref.blobRef });
+  }
+
+  function openScientificSource(ref, options) {
+    const check = () => scientificView(ref, options.view, options.getProjectId());
+    check();
+    const invoke = options.invoke || window.__TAURI__?.core.invoke;
+    return async (offset, length) => {
+      check();
+      if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length)
+          || length < 1 || length > rangeBytes || offset > ref.bytes - length) throw new RangeError('Invalid blob range.');
+      const result = await invoke('native_blob_read_range', { projectId: ref.projectId, sha256: ref.sha256, offset, length });
+      check();
+      const bytes = ArrayBuffer.isView(result) ? new Uint8Array(result.buffer, result.byteOffset, result.byteLength)
+        : result instanceof ArrayBuffer ? new Uint8Array(result) : null;
+      if (bytes?.length !== length) throw new TypeError('Incomplete binary blob range.');
+      return bytes;
+    };
+  }
+
   window.AthenaSurfaceContract = Object.freeze({
+    scientificSurfaces, scientificViews, rangeBytes, createBlobRef, createArtifactRef, scientificView, openScientificSource,
     INLINE_PUBLICATION_MAX_BYTES,
     INLINE_PUBLICATION_MEDIA_TYPES,
     ENGINEERING_SURFACE_KINDS,
