@@ -14,6 +14,7 @@ pub mod http_mcp;
 pub mod knowledge;
 pub mod measurement;
 pub mod migration;
+pub mod nifti_brick;
 pub mod providers;
 pub mod publication;
 pub mod reminder;
