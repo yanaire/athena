@@ -129,15 +129,14 @@ mod unix {
         // The grandchild alone holds the lock. Close its pipes so EOF from the
         // launcher cannot be mistaken for proof of grandchild termination.
         let script = r#"
-            /usr/bin/python3 -I -c '
-import fcntl, os, time
-with open("live", "w") as witness:
-    fcntl.flock(witness, fcntl.LOCK_EX)
-    print("locked", flush=True)
-    os.close(1)
-    os.close(2)
-    time.sleep(60)
-' &
+            /usr/bin/perl -MFcntl=:flock -e '
+                open my $witness, ">", "live" or die "open live: $!";
+                flock($witness, LOCK_EX) or die "flock live: $!";
+                print "locked\n";
+                close STDOUT or die "close stdout: $!";
+                close STDERR or die "close stderr: $!";
+                sleep 60;
+            ' &
             wait
         "#;
         let run = execute(

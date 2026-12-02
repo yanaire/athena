@@ -131,7 +131,6 @@ fn router(provider: &LabProvider) -> ProviderRouter<'_> {
     router
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn routed_rounds_use_sweep_receipts_and_resume_from_disk() {
     let (_dir, path, store) = workspace();
