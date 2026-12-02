@@ -37,7 +37,7 @@ fn failure() -> EngineError {
     )
 }
 
-fn installation() -> Option<(&'static str, &'static str)> {
+pub(crate) fn installation() -> Option<(&'static str, &'static str)> {
     // Only a system installation is eligible. Neither the renderer nor a model
     // can select an interpreter, add a Python search path, or supply a script.
     let locations = [

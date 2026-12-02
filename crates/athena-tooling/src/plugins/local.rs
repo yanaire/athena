@@ -1,8 +1,9 @@
 //! Registration and bounded launching of approved, identified local binaries.
-use super::{managed, process, read_local_file, Execution, Outcome};
-use crate::{digest, io_error};
+use super::policy::{ExecutionPolicy, Platform, ResourceLimits, WorkerPolicy};
+use super::{managed, process, read_local_file, Execution, ExecutionReceipt, Outcome};
+use crate::io_error;
 use athena_core::{
-    engineering::{Environment, ProcessLog, RuntimeKind},
+    engineering::{Environment, RuntimeKind},
     EngineError,
 };
 use serde::{Deserialize, Serialize};
@@ -144,11 +145,7 @@ pub(super) async fn install(
         cancel,
     )
     .await?;
-    let stdout = std::str::from_utf8(&output.stdout).map_err(|_| unavailable())?;
-    let version = kind
-        .version(stdout)
-        .filter(|_| output.code == 0)
-        .ok_or_else(unavailable)?;
+    let version = kind.observed_version(&output)?;
     let environment = Environment {
         runtime: RuntimeKind::LocalProcess,
         platform: std::env::consts::OS.into(),
@@ -191,7 +188,7 @@ pub(super) fn remove(root: &Path, pin: &str) -> Result<bool, EngineError> {
 }
 
 impl Program {
-    fn system_executable(self) -> Option<PathBuf> {
+    pub(super) fn system_executable(self) -> Option<PathBuf> {
         match self {
             Self::Ngspice => crate::engineering::installed(),
             Self::KiCad => [
@@ -202,6 +199,13 @@ impl Program {
             .map(PathBuf::from)
             .find(|path| path.is_file()),
         }
+    }
+
+    fn observed_version(self, output: &process::Output) -> Result<String, EngineError> {
+        let stdout = std::str::from_utf8(&output.stdout).map_err(|_| unavailable())?;
+        self.version(stdout)
+            .filter(|_| output.code == Some(0))
+            .ok_or_else(unavailable)
     }
 
     fn version_argument(self) -> &'static str {
@@ -237,10 +241,39 @@ impl Installed {
         self.profile.environment.clone()
     }
 
-    pub(super) async fn execute(&self, request: Execution<'_>) -> Result<Outcome, EngineError> {
+    pub(super) async fn probe(&self, cancel: &CancellationToken) -> Result<(), EngineError> {
+        let profile = &self.profile;
+        let work = tempfile::tempdir().map_err(io_error)?;
+        let output = process::run(
+            command(&profile.program, work.path())?.arg(profile.kind.version_argument()),
+            Duration::from_secs(5),
+            32 << 10,
+            cancel,
+        )
+        .await?;
+        if profile.kind.observed_version(&output)? != profile.environment.executable_version
+            || profile.environment.platform != std::env::consts::OS
+            || profile.environment.architecture != std::env::consts::ARCH
+            || profile.environment.runtime != RuntimeKind::LocalProcess
+        {
+            return Err(unavailable());
+        }
+        managed::verify_executable(
+            &profile.program,
+            &profile.environment.executable_sha256,
+            cancel,
+        )
+        .await
+    }
+
+    pub(super) async fn execute(
+        &self,
+        request: Execution<'_>,
+        receipt: &mut Option<ExecutionReceipt>,
+    ) -> Result<Outcome, EngineError> {
         match self.profile.kind {
-            Program::Ngspice => super::ngspice::execute(self, request).await,
-            Program::KiCad => super::kicad::execute(self, request).await,
+            Program::Ngspice => super::ngspice::execute(self, request, receipt).await,
+            Program::KiCad => super::kicad::execute(self, request, receipt).await,
         }
     }
 
@@ -249,7 +282,8 @@ impl Installed {
         workspace: &Path,
         args: &[&str],
         request: &Execution<'_>,
-    ) -> Result<process::Output, EngineError> {
+        receipt: &mut Option<ExecutionReceipt>,
+    ) -> Result<process::ProcessOutput, EngineError> {
         let (program, expected) = (
             &self.profile.program,
             &self.profile.environment.executable_sha256,
@@ -257,16 +291,24 @@ impl Installed {
         managed::verify_executable(program, expected, request.cancel).await?;
         let mut command = command(program, workspace)?;
         command.args(args);
-        let output = process::run(&mut command, request.timeout, 128 << 10, request.cancel).await?;
+        let policy = ExecutionPolicy::for_platform(
+            Platform::host(),
+            WorkerPolicy::RegisteredCli,
+            ResourceLimits {
+                timeout: request.timeout,
+                max_stream_bytes: 128 << 10,
+            },
+        );
+        let output = process::run_tool(
+            &mut command,
+            program,
+            &request.tool.id,
+            policy,
+            request.cancel,
+        )
+        .await?
+        .record(receipt)?;
         managed::verify_executable(program, expected, request.cancel).await?;
         Ok(output)
-    }
-}
-
-pub(super) fn log(output: &process::Output) -> ProcessLog {
-    ProcessLog {
-        stdout_sha256: digest(&output.stdout),
-        stderr_sha256: digest(&output.stderr),
-        exit_code: output.code,
     }
 }
