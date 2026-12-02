@@ -26,6 +26,24 @@ export type Environment = {
   readonly "runtime": RuntimeKind;
 };
 
+export type ExecutionReceipt = {
+  readonly "cancelled": boolean;
+  readonly "duration_ms": number;
+  readonly "exit_code": number | null;
+  readonly "isolation_level": PlatformIsolation;
+  readonly "isolation_verification": PolicyVerification;
+  readonly "platform": Platform;
+  readonly "policy_hash": string;
+  readonly "program": string;
+  readonly "stderr_bytes": number;
+  readonly "stderr_sha256": string;
+  readonly "stdout_bytes": number;
+  readonly "stdout_sha256": string;
+  readonly "streams_complete": boolean;
+  readonly "timed_out": boolean;
+  readonly "tool_id": string;
+};
+
 export type ExecutionRequest = {
   readonly "botId": string | null;
   readonly "invocation": Invocation;
@@ -40,6 +58,7 @@ export type ExecutionResult = {
   readonly "environment": Environment;
   readonly "errorCode": string | null;
   readonly "executionId": string;
+  readonly "executionReceipt"?: ExecutionReceipt | null;
   readonly "files": ReadonlyArray<Receipt>;
   readonly "inputs": ReadonlyArray<Receipt>;
   readonly "log": ProcessLog | null;
@@ -88,6 +107,12 @@ export type OutputFile = {
 
 export type Permission = "local_process" | "read_project_artifact" | "publish_project_artifact";
 
+export type Platform = "linux" | "macos" | "windows" | "other";
+
+export type PlatformIsolation = "process_group" | "seatbelt_and_process_group" | "unsupported" | {
+  readonly "windows_job_object": WindowsIsolation;
+};
+
 export type PluginInfo = {
   readonly "diagnostic": string;
   readonly "environment": Environment | null;
@@ -109,6 +134,8 @@ export type Policy = {
   readonly "plugin": PluginPin;
   readonly "revision": number;
 };
+
+export type PolicyVerification = "verified" | "declared" | "unverified_by_host_os";
 
 export type ProcessLog = {
   readonly "exitCode": number;
@@ -161,6 +188,12 @@ export type Verification = {
   readonly "expected": number;
   readonly "metric": string;
   readonly "passed": boolean;
+};
+
+export type WindowsIsolation = {
+  readonly "app_container_required": boolean;
+  readonly "kill_process_tree_on_job_close": boolean;
+  readonly "restricted_token_required": boolean;
 };
 
 export type EngineeringPayload = Manifest | PluginInfo | Invocation | ApprovalPreview | ExecutionResult;
