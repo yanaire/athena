@@ -18,6 +18,8 @@ use tokio_util::sync::CancellationToken;
 
 pub mod bot;
 pub use athena_core::engineering::ApprovalPreview;
+// Trusted host integrations share the launcher's policy and receipt types.
+pub use athena_tooling::plugins::{policy, process};
 
 const MAX_INPUT: usize = 4 << 20;
 type Result<T> = std::result::Result<T, EngineError>;

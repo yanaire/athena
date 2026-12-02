@@ -8,7 +8,7 @@ mod routing;
 
 pub use dag::*;
 pub use journal::*;
-pub use rc::{Evaluation, EvaluationMetric, Range, RcBounds, RcParameters};
+pub use rc::{Evaluation, EvaluationMetric, Range, RcBounds, RcCutoffTool, RcParameters};
 pub use routing::{Endpoint, ProviderRouter, ResearchRole, RoleBinding};
 
 use athena_core::EngineError;
@@ -377,12 +377,30 @@ impl ResearchEngine {
     /// Execute at most one full round. Dropping an in-flight future leaves a
     /// terminal interrupted checkpoint, so a possibly billed call cannot replay.
     pub async fn advance(&mut self, router: &ProviderRouter<'_>) -> Result<RunStatus> {
+        self.advance_round(router, None).await
+    }
+
+    /// Use a host tool for each candidate's cutoff. The frozen metric scores
+    /// the reading and the configured verifier still decides eligibility.
+    pub async fn advance_with_rc_tool(
+        &mut self,
+        router: &ProviderRouter<'_>,
+        tool: &dyn RcCutoffTool,
+    ) -> Result<RunStatus> {
+        self.advance_round(router, Some(tool)).await
+    }
+
+    async fn advance_round(
+        &mut self,
+        router: &ProviderRouter<'_>,
+        tool: Option<&dyn RcCutoffTool>,
+    ) -> Result<RunStatus> {
         self.observe_limits();
         if self.status() != RunStatus::Running {
             return Ok(self.status());
         }
         self.state.status = RunStatus::Stopped(StopReason::Interrupted);
-        match self.round(router).await {
+        match self.round(router, tool).await {
             Ok(()) => {
                 self.state.iterations_completed += 1;
                 self.state.status = RunStatus::Running;
@@ -432,7 +450,11 @@ impl ResearchEngine {
         Ok(())
     }
 
-    async fn round(&mut self, router: &ProviderRouter<'_>) -> Result<()> {
+    async fn round(
+        &mut self,
+        router: &ProviderRouter<'_>,
+        tool: Option<&dyn RcCutoffTool>,
+    ) -> Result<()> {
         let iteration = self.state.iterations_completed + 1;
         let incumbent = self.best()?.map(|w| (w.parameters, w.measurement));
         let bounds = self.state.bounds;
@@ -520,7 +542,20 @@ impl ResearchEngine {
                     )?;
                 }
                 Task::Evaluate { candidate } => {
-                    let measurement = metric.evaluate(self.blackboard().parameters(candidate)?)?;
+                    let parameters = self.blackboard().parameters(candidate)?;
+                    let measurement = if let Some(tool) = tool {
+                        let digest = &self.blackboard().entries()[candidate].sha256;
+                        let cutoff = tokio::select! {
+                            biased;
+                            _ = token.cancelled() => return Err(cancelled()),
+                            _ = tokio::time::sleep_until(self.deadline) => return Err(timeout()),
+                            hz = tool.measure_hz(parameters, digest, &token) => hz?,
+                        };
+                        self.check_active(&token)?;
+                        metric.score_cutoff(cutoff)?
+                    } else {
+                        metric.evaluate(parameters)?
+                    };
                     let evaluation = self.state.board.append(
                         iteration,
                         JournalEvent::DeterministicEvaluation {

@@ -1,5 +1,6 @@
 //! SI units throughout. Only the host evaluator produces authoritative scores.
 use super::{invalid, Result};
+use athena_runtime::CancellationToken;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -24,6 +25,18 @@ impl Range {
 pub struct RcParameters {
     pub resistance_ohm: f64,
     pub capacitance_f: f64,
+}
+
+/// Host-selected measurement tool. The journal digest identifies the exact
+/// proposal (including its mission and history) for artifact provenance.
+#[async_trait::async_trait]
+pub trait RcCutoffTool: Sync {
+    async fn measure_hz(
+        &self,
+        parameters: RcParameters,
+        candidate_sha256: &str,
+        cancel: &CancellationToken,
+    ) -> Result<f64>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -76,19 +89,20 @@ pub struct Evaluation {
 
 impl EvaluationMetric {
     pub fn evaluate(self, candidate: RcParameters) -> Result<Evaluation> {
-        let Self::RcCutoff { target_hz } = self;
         let RcParameters {
             resistance_ohm,
             capacitance_f,
         } = candidate;
+        if !(resistance_ohm > 0.0 && capacitance_f > 0.0) {
+            return Err(invalid("RC parameters must be positive."));
+        }
         let cutoff_hz = (std::f64::consts::TAU * (resistance_ohm * capacitance_f)).recip();
-        if !(target_hz.is_finite()
-            && target_hz > 0.0
-            && resistance_ohm > 0.0
-            && capacitance_f > 0.0
-            && cutoff_hz.is_finite()
-            && cutoff_hz > 0.0)
-        {
+        self.score_cutoff(cutoff_hz)
+    }
+
+    pub(super) fn score_cutoff(self, cutoff_hz: f64) -> Result<Evaluation> {
+        let Self::RcCutoff { target_hz } = self;
+        if !(target_hz.is_finite() && target_hz > 0.0 && cutoff_hz.is_finite() && cutoff_hz > 0.0) {
             return Err(invalid(
                 "RC parameters must yield a finite positive cutoff and target.",
             ));
