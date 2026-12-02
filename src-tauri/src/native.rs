@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 pub(crate) mod analysis;
 pub(crate) mod autonomous;
+pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
 pub(crate) mod engineering;

@@ -5558,6 +5558,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const versionNum = Number(String(pubRef?.version || '1').replace(/^v/i, ''));
     return Object.freeze({
       projectId: String(pubRef?.projectId || 'default'),
+      ...(pubRef?.kind === 'artifact_ref' ? { blobRef: pubRef.blobRef, datasetId: pubRef.artifactId, signal: pubRef.signal } : {}),
       artifactName: String(pubRef?.name || 'artifact'),
       artifactVersion: Number.isSafeInteger(versionNum) && versionNum > 0 ? versionNum : 1,
       artifactSha256: validSha256(pubRef?.sha256) ? pubRef.sha256 : null,
@@ -5682,7 +5683,78 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
   }
 
+  const scientificSurfaces = Object.freeze({
+    large_csv: Object.freeze({ surfaceKind: 'data_table', status: 'available' }),
+    biomedical_signal: Object.freeze({ surfaceKind: 'scientific_signal', status: 'available' }),
+    nifti_2d: Object.freeze({ surfaceKind: 'medical_imaging', status: 'deferred' })
+  });
+  const scientificViews = Object.freeze(['inline_chat', 'results', 'expanded_workspace', 'research_inspector']);
+  const rangeBytes = 256 * 1024;
+
+  // The registry version pins a dataset edition. The nested blob version pins immutable bytes.
+  function createBlobRef(blob, projectId) {
+    if (!blob || typeof projectId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(projectId)
+        || blob.project_id !== projectId || !validSha256(blob.sha256) || blob.version !== 1
+        || !Number.isSafeInteger(blob.size_bytes) || blob.size_bytes < 0
+        || typeof blob.media_type !== 'string' || !blob.media_type) {
+      throw new TypeError('Invalid blob reference for this project.');
+    }
+    return Object.freeze({ kind: 'blob_ref', project_id: projectId, sha256: blob.sha256,
+      size_bytes: blob.size_bytes, media_type: blob.media_type, version: 1, created_at: blob.created_at });
+  }
+
+  function createArtifactRef(entry, projectId, viewer, signal) {
+    const descriptor = Object.hasOwn(scientificSurfaces, viewer) && scientificSurfaces[viewer];
+    const blob = createBlobRef(entry?.blob, projectId);
+    if (!descriptor || typeof entry.dataset_id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(entry.dataset_id)
+        || !Number.isSafeInteger(entry.version) || entry.version < 1) throw new TypeError('Invalid dataset edition.');
+    let recording = null;
+    if (viewer === 'biomedical_signal') {
+      const names = signal?.channels;
+      if (!['ECG', 'EEG', 'EMG', 'EDA'].includes(signal?.modality) || signal.encoding !== 'float32le-interleaved'
+          || !Number.isFinite(signal.samplingHz) || signal.samplingHz <= 0 || !Array.isArray(names)
+          || !names.length || names.length > 64 || new Set(names).size !== names.length
+          || !names.every(n => typeof n === 'string' && n.trim() && n.length <= 128)
+          || !blob.size_bytes || blob.size_bytes % (4 * names.length)
+          || !Number.isFinite(blob.size_bytes / (4 * names.length * signal.samplingHz))) {
+        throw new TypeError('Invalid interleaved Float32 recording metadata.');
+      }
+      recording = Object.freeze({ modality: signal.modality, encoding: signal.encoding,
+        samplingHz: signal.samplingHz, channels: Object.freeze([...names]) });
+    }
+    return Object.freeze({ kind: 'artifact_ref', artifactId: entry.dataset_id, name: entry.dataset_id,
+      projectId, version: entry.version, sha256: blob.sha256, bytes: blob.size_bytes, mediaType: blob.media_type,
+      resultKind: descriptor.surfaceKind, viewer, signal: recording, blobRef: blob,
+      dataVersionKey: ['blob', projectId, entry.dataset_id, entry.version, blob.sha256].join(':') });
+  }
+
+  function scientificView(ref, view, projectId) {
+    if (!scientificViews.includes(view) || ref?.kind !== 'artifact_ref' || ref.projectId !== projectId
+        || ref.blobRef.project_id !== projectId || ref.sha256 !== ref.blobRef.sha256) {
+      throw new TypeError('Artifact reference outside the active project or view.');
+    }
+    return Object.freeze({ view, artifactRef: ref, blobRef: ref.blobRef });
+  }
+
+  function openScientificSource(ref, options) {
+    const check = () => scientificView(ref, options.view, options.getProjectId());
+    check();
+    const invoke = options.invoke || window.__TAURI__?.core.invoke;
+    return async (offset, length) => {
+      check();
+      if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length)
+          || length < 1 || length > rangeBytes || offset > ref.bytes - length) throw new RangeError('Invalid blob range.');
+      const result = await invoke('native_blob_read_range', { projectId: ref.projectId, sha256: ref.sha256, offset, length });
+      check();
+      const bytes = ArrayBuffer.isView(result) ? new Uint8Array(result.buffer, result.byteOffset, result.byteLength)
+        : result instanceof ArrayBuffer ? new Uint8Array(result) : null;
+      if (bytes?.length !== length) throw new TypeError('Incomplete binary blob range.');
+      return bytes;
+    };
+  }
+
   window.AthenaSurfaceContract = Object.freeze({
+    scientificSurfaces, scientificViews, rangeBytes, createBlobRef, createArtifactRef, scientificView, openScientificSource,
     INLINE_PUBLICATION_MAX_BYTES,
     INLINE_PUBLICATION_MEDIA_TYPES,
     ENGINEERING_SURFACE_KINDS,
@@ -7398,6 +7470,365 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     inferSurfaceKind,
     mountEngineeringSurface
   });
+})();
+
+;
+/* UTF-8 CSV. Index logical records by byte offset, then decode only the visible pages. */
+(() => {
+  'use strict';
+  const C = window.AthenaSurfaceContract;
+  const pageSize = 32;
+  const maxRecordBytes = 256 * 1024;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+
+  async function readText(read, start, end) {
+    const buffer = new Uint8Array(end - start);
+    for (let pos = start; pos < end; pos += C.rangeBytes) {
+      buffer.set(await read(pos, Math.min(end - pos, C.rangeBytes)), pos - start);
+    }
+    return decoder.decode(buffer);
+  }
+
+  async function indexCsv(ref, read) {
+    const offsets = [];
+    let rows = 0, start = 0, quoted = false, content = false, header = null;
+    function record(end) {
+      if (content) {
+        if (!header) header = [start, end];
+        else {
+          if (rows % pageSize === 0) offsets.push(start);
+          rows++;
+        }
+      }
+      start = end + 1;
+      content = false;
+    }
+    for (let pos = 0; pos < ref.bytes; pos += C.rangeBytes) {
+      const bytes = await read(pos, Math.min(C.rangeBytes, ref.bytes - pos));
+      for (let i = 0; i < bytes.length; i++) {
+        const b = bytes[i];
+        if (pos + i - start > maxRecordBytes) throw new Error('CSV record exceeds 256 KiB.');
+        if (b === 34) quoted = !quoted; // An escaped pair toggles twice, even across reads.
+        if (!quoted && (b === 10 || b === 13)) record(pos + i);
+        else if (b !== 32 && b !== 9) content = true;
+      }
+    }
+    if (quoted) throw new Error('Unterminated quoted CSV field.');
+    record(ref.bytes);
+    if (!header) throw new Error('CSV header is missing.');
+    const headerText = await readText(read, ...header);
+    const parse = window.AthenaEngineeringRenderers.parseCsv;
+    const columns = parse(headerText).headers;
+    if (!columns.length || columns.some(c => !c) || new Set(columns).size !== columns.length) {
+      throw new Error('CSV columns need unique, nonempty names.');
+    }
+    offsets.push(ref.bytes);
+    return { rows, columns, async page(number) {
+      if (!Number.isSafeInteger(number) || number < 0 || number >= offsets.length - 1) throw new RangeError('Invalid CSV page.');
+      // Blank lines between logical records may span many chunks. Stream them too.
+      const records = [];
+      let pieces = [], size = 0, inQuotes = false;
+      function append(bytes) {
+        if (!bytes.length) return;
+        size += bytes.length;
+        if (size > maxRecordBytes) throw new Error('CSV record exceeds 256 KiB.');
+        pieces.push(bytes);
+      }
+      function flush() {
+        if (!size) return;
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const piece of pieces) { bytes.set(piece, offset); offset += piece.length; }
+        const line = decoder.decode(bytes);
+        if (line.trim()) records.push(line);
+        pieces = [];
+        size = 0;
+      }
+      for (let pos = offsets[number]; pos < offsets[number + 1]; pos += C.rangeBytes) {
+        const bytes = await read(pos, Math.min(C.rangeBytes, offsets[number + 1] - pos));
+        let from = 0;
+        for (let i = 0; i < bytes.length; i++) {
+          if (bytes[i] === 34) inQuotes = !inQuotes;
+          if (!inQuotes && (bytes[i] === 13 || bytes[i] === 10)) {
+            append(bytes.subarray(from, i));
+            flush();
+            from = i + 1;
+          }
+        }
+        append(bytes.subarray(from));
+      }
+      flush();
+      return parse(headerText + '\n' + records.join('\n'), pageSize).rows;
+    } };
+  }
+
+  function stats(rows, column) {
+    const values = rows.map(row => row[column]?.trim()).filter(Boolean).map(Number).filter(Number.isFinite);
+    if (!values.length) return null;
+    return { min: Math.min(...values), max: Math.max(...values),
+      mean: values.reduce((sum, value) => sum + value / values.length, 0) };
+  }
+
+  function mount(host, options) {
+    const { artifactRef: ref, store } = options;
+    const source = C.openScientificSource(ref, options);
+    let destroyed = false, index, revision = 0, first = -1, rows = [], rowScale = 24;
+    const pages = new Map();
+    async function read(offset, length) {
+      if (destroyed) throw new Error('Viewer closed.');
+      return source(offset, length);
+    }
+    host.innerHTML = '<h3>Large CSV viewer</h3><label>Columns <select multiple></select></label>' +
+      '<label>First row <input type="range" min="0" value="0" step="1"></label><output></output>' +
+      '<div class="csv-viewport" tabindex="0"><div class="csv-track"><table><thead></thead><tbody></tbody></table></div></div>' +
+      '<p aria-live="polite"></p><button type="button">Ask Bot about selection</button>';
+    const q = s => host.querySelector(s);
+    const columns = q('select'), slider = q('input'), status = q('p'), button = q('button');
+    const viewport = q('.csv-viewport'), track = q('.csv-track'), table = q('table');
+    viewport.style.cssText = 'height:360px;overflow:auto;position:relative';
+    track.style.position = 'relative';
+    table.style.cssText = 'position:absolute;left:0;min-width:100%;white-space:nowrap';
+    slider.disabled = true;
+    button.disabled = true;
+    const key = ref.dataVersionKey;
+    const selection = () => store.getSelection(key) || {};
+    function update(patch) { store.setSelection(key, { ...selection(), ...patch }); }
+    function paint() {
+      if (!index || destroyed || first < 0) return;
+      const chosen = selection().selectedColumns || [];
+      const visible = chosen.length ? chosen : index.columns.slice(0, 8);
+      for (const option of columns.options) option.selected = chosen.includes(option.value);
+      const head = document.createElement('tr');
+      for (const title of ['Row', ...visible]) {
+        const th = document.createElement('th'); th.textContent = title; head.append(th);
+      }
+      q('thead').replaceChildren(head);
+      table.style.top = Math.floor(first * rowScale) + 'px';
+      const selected = selection().selectedRows || [];
+      q('tbody').replaceChildren(...rows.map((row, i) => {
+        const id = first + i;
+        const tr = document.createElement('tr');
+        const pick = document.createElement('input');
+        pick.type = 'checkbox';
+        pick.setAttribute('aria-label', 'Select row ' + (id + 1));
+        pick.checked = selected.includes(id);
+        pick.onchange = () => update({ selectedRows: pick.checked ? [...selected, id] : selected.filter(r => r !== id) });
+        const label = document.createElement('td');
+        label.append(pick, String(id + 1)); tr.append(label);
+        for (const c of visible) {
+          const cell = document.createElement('td'); cell.textContent = row[c]; cell.style.cssText = 'max-width:32ch;overflow:hidden;text-overflow:ellipsis'; tr.append(cell);
+        }
+        return tr;
+      }));
+      q('output').textContent = rows.length ? 'Rows ' + (1 + first) + '–' + (first + rows.length) + ' of ' + index.rows : '0 rows';
+      status.textContent = visible.flatMap(c => {
+        const s = stats(rows, c);
+        return s ? [c + ' min ' + s.min + ', mean ' + s.mean.toPrecision(5) + ', max ' + s.max] : [];
+      }).map(s => 'Visible rows · ' + s).join(' | ');
+      button.disabled = !options.onAskBot || (!selected.length && !chosen.length);
+    }
+    function loadPage(number) {
+      if (!pages.has(number)) {
+        const pending = index.page(number);
+        pages.set(number, pending);
+        pending.catch(() => { if (pages.get(number) === pending) pages.delete(number); });
+        if (pages.size > 3) pages.delete(pages.keys().next().value);
+      }
+      return pages.get(number);
+    }
+    async function showWindow(row) {
+      const request = ++revision;
+      const number = Math.floor(row / pageSize), skip = row % pageSize;
+      let result = index.rows ? (await loadPage(number)).slice(skip) : [];
+      if (skip && result.length < pageSize && row + result.length < index.rows) {
+        result = result.concat((await loadPage(number + 1)).slice(0, skip));
+      }
+      if (destroyed || revision !== request) return;
+      rows = result; first = row; slider.value = String(row); paint();
+    }
+    function failed(err) { if (!destroyed) status.textContent = err.message; }
+    function scrollToRow(row) {
+      if (!index || !Number.isSafeInteger(row) || row < 0 || row >= Math.max(index.rows, 1)) throw new RangeError('Invalid CSV row.');
+      viewport.scrollTop = Math.ceil(row * rowScale);
+      return showWindow(row);
+    }
+    viewport.onscroll = () => {
+      if (index?.rows) void showWindow(Math.min(index.rows - 1, Math.floor(viewport.scrollTop / rowScale))).catch(failed);
+    };
+    slider.oninput = () => { void scrollToRow(Number(slider.value)).catch(failed); };
+    columns.onchange = () => update({ selectedColumns: Array.from(columns.options).filter(o => o.selected).map(o => o.value) });
+    button.onclick = () => {
+      C.scientificView(ref, options.view, options.getProjectId());
+      options.onAskBot(ref, selection());
+    };
+    const off = store.subscribe(change => { if (change.dataVersionKey === key) paint(); });
+    status.textContent = 'Indexing CSV rows…';
+    const ready = (async () => {
+      index = await indexCsv(ref, read);
+      if (destroyed) return;
+      for (const c of index.columns) {
+        const o = document.createElement('option'); o.value = c; o.textContent = c; columns.append(o);
+      }
+      rowScale = Math.min(24, 8_000_000 / Math.max(1, index.rows));
+      track.style.height = (Math.ceil((index.rows - 1) * rowScale) + 360) + 'px';
+      slider.max = String(Math.max(0, index.rows - 1));
+      slider.disabled = index.rows < 2;
+      await showWindow(0);
+    })();
+    ready.catch(failed);
+    return { ready, scrollToRow, destroy() { destroyed = true; off(); host.replaceChildren(); } };
+  }
+
+  window.AthenaCsvViewer = Object.freeze({ indexCsv, pageSize, stats, mount });
+})();
+
+;
+/* Interleaved little-endian Float32 frames. Keep extrema at their original sample indices. */
+(() => {
+  'use strict';
+  const C = window.AthenaSurfaceContract;
+  const maxBins = 512;
+
+  async function envelope(ref, read, start, end, selected) {
+    const channels = ref.signal.channels;
+    const stride = channels.length * 4;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start
+        || end > ref.bytes / stride) throw new RangeError('Invalid sample interval.');
+    const bins = Math.min(end - start, maxBins);
+    const series = selected.map(name => {
+      const channel = channels.indexOf(name);
+      if (channel < 0) throw new Error('Unknown signal channel.');
+      return { name, channel, buckets: new Array(bins) };
+    });
+    const chunkFrames = Math.floor(C.rangeBytes / stride);
+    for (let frame = start; frame < end; frame += chunkFrames) {
+      const count = Math.min(chunkFrames, end - frame);
+      const bytes = await read(frame * stride, count * stride);
+      const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < count; i++) {
+        const t = frame + i;
+        const b = Math.floor((t - start) / (end - start) * bins);
+        for (const { channel, buckets } of series) {
+          const v = data.getFloat32(i * stride + channel * 4, true);
+          if (!Number.isFinite(v)) continue;
+          const ext = buckets[b];
+          if (!ext) buckets[b] = { min: v, max: v, minAt: t, maxAt: t };
+          else if (v < ext.min) { ext.min = v; ext.minAt = t; }
+          else if (v > ext.max) { ext.max = v; ext.maxAt = t; }
+        }
+      }
+    }
+    return series;
+  }
+
+  function mount(host, options) {
+    const { artifactRef: ref, store } = options;
+    const source = C.openScientificSource(ref, options);
+    const { channels, samplingHz, modality } = ref.signal;
+    const frames = ref.bytes / (4 * channels.length);
+    const key = ref.dataVersionKey;
+    let start = 0, end = Math.min(frames, Math.max(1, Math.round(10 * samplingHz))), revision = 0, closed = false;
+    host.innerHTML = '<h3></h3><fieldset><legend>Channels</legend></fieldset><div class="asw-toolbar"></div>' +
+      '<output></output><div class="signal-traces"></div><label>Interval start (s) <input type="number" step="any" min="0"></label>' +
+      '<label>Interval end (s) <input type="number" step="any" min="0"></label><button type="button" class="rerun">Re-analyze interval with Bot</button><p role="status"></p>';
+    const q = s => host.querySelector(s);
+    const status = q('p'), plot = q('.signal-traces'), rerun = q('.rerun');
+    const [from, to] = host.querySelectorAll('input');
+    q('h3').textContent = modality + ' · ' + samplingHz + ' Hz';
+    const selection = () => store.getSelection(key) || {};
+    const selected = () => selection().selectedChannels?.length ? selection().selectedChannels : channels;
+    function set(patch) { store.setSelection(key, { ...selection(), ...patch }); }
+    for (const name of channels) {
+      const label = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox'; box.value = name;
+      box.onchange = () => {
+        const next = channels.filter(c => c === name ? box.checked : selected().includes(c));
+        if (!next.length) { box.checked = true; return; }
+        set({ selectedChannels: next });
+      };
+      label.append(box, name); q('fieldset').append(label);
+    }
+    function draw(series) {
+      const ns = 'http://www.w3.org/2000/svg';
+      plot.replaceChildren();
+      for (const { name, buckets } of series) {
+        const extrema = buckets.filter(Boolean);
+        const low = Math.min(...extrema.map(b => b.min)), high = Math.max(...extrema.map(b => b.max));
+        const label = document.createElement('div');
+        label.textContent = name + (extrema.length ? ' · ' + low.toPrecision(4) + ' to ' + high.toPrecision(4) : ' · No finite samples');
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 1024 64'); svg.setAttribute('width', '100%'); svg.setAttribute('height', '64');
+        svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('aria-label', name);
+        const path = document.createElementNS(ns, 'path');
+        let d = '', move = true;
+        for (const b of buckets) {
+          if (!b) { move = true; continue; }
+          const points = [[b.minAt, b.min], [b.maxAt, b.max]].sort((a, v) => a[0] - v[0]);
+          for (const [frame, value] of points) {
+            const x = 1024 * (frame - start) / Math.max(1, end - start - 1);
+            const y = high === low ? 32 : 62 - 60 * (value - low) / (high - low);
+            d += (move ? 'M' : 'L') + x.toFixed(2) + ' ' + y.toFixed(2);
+            move = false;
+          }
+        }
+        path.setAttribute('d', d); path.setAttribute('fill', 'none'); path.setAttribute('stroke', 'currentColor');
+        svg.append(path); plot.append(label, svg);
+      }
+    }
+    async function refresh() {
+      const request = ++revision;
+      const active = selected();
+      for (const box of host.querySelectorAll('fieldset input')) box.checked = active.includes(box.value);
+      q('output').textContent = 'View ' + start / samplingHz + '–' + end / samplingHz + ' s';
+      status.textContent = 'Reading signal…';
+      try {
+        const series = await envelope(ref, async (offset, length) => {
+          if (closed || revision !== request) throw new Error('View changed.');
+          return source(offset, length);
+        }, start, end, active);
+        if (!closed && revision === request) { draw(series); status.textContent = ''; }
+      } catch (err) {
+        if (!closed && revision === request) { plot.replaceChildren(); status.textContent = err.message; }
+      }
+    }
+    function navigate(scale, direction) {
+      const width = Math.min(frames, Math.max(1, Math.round((end - start) * scale)));
+      start = Math.max(0, Math.min(frames - width, Math.round((start + end - width) / 2 + direction * width / 2)));
+      end = start + width;
+      return refresh();
+    }
+    for (const [title, scale, direction] of [['Pan left',1,-1], ['Zoom in',0.5,0], ['Zoom out',2,0], ['Pan right',1,1]]) {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.textContent = title;
+      btn.onclick = () => navigate(scale, direction); q('.asw-toolbar').append(btn);
+    }
+    function syncInterval() {
+      const interval = selection().timeRange || [start / samplingHz, end / samplingHz];
+      from.value = String(interval[0]); to.value = String(interval[1]);
+      rerun.disabled = !options.onRerun;
+    }
+    function editInterval() {
+      const a = Number(from.value), b = Number(to.value);
+      rerun.disabled = !from.value || !to.value || !(a >= 0 && b > a && b <= frames / samplingHz) || !options.onRerun;
+      if (!rerun.disabled) set({ timeRange: [a, b] });
+    }
+    from.oninput = to.oninput = editInterval;
+    rerun.onclick = () => {
+      C.scientificView(ref, options.view, options.getProjectId());
+      if (!rerun.disabled) options.onRerun(ref, { ...selection(), selectedChannels: [...selected()], timeRange: [Number(from.value), Number(to.value)] });
+    };
+    let shownChannels = selected().join('\0');
+    const off = store.subscribe(change => {
+      if (change.dataVersionKey !== key) return;
+      syncInterval();
+      const next = selected().join('\0');
+      if (next !== shownChannels) { shownChannels = next; void refresh(); }
+    });
+    syncInterval();
+    return { ready: refresh(), navigate, destroy() { closed = true; off(); host.replaceChildren(); } };
+  }
+  window.AthenaSignalViewer = Object.freeze({ envelope, maxBins, mount });
 })();
 
 ;
