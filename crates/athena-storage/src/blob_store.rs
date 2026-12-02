@@ -37,6 +37,7 @@ pub struct StoreQuota {
 pub struct ScientificBlobStore {
     root: PathBuf,
     quota: StoreQuota,
+    windows_acl_helper: Option<PathBuf>,
 }
 
 fn io_error(e: io::Error) -> EngineError {
@@ -107,17 +108,34 @@ pub(crate) fn blob_metadata(db: &Connection, project: &str, sha: &str) -> Result
 
 impl ScientificBlobStore {
     pub fn open(root: &Path, quota: StoreQuota) -> Result<Self> {
-        let root =
-            files::private_directory(&std::path::absolute(root).map_err(io_error)?, true, None)?;
+        Self::open_with_helper(root, quota, None)
+    }
+
+    pub fn open_with_helper(
+        root: &Path,
+        quota: StoreQuota,
+        windows_acl_helper: Option<&Path>,
+    ) -> Result<Self> {
+        let root = files::private_directory(
+            &std::path::absolute(root).map_err(io_error)?,
+            true,
+            windows_acl_helper,
+        )?;
         // Closing an unrelated descriptor for a live SQLite file on Unix can release
         // another connection's POSIX record locks. Inspect the header through SQLite.
         let path = root.join("registry.sqlite");
         match fs::symlink_metadata(&path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => files::initialize(&path, &root, None)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                files::initialize(&path, &root, windows_acl_helper)?
+            }
             Err(e) => return Err(io_error(e)),
             Ok(_) => {}
         }
-        let store = Self { root, quota };
+        let store = Self {
+            root,
+            quota,
+            windows_acl_helper: windows_acl_helper.map(Path::to_owned),
+        };
         let mut db = store.connect()?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -140,9 +158,9 @@ impl ScientificBlobStore {
     }
 
     pub(crate) fn connect(&self) -> Result<Connection> {
-        files::private_directory(&self.root, false, None)?;
+        files::private_directory(&self.root, false, self.windows_acl_helper.as_deref())?;
         let registry = self.root.join("registry.sqlite");
-        files::validate_file(&registry, None)?;
+        files::validate_file(&registry, self.windows_acl_helper.as_deref())?;
         let db = Connection::open_with_flags(
             registry,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -157,6 +175,32 @@ impl ScientificBlobStore {
     /// Immutable byte extent and media type used to plan bounded scientific windows.
     pub fn metadata(&self, project: &str, sha: &str) -> Result<BlobRef> {
         blob_metadata(&self.connect()?, project, sha)
+    }
+
+    // Anchor trusted build receipts to the source in its project-local registry.
+    // Publish only after the immutable companion has been durably written.
+    pub(crate) fn companion_receipt(
+        &self,
+        project: &str,
+        source: &str,
+        layout: &str,
+        build: impl FnOnce() -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        let db = self.connect()?;
+        if let Some(receipt) = db.query_row(
+            "SELECT receipt FROM scientific_companions WHERE project=?1 AND sha=?2 AND layout=?3",
+            params![project, source, layout], |row| row.get(0),
+        ).optional().map_err(sql_error)? {
+            return Ok(receipt);
+        }
+        let receipt = build()?;
+        db.execute(
+            "INSERT INTO scientific_companions(project,sha,layout,receipt) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(project,sha,layout) DO NOTHING",
+            params![project, source, layout, receipt],
+        )
+        .map_err(sql_error)?;
+        Ok(receipt)
     }
 
     /// Committed bytes in this project, including unregistered imports.
@@ -253,7 +297,7 @@ impl ScientificBlobStore {
             .rand_bytes(16)
             .tempfile_in(&self.root)
             .map_err(io_error)?;
-        files::protect_temporary(stage.path(), None)?;
+        files::protect_temporary(stage.path(), self.windows_acl_helper.as_deref())?;
         let mut hash = Sha256::new();
         let mut size = 0u64;
         let mut buffer = vec![0; CHUNK_BYTES];
@@ -341,7 +385,7 @@ impl ScientificBlobStore {
 
     fn open_payload(&self, blob: &BlobRef) -> Result<File> {
         let path = self.root.join(filename(&blob.project_id, &blob.sha256));
-        files::validate_file(&path, None)?;
+        files::validate_file(&path, self.windows_acl_helper.as_deref())?;
         let mut options = File::options();
         options.read(true);
         #[cfg(unix)]

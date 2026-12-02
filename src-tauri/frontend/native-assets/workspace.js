@@ -5686,7 +5686,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const scientificSurfaces = Object.freeze({
     large_csv: Object.freeze({ surfaceKind: 'data_table', status: 'available' }),
     biomedical_signal: Object.freeze({ surfaceKind: 'scientific_signal', status: 'available' }),
-    nifti_2d: Object.freeze({ surfaceKind: 'medical_imaging', status: 'deferred' })
+    nifti_2d: Object.freeze({ surfaceKind: 'medical_imaging', status: 'available' })
   });
   const scientificViews = Object.freeze(['inline_chat', 'results', 'expanded_workspace', 'research_inspector']);
   const rangeBytes = 256 * 1024;
@@ -5720,7 +5720,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         throw new TypeError('Invalid interleaved Float32 recording metadata.');
       }
       recording = Object.freeze({ modality: signal.modality, encoding: signal.encoding,
-        samplingHz: signal.samplingHz, channels: Object.freeze([...names]) });
+        samplingHz: signal.samplingHz, channels: Object.freeze([...names]), ...(signal.pyramid === true ? { pyramid: true } : {}) });
     }
     return Object.freeze({ kind: 'artifact_ref', artifactId: entry.dataset_id, name: entry.dataset_id,
       projectId, version: entry.version, sha256: blob.sha256, bytes: blob.size_bytes, mediaType: blob.media_type,
@@ -7726,6 +7726,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const source = C.openScientificSource(ref, options);
     const { channels, samplingHz, modality } = ref.signal;
     const frames = ref.bytes / (4 * channels.length);
+    const invoke = options.invoke || window.__TAURI__?.core.invoke;
+    let usePyramid = typeof invoke === 'function' && options.usePyramid !== false
+      && (ref.signal.pyramid === true || options.usePyramid === true);
     const key = ref.dataVersionKey;
     let start = 0, end = Math.min(frames, Math.max(1, Math.round(10 * samplingHz))), revision = 0, closed = false;
     host.innerHTML = '<h3></h3><fieldset><legend>Channels</legend></fieldset><div class="asw-toolbar"></div>' +
@@ -7783,13 +7786,43 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       q('output').textContent = 'View ' + start / samplingHz + '–' + end / samplingHz + ' s';
       status.textContent = 'Reading signal…';
       try {
+        if (usePyramid) {
+          C.scientificView(ref, options.view, options.getProjectId());
+          let result;
+          try {
+            result = await invoke('native_blob_signal_viewport', {
+              projectId: ref.projectId, sha256: ref.sha256, channels, startFrame: start,
+              endFrame: end, maxBins, dtype: 'f32'
+            });
+          } catch (err) {
+            // Older hosts only expose range reads. Surface integrity and project errors.
+            if (!/unknown command|unsupported command|command .*not found/i.test(err?.message || String(err))) throw err;
+            usePyramid = false;
+          }
+          if (closed || revision !== request) return;
+          C.scientificView(ref, options.view, options.getProjectId());
+          if (usePyramid) {
+            if (result?.source !== 'pyramid' || result.start_frame !== start || result.end_frame !== end
+                || !Number.isInteger(result.bins) || result.bins < 1 || result.bins > maxBins
+                || result.channels?.length !== channels.length) throw new Error('Invalid pyramid viewport.');
+            const series = result.channels.map(({ name, buckets }, i) => {
+              if (name !== channels[i] || buckets.length !== result.bins) throw new Error('Invalid pyramid channel.');
+              return { name, buckets: buckets.map(b => b && ({
+                min: b.min, max: b.max, minAt: b.min_at, maxAt: b.max_at
+              })) };
+            });
+            draw(series.filter(s => active.includes(s.name)));
+            status.textContent = 'Pyramid';
+            return;
+          }
+        }
         const series = await envelope(ref, async (offset, length) => {
           if (closed || revision !== request) throw new Error('View changed.');
           return source(offset, length);
         }, start, end, active);
         if (!closed && revision === request) { draw(series); status.textContent = ''; }
       } catch (err) {
-        if (!closed && revision === request) { plot.replaceChildren(); status.textContent = err.message; }
+        if (!closed && revision === request) { plot.replaceChildren(); status.textContent = err?.message || String(err); }
       }
     }
     function navigate(scale, direction) {
@@ -7829,6 +7862,121 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return { ready: refresh(), navigate, destroy() { closed = true; off(); host.replaceChildren(); } };
   }
   window.AthenaSignalViewer = Object.freeze({ envelope, maxBins, mount });
+})();
+
+;
+(() => {
+  'use strict';
+  const C = window.AthenaSurfaceContract;
+  const planes = { axial: [0, 1, 2], coronal: [0, 2, 1], sagittal: [1, 2, 0] };
+  const ns = 'http://www.w3.org/2000/svg';
+
+  // Sample a bounded preview while preserving the plane's aspect ratio. Each
+  // grayscale level uses a single SVG path, even for multi-megapixel slices.
+  function draw(svg, { width, height, min, max, values }) {
+    const scale = Math.min(1, 192 / Math.max(width, height));
+    const cols = Math.max(1, Math.round(width * scale)), rows = Math.max(1, Math.round(height * scale));
+    svg.setAttribute('viewBox', '0 0 ' + cols + ' ' + rows);
+    const paths = new Map();
+    for (let y = 0; y < rows; y++) {
+      const row = Math.floor((y + 0.5) * height / rows) * width;
+      for (let x = 0; x < cols; x++) {
+        const value = values[row + Math.floor((x + 0.5) * width / cols)];
+        if (!Number.isFinite(value)) continue;
+        const shade = min === max ? 128 : Math.round(255 * (value - min) / (max - min));
+        paths.set(shade, (paths.get(shade) || '') + 'M' + x + ' ' + y + 'h1v1h-1z');
+      }
+    }
+    for (const [shade, d] of paths) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('fill', 'rgb(' + [shade, shade, shade].join(',') + ')');
+      path.setAttribute('d', d);
+      svg.append(path);
+    }
+  }
+
+  function mount(host, options) {
+    const ref = options.artifactRef;
+    const check = () => C.scientificView(ref, options.view, options.getProjectId());
+    check();
+    const invoke = options.invoke || window.__TAURI__?.core.invoke;
+    const axis = document.createElement('select');
+    for (const name of Object.keys(planes)) {
+      const option = document.createElement('option');
+      option.value = name;
+      option.textContent = name[0].toUpperCase() + name.slice(1);
+      axis.append(option);
+    }
+    axis.options[0].selected = true;
+    const slider = document.createElement('input');
+    slider.type = 'range'; slider.min = '0'; slider.max = '0'; slider.value = '0';
+    const axisLabel = document.createElement('label'), indexLabel = document.createElement('label');
+    axisLabel.append('Axis ', axis); indexLabel.append('Slice index ', slider);
+    const output = document.createElement('output'), status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '100%'); svg.setAttribute('height', '256');
+    svg.setAttribute('role', 'img'); svg.setAttribute('shape-rendering', 'crispEdges');
+    const bot = document.createElement('button');
+    bot.type = 'button'; bot.textContent = 'Ask Research Bot about slice';
+    host.replaceChildren(axisLabel, indexLabel, output, svg, bot, status);
+
+    let revision = 0, closed = false, selection;
+    function clear() {
+      selection = null;
+      output.textContent = '';
+      svg.replaceChildren();
+      bot.disabled = true;
+    }
+    async function refresh() {
+      const request = ++revision;
+      const name = axis.value, index = Number(slider.value);
+      clear();
+      status.textContent = 'Reading slice…';
+      try {
+        check();
+        const slice = await invoke('native_blob_nifti_slice', {
+          projectId: ref.projectId, sha256: ref.sha256, axis: name, index
+        });
+        if (closed || revision !== request) return;
+        check();
+        const { dims, width, height, min, max, bricks_read, manifest_sha256, values } = slice;
+        const [u, v, fixed] = planes[name];
+        if (slice.axis !== name || slice.index !== index || dims?.length !== 3
+            || !dims.every(d => Number.isSafeInteger(d) && d > 0) || index >= dims[fixed]
+            || width !== dims[u] || height !== dims[v] || width * height > 4194304
+            || values?.length !== width * height || !/^[a-f0-9]{64}$/.test(manifest_sha256)) {
+          throw new Error('Invalid NIfTI slice.');
+        }
+        slider.max = String(dims[fixed] - 1);
+        slider.disabled = dims[fixed] === 1;
+        svg.setAttribute('aria-label', name + ' slice ' + index);
+        draw(svg, slice);
+        output.textContent = name + ' slice ' + index + ' · Dimensions ' + dims.join(' × ')
+          + ' · Window ' + (min === null ? 'no finite voxels' : min + ' to ' + max)
+          + ' · Bricks read ' + bricks_read + ' · Manifest SHA-256 ' + manifest_sha256;
+        selection = { axis: name, index, dims, manifestSha256: manifest_sha256, min, max };
+        bot.disabled = !options.onRerun;
+        status.textContent = '';
+      } catch (err) {
+        if (!closed && revision === request) {
+          clear();
+          status.textContent = err?.message || String(err);
+        }
+      }
+    }
+    axis.onchange = () => { slider.value = '0'; slider.disabled = true; return refresh(); };
+    slider.oninput = refresh;
+    bot.onclick = () => {
+      if (closed || !selection || !options.onRerun) return;
+      try { check(); } catch (err) { clear(); status.textContent = err.message; return; }
+      options.onRerun(ref, selection);
+    };
+    slider.disabled = true;
+    return { ready: refresh(), destroy() { closed = true; host.replaceChildren(); } };
+  }
+
+  window.AthenaNiftiViewer = Object.freeze({ mount });
 })();
 
 ;

@@ -41,6 +41,9 @@
     const source = C.openScientificSource(ref, options);
     const { channels, samplingHz, modality } = ref.signal;
     const frames = ref.bytes / (4 * channels.length);
+    const invoke = options.invoke || window.__TAURI__?.core.invoke;
+    let usePyramid = typeof invoke === 'function' && options.usePyramid !== false
+      && (ref.signal.pyramid === true || options.usePyramid === true);
     const key = ref.dataVersionKey;
     let start = 0, end = Math.min(frames, Math.max(1, Math.round(10 * samplingHz))), revision = 0, closed = false;
     host.innerHTML = '<h3></h3><fieldset><legend>Channels</legend></fieldset><div class="asw-toolbar"></div>' +
@@ -98,13 +101,43 @@
       q('output').textContent = 'View ' + start / samplingHz + '–' + end / samplingHz + ' s';
       status.textContent = 'Reading signal…';
       try {
+        if (usePyramid) {
+          C.scientificView(ref, options.view, options.getProjectId());
+          let result;
+          try {
+            result = await invoke('native_blob_signal_viewport', {
+              projectId: ref.projectId, sha256: ref.sha256, channels, startFrame: start,
+              endFrame: end, maxBins, dtype: 'f32'
+            });
+          } catch (err) {
+            // Older hosts only expose range reads. Surface integrity and project errors.
+            if (!/unknown command|unsupported command|command .*not found/i.test(err?.message || String(err))) throw err;
+            usePyramid = false;
+          }
+          if (closed || revision !== request) return;
+          C.scientificView(ref, options.view, options.getProjectId());
+          if (usePyramid) {
+            if (result?.source !== 'pyramid' || result.start_frame !== start || result.end_frame !== end
+                || !Number.isInteger(result.bins) || result.bins < 1 || result.bins > maxBins
+                || result.channels?.length !== channels.length) throw new Error('Invalid pyramid viewport.');
+            const series = result.channels.map(({ name, buckets }, i) => {
+              if (name !== channels[i] || buckets.length !== result.bins) throw new Error('Invalid pyramid channel.');
+              return { name, buckets: buckets.map(b => b && ({
+                min: b.min, max: b.max, minAt: b.min_at, maxAt: b.max_at
+              })) };
+            });
+            draw(series.filter(s => active.includes(s.name)));
+            status.textContent = 'Pyramid';
+            return;
+          }
+        }
         const series = await envelope(ref, async (offset, length) => {
           if (closed || revision !== request) throw new Error('View changed.');
           return source(offset, length);
         }, start, end, active);
         if (!closed && revision === request) { draw(series); status.textContent = ''; }
       } catch (err) {
-        if (!closed && revision === request) { plot.replaceChildren(); status.textContent = err.message; }
+        if (!closed && revision === request) { plot.replaceChildren(); status.textContent = err?.message || String(err); }
       }
     }
     function navigate(scale, direction) {

@@ -510,7 +510,7 @@
   const scientificSurfaces = Object.freeze({
     large_csv: Object.freeze({ surfaceKind: 'data_table', status: 'available' }),
     biomedical_signal: Object.freeze({ surfaceKind: 'scientific_signal', status: 'available' }),
-    nifti_2d: Object.freeze({ surfaceKind: 'medical_imaging', status: 'deferred' })
+    nifti_2d: Object.freeze({ surfaceKind: 'medical_imaging', status: 'available' })
   });
   const scientificViews = Object.freeze(['inline_chat', 'results', 'expanded_workspace', 'research_inspector']);
   const rangeBytes = 256 * 1024;
@@ -544,7 +544,7 @@
         throw new TypeError('Invalid interleaved Float32 recording metadata.');
       }
       recording = Object.freeze({ modality: signal.modality, encoding: signal.encoding,
-        samplingHz: signal.samplingHz, channels: Object.freeze([...names]) });
+        samplingHz: signal.samplingHz, channels: Object.freeze([...names]), ...(signal.pyramid === true ? { pyramid: true } : {}) });
     }
     return Object.freeze({ kind: 'artifact_ref', artifactId: entry.dataset_id, name: entry.dataset_id,
       projectId, version: entry.version, sha256: blob.sha256, bytes: blob.size_bytes, mediaType: blob.media_type,

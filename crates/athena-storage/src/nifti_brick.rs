@@ -192,6 +192,15 @@ impl Header {
             .collect()
     }
 
+    /// Dimensions in the RAS axis order used by the orthogonal slice APIs.
+    pub fn ras_dims(&self) -> [usize; 3] {
+        let mut dims = [0; 3];
+        for (i, axis) in self.axes.iter().enumerate() {
+            dims[*axis] = self.dims[i];
+        }
+        dims
+    }
+
     fn required_len(&self) -> u64 {
         self.voxel_offset
             + self.dims.map(|n| n as u64).iter().product::<u64>() * self.datatype.bytes() as u64
@@ -420,8 +429,12 @@ impl Layout {
     }
 }
 
-fn directory(dir: &Path, create: bool) -> Result<PathBuf> {
-    files::private_directory(&std::path::absolute(dir).map_err(io_error)?, create, None)
+fn directory(dir: &Path, create: bool, windows_acl_helper: Option<&Path>) -> Result<PathBuf> {
+    files::private_directory(
+        &std::path::absolute(dir).map_err(io_error)?,
+        create,
+        windows_acl_helper,
+    )
 }
 
 fn filename(source: &BlobRef) -> String {
@@ -520,6 +533,16 @@ pub fn build(
     source: &BlobRef,
     dir: &Path,
 ) -> Result<BrickRef> {
+    build_with_helper(store, project, source, dir, None)
+}
+
+pub fn build_with_helper(
+    store: &ScientificBlobStore,
+    project: &str,
+    source: &BlobRef,
+    dir: &Path,
+    windows_acl_helper: Option<&Path>,
+) -> Result<BrickRef> {
     let mut reader = store.open_reader(project, source)?;
     let mut raw = [0; 348];
     reader.read_exact(&mut raw).map_err(io_error)?;
@@ -530,10 +553,10 @@ pub fn build(
         return Err(invalid("Truncated NIfTI voxel offset."));
     }
 
-    let dir = directory(dir, true)?;
+    let dir = directory(dir, true, windows_acl_helper)?;
     let path = dir.join(filename(source));
     let mut stage = tempfile::NamedTempFile::new_in(&dir).map_err(io_error)?;
-    files::protect_temporary(stage.path(), None)?;
+    files::protect_temporary(stage.path(), windows_acl_helper)?;
     let mut manifest = prefix(source, &raw);
     let manifest_len = PREFIX_LEN + layout.count() * ENTRY_LEN;
     manifest.reserve_exact(manifest_len - manifest.len());
@@ -574,7 +597,14 @@ pub fn build(
                 .map_err(io_error)?;
         }
         Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
-            let mut existing = BrickVolume::open(store, project, source, &dir, &receipt)?;
+            let mut existing = BrickVolume::open_with_helper(
+                store,
+                project,
+                source,
+                &dir,
+                &receipt,
+                windows_acl_helper,
+            )?;
             let mut buf = Vec::new();
             for entry in &existing.entries {
                 entry.read(&mut existing.file, &mut buf)?;
@@ -621,9 +651,43 @@ impl BrickVolume {
         dir: &Path,
         receipt: &BrickRef,
     ) -> Result<Self> {
+        Self::open_with_helper(store, project, source, dir, receipt, None)
+    }
+
+    /// Open the companion in the application's brick directory, building it on first use.
+    pub fn open_or_build(
+        store: &ScientificBlobStore,
+        project: &str,
+        source: &BlobRef,
+        dir: &Path,
+        windows_acl_helper: Option<&Path>,
+    ) -> Result<(Self, BrickRef)> {
+        let digest = store.companion_receipt(project, &source.sha256, "nifti-bricks-v1", || {
+            Ok(
+                build_with_helper(store, project, source, dir, windows_acl_helper)?
+                    .manifest_sha256
+                    .to_vec(),
+            )
+        })?;
+        let receipt = BrickRef {
+            manifest_sha256: digest.try_into().map_err(|_| integrity())?,
+        };
+        let volume =
+            Self::open_with_helper(store, project, source, dir, &receipt, windows_acl_helper)?;
+        Ok((volume, receipt))
+    }
+
+    pub fn open_with_helper(
+        store: &ScientificBlobStore,
+        project: &str,
+        source: &BlobRef,
+        dir: &Path,
+        receipt: &BrickRef,
+        windows_acl_helper: Option<&Path>,
+    ) -> Result<Self> {
         check_source(store, project, source)?;
-        let path = directory(dir, false)?.join(filename(source));
-        files::validate_file(&path, None)?;
+        let path = directory(dir, false, windows_acl_helper)?.join(filename(source));
+        files::validate_file(&path, windows_acl_helper)?;
         let mut options = File::options();
         options.read(true);
         #[cfg(unix)]
