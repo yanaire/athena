@@ -1,10 +1,14 @@
 //! First-party engineering catalog and bounded execution adapters.
 mod catalog;
+pub mod discovery;
 mod kicad;
 mod local;
 mod managed;
+pub mod matrix;
 mod ngspice;
-mod process;
+pub mod policy;
+pub mod process;
+pub use process::ExecutionReceipt;
 
 use crate::{digest, http_mcp::schema, io_error};
 use athena_core::{
@@ -39,6 +43,15 @@ pub struct Outcome {
     pub verification: Vec<Verification>,
     pub files: Vec<Artifact>,
     pub log: ProcessLog,
+    pub receipt: ExecutionReceipt,
+}
+
+/// Adapter error and, when capture finished, the process evidence available
+/// before interruption or result validation failed.
+#[derive(Debug)]
+pub struct ExecutionFailure {
+    pub error: EngineError,
+    pub receipt: Option<Box<ExecutionReceipt>>,
 }
 
 pub struct Execution<'a> {
@@ -198,6 +211,31 @@ impl ExecutionAdapter for InstalledAdapter {
     }
 
     async fn execute(&self, execution: Execution<'_>) -> Result<Outcome, EngineError> {
+        self.execute_recorded(execution)
+            .await
+            .map_err(|failure| failure.error)
+    }
+}
+
+impl InstalledAdapter {
+    pub async fn execute_recorded(
+        &self,
+        execution: Execution<'_>,
+    ) -> Result<Outcome, ExecutionFailure> {
+        let mut receipt = None;
+        self.execute_inner(execution, &mut receipt)
+            .await
+            .map_err(|error| ExecutionFailure {
+                error,
+                receipt: receipt.map(Box::new),
+            })
+    }
+
+    async fn execute_inner(
+        &self,
+        execution: Execution<'_>,
+        receipt: &mut Option<ExecutionReceipt>,
+    ) -> Result<Outcome, EngineError> {
         let tool = self.plugin.tool(&execution.tool.id)?;
         validate_parameters(tool, execution.parameters)?;
         if execution.timeout.is_zero()
@@ -212,18 +250,9 @@ impl ExecutionAdapter for InstalledAdapter {
         let execution = Execution { tool, ..execution };
         let outcome = match &self.kind {
             InstalledKind::Python(package, adapter) => {
-                managed::execute(
-                    adapter,
-                    *package,
-                    tool,
-                    execution.parameters,
-                    execution.input,
-                    execution.timeout,
-                    execution.cancel,
-                )
-                .await?
+                managed::execute(adapter, *package, execution, receipt).await?
             }
-            InstalledKind::Local(adapter) => adapter.execute(execution).await?,
+            InstalledKind::Local(adapter) => adapter.execute(execution, receipt).await?,
         };
         if !schema::matches(&tool.output_schema, &outcome.data)?
             || outcome.files.len() != tool.outputs.len()
