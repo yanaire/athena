@@ -24,3 +24,11 @@ CREATE TABLE IF NOT EXISTS scientific_datasets (
     FOREIGN KEY(project, sha) REFERENCES scientific_blobs
 ) STRICT;
 CREATE INDEX IF NOT EXISTS scientific_dataset_blob ON scientific_datasets(project, sha);
+CREATE TABLE IF NOT EXISTS scientific_companions (
+    project TEXT NOT NULL,
+    sha TEXT NOT NULL,
+    layout TEXT NOT NULL,
+    receipt BLOB NOT NULL,
+    PRIMARY KEY(project, sha, layout),
+    FOREIGN KEY(project, sha) REFERENCES scientific_blobs ON DELETE CASCADE
+) STRICT;

@@ -8,13 +8,13 @@ import re
 
 ROOT = Path(__file__).resolve().parent
 CSS_FILES = ["app.css", "motion/composer.css", "motion/controls.css", "ui/pi-activity.css", "motion/agent-steps.css", "motion/reply.css", "motion/task-list.css", "ui/agent-avatars.css", "ui/workspace-chrome.css", "ui/pi-session-view.css", "ui/workflow-graph.css", "ui/workspace-views.css", "ui/model-settings.css", "ui/provider-profiles.css", "ui/knowledge.css", "ui/surfaces.css", "ui/layout.css", "ui/resize.css", "ui/settings.css", "ui/pi-workbench.css", "ui/pi-shell.css", "ui/chat-model-picker.css", "ui/research-records.css", "ui/conversation-stream.css", "ui/extensions.css", "ui/research-board.css", "ui/project-graph.css", "ui/polish.css", "ui/research-team.css", "ui/command-palette.css", "ui/hyra-workspace.css", "ui/paper-studio.css", "ui/workspace-hub.css", "ui/redesign.css", "ui/surface-workspace.css"]
-JS_FILES = ["ui/activity-labels.js", "ui/markdown.js", "ui/engine-adapter.js", "ui/pi-activity.js", "ui/pi-runtime.js", "motion/composer.js", "motion/controls.js", "motion/agent-steps.js", "motion/reply.js", "motion/task-list.js", "ui/agent-avatars.js", "ui/workspace-store.js", "ui/workspace-session.js", "ui/research-records.js", "ui/research-board.js", "ui/manuscripts.js", "ui/project-graph.js", "ui/research-flow.js", "ui/result-files.js", "ui/workflow-graph.js", "ui/surfaces-contract.js", "ui/mcp-app-host.js", "ui/surface-renderer.js", "ui/engineering-renderers.js", "ui/surface-csv-viewer.js", "ui/surface-signal-viewer.js", "ui/surface-workspace.js", "ui/workspace-views.js", "ui/connection-manager.js", "ui/model-settings.js", "ui/provider-profiles.js", "ui/extensions.js", "ui/knowledge.js", "ui/workspace-chrome.js", "ui/pi-session-view.js", "ui/conversation-stream.js", "ui/surfaces.js", "ui/resize.js", "ui/settings.js", "ui/pi-workbench.js", "ui/chat-model-picker.js", "ui/research-team.js", "ui/command-palette.js", "ui/hyra-workspace.js", "ui/paper-studio.js", "ui/workspace-hub.js", "app.js"]
+JS_FILES = ["ui/activity-labels.js", "ui/markdown.js", "ui/engine-adapter.js", "ui/pi-activity.js", "ui/pi-runtime.js", "motion/composer.js", "motion/controls.js", "motion/agent-steps.js", "motion/reply.js", "motion/task-list.js", "ui/agent-avatars.js", "ui/workspace-store.js", "ui/workspace-session.js", "ui/research-records.js", "ui/research-board.js", "ui/manuscripts.js", "ui/project-graph.js", "ui/research-flow.js", "ui/result-files.js", "ui/workflow-graph.js", "ui/surfaces-contract.js", "ui/mcp-app-host.js", "ui/surface-renderer.js", "ui/engineering-renderers.js", "ui/surface-csv-viewer.js", "ui/surface-signal-viewer.js", "ui/surface-nifti-viewer.js", "ui/surface-workspace.js", "ui/workspace-views.js", "ui/connection-manager.js", "ui/model-settings.js", "ui/provider-profiles.js", "ui/extensions.js", "ui/knowledge.js", "ui/workspace-chrome.js", "ui/pi-session-view.js", "ui/conversation-stream.js", "ui/surfaces.js", "ui/resize.js", "ui/settings.js", "ui/pi-workbench.js", "ui/chat-model-picker.js", "ui/research-team.js", "ui/command-palette.js", "ui/hyra-workspace.js", "ui/paper-studio.js", "ui/workspace-hub.js", "app.js"]
 NATIVE_SCRIPTS = [
     "vendor/lucide.min.js", "ui/activity-labels.js", "ui/markdown.js",
     "ui/engine-adapter.js", "ui/pi-activity.js", "motion/composer.js",
     "motion/controls.js", "ui/pi-session-view.js", "ui/conversation-stream.js",
     "ui/resize.js", "ui/settings.js", "ui/research-team.js", "ui/command-palette.js", "ui/surfaces.js",
-    "ui/surfaces-contract.js", "ui/mcp-app-host.js", "ui/surface-renderer.js", "ui/engineering-renderers.js", "ui/surface-csv-viewer.js", "ui/surface-signal-viewer.js", "ui/surface-workspace.js",
+    "ui/surfaces-contract.js", "ui/mcp-app-host.js", "ui/surface-renderer.js", "ui/engineering-renderers.js", "ui/surface-csv-viewer.js", "ui/surface-signal-viewer.js", "ui/surface-nifti-viewer.js", "ui/surface-workspace.js",
     "ui/native-optimize.js", "ui/native-analysis.js", "ui/native-engineering.js", "ui/native-knowledge.js", "ui/native-research-actions.js", "ui/native-results.js", "ui/native-browser.js", "ui/native-measurements.js",
     "ui/native-literature-evidence.js",
     "ui/extensions.js", "ui/native-extensions.js", "ui/native-provider-settings.js", "ui/native-migration.js", "integrations/native-desktop.js",
@@ -115,13 +115,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--inline", help="Optional conversation preview fragment destination")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="Rebuild both preview and native bundles")
     mode.add_argument("--native", action="store_true", help="Build the bundled Tauri workspace")
     mode.add_argument("--check-native", action="store_true", help="Verify the bundled Tauri workspace")
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument("--show-settings", action="store_true", help="Open Settings in the inline preview only")
     preview.add_argument("--show-agents", action="store_true", help="Open Agents in the inline preview only")
     args = parser.parse_args()
-    if args.native or args.check_native:
+    if args.write:
+        build(args.inline, args.show_settings, args.show_agents)
+        build_native()
+    elif args.native or args.check_native:
         build_native(args.check_native)
     else:
         build(args.inline, args.show_settings, args.show_agents)

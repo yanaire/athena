@@ -6,6 +6,8 @@
 //! ties in increasing level order. EOF closes partial bins and pages likewise.
 //! This layout permits single-pass ingestion directly into one quota-managed
 //! companion and computes range offsets without loading a directory into RAM.
+//! Positioned (v2) records additionally store each extremum's first absolute
+//! frame as a little-endian u64. The v1 build and viewport APIs retain their layout.
 use crate::blob_store::{blob_metadata, CHUNK_BYTES};
 use crate::{BlobRef, Result, ScientificBlobStore};
 use athena_core::EngineError;
@@ -15,6 +17,7 @@ use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 const MAGIC: &[u8; 8] = b"ATHENV01";
+const POSITIONED_MAGIC: &[u8; 8] = b"ATHENV02";
 const HEADER: usize = 82;
 const LEAF: u64 = 256;
 const PAGE: u64 = 128;
@@ -48,10 +51,16 @@ struct Layout {
     format: SampleFormat,
     channels: usize,
     frames: u64,
+    positioned: bool,
 }
 
 impl Layout {
-    fn from_source(size: u64, format: SampleFormat, channels: u8) -> Result<Self> {
+    fn from_source(
+        size: u64,
+        format: SampleFormat,
+        channels: u8,
+        positioned: bool,
+    ) -> Result<Self> {
         if !(1..=64).contains(&channels) {
             return Err(invalid());
         }
@@ -63,6 +72,7 @@ impl Layout {
             format,
             channels: channels.into(),
             frames: size / stride,
+            positioned,
         })
     }
     fn leaves(self) -> u64 {
@@ -75,13 +85,18 @@ impl Layout {
         self.leaves().div_ceil(1 << level)
     }
     fn width(self) -> u64 {
-        self.channels as u64 * 8
+        self.channels as u64 * if self.positioned { 24 } else { 8 }
     }
     fn size(self) -> u64 {
         HEADER as u64 + (0..self.levels()).map(|k| self.records(k)).sum::<u64>() * self.width()
     }
     fn header(self, sha: &str) -> Vec<u8> {
-        let mut out = MAGIC.to_vec();
+        let mut out = (if self.positioned {
+            POSITIONED_MAGIC
+        } else {
+            MAGIC
+        })
+        .to_vec();
         out.extend_from_slice(sha.as_bytes());
         out.extend([self.format as u8, self.channels as u8]);
         out.extend(self.frames.to_le_bytes());
@@ -106,52 +121,85 @@ impl Layout {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Bin {
-    min: f32,
-    max: f32,
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Bucket {
+    pub min: f32,
+    pub max: f32,
+    pub min_at: u64,
+    pub max_at: u64,
 }
-impl Bin {
+impl Bucket {
     const EMPTY: Self = Self {
         min: f32::INFINITY,
         max: f32::NEG_INFINITY,
+        min_at: 0,
+        max_at: 0,
     };
-    fn merge(&mut self, min: f32, max: f32) {
-        self.min = self.min.min(min);
-        self.max = self.max.max(max);
+    fn merge(&mut self, other: Self) {
+        if other.min < self.min {
+            self.min = other.min;
+            self.min_at = other.min_at;
+        }
+        if other.max > self.max {
+            self.max = other.max;
+            self.max_at = other.max_at;
+        }
     }
-    fn encode(self, bytes: &mut Vec<u8>) {
+    fn encode(self, bytes: &mut Vec<u8>, positioned: bool) {
         bytes.extend(self.min.to_le_bytes());
         bytes.extend(self.max.to_le_bytes());
+        if positioned {
+            bytes.extend(self.min_at.to_le_bytes());
+            bytes.extend(self.max_at.to_le_bytes());
+        }
+    }
+    fn decode(bytes: &[u8]) -> Self {
+        let mut bin = Self {
+            min: f32::from_le_bytes(bytes[..4].try_into().unwrap()),
+            max: f32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+            ..Self::EMPTY
+        };
+        if bytes.len() == 24 {
+            bin.min_at = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+            bin.max_at = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
+        }
+        bin
     }
 }
 
 fn fold<const N: usize>(
     data: &[u8],
-    bins: &mut [Bin],
+    bins: &mut [Bucket],
+    start: u64,
     decode: impl Fn([u8; N]) -> f32,
 ) -> Result<()> {
-    for frame in data.chunks_exact(bins.len() * N) {
+    for (i, frame) in data.chunks_exact(bins.len() * N).enumerate() {
+        let at = start + i as u64;
         let (samples, _) = frame.as_chunks::<N>();
         for (&sample, bin) in samples.iter().zip(&mut *bins) {
             let v = decode(sample);
             if !v.is_finite() {
                 return Err(invalid());
             }
-            bin.merge(v, v);
+            bin.merge(Bucket {
+                min: v,
+                max: v,
+                min_at: at,
+                max_at: at,
+            });
         }
     }
     Ok(())
 }
-fn fold_samples(data: &[u8], bins: &mut [Bin], format: SampleFormat) -> Result<()> {
+fn fold_samples(data: &[u8], bins: &mut [Bucket], format: SampleFormat, start: u64) -> Result<()> {
     match format {
-        SampleFormat::I16 => fold(data, bins, |b| i16::from_le_bytes(b) as f32),
-        SampleFormat::F32 => fold(data, bins, f32::from_le_bytes),
+        SampleFormat::I16 => fold(data, bins, start, |b| i16::from_le_bytes(b) as f32),
+        SampleFormat::F32 => fold(data, bins, start, f32::from_le_bytes),
     }
 }
 
 struct Level {
-    bins: Vec<Bin>,
+    bins: Vec<Bucket>,
     page: Vec<u8>,
     records: u64,
 }
@@ -178,10 +226,10 @@ impl Builder<'_> {
             let (current, parents) = self.levels[k..].split_first_mut().unwrap();
             for (ch, bin) in current.bins.iter_mut().enumerate() {
                 if let Some(parent) = parents.first_mut() {
-                    parent.bins[ch].merge(bin.min, bin.max);
+                    parent.bins[ch].merge(*bin);
                 }
-                bin.encode(&mut current.page);
-                *bin = Bin::EMPTY;
+                bin.encode(&mut current.page, self.layout.positioned);
+                *bin = Bucket::EMPTY;
             }
             current.records += 1;
             if current.records.is_multiple_of(PAGE) || last {
@@ -208,7 +256,12 @@ impl Builder<'_> {
         while !data.is_empty() {
             let take = data.len().min((LEAF - self.frame % LEAF) as usize * stride);
             let (part, tail) = data.split_at(take);
-            fold_samples(part, &mut self.levels[0].bins, self.layout.format)?;
+            fold_samples(
+                part,
+                &mut self.levels[0].bins,
+                self.layout.format,
+                self.frame,
+            )?;
             data = tail;
             self.frame += (take / stride) as u64;
             if self.frame.is_multiple_of(LEAF) || self.frame == self.layout.frames {
@@ -258,7 +311,18 @@ pub fn build(
     cancel: &AtomicBool,
 ) -> Result<BlobRef> {
     let source = blob_metadata(&store.connect()?, project, source_sha)?;
-    let layout = Layout::from_source(source.size_bytes, format, channels)?;
+    let layout = Layout::from_source(source.size_bytes, format, channels, false)?;
+    build_into(store, store, project, source_sha, layout, cancel)
+}
+
+fn build_into(
+    store: &ScientificBlobStore,
+    tiles: &ScientificBlobStore,
+    project: &str,
+    source_sha: &str,
+    layout: Layout,
+    cancel: &AtomicBool,
+) -> Result<BlobRef> {
     let mut builder = Builder {
         store,
         project,
@@ -268,7 +332,7 @@ pub fn build(
         frame: 0,
         levels: (0..layout.levels())
             .map(|_| Level {
-                bins: vec![Bin::EMPTY; layout.channels],
+                bins: vec![Bucket::EMPTY; layout.channels],
                 page: Vec::new(),
                 records: 0,
             })
@@ -277,7 +341,7 @@ pub fn build(
         hash: Sha256::new(),
         error: None,
     };
-    let blob = store.import(project, MEDIA, &mut builder, cancel);
+    let blob = tiles.import(project, MEDIA, &mut builder, cancel);
     match builder.error {
         Some(e) => Err(e),
         None => blob,
@@ -310,20 +374,22 @@ pub struct Transfer {
 }
 
 struct Reader<'a> {
+    tiles: &'a ScientificBlobStore,
     store: &'a ScientificBlobStore,
     project: &'a str,
     cancel: &'a AtomicBool,
     transfer: Transfer,
 }
 impl Reader<'_> {
-    fn read(&mut self, blob: &BlobRef, offset: u64, len: usize) -> Result<Vec<u8>> {
-        let data = self.store.read_range_cancellable(
-            self.project,
-            &blob.sha256,
-            offset,
-            len,
-            self.cancel,
-        )?;
+    fn read(
+        &mut self,
+        store: &ScientificBlobStore,
+        blob: &BlobRef,
+        offset: u64,
+        len: usize,
+    ) -> Result<Vec<u8>> {
+        let data =
+            store.read_range_cancellable(self.project, &blob.sha256, offset, len, self.cancel)?;
         self.transfer.payload_bytes += data.len() as u64;
         let chunk = CHUNK_BYTES as u64;
         self.transfer.authenticated_bytes += ((offset + len as u64).div_ceil(chunk) * chunk)
@@ -343,7 +409,7 @@ impl Reader<'_> {
         while i < indices.end {
             let len = (PAGE - i % PAGE).min(indices.end - i);
             let offset = layout.page_offset(level, i / PAGE) + (i % PAGE) * layout.width();
-            let bytes = self.read(tile, offset, (len * layout.width()) as usize)?;
+            let bytes = self.read(self.tiles, tile, offset, (len * layout.width()) as usize)?;
             for record in bytes.chunks_exact(layout.width() as usize) {
                 visit(i, record);
                 i += 1;
@@ -361,23 +427,29 @@ impl Reader<'_> {
         layout: Layout,
         frames: Range<u64>,
     ) -> Result<Vec<u8>> {
-        let mut bins = vec![Bin::EMPTY; layout.channels];
+        let mut bins = vec![Bucket::EMPTY; layout.channels];
         let mut start = frames.start;
         while start < frames.end {
             let remaining = frames.end - start;
             if !start.is_multiple_of(LEAF) || remaining < LEAF {
                 let n = remaining.min(LEAF - start % LEAF);
                 let stride = layout.channels * layout.format.bytes();
-                let bytes = self.read(source, start * stride as u64, n as usize * stride)?;
-                fold_samples(&bytes, &mut bins, layout.format)?;
+                let bytes = self.read(
+                    self.store,
+                    source,
+                    start * stride as u64,
+                    n as usize * stride,
+                )?;
+                fold_samples(&bytes, &mut bins, layout.format, start)?;
                 start += n;
             } else {
                 let leaf = start / LEAF;
                 let k = (remaining / LEAF).ilog2().min(leaf.trailing_zeros());
                 let i = leaf >> k;
                 self.records(tile, layout, k, i..i + 1, |_, record| {
-                    for (b, (lo, hi)) in bins.iter_mut().zip(extrema(record)) {
-                        b.merge(lo, hi);
+                    let width = if layout.positioned { 24 } else { 8 };
+                    for (b, sample) in bins.iter_mut().zip(record.chunks_exact(width)) {
+                        b.merge(Bucket::decode(sample));
                     }
                 })?;
                 start += LEAF << k;
@@ -385,7 +457,7 @@ impl Reader<'_> {
         }
         let mut record = Vec::with_capacity(layout.width() as usize);
         for b in bins {
-            b.encode(&mut record);
+            b.encode(&mut record, layout.positioned);
         }
         Ok(record)
     }
@@ -399,24 +471,80 @@ pub fn viewport(
     project: &str,
     view: Viewport<'_>,
     cancel: &AtomicBool,
+    visit: impl FnMut(Range<u64>, &[u8]),
+) -> Result<Transfer> {
+    read_viewport(store, store, project, view, false, cancel, visit)
+}
+
+pub struct PositionedViewport<'a> {
+    pub source_sha: &'a str,
+    pub format: SampleFormat,
+    pub channels: u8,
+    pub frames: Range<u64>,
+    pub pixels: u32,
+}
+
+/// Query the app's dedicated tile store, building this source/layout on first use.
+pub fn positioned_viewport(
+    store: &ScientificBlobStore,
+    tiles: &ScientificBlobStore,
+    project: &str,
+    view: PositionedViewport<'_>,
+    cancel: &AtomicBool,
+    mut visit: impl FnMut(usize, Bucket),
+) -> Result<Transfer> {
+    let source = store.metadata(project, view.source_sha)?;
+    let layout = Layout::from_source(source.size_bytes, view.format, view.channels, true)?;
+    if view.pixels == 0 || view.frames.is_empty() || view.frames.end > layout.frames {
+        return Err(invalid());
+    }
+    let key = format!("signal-v2-{}-{}", view.format as u8, view.channels);
+    let digest = store.companion_receipt(project, view.source_sha, &key, || {
+        Ok(
+            build_into(store, tiles, project, view.source_sha, layout, cancel)?
+                .sha256
+                .into_bytes(),
+        )
+    })?;
+    let query = Viewport {
+        source_sha: view.source_sha,
+        tile_sha: std::str::from_utf8(&digest).map_err(|_| invalid())?,
+        frames: view.frames,
+        pixels: view.pixels,
+    };
+    read_viewport(store, tiles, project, query, true, cancel, |_, record| {
+        for (channel, bytes) in record.as_chunks::<24>().0.iter().enumerate() {
+            visit(channel, Bucket::decode(bytes));
+        }
+    })
+}
+
+fn read_viewport(
+    store: &ScientificBlobStore,
+    tiles: &ScientificBlobStore,
+    project: &str,
+    view: Viewport<'_>,
+    positioned: bool,
+    cancel: &AtomicBool,
     mut visit: impl FnMut(Range<u64>, &[u8]),
 ) -> Result<Transfer> {
     let db = store.connect()?;
     let source = blob_metadata(&db, project, view.source_sha)?;
-    let tile = blob_metadata(&db, project, view.tile_sha)?;
+    let tile = tiles.metadata(project, view.tile_sha)?;
     let mut reader = Reader {
         store,
+        tiles,
         project,
         cancel,
         transfer: Transfer::default(),
     };
-    let h = reader.read(&tile, 0, HEADER)?;
+    let h = reader.read(tiles, &tile, 0, HEADER)?;
     let format = match h[72] {
         1 => SampleFormat::I16,
         2 => SampleFormat::F32,
         _ => return Err(invalid()),
     };
-    let layout = Layout::from_source(source.size_bytes, format, h[73])?;
+    let layout = Layout::from_source(source.size_bytes, format, h[73], positioned)?;
     if h != layout.header(view.source_sha)
         || tile.size_bytes != layout.size()
         || view.pixels == 0

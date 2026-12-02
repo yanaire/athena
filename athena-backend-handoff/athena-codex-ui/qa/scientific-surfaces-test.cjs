@@ -14,7 +14,7 @@ const rangeLimit = 256 * 1024;
 function setup() {
   const { document, window } = parseHTML('<html><body><main></main></body></html>');
   const context = vm.createContext({ window, document, TextDecoder });
-  for (const file of ['surfaces-contract.js', 'engineering-renderers.js', 'surface-csv-viewer.js', 'surface-signal-viewer.js']) {
+  for (const file of ['surfaces-contract.js', 'engineering-renderers.js', 'surface-csv-viewer.js', 'surface-signal-viewer.js', 'surface-nifti-viewer.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui', file), 'utf8'), context, { filename: file });
   }
   return { window, contract: window.AthenaSurfaceContract, host: document.querySelector('main') };
@@ -198,4 +198,109 @@ test('scientific views share immutable references and reject foreign projects be
   await assert.rejects(pending, /project/);
   await assert.rejects(read(0, 2), /project/);
   assert.equal(reads.length, 1);
+});
+
+test('pyramid signal viewport plots both spike extrema at their exact frames without raw reads', async t => {
+  const { window, contract, host } = setup();
+  const frames = 1024, channels = ['lead'];
+  const { ref, options } = fixture(contract, Buffer.alloc(4 * frames), {
+    modality: 'ECG', encoding: 'float32le-interleaved', channels, samplingHz: 128, pyramid: true
+  });
+  const commands = [];
+  options.invoke = (command, args) => {
+    commands.push(command);
+    assert.equal(args.projectId, project);
+    assert.equal(args.sha256, ref.sha256);
+    assert.deepEqual(Array.from(args.channels), channels);
+    assert.equal(args.startFrame, 0);
+    assert.equal(args.endFrame, frames);
+    assert.equal(args.maxBins, 512);
+    return { source: 'pyramid', start_frame: 0, end_frame: frames, bins: 2, channels: [
+      { name: 'lead', buckets: [{ min: -7, max: 19, min_at: 211, max_at: 210 }, null] }
+    ] };
+  };
+  const view = window.AthenaSignalViewer.mount(host, options);
+  t.after(() => view.destroy());
+  await view.ready;
+  assert.deepEqual(commands, ['native_blob_signal_viewport']);
+  assert.match(host.querySelector('[role=status]').textContent, /Pyramid/);
+  const x = frame => (1024 * frame / (frames - 1)).toFixed(2);
+  assert.equal(host.querySelector('svg path').getAttribute('d'), 'M' + x(210) + ' 2.00L' + x(211) + ' 62.00');
+});
+
+test('NIfTI slices track the axis and index, guard stale and foreign reads, and send slice provenance', async t => {
+  const { window, contract, host } = setup();
+  const { entry, options } = fixture(contract, Buffer.alloc(400));
+  entry.blob.media_type = 'application/x-nifti';
+  const ref = contract.createArtifactRef(entry, project, 'nifti_2d');
+  const dims = [2, 3, 4], digest = 'a2'.repeat(32);
+  const shapes = { axial: [2, 3], coronal: [2, 4], sagittal: [3, 4] };
+  const calls = [], reruns = [];
+  let active = project, delay = false, finish;
+  Object.assign(options, {
+    artifactRef: ref, getProjectId: () => active, onRerun: (...args) => reruns.push(args),
+    invoke(command, { projectId, sha256, axis, index }) {
+      assert.equal(command, 'native_blob_nifti_slice');
+      assert.equal(projectId, project);
+      assert.equal(sha256, ref.sha256);
+      calls.push([axis, index]);
+      const [width, height] = shapes[axis];
+      const values = Array.from({ length: width * height }, (_, i) => index + i);
+      const result = { axis, index, dims, width, height, min: index, max: values.at(-1),
+        bricks_read: 1, manifest_sha256: digest, values };
+      return delay ? new Promise(resolve => { finish = () => resolve(result); }) : result;
+    }
+  });
+  const view = window.AthenaNiftiViewer.mount(host, options);
+  t.after(() => view.destroy());
+  await view.ready;
+  const select = host.querySelector('select'), slider = host.querySelector('input[type=range]');
+  const readout = host.querySelector('output'), bot = host.querySelector('button');
+  function checkSlice(axis, index, limit) {
+    assert.equal(host.querySelector('svg').getAttribute('aria-label'), axis + ' slice ' + index);
+    assert.ok(host.querySelector('path[fill="rgb(255,255,255)"]'));
+    assert.ok(host.querySelector('path[fill="rgb(0,0,0)"]'));
+    assert.equal(Number(slider.max), limit);
+    assert.match(readout.textContent, /Dimensions 2 × 3 × 4/);
+    assert.match(readout.textContent, /Bricks read 1/);
+    assert.ok(readout.textContent.includes(digest));
+  }
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  async function choose(axis) {
+    select.querySelector('option[value="' + axis + '"]').selected = true;
+    select.dispatchEvent(new window.Event('change'));
+    await tick();
+  }
+  checkSlice('axial', 0, 3);
+  await choose('coronal');
+  checkSlice('coronal', 0, 2);
+  delay = true;
+  slider.value = '2';
+  slider.dispatchEvent(new window.Event('input'));
+  delay = false;
+  await choose('sagittal');
+  finish();
+  await tick();
+  checkSlice('sagittal', 0, 1);
+  slider.value = '1';
+  slider.dispatchEvent(new window.Event('input'));
+  await tick();
+  checkSlice('sagittal', 1, 1);
+  assert.deepEqual(calls, [['axial', 0], ['coronal', 0], ['coronal', 2], ['sagittal', 0], ['sagittal', 1]]);
+  bot.click();
+  assert.equal(reruns.length, 1);
+  assert.equal(reruns[0][0], ref);
+  assert.deepEqual({ ...reruns[0][1] }, { axis: 'sagittal', index: 1, dims, manifestSha256: digest, min: 1, max: 12 });
+  delay = true;
+  await choose('axial');
+  active = 'lab-b';
+  finish();
+  await tick();
+  assert.match(host.querySelector('[role=status]').textContent, /project/);
+  assert.equal(host.querySelector('svg path'), null);
+  assert.equal(readout.textContent, '');
+  await choose('coronal');
+  bot.click();
+  assert.equal(calls.length, 6);
+  assert.equal(reruns.length, 1);
 });
