@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS bot_models (
     PRIMARY KEY (project, bot),
     FOREIGN KEY (project, bot) REFERENCES bots(project, id)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS bot_route_settings (
+    project TEXT NOT NULL,
+    bot TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    provider_profile_id TEXT,
+    reasoning_level TEXT,
+    PRIMARY KEY (project, bot, revision),
+    FOREIGN KEY (project, bot, revision) REFERENCES bot_profiles(project, bot, revision)
+) STRICT;
 CREATE TABLE IF NOT EXISTS bot_deliveries (
     seq INTEGER PRIMARY KEY,
     task TEXT NOT NULL UNIQUE,

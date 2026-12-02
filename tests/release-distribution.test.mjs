@@ -56,7 +56,8 @@ test('release staging binds all installers to one accepted checkout and verifies
         : { appSignature: 'ad hoc', notarization: 'no verified stapled ticket on DMG' };
       const receipt = { version, target, filename, checkout, tree, run: '12', attempt: '1',
         pullRequestHead: null, pullRequestBase: null, bytes: payload.length,
-        sha256: createHash('sha256').update(payload).digest('hex'), signing, acceptance: 'Installer acceptance fixture' };
+        sha256: createHash('sha256').update(payload).digest('hex'), signing,
+        runtimeProfile: 'native-only', acceptance: 'Installer acceptance fixture' };
       await writeFile(join(path, 'installer.json'), JSON.stringify(receipt));
       receipts.push({ path, receipt, payload });
     }
@@ -66,7 +67,7 @@ test('release staging binds all installers to one accepted checkout and verifies
     const manifest = JSON.parse(await readFile(join(output, 'release/release-manifest.json'), 'utf8'));
     assert.equal(manifest.sourceCommit, checkout);
     assert.equal(manifest.sourceTree, tree);
-    assert.equal(manifest.runtimeProfile, 'dual-engine');
+    assert.equal(manifest.runtimeProfile, 'native-only');
     for (const [index, [platform]] of targets.entries()) {
       const installer = manifest.installers[platform];
       assert.equal(installer.sha256, receipts[index].receipt.sha256);
@@ -85,10 +86,12 @@ test('release staging binds all installers to one accepted checkout and verifies
     assert.equal(mixedRun.status, 1);
     assert.match(mixedRun.stderr, /Wrong source or verification run/);
 
-    await writeFile(join(path, 'installer.json'), JSON.stringify({ ...receipt, runtimeProfile: 'native-only' }));
-    const mixedProfile = stage(join(work, 'mixed-profile'));
-    assert.equal(mixedProfile.status, 1);
-    assert.match(mixedProfile.stderr, /same runtime profile/);
+    for (const runtimeProfile of ['dual-engine', undefined]) {
+      await writeFile(join(path, 'installer.json'), JSON.stringify({ ...receipt, runtimeProfile }));
+      const wrongProfile = stage(join(work, 'wrong-profile'));
+      assert.equal(wrongProfile.status, 1);
+      assert.match(wrongProfile.stderr, /Expected a native-only installer receipt/);
+    }
 
     await writeFile(join(path, 'installer.json'), JSON.stringify(receipt));
     const tampered = Buffer.from(payload);

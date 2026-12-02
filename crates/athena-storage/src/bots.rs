@@ -55,6 +55,10 @@ pub struct BotProfile {
     pub model: Option<String>,
     #[serde(rename = "modelTools")]
     pub model_tools: bool,
+    #[serde(rename = "providerProfileId", skip_serializing_if = "Option::is_none")]
+    pub provider_profile_id: Option<String>,
+    #[serde(rename = "reasoningLevel", skip_serializing_if = "Option::is_none")]
+    pub reasoning_level: Option<String>,
 }
 
 pub struct BotDraft<'a> {
@@ -216,13 +220,17 @@ fn profile_row(row: &Row<'_>) -> rusqlite::Result<BotProfile> {
         enabled: row.get(6)?,
         model: row.get(7)?,
         model_tools: row.get(8)?,
+        provider_profile_id: row.get(9)?,
+        reasoning_level: row.get(10)?,
     })
 }
 
 fn profile(db: &Connection, project: &str, bot: &str) -> Result<BotProfile> {
     db.query_row(
-        "SELECT p.project,p.bot,p.revision,p.name,p.role,p.instructions,p.enabled,m.model,COALESCE(m.tools,0)
+        "SELECT p.project,p.bot,p.revision,p.name,p.role,p.instructions,p.enabled,m.model,COALESCE(m.tools,0),
+                s.provider_profile_id,s.reasoning_level
          FROM bot_profiles p LEFT JOIN bot_models m ON m.project=p.project AND m.bot=p.bot
+         LEFT JOIN bot_route_settings s ON (s.project,s.bot,s.revision)=(p.project,p.bot,p.revision)
          WHERE p.project=?1 AND p.bot=?2 ORDER BY p.revision DESC LIMIT 1",
         params![project, bot],
         profile_row,
@@ -239,6 +247,7 @@ fn write_profile(
     revision: i64,
     draft: BotDraft<'_>,
     model: Option<(&str, bool)>,
+    settings: Option<(Option<&str>, Option<&str>)>,
 ) -> Result<BotProfile> {
     validate_text(draft.name, 256, false)?;
     validate_text(draft.instructions, MAX_NOTE, true)?;
@@ -261,6 +270,40 @@ fn write_profile(
             "INSERT INTO bot_models(project,bot,model,tools) VALUES (?1,?2,?3,?4)
              ON CONFLICT(project,bot) DO UPDATE SET model=excluded.model,tools=excluded.tools",
             params![project, bot, tag, tools],
+        )
+        .map_err(sql_error)?;
+    } else if settings.is_some() {
+        db.execute(
+            "DELETE FROM bot_models WHERE project=?1 AND bot=?2",
+            params![project, bot],
+        )
+        .map_err(sql_error)?;
+    }
+    if let Some((provider_profile_id, reasoning_level)) = settings {
+        if provider_profile_id.is_some_and(invalid_id)
+            || reasoning_level.is_some_and(|level| {
+                level.is_empty()
+                    || level.len() > 32
+                    || !level.bytes().all(|b| b.is_ascii_lowercase())
+            })
+        {
+            return Err(EngineError::new(
+                "invalid_bot_route",
+                "Invalid bot provider or reasoning level.",
+            ));
+        }
+        db.execute(
+            "INSERT INTO bot_route_settings(project,bot,revision,provider_profile_id,reasoning_level)
+             VALUES (?1,?2,?3,?4,?5)",
+            params![project, bot, revision, provider_profile_id, reasoning_level],
+        )
+        .map_err(sql_error)?;
+    } else {
+        db.execute(
+            "INSERT INTO bot_route_settings(project,bot,revision,provider_profile_id,reasoning_level)
+             SELECT project,bot,?3,provider_profile_id,reasoning_level FROM bot_route_settings
+             WHERE project=?1 AND bot=?2 AND revision=?3-1",
+            params![project, bot, revision],
         )
         .map_err(sql_error)?;
     }
@@ -399,7 +442,7 @@ impl DesktopStore {
                 write_profile(tx,project,"chief",1,BotDraft {
                     name:"Chief",role:BotRole::Overall,enabled:true,
                     instructions:"Coordinate the research objective and report conclusions supported by the recorded evidence.",
-                },None)?;
+                },None,None)?;
             }
             let inserted = tx.execute("INSERT INTO bot_roster_initialized(project) VALUES (?1) ON CONFLICT DO NOTHING", [project]).map_err(sql_error)?;
             if inserted == 0 { return Ok(()); }
@@ -413,7 +456,7 @@ impl DesktopStore {
                 if count >= MAX_BOTS { break; }
                 let created=tx.execute("INSERT INTO bots(project,id) VALUES (?1,?2) ON CONFLICT DO NOTHING",params![project,id]).map_err(sql_error)?;
                 if created > 0 {
-                    write_profile(tx,project,id,1,BotDraft{name,role,instructions,enabled:true},None)?;
+                    write_profile(tx,project,id,1,BotDraft{name,role,instructions,enabled:true},None,None)?;
                     count+=1;
                 }
             }
@@ -459,6 +502,7 @@ impl DesktopStore {
                         enabled: false,
                     },
                     None,
+                    None,
                 )?;
             }
             Ok(())
@@ -475,6 +519,17 @@ impl DesktopStore {
         bot: &str,
         draft: BotDraft<'_>,
         model: Option<(&str, bool)>,
+    ) -> Result<BotProfile> {
+        self.create_bot_with_route(project, bot, draft, model, (None, None))
+    }
+
+    pub fn create_bot_with_route(
+        &self,
+        project: &str,
+        bot: &str,
+        draft: BotDraft<'_>,
+        model: Option<(&str, bool)>,
+        settings: (Option<&str>, Option<&str>),
     ) -> Result<BotProfile> {
         self.require_project(project)?;
         if invalid_id(bot) || bot == "chief" {
@@ -509,7 +564,7 @@ impl DesktopStore {
                     "Bot identifiers cannot be reused within a project.",
                 ));
             }
-            write_profile(tx, project, bot, 1, draft, model)
+            write_profile(tx, project, bot, 1, draft, model, Some(settings))
         })
     }
 
@@ -530,6 +585,19 @@ impl DesktopStore {
         expected: i64,
         draft: BotDraft<'_>,
         model: Option<(&str, bool)>,
+    ) -> Result<BotProfile> {
+        self.revise_bot_with_route(project, bot, expected, draft, model, None)
+    }
+
+    /// A supplied route replaces its model and settings. Legacy edits keep omitted settings.
+    pub fn revise_bot_with_route(
+        &self,
+        project: &str,
+        bot: &str,
+        expected: i64,
+        draft: BotDraft<'_>,
+        model: Option<(&str, bool)>,
+        settings: Option<(Option<&str>, Option<&str>)>,
     ) -> Result<BotProfile> {
         if bot == "chief" {
             return Err(EngineError::new(
@@ -561,7 +629,7 @@ impl DesktopStore {
             let next = expected.checked_add(1).ok_or_else(|| {
                 EngineError::new("bot_limit", "The bot profile revision limit was reached.")
             })?;
-            write_profile(tx, project, bot, next, draft, model)
+            write_profile(tx, project, bot, next, draft, model, settings)
         })
     }
 
@@ -573,8 +641,10 @@ impl DesktopStore {
         self.require_project(project)?;
         let state = self.journal().state()?;
         let mut stmt = state.db.prepare(
-            "SELECT p.project,p.bot,p.revision,p.name,p.role,p.instructions,p.enabled,m.model,COALESCE(m.tools,0)
+            "SELECT p.project,p.bot,p.revision,p.name,p.role,p.instructions,p.enabled,m.model,COALESCE(m.tools,0),
+                    s.provider_profile_id,s.reasoning_level
              FROM bot_profiles p LEFT JOIN bot_models m ON m.project=p.project AND m.bot=p.bot
+             LEFT JOIN bot_route_settings s ON (s.project,s.bot,s.revision)=(p.project,p.bot,p.revision)
              WHERE p.project=?1 AND NOT EXISTS(SELECT 1 FROM bot_retirements x WHERE x.project=p.project AND x.bot=p.bot) AND p.revision=(SELECT MAX(r.revision) FROM bot_profiles r
                WHERE r.project=p.project AND r.bot=p.bot) ORDER BY p.bot",
         ).map_err(sql_error)?;
@@ -721,6 +791,31 @@ impl DesktopStore {
     }
 
     /// Older journal entries have no context policy and cannot prove blinding.
+    pub fn isolated_provider_run(
+        &self,
+        project: &str,
+        session: &str,
+        run: &str,
+        expected_provider: Option<&str>,
+        model: &str,
+    ) -> Result<bool> {
+        self.require_session(project, session)?;
+        self.journal()
+            .state()?
+            .db
+            .query_row(
+                "SELECT count(*) > 0 AND count(*) = count(CASE WHEN json_extract(payload,'$.context_policy')='isolated-v1'
+                  AND json_extract(payload,'$.model')=?3
+                  AND trim(COALESCE(json_extract(payload,'$.provider'), '')) != ''
+                  AND (?4 IS NULL OR json_extract(payload,'$.provider')=?4) THEN 1 END)
+                  FROM events WHERE session=?1 AND run=?2 AND kind='model.requested'",
+                params![session, run, model, expected_provider],
+                |r| r.get(0),
+            )
+            .map_err(sql_error)
+    }
+
+    /// Older journal entries have no context policy and cannot prove blinding.
     pub fn isolated_ollama_run(
         &self,
         project: &str,
@@ -728,11 +823,7 @@ impl DesktopStore {
         run: &str,
         model: &str,
     ) -> Result<bool> {
-        self.require_session(project, session)?;
-        self.journal().state()?.db.query_row(
-            "SELECT count(*) > 0 AND count(*) = count(CASE WHEN json_extract(payload,'$.context_policy')='isolated-v1'
-              AND json_extract(payload,'$.model')=?3 AND json_extract(payload,'$.provider')='ollama' THEN 1 END)
-              FROM events WHERE session=?1 AND run=?2 AND kind='model.requested'",params![session,run,model],|r|r.get(0)).map_err(sql_error)
+        self.isolated_provider_run(project, session, run, Some("ollama"), model)
     }
 
     pub fn bot_run_messages(

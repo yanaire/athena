@@ -54,39 +54,6 @@ async function verifyNativeProcessTree(pid) {
   console.log(JSON.stringify({ nativeProcessTree: subtree }));
 }
 
-async function probe(pid) {
-  if (!macOS) {
-    const { stdout } = await powershell(`
-      $backend = Get-CimInstance Win32_Process -Filter "ParentProcessId = ${pid} AND Name = 'athena-node.exe'" -ErrorAction Stop
-      $webview = Get-CimInstance Win32_Process -Filter "ParentProcessId = ${pid} AND Name = 'msedgewebview2.exe'" -ErrorAction Stop | Select-Object -First 1
-      if (-not $backend -or -not $webview.ExecutablePath) { return }
-      $tcp = @(Get-NetTCPConnection -OwningProcess $backend.ProcessId -LocalAddress '127.0.0.1' -ErrorAction SilentlyContinue)
-      $ports = @($tcp | Where-Object State -eq 'Listen' | ForEach-Object LocalPort)
-      $connections = @($tcp | Where-Object { $_.State -eq 'Established' -and $_.RemoteAddress -eq '127.0.0.1' -and $_.LocalPort -in $ports } | ForEach-Object { "$($_.LocalPort):$($_.RemotePort)" })
-      @{ pid = $backend.ProcessId; webview = (Get-Item -LiteralPath $webview.ExecutablePath).VersionInfo.ProductVersion; connections = $connections } | ConvertTo-Json -Compress
-    `);
-    return stdout.trim() ? JSON.parse(stdout) : undefined;
-  }
-
-  const { stdout } = await exec('/bin/ps', ['-axww', '-o', 'pid=,ppid=,comm='], { timeout: 8000 });
-  for (const line of stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-    if (!match || Number(match[2]) !== pid || basename(match[3]) !== 'athena-node') continue;
-    const sidecarPid = Number(match[1]);
-    const { stdout: sockets } = await exec('/usr/sbin/lsof', ['-nP', '-a', '-p', match[1], '-iTCP', '-Fn'], { timeout: 8000 })
-      .catch(error => { if (error.code === 1 && !error.stderr) return { stdout: '' }; throw error; });
-    const listeners = new Set([...sockets.matchAll(/^n(127\.0\.0\.1:\d+)$/gm)].map(entry => entry[1]));
-    const connections = [...sockets.matchAll(/^n(127\.0\.0\.1:\d+)->(127\.0\.0\.1:\d+)$/gm)]
-      .filter(entry => listeners.has(entry[1])).map(entry => entry[0]);
-    return { pid: sidecarPid, webview: 'WKWebView', connections };
-  }
-}
-
-function alive(pid) {
-  try { process.kill(pid, 0); return true; }
-  catch (error) { if (error.code === 'ESRCH') return false; throw error; }
-}
-
 async function waitFor(check, milliseconds, description) {
   const deadline = performance.now() + milliseconds;
   do {
@@ -97,7 +64,7 @@ async function waitFor(check, milliseconds, description) {
   throw new Error(`Timed out waiting for ${description}.`);
 }
 
-async function recordIdle(engine, launch, pid) {
+async function recordIdle(launch, pid) {
   if (!sampleIdle) return;
   await delay(8000);
   const samples = [];
@@ -116,7 +83,7 @@ async function recordIdle(engine, launch, pid) {
     samples.push({ bytes, processes, root_bytes: byPid.get(pid).kib * 1024 });
     if (index < 4) await delay(500);
   }
-  console.log(JSON.stringify({ metric: 'idle_process_tree_rss', engine, launch, samples }));
+  console.log(JSON.stringify({ metric: 'idle_process_tree_rss', engine: 'native', launch, samples }));
 }
 
 async function closeWindow(pid) {
@@ -141,7 +108,6 @@ async function verifyNativeLaunch(home, database, launch, endpoint, witness) {
     child = spawn(application, [], {
       cwd: home, stdio: ['ignore', 'ignore', 'inherit'],
       env: { ...isolatedRuntimeEnvironment(home), ...(!macOS && webViewTestEnvironment(profile)),
-        ...(!nativeOnly && { ATHENA_DESKTOP_ENGINE: 'native' }),
         ATHENA_NATIVE_DATA_DIR: database, ATHENA_OLLAMA_ENDPOINT: endpoint },
     });
     child.once('error', error => { launchError = error; });
@@ -160,8 +126,8 @@ async function verifyNativeLaunch(home, database, launch, endpoint, witness) {
     if (launch === 2 && process.env.ATHENA_RELEASE_EVIDENCE) {
       await captureInstalledWindow(child.pid, process.env.ATHENA_RELEASE_EVIDENCE);
     }
-    if (nativeOnly) await verifyNativeProcessTree(child.pid);
-    await recordIdle('native', launch, child.pid);
+    await verifyNativeProcessTree(child.pid);
+    await recordIdle(launch, child.pid);
     await closeWindow(child.pid);
     assert.deepEqual(await waitFor(() => stopped, 18000, 'native host shutdown'), { code: 0, signal: null });
     if (!macOS) {
@@ -187,51 +153,13 @@ async function verifyNativeLaunch(home, database, launch, endpoint, witness) {
 }
 
 const home = await mkdtemp(join(await realpath(tmpdir()), 'athena-installed-smoke-'));
-const workspace = join(home, 'isolated workspace');
-let desktop;
-let exit;
-let launchError;
-let sidecarPid;
-async function verifyLegacyLaunch() {
-  desktop = spawn(application, [], { cwd: home, stdio: ['ignore', 'ignore', 'inherit'],
-    env: { ...isolatedRuntimeEnvironment(home), ATHENA_DATA_DIR: workspace } });
-  desktop.once('error', error => { launchError = error; });
-  desktop.once('exit', (code, signal) => { exit = { code, signal }; });
-  const firstSeen = new Map();
-  const ready = await waitFor(async () => {
-    if (launchError) throw launchError;
-    assert.ok(!exit, 'Installed desktop exited before connecting to its workspace.');
-    const state = await probe(desktop.pid);
-    if (!state) { firstSeen.clear(); return; }
-    sidecarPid = state.pid;
-    const now = performance.now();
-    for (const socket of firstSeen.keys()) if (!state.connections.includes(socket)) firstSeen.delete(socket);
-    for (const socket of state.connections) {
-      if (!firstSeen.has(socket)) firstSeen.set(socket, now);
-      // The authenticated UI keeps its event stream open past HTTP keep-alive.
-      if (now - firstSeen.get(socket) >= 8000 && existsSync(join(workspace, 'workspace.sqlite'))) return state;
-    }
-  }, 85000, 'the native WebView to sustain a connection to the isolated workspace');
-  await recordIdle('legacy', 1, desktop.pid);
-  await closeWindow(desktop.pid);
-  const closed = await waitFor(() => exit, 18000, 'the installed desktop to quit');
-  assert.deepEqual(closed, { code: 0, signal: null }, 'Installed desktop quit with an error.');
-  await waitFor(() => !alive(sidecarPid), 10000, 'the installed desktop sidecar to stop');
-  console.log(`Installed desktop startup and shutdown verified (${platform} ${arch}, ${macOS ? ready.webview : `WebView2 ${ready.webview}`}).`);
-}
 
 try {
   await mkdir(join(home, 'Downloads'));
-  if (!nativeOnly) await verifyLegacyLaunch();
   const nativeData = join(home, 'native workspace');
   await runNativeRestartPair((launch, endpoint, witness) =>
     verifyNativeLaunch(home, nativeData, launch, endpoint, witness));
-  console.log(`Installed ${nativeOnly ? 'native-only' : 'opt-in native'} WebView negotiated its Rust host, queried a loopback catalog, reopened its private SQLite database and quit cleanly twice (${platform} ${arch}).`);
+  console.log(`Installed native WebView negotiated its Rust host, queried a loopback catalog, reopened its private SQLite database and quit cleanly twice (${platform} ${arch}).`);
 } finally {
-  if (desktop?.pid && !exit) {
-    desktop.kill('SIGKILL');
-    await waitFor(() => exit, 10000, 'the smoke-test desktop process to stop');
-  }
-  if (sidecarPid) await waitFor(() => !alive(sidecarPid), 12000, 'the smoke-test sidecar to stop');
   await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

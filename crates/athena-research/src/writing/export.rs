@@ -85,6 +85,7 @@ fn belongs_to_stage(pin: &Receipt, id: &str, stage: &str) -> bool {
 fn model_text(
     store: &DesktopStore,
     project: &str,
+    provider: &str,
     model: &str,
     pin: &Receipt,
     actor: &Actor,
@@ -97,7 +98,7 @@ fn model_text(
     if who.bot_id != actor.id
         || who.bot_revision != actor.revision
         || who.role != role
-        || !store.isolated_ollama_run(project, session, run, model)?
+        || !store.isolated_provider_run(project, session, run, Some(provider), model)?
     {
         return Err(invalid());
     }
@@ -176,12 +177,13 @@ fn render_checked(
     }
     let frozen: Frozen = serde_json::from_slice(&exact(store, project, &record.frozen_inputs)?)
         .map_err(|_| invalid())?;
-    if frozen.provider != "ollama" || frozen.writer.id == frozen.reviewer.id {
+    if frozen.provider.trim().is_empty() || frozen.writer.id == frozen.reviewer.id {
         return Err(invalid());
     }
     let (_, prose) = model_text(
         store,
         project,
+        &frozen.provider,
         &frozen.model,
         &decision.draft,
         &frozen.writer,
@@ -190,6 +192,7 @@ fn render_checked(
     let (prompt, review_text) = model_text(
         store,
         project,
+        &frozen.provider,
         &frozen.model,
         &decision.review,
         &frozen.reviewer,

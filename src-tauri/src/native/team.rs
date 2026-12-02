@@ -1,4 +1,6 @@
-use super::{emit_to_native, host, NativeHost, ProviderRoute, Result, RunSpec, RunTarget, Started};
+use super::{
+    bots::ResolvedBotRoute, emit_to_native, host, NativeHost, Result, RunSpec, RunTarget, Started,
+};
 use athena_core::{EngineError, Event};
 use athena_runtime::Limits;
 use athena_storage::{BotDispatch, BotProfile};
@@ -15,6 +17,12 @@ pub(super) use research_scope::ResearchScope;
 pub(crate) struct MemberInput {
     pub(super) bot_id: String,
     pub(super) revision: i64,
+}
+
+pub(super) struct ResolvedMember {
+    pub(super) bot_id: String,
+    pub(super) revision: i64,
+    pub(super) resolved: ResolvedBotRoute,
 }
 
 impl NativeHost {
@@ -35,32 +43,33 @@ impl NativeHost {
         Ok(bot)
     }
 
-    fn validate_delegates(
+    fn resolve_delegates(
         &self,
-        route: &ProviderRoute,
         project: &str,
-        approved_model: &str,
-        lead: &str,
+        session: &str,
+        lead_id: &str,
+        lead: &ResolvedBotRoute,
         members: &[MemberInput],
-    ) -> Result<()> {
-        let mut ids = HashSet::from([lead]);
-        for member in members {
-            if !ids.insert(member.bot_id.as_str()) {
-                return Err(EngineError::new(
-                    "invalid_team",
-                    "Choose distinct delegates other than the lead.",
-                ));
-            }
-            let bot = self.pinned_bot(project, member)?;
-            // The runtime rechecks this revision before dispatch. Check its model
-            // here, before the lead can contact any external provider.
-            if !route.legacy_unbound_model() {
-                if let Some(model) = bot.model.as_deref() {
-                    Self::require_approved_model(approved_model, model)?;
+    ) -> Result<Vec<ResolvedMember>> {
+        let mut ids = HashSet::from([lead_id]);
+        members
+            .iter()
+            .map(|member| {
+                if !ids.insert(member.bot_id.as_str()) {
+                    return Err(EngineError::new(
+                        "invalid_team",
+                        "Choose distinct delegates other than the lead.",
+                    ));
                 }
-            }
-        }
-        Ok(())
+                let bot = self.pinned_bot(project, member)?;
+                let resolved = self.resolve_bot_route(project, session, Some(&bot), Some(lead))?;
+                Ok(ResolvedMember {
+                    bot_id: bot.id,
+                    revision: bot.revision,
+                    resolved,
+                })
+            })
+            .collect()
     }
 
     pub(super) async fn send_team(
@@ -71,7 +80,7 @@ impl NativeHost {
         members: Vec<MemberInput>,
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
-        if prompt.trim().is_empty() || prompt.len() > 16 * 1024 {
+        if prompt.trim().is_empty() || prompt.len() > 16 * 1024 || prompt.contains('\0') {
             return Err(EngineError::new(
                 "invalid_input",
                 "Prompt is empty or exceeds the Team context budget.",
@@ -84,24 +93,17 @@ impl NativeHost {
             ));
         }
         self.store.require_session_lead(&project, &session, None)?;
-        let mut route = self.active_provider()?;
-        let selected = self.session_model(&route, &project, &session)?;
-        self.validate_delegates(&route, &project, &selected.model, "chief", &members)?;
-        if !selected.tools || !route.model_tools(&selected.model).await? {
-            return Err(EngineError::new(
-                "unsupported_capability",
-                "Team requires a local Ollama model with tool support.",
-            ));
-        }
-        route.prepare_model(&selected).await?;
+        let mut lead = self.resolve_bot_route(&project, &session, None, None)?;
+        let mut members = self.resolve_delegates(&project, &session, "chief", &lead, &members)?;
+        prepare_team(&mut lead, &mut members).await?;
         let reservation =
-            self.reserve_for_provider(&route, &session, 2, Some((&project, &selected)))?;
+            self.reserve_bot_routes(&project, &session, 2, team_routes(&lead, &members))?;
         self.start_run(
             project,
             reservation,
             RunSpec {
-                route,
-                model: selected.model,
+                route: lead.route,
+                model: lead.selected.model,
                 limits: Limits {
                     max_tokens: Some(32_768),
                     timeout: Duration::from_secs(120),
@@ -117,6 +119,27 @@ impl NativeHost {
         )
         .await
     }
+}
+
+fn team_routes<'a>(
+    lead: &'a ResolvedBotRoute,
+    members: &'a [ResolvedMember],
+) -> impl Iterator<Item = &'a ResolvedBotRoute> {
+    std::iter::once(lead).chain(members.iter().map(|member| &member.resolved))
+}
+
+async fn prepare_team(lead: &mut ResolvedBotRoute, members: &mut [ResolvedMember]) -> Result<()> {
+    lead.prepare().await?;
+    if !members.is_empty() && !lead.selected.tools {
+        return Err(EngineError::new(
+            "unsupported_capability",
+            "The selected lead model cannot delegate tasks.",
+        ));
+    }
+    for member in members {
+        member.resolved.prepare().await?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -212,8 +235,6 @@ impl NativeHost {
         scope: Scope,
         emit: impl FnMut(&str, &Event) + Send + 'static,
     ) -> Result<Started> {
-        let mut route = self.active_provider()?;
-        scope.cost_limit.authorize(route.provider.adapter().id())?;
         if prompt.trim().is_empty() || prompt.len() > 16 * 1024 || prompt.contains('\0') {
             return Err(EngineError::new(
                 "invalid_input",
@@ -245,36 +266,26 @@ impl NativeHost {
             .as_ref()
             .map(|pin| self.pinned_bot(&project, pin))
             .transpose()?;
-        let project_bound =
-            !route.legacy_unbound_model() || lead.as_ref().is_none_or(|bot| bot.model.is_none());
-        let selected = self.bot_model(
-            &route,
+        let mut resolved = self.resolve_bot_route(&project, &session, lead.as_ref(), None)?;
+        let mut members = self.resolve_delegates(
             &project,
             &session,
-            lead.as_ref().and_then(|bot| bot.model.clone()),
-            lead.as_ref().is_some_and(|bot| bot.model_tools),
-        )?;
-        self.validate_delegates(
-            &route,
-            &project,
-            &selected.model,
             lead.as_ref().map_or("chief", |bot| bot.id.as_str()),
+            &resolved,
             &scope.members,
         )?;
-        let tools = route.model_tools(&selected.model).await? && selected.tools;
-        let team = scope.allow_delegation && !scope.members.is_empty();
-        if team && !tools {
-            return Err(EngineError::new(
-                "unsupported_capability",
-                "The selected lead model cannot delegate tasks.",
-            ));
+        for route in team_routes(&resolved, &members) {
+            scope
+                .cost_limit
+                .authorize(route.route.provider().adapter().id())?;
         }
-        route.prepare_model(&selected).await?;
-        let reservation = self.reserve_for_provider(
-            &route,
+        prepare_team(&mut resolved, &mut members).await?;
+        let team = !members.is_empty();
+        let reservation = self.reserve_bot_routes(
+            &project,
             &session,
             if team { 2 } else { 1 },
-            project_bound.then_some((&project, &selected)),
+            team_routes(&resolved, &members),
         )?;
         let task = if let Some(bot) = lead {
             let id = Uuid::new_v4().to_string();
@@ -296,7 +307,7 @@ impl NativeHost {
         let target = if team {
             RunTarget::Team {
                 prompt,
-                members: scope.members,
+                members,
                 lead_task: task,
             }
         } else if let Some(task) = task {
@@ -310,14 +321,14 @@ impl NativeHost {
             max_output_bytes: 128 * 1024,
             timeout: Duration::from_secs(scope.timeout_seconds),
             max_tokens: Some(scope.max_tokens),
-            tools_enabled: tools,
+            tools_enabled: resolved.selected.tools,
         };
         self.start_run(
             project,
             reservation,
             RunSpec {
-                route,
-                model: selected.model,
+                route: resolved.route,
+                model: resolved.selected.model,
                 limits,
                 target,
             },
@@ -343,6 +354,250 @@ pub(crate) async fn native_conversation_send(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::test_http::{reply, request_any};
+
+    #[test]
+    fn scoped_team_and_direct_bot_use_their_resolved_provider_routes() {
+        use athena_storage::{
+            providers::{ProviderAuthMode, ProviderProfileDraft},
+            BotDraft, BotRole,
+        };
+        use serde_json::{json, Value};
+        use std::{io::Write, net::TcpListener, thread};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let fixture = thread::spawn(move || {
+            let mut chats = 0;
+            let mut worker_checked = false;
+            while chats < 5 {
+                let (mut socket, path, bytes) = request_any(&listener);
+                match path.as_str() {
+                    "/v1/models" => reply(socket, r#"{"data":[{"id":"lead-model"}]}"#),
+                    "/props?model=lead-model&autoload=false" => reply(
+                        socket,
+                        r#"{"chat_template_caps":{"supports_tools":true,"supports_tool_calls":true,"reasoning_effort_levels":["low","high"]},"default_generation_settings":{"n_ctx":8192}}"#,
+                    ),
+                    "/api/tags" => reply(socket, r#"{"models":[{"name":"local:1"}]}"#),
+                    "/api/show" => {
+                        worker_checked = true;
+                        reply(
+                            socket,
+                            r#"{"capabilities":["completion","thinking"],"model_info":{"general.architecture":"gptoss"}}"#,
+                        );
+                    }
+                    "/api/chat" => {
+                        chats += 1;
+                        let body: Value = serde_json::from_slice(&bytes).unwrap();
+                        assert_eq!(body["model"], "local:1");
+                        assert_eq!(body["think"], "low");
+                        assert!(body.get("tools").is_none());
+                        assert!(body["messages"].to_string().contains("Check locally."));
+                        assert!(!body["messages"]
+                            .to_string()
+                            .contains("private worker memory"));
+                        reply(
+                            socket,
+                            r#"{"message":{"role":"assistant","content":"LOCAL"},"done":true,"prompt_eval_count":20,"eval_count":4}"#,
+                        );
+                    }
+                    "/v1/chat/completions" => {
+                        chats += 1;
+                        let body: Value = serde_json::from_slice(&bytes).unwrap();
+                        let messages = body["messages"].as_array().unwrap();
+                        assert_eq!(body["model"], "lead-model");
+                        assert_eq!(body["reasoning_effort"], "high");
+                        let (delta, finish) = if body["tools"][0]["function"]["name"]
+                            == "delegate_team"
+                        {
+                            assert!(
+                                worker_checked,
+                                "Preflight every member before lead inference"
+                            );
+                            assert!(messages.last().unwrap()["content"]
+                                .as_str()
+                                .unwrap()
+                                .contains("@coordinator"));
+                            let tasks = json!({"tasks":[
+                                {"bot_id":"local","instruction":"Check locally."},
+                                {"bot_id":"inherited","instruction":"Use the lead route."}
+                            ]});
+                            (
+                                json!({"tool_calls":[{"index":0,"id":"team-call","type":"function",
+                                "function":{"name":"delegate_team","arguments":tasks.to_string()}}]}),
+                                "tool_calls",
+                            )
+                        } else if let Some(tool) =
+                            messages.iter().find(|message| message["role"] == "tool")
+                        {
+                            let receipt: Value =
+                                serde_json::from_str(tool["content"].as_str().unwrap()).unwrap();
+                            assert_eq!(receipt["children"][0]["result"]["text"], "LOCAL");
+                            assert_eq!(receipt["children"][1]["result"]["text"], "INHERITED");
+                            (json!({"content":"Team completed."}), "stop")
+                        } else if messages.last().unwrap()["content"] == "Direct route." {
+                            (json!({"content":"Direct completed."}), "stop")
+                        } else {
+                            assert!(body.get("tools").is_none());
+                            assert!(messages.last().unwrap()["content"]
+                                .as_str()
+                                .unwrap()
+                                .contains("Use the lead route."));
+                            (json!({"content":"INHERITED"}), "stop")
+                        };
+                        let chunk = json!({"choices":[{"index":0,"delta":delta,"finish_reason":finish}],
+                            "usage":{"prompt_tokens":20,"completion_tokens":4}});
+                        let stream = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+                        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{stream}", stream.len()).unwrap();
+                    }
+                    _ => panic!("Unexpected provider path {path}"),
+                }
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("private/workspace.sqlite");
+        tauri::async_runtime::block_on(async {
+            tokio::time::timeout(Duration::from_secs(8), async {
+                let host = NativeHost::open(
+                    &file,
+                    crate::native::test_storage_helper(),
+                    "http://127.0.0.1:1",
+                )
+                .unwrap();
+                host.store.create_project("p", "Project").unwrap();
+                host.store.create_session("p", "s", "Shared").unwrap();
+                let provider = |adapter: &str, endpoint: String, default_model: &str| {
+                    host.store
+                        .save_provider_profile(
+                            None,
+                            ProviderProfileDraft {
+                                adapter_id: adapter.into(),
+                                display_name: adapter.into(),
+                                endpoint: Some(endpoint),
+                                api_key_origin: None,
+                                auth_mode: ProviderAuthMode::None,
+                                api_key_env: None,
+                                default_model: Some(default_model.into()),
+                                reasoning_level: None,
+                            },
+                        )
+                        .unwrap()
+                };
+                let lead_provider = provider("llama-cpp", format!("{endpoint}/v1/"), "lead-model");
+                let local_provider = provider("ollama", endpoint.clone(), "local:1");
+                let coordinator = host.save_bot("p", None, serde_json::from_value(json!({
+                    "name":"coordinator", "role":"worker", "instructions":"", "enabled":true,
+                    "providerProfileId":lead_provider.id, "reasoningLevel":"high"
+                })).unwrap()).await.unwrap();
+                let saved = serde_json::to_value(&coordinator).unwrap();
+                assert_eq!(saved["providerProfileId"], lead_provider.id);
+                assert_eq!(saved["reasoningLevel"], "high");
+                for (id, settings) in [
+                    ("local", (Some(local_provider.id.as_str()), Some("low"))),
+                    ("inherited", (None, None)),
+                ] {
+                    host.store
+                        .create_bot_with_route(
+                            "p",
+                            id,
+                            BotDraft {
+                                name: id,
+                                role: BotRole::Worker,
+                                instructions: "",
+                                enabled: true,
+                            },
+                            None,
+                            settings,
+                        )
+                        .unwrap();
+                }
+                host.store
+                    .set_bot_memory("p", "local", "private worker memory")
+                    .unwrap();
+                let pin = |id: &str| MemberInput {
+                    bot_id: id.into(),
+                    revision: 1,
+                };
+                let scope = |cost_limit| Scope {
+                    attachment: None,
+                    cost_limit,
+                    lead: Some(pin(&coordinator.id)),
+                    members: vec![pin("local"), pin("inherited")],
+                    allow_delegation: true,
+                    max_tokens: 512,
+                    timeout_seconds: 10,
+                };
+                let result = host
+                    .send_scoped(
+                        "p".into(),
+                        "s".into(),
+                        "@coordinator Compare.".into(),
+                        scope(CostLimit::LocalOnly),
+                        |_, _| panic!("Disallowed route admitted a run"),
+                    )
+                    .await;
+                assert_eq!(result.err().unwrap().code, "cost_limit");
+                assert_eq!(host.store.journal().last_seq("s").unwrap(), 0);
+
+                let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+                let team = host
+                    .send_scoped(
+                        "p".into(),
+                        "s".into(),
+                        "@coordinator Compare.".into(),
+                        scope(CostLimit::Unlimited),
+                        move |_, event| tx.send(event.clone()).unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                while let Some(event) = events.recv().await {
+                    assert_eq!(event.run_id, team.run_id);
+                    if event.kind == "run.completed" {
+                        break;
+                    }
+                    assert_ne!(event.kind, "run.failed", "{:?}", event.payload);
+                }
+                assert_eq!(
+                    host.store.bot_run("p", "s", &team.run_id).unwrap().state,
+                    "run.completed"
+                );
+
+                host.store
+                    .open_bot_session("p", &coordinator.id, coordinator.revision, "direct")
+                    .unwrap();
+                let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+                let direct = host
+                    .send_bot(
+                        "p".into(),
+                        "direct".into(),
+                        coordinator.id,
+                        coordinator.revision,
+                        "Direct route.".into(),
+                        move |_, event| tx.send(event.clone()).unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                while let Some(event) = events.recv().await {
+                    assert_eq!(event.run_id, direct.run_id);
+                    if event.kind == "run.completed" {
+                        break;
+                    }
+                    assert_ne!(event.kind, "run.failed", "{:?}", event.payload);
+                }
+                assert_eq!(
+                    host.store
+                        .bot_run("p", "direct", &direct.run_id)
+                        .unwrap()
+                        .state,
+                    "run.completed"
+                );
+            })
+            .await
+            .unwrap();
+        });
+        fixture.join().unwrap();
+    }
 
     #[test]
     fn both_team_entrypoints_check_the_member_model_before_any_provider_request() {
@@ -353,7 +608,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("private/workspace.sqlite");
         let helper = cfg!(windows).then(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/windows-private-storage.exe")
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../native/bin/windows-private-storage.exe")
         });
         let probe = TcpListener::bind("127.0.0.1:0").unwrap();
         probe.set_nonblocking(true).unwrap();
@@ -452,14 +707,19 @@ mod tests {
         )
         .unwrap();
         local
-            .validate_delegates(
-                &local.active_provider().unwrap(),
+            .store
+            .select_bound_model(
                 "p",
                 "project-model",
-                "chief",
-                &[pin()],
+                true,
+                Some(local.active_provider().unwrap().binding()),
             )
             .unwrap();
+        let lead = local.resolve_bot_route("p", "s", None, None).unwrap();
+        let resolved = local
+            .resolve_delegates("p", "s", "chief", &lead, &[pin()])
+            .unwrap();
+        assert_eq!(resolved[0].resolved.selected.model, "different-model");
     }
 
     #[test]

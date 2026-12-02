@@ -158,7 +158,7 @@ fn measurement(
         .map(|m| m.content.as_str())
         .collect();
     if prompts != [measurement_prompt(spec)]
-        || !store.isolated_ollama_run(project, &session, &run, &spec.input.model)?
+        || !store.isolated_provider_run(project, &session, &run, None, &spec.input.model)?
     {
         return Err(invalid(
             "The recorded prompt or run context does not match the blinded protocol.",

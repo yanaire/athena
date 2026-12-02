@@ -8,57 +8,66 @@
   <p><strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
 </div>
 
-Athena brings model chat, Research Bots, project workspaces and research results into one desktop app. Use the Research Inspector’s **Team**, **Flow**, **Results** and **Tools** tabs to follow delegated work, inspect recorded steps and download artifacts. Models, Plugins, MCP, Skills and Devices are managed from the workspace and Settings. With a remote model, inference inputs are sent to its provider.
+**Athena v0.2.0 — Native Rust Developer Preview** uses the Native Rust Engine by default as its sole desktop runtime. The desktop ships without the Pi SDK or the Node.js sidecar (`athena-node`).
 
-## Browser demo
+- **Models and networking.** Connect through 15 provider adapters, including OpenAI Chat Completions and Responses, Anthropic, Gemini, Azure and Ollama. The Credential Broker uses OS permissions to protect credentials. Multimodal image processing runs in pure Rust. Providers and HTTP MCP share a network policy for enterprise proxies and custom CA certificates. Remote inference sends inputs to the selected provider.
+- **Research workflow.** Delegate numerical missions to Research Bots, follow work in Team, and review measurements and citations in the Research Inspector. Open drafts in the manuscript editor and PDFs in the built-in PDF.js preview.
+- **Tools and engineering.** Connect MCP servers over stdio or Streamable HTTP, run QuickJS and Python in WASI Code Mode, and review engineering results in Engineering Surfaces. [Engineering SDK](docs/engineering/README.md)
 
-![Athena receives CSV and circuit files, runs calculations, and displays the workflow and saved results in the Research Inspector.](ui-evidence/recordings/athena-live-workflow.gif)
+## Native desktop workspace
 
-Recorded from the running Athena browser host on Linux. The CSV and RC workers computed a mean of **19 mV** and a time constant of **1 ms**, and the browser downloaded the saved statistics. Model responses were controlled for this recording. [Browser acceptance test](athena-backend-handoff/athena-codex-ui/qa/chat-browser-test.mjs)
+![Native Research Inspector showing the synthetic EMG research plan and recorded worker and reviewer attempts.](docs/integration/evidence/native-research-board.png)
+
+The screenshot shows the packaged Native desktop frontend captured in Chromium with controlled Tauri responses and recorded data from a synthetic EMG study. The Research Inspector lets you review the plan, measurements and their verification status. The manuscript editor shows cited evidence and the review decision, and PDF.js previews the compiled manuscript. [Manuscript editor capture](docs/integration/evidence/native-manuscript-editor.png) · [Capture evidence](docs/integration/acceptance-report.md#browser-and-desktop-captures) · [Installed-app acceptance and benchmarks](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [Security and license clearance](docs/release/v0.2.0-security-license-clearance.md)
 
 ## Quick start
 
-**Athena v0.2.0 Developer Preview** is being prepared. The existing v0.0.1 release contains source archives. The desktop installers and the package-manager channels below are pending. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Integration acceptance](docs/integration/unified-engineering-release-acceptance.md)
+### Option A — Release installer or launcher
 
-The M7 Native Rust candidate builds separately for Apple Silicon and Windows x64 with `npm run desktop:build:native`. Its release depends on provider and workspace migration parity, installation tests, and redistribution review. [M7 status and native build](docs/native-engine/m7-cutover.md)
+The public `v0.2.0` Developer Preview is pending. Once published, choose the Apple Silicon DMG or the Windows x64 NSIS `-setup.exe` from GitHub Releases. The legacy `v0.0.1` release contains source archives only. [GitHub Releases](https://github.com/yanaire/athena/releases)
 
-To try the current checkout on macOS or Linux, use Node.js 24.22.3, Python 3 and an OpenAI-compatible server that supports streaming and tool calls. Replace the endpoint and model ID with the ones your server provides.
+The launcher and package metadata are prepared in the repository. These channels require external registry publication before use. [Distribution setup](docs/desktop-distribution.md)
+
+| Channel | Command after publication |
+| --- | --- |
+| npm or Bun | `npx @yanaire/athena` or `bunx @yanaire/athena`. Append `@preview` to the package name for the Developer Preview tag. |
+| Homebrew | `brew install --cask yanaire/tap/athena` |
+| WinGet | `winget install Yanaire.Athena` |
+
+### Option B — Build from source
+
+Build on the target platform with Node.js 24+, Python 3, Rust and the platform toolchain (Xcode Command Line Tools on macOS, or Visual Studio C++ build tools and the Windows SDK on Windows). From the checkout on Apple Silicon:
 
 ```sh
-npm ci --ignore-scripts
-python3 athena-backend-handoff/athena-codex-ui/build.py
-ATHENA_ENDPOINT=http://127.0.0.1:8080/v1 ATHENA_MODEL=athena-local npm start
+npm ci --ignore-scripts && npm run desktop:build
 ```
 
-Open <http://127.0.0.1:4317>. In **Settings → Models & connections**, select and verify a model, save its profile, then create or open a project and start a research conversation. Windows PowerShell commands and more providers are covered in the [source installation guide](docs/installation.md) and [model guide](docs/model-providers.md).
+The macOS build produces `Athena.app`. Run `node scripts/check-macos-dmg.mjs` afterward to create and verify a local DMG. On Windows x64, run `npm ci --ignore-scripts`, then `npm run desktop:build:windows`. For the Native CLI, run `cargo run -p athena-cli -- --help`.
 
-## Desktop installation and platform support
+After installation, open Athena and use **Settings → Models & connections** to configure and verify a model for your workspace.
 
-| Platform | Source build | Planned download |
-| --- | --- | --- |
-| macOS 13.5+ · Apple Silicon | `npm run desktop:build` | Apple Silicon DMG |
-| Windows 10/11 x64 | `npm run desktop:build:windows` | NSIS `-setup.exe` |
-| Linux | Browser host and development tests | Desktop installer unavailable |
+## Platform support
 
-Build on the matching platform after installing the [desktop prerequisites](docs/installation.md). On macOS, copy the complete `Athena.app` into Applications and open it via Finder, Launchpad or Spotlight. On Windows, run the generated NSIS installer and open **Athena** from Start. Windows requires .NET Framework 4.8+ and WebView2. Public-download installation, upgrades and removal still require acceptance on each target.
-
-| Channel | Availability |
+| Platform | v0.2.0 desktop distribution |
 | --- | --- |
-| npm and Bun | The `@yanaire/athena` launcher is pending publication. |
-| Homebrew | The `yanaire/tap/athena` cask is pending publication. |
-| WinGet | `Yanaire.Athena` is pending public registration. |
-| GitHub Releases | v0.0.1 has source archives. Look for your architecture’s installer and published SHA-256 in a future desktop release. |
+| macOS 13.5+ · Apple Silicon (ARM64) | DMG installer target. Build `Athena.app` with `npm run desktop:build` before creating a local DMG. Intel Macs (x86_64) are unsupported. |
+| Windows 10/11 x64 | NSIS `-setup.exe` target. Build with `npm run desktop:build:windows`. Requires .NET Framework 4.8+ and WebView2. |
+| Linux | Development platform for the Native CLI, Rust workspace tests and browser UI QA. No packaged desktop installer in v0.2.0. |
 
-The planned launcher’s `athena doctor` command will check platform support and installation state. Until the launcher is published, check the [source prerequisites](docs/installation.md) and [known limitations](docs/known-limitations.md).
+On Windows, managed subprocess isolation for external Engineering SDK solvers reports `unsupported`. [Engineering support matrix](docs/engineering/support.md)
 
-### First launch, security and data
+### First launch and installer verification
 
-- **macOS.** Candidate builds use ad hoc signing and are not Apple-notarized. Read the Gatekeeper message and verify the source and SHA-256 before following Apple’s guidance. [Apple support](https://support.apple.com/en-us/102445)
-- **Windows.** The candidate NSIS installer is unsigned. SmartScreen or Smart App Control may warn or block it. Check the publisher information and the published digest when one is available. [Microsoft guidance](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
-- **Updates and removal.** Use the same installation channel to replace or remove the app. For a source-built app, replace the app bundle on macOS, or use the generated NSIS installer and Windows **Installed apps** on Windows. Back up your workspace first. The default Pi workspace is `~/.athena/workspace` and can be set with `ATHENA_DATA_DIR`. The native engine uses a separate workspace. Keep those locations and any configured project folders to retain conversations, models, plugin settings and artifacts. [Privacy and data](PRIVACY.md) · [Native engine](docs/integration/unified-engineering-release-acceptance.md)
+The macOS Developer Preview uses **ad hoc signing** and has no Apple notarization. The Windows NSIS installer is **unsigned** (Authenticode `NotSigned`). Keep **Gatekeeper and SmartScreen active**. Before opening an installer, compute its SHA-256 and compare it with the digest in the release's `SHA256SUMS.txt` and `release-manifest.json`. [Distribution setup](docs/desktop-distribution.md)
 
-## Engineering plugins and Surfaces
+## Migrate a legacy workspace
 
-Pi is the default engine. The opt-in Native Rust engine exposes the Engineering SDK and first-party Surfaces. In the [SDK guide](docs/engineering/README.md), use the `athena-native plugin` commands to inspect the catalog, install a pinned plugin with approved CPython 3.12 or a supported local executable, and enable it for a project. Review and approve each executable request. The [support matrix](docs/engineering/support.md) records verified Linux coverage, pending macOS live acceptance and Windows packs that report `unsupported`.
+Migration is opt-in and leaves the legacy workspace intact. When Athena detects legacy data, **Settings → Files & history** offers a plan to review and approve before importing. SQLite backups include committed WAL data. Credentials and secrets are never copied silently. Reconnect providers and approve migrated permissions explicitly when prompted.
 
-[Development](docs/development.md) · [Known limitations](docs/known-limitations.md) · [Apache-2.0 license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Open distribution gates](docs/oss-preview-status.md) · [Distribution setup](docs/desktop-distribution.md)
+From the CLI, use `athena-native migration` with `plan-workspace`, `import-workspace`, `verify-workspace` and, for eligible imports, `rollback-workspace`. [Migration commands and recovery](docs/native-engine/migration-plan.md#review-and-import-a-legacy-workspace)
+
+## Release evidence and notices
+
+- [Installed-app acceptance and benchmarks](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [Security and license clearance](docs/release/v0.2.0-security-license-clearance.md) · [Remaining release gates](docs/oss-preview-status.md)
+- [CycloneDX SBOM for macOS ARM64](docs/release/sbom/athena-0.2.0-aarch64-apple-darwin.cdx.json) · [CycloneDX SBOM for Windows x64](docs/release/sbom/athena-0.2.0-x86_64-pc-windows-msvc.cdx.json)
+- [Third-party notices](THIRD_PARTY_NOTICES.md) · [Apache-2.0 license](LICENSE) · [Privacy and data](PRIVACY.md)

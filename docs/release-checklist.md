@@ -1,20 +1,22 @@
-# Release checklist
+# Athena v0.2.0 Developer Preview release checklist
 
-## Source preview
+## Completed candidate work
 
-- [ ] Fix one candidate commit and repeat the clean-clone build, tests, security review and evidence collection against that commit. A clean clone is not a clean OS installation.
-- [ ] Resolve the rights of the UI handoff, artwork and inherited code; retain required third-party notices and source disclosures. See [third-party notices](../THIRD_PARTY_NOTICES.md).
-- [ ] Close the [Photon exact-build and proxy notice gates](m42/notices/source-distribution.md). Keep verified provenance separate from missing notices. Coordinate dependency changes before editing either manifest or lock file.
-- [ ] Include applicable source-tree notices in the source export. If distributing installed packages, WASM or apps, provide their matching notice pack and any required MPL source route; historical local review ZIPs are not a recipient delivery path.
-- [ ] Create a fresh source root from the reviewed tree, with approved publishable author and committer identities. Do not include development history or the superseded source snapshot. Inspect all refs and the staged source for credentials, private data and original motion copies before pushing.
-- [ ] Exercise or accurately limit the Docker-free runner; distinguish controlled provider and synthetic credential tests from real model and Keychain acceptance.
-- [ ] Confirm the source build and local checks on the candidate. Record remote CI separately; local tests do not prove a remote workflow ran.
-- [ ] Resolve all integration typecheck failures and retain the exact overlay or candidate identity with the [CI evidence](m42/notices/ci-readiness.md). Require native macOS arm64 and Windows x64 for their corresponding desktop jobs, and retain the remote run URL, checked-out commit and architecture before marking remote CI PASS.
-- [ ] Enable and verify the selected GitHub private vulnerability-reporting route. If GitHub does not permit advance setup on the private repository, arrange a monitored private channel for the gap before publication; do not claim the GitHub route works until verified.
-- [ ] Record the approved fallback contact in `SECURITY.md` and verify it privately if the GitHub reporting form is not operational. A generic instruction to contact a maintainer is not a configured channel.
-- [ ] Keep ChatGPT sign-in disabled unless eligibility and a supported authorization path are established. Real-account acceptance is a separate follow-up.
-- [ ] Obtain explicit authorization before a push, public repository transition or release publication.
+- [x] **Phase 5.** Make Native Rust the default and sole desktop runtime. Remove the Pi SDK, legacy `runtime/`, `athena-node`, Photon WASM and `proxy-agent-negotiate`. Verify zero production npm dependencies and close CodeQL `rust/insecure-cookie` Alert #3 by deleting the legacy cookie path. [Cutover record](native-engine/m7-cutover.md)
+- [x] **Phase 6.** Record both CycloneDX 1.5 SBOMs, the MPL-2.0 §3.2 source supplement and OSV, CodeQL and Gitleaks results. Remediate `RUSTSEC-2026-0459` with `rusqlite` 0.43.0 and `libsqlite3-sys` 0.40.0. [Security and license clearance](release/v0.2.0-security-license-clearance.md) · [Third-party notices](../THIRD_PARTY_NOTICES.md)
+- [x] **Phase 7.** Record Native-only installed-app acceptance for macOS Apple Silicon and Windows x64 and the Dual-Engine vs Native-Only comparison. The recorded receipts identify the earlier accepted revision. [Installed acceptance and benchmarks](release/v0.2.0-acceptance-and-benchmarks.md)
+- [x] **Phase 8.** Verify `0.2.0` in the product manifests, lockfiles, launcher and generated About shells. Refresh the English README and eight localized editions. [Version contract](../tests/release-distribution.test.mjs) · [README](../README.md)
 
-## Deferred desktop release
+## Final staging and public prerelease
 
-Developer ID signing, notarization, stapling, quarantined installation and Gatekeeper acceptance, a distributable DMG, and acceptance on another physical Mac are not source-preview gates. An ad-hoc signature is not a substitute. These items must be completed before a future signed desktop distribution is claimed.
+- [ ] After merge, obtain a successful full Verify Athena push run for the exact `main` release commit. Use both Native-only desktop receipts from the same run attempt and retain the checkout, tree and platform evidence.
+- [ ] Run `stage-desktop-release.yml` on that `main` commit with the successful verification run ID. Verify the staged Apple Silicon DMG and Windows x64 NSIS `-setup.exe` against `SHA256SUMS.txt` and `release-manifest.json`. Review the manifest's observed signing state, `ad hoc` without notarization for macOS and `NotSigned` for Windows. Keep Gatekeeper and SmartScreen active. [Staging workflow](../.github/workflows/stage-desktop-release.yml) · [Distribution setup](desktop-distribution.md)
+- [ ] Confirm attribution, full applicable notices including the icon notices, MPL corresponding-source access, and any linked-code delivery requirements for recipients of the final staging output. For any separately authorized source export, use approved public commit metadata and retain applicable notices while keeping protected development history private. [Security and license clearance](release/v0.2.0-security-license-clearance.md)
+- [ ] Confirm the private vulnerability-reporting route in the security policy works. If the GitHub route is unavailable, verify a monitored private maintainer channel before publication. [Security policy](../SECURITY.md)
+- [ ] Once authorized, dispatch the workflow with `publish_preview` enabled. This stages the installers again from the selected verification run. Review the new staging artifact before approving publication through the `desktop-release` environment. The public `v0.2.0` prerelease uses both installers, the checksum file and the release manifest from that same staging run.
+- [ ] Validate and publish the external channels after the public prerelease. npm/Bun uses the prepared `@yanaire/athena` launcher and requires npm owner setup for Trusted Publishing. The prepared Homebrew cask and WinGet manifest require an authorized tap update and upstream WinGet submission. Exercise each channel before documenting availability. [Distribution setup](desktop-distribution.md)
+
+## Deferred beyond preview acceptance
+
+- [ ] Developer ID signing, notarization, stapling and quarantined installation acceptance on macOS, plus Authenticode signing and signed-distribution acceptance on Windows.
+- [ ] Live commercial cloud account acceptance with authorized credentials. Accept the real sign-in and usage path separately for each account type, including any enabled personal ChatGPT build. [Acceptance scope](release/v0.2.0-acceptance-and-benchmarks.md#honest-scope--unverified-gates)

@@ -3,9 +3,13 @@
 
 pub mod desktop;
 pub mod engineering;
+pub mod image;
+pub mod network;
 pub mod pi_archive;
 pub mod public_text;
 pub mod surface;
+
+pub use image::ImagePart;
 
 /// Shared limit for a native Team lead's serialized message history.
 pub const TEAM_CHIEF_CONTEXT_BYTES: usize = 128 * 1024;
@@ -157,6 +161,33 @@ pub trait Provider: Send + Sync {
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
         self.stream(request, emit).await
+    }
+
+    /// Image payloads are scoped to the current user message and never enter the journal.
+    async fn stream_with_images_in_run(
+        &self,
+        request: &ModelRequest,
+        images: &[ImagePart],
+        state: &mut ProviderRunState,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
+        if !images.is_empty() {
+            return Err(EngineError::new(
+                "unsupported_capability",
+                "The selected model is not verified for image input.",
+            ));
+        }
+        self.stream_in_run(request, state, emit).await
+    }
+
+    async fn stream_with_images(
+        &self,
+        request: &ModelRequest,
+        images: &[ImagePart],
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
+        self.stream_with_images_in_run(request, images, &mut ProviderRunState::default(), emit)
+            .await
     }
 
     /// Return only after a verified terminal frame. Dropping the future cancels the request.

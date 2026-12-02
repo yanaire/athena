@@ -7,6 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const crypto = require('node:crypto');
+const { circuits } = require('./mcp-result-fixture.cjs');
 const source = fs.readFileSync(path.resolve(__dirname, '../ui/workspace-session.js'), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
 const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return { promise,resolve,reject }; };
@@ -63,7 +64,6 @@ function retrySnapshot(revision = 1, patch = {}) {
 }
 
 test('host snapshots retain registered MCP metadata and artifact receipts through hydration and process updates', async t => {
-  const { circuits } = await import(path.resolve(__dirname, '../../../runtime/mcp-contract.mjs'));
   const { workspace } = create(t), scope = { projectId: 'project-1', sessionId: 'session-1', runId: 'run-1' };
   const metadata = { ...circuits, phase: 'tools/list' };
   const process = { ...scope, id: 'process-rc', processId: 'process-rc', taskId: 'task-1', attemptId: 'attempt-rc', toolId: 'tool-1', status: 'running', job: { mcp: metadata } };

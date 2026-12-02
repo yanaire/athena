@@ -5,6 +5,43 @@ use athena_core::ToolCall;
 const PRESET: ChatCompletionsPreset = ChatCompletionsPreset::Mistral;
 
 #[test]
+fn mistral_uses_documented_vision_models_and_string_image_urls() {
+    let provider = OpenAiCompatible::for_preset(PRESET, None, Some("test-key")).unwrap();
+    assert!(
+        provider
+            .capabilities("mistral-large-4-0")
+            .unwrap()
+            .adapter
+            .image_input
+    );
+    assert!(
+        !provider
+            .capabilities("mistral-large-2407")
+            .unwrap()
+            .adapter
+            .image_input
+    );
+    assert!(
+        !provider
+            .capabilities("unknown-mistral")
+            .unwrap()
+            .adapter
+            .image_input
+    );
+    let image = crate::vendor_fixture::image();
+    let message = wire_message(
+        &Message::text(Role::User, ""),
+        std::slice::from_ref(&image),
+        Some(&mut crate::mistral::ToolIds::default()),
+    )
+    .unwrap();
+    assert_eq!(
+        message["content"],
+        json!([{"type":"image_url","image_url":image.to_data_url()}])
+    );
+}
+
+#[test]
 fn mistral_key_is_sensitive_and_fixed_to_the_official_https_origin() {
     let provider = OpenAiCompatible::for_preset(PRESET, None, Some("test-key")).unwrap();
     assert_eq!(provider.id(), "mistral");

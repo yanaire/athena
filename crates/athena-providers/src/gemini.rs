@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use async_trait::async_trait;
 use athena_core::{
-    public_text::PublicText, EngineError, Message, ModelDelta, ModelRequest, Provider,
+    public_text::PublicText, EngineError, ImagePart, ModelDelta, ModelRequest, Provider,
     ProviderRunState, Role, ToolCall, TurnEnd, Usage,
 };
 use serde::Deserialize;
@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
+    image::{self, ImageRequest},
     reasoning,
     secret::{self, Output},
     vendor::{check_model, emit_text, invalid_request, invalid_stream, stream_error, Vendor},
@@ -152,6 +153,8 @@ impl Gemini {
             _ => return Ok(caps),
         };
         caps.attest_tools(true);
+        // https://aistudio.google.com/docs/models
+        caps.attest_image_input();
         caps.adapter.set_reasoning_efforts(levels.to_vec());
         Ok(caps)
     }
@@ -189,7 +192,7 @@ struct Continuations {
 
 struct PrivateTurn {
     model: String,
-    prefix: Vec<Message>,
+    prefix: [u8; 32],
     calls: Vec<ToolCall>,
     assistant_text: String,
     entries: Vec<Continuation>,
@@ -223,7 +226,7 @@ impl Continuation {
 impl Continuations {
     fn record(
         &mut self,
-        request: &ModelRequest,
+        request: &ImageRequest<'_>,
         calls: &[ToolCall],
         assistant_text: String,
         entries: Vec<Continuation>,
@@ -241,7 +244,7 @@ impl Continuations {
         self.bytes += bytes;
         self.turns.push_back(PrivateTurn {
             model: request.model.clone(),
-            prefix: request.messages.clone(),
+            prefix: request.prefix_fingerprint(request.messages.len())?,
             calls: calls.to_vec(),
             assistant_text,
             entries,
@@ -268,7 +271,7 @@ fn push_parts(messages: &mut Vec<Value>, role: &str, parts: Vec<Value>) {
 }
 
 fn request_body(
-    request: &ModelRequest,
+    request: &ImageRequest<'_>,
     continuations: &Continuations,
     token: Option<&str>,
 ) -> Result<Value, EngineError> {
@@ -276,6 +279,7 @@ fn request_body(
     let mut system = Vec::new();
     let mut calls = HashMap::<&str, (&str, Option<&str>)>::new();
     for (index, message) in request.messages.iter().enumerate() {
+        let images = request.parts(index);
         if message.role == Role::System {
             system.push(json!({"text":message.content}));
             continue;
@@ -310,12 +314,17 @@ fn request_body(
                 if !message.content.is_empty() {
                     parts.push(json!({"text":message.content}));
                 }
-                let continued = continuations.turns.iter().rev().find(|turn| {
-                    turn.model == request.model
-                        && turn.prefix == request.messages[..index]
-                        && turn.calls == message.tool_calls
-                        && turn.assistant_text == message.content
-                });
+                let continued = if message.tool_calls.is_empty() {
+                    None
+                } else {
+                    let prefix = request.prefix_fingerprint(index)?;
+                    continuations.turns.iter().rev().find(|turn| {
+                        turn.model == request.model
+                            && turn.prefix == prefix
+                            && turn.calls == message.tool_calls
+                            && turn.assistant_text == message.content
+                    })
+                };
                 if let Some(continued) = continued {
                     for entry in &continued.entries {
                         entry.check(token)?;
@@ -342,7 +351,12 @@ fn request_body(
                 "model"
             }
             Role::User => {
-                parts.push(json!({"text":message.content}));
+                if !message.content.is_empty() || images.is_empty() {
+                    parts.push(json!({"text":message.content}));
+                }
+                parts.extend(images.iter().map(|image| {
+                    json!({"inlineData":{"mimeType":image.mime_type,"data":image.base64_data()}})
+                }));
                 "user"
             }
             Role::System => unreachable!(),
@@ -388,8 +402,23 @@ impl Provider for Gemini {
         state: &mut ProviderRunState,
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
+        self.stream_with_images_in_run(request, &[], state, emit)
+            .await
+    }
+
+    async fn stream_with_images_in_run(
+        &self,
+        request: &ModelRequest,
+        images: &[ImagePart],
+        state: &mut ProviderRunState,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
         let model = model_name(&request.model)?;
         secret::check(model, self.vendor.token())?;
+        let request = &ImageRequest::new(request, images)?;
+        if !images.is_empty() && !self.capabilities(&request.model)?.adapter.image_input {
+            return Err(image::unsupported());
+        }
         let history = state.state::<Continuations>()?;
         let token = self.vendor.token();
         let mut body = request_body(request, history, token)?;
@@ -398,12 +427,13 @@ impl Provider for Gemini {
         }
         let mut text = String::new();
         let mut filter = PublicText::default();
-        let mut output = Output::new(self.vendor.token());
+        let mut output = Output::new(token, images);
         let mut events = Events::default();
         self.vendor
             .sse(
                 &format!("v1beta/models/{model}:streamGenerateContent?alt=sse"),
                 &body,
+                images,
                 |bytes| {
                     events.accept(bytes, &mut |ModelDelta::Text(fragment)| {
                         text.push_str(&filter.push(&fragment));
@@ -415,11 +445,16 @@ impl Provider for Gemini {
             )
             .await?;
         let (turn, continued) = events.finish()?;
+        for entry in &continued {
+            for value in [entry.wire_id.as_deref(), entry.signature.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                output.check(value)?;
+            }
+        }
         output.finish(&turn, emit)?;
         if !continued.is_empty() {
-            for entry in &continued {
-                entry.check(token)?;
-            }
             history.record(request, &turn.tool_calls, text, continued)?;
         }
         Ok(turn)
@@ -610,6 +645,53 @@ mod tests {
     use crate::vendor_fixture::{event, fixture, history, model, response};
 
     #[tokio::test]
+    async fn sends_inline_image_data_through_configured_adapter() {
+        let stream = event(
+            json!({"candidates":[{"content":{"role":"model","parts":[{"text":"Four."}]},"finishReason":"STOP"}]}),
+        );
+        let (origin, server) = fixture(vec![response("200 OK", "text/event-stream", stream)]);
+        let configured =
+            crate::ConfiguredProvider::Gemini(Gemini::connect(&origin, "fixture-token").unwrap());
+        assert!(configured
+            .capabilities("models/gemini-3.8-flash")
+            .await
+            .unwrap()
+            .model_image_input_verified());
+        assert!(!configured
+            .capabilities("models/gemini-embedding-001")
+            .await
+            .unwrap()
+            .model_image_input_verified());
+        let adapter = configured.adapter();
+        let image = crate::vendor_fixture::image();
+        let unsupported = adapter
+            .stream_with_images(
+                &model("models/gemini-embedding-001"),
+                std::slice::from_ref(&image),
+                &mut |_| Ok(()),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(unsupported.code, "unsupported_capability");
+        adapter
+            .stream_with_images(
+                &model("models/gemini-3.8-flash"),
+                std::slice::from_ref(&image),
+                &mut |_| Ok(()),
+            )
+            .await
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(
+            requests[0].body["contents"][0]["parts"],
+            json!([
+                {"text":"What is twice two?"},
+                {"inlineData":{"mimeType":image.mime_type,"data":image.base64_data()}}
+            ])
+        );
+    }
+
+    #[tokio::test]
     async fn roundtrips_gemini_tool_and_signature_on_its_official_wire_shape() {
         let first = [
             event(json!({"candidates":[{"content":{"role":"model","parts":[
@@ -761,7 +843,12 @@ mod tests {
 
         let mut altered = a.clone();
         altered.messages[2].tool_calls[0].arguments = json!({"value":8});
-        let body = request_body(&altered, state_a.state::<Continuations>().unwrap(), None).unwrap();
+        let body = request_body(
+            &ImageRequest::new(&altered, &[]).unwrap(),
+            state_a.state::<Continuations>().unwrap(),
+            None,
+        )
+        .unwrap();
         assert!(body["contents"][1]["parts"][1]
             .get("thoughtSignature")
             .is_none());
@@ -771,7 +858,7 @@ mod tests {
 
         assert_eq!(
             request_body(
-                &a,
+                &ImageRequest::new(&a, &[]).unwrap(),
                 state_a.state::<Continuations>().unwrap(),
                 Some(&signature_a)
             )

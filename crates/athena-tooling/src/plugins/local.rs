@@ -78,7 +78,7 @@ pub(super) fn locate(
     }))
 }
 
-fn command(program: &Path, work: &Path) -> tokio::process::Command {
+fn command(program: &Path, work: &Path) -> Result<tokio::process::Command, EngineError> {
     let mut command = if cfg!(target_os = "linux") {
         let mut command = process::command(Path::new("/usr/bin/prlimit"), work);
         command
@@ -92,14 +92,10 @@ fn command(program: &Path, work: &Path) -> tokio::process::Command {
             .arg(program);
         command
     } else {
-        let mut command = process::command(Path::new("/usr/bin/sandbox-exec"), work);
-        command.arg("-D").arg(format!("WORK={}", work.display()))
-            .args(["-p", "(version 1) (allow default) (deny network*) (deny file-write*) (allow file-write* (subpath (param \"WORK\")))"])
-            .arg(program);
-        command
+        process::macos_command(program, work)?
     };
     command.env("LC_ALL", "C");
-    command
+    Ok(command)
 }
 
 pub(super) async fn install(
@@ -142,7 +138,7 @@ pub(super) async fn install(
     }
     let work = tempfile::tempdir().map_err(io_error)?;
     let output = process::run(
-        command(&program, work.path()).arg(kind.version_argument()),
+        command(&program, work.path())?.arg(kind.version_argument()),
         Duration::from_secs(5),
         32 << 10,
         cancel,
@@ -259,7 +255,7 @@ impl Installed {
             &self.profile.environment.executable_sha256,
         );
         managed::verify_executable(program, expected, request.cancel).await?;
-        let mut command = command(program, workspace);
+        let mut command = command(program, workspace)?;
         command.args(args);
         let output = process::run(&mut command, request.timeout, 128 << 10, request.cancel).await?;
         managed::verify_executable(program, expected, request.cancel).await?;

@@ -42,7 +42,7 @@ pub(super) fn id(entry: &Value) -> Result<&str> {
         .ok_or_else(invalid)
 }
 
-fn inspect(bytes: &[u8], expected: &str) -> Result<PiTreeReceipt> {
+pub(in crate::migration) fn inspect(bytes: &[u8], expected: &str) -> Result<PiTreeReceipt> {
     if bytes.len() > MAX_BYTES {
         return Err(EngineError::new(
             "pi_tree_limit",

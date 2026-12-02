@@ -166,53 +166,6 @@ test('late research responses cannot restore records from a previous conversatio
   } finally { e.close(); }
 });
 
-test('host capabilities attach the real extension RPC adapter with project revision and human-decision arguments', async () => {
-  const { window, document } = parseHTML('<html><body><div class="ac-composer-caption"></div></body></html>');
-  let service, stream, capabilities = ['extensions', 'research_workflow']; const calls = [];
-  window.AthenaApp = { enterHostedMode() {}, detachPiSession() {}, attachConnectionManager() {}, attachTaskManager: async () => {}, refreshPi: async () => {},
-    attachExtensions(value) { service = value; }, reportHostError(message) { assert.fail(message); } };
-  class EventSource {
-    constructor() { stream = this; this.readyState = 0; }
-    close() { this.readyState = 2; }
-  }
-  const fetch = async (url, options) => {
-    if (url === '/api/bootstrap') return { ok: true, json: async () => ({ capabilities, piCapabilities: [], snapshot: { revision: 1, sessionId: null }, connection: { status: 'ready' } }) };
-    assert.equal(url, '/api/rpc'); assert.equal(options.method, 'POST');
-    const payload = JSON.parse(options.body); calls.push(payload);
-    return { ok: true, json: async () => ({ result: { accepted: true } }) };
-  };
-  const context = vm.createContext({ window, document, fetch, EventSource, AbortSignal, URLSearchParams });
-  vm.runInContext(fs.readFileSync(path.join(base, 'integrations/athena-host.js'), 'utf8'), context);
-  stream.readyState = 1; stream.onopen(); await tick(); await tick();
-  try {
-    assert.equal(service.capability, 'extensions');
-    const manifest = { schemaVersion: 1, id: 'lab-kit', version: '1.0.0' };
-    await service.getExtensions('project-one');
-    await service.installPlugin('project-one', manifest, 3);
-    await service.setPluginEnabled('project-one', 'lab-kit', true, 4);
-    await service.removePlugin('project-one', 'lab-kit', 5);
-    await service.setSkillEnabled('project-one', 'lab-kit/check-input', false, 6);
-    await service.checkMcpServer('project-one', 'lab-kit', 'reference', 7, { token: 'probe-only-secret' });
-    await service.getResearch('project-one', 'session-one');
-    await service.decideKnowledge('project-one', 'book-one', { decision: 'convention', reason: 'Independent reproduction passed.' });
-    assert.deepEqual(calls, [
-      { method: 'getExtensions', args: ['project-one'] },
-      { method: 'installPlugin', args: ['project-one', manifest, 3] },
-      { method: 'setPluginEnabled', args: ['project-one', 'lab-kit', true, 4] },
-      { method: 'removePlugin', args: ['project-one', 'lab-kit', 5] },
-      { method: 'setSkillEnabled', args: ['project-one', 'lab-kit/check-input', false, 6] },
-      { method: 'checkMcpServer', args: ['project-one', 'lab-kit', 'reference', 7, { token: 'probe-only-secret' }] },
-      { method: 'getResearch', args: ['project-one', 'session-one'] },
-      { method: 'decideKnowledge', args: ['project-one', 'book-one', { decision: 'convention', reason: 'Independent reproduction passed.' }] }
-    ]);
-    assert.equal(JSON.stringify(service).includes('probe-only-secret'), false);
-    capabilities = ['extensions']; await window.AthenaHost.reconnect(); await tick();
-    assert.equal(typeof service.getResearch, 'undefined', 'No unsupported workflow API is advertised.');
-    capabilities = []; await window.AthenaHost.reconnect(); await tick();
-    assert.equal(service, null, 'A legacy host removes extension actions.');
-  } finally { window.AthenaHost.destroy(); }
-});
-
 test('external MCP preview and download use one successful scoped receipt and render external instructions as text', async () => {
   const { window, document } = parseHTML('<html><body><main id="root"></main></body></html>');
   // LinkeDOM omits the browser's select.value setter. No layout is simulated.

@@ -73,7 +73,7 @@
             <section class="ast-panel" tabindex="0" id="ast-panel-general" role="tabpanel" aria-labelledby="ast-tab-general">
               <div class="ast-section-heading"><h2>General</h2><p>Make Athena work the way you do.</p></div>
               <div class="ast-setting-row">
-                <div class="ast-setting-copy"><h3>Language</h3><p>The interface language for this preview.</p></div>
+                <div class="ast-setting-copy"><h3>Language</h3><p>The interface language for Athena.</p></div>
                 <div class="ast-static-value">English <span class="ast-badge">Default</span></div>
               </div>
               <div class="ast-setting-row">
@@ -165,7 +165,7 @@
     categoryPanels.get('tools').appendChild(oldSections.get('connections'));
     oldSections.get('connections').querySelector('h2').textContent = 'Tools & plugins';
     oldSections.get('connections').querySelector('.ast-connection-footnote').textContent = 'Installed packages, available skills and connection checks come from the connected host.';
-    categoryPanels.get('files').innerHTML = '<div class="ast-section-heading"><h2>Files &amp; history</h2><p>Project sources, document versions and conversation history.</p></div><div class="ast-connection-notice">' + icon('database') + '<p>Durable file storage, extraction and version history require the project host. A PDF preview does not mean its content has been extracted or understood.</p></div><div id="ast-files-contract-slot"></div>';
+    categoryPanels.get('files').innerHTML = '<div class="ast-section-heading"><h2>Files &amp; history</h2><p>Project sources, document versions and conversation history.</p></div><div class="ast-connection-notice">' + icon('database') + '<p>Durable file storage, extraction and version history require the project host. A PDF preview does not mean its content has been extracted or understood.</p></div><div id="ast-files-contract-slot"></div>' + (options.native ? '<div id="ast-native-migration-slot"></div>' : '');
     for (const id of ['general', 'appearance', 'workspace']) categoryPanels.get('appearance').appendChild(oldSections.get(id));
     oldSections.get('general').querySelector('h2').textContent = 'Conversation';
     oldSections.get('appearance').querySelector('h2').textContent = 'Appearance & notifications';

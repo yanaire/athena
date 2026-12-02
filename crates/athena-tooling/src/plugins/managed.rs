@@ -239,15 +239,9 @@ impl Installed {
     }
 }
 
-fn worker_command(python: &Path, work: &Path) -> Command {
+fn worker_command(python: &Path, work: &Path) -> Result<Command, EngineError> {
     let mut command = if cfg!(target_os = "macos") {
-        let mut command = process::command(Path::new("/usr/bin/sandbox-exec"), work);
-        command
-            .arg("-D")
-            .arg(format!("WORK={}", work.display()))
-            .args(["-p", "(version 1) (allow default) (deny network*) (deny file-write*) (allow file-write* (subpath (param \"WORK\")))"])
-            .arg(python);
-        command
+        process::macos_command(python, work)?
     } else {
         process::command(python, work)
     };
@@ -267,7 +261,7 @@ fn worker_command(python: &Path, work: &Path) -> Command {
                 .and_then(Path::parent)
                 .expect("managed environment root"),
         );
-    command
+    Ok(command)
 }
 
 fn worker_workspace() -> Result<tempfile::TempDir, EngineError> {
@@ -307,7 +301,7 @@ async fn probe(
     cancel: &CancellationToken,
 ) -> Result<PythonEnvironment, EngineError> {
     let work = worker_workspace()?;
-    let mut command = worker_command(python, work.path());
+    let mut command = worker_command(python, work.path())?;
     command
         .args(["probe", &std::process::id().to_string(), "45", "3072"])
         .args(package.modules);
@@ -535,7 +529,7 @@ pub(super) async fn execute(
     if let Some(input) = input {
         fs::write(root.join("input"), input).map_err(io_error)?;
     }
-    let mut command = worker_command(&installed.python, root);
+    let mut command = worker_command(&installed.python, root)?;
     command.args([
         "run",
         &std::process::id().to_string(),

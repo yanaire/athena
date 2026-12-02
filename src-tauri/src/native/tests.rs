@@ -100,6 +100,142 @@ fn text_only_run_is_admitted_streamed_cancelled_and_replayed() {
 }
 
 #[test]
+fn pinned_image_reaches_vision_model_and_replay_contains_only_metadata() {
+    use athena_core::image::normalize_image;
+
+    let bytes =
+        include_bytes!("../../../athena-backend-handoff/athena-codex-ui/assets/athena-icon-32.png");
+    let image = normalize_image(bytes).unwrap().into_image_part();
+    let wire_data = image.base64_data().to_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = thread::spawn(move || {
+        reply(
+            request(&listener, "/api/show").0,
+            r#"{"capabilities":["completion"]}"#,
+        );
+        for _ in 0..3 {
+            reply(
+                request(&listener, "/api/show").0,
+                r#"{"capabilities":["completion","vision"]}"#,
+            );
+        }
+        let (chat, payload) = request(&listener, "/api/chat");
+        let body: Value = serde_json::from_slice(&payload).unwrap();
+        let messages = body["messages"].as_array().unwrap();
+        let user = messages.last().unwrap();
+        assert_eq!(user["content"], "Describe the image.");
+        assert!(user["images"][0].as_str() == Some(wire_data.as_str()));
+        assert!(messages[..messages.len() - 1]
+            .iter()
+            .all(|msg| !msg.as_object().unwrap().contains_key("images")));
+        reply(
+            chat,
+            r#"{"message":{"role":"assistant","content":"Image received."},"done":true}"#,
+        );
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let host = NativeHost::open(
+        &temp.path().join("private/workspace.sqlite"),
+        None,
+        &endpoint,
+    )
+    .unwrap();
+    host.store.create_project("p", "Project").unwrap();
+    host.store.create_session("p", "s", "Conversation").unwrap();
+    host.store.select_model("p", "fixture:1", false).unwrap();
+    let receipt = host
+        .store
+        .publish("p", "sample.png", "image/png", None, bytes)
+        .unwrap();
+    let pin = multimodal::ImageEditionInput {
+        name: receipt.name,
+        version: receipt.version,
+        sha256: receipt.sha256,
+    };
+
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let send = |pins| {
+                host.send_with_images(
+                    "p".into(),
+                    "s".into(),
+                    "Describe the image.".into(),
+                    Some(pins),
+                    |_, _| {},
+                )
+            };
+            assert_eq!(
+                send(vec![pin.clone(); 3]).await.err().unwrap().code,
+                "too_many_images"
+            );
+            assert_eq!(
+                send(vec![pin.clone()]).await.err().unwrap().code,
+                "unsupported_capability"
+            );
+            let mismatched = multimodal::ImageEditionInput {
+                sha256: "0".repeat(64),
+                ..pin.clone()
+            };
+            assert_eq!(
+                send(vec![mismatched]).await.err().unwrap().code,
+                "integrity_error"
+            );
+            assert!(host.replay("p", "s", 0, None).unwrap().events.is_empty());
+
+            let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+            let started = host
+                .send_with_images(
+                    "p".into(),
+                    "s".into(),
+                    "Describe the image.".into(),
+                    Some(vec![pin]),
+                    move |_, event| {
+                        tx.send(event.clone()).unwrap();
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(events.recv().await.unwrap().kind, "run.started");
+            let attached = events.recv().await.unwrap();
+            assert_eq!(attached.kind, "run.images_attached");
+            assert_eq!(attached.run_id, started.run_id);
+            assert_eq!(
+                attached.payload,
+                json!({"images": [{
+                    "name": "sample.png", "version": 1, "sha256": image.sha256,
+                    "mimeType": image.mime_type, "width": 32, "height": 32,
+                }]})
+            );
+            loop {
+                let event = events.recv().await.unwrap();
+                if event.kind == "run.completed" {
+                    break;
+                }
+                assert!(
+                    !matches!(event.kind.as_str(), "run.failed" | "run.cancelled"),
+                    "{:?}",
+                    event.payload
+                );
+            }
+            let replay = host.replay("p", "s", 0, None).unwrap();
+            assert_eq!(replay.events[1], attached);
+            assert!(!serde_json::to_string(&replay.events)
+                .unwrap()
+                .contains(image.base64_data()));
+            assert!(
+                !serde_json::to_string(&host.store.journal().history("s").unwrap())
+                    .unwrap()
+                    .contains(image.base64_data())
+            );
+        })
+        .await
+        .unwrap();
+    });
+    fixture.join().unwrap();
+}
+
+#[test]
 fn replay_keeps_its_first_high_water_when_a_session_continues() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("private/workspace.sqlite");
@@ -266,6 +402,8 @@ fn directed_bot_uses_persisted_profile_model_and_scoped_journal() {
                 instructions: "Verify independently.".into(),
                 enabled: true,
                 model: model.map(str::to_owned),
+                provider_profile_id: None,
+                reasoning_level: None,
             };
             let bot = host
                 .save_bot("p", None, profile("First name", Some("fixture:1")))
@@ -560,7 +698,8 @@ fn configured_desktop_chat_requires_a_bound_selection_and_uses_the_selected_tran
             let boot = owner.snapshot(owner.store.selection().unwrap()).unwrap();
             assert_eq!(boot.provider_id, "openai-compatible");
             assert!(boot.selection.projects[0].model.is_none());
-            assert!(!boot.capabilities.numeric_mission && !boot.capabilities.team_mode);
+            assert!(boot.capabilities.numeric_mission && boot.capabilities.paper_writing);
+            assert!(!boot.capabilities.team_mode && !boot.capabilities.descriptive_stats);
             assert_eq!(
                 owner
                     .session_model(&owner.active_provider().unwrap(), "p", "s")
@@ -570,6 +709,10 @@ fn configured_desktop_chat_requires_a_bound_selection_and_uses_the_selected_tran
             );
             assert_eq!(owner.models().await.unwrap(), ["fixture-chat"]);
             owner.select_model("p", "fixture-chat").await.unwrap();
+            let engineering = owner
+                .prepare_engineering_chat("p", "s", "Check a circuit.")
+                .await;
+            assert_eq!(engineering.err().unwrap().code, "unsupported_capability");
             let (tx, done) = tokio::sync::oneshot::channel();
             let mut tx = Some(tx);
             let started = owner
@@ -593,6 +736,115 @@ fn configured_desktop_chat_requires_a_bound_selection_and_uses_the_selected_tran
             assert!(page.events.iter().any(
                 |e| e.kind == "model.text_delta" && e.payload["text"] == "Transport confirmed."
             ));
+        })
+        .await
+        .unwrap();
+    });
+    fixture.join().unwrap();
+}
+
+#[test]
+fn openai_compatible_tool_model_runs_engineering_chat() {
+    use athena_providers::ProviderKind;
+    use athena_runtime::engineering::{bot::Approver, ApprovalPreview};
+
+    struct NoLocalProcess;
+    impl Approver for NoLocalProcess {
+        fn confirm(
+            &self,
+            _: ApprovalPreview<'_>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+            panic!("This fixture performs no local engineering action");
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let fixture = thread::spawn(move || {
+        let advertise = || {
+            reply(
+                request(&listener, "/v1/models").0,
+                r#"{"data":[{"id":"fixture-tools"}]}"#,
+            );
+            let (props, target, _) = request_any(&listener);
+            assert!(target.starts_with("/props?"));
+            reply(
+                props,
+                r#"{"chat_template_caps":{"supports_tools":true,"supports_tool_calls":true}}"#,
+            );
+        };
+        for _ in 0..4 {
+            advertise();
+        }
+        let (mut socket, bytes) = request(&listener, "/v1/chat/completions");
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["model"], "fixture-tools");
+        assert!(body["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty()));
+        assert!(body["messages"]
+            .to_string()
+            .contains("Engineering fixture request."));
+        let message = json!({"choices":[{"index":0,"delta":{"content":"Engineering transport confirmed."},"finish_reason":"stop"}]});
+        let data = format!("data: {message}\n\ndata: [DONE]\n\n");
+        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}", data.len()).unwrap();
+    });
+
+    let root = tempfile::tempdir().unwrap();
+    let owner = NativeHost::with_provider(
+        &root.path().join("private/native.db"),
+        None,
+        ConfiguredProvider::new(ProviderKind::LlamaCpp, Some(&endpoint), None, None).unwrap(),
+    )
+    .unwrap();
+    owner.store.create_project("p", "Project").unwrap();
+    owner.store.create_session("p", "s", "Session").unwrap();
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(12), async {
+            owner.select_model("p", "fixture-tools").await.unwrap();
+            let snapshot = owner.snapshot(owner.store.selection().unwrap()).unwrap();
+            assert!(snapshot.capabilities.team_mode && snapshot.capabilities.descriptive_stats);
+            let scope = owner.research_scope("p", "s", None).unwrap();
+            for requires_tools in [false, true] {
+                let (_route, research_model) = research_api::workflow::prepare_research_provider(
+                    &owner,
+                    "p",
+                    "s",
+                    &scope,
+                    requires_tools,
+                )
+                .await
+                .unwrap();
+                assert_eq!(research_model.model, "fixture-tools");
+            }
+            let prompt = "Engineering fixture request.";
+            let (route, selected, limits) = owner
+                .prepare_engineering_chat("p", "s", prompt)
+                .await
+                .unwrap();
+            let mut events = Vec::new();
+            run_engineering_project(
+                Access {
+                    store: &owner.store,
+                    project: "p",
+                    approver: &NoLocalProcess,
+                },
+                route.provider().adapter(),
+                RunInput {
+                    session: "s",
+                    run: "engineering-fixture",
+                    model: &selected.model,
+                    prompt,
+                },
+                &limits,
+                CancellationToken::new(),
+                |event| events.push(event.clone()),
+            )
+            .await
+            .unwrap();
+            assert!(events
+                .iter()
+                .any(|event| event.payload["text"] == "Engineering transport confirmed."));
         })
         .await
         .unwrap();

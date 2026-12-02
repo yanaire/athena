@@ -17,7 +17,7 @@ export const nativeFrontend = [
 export const windowsStorage = 'runtime/windows-private-storage.exe';
 
 export const nativeReleaseDirectory = (root, target) =>
-  join(root, 'src-tauri', 'target', 'native-only', target, 'release');
+  join(root, 'src-tauri', 'target', target, 'release');
 
 export async function sha256(path) {
   const hash = createHash('sha256');
@@ -26,7 +26,7 @@ export async function sha256(path) {
 }
 
 const comparePaths = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-const legacyComponent = /^(?:node(?:\.exe|_modules)?|athena-node(?:[.-].*)?|athena-prepare-python(?:[.-].*)?|@earendil-works|pi(?:-(?:agent-core|ai|coding-agent|codemode|mcp|schema|telemetry|tui))?|@silvia-odwyer|photon(?:[._-].*)?|proxy-agent-negotiate|\.npmrc)$/i;
+const legacyComponent = /^(?:node(?:\.exe|_modules|-v\d.*)?|athena-node(?:[.-].*)?|athena-prepare-python(?:[.-].*)?|@earendil-works|@mariozechner|pi(?:-.*)?|@silvia-odwyer|photon.*|proxy-agent-negotiate(?:[.-].*)?|\.npmrc)$/i;
 
 function normalizePath(path) {
   const normalized = path.replaceAll('\\', '/');

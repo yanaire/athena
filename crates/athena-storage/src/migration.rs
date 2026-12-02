@@ -3,8 +3,10 @@
 pub mod artifact;
 pub(crate) mod pi_archive;
 pub mod pi_tree;
+mod workspace;
 
 pub use pi_archive::{PiArchiveReceipt, PiBranchEligibility, PiContinuationReceipt};
+pub use workspace::*;
 
 use crate::{files, Result};
 use athena_core::EngineError;
@@ -66,11 +68,22 @@ pub struct Plan {
 
 /// Capture one consistent, committed snapshot into a fresh private destination.
 pub fn snapshot(source: &Path, destination: &Path) -> Result<Receipt> {
+    snapshot_with_acl(source, destination, None)
+}
+
+fn snapshot_with_acl(
+    source: &Path,
+    destination: &Path,
+    windows_acl_helper: Option<&Path>,
+) -> Result<Receipt> {
     let source = sqlite_file(source)?;
     let destination = std::path::absolute(destination).map_err(|_| path_error())?;
     let name = destination.file_name().ok_or_else(path_error)?;
-    let parent =
-        files::private_directory(destination.parent().ok_or_else(path_error)?, false, None)?;
+    let parent = files::private_directory(
+        destination.parent().ok_or_else(path_error)?,
+        false,
+        windows_acl_helper,
+    )?;
     let destination = parent.join(name);
     if exists(&destination)? {
         return Err(destination_exists());
@@ -87,7 +100,7 @@ pub fn snapshot(source: &Path, destination: &Path) -> Result<Receipt> {
     let cold = if source_guard.has_live_wal {
         None
     } else {
-        Some(source_guard.stabilize_closed(&source, &parent)?)
+        Some(source_guard.stabilize_closed(&source, &parent, windows_acl_helper)?)
     };
     let (source_path, uri_query) = match &cold {
         Some(copy) => (copy.path(), "mode=ro&immutable=1"),
@@ -108,7 +121,7 @@ pub fn snapshot(source: &Path, destination: &Path) -> Result<Receipt> {
     let source_schema = inspect(&source_tx)?;
 
     let copy = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
-    files::protect_temporary(copy.path(), None)?;
+    files::protect_temporary(copy.path(), windows_acl_helper)?;
     let mut output = Connection::open_with_flags(
         copy.path(),
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -184,9 +197,14 @@ impl SourceGuard {
         })
     }
 
-    fn stabilize_closed(&self, source: &Path, parent: &Path) -> Result<tempfile::NamedTempFile> {
+    fn stabilize_closed(
+        &self,
+        source: &Path,
+        parent: &Path,
+        windows_acl_helper: Option<&Path>,
+    ) -> Result<tempfile::NamedTempFile> {
         let mut cold = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
-        files::protect_temporary(cold.path(), None)?;
+        files::protect_temporary(cold.path(), windows_acl_helper)?;
         let mut source_file = &self.file;
         io::copy(&mut source_file, cold.as_file_mut()).map_err(io_error)?;
         source_file.rewind().map_err(io_error)?;

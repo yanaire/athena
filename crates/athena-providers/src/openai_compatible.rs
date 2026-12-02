@@ -1,13 +1,17 @@
-use std::{net::IpAddr, time::Duration};
+use std::net::IpAddr;
 
 use async_trait::async_trait;
-use athena_core::{EngineError, Message, ModelDelta, ModelRequest, Provider, Role, TurnEnd};
+use athena_core::{
+    EngineError, ImagePart, Message, ModelDelta, ModelRequest, Provider, ProviderRunState, Role,
+    TurnEnd,
+};
 use reqwest::{header, Client, Method, RequestBuilder, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
-    reasoning,
+    image::{self, ImageRequest},
+    network, reasoning,
     secret::{self, Output},
     sse::ChatStream,
     ModelCapabilities, ReasoningEffort,
@@ -17,7 +21,7 @@ const MAX_REQUEST: usize = 2 << 20;
 const MAX_METADATA: usize = 2 << 20;
 
 /// An explicitly configured Chat Completions endpoint. URL settings are trusted
-/// operator input. It never follows redirects or consults system proxy settings.
+/// operator input. Redirects are disabled and proxy use follows the launcher policy.
 #[derive(Clone)]
 pub struct OpenAiCompatible {
     base: Url,
@@ -114,6 +118,13 @@ impl CompatibleCapabilities {
         self.model_capabilities_verified = true;
         self.adapter.tools = tools;
     }
+
+    pub(crate) fn attest_image_input(&mut self) {
+        if !self.model_capabilities_verified {
+            self.attest_tools(false);
+        }
+        self.adapter.image_input = true;
+    }
 }
 
 #[derive(Deserialize)]
@@ -132,7 +143,9 @@ struct Model {
 }
 
 fn transport(error: reqwest::Error) -> EngineError {
-    if error.is_timeout() {
+    if let Some(error) = network::proxy_transport_error(&error) {
+        error
+    } else if error.is_timeout() {
         EngineError::new("provider_timeout", "Chat Completions request timed out")
     } else {
         EngineError::new("provider_connection", "Chat Completions connection failed")
@@ -283,11 +296,7 @@ impl OpenAiCompatible {
                     .map(|value| (header::AUTHORIZATION, value))
             })
             .transpose()?;
-        let http = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(4))
-            .timeout(Duration::from_secs(120))
+        let http = crate::vendor::client_builder()?
             .build()
             .map_err(transport)?;
         Ok(Self {
@@ -401,7 +410,9 @@ impl OpenAiCompatible {
 
     async fn send(request: RequestBuilder) -> Result<Response, EngineError> {
         let response = crate::retry::send(request).await.map_err(transport)?;
-        if response.status().is_success() {
+        if let Some(error) = network::proxy_response_error(&response) {
+            Err(error)
+        } else if response.status().is_success() {
             Ok(response)
         } else {
             Err(status_error(response.status()))
@@ -654,6 +665,9 @@ impl OpenAiCompatible {
         }
         use ChatCompletionsPreset::*;
         use ReasoningEffort::*;
+        if self.selection == Selection::Preset(Mistral) && crate::mistral::image_input(model) {
+            caps.attest_image_input();
+        }
         let (efforts, tools, context): (&[ReasoningEffort], bool, Option<u64>) =
             match (self.selection, model) {
                 // https://api-docs.deepseek.com/api/create-chat-completion
@@ -719,6 +733,7 @@ impl OpenAiCompatible {
 
 fn wire_message(
     message: &Message,
+    images: &[ImagePart],
     mut mistral_ids: Option<&mut crate::mistral::ToolIds>,
 ) -> Result<Value, EngineError> {
     let role = match message.role {
@@ -728,6 +743,22 @@ fn wire_message(
         Role::Tool => "tool",
     };
     let mut value = json!({"role":role, "content":message.content});
+    if !images.is_empty() {
+        let mut parts = Vec::new();
+        if !message.content.is_empty() {
+            parts.push(json!({"type":"text", "text":message.content}));
+        }
+        parts.extend(images.iter().map(|image| {
+            let url = image.to_data_url();
+            let url = if mistral_ids.is_some() {
+                json!(url)
+            } else {
+                json!({"url":url})
+            };
+            json!({"type":"image_url", "image_url":url})
+        }));
+        value["content"] = parts.into();
+    }
     if !message.tool_calls.is_empty() {
         if message.role != Role::Assistant {
             return Err(EngineError::new(
@@ -786,7 +817,21 @@ impl Provider for OpenAiCompatible {
         request: &ModelRequest,
         emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
     ) -> Result<TurnEnd, EngineError> {
+        self.stream_with_images(request, &[], emit).await
+    }
+
+    async fn stream_with_images_in_run(
+        &self,
+        request: &ModelRequest,
+        images: &[ImagePart],
+        _state: &mut ProviderRunState,
+        emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Result<TurnEnd, EngineError> {
         self.validate_model_argument(&request.model)?;
+        let request = ImageRequest::new(request, images)?;
+        if !images.is_empty() && !self.capabilities(&request.model)?.adapter.image_input {
+            return Err(image::unsupported());
+        }
         let preset = match self.selection {
             Selection::Preset(preset) => Some(preset),
             _ => None,
@@ -796,7 +841,10 @@ impl Provider for OpenAiCompatible {
         let messages: Vec<_> = request
             .messages
             .iter()
-            .map(|message| wire_message(message, mistral_ids.as_mut()))
+            .enumerate()
+            .map(|(index, message)| {
+                wire_message(message, request.parts(index), mistral_ids.as_mut())
+            })
             .collect::<Result<_, _>>()?;
         let mut body = json!({
             "model":request.model,
@@ -854,7 +902,7 @@ impl Provider for OpenAiCompatible {
         }
         let bytes = serde_json::to_vec(&body)
             .map_err(|_| EngineError::new("provider_request", "Invalid chat request"))?;
-        if bytes.len() > MAX_REQUEST {
+        if bytes.len() > image::request_byte_limit(images, MAX_REQUEST) {
             return Err(EngineError::new(
                 "provider_limit",
                 "Chat request exceeded byte limit",
@@ -880,7 +928,7 @@ impl Provider for OpenAiCompatible {
             ));
         }
         let mut stream = ChatStream::new(preset);
-        let mut output = Output::new(self.token());
+        let mut output = Output::new(self.token(), images);
         while let Some(chunk) = response.chunk().await.map_err(transport)? {
             if stream.push(&chunk, &mut |ModelDelta::Text(fragment)| {
                 output.text(fragment, emit)
@@ -899,6 +947,74 @@ mod tests {
     use super::*;
     use crate::vendor_fixture::{event, fixture, history, model, response};
     use std::io::Write;
+
+    #[tokio::test]
+    async fn verified_openai_sends_image_parts_and_rejects_split_reflection() {
+        let images = [
+            crate::vendor_fixture::image(),
+            crate::vendor_fixture::image(),
+        ];
+        let payload = images[0].base64_data();
+        let interior = &payload[35..];
+        assert!(interior.len() >= 63);
+        let stream = ["A caption. ", &interior[..47], &interior[47..]]
+            .into_iter()
+            .map(|text| event(json!({"choices":[{"index":0,"delta":{"content":text}}]})))
+            .collect::<String>();
+        let (origin, server) = fixture(vec![response("200 OK", "text/event-stream", stream)]);
+        let mut provider = OpenAiCompatible::new(&origin, None).unwrap();
+        assert!(!provider.capabilities("gpt-4o").unwrap().adapter.image_input);
+        provider.selection = Selection::Preset(ChatCompletionsPreset::OpenAi);
+        assert!(provider.capabilities("gpt-4o").unwrap().adapter.image_input);
+        assert!(
+            !provider
+                .capabilities("gpt-3.5-turbo")
+                .unwrap()
+                .adapter
+                .image_input
+        );
+        let error = provider
+            .stream_with_images(&model("gpt-4o-unknown"), &images, &mut |_| Ok(()))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "unsupported_capability");
+        assert_eq!(
+            error.message,
+            "The selected model is not verified for image input."
+        );
+        let error = provider
+            .stream_with_images(
+                &model("gpt-4o"),
+                &[images[0].clone(), images[0].clone(), images[0].clone()],
+                &mut |_| Ok(()),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "too_many_images");
+        let mut request = model("gpt-4o");
+        request
+            .messages
+            .push(Message::text(Role::User, "Describe it."));
+        let mut seen = String::new();
+        let result = provider
+            .stream_with_images(&request, &images, &mut |ModelDelta::Text(text)| {
+                seen.push_str(&text);
+                Ok(())
+            })
+            .await;
+        let error = result.unwrap_err();
+        assert_eq!(error.code, "provider_protocol");
+        assert_eq!(seen, "A caption. ");
+        assert!(!format!("{error:?} {images:?}").contains(payload));
+        let requests = server.join().unwrap();
+        let messages = &requests[0].body["messages"];
+        assert_eq!(messages[1]["content"], "What is twice two?");
+        let image = json!({"type":"image_url","image_url":{"url":images[0].to_data_url()}});
+        assert_eq!(
+            messages[2]["content"],
+            json!([{"type":"text","text":"Describe it."}, image, image])
+        );
+    }
 
     #[tokio::test]
     async fn profile_catalog_attests_levels_and_authenticated_streams_reject_reflected_credentials()

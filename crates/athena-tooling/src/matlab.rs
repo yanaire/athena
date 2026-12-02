@@ -316,6 +316,17 @@ mod macos {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn matlab_process_requires_approval_before_platform_lookup() {
+        let input = RcInput {
+            resistance_ohms: 1_000.0,
+            capacitance_farads: 1e-6,
+            frequency_hz: 160.0,
+        };
+        let result = measure_matlab_rc(input, false, CancellationToken::new()).await;
+        assert_eq!(result.err().unwrap().code, "process_approval_required");
+    }
+
     #[test]
     fn validates_all_curve_points_and_rejects_truncated_png() {
         let input = RcInput {

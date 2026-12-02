@@ -30,3 +30,6 @@ ffc8643c8bcd87c49ed1bd2f325ebb53f4a2569a:athena-backend-handoff/athena-codex-ui/
 972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:4012
 972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/linux-executions.json:generic-api-key:4210
 972bab6d7a512c0e42780d63289e558680a52d76:docs/engineering/evidence/qwen3-bot.json:generic-api-key:1261
+
+# Reviewed synthetic test-only TLS key for offline loopback CONNECT fixture (never used in production)
+e036283f17d56fcceb634f17bfd89eb5774d31bc:crates/athena-providers/tests/fixtures/network-origin-test-key.pem:private-key:1
