@@ -16,6 +16,7 @@ pub mod migration;
 pub mod providers;
 pub mod publication;
 pub mod reminder;
+pub mod signal_tile;
 
 pub use blob_store::{BlobRef, ScientificBlobStore, StoreQuota};
 pub use bots::{BotDelivery, BotDispatch, BotDraft, BotProfile, BotRole, BotRunReceipt, BotTask};
