@@ -2,10 +2,9 @@
 use super::policy::*;
 use crate::{cancelled, digest, io_error, timeout};
 use athena_core::{engineering::ProcessLog, EngineError};
-use serde::Serialize;
 use std::{
     ffi::OsString,
-    path::{Path, PathBuf},
+    path::Path,
     process::Stdio,
     time::{Duration, Instant},
 };
@@ -15,28 +14,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-#[derive(Clone, Debug, Serialize)]
-pub struct ExecutionReceipt {
-    pub program: PathBuf,
-    pub tool_id: String,
-    pub platform: Platform,
-    pub isolation_level: PlatformIsolation,
-    /// Evidence for the outer process boundary only. In particular a Linux
-    /// process group makes no assertion about network or filesystem access.
-    pub isolation_verification: PolicyVerification,
-    pub exit_code: Option<i32>,
-    pub timed_out: bool,
-    pub cancelled: bool,
-    pub duration_ms: u128,
-    pub stdout_bytes: usize,
-    pub stderr_bytes: usize,
-    pub stdout_sha256: String,
-    pub stderr_sha256: String,
-    /// False if cleanup closed a pipe before observing EOF. Counts and hashes
-    /// always cover exactly the captured bytes.
-    pub streams_complete: bool,
-    pub policy_hash: String,
-}
+pub use athena_core::engineering::process::ExecutionReceipt;
 
 #[derive(Debug)]
 pub struct ProcessOutput {
@@ -99,6 +77,45 @@ pub(super) fn command(program: &Path, work: &Path) -> Command {
     command
 }
 
+/// Keep the host filesystem read-only, isolate PIDs (including detached
+/// descendants), and expose just the canonical staging directory for writes.
+pub(super) fn linux_command(program: &Path, work: &Path) -> Result<Command, EngineError> {
+    let work = work.canonicalize().map_err(io_error)?;
+    if work.parent().is_none() || !work.is_dir() {
+        return Err(EngineError::new(
+            "engineering_invalid_request",
+            "A staging directory is required.",
+        ));
+    }
+    let mut child = command(Path::new("/usr/bin/bwrap"), &work);
+    child
+        .args([
+            "--die-with-parent",
+            "--unshare-user",
+            "--disable-userns",
+            "--unshare-pid",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--bind",
+        ])
+        .arg(&work)
+        .arg(&work)
+        .arg("--chdir")
+        .arg(&work)
+        .args(["--", "/usr/bin/env", "-u", "PWD", "--"])
+        .arg(program);
+    Ok(child)
+}
+
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod windows;
+
 const SEATBELT_PROFILE: &str = r#"(version 1)
 (allow default)
 (deny network*)
@@ -120,6 +137,45 @@ pub(super) fn macos_command(program: &Path, work: &Path) -> Result<Command, Engi
     Ok(child)
 }
 
+/// Exercise the exact embedded profile in disposable sibling directories before
+/// allowing a Seatbelt worker to run. Cache successful checks on this host only.
+#[cfg(target_os = "macos")]
+async fn verify_seatbelt(cancel: &CancellationToken) -> Result<(), EngineError> {
+    static VERIFIED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    VERIFIED
+        .get_or_try_init(|| async {
+            let root = tempfile::tempdir().map_err(io_error)?;
+            let work = root.path().join("work");
+            std::fs::create_dir(&work).map_err(io_error)?;
+            std::fs::write(root.path().join("outside"), b"original").map_err(io_error)?;
+            std::os::unix::fs::symlink(root.path(), work.join("link")).map_err(io_error)?;
+            let mut probe = macos_command(Path::new("/bin/sh"), &work)?;
+            probe.args(["-c", "echo ok > inside && ! (echo leak > link/outside)"]);
+            let out = capture(
+                &mut probe,
+                ResourceLimits {
+                    timeout: Duration::from_secs(3),
+                    max_stream_bytes: 4096,
+                },
+                cancel,
+            )
+            .await?;
+            check_completion(out.cancelled, out.timed_out)?;
+            if out.code != Some(0)
+                || std::fs::read(work.join("inside")).map_err(io_error)? != b"ok\n"
+                || std::fs::read(root.path().join("outside")).map_err(io_error)? != b"original"
+            {
+                return Err(EngineError::new(
+                    "engineering_platform",
+                    "Seatbelt failed its workspace boundary check.",
+                ));
+            }
+            Ok(())
+        })
+        .await
+        .copied()
+}
+
 #[cfg(unix)]
 struct ProcessGroup(rustix::process::Pid);
 
@@ -128,18 +184,6 @@ impl Drop for ProcessGroup {
     fn drop(&mut self) {
         let _ = rustix::process::kill_process_group(self.0, rustix::process::Signal::KILL);
     }
-}
-
-/// Hook for a future safe Windows launcher which assigns the restricted,
-/// AppContainer process to a kill-on-close Job Object before resuming it.
-/// Tokio kill_on_drop covers the direct child only. Fail closed before spawn.
-#[cfg(windows)]
-fn configure_windows_job(command: &mut Command) -> Result<(), EngineError> {
-    command.kill_on_drop(true);
-    Err(EngineError::new(
-        "engineering_platform",
-        "Windows execution requires a kill-on-close Job Object, Restricted Token and AppContainer.",
-    ))
 }
 
 #[derive(Default)]
@@ -179,7 +223,7 @@ async fn capture(
     cancel: &CancellationToken,
 ) -> Result<Output, EngineError> {
     #[cfg(windows)]
-    configure_windows_job(command)?;
+    windows::require_helper_command(command)?;
     let deadline = tokio::time::Instant::now()
         .checked_add(limits.timeout)
         .ok_or_else(|| {
@@ -248,6 +292,10 @@ pub(super) async fn run(
     stream_limit: usize,
     cancel: &CancellationToken,
 ) -> Result<Output, EngineError> {
+    #[cfg(target_os = "macos")]
+    if command.as_std().get_program() == "/usr/bin/sandbox-exec" {
+        verify_seatbelt(cancel).await?;
+    }
     let output = capture(
         command,
         ResourceLimits {
@@ -261,6 +309,23 @@ pub(super) async fn run(
     Ok(output)
 }
 
+tokio::task_local! {
+    static OBSERVED_RECEIPT: std::cell::RefCell<Option<ExecutionReceipt>>;
+}
+
+/// Collect launcher evidence for one invocation, including adapter errors and
+/// cancellation, without sharing mutable state between concurrent requests.
+pub async fn with_execution_receipt<F: std::future::Future>(
+    action: F,
+) -> (F::Output, Option<ExecutionReceipt>) {
+    OBSERVED_RECEIPT
+        .scope(Default::default(), async {
+            let result = action.await;
+            (result, OBSERVED_RECEIPT.with(std::cell::RefCell::take))
+        })
+        .await
+}
+
 pub(super) async fn run_tool(
     command: &mut Command,
     program: &Path,
@@ -269,6 +334,11 @@ pub(super) async fn run_tool(
     cancel: &CancellationToken,
 ) -> Result<ProcessOutput, EngineError> {
     let start = Instant::now();
+    validate_limits(policy.limits)?;
+    #[cfg(target_os = "macos")]
+    if !cancel.is_cancelled() && !policy.limits.timeout.is_zero() {
+        verify_seatbelt(cancel).await?;
+    }
     let output = capture(command, policy.limits, cancel).await?;
     let receipt = ExecutionReceipt {
         program: program.to_owned(),
@@ -276,8 +346,10 @@ pub(super) async fn run_tool(
         platform: policy.platform,
         isolation_level: policy.isolation,
         isolation_verification: if output.spawned
-            && policy.isolation == PlatformIsolation::ProcessGroup
-        {
+            && matches!(
+                policy.isolation,
+                PlatformIsolation::ProcessGroup | PlatformIsolation::SeatbeltAndProcessGroup
+            ) {
             PolicyVerification::Verified
         } else {
             policy.platform.declaration_status()
@@ -293,6 +365,7 @@ pub(super) async fn run_tool(
         streams_complete: output.streams_complete,
         policy_hash: policy.hash(),
     };
+    let _ = OBSERVED_RECEIPT.try_with(|slot| slot.replace(Some(receipt.clone())));
     Ok(ProcessOutput {
         receipt,
         stdout: output.stdout,
@@ -300,9 +373,17 @@ pub(super) async fn run_tool(
     })
 }
 
-/// Execute a trusted, absolute native program with the host's outer launcher.
-/// On Linux this supplies group cleanup and a scrubbed environment. Native
-/// programs retain the host user's filesystem and network permissions.
+fn validate_limits(limits: ResourceLimits) -> Result<(), EngineError> {
+    if limits.max_stream_bytes > 8 << 20 || limits.timeout > Duration::from_secs(3600) {
+        return Err(EngineError::new(
+            "engineering_invalid_request",
+            "Process limits exceed the host ceilings.",
+        ));
+    }
+    Ok(())
+}
+
+/// Execute a trusted, absolute native program under the host policy.
 pub async fn execute(
     tool_id: &str,
     program: &Path,
@@ -311,6 +392,40 @@ pub async fn execute(
     limits: ResourceLimits,
     cancel: &CancellationToken,
 ) -> Result<ProcessOutput, EngineError> {
+    let policy = ExecutionPolicy::for_platform(Platform::host(), WorkerPolicy::Native, limits);
+    execute_pinned(
+        tool_id,
+        program,
+        args,
+        work,
+        &policy,
+        &policy.hash(),
+        cancel,
+    )
+    .await
+}
+
+/// Consume a previously reviewed native policy pin. Validate the actual host
+/// rules as well as the digest before constructing or spawning a command.
+pub async fn execute_pinned(
+    tool_id: &str,
+    program: &Path,
+    args: &[&str],
+    work: &Path,
+    policy: &ExecutionPolicy,
+    expected_hash: &str,
+    cancel: &CancellationToken,
+) -> Result<ProcessOutput, EngineError> {
+    let platform = Platform::host();
+    validate_limits(policy.limits)?;
+    if policy != &ExecutionPolicy::for_platform(platform, WorkerPolicy::Native, policy.limits)
+        || policy.hash() != expected_hash
+    {
+        return Err(EngineError::new(
+            "engineering_policy_changed",
+            "The approved process policy differs from the host policy.",
+        ));
+    }
     if !program.is_absolute() {
         return Err(EngineError::new(
             "engineering_invalid_request",
@@ -318,11 +433,12 @@ pub async fn execute(
         ));
     }
     let work = work.canonicalize().map_err(io_error)?;
-    let platform = Platform::host();
     let mut child = match platform {
         Platform::MacOs => macos_command(program, &work)?,
-        Platform::Linux | Platform::Windows => command(program, &work),
-        Platform::Other => {
+        Platform::Linux => linux_command(program, &work)?,
+        #[cfg(windows)]
+        Platform::Windows => windows::launcher(program, &work)?,
+        _ => {
             return Err(EngineError::new(
                 "engineering_platform",
                 "No native launcher for this platform.",
@@ -330,12 +446,5 @@ pub async fn execute(
         }
     };
     child.args(args);
-    run_tool(
-        &mut child,
-        program,
-        tool_id,
-        ExecutionPolicy::for_platform(platform, WorkerPolicy::Native, limits),
-        cancel,
-    )
-    .await
+    run_tool(&mut child, program, tool_id, policy.clone(), cancel).await
 }

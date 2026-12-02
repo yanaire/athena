@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub mod process;
+
 pub const SCHEMA_VERSION: u16 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -258,6 +260,8 @@ pub struct ExecutionResult {
     pub surfaces: Vec<Surface>,
     pub verification: Vec<Verification>,
     pub log: Option<ProcessLog>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_receipt: Option<Box<process::ExecutionReceipt>>,
     pub error_code: Option<String>,
 }
 

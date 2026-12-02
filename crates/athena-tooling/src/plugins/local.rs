@@ -28,7 +28,9 @@ pub(super) struct Installed {
 }
 
 pub(super) fn supported() -> bool {
-    (cfg!(target_os = "linux") && Path::new("/usr/bin/prlimit").is_file())
+    (cfg!(target_os = "linux")
+        && Path::new("/usr/bin/prlimit").is_file()
+        && Path::new("/usr/bin/bwrap").is_file())
         || (cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").is_file())
 }
 
@@ -81,7 +83,7 @@ pub(super) fn locate(
 
 fn command(program: &Path, work: &Path) -> Result<tokio::process::Command, EngineError> {
     let mut command = if cfg!(target_os = "linux") {
-        let mut command = process::command(Path::new("/usr/bin/prlimit"), work);
+        let mut command = process::linux_command(Path::new("/usr/bin/prlimit"), work)?;
         command
             .args([
                 "--as=1073741824",
@@ -152,7 +154,7 @@ pub(super) async fn install(
         architecture: std::env::consts::ARCH.into(),
         backend: "cpu".into(),
         process_policy: if cfg!(target_os = "linux") {
-            "fixed_arguments_process_group_prlimit"
+            "bubblewrap_read_only_host_prlimit"
         } else {
             "fixed_arguments_macos_sandbox_exec"
         }

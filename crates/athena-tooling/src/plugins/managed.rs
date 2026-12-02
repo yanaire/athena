@@ -86,7 +86,7 @@ fn error(code: &'static str, message: &str) -> EngineError {
 
 pub(super) fn supported() -> bool {
     matches!(std::env::consts::ARCH, "x86_64" | "aarch64")
-        && (cfg!(target_os = "linux")
+        && (cfg!(target_os = "linux") && Path::new("/usr/bin/bwrap").is_file()
             || cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").is_file())
 }
 
@@ -257,11 +257,20 @@ impl Installed {
     }
 }
 
+fn worker_parent() -> u32 {
+    // Bubblewrap supervises and reaps the worker as PID 1 in its namespace.
+    if cfg!(target_os = "linux") {
+        1
+    } else {
+        std::process::id()
+    }
+}
+
 fn worker_command(python: &Path, work: &Path) -> Result<Command, EngineError> {
     let mut command = if cfg!(target_os = "macos") {
         process::macos_command(python, work)?
     } else {
-        process::command(python, work)
+        process::linux_command(python, work)?
     };
     command
         .env("MPLBACKEND", "Agg")
@@ -324,7 +333,7 @@ async fn probe(
     let work = worker_workspace()?;
     let mut command = worker_command(python, work.path())?;
     command
-        .args(["probe", &std::process::id().to_string(), "45", "3072"])
+        .args(["probe", &worker_parent().to_string(), "45", "3072"])
         .args(package.modules);
     let output = process::run(&mut command, Duration::from_secs(50), MAX_STREAM, cancel).await?;
     let probe: Probe = report(output.code, &output.stdout).map_err(|_| {
@@ -557,7 +566,7 @@ pub(super) async fn execute(
     let mut command = worker_command(&installed.python, root)?;
     command.args([
         "run",
-        &std::process::id().to_string(),
+        &worker_parent().to_string(),
         &deadline.as_secs().max(1).to_string(),
         &tool.resources.memory_mib.to_string(),
     ]);

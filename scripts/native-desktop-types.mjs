@@ -11,6 +11,7 @@ function type(node, definitions) {
     return target;
   }
   if (node.enum) return node.enum.map(value => JSON.stringify(value)).join(' | ');
+  if (node.oneOf) return node.oneOf.map(render).join(' | ');
   if (node.anyOf) return node.anyOf.map(render).join(' | ');
   if (Array.isArray(node.type)) return node.type.map(value => render({type: value})).join(' | ');
   switch (node.type) {

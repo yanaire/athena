@@ -7933,6 +7933,39 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 (() => {
   'use strict';
 
+  const stateLabels = new Map([
+    ['Installed', 'Installed'], ['NotInstalled', 'Not installed'], ['Unsupported', 'Unsupported'],
+    ['Verified', 'Verified'], ['PermissionRequired', 'Permission required'], ['Running', 'Running'],
+    ['Completed', 'Completed'], ['Failed', 'Failed'], ['Cancelled', 'Cancelled']
+  ]);
+
+  function badge(node, state) {
+    const pill = node('span', stateLabels.get(state), 'art-status-pill');
+    pill.dataset.state = state;
+    return pill;
+  }
+
+  function executionRow(node, run) {
+    const item = node('li');
+    const invocation = run.request?.invocation;
+    item.append(node('strong', [invocation?.plugin?.id, invocation?.toolId].filter(Boolean).join(' / ') || run.executionId));
+    if (stateLabels.has(run.state)) item.append(' ', badge(node, run.state));
+    item.append(node('p', [run.executionId, run.status, run.errorCode].filter(Boolean).join(' · '), 'art-mini-meta'));
+    const receipt = run.executionReceipt;
+    if (receipt) {
+      const details = node('details');
+      details.append(node('summary', 'Execution receipt · ' + receipt.platform + ' · ' + receipt.duration_ms + ' ms'));
+      const evidence = node('pre', JSON.stringify(receipt, null, 2));
+      evidence.style.whiteSpace = 'pre-wrap';
+      evidence.style.overflowWrap = 'anywhere';
+      details.append(evidence);
+      item.append(details);
+    } else {
+      item.append(node('p', 'No execution receipt recorded.', 'art-mini-meta'));
+    }
+    return item;
+  }
+
   function idempotencyKey(pluginId, toolId) {
     const suffix = typeof crypto?.randomUUID === 'function'
       ? crypto.randomUUID()
@@ -8001,40 +8034,88 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       rc_low_pass: [['resistanceOhms', 'Resistance (Ω)', 1000], ['capacitanceFarads', 'Capacitance (F)', 0.000001], ['frequencyHz', 'Frequency (Hz)', 159.154943]]
     };
 
-    let catalogCache = [];
+    let executions = [];
+    const platformBox = node('section');
+    const historyBox = node('section');
     let selectedPluginId = '';
     let selectedToolId = '';
     let inputSelector = null;
     let inputEditions = [];
 
     async function loadCatalog() {
-      sdkBox.replaceChildren(node('p', 'Loading registered engineering plugins…', 'art-mini-meta'));
-      try {
-        const plugins = await invoke('engineering_catalog', { projectId: scope.projectId, sessionId: scope.sessionId, query: null });
-        catalogCache = Array.isArray(plugins) ? plugins : [];
-        renderSdkCatalog();
-      } catch (err) {
-        sdkBox.replaceChildren(node('p', failure(err), 'art-empty-note'));
+      selectedPluginId = selectedToolId = '';
+      inputSelector = null;
+      fields.replaceChildren();
+      const loading = node('p', 'Loading tools and checking the host…', 'art-mini-meta');
+      sdkBox.replaceChildren(loading);
+      platformBox.replaceChildren();
+      historyBox.replaceChildren();
+      const context = { projectId: scope.projectId, sessionId: scope.sessionId };
+      const [catalog, report] = await Promise.allSettled([
+        invoke('engineering_catalog', { ...context, query: null }),
+        invoke('engineering_status', { ...context, platformDetails: true })
+      ]);
+      if (!sdkBox.contains(loading)) return;
+      const details = report.value;
+      const unsupported = new Map();
+      if (Array.isArray(details?.tools)) {
+        const matrix = details.supportMatrix;
+        platformBox.append(node('h3', ['Host tools', matrix?.host, matrix?.architecture].filter(Boolean).join(' · ')));
+        const list = node('ul', null, 'ac-native-edition-list');
+        for (const tool of details.tools) {
+          const item = node('li');
+          item.append(node('strong', tool.name));
+          for (const state of tool.states) {
+            if (stateLabels.has(state)) item.append(' ', badge(node, state));
+          }
+          if (tool.states.includes('Unsupported') && tool.pluginId) unsupported.set(tool.pluginId, tool.diagnostic);
+          item.append(node('p', tool.diagnostic, 'art-mini-meta'));
+          list.append(item);
+        }
+        platformBox.append(list);
+      } else {
+        platformBox.append(node('p', report.status === 'rejected'
+          ? 'Host tool status unavailable. ' + failure(report.reason)
+          : 'This host did not report platform tool status.', 'art-empty-note'));
+      }
+      executions = Array.isArray(details) ? details : (Array.isArray(details?.executions) ? details.executions : []);
+      renderHistory();
+      if (catalog.status === 'rejected') {
+        sdkBox.replaceChildren(node('p', failure(catalog.reason), 'art-empty-note'));
+      } else {
+        renderSdkCatalog(catalog.value, unsupported);
       }
     }
 
-    function renderSdkCatalog() {
+    function renderHistory() {
+      historyBox.replaceChildren();
+      if (!executions.length) return;
+      const list = node('ul', null, 'ac-native-edition-list');
+      for (const run of executions) list.append(executionRow(node, run));
+      historyBox.append(node('h3', 'Session executions'), list);
+    }
+
+    function renderSdkCatalog(plugins, unsupported) {
       sdkBox.replaceChildren();
-      if (!catalogCache.length) {
+      if (!Array.isArray(plugins) || !plugins.length) {
         sdkBox.append(node('p', 'No Engineering SDK plugins reported by this host.', 'art-empty-note'));
         return;
       }
       const list = node('ul', null, 'ac-native-edition-list');
-      for (const info of catalogCache) {
+      for (const info of plugins) {
         const manifest = info.manifest;
         const item = node('li');
-        const head = node('strong', manifest.name + ' · v' + manifest.plugin.version + ' (' + info.state + ')');
-        const desc = node('p', [manifest.category, manifest.runtime, info.diagnostic].filter(Boolean).join(' · '), 'art-mini-meta');
+        const blocked = info.state === 'unsupported' || unsupported.has(manifest.plugin.id);
+        const head = node('strong', manifest.name + ' · v' + manifest.plugin.version);
+        if (blocked) head.append(' ', badge(node, 'Unsupported'));
+        else head.append(' (' + info.state + ')');
+        const diagnostic = unsupported.get(manifest.plugin.id) || info.diagnostic;
+        const desc = node('p', [manifest.category, manifest.runtime, diagnostic].filter(Boolean).join(' · '), 'art-mini-meta');
         const row = node('div', null, 'ac-native-edition-actions');
         const enabled = Boolean(info.policy?.enabled);
         const toggle = node('button', enabled ? 'Disable plugin' : 'Enable plugin', 'ac-text-button cursor-interaction');
         toggle.type = 'button';
-        toggle.disabled = info.state === 'unsupported';
+        toggle.disabled = blocked;
         toggle.addEventListener('click', async () => {
           status.textContent = (enabled ? 'Disabling ' : 'Enabling ') + manifest.name + '…';
           try {
@@ -8046,16 +8127,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               enabled: !enabled
             });
             status.textContent = manifest.name + (enabled ? ' disabled.' : ' enabled for this project.');
-            await loadCatalog();
+            if (sdkBox.contains(toggle)) await loadCatalog();
           } catch (err) {
             status.textContent = failure(err);
           }
         });
         row.append(toggle);
-        for (const tool of (manifest.tools || []).slice(0, 3)) {
+        for (const tool of manifest.tools || []) {
           const pick = node('button', tool.id, 'ac-text-button cursor-interaction');
           pick.type = 'button';
-          pick.disabled = info.state === 'unsupported';
+          pick.disabled = blocked;
           pick.addEventListener('click', () => {
             selectedPluginId = manifest.plugin.id;
             selectedToolId = tool.id;
@@ -8138,6 +8219,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       inputEditions = [];
       fields.replaceChildren();
       sdkBox.replaceChildren();
+      platformBox.replaceChildren();
+      historyBox.replaceChildren();
       if (picker.value === 'sdk_catalog') {
         void loadCatalog();
         return;
@@ -8158,7 +8241,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     picker.addEventListener('change', render);
     render();
 
-    openEditor('Engineering workspace', [picker, sdkBox, fields, status], 'Review and run', async () => {
+    openEditor('Engineering workspace', [picker, platformBox, sdkBox, fields, status, historyBox], 'Review and run', async () => {
       if (picker.value === 'sdk_catalog') {
         if (!selectedPluginId || !selectedToolId) {
           status.textContent = 'Select a registered plugin tool above before running.';
@@ -8189,6 +8272,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           status.textContent = result.status === 'completed'
             ? 'Completed · ' + (result.files || []).map(f => f.name + ' · v' + f.version).join(', ')
             : 'Execution ' + result.status + (result.errorCode ? ' (' + result.errorCode + ')' : '');
+          if (picker.value === 'sdk_catalog') {
+            executions = [result, ...executions.filter(run => run.executionId !== result.executionId)];
+            renderHistory();
+          }
           onCommitted?.();
           if (result.status === 'completed' && result.surfaces?.length && onOpenSurface) {
             onOpenSurface(result.surfaces[0], result);
