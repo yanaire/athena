@@ -1,6 +1,7 @@
 //! Bounded native research missions. A checkpoint is a completed iteration
 //! boundary (or terminal partial iteration). Paused time counts toward the
 //! original wall-clock deadline. Budget units count isolated role attempts.
+pub mod adaptive;
 mod dag;
 mod journal;
 mod rc;
