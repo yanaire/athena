@@ -7632,6 +7632,74 @@ html[data-athena-theme="dark"] body {
   border: 1px solid var(--ac-line);
 }
 
+/* Structural layout. The host supplies a bounded block size and the existing theme. */
+[data-athena-component="workspace-shell"] {
+  display: grid;
+  grid-template-areas:
+    "activity explorer center inspector"
+    "activity explorer execution inspector"
+    "status status status status";
+  grid-template-columns: auto minmax(0, var(--athena-explorer-track)) minmax(0, var(--athena-center-track)) minmax(0, var(--athena-inspector-track));
+  grid-template-rows: minmax(0, var(--athena-main-track)) minmax(0, var(--athena-execution-track)) auto;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  background: var(--ac-canvas);
+  color: var(--ac-text);
+}
+[data-athena-component="workspace-shell"] > [data-athena-slot] {
+  min-block-size: 0;
+  min-inline-size: 0;
+  position: relative;
+  overflow: auto;
+}
+[data-athena-slot="activity-bar"] { grid-area: activity; display: flex; flex-direction: column; }
+[data-athena-slot="project-explorer"] { grid-area: explorer; }
+[data-athena-slot="workspace-center"] { grid-area: center; display: flex; flex-direction: column; }
+[data-athena-slot="inspector"] { grid-area: inspector; }
+[data-athena-slot="execution-panel"] { grid-area: execution; }
+[data-athena-slot="status-bar"] { grid-area: status; }
+[data-athena-slot="status-bar"], [data-athena-component="workspace-toolbar"],
+[data-athena-component="tab-list"], [data-athena-component="panel-toggles"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+[data-athena-component="tab-item"] { display: inline-flex; align-items: center; }
+[data-athena-component="tab"][aria-selected="true"],
+[data-athena-component="action"][aria-pressed="true"] { font-weight: bold; }
+[data-athena-component="split-panes"] {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-block-size: 0;
+}
+[data-athena-component="workspace-shell"][data-athena-split="vertical"] [data-athena-component="split-panes"] {
+  grid-auto-flow: row;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
+}
+[data-athena-component="split-pane"] { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; }
+[data-athena-component="pane-body"] { flex: 1; min-block-size: 0; overflow: auto; }
+[data-athena-component="resize-handle"] { position: absolute; touch-action: none; }
+[data-athena-component="resize-handle"][aria-orientation="vertical"] {
+  inset-block: 0;
+  inline-size: 6px;
+  cursor: col-resize;
+}
+[data-athena-component="resize-handle"][data-athena-panel="explorer"] { right: 0; }
+[data-athena-component="resize-handle"][data-athena-panel="inspector"] { left: 0; }
+[data-athena-component="resize-handle"][data-athena-panel="execution"] {
+  inset-inline: 0;
+  top: 0;
+  block-size: 6px;
+  cursor: row-resize;
+}
+[data-athena-component="resize-handle"]:focus-visible { outline: 2px solid var(--ac-accent); outline-offset: -2px; }
+[data-athena-component="workspace-shell"] [data-athena-component][hidden] { display: none; }
+
 </style>
 </head>
 <body>
@@ -17108,6 +17176,1263 @@ window.AthenaResearchFlow={mount(root,options){
   }
 
   window.AthenaSurfaceWorkspace = Object.freeze({ mount });
+})();
+
+</script>
+<script>
+/* Host-side adapter for the surface contract, scientific viewers and packaged HTML. */
+(() => {
+  'use strict';
+  const C = window.AthenaSurfaceContract;
+  const views = Object.freeze({ inline: 'inline_chat', workspace: 'expanded_workspace', inspector: 'research_inspector' });
+  const viewers = Object.freeze({ large_csv: 'AthenaCsvViewer', biomedical_signal: 'AthenaSignalViewer', nifti_2d: 'AthenaNiftiViewer' });
+  const maxBytes = 64 * 1024;
+  const maxRead = 8 * 1024;
+  const encode = new TextEncoder();
+  const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const keys = (v, allowed) => plain(v) && Object.keys(v).every(k => allowed.includes(k));
+  const id = v => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(v) && !v.includes('..');
+  function requireValue(ok, why) {
+    if (!ok) throw new TypeError(why);
+  }
+  function wire(value) {
+    const text = JSON.stringify(value);
+    requireValue(typeof text === 'string' && text.length <= maxBytes && encode.encode(text).length <= maxBytes, 'Surface payload exceeds its byte limit.');
+    return text;
+  }
+  function decode(text) {
+    requireValue(typeof text === 'string' && text.length <= maxBytes && encode.encode(text).length <= maxBytes, 'Expected bounded JSON text.');
+    return JSON.parse(text);
+  }
+  function selectionFields(data) {
+    requireValue(keys(data, ['range', 'channels', 'slice', 'passage']), 'Invalid selection fields.');
+    const { range = null, channels = [], slice = null, passage = null } = data;
+    requireValue(range === null || (Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) && range[0] <= range[1]), 'Invalid selection range.');
+    requireValue(Array.isArray(channels) && channels.length <= 128 && channels.every(c => typeof c === 'string' && c.trim() && c.length <= 128), 'Invalid channels.');
+    requireValue(slice === null || (Number.isSafeInteger(slice) && slice >= 0), 'Invalid slice.');
+    requireValue(passage === null || (typeof passage === 'string' && passage.trim() && passage.length <= 8192), 'Invalid passage.');
+    return { range: range && [...range], channels: [...channels], slice, passage };
+  }
+
+  // This function runs in the opaque-origin child. Only the port and public package
+  // data enter its realm. Browser navigation discards the document's end of the port.
+  function guestBootstrap(config, html) {
+    if (window.__TAURI__ || window.__TAURI_INTERNALS__ || window.ipc ||
+        window.chrome?.webview || window.webkit?.messageHandlers?.ipc) return;
+    const channel = new MessageChannel();
+    const send = (type, payload) => channel.port1.postMessage(JSON.stringify({
+      version: 1, projectId: config.projectId, type, payload
+    }));
+    Object.defineProperty(window, 'athenaSurface', { value: Object.freeze({
+      select: fields => send('selection', fields),
+      readArtifact: (requestId, offset, length) => send('artifact.read', { requestId, offset, length })
+    }) });
+    channel.port1.onmessage = event => {
+      const msg = JSON.parse(event.data);
+      if (msg.version === 1 && msg.projectId === config.projectId)
+        window.dispatchEvent(new CustomEvent('athena:' + msg.type, { detail: msg.payload }));
+    };
+    window.parent.postMessage(JSON.stringify({ version: 1, projectId: config.projectId, type: 'connect', nonce: config.nonce }), '*', [channel.port2]);
+    document.write(html);
+  }
+
+  function mount(container, options) {
+    const { placement, surfaceId, getProjectId, plugin } = options;
+    requireValue(container && Object.hasOwn(views, placement) && id(surfaceId) && typeof getProjectId === 'function', 'Invalid surface binding.');
+    const projectId = getProjectId();
+    const ref = Object.freeze(structuredClone(options.artifactRef));
+    requireValue(id(projectId) && ref?.projectId === projectId && id(ref.artifactId) &&
+      Number.isSafeInteger(ref.version) && ref.version > 0 && /^[a-f0-9]{64}$/.test(ref.sha256), 'Invalid project artifact pin.');
+    const bytes = ref.sizeBytes ?? ref.bytes;
+    requireValue(Number.isSafeInteger(bytes) && bytes >= 0, 'Invalid artifact size.');
+    let surface, pluginId;
+    if (plugin) {
+      const manifest = plugin.manifest;
+      pluginId = manifest.plugin_id;
+      surface = manifest.surfaces.find(s => s.id === surfaceId);
+      requireValue(manifest.schema_version === 1 && id(pluginId) && surface?.placement === placement && surface.media_type === 'text/html' &&
+        typeof plugin.html === 'string' && encode.encode(plugin.html).length <= 256 * 1024 &&
+        typeof options.getGrants === 'function', 'Invalid external surface binding.');
+    } else {
+      requireValue(Object.hasOwn(C.scientificSurfaces, surfaceId) && ref.viewer === surfaceId, 'Unknown scientific viewer.');
+      C.scientificView(ref, views[placement], projectId);
+    }
+    const store = options.store || C.createSurfaceStore();
+    let disposed = false, frame, renderer, port, connected, latestSelection = null, dimensions = null;
+    let state = JSON.parse(wire(options.data ?? {}));
+    const shell = document.createElement('section');
+    shell.dataset.placement = placement;
+    shell.dataset.surfaceId = surfaceId;
+    function active() {
+      requireValue(!disposed && getProjectId() === projectId, 'Surface outside the active project.');
+      if (!plugin) return [];
+      const grants = options.getGrants(projectId, pluginId);
+      requireValue(Array.isArray(grants) && grants.some(g => g.projectId === projectId), 'No active plugin approval.');
+      return grants;
+    }
+    function permits(capabilityId, scope, readOnly) {
+      const match = c => c?.capabilityId === capabilityId && c.scope === scope && c.readOnly === readOnly && c.version === '1';
+      return plugin.manifest.required_permissions.some(match) &&
+        active().some(g => g.projectId === projectId && match(g.capability));
+    }
+    function send(type, payload) {
+      const msg = wire({ version: 1, projectId, type, payload });
+      if (port) port.postMessage(msg);
+    }
+    function update(data) {
+      active();
+      const next = JSON.parse(wire(data));
+      send('update', next);
+      state = next;
+      if (!plugin) shell.dispatchEvent(new CustomEvent('athena:update', { detail: next }));
+    }
+    function resize(width, height) {
+      active();
+      requireValue([width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 16384), 'Invalid surface size.');
+      dimensions = { width, height };
+      shell.style.width = width + 'px';
+      shell.style.height = height + 'px';
+      send('resize', dimensions);
+    }
+    function selection(fields) {
+      active();
+      if (plugin) requireValue(permits('selection.send', surfaceId, true), 'Selection permission required.');
+      const sourceId = plugin ? pluginId + '/' + surfaceId : surfaceId;
+      latestSelection = { projectId, artifactId: ref.artifactId, artifactVersion: ref.version, sha256: ref.sha256,
+        sourceKind: surfaceId, ...selectionFields(fields), provenance: { projectId, sourceKind: 'surface',
+          sourceId, digest: ref.sha256, toolVersion: plugin?.manifest.version ?? null } };
+      options.onSelection?.(structuredClone(latestSelection));
+      return structuredClone(latestSelection);
+    }
+    function nativeSelection(artifact, data) {
+      const ctx = C.buildStructuredSelectionContext(artifact, data);
+      return selection({ range: ctx.timeRangeSeconds, channels: ctx.selectedChannels, slice: data.index ?? null,
+        passage: JSON.stringify(ctx.niftiPlane ?? { rows: ctx.selectedRows, columns: ctx.selectedColumns }) });
+    }
+    function dispatchEvent(name, data = {}) {
+      active();
+      requireValue(id(name), 'Invalid event name.');
+      const detail = JSON.parse(wire(data));
+      send('event', { name, data: detail });
+      shell.dispatchEvent(new CustomEvent('athena:event', { detail: { name, data: detail } }));
+    }
+    async function receive(event) {
+      let requestId;
+      try {
+        active();
+        const msg = decode(event.data);
+        requireValue(keys(msg, ['version', 'projectId', 'type', 'payload']) && msg.version === 1 && msg.projectId === projectId, 'Invalid protocol envelope.');
+        if (msg.type === 'selection') { selection(msg.payload); return; }
+        requireValue(msg.type === 'artifact.read' && permits('artifact.read', surfaceId, true) &&
+          keys(msg.payload, ['requestId', 'offset', 'length']), 'Unsupported surface request.');
+        const { offset, length } = msg.payload;
+        requireValue(id(msg.payload.requestId) && Number.isSafeInteger(offset) && offset >= 0 &&
+          Number.isSafeInteger(length) && length > 0 && length <= maxRead && offset <= bytes - length, 'Invalid artifact range.');
+        requestId = msg.payload.requestId;
+        const result = await options.readArtifact({ projectId, artifactId: ref.artifactId, version: ref.version, sha256: ref.sha256, offset, length });
+        if (!permits('artifact.read', surfaceId, true)) return;
+        requireValue(result instanceof Uint8Array && result.byteLength === length, 'Incomplete artifact range.');
+        send('artifact', { requestId, offset, bytes: Array.from(result) });
+      } catch (_) {
+        if (requestId && !disposed && getProjectId() === projectId) send('error', { requestId, code: 'read_failed' });
+      }
+    }
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (connected) window.removeEventListener('message', connected);
+      port?.close();
+      renderer?.destroy();
+      shell.remove();
+    }
+    function restore(target = container) {
+      requireValue(getProjectId() === projectId, 'Restore requires the original active project.');
+      dispose();
+      const next = mount(target, { ...options, artifactRef: ref, store, data: state });
+      if (dimensions) next.resize(dimensions.width, dimensions.height);
+      return next;
+    }
+
+    active();
+    if (plugin) {
+      const mcp = window.AthenaMcpAppHost;
+      const nonce = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');
+      const allowedCspDomains = (plugin.manifest.network_requirements || []).filter(s => permits('network.connect', s, false));
+      const hostPolicy = { allowedCspDomains };
+      const csp = { connectDomains: surface.csp.connect_domains, resourceDomains: surface.csp.resource_domains };
+      const policy = mcp.buildContentSecurityPolicy(csp, hostPolicy);
+      frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.setAttribute('title', pluginId + ' / ' + surfaceId);
+      frame.setAttribute('csp', policy);
+      frame.style.width = frame.style.height = '100%';
+      // Always put the host CSP before any untrusted bytes, even for malformed input HTML.
+      const literal = JSON.stringify(plugin.html).replace(/</g, '\\u003c');
+      const bootstrap = '<html><head><script>(' + guestBootstrap.toString() + ')(' +
+        JSON.stringify({ projectId, nonce }) + ',' + literal + ');<\/script></head></html>';
+      frame.srcdoc = mcp.wrapSandboxedHtml(bootstrap, csp, hostPolicy);
+      connected = event => {
+        if (disposed || port || event.source !== frame.contentWindow || event.origin !== 'null' || event.ports?.length !== 1) return;
+        try {
+          active();
+          const msg = decode(event.data);
+          requireValue(keys(msg, ['version', 'projectId', 'type', 'nonce']) && msg.type === 'connect' &&
+            msg.version === 1 && msg.nonce === nonce && msg.projectId === projectId, 'Invalid handshake.');
+          port = event.ports[0];
+          port.onmessage = receive;
+          window.removeEventListener('message', connected);
+          send('update', state);
+          if (dimensions) send('resize', dimensions);
+        } catch (_) { /* Invalid or stale handshake. */ }
+      };
+      window.addEventListener('message', connected);
+      shell.append(frame);
+    } else {
+      renderer = window[viewers[surfaceId]].mount(shell, { ...options, store, artifactRef: ref, view: views[placement],
+        onAskBot: nativeSelection, onRerun: nativeSelection });
+    }
+    container.replaceChildren(shell);
+    return Object.freeze({ ready: renderer?.ready, update, resize, selection, dispatchEvent, dispose, restore });
+  }
+
+  window.AthenaSurfaceSdk = Object.freeze({ version: 1, placements: Object.freeze(Object.keys(views)),
+    scientificSurfaces: C.scientificSurfaces, mount });
+})();
+
+</script>
+<script>
+/* Renderer for a project-scoped notebook tab. The host owns the local kernel and editions. */
+(() => {
+  'use strict';
+  const positive = v => Number.isSafeInteger(v) && v > 0;
+  const named = v => typeof v === 'string' && !!v.trim();
+  const digest = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+  function check(ok, message) { if (!ok) throw new Error(message); }
+  function element(tag, text) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = String(text);
+    return node;
+  }
+
+  function outputNode(o) {
+    if (o.kind === 'image_png_base64') {
+      check(digest(o.sha256) && typeof o.data === 'string' && o.data.startsWith('iVBORw0KGgo'),
+        'Invalid PNG artifact.');
+      const image = element('img');
+      image.src = 'data:image/png;base64,' + o.data;
+      image.alt = 'Matplotlib figure';
+      image.dataset.sha256 = o.sha256;
+      return image;
+    }
+    if (o.kind === 'table_json') {
+      const table = element('table');
+      const header = element('tr');
+      for (const label of ['Index', ...o.table.columns]) header.append(element('th', label));
+      const head = element('thead'), body = element('tbody');
+      head.append(header);
+      o.table.data.forEach((row, i) => {
+        const tr = element('tr');
+        tr.append(element('th', o.table.index[i]));
+        for (const value of row) tr.append(element('td', value == null ? 'null' : value));
+        body.append(tr);
+      });
+      table.append(head, body);
+      return table;
+    }
+    if (o.kind === 'error') return element('pre', o.traceback?.join('') || o.name + ': ' + o.message);
+    check(o.kind === 'text', 'Unknown cell output.');
+    const pre = element('pre', o.text);
+    pre.dataset.stream = o.stream;
+    return pre;
+  }
+
+  function mount(host, context) {
+    const resource = context.resource || context;
+    const projectId = context.projectId, bridge = resource.kernel || context.kernel;
+    let doc, pin, edition, selected, patch, busy = false, running = false, stopping = false, closed = false;
+    const lifetime = new AbortController();
+    const scoped = () => !closed && !context.signal?.aborted &&
+      (!context.getProjectId || context.getProjectId() === projectId);
+    const ensure = () => check(scoped(), 'Notebook is outside the active project.');
+    const cell = () => edition.cells.find(c => c.cell_id === selected);
+    function accept(next, initial = false) {
+      ensure();
+      const n = next?.document, p = next?.notebookRef;
+      check(named(projectId) && n?.project_id === projectId && p?.projectId === projectId &&
+        n.schema_version === 1 && named(n.notebook_id) && n.notebook_id === p.notebookId &&
+        positive(n.version) && n.version === p.version && digest(p.sha256) &&
+        (initial || (n.notebook_id === doc.notebook_id && n.version > doc.version)), 'Invalid notebook edition.');
+      let previous = 0;
+      for (const v of [...n.history, n]) {
+        check(positive(v.version) && v.version > previous, 'Invalid notebook history.');
+        previous = v.version;
+        const ids = new Set();
+        for (const c of v.cells) {
+          check(named(c.cell_id) && !ids.has(c.cell_id) && positive(c.cell_version) &&
+            ['markdown', 'code'].includes(c.kind) && typeof c.source === 'string', 'Invalid notebook cell.');
+          ids.add(c.cell_id);
+        }
+        for (const ref of [...v.dataset_refs, ...v.cells.flatMap(c => c.artifact_refs)]) {
+          check(ref.projectId === projectId && digest(ref.sha256), 'Foreign or invalid notebook artifact.');
+        }
+      }
+      doc = n;
+      pin = p;
+      edition = doc;
+      if (!cell()) selected = doc.cells[0]?.cell_id;
+    }
+    accept(resource, true);
+    const controls = element('div'), cells = element('div'), preview = element('div');
+    const status = element('p');
+    status.setAttribute('role', 'status');
+    const history = element('select');
+    history.setAttribute('aria-label', 'Notebook version history');
+    function report(e) { if (scoped()) status.textContent = e.message || String(e); }
+    function button(label, action, parent = controls) {
+      const b = element('button', label);
+      b.type = 'button';
+      b.onclick = () => Promise.resolve().then(action).catch(report);
+      parent.append(b);
+      return b;
+    }
+    const runCell = button('Run Cell', () => run([selected]));
+    const runAll = button('Run All', () => run(edition.cells.filter(c => c.kind === 'code').map(c => c.cell_id)));
+    const stop = button('Interrupt', async () => {
+      ensure();
+      if (!running || stopping) return;
+      stopping = true;
+      buttons();
+      await bridge.interrupt(request());
+    });
+    const reset = button('Restart', () => operation(async () => {
+      await bridge.restart(request());
+      ensure();
+      status.textContent = 'Kernel restarted. Execution count reset.';
+    }));
+    const agent = button('Request code patch', () => operation(async () => {
+      const req = request(cell());
+      const proposed = await bridge.proposePatch(req);
+      ensure();
+      showPatch(proposed);
+    }));
+    controls.append(history);
+    host.replaceChildren(controls, status, cells, preview);
+
+    function request(c) {
+      ensure();
+      return { projectId, notebookId: doc.notebook_id, version: doc.version, sha256: pin.sha256,
+        cellId: c?.cell_id, cellVersion: c?.cell_version, signal: lifetime.signal };
+    }
+    function buttons() {
+      const live = scoped() && edition === doc && !busy;
+      runCell.disabled = !live || !bridge?.executeCell || cell()?.kind !== 'code';
+      runAll.disabled = !live || !bridge?.executeCell || !edition.cells.some(c => c.kind === 'code');
+      stop.disabled = !running || stopping || !bridge?.interrupt;
+      reset.disabled = !live || !bridge?.restart;
+      agent.disabled = !live || !bridge?.proposePatch || !bridge?.applyPatch || cell()?.kind !== 'code';
+      history.disabled = busy;
+    }
+    function select(id) {
+      ensure();
+      selected = id;
+      const c = cell();
+      check(c, 'Unknown notebook cell.');
+      const selection = { projectId, artifactId: pin.notebookId, artifactVersion: pin.version, sha256: pin.sha256,
+        sourceKind: 'engineering_artifact', provenance: { projectId, sourceKind: 'notebook_cell',
+          sourceId: JSON.stringify([doc.notebook_id, edition.version, c.cell_id, c.cell_version]),
+          digest: pin.sha256 } };
+      const checked = window.AthenaWorkspaceShell?.validateSelection?.(selection, projectId) || selection;
+      context.setSelection?.(checked);
+      for (const node of cells.children) node.setAttribute('aria-current', String(node.dataset.cellId === id));
+      buttons();
+      return checked;
+    }
+    function render() {
+      ensure();
+      history.replaceChildren();
+      for (const v of [doc, ...doc.history.slice().reverse()]) {
+        const opt = element('option', 'Version ' + v.version);
+        opt.value = String(v.version);
+        opt.selected = v.version === edition.version;
+        history.append(opt);
+      }
+      cells.replaceChildren();
+      for (const c of edition.cells) {
+        const section = element('section');
+        section.dataset.cellId = c.cell_id;
+        const title = c.kind === 'code' ? 'Code [' + (c.execution_count ?? ' ') + ']' : 'Markdown';
+        button(title, () => select(c.cell_id), section);
+        if (c.kind === 'markdown' && window.AthenaMarkdown) {
+          const body = element('div');
+          body.innerHTML = window.AthenaMarkdown.render(c.source);
+          section.append(body);
+        } else section.append(element('pre', c.source));
+        for (const o of c.outputs) section.append(outputNode(o));
+        cells.append(section);
+      }
+      if (!cell()) selected = edition.cells[0]?.cell_id;
+      if (cell()) select(selected);
+      buttons();
+    }
+    history.onchange = () => {
+      ensure();
+      if (busy) return;
+      edition = [doc, ...doc.history].find(v => v.version === Number(history.value)) || doc;
+      clearPatch();
+      render();
+    };
+    async function operation(action) {
+      ensure();
+      if (busy || edition !== doc) return;
+      busy = true;
+      status.textContent = '';
+      buttons();
+      try { await action(); }
+      finally { busy = false; if (scoped()) buttons(); }
+    }
+    function run(ids) {
+      return operation(async () => {
+        clearPatch();
+        running = true;
+        stopping = false;
+        buttons();
+        try {
+          for (const id of ids) {
+            ensure();
+            const c = doc.cells.find(c => c.cell_id === id);
+            check(c?.kind === 'code', 'Select a code cell.');
+            const section = Array.from(cells.children).find(node => node.dataset.cellId === id);
+            const stream = element('pre');
+            section.append(stream);
+            let listening = true;
+            let next;
+            try {
+              next = await bridge.executeCell(request(c), (channel, text) => {
+                if (listening && scoped() && !stopping) {
+                  const chunk = element('span', text);
+                  chunk.dataset.stream = channel;
+                  stream.append(chunk);
+                }
+              });
+            } finally { listening = false; }
+            ensure();
+            accept(next);
+            render();
+            if (stopping || doc.cells.find(c => c.cell_id === id)?.outputs.some(o => o.kind === 'error')) break;
+          }
+        } finally { running = false; stopping = false; }
+      });
+    }
+
+    function clearPatch() { patch = null; preview.replaceChildren(); }
+    function showPatch(proposal) {
+      ensure();
+      const c = cell();
+      check(edition === doc && proposal?.projectId === projectId && proposal.notebookId === doc.notebook_id &&
+        proposal.version === doc.version && proposal.cellId === c?.cell_id && c.kind === 'code' &&
+        proposal.cellVersion === c.cell_version && typeof proposal.source === 'string', 'Stale or foreign code patch.');
+      patch = { ...proposal };
+      preview.replaceChildren(element('h4', 'Current code'), element('pre', c.source),
+        element('h4', 'Proposed code'), element('pre', patch.source));
+      button('Apply patch', () => operation(async () => {
+        const target = doc.cells.find(c => c.cell_id === patch?.cellId);
+        check(target && patch.version === doc.version && target.cell_version === patch.cellVersion, 'Stale code patch.');
+        accept(await bridge.applyPatch({ ...request(target), source: patch.source }));
+        clearPatch();
+        render();
+      }), preview);
+      button('Discard patch', clearPatch, preview);
+    }
+
+    function destroy() {
+      if (closed) return;
+      closed = true;
+      lifetime.abort();
+      context.signal?.removeEventListener('abort', destroy);
+      host.replaceChildren();
+    }
+    context.signal?.addEventListener('abort', destroy, { once: true });
+    render();
+    return { destroy, select, previewPatch: p => { check(!busy, 'Notebook is busy.'); showPatch(p); } };
+  }
+  window.AthenaNotebookSurface = Object.freeze({ mount });
+})();
+
+</script>
+<script>
+/* Project workspace. Host adapters own resource content. The layout contains only references. */
+(() => {
+  'use strict';
+
+  const activities = {
+    Conversations: ['conversation'], Missions: ['mission'],
+    Datasets: ['dataset', 'large_csv', 'biomedical_signal', 'nifti'],
+    Literature: ['literature', 'pdf'], Manuscripts: ['manuscript'],
+    Engineering: ['engineering_artifact', 'experiment_result'], Flow: ['research_flow'], Plugins: ['plugin_surface']
+  };
+  const kinds = Object.freeze(Object.values(activities).flat());
+  const selectionKinds = Object.freeze(['csv_range', 'signal_interval', 'signal_channels', 'nifti_slice',
+    'literature_passage', 'research_graph_node', 'experiment_result', 'engineering_artifact', 'manuscript_section']);
+  const nativeViewers = {
+    large_csv: 'AthenaCsvViewer', biomedical_signal: 'AthenaSignalViewer', nifti: 'AthenaNiftiViewer'
+  };
+  const panels = { explorer: 'project-explorer', inspector: 'inspector', execution: 'execution-panel' };
+  const groupIds = ['primary', 'secondary'];
+  const modes = ['single', 'horizontal', 'vertical'];
+  const prefix = 'athena:workspace-shell:';
+  const text = value => typeof value === 'string' && value.trim().length > 0;
+  const uint = value => Number.isSafeInteger(value) && value >= 0;
+  const digest = value => typeof value === 'string' && value.length === 64 && /^[a-f0-9]+$/.test(value);
+  const optional = (value, validate) => value == null || validate(value);
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const record = value => value != null && typeof value === 'object' && !Array.isArray(value);
+  const fields = (obj, keys) => record(obj) && Object.keys(obj).every(key => keys.includes(key));
+  function requireThat(condition, message) {
+    if (!condition) throw new TypeError(message);
+  }
+
+  function validateSelection(selection, projectId) {
+    const s = selection;
+    requireThat(text(projectId) && s?.projectId === projectId && s.provenance?.projectId === projectId,
+      'Selection and provenance must belong to the active project.');
+    requireThat(fields(s, ['projectId', 'artifactId', 'artifactVersion', 'sha256', 'sourceKind', 'range', 'channels',
+      'slice', 'passage', 'graphNodeId', 'manuscriptSection', 'provenance']) &&
+      text(s.artifactId) && uint(s.artifactVersion) && s.artifactVersion > 0 && digest(s.sha256) &&
+      selectionKinds.includes(s.sourceKind), 'Invalid selection identity.');
+    const p = s.provenance;
+    requireThat(fields(p, ['sourceKind', 'sourceId', 'projectId', 'digest', 'toolVersion', 'seed', 'recordedAt']) &&
+      text(p.sourceKind) && text(p.sourceId) && optional(p.digest, digest) && optional(p.seed, uint) &&
+      optional(p.toolVersion, text) && optional(p.recordedAt, text), 'Invalid selection provenance.');
+    requireThat(optional(s.range, r => Array.isArray(r) && r.length === 2 &&
+      Number.isFinite(r[0]) && Number.isFinite(r[1]) && r[0] <= r[1]) &&
+      (s.channels === undefined || Array.isArray(s.channels) && Array.from(s.channels).every(text)) &&
+      optional(s.slice, uint) && [s.passage, s.graphNodeId, s.manuscriptSection].every(v => optional(v, text)),
+    'Invalid selection coordinates.');
+    const required = {
+      csv_range: 'range', signal_interval: 'range', signal_channels: 'channels', nifti_slice: 'slice',
+      literature_passage: 'passage', research_graph_node: 'graphNodeId', manuscript_section: 'manuscriptSection'
+    }[s.sourceKind];
+    requireThat(!required || (s[required] != null && (required !== 'channels' || s.channels.length)),
+      'Missing coordinates for ' + s.sourceKind + '.');
+    return copy(s);
+  }
+
+  function validateSurface(ref, projectId) {
+    requireThat(fields(ref, ['surfaceId', 'placement', 'kind', 'pluginId', 'artifact']) && text(ref.surfaceId) &&
+      ['inline', 'workspace', 'inspector'].includes(ref.placement) &&
+      ['json', 'data_table', 'chart', 'scientific_signal', 'medical_imaging', 'circuit', 'cad3d', 'mesh',
+        'scientific_field', 'training_dashboard'].includes(ref.kind) && optional(ref.pluginId, text), 'Invalid SurfaceRef.');
+    const a = ref.artifact;
+    if (a != null) requireThat(fields(a, ['projectId', 'artifactId', 'version', 'sha256', 'mediaType', 'sizeBytes',
+      'verificationLevel']) && a.projectId === projectId && text(a.artifactId) && uint(a.version) && a.version > 0 &&
+      digest(a.sha256) && text(a.mediaType) && uint(a.sizeBytes) && ['published', 'integrity_verified',
+        'independently_verified', 'rejected'].includes(a.verificationLevel), 'Invalid or foreign surface artifact.');
+  }
+
+  function identity(resource) {
+    return JSON.stringify([resource.projectId, resource.kind, resource.resourceRef]);
+  }
+
+  function resourceRecord(input, projectId) {
+    requireThat(input?.projectId === projectId && kinds.includes(input.kind) && text(input.title),
+      'Expected a named resource in the active project.');
+    let resourceRef = input.resourceRef;
+    if (Object.hasOwn(nativeViewers, input.kind)) {
+      const pin = input.artifactRef;
+      const viewer = input.kind === 'nifti' ? 'nifti_2d' : input.kind;
+      requireThat(pin?.viewer === viewer && pin.projectId === projectId, 'Invalid scientific viewer or project.');
+      const C = window.AthenaSurfaceContract;
+      const checked = C.createArtifactRef({ dataset_id: pin.artifactId, version: pin.version, blob: pin.blobRef },
+        projectId, viewer, pin.signal);
+      requireThat(checked.sha256 === pin.sha256 && checked.dataVersionKey === pin.dataVersionKey,
+        'Invalid scientific edition.');
+      resourceRef = checked.dataVersionKey;
+      requireThat(input.resourceRef == null || input.resourceRef === resourceRef, 'Scientific resourceRef must pin the edition.');
+      input = { ...input, artifactRef: checked };
+    }
+    if (input.surfaceRef != null) validateSurface(input.surfaceRef, projectId);
+    requireThat(text(resourceRef), 'Expected a project-relative resourceRef.');
+    return { ...input, resourceRef };
+  }
+
+  function freshLayout(projectId) {
+    const group = () => ({ tabIds: [], activeTabId: null });
+    const panel = (slot, sizeRatio) => ({ panelId: panels[slot], slot, collapsed: slot === 'execution', sizeRatio, dockGroup: null });
+    return {
+      workspace: { projectId, workspaceId: 'main', schemaVersion: 1 }, activity: 'Datasets', tabs: [],
+      split: 'single', activeGroup: 'primary', groups: { primary: group(), secondary: group() }, dockedChatId: null,
+      panels: { explorer: panel('explorer', 0.2), inspector: panel('inspector', 0.24), execution: panel('execution', 0.25) }
+    };
+  }
+
+  function validLayout(l, projectId) {
+    if (!fields(l, ['workspace', 'activity', 'tabs', 'split', 'activeGroup', 'groups', 'dockedChatId', 'panels']) ||
+        !fields(l.workspace, ['schemaVersion', 'workspaceId', 'projectId']) || l.workspace.schemaVersion !== 1 ||
+        l.workspace.workspaceId !== 'main' || l.workspace.projectId !== projectId || !Object.hasOwn(activities, l.activity) ||
+        !modes.includes(l.split) || !groupIds.includes(l.activeGroup) || !Array.isArray(l.tabs) ||
+        !fields(l.groups, groupIds) || !fields(l.panels, Object.keys(panels))) return false;
+    const ids = new Set(), resources = new Set();
+    for (const t of l.tabs) {
+      if (!fields(t, ['tabId', 'projectId', 'kind', 'title', 'resourceRef', 'pinned', 'dirty', 'closable']) ||
+          t.projectId !== projectId || !kinds.includes(t.kind) || ![t.tabId, t.title, t.resourceRef].every(text) ||
+          ![t.pinned, t.dirty, t.closable].every(v => typeof v === 'boolean') ||
+          ids.has(t.tabId) || resources.has(identity(t))) return false;
+      ids.add(t.tabId);
+      resources.add(identity(t));
+    }
+    for (const id of groupIds) {
+      const g = l.groups[id];
+      if (!fields(g, ['tabIds', 'activeTabId']) || !Array.isArray(g.tabIds) ||
+          (g.tabIds.length ? !g.tabIds.includes(g.activeTabId) : g.activeTabId !== null) ||
+          !g.tabIds.every(tabId => ids.delete(tabId))) return false;
+    }
+    if (l.split === 'single' && (l.activeGroup !== 'primary' || l.groups.secondary.tabIds.length)) return false;
+    if (l.dockedChatId !== null && (!ids.delete(l.dockedChatId) ||
+        !l.tabs.some(t => t.tabId === l.dockedChatId && t.kind === 'conversation'))) return false;
+    return !ids.size && Object.entries(panels).every(([slot, panelId]) => {
+      const p = l.panels[slot];
+      return fields(p, ['panelId', 'slot', 'collapsed', 'sizeRatio', 'dockGroup']) && p.slot === slot && p.panelId === panelId &&
+        typeof p.collapsed === 'boolean' && Number.isFinite(p.sizeRatio) && p.sizeRatio >= 0.1 && p.sizeRatio <= 0.9 &&
+        p.dockGroup === (slot === 'inspector' && l.dockedChatId !== null ? 'chat' : null);
+    });
+  }
+
+  function element(tag, component, label) {
+    const node = document.createElement(tag);
+    node.dataset.athenaComponent = component;
+    if (label != null) node.textContent = label;
+    return node;
+  }
+
+  function button(action, label, onclick) {
+    const node = element('button', 'action', label);
+    node.type = 'button';
+    node.dataset.athenaAction = action;
+    node.onclick = onclick;
+    return node;
+  }
+
+  function mount(host, options = {}) {
+    requireThat(host?.replaceChildren && text(options.projectId), 'Expected a host and a projectId.');
+    let storage;
+    try { storage = options.storage === undefined ? window.localStorage : options.storage; } catch { /* Optional. */ }
+    const root = element('section', 'workspace-shell');
+    const regions = {};
+    function region(slot, tag, label) {
+      const node = element(tag, slot);
+      node.dataset.athenaSlot = slot;
+      node.setAttribute('aria-label', label);
+      root.append(node);
+      regions[slot] = node;
+      return node;
+    }
+    const activityBar = region('activity-bar', 'nav', 'Explorer context');
+    const explorer = region('project-explorer', 'aside', 'Project explorer');
+    const center = region('workspace-center', 'section', 'Workspace');
+    const inspector = region('inspector', 'aside', 'Inspector');
+    const execution = region('execution-panel', 'section', 'Execution');
+    const status = region('status-bar', 'footer', 'Workspace status');
+    const tree = element('div', 'project-tree');
+    explorer.append(tree);
+    const toolbar = element('div', 'workspace-toolbar');
+    const panes = element('div', 'split-panes');
+    center.append(toolbar, panes);
+    const details = element('div', 'inspector-context');
+    const dock = element('div', 'chat-dock');
+    const dockControls = element('div', 'dock-controls');
+    inspector.append(details, dockControls, dock);
+    const jobs = element('ul', 'job-list');
+    execution.append(element('h2', 'panel-heading', 'Execution'), jobs);
+    const summary = element('output', 'workspace-summary');
+    const toggles = element('div', 'panel-toggles');
+    status.append(summary, toggles);
+
+    let layout, catalog, drag, destroyed = false;
+    const views = new Map(), groups = {}, resizeHandles = {};
+    const project = () => layout.workspace.projectId;
+    const currentId = () => layout.groups[layout.activeGroup].activeTabId;
+    const tab = id => layout.tabs.find(t => t.tabId === id);
+    const groupOf = id => groupIds.find(group => layout.groups[group].tabIds.includes(id));
+    const ensureLive = () => requireThat(!destroyed, 'Workspace closed.');
+    function persist() {
+      try { storage?.setItem(prefix + project(), JSON.stringify(layout)); } catch { /* Optional. */ }
+    }
+    function restore(id) {
+      try {
+        const saved = JSON.parse(storage?.getItem(prefix + id) || 'null');
+        if (validLayout(saved, id)) return saved;
+      } catch { /* Use the project defaults for unavailable storage or invalid data. */ }
+      return freshLayout(id);
+    }
+    function catalogFor(id, entries) {
+      const map = new Map();
+      for (const entry of entries || []) {
+        if (entry?.projectId !== id) continue;
+        const resource = resourceRecord(entry, id);
+        map.set(identity(resource), resource);
+      }
+      return map;
+    }
+    function dispose(handle) {
+      try { handle?.destroy?.(); } catch { /* Continue retiring the other project views. */ }
+    }
+    function retire(view) {
+      views.delete(view.id);
+      view.node.remove();
+      view.controller.abort();
+      view.unsubscribe?.();
+      view.observer?.disconnect();
+      dispose(view.handle);
+    }
+
+    function setSelection(selection, id = currentId()) {
+      ensureLive();
+      const checked = validateSelection(selection, project());
+      const view = views.get(id);
+      requireThat(view, 'Select an open tab.');
+      const pin = view.resource?.artifactRef || view.resource?.surfaceRef?.artifact;
+      requireThat(!pin || (pin.artifactId === checked.artifactId && pin.version === checked.artifactVersion &&
+        pin.sha256 === checked.sha256), 'Selection does not match the mounted edition.');
+      view.selection = checked;
+      view.notice = '';
+      renderContext();
+      return copy(checked);
+    }
+
+    function send(callback, selection) {
+      ensureLive();
+      const checked = validateSelection(selection, project());
+      requireThat(typeof callback === 'function', 'Handoff destination unavailable.');
+      return callback(checked);
+    }
+
+    function mountScientific(view, context) {
+      const { resource, signal } = context, ref = resource.artifactRef;
+      const store = window.AthenaSurfaceContract.createSurfaceStore();
+      const live = () => !signal.aborted;
+      function select(raw) {
+        let sourceKind, coordinates, sourceId = ref.dataVersionKey, provenanceDigest = ref.sha256;
+        if (resource.kind === 'large_csv') {
+          const rows = [...(raw.selectedRows || [])].sort((a, b) => a - b);
+          requireThat(rows.length && rows.every((n, i) => uint(n) && n === rows[0] + i),
+            'Select a contiguous range of CSV rows.');
+          sourceKind = 'csv_range';
+          coordinates = { range: [rows[0], rows.at(-1)], channels: raw.selectedColumns || [] };
+        } else if (resource.kind === 'biomedical_signal') {
+          const channels = raw.selectedChannels?.length ? raw.selectedChannels : ref.signal.channels;
+          sourceKind = raw.timeRange ? 'signal_interval' : 'signal_channels';
+          coordinates = { channels, ...(raw.timeRange ? { range: raw.timeRange } : {}) };
+        } else {
+          requireThat(uint(raw.index) && !raw.mode, 'Choose a single indexed slice for handoff.');
+          sourceKind = 'nifti_slice';
+          coordinates = { slice: raw.index };
+          sourceId += ':' + raw.axis;
+          provenanceDigest = raw.manifestSha256;
+        }
+        return context.setSelection({ projectId: ref.projectId, artifactId: ref.artifactId, artifactVersion: ref.version,
+          sha256: ref.sha256, sourceKind, ...coordinates,
+          provenance: { projectId: ref.projectId, sourceKind: resource.kind, sourceId, digest: provenanceDigest } });
+      }
+      function capture(raw) {
+        if (!live()) return;
+        try { return select(raw); }
+        catch (err) {
+          view.selection = null;
+          view.notice = err.message;
+          renderContext();
+        }
+      }
+      view.unsubscribe = store.subscribe(change => {
+        if (change.kind === 'selection') capture(change.selection || {});
+      });
+      let destination;
+      function forward(pin, raw) {
+        if (!live() || pin !== ref) return;
+        const selection = capture(raw);
+        if (selection) return send(destination || options.onSendToAgent, selection);
+      }
+      const invoke = options.invoke || window.__TAURI__?.core?.invoke;
+      const handle = window[nativeViewers[resource.kind]].mount(view.node, {
+        artifactRef: ref, view: 'expanded_workspace', store, getProjectId: () => live() ? ref.projectId : null,
+        usePyramid: options.usePyramid,
+        invoke: async (command, args) => {
+          requireThat(live() && args.projectId === ref.projectId, 'Scientific read outside the active project.');
+          requireThat(typeof invoke === 'function', 'Native reader unavailable.');
+          const result = options.invoke ? await invoke(command, args, { signal }) : await invoke(command, args);
+          requireThat(live(), 'Scientific read cancelled.');
+          return result;
+        },
+        onAskBot: forward, onRerun: forward
+      });
+      if (resource.kind === 'nifti') {
+        // The viewer exposes its verified plane only through its action callback.
+        // Route that same action to either destination, including a tool-only host.
+        const action = view.node.querySelector('button');
+        view.hasSlice = () => !action.disabled;
+        view.sendSlice = callback => {
+          destination = callback;
+          try { action.click(); } finally { destination = null; }
+        };
+        view.observer = new MutationObserver(() => {
+          if (!live()) return;
+          if (action.disabled) { view.selection = null; view.notice = ''; }
+          renderContext();
+        });
+        view.observer.observe(action, { attributes: true, attributeFilter: ['disabled'] });
+      }
+      return handle;
+    }
+
+    function startView(t, parent, hidden) {
+      const node = element('div', 'surface-host');
+      node.dataset.athenaTabId = t.tabId;
+      node.dataset.athenaKind = t.kind;
+      node.setAttribute('role', 'tabpanel');
+      node.setAttribute('aria-label', t.title);
+      node.hidden = hidden;
+      parent.append(node);
+      const controller = new AbortController(), { signal } = controller;
+      const view = { id: t.tabId, node, controller, resource: catalog.get(identity(t)), selection: null };
+      views.set(t.tabId, view);
+      const scopedSelection = selection => {
+        requireThat(!signal.aborted, 'Surface closed.');
+        return setSelection(selection, t.tabId);
+      };
+      async function load() {
+        node.dataset.athenaState = 'loading';
+        if (!view.resource && options.resolveResource) {
+          const entry = await options.resolveResource(copy(t), { signal });
+          if (signal.aborted) return;
+          if (entry) {
+            const resolved = resourceRecord(entry, t.projectId);
+            requireThat(identity(resolved) === identity(t), 'Resolved a different resource.');
+            view.resource = resolved;
+          }
+        }
+        requireThat(view.resource, 'Resource unavailable in this project.');
+        const context = {
+          projectId: t.projectId, tab: copy(t), resource: view.resource, signal,
+          getPlacement: () => layout.dockedChatId === t.tabId ? 'inspector' : 'workspace',
+          setSelection: scopedSelection,
+          sendToAgent: s => send(options.onSendToAgent, scopedSelection(s)),
+          sendToTool: s => send(options.onSendToTool, scopedSelection(s))
+        };
+        let handle;
+        if (Object.hasOwn(nativeViewers, t.kind)) handle = mountScientific(view, context);
+        else {
+          const registry = options.surfaceRegistry;
+          const renderer = registry instanceof Map || typeof registry?.get === 'function'
+            ? registry.get(t.kind) : registry?.[t.kind];
+          if (typeof renderer === 'function') handle = renderer(node, context);
+          else {
+            const sdk = window.AthenaSurfaceSdk;
+            requireThat(typeof sdk?.mount === 'function', 'No viewer registered for ' + t.title + '.');
+            handle = sdk.mount(node, context);
+          }
+        }
+        if (handle?.then) handle = await handle;
+        if (signal.aborted) { dispose(handle); return; }
+        view.handle = handle;
+        await handle?.ready;
+        if (!signal.aborted) node.dataset.athenaState = 'ready';
+      }
+      view.ready = load().catch(err => {
+        if (signal.aborted) return;
+        node.dataset.athenaState = 'unavailable';
+        node.textContent = err?.message || 'Unable to open resource.';
+      });
+      return view;
+    }
+
+    function activate(id) {
+      ensureLive();
+      const group = groupOf(id);
+      requireThat(group, 'Tab is outside the workspace panes.');
+      layout.groups[group].activeTabId = id;
+      layout.activeGroup = group;
+      commit();
+    }
+    function removeFromGroup(id) {
+      const group = layout.groups[groupOf(id)];
+      if (!group) return;
+      const index = group.tabIds.indexOf(id);
+      group.tabIds.splice(index, 1);
+      if (group.activeTabId === id) group.activeTabId = group.tabIds[index] || group.tabIds.at(-1) || null;
+    }
+    function place(id, group) {
+      removeFromGroup(id);
+      if (layout.dockedChatId === id) {
+        layout.dockedChatId = null;
+        layout.panels.inspector.dockGroup = null;
+      }
+      const g = layout.groups[group];
+      g.tabIds.push(id);
+      g.activeTabId = id;
+      layout.activeGroup = group;
+    }
+    function moveTab(id, group) {
+      ensureLive();
+      requireThat(tab(id) && groupIds.includes(group), 'Invalid tab destination.');
+      if (group === 'secondary' && layout.split === 'single') layout.split = 'horizontal';
+      place(id, group);
+      commit();
+    }
+    function openTab(entry, { group } = {}) {
+      ensureLive();
+      const resource = resourceRecord(entry, project()), key = identity(resource);
+      requireThat(group === undefined || groupIds.includes(group), 'Invalid tab group.');
+      let t = layout.tabs.find(item => identity(item) === key);
+      if (!t) {
+        const tabId = resource.tabId ?? key;
+        requireThat(text(tabId) && !tab(tabId), 'Duplicate or invalid tabId.');
+        t = { tabId, projectId: project(), kind: resource.kind, title: resource.title, resourceRef: resource.resourceRef,
+          pinned: resource.pinned === true, closable: resource.closable !== false, dirty: resource.dirty === true };
+        layout.tabs.push(t);
+      } else if (views.get(t.tabId)?.node.dataset.athenaState === 'unavailable') retire(views.get(t.tabId));
+      catalog.set(key, resource);
+      if (layout.dockedChatId === t.tabId && group === undefined) {
+        layout.panels.inspector.collapsed = false;
+        commit();
+      } else if (!group && groupOf(t.tabId)) activate(t.tabId);
+      else moveTab(t.tabId, group || layout.activeGroup);
+      return t.tabId;
+    }
+    function pinTab(id, pinned = true) {
+      ensureLive();
+      requireThat(tab(id) && typeof pinned === 'boolean', 'Invalid tab pin.');
+      tab(id).pinned = pinned;
+      commit();
+    }
+    function closeTab(id) {
+      ensureLive();
+      const t = tab(id);
+      if (!t || !t.closable || t.pinned) return false;
+      removeFromGroup(id);
+      if (layout.dockedChatId === id) {
+        layout.dockedChatId = null;
+        layout.panels.inspector.dockGroup = null;
+      }
+      layout.tabs.splice(layout.tabs.indexOf(t), 1);
+      const view = views.get(id);
+      if (view) retire(view);
+      const other = layout.activeGroup === 'primary' ? 'secondary' : 'primary';
+      if (!currentId() && layout.groups[other].activeTabId) layout.activeGroup = other;
+      commit();
+      return true;
+    }
+    function setSplit(mode) {
+      ensureLive();
+      requireThat(modes.includes(mode), 'Invalid split mode.');
+      const active = currentId();
+      if (mode === 'single') {
+        for (const id of [...layout.groups.secondary.tabIds]) place(id, 'primary');
+        layout.activeGroup = 'primary';
+        if (active) layout.groups.primary.activeTabId = active;
+      } else if (layout.split === 'single' && layout.groups.primary.tabIds.length > 1) place(active, 'secondary');
+      layout.split = mode;
+      commit();
+    }
+    function dockChat(id) {
+      ensureLive();
+      requireThat(tab(id)?.kind === 'conversation', 'Only conversation tabs can dock in the Inspector.');
+      if (layout.dockedChatId && layout.dockedChatId !== id) place(layout.dockedChatId, 'primary');
+      removeFromGroup(id);
+      layout.dockedChatId = id;
+      layout.panels.inspector.dockGroup = 'chat';
+      layout.panels.inspector.collapsed = false;
+      if (!currentId() && layout.groups.primary.activeTabId) layout.activeGroup = 'primary';
+      commit();
+    }
+
+    function setPanel(slot, patch) {
+      ensureLive();
+      requireThat(Object.hasOwn(panels, slot) && fields(patch, ['sizeRatio', 'collapsed']) &&
+        (patch.collapsed === undefined || typeof patch.collapsed === 'boolean') &&
+        (patch.sizeRatio === undefined || Number.isFinite(patch.sizeRatio)), 'Invalid panel settings.');
+      const p = layout.panels[slot];
+      if (patch.collapsed !== undefined) p.collapsed = patch.collapsed;
+      if (patch.sizeRatio !== undefined) p.sizeRatio = Math.min(0.9, Math.max(0.1, patch.sizeRatio));
+      renderPanels();
+      persist();
+    }
+    function setActivity(activity) {
+      ensureLive();
+      requireThat(Object.hasOwn(activities, activity), 'Unknown explorer context.');
+      layout.activity = activity;
+      layout.panels.explorer.collapsed = false;
+      commit();
+    }
+    function setResources(id, entries) {
+      ensureLive();
+      requireThat(id === project() && Array.isArray(entries), 'Resources outside the active project.');
+      catalog = catalogFor(id, entries);
+      for (const view of [...views.values()]) {
+        const key = identity(tab(view.id));
+        if (!catalog.has(key) || !view.resource || view.node.dataset.athenaState === 'unavailable') retire(view);
+      }
+      render();
+    }
+    function setJobs(id, entries) {
+      ensureLive();
+      requireThat(id === project() && Array.isArray(entries) && entries.every(j => j?.projectId === id &&
+        text(j.jobId) && text(j.state)), 'Job status must identify a job in the active project.');
+      jobs.replaceChildren(...entries.map(j => element('li', 'job-status', j.jobId + ' · ' + j.state)));
+    }
+
+    for (const name of Object.keys(activities)) {
+      const control = button('activity', name, () => setActivity(name));
+      control.dataset.athenaActivity = name;
+      activityBar.append(control);
+    }
+    for (const mode of modes) {
+      const label = { single: 'Single pane', horizontal: 'Split side by side', vertical: 'Split top and bottom' }[mode];
+      const control = button('split', label, () => setSplit(mode));
+      control.dataset.athenaSplit = mode;
+      toolbar.append(control);
+    }
+
+    for (const group of groupIds) {
+      const pane = element('section', 'split-pane'), tabs = element('div', 'tab-list'), body = element('div', 'pane-body');
+      pane.dataset.athenaGroup = group;
+      pane.setAttribute('aria-label', group + ' pane');
+      tabs.setAttribute('role', 'tablist');
+      tabs.setAttribute('aria-label', group + ' tabs');
+      tabs.onkeydown = e => {
+        if (e.target.getAttribute('role') !== 'tab') return;
+        const ids = layout.groups[group].tabIds, index = ids.indexOf(e.target.dataset.athenaTabId);
+        const next = { Home: 0, End: ids.length - 1, ArrowLeft: (index - 1 + ids.length) % ids.length,
+          ArrowRight: (index + 1) % ids.length }[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        activate(ids[next]);
+        tabs.querySelector('[aria-selected="true"]')?.focus();
+      };
+      function focusPane() {
+        if (!destroyed && layout.activeGroup !== group && !pane.hidden) {
+          layout.activeGroup = group;
+          renderContext();
+          persist();
+        }
+      }
+      body.addEventListener('focusin', focusPane);
+      body.addEventListener('pointerdown', focusPane);
+      const empty = element('p', 'empty-pane', 'Open a resource from the project explorer.');
+      body.append(empty);
+      pane.append(tabs, body);
+      panes.append(pane);
+      groups[group] = { pane, tabs, body, empty };
+    }
+
+    function renderPanels() {
+      const fraction = slot => layout.panels[slot].collapsed ? 0 : layout.panels[slot].sizeRatio;
+      const left = fraction('explorer'), right = fraction('inspector'), bottom = fraction('execution');
+      const scale = Math.min(1, 0.9 / (left + right));
+      for (const [name, value] of Object.entries({ explorer: left * scale, inspector: right * scale,
+        center: 1 - (left + right) * scale, execution: bottom, main: 1 - bottom })) {
+        root.style.setProperty('--athena-' + name + '-track', value + 'fr');
+      }
+      for (const [slot, panelId] of Object.entries(panels)) {
+        const p = layout.panels[slot], node = regions[panelId];
+        node.hidden = p.collapsed;
+        node.dataset.athenaCollapsed = String(p.collapsed);
+        node.dataset.athenaSizeRatio = String(p.sizeRatio);
+        resizeHandles[slot].setAttribute('aria-valuenow', String(Math.round(p.sizeRatio * 100)));
+        toggles.querySelector('[data-athena-panel="' + slot + '"]').setAttribute('aria-expanded', String(!p.collapsed));
+      }
+    }
+
+    for (const [slot, regionId] of Object.entries(panels)) {
+      const toggle = button('toggle-panel', slot[0].toUpperCase() + slot.slice(1), () => {
+        setPanel(slot, { collapsed: !layout.panels[slot].collapsed });
+      });
+      toggle.dataset.athenaPanel = slot;
+      toggles.append(toggle);
+      const handle = element('div', 'resize-handle'), vertical = slot === 'execution';
+      handle.dataset.athenaPanel = slot;
+      handle.tabIndex = 0;
+      handle.setAttribute('role', 'separator');
+      handle.setAttribute('aria-label', 'Resize ' + slot);
+      handle.setAttribute('aria-orientation', vertical ? 'horizontal' : 'vertical');
+      handle.setAttribute('aria-valuemin', '10');
+      handle.setAttribute('aria-valuemax', '90');
+      handle.onkeydown = e => {
+        const delta = vertical ? { ArrowUp: 0.05, ArrowDown: -0.05 }[e.key] :
+          { ArrowRight: 0.05, ArrowLeft: -0.05 }[e.key] * (slot === 'explorer' ? 1 : -1);
+        if (!Number.isFinite(delta)) return;
+        e.preventDefault();
+        setPanel(slot, { sizeRatio: layout.panels[slot].sizeRatio + delta });
+      };
+      handle.onpointerdown = e => {
+        if (e.button !== 0) return;
+        const rect = root.getBoundingClientRect();
+        const extent = vertical ? rect.height - status.getBoundingClientRect().height :
+          rect.width - activityBar.getBoundingClientRect().width;
+        if (extent <= 0) return;
+        e.preventDefault();
+        drag = { handle, pointerId: e.pointerId, extent, start: vertical ? e.clientY : e.clientX,
+          ratio: layout.panels[slot].sizeRatio };
+        handle.setPointerCapture(e.pointerId);
+      };
+      handle.onpointermove = e => {
+        if (drag?.handle !== handle || drag.pointerId !== e.pointerId) return;
+        const distance = (vertical ? e.clientY : e.clientX) - drag.start;
+        setPanel(slot, { sizeRatio: drag.ratio + (slot === 'explorer' ? distance : -distance) / drag.extent });
+      };
+      handle.onlostpointercapture = handle.onpointerup = handle.onpointercancel = () => { drag = null; };
+      regions[regionId].append(handle);
+      resizeHandles[slot] = handle;
+    }
+
+    const activeTitle = element('h2', 'inspector-title'), selectionLabel = element('p', 'selection-summary');
+    function handoff(callback) {
+      const v = views.get(currentId());
+      if (v?.sendSlice && v.hasSlice()) return v.sendSlice(callback);
+      return send(callback, v?.selection);
+    }
+    const agent = button('send-to-agent', 'Send to Agent', () => handoff(options.onSendToAgent));
+    const tool = button('send-to-tool', 'Send to Tool', () => handoff(options.onSendToTool));
+    details.append(activeTitle, selectionLabel, agent, tool);
+    function renderContext() {
+      const id = currentId(), active = tab(id), v = views.get(id), s = v?.selection;
+      let label = v?.notice || 'No selection';
+      if (s) {
+        const coords = [s.range?.join('–'), s.channels?.join(', '), s.slice, s.passage, s.graphNodeId, s.manuscriptSection]
+          .filter(value => value != null && value !== '').join(' · ');
+        label = [s.sourceKind.replaceAll('_', ' '), s.artifactId + ' v' + s.artifactVersion, coords].filter(Boolean).join(' · ');
+      }
+      activeTitle.textContent = active?.title || 'Inspector';
+      selectionLabel.textContent = label;
+      details.dataset.athenaKind = active?.kind || '';
+      const available = v?.hasSlice ? v.hasSlice() : Boolean(s);
+      agent.disabled = !available || !options.onSendToAgent;
+      tool.disabled = !available || !options.onSendToTool;
+      root.dataset.athenaActiveGroup = layout.activeGroup;
+      for (const group of groupIds) groups[group].pane.dataset.athenaActive = String(group === layout.activeGroup);
+      summary.textContent = [project(), layout.tabs.length + (layout.tabs.length === 1 ? ' tab' : ' tabs'),
+        layout.split === 'single' ? 'Single pane' : layout.split + ' split', label].join(' · ');
+    }
+    function renderTree() {
+      explorer.dataset.athenaActivity = layout.activity;
+      tree.dataset.athenaProjectId = project();
+      const branch = element('details', 'explorer-branch');
+      branch.open = true;
+      branch.append(element('summary', 'explorer-heading', project() + ' / ' + layout.activity));
+      const list = element('ul', 'resource-list');
+      for (const resource of catalog.values()) {
+        if (!activities[layout.activity].includes(resource.kind)) continue;
+        const row = element('li', 'resource-item'), open = button('open-resource', resource.title, () => openTab(resource));
+        open.dataset.athenaKind = resource.kind;
+        open.dataset.athenaResourceRef = resource.resourceRef;
+        row.append(open);
+        list.append(row);
+      }
+      branch.append(list);
+      tree.replaceChildren(branch);
+    }
+    function tabButton(t, action, label, handler) {
+      const b = button(action, label, handler);
+      b.dataset.athenaTabId = t.tabId;
+      b.setAttribute('aria-label', label + ' ' + t.title);
+      return b;
+    }
+    function closeControl(t) {
+      const close = tabButton(t, 'close-tab', 'Close', () => closeTab(t.tabId));
+      close.disabled = !t.closable || t.pinned;
+      return close;
+    }
+    function pinControl(t) {
+      const pin = tabButton(t, 'pin-tab', t.pinned ? 'Unpin' : 'Pin', () => pinTab(t.tabId, !t.pinned));
+      pin.setAttribute('aria-pressed', String(t.pinned));
+      return pin;
+    }
+    function renderTabs(group) {
+      const g = layout.groups[group], { pane, tabs, empty } = groups[group];
+      pane.hidden = layout.split === 'single' && group === 'secondary';
+      empty.hidden = Boolean(g.activeTabId);
+      tabs.replaceChildren(...g.tabIds.map(id => {
+        const t = tab(id), row = element('div', 'tab-item');
+        row.dataset.athenaPinned = String(t.pinned);
+        row.dataset.athenaDirty = String(t.dirty);
+        const select = button('activate-tab', t.title, () => activate(id));
+        select.dataset.athenaComponent = 'tab';
+        select.dataset.athenaTabId = id;
+        select.setAttribute('role', 'tab');
+        select.setAttribute('aria-selected', String(id === g.activeTabId));
+        select.tabIndex = id === g.activeTabId ? 0 : -1;
+        row.append(select, pinControl(t), closeControl(t));
+        const other = group === 'primary' ? 'secondary' : 'primary';
+        row.append(tabButton(t, 'move-tab', 'Move to ' + other, () => moveTab(id, other)));
+        if (t.kind === 'conversation') row.append(tabButton(t, 'dock-chat', 'Dock', () => dockChat(id)));
+        return row;
+      }));
+    }
+
+    function render() {
+      root.dataset.athenaProjectId = project();
+      root.dataset.athenaSplit = layout.split;
+      root.dataset.athenaChatDocked = String(layout.dockedChatId !== null);
+      for (const b of activityBar.children) b.setAttribute('aria-pressed', String(b.dataset.athenaActivity === layout.activity));
+      for (const b of toolbar.children) b.setAttribute('aria-pressed', String(b.dataset.athenaSplit === layout.split));
+      renderTree();
+      renderPanels();
+      for (const group of groupIds) renderTabs(group);
+      const chat = tab(layout.dockedChatId);
+      dock.hidden = dockControls.hidden = !chat;
+      dockControls.replaceChildren();
+      if (chat) dockControls.append(element('h3', 'dock-title', chat.title),
+        tabButton(chat, 'undock-chat', 'Move to workspace', () => moveTab(chat.tabId, layout.activeGroup)),
+        pinControl(chat), closeControl(chat));
+      for (const t of layout.tabs) {
+        const group = groupOf(t.tabId), parent = group ? groups[group].body : dock;
+        const hidden = Boolean(group && layout.groups[group].activeTabId !== t.tabId);
+        const v = views.get(t.tabId) || startView(t, parent, hidden);
+        if (v.node.parentNode !== parent) {
+          if (parent.moveBefore && v.node.isConnected) parent.moveBefore(v.node, null);
+          else parent.append(v.node);
+        }
+        v.node.hidden = hidden;
+      }
+      renderContext();
+    }
+    function commit() {
+      persist();
+      render();
+    }
+    function switchProject(id, entries = options.resources) {
+      ensureLive();
+      requireThat(text(id), 'Expected a projectId.');
+      if (layout && project() === id) return;
+      const next = catalogFor(id, entries);
+      if (layout) persist();
+      drag = null;
+      for (const v of [...views.values()]) retire(v);
+      layout = restore(id);
+      catalog = next;
+      jobs.replaceChildren();
+      render();
+    }
+    host.replaceChildren(root);
+    switchProject(options.projectId);
+    return Object.freeze({
+      switchProject, setResources, setJobs, setActivity, openTab, activateTab: activate, closeTab, pinTab, moveTab,
+      dockChat, setSplit, setPanel, setSelection,
+      sendToAgent: (selection = views.get(currentId())?.selection) => send(options.onSendToAgent, selection),
+      sendToTool: (selection = views.get(currentId())?.selection) => send(options.onSendToTool, selection),
+      getLayout: () => copy(layout),
+      getSelection: () => copy(views.get(currentId())?.selection || null),
+      whenReady(id) { return views.get(id)?.ready; },
+      destroy() {
+        if (destroyed) return;
+        destroyed = true;
+        persist();
+        for (const v of [...views.values()]) retire(v);
+        root.remove();
+      }
+    });
+  }
+
+  window.AthenaWorkspaceShell = Object.freeze({ mount, validateSelection, resourceKinds: kinds, selectionKinds });
 })();
 
 </script>
