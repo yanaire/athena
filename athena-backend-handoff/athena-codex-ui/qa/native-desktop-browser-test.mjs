@@ -1385,6 +1385,10 @@ try {
   workspacePage.on('pageerror', err => workspaceErrors.push(err.message));
   await workspacePage.exposeFunction('workspaceInvoke', (command, args) => {
     workspaceCalls.add(command);
+    if (command === 'native_workspace_state_load' || command === 'native_workspace_state_save') {
+      assert.equal(args.projectId, 'study');
+      return null;
+    }
     if (command === 'native_bootstrap') return { engineKind: 'native', providerId: 'ollama',
       capabilities: { workspaceShell: true }, selectedProjectId: 'study', selectedSessionId: null,
       projects: [{ id: 'study', name: 'Study' }], sessions: [] };

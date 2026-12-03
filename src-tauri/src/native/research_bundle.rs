@@ -619,15 +619,15 @@ impl<'a> ResearchBundleService<'a> {
         let publications: BTreeMap<_, _> = m
             .entries
             .values()
-            .filter_map(|entry| {
+            .filter(|entry| {
                 matches!(
                     entry.kind,
                     EntryKind::Artifact { .. } | EntryKind::Manuscript
                 )
-                .then(|| {
-                    let a = &entry.artifact;
-                    ((a.artifact_id.clone(), a.version), a.clone())
-                })
+            })
+            .map(|entry| {
+                let a = &entry.artifact;
+                ((a.artifact_id.clone(), a.version), a.clone())
             })
             .collect();
         for file in fs::read_dir(dir).map_err(io_error)? {
