@@ -234,7 +234,7 @@
       });
       heading.append(element('h2', 'Scientific Datasets'));
       const actions = element('div', null, 'ac-native-edition-actions');
-      actions.append(pick, control('Refresh datasets', 'refresh-datasets', refresh));
+      actions.append(pick, control('Reload datasets', 'refresh-datasets', refresh));
       node.append(heading, actions, editor, status, listStatus, rows, detail);
       void refresh();
       return { node, destroy() { closed = true; handle?.destroy(); node.remove(); } };
