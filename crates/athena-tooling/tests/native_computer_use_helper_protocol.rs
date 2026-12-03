@@ -2,7 +2,10 @@
 
 use athena_tooling::computer_use::{
     cad_fallback::{verify_cad_stl_output, CadApplication, CadFallback},
-    helper_protocol::{HelperRequest, HelperResponse, MAX_FRAME_BYTES},
+    helper_protocol::{
+        HelperProcessBackend, HelperRequest, HelperResponse, Request, MAX_FRAME_BYTES,
+        PROTOCOL_VERSION,
+    },
     *,
 };
 use serde_json::json;
@@ -12,6 +15,54 @@ fn frame(value: serde_json::Value) -> Vec<u8> {
     let mut data = value.to_string().into_bytes();
     data.push(b'\n');
     data
+}
+
+fn text_request(text: String) -> HelperRequest {
+    HelperRequest {
+        version: PROTOCOL_VERSION,
+        id: 1,
+        request: Request::Resolve {
+            action: InputAction::TypeText(text),
+        },
+    }
+}
+
+#[test]
+fn outbound_limit_includes_lf_and_json_escaping() {
+    let overhead = text_request("a".into()).to_frame().unwrap().len() - 1;
+    let limit = MAX_FRAME_BYTES - overhead;
+    let exact = text_request("x".repeat(limit)).to_frame().unwrap();
+    assert_eq!(exact.len(), MAX_FRAME_BYTES);
+    assert!(exact.capacity() <= MAX_FRAME_BYTES);
+    assert_eq!(exact.last(), Some(&b'\n'));
+    for oversized in [
+        "x".repeat(limit + 1),
+        "\"".repeat(limit / 2 + 1),
+        "a".repeat(4 * MAX_FRAME_BYTES),
+    ] {
+        assert_eq!(
+            text_request(oversized).to_frame(),
+            Err(ComputerUseError::HelperProtocol)
+        );
+    }
+}
+
+#[test]
+fn physical_backends_remain_disabled_and_unverified() {
+    for platform in [Platform::MacOs, Platform::Windows] {
+        assert_eq!(
+            platform.descriptor().activation,
+            BackendActivation::DisabledByDefault
+        );
+        assert_ne!(
+            platform.descriptor().verification,
+            HostVerification::VerifiedOnHost
+        );
+        assert!(platform.check_activation(NativeMode::Default).is_err());
+        for mode in [NativeMode::Default, NativeMode::HostAcceptance] {
+            assert!(HelperProcessBackend::open(platform, mode, 123, 1).is_err());
+        }
+    }
 }
 
 #[test]
@@ -143,7 +194,7 @@ fn cad_export_checks_topology_volume_and_exact_bytes() {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use athena_tooling::computer_use::{dispatch::*, helper_protocol::HelperProcessBackend};
+    use athena_tooling::computer_use::dispatch::*;
     use rustix::process::{kill_process, waitpid, Pid, Signal, WaitOptions};
     use std::{
         fs::OpenOptions,
@@ -166,6 +217,9 @@ mod linux {
 
     impl Fixture {
         fn new(window: u64) -> Self {
+            Self::with_ttl(window, DispatchConfig::default().lease_ttl)
+        }
+        fn with_ttl(window: u64, lease_ttl: Duration) -> Self {
             let backend =
                 HelperProcessBackend::simulated_adapter(123, window, Duration::from_secs(3))
                     .unwrap();
@@ -175,7 +229,7 @@ mod linux {
                     .unwrap();
             let config = DispatchConfig {
                 min_interval: Duration::from_nanos(1),
-                ..Default::default()
+                lease_ttl,
             };
             let (controller, operator) = SafeDispatchController::bind(
                 backend,
@@ -375,12 +429,19 @@ mod linux {
                 stopped
             );
             if stop {
+                reaped(f.pid);
                 f.operator.reset_emergency_stop().unwrap();
+                f.lease = f.controller.acquire_lease().unwrap();
+                assert!(matches!(
+                    f.controller
+                        .observe(&f.lease, &InputAction::Focus, &f.cancel),
+                    Err(Error::EmergencyStopped | Error::WindowUnavailable)
+                ));
             } else {
                 f.operator.resume().unwrap();
+                f.lease = f.controller.acquire_lease().unwrap();
+                assert_eq!(f.count(), usize::from(outcome == Applied));
             }
-            f.lease = f.controller.acquire_lease().unwrap();
-            assert_eq!(f.count(), usize::from(outcome == Applied));
         }
     }
 

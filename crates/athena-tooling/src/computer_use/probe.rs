@@ -114,28 +114,6 @@ impl Capture {
         WindowGeometry::new(platform, self.width, self.height, self.origin, self.scale)
     }
 
-    pub(super) fn target(
-        &self,
-        platform: Platform,
-        scope: AppWindowScope,
-        index: usize,
-        risk: ActionRisk,
-        unobscured: bool,
-    ) -> Result<LiveTarget, ComputerUseError> {
-        let record = self
-            .nodes
-            .get(index)
-            .ok_or(ComputerUseError::InvalidCapture)?;
-        Ok(LiveTarget {
-            scope,
-            geometry: self.geometry(platform)?,
-            identity: record.id.identity(),
-            node: record.node(),
-            risk,
-            unobscured,
-        })
-    }
-
     pub(super) fn snapshot(
         self,
         platform: Platform,

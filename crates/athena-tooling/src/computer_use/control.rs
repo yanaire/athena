@@ -1,8 +1,12 @@
 use super::{
     dispatch::{DispatchObservation, DispatchState},
+    helper_protocol::{HelperChild, Session},
     next_id, ActionRisk, AppWindowScope, ComputerUseError, InputAction, SensitiveWindowGuard,
 };
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::{
+    process::Command,
+    sync::{Arc, Mutex, MutexGuard, Weak},
+};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,19 +52,41 @@ impl Control {
 }
 
 #[derive(Clone)]
-pub struct EmergencyStop(Arc<Mutex<Control>>);
+pub struct EmergencyStop(Arc<WindowControl>);
+
+struct WindowControl {
+    control: Mutex<Control>,
+    // Separate from the commit gate so stop can interrupt blocked helper I/O.
+    // None latches the stop against opening another helper until operator reset.
+    helpers: Mutex<Option<Vec<Weak<HelperChild>>>>,
+}
 
 impl EmergencyStop {
     pub(super) fn new() -> Self {
-        Self(Arc::new(Mutex::new(Control {
-            state: ControlState::Running,
-            epoch: Arc::new(CancellationToken::new()),
-            dispatch: DispatchState::default(),
-        })))
+        Self(Arc::new(WindowControl {
+            control: Mutex::new(Control {
+                state: ControlState::Running,
+                epoch: Arc::new(CancellationToken::new()),
+                dispatch: DispatchState::default(),
+            }),
+            helpers: Mutex::new(Some(Vec::new())),
+        }))
     }
 
     pub(super) fn lock(&self) -> MutexGuard<'_, Control> {
-        self.0.lock().expect("computer use control poisoned")
+        self.0
+            .control
+            .lock()
+            .expect("computer use control poisoned")
+    }
+
+    pub(super) fn spawn_helper(&self, command: Command) -> Result<Session, ComputerUseError> {
+        let mut helpers = self.0.helpers.lock().expect("helper registry poisoned");
+        let live = helpers.as_mut().ok_or(ComputerUseError::EmergencyStopped)?;
+        live.retain(|child| child.strong_count() != 0);
+        let session = Session::spawn(command)?;
+        live.push(Arc::downgrade(&session.child));
+        Ok(session)
     }
 
     pub(super) fn can_unbind(&self) -> bool {
@@ -73,6 +99,15 @@ impl EmergencyStop {
 
     /// Can be signalled independently of the runtime while it is preparing an action.
     pub fn stop(&self) {
+        let mut helpers = self.0.helpers.lock().expect("helper registry poisoned");
+        for child in helpers
+            .take()
+            .into_iter()
+            .flatten()
+            .filter_map(|child| child.upgrade())
+        {
+            child.reap();
+        }
         let mut control = self.lock();
         control.state = ControlState::EmergencyStopped;
         control.interrupt();
@@ -233,7 +268,10 @@ impl OperatorControl {
     }
 
     pub fn reset_emergency_stop(&self) -> Result<(), ComputerUseError> {
-        self.recover(ControlState::EmergencyStopped, ControlState::Running)
+        let mut helpers = self.0 .0.helpers.lock().expect("helper registry poisoned");
+        self.recover(ControlState::EmergencyStopped, ControlState::Running)?;
+        *helpers = Some(Vec::new());
+        Ok(())
     }
 
     fn recover(&self, from: ControlState, to: ControlState) -> Result<(), ComputerUseError> {

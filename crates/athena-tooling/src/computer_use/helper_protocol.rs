@@ -7,9 +7,12 @@ use super::*;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     cell::RefCell,
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::{
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        Arc, Mutex,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -123,13 +126,54 @@ fn decode<T: DeserializeOwned>(frame: &[u8]) -> Result<T, Error> {
     serde_json::from_slice(body).map_err(|_| Error::HelperProtocol)
 }
 
-fn encode(value: &impl Serialize) -> Result<Vec<u8>, Error> {
-    let mut frame = serde_json::to_vec(value).map_err(|_| Error::HelperProtocol)?;
-    frame.push(b'\n');
-    if frame.len() > MAX_FRAME_BYTES {
-        return Err(Error::HelperProtocol);
+#[derive(Default)]
+struct BoundedFrameWriter(Vec<u8>);
+
+impl Write for BoundedFrameWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let len = self.0.len();
+        if bytes.len() > MAX_FRAME_BYTES - 1 - len {
+            return Err(io::Error::other("helper frame exceeds limit"));
+        }
+        // Include the LF in every capacity decision. Unrestricted Vec growth can
+        // otherwise double the allocation past the limit even for a valid frame.
+        let required = len + bytes.len() + 1;
+        if required > self.0.capacity() {
+            let capacity = required.next_power_of_two().max(128);
+            self.0.reserve_exact(capacity - len);
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
     }
-    Ok(frame)
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encode(value: &impl Serialize) -> Result<Vec<u8>, Error> {
+    let mut writer = BoundedFrameWriter::default();
+    serde_json::to_writer(&mut writer, value).map_err(|_| Error::HelperProtocol)?;
+    writer.0.push(b'\n');
+    Ok(writer.0)
+}
+
+/// Reject inputs that cannot fit even without JSON escaping, before copying
+/// the action for review or resolution. The writer checks the exact wire size.
+pub(super) fn check_action_size<C>(action: &InputAction<C>) -> Result<(), Error> {
+    let mut remaining = MAX_FRAME_BYTES - 1;
+    let mut charge_string = |value: &str| {
+        remaining = remaining
+            .checked_sub(value.len())
+            .and_then(|n| n.checked_sub(2)) // JSON string quotes
+            .ok_or(Error::HelperProtocol)?;
+        Ok(())
+    };
+    match action {
+        InputAction::TypeText(text) => charge_string(text),
+        InputAction::KeyChord(keys) => keys.iter().try_for_each(|key| charge_string(key)),
+        _ => Ok(()),
+    }
 }
 
 impl HelperRequest {
@@ -199,8 +243,30 @@ impl HelperResponse {
     }
 }
 
-struct Session {
-    child: Child,
+/// Stop and session teardown may race. Only the owner that takes the child
+/// kills and waits, and both callers wait for reaping to finish.
+pub(super) struct HelperChild(Mutex<Option<Child>>);
+
+impl HelperChild {
+    fn id(&self) -> Option<u32> {
+        self.0
+            .lock()
+            .expect("helper child poisoned")
+            .as_ref()
+            .map(Child::id)
+    }
+
+    pub(super) fn reap(&self) {
+        let mut slot = self.0.lock().expect("helper child poisoned");
+        if let Some(mut child) = slot.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+pub(super) struct Session {
+    pub(super) child: Arc<HelperChild>,
     commands: Option<Sender<Vec<u8>>>,
     replies: Receiver<Result<Vec<u8>, Error>>,
     worker: Option<JoinHandle<()>>,
@@ -208,7 +274,7 @@ struct Session {
 }
 
 impl Session {
-    fn spawn(mut command: Command) -> Result<Self, Error> {
+    pub(super) fn spawn(mut command: Command) -> Result<Self, Error> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -220,7 +286,7 @@ impl Session {
         let (tx, commands) = mpsc::channel::<Vec<u8>>();
         let (replies, rx) = mpsc::channel();
         let mut session = Self {
-            child,
+            child: Arc::new(HelperChild(Mutex::new(Some(child)))),
             commands: Some(tx),
             replies: rx,
             worker: None,
@@ -237,6 +303,7 @@ impl Session {
                                 .write_all(&request)
                                 .map_err(|_| Error::WindowUnavailable)?;
                             let mut frame = Vec::new();
+                            // Take bounds read_until even if the peer never sends LF.
                             stdout
                                 .by_ref()
                                 .take(MAX_FRAME_BYTES as u64)
@@ -272,6 +339,9 @@ impl Session {
         };
         let frame = request.to_frame()?;
         let checkpoint = || {
+            if self.child.id().is_none() {
+                return Err(Error::EmergencyStopped);
+            }
             if let Some(ctx) = context {
                 ctx.checkpoint()?;
             }
@@ -293,6 +363,7 @@ impl Session {
                 .recv_timeout(remaining.min(Duration::from_millis(10)))
             {
                 Ok(frame) => {
+                    checkpoint()?;
                     let reply = HelperResponse::from_frame(&frame?, &request)?;
                     checkpoint()?;
                     return Ok((id, reply.response));
@@ -307,12 +378,16 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.commands.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.reap();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
+}
+
+struct ExchangeFailure {
+    reason: Error,
+    sent_to_worker: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -324,6 +399,8 @@ enum Transport {
 
 pub struct HelperProcessBackend {
     session: RefCell<Option<Session>>,
+    // Keep this window's shared stop registration alive even before binding.
+    _window_control: EmergencyStop,
     platform: Platform,
     pid: u32,
     window: u64,
@@ -422,8 +499,11 @@ impl HelperProcessBackend {
         if pid == 0 || window == 0 || timeout.is_zero() || timeout > DEADLINE {
             return Err(Error::InvalidInput);
         }
+        let stop = dispatch::window_control(&pid.to_string(), &window.to_string());
+        let session = stop.spawn_helper(command)?;
         Ok(Self {
-            session: RefCell::new(Some(Session::spawn(command)?)),
+            session: RefCell::new(Some(session)),
+            _window_control: stop,
             platform,
             pid,
             window,
@@ -433,7 +513,7 @@ impl HelperProcessBackend {
     }
 
     pub fn process_id(&self) -> Option<u32> {
-        self.session.borrow().as_ref().map(|s| s.child.id())
+        self.session.borrow().as_ref().and_then(|s| s.child.id())
     }
 
     fn request(
@@ -441,16 +521,24 @@ impl HelperProcessBackend {
         request: Request,
         context: Option<&ActionContext>,
         deadline: Instant,
-    ) -> Result<(u32, Response), Error> {
+    ) -> Result<(u32, Response), ExchangeFailure> {
         let mut slot = self.session.borrow_mut();
-        let result = slot
-            .as_mut()
-            .ok_or(Error::WindowUnavailable)?
-            .exchange(request, context, deadline);
-        if result.is_err() {
-            slot.take();
+        let session = slot.as_mut().ok_or(ExchangeFailure {
+            reason: Error::WindowUnavailable,
+            sent_to_worker: false,
+        })?;
+        let previous_id = session.last_id;
+        match session.exchange(request, context, deadline) {
+            Ok(reply) => Ok(reply),
+            Err(reason) => {
+                let sent_to_worker = session.last_id != previous_id;
+                slot.take();
+                Err(ExchangeFailure {
+                    reason,
+                    sent_to_worker,
+                })
+            }
         }
-        result
     }
 
     fn read(
@@ -459,7 +547,10 @@ impl HelperProcessBackend {
         ctx: Option<&ActionContext>,
         deadline: Instant,
     ) -> Result<(u32, Response), Error> {
-        match self.request(request, ctx, deadline)? {
+        match self
+            .request(request, ctx, deadline)
+            .map_err(|failure| failure.reason)?
+        {
             (_, Response::Error { code }) => Err(code.into()),
             reply => Ok(reply),
         }
@@ -467,6 +558,7 @@ impl HelperProcessBackend {
 
     fn scope(&self, data: &Discovery) -> Result<AppWindowScope, Error> {
         if (self.pid, self.window) != (data.pid, data.window) {
+            self.session.take();
             return Err(Error::ScopeMismatch);
         }
         let guard = match self.transport {
@@ -498,6 +590,7 @@ impl HelperProcessBackend {
         ctx: &ActionContext,
         deadline: Instant,
     ) -> Result<(u32, LiveTarget), Error> {
+        check_action_size(action)?;
         let (
             id,
             Response::Resolve {
@@ -519,8 +612,23 @@ impl HelperProcessBackend {
         if self.scope(&capture.scope)? != *scope {
             return Err(Error::ScopeMismatch);
         }
-        let target = capture.target(self.platform, scope.clone(), index, risk, unobscured)?;
+        let target = self
+            .snapshot_from_capture(capture, scope, Instant::now())?
+            .live_target(index, risk, unobscured)?;
         Ok((id, target))
+    }
+
+    fn snapshot_from_capture(
+        &self,
+        capture: Capture,
+        scope: &AppWindowScope,
+        acquired: Instant,
+    ) -> Result<NativeSnapshot, Error> {
+        capture
+            .snapshot(self.platform, scope.clone(), acquired)
+            .inspect_err(|_| {
+                self.session.take();
+            })
     }
 }
 
@@ -546,7 +654,7 @@ impl NativeBackend for HelperProcessBackend {
         if self.scope(&capture.scope)? != *scope {
             return Err(Error::ScopeMismatch);
         }
-        capture.snapshot(self.platform, scope.clone(), acquired)
+        self.snapshot_from_capture(capture, scope, acquired)
     }
 
     fn classify_target(
@@ -584,9 +692,44 @@ impl NativeBackend for HelperProcessBackend {
             ) {
                 Ok((_, Response::Dispatch {})) => Ok(()),
                 Ok((_, Response::Error { code })) => Err(DispatchError::Rejected(code.into())),
-                // A write, lost acknowledgement or cancellation can race delivery.
+                Err(failure) if !failure.sent_to_worker => {
+                    Err(DispatchError::Rejected(failure.reason))
+                }
+                // Once queued to the worker, a lost acknowledgement can race delivery.
                 _ => Err(DispatchError::Uncertain),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::{ser::SerializeSeq, Serializer};
+    use std::cell::Cell;
+
+    #[test]
+    fn serializer_stops_visiting_items_at_the_first_over_limit_write() {
+        struct Chunks<'a> {
+            chunk: &'a str,
+            visits: Cell<usize>,
+        }
+        impl Serialize for Chunks<'_> {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut seq = serializer.serialize_seq(None)?;
+                for _ in 0..64 {
+                    self.visits.set(self.visits.get() + 1);
+                    seq.serialize_element(self.chunk)?;
+                }
+                seq.end()
+            }
+        }
+        let chunk = "x".repeat(MAX_FRAME_BYTES / 4);
+        let input = Chunks {
+            chunk: &chunk,
+            visits: Cell::new(0),
+        };
+        assert_eq!(encode(&input), Err(Error::HelperProtocol));
+        assert_eq!(input.visits.get(), 4);
     }
 }

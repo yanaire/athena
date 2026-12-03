@@ -25,7 +25,8 @@ def uint(value):
 
 def clean(value):
     return (isinstance(value, str) and bool(value) and
-            all(ord(c) >= 32 and not 127 <= ord(c) <= 159 for c in value))
+            all(ord(c) >= 32 and not 127 <= ord(c) <= 159 and
+                not 0xD800 <= ord(c) <= 0xDFFF for c in value))
 
 
 def validate_action(action):

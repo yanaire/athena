@@ -157,6 +157,26 @@ impl NativeSnapshot {
         &self.observation
     }
 
+    pub(super) fn live_target(
+        &self,
+        index: usize,
+        risk: ActionRisk,
+        unobscured: bool,
+    ) -> Result<LiveTarget, ComputerUseError> {
+        let identity = self
+            .elements
+            .get(index)
+            .ok_or(ComputerUseError::InvalidCapture)?;
+        Ok(LiveTarget {
+            scope: self.observation.screenshot.scope().clone(),
+            geometry: self.geometry,
+            identity: identity.clone(),
+            node: self.observation.accessibility.entries()[index].node.clone(),
+            risk,
+            unobscured,
+        })
+    }
+
     pub(super) fn valid_until(&self) -> Instant {
         self.acquired + OBSERVATION_TTL
     }
@@ -177,6 +197,7 @@ impl NativeSnapshot {
         &self,
         action: &InputAction<f64>,
     ) -> Result<InputAction, ComputerUseError> {
+        helper_protocol::check_action_size(action)?;
         Ok(match action {
             InputAction::Click { x, y } => {
                 let pixel = |coord: f64, bound: u32| {
