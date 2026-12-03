@@ -2,7 +2,8 @@
 use super::{host, unavailable, NativeHost, Result};
 use athena_core::EngineError;
 use athena_storage::{
-    nifti_brick::BrickVolume,
+    nifti_brick::{BrickVolume, Slice},
+    nifti_mip::{overview_4x, slab_mip, Axis},
     signal_tile::{self, Bucket, PositionedViewport, SampleFormat},
     BlobRef, DatasetEntry, DesktopStore, ScientificBlobStore, StoreQuota,
 };
@@ -470,9 +471,27 @@ pub(crate) async fn native_blob_signal_viewport(
 }
 
 #[derive(Serialize)]
+#[serde(untagged)]
+enum NiftiPosition {
+    Slice {
+        index: u32,
+    },
+    Slab {
+        start: u32,
+        thickness: u32,
+    },
+    Overview {
+        index: u32,
+        source_dims: [usize; 3],
+        factor: usize,
+    },
+}
+
+#[derive(Serialize)]
 pub(crate) struct NiftiSlice {
     axis: String,
-    index: u32,
+    #[serde(flatten)]
+    position: NiftiPosition,
     dims: [usize; 3],
     width: usize,
     height: usize,
@@ -483,48 +502,79 @@ pub(crate) struct NiftiSlice {
     values: Vec<f32>,
 }
 
-fn nifti_slice(
-    scope: &ProjectBlobs<'_>,
-    sha256: &str,
-    axis: String,
-    index: u32,
-) -> Result<NiftiSlice> {
-    let slice = match axis.as_str() {
-        "axial" => BrickVolume::slice_axial,
-        "coronal" => BrickVolume::slice_coronal,
-        "sagittal" => BrickVolume::slice_sagittal,
-        _ => return Err(invalid()),
-    };
+fn nifti_axis(axis: &str) -> Result<Axis> {
+    match axis {
+        "axial" => Ok(Axis::Axial),
+        "coronal" => Ok(Axis::Coronal),
+        "sagittal" => Ok(Axis::Sagittal),
+        _ => Err(invalid()),
+    }
+}
+
+fn open_nifti_volume(scope: &ProjectBlobs<'_>, sha256: &str) -> Result<(BrickVolume, String)> {
     let source = scope.store.metadata(scope.project, sha256)?;
     let dir = scope
         .native
         .migration_backups
         .with_file_name("nifti-bricks");
-    let (mut volume, receipt) = BrickVolume::open_or_build(
+    let (volume, receipt) = BrickVolume::open_or_build(
         &scope.store,
         scope.project,
         &source,
         &dir,
         scope.native.windows_storage_helper.as_deref(),
     )?;
-    let dims = volume.header().ras_dims();
-    // BrickVolume validates every plane against its 4 Mi-voxel limit before allocation.
-    let plane = slice(&mut volume, index as usize)?;
-    Ok(NiftiSlice {
+    let manifest_sha256 = format!(
+        "{:x}",
+        sha2::digest::Output::<sha2::Sha256>::from(receipt.manifest_sha256)
+    );
+    Ok((volume, manifest_sha256))
+}
+
+fn indexed_nifti_plane(
+    axis: String,
+    position: NiftiPosition,
+    dims: [usize; 3],
+    manifest_sha256: String,
+    bricks_read: usize,
+    plane: Slice,
+) -> NiftiSlice {
+    NiftiSlice {
         axis,
-        index,
+        position,
         dims,
         width: plane.width,
         height: plane.height,
         min: plane.range.map(|r| r[0]),
         max: plane.range.map(|r| r[1]),
-        bricks_read: plane.bricks_read,
-        manifest_sha256: format!(
-            "{:x}",
-            sha2::digest::Output::<sha2::Sha256>::from(receipt.manifest_sha256)
-        ),
+        bricks_read,
+        manifest_sha256,
         values: plane.pixels,
-    })
+    }
+}
+
+fn nifti_slice(
+    scope: &ProjectBlobs<'_>,
+    sha256: &str,
+    axis: String,
+    index: u32,
+) -> Result<NiftiSlice> {
+    let plane_axis = nifti_axis(&axis)?;
+    let (mut volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
+    let dims = volume.header().ras_dims();
+    let plane = match plane_axis {
+        Axis::Axial => volume.slice_axial(index as usize),
+        Axis::Coronal => volume.slice_coronal(index as usize),
+        Axis::Sagittal => volume.slice_sagittal(index as usize),
+    }?;
+    Ok(indexed_nifti_plane(
+        axis,
+        NiftiPosition::Slice { index },
+        dims,
+        manifest_sha256,
+        plane.bricks_read,
+        plane,
+    ))
 }
 
 #[tauri::command]
@@ -537,6 +587,102 @@ pub(crate) async fn native_blob_nifti_slice(
 ) -> Result<NiftiSlice> {
     scoped(app, project_id, move |scope| {
         nifti_slice(scope, &sha256, axis, index)
+    })
+    .await
+}
+
+fn nifti_mip_for_project(
+    scope: &ProjectBlobs<'_>,
+    sha256: &str,
+    axis: String,
+    start: u32,
+    thickness: u32,
+) -> Result<NiftiSlice> {
+    let plane_axis = nifti_axis(&axis)?;
+    if !(1..=64).contains(&thickness) {
+        return Err(invalid());
+    }
+    let (mut volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
+    let dims = volume.header().ras_dims();
+    // The brick layout already bounds all three source planes before allocation.
+    let mip = slab_mip(&mut volume, plane_axis, start as usize, thickness as usize)?;
+    if mip.values.len() > 4_194_304 {
+        return Err(invalid());
+    }
+    Ok(NiftiSlice {
+        axis,
+        position: NiftiPosition::Slab { start, thickness },
+        dims,
+        width: mip.width,
+        height: mip.height,
+        min: mip.finite_min,
+        max: mip.finite_max,
+        bricks_read: mip.bricks_read,
+        manifest_sha256,
+        values: mip.values,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn native_blob_nifti_mip(
+    app: AppHandle,
+    project_id: String,
+    sha256: String,
+    axis: String,
+    start: u32,
+    thickness: u32,
+) -> Result<NiftiSlice> {
+    scoped(app, project_id, move |scope| {
+        nifti_mip_for_project(scope, &sha256, axis, start, thickness)
+    })
+    .await
+}
+
+fn nifti_overview_for_project(
+    scope: &ProjectBlobs<'_>,
+    sha256: &str,
+    axis: String,
+    index: u32,
+) -> Result<NiftiSlice> {
+    const FACTOR: usize = 4;
+    let plane_axis = nifti_axis(&axis)?;
+    let (mut volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
+    let source_dims = volume.header().ras_dims();
+    let fixed = match plane_axis {
+        Axis::Axial => 2,
+        Axis::Coronal => 1,
+        Axis::Sagittal => 0,
+    };
+    // Reject an invalid coarse index before pooling the whole source.
+    if index as usize >= source_dims[fixed].div_ceil(FACTOR) {
+        return Err(invalid());
+    }
+    let overview = overview_4x(&mut volume)?;
+    let plane = overview.slice(plane_axis, index as usize)?;
+    Ok(indexed_nifti_plane(
+        axis,
+        NiftiPosition::Overview {
+            index,
+            source_dims,
+            factor: FACTOR,
+        },
+        overview.dims,
+        manifest_sha256,
+        overview.bricks_read,
+        plane,
+    ))
+}
+
+#[tauri::command]
+pub(crate) async fn native_blob_nifti_overview(
+    app: AppHandle,
+    project_id: String,
+    sha256: String,
+    axis: String,
+    index: u32,
+) -> Result<NiftiSlice> {
+    scoped(app, project_id, move |scope| {
+        nifti_overview_for_project(scope, &sha256, axis, index)
     })
     .await
 }
@@ -614,11 +760,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn nifti_slice_returns_three_exact_planes_and_rejects_foreign_projects() {
+    fn nifti_fixture(
+        [nx, ny, nz]: [i16; 3],
+        voxels: impl IntoIterator<Item = i16>,
+    ) -> (tempfile::TempDir, Arc<NativeHost>, BlobState, String) {
         let mut bytes = vec![0; 352];
         bytes[..4].copy_from_slice(&348i32.to_le_bytes());
-        for (offset, v) in [(40, 3i16), (42, 2), (44, 3), (46, 4), (70, 4), (72, 16)] {
+        for (offset, v) in [(40, 3), (42, nx), (44, ny), (46, nz), (70, 4), (72, 16)] {
             bytes[offset..offset + 2].copy_from_slice(&v.to_le_bytes());
         }
         for offset in [80, 84, 88] {
@@ -626,8 +774,40 @@ mod tests {
         }
         bytes[108..112].copy_from_slice(&352f32.to_le_bytes());
         bytes[344..348].copy_from_slice(b"n+1\0");
-        bytes.extend((0i16..24).flat_map(i16::to_le_bytes));
-        let (_dir, native, state, sha) = fixture(&bytes);
+        bytes.extend(voxels.into_iter().flat_map(i16::to_le_bytes));
+        fixture(&bytes)
+    }
+
+    fn assert_nifti_project_scope(
+        native: &NativeHost,
+        state: &BlobState,
+        query: impl Fn(&ProjectBlobs<'_>) -> Result<NiftiSlice>,
+    ) {
+        let switched = in_project(native, state, "study", |scope| {
+            let plane = query(scope)?;
+            native.store.select_project("other")?;
+            Ok(plane)
+        });
+        assert_eq!(switched.err().unwrap().code, "blob_project_changed");
+        assert_eq!(
+            in_project(native, state, "study", &query)
+                .err()
+                .unwrap()
+                .code,
+            "blob_project_changed"
+        );
+        assert_eq!(
+            in_project(native, state, "other", query)
+                .err()
+                .unwrap()
+                .code,
+            "blob_not_found"
+        );
+    }
+
+    #[test]
+    fn nifti_slice_returns_three_exact_planes_and_rejects_foreign_projects() {
+        let (_dir, native, state, sha) = nifti_fixture([2, 3, 4], 0..24);
         let mut digest = None;
         for (axis, width, height, values) in [
             ("axial", 2, 3, vec![6., 7., 8., 9., 10., 11.]),
@@ -657,21 +837,72 @@ mod tests {
                 &slice.manifest_sha256
             );
         }
-        native.store.select_project("other").unwrap();
-        let query = |scope: &ProjectBlobs<'_>| nifti_slice(scope, &sha, "axial".into(), 0);
+        assert_nifti_project_scope(&native, &state, |scope| {
+            nifti_slice(scope, &sha, "axial".into(), 0)
+        });
+    }
+
+    #[test]
+    fn nifti_mip_returns_only_slab_maxima_and_rejects_invalid_or_foreign_requests() {
+        let voxels = [
+            100, 101, 102, 103, -9, 7, -4, 12, -3, 2, -8, 11, 104, 105, 106, 107,
+        ];
+        let (_dir, native, state, sha) = nifti_fixture([2, 2, 4], voxels);
+        let query =
+            |scope: &ProjectBlobs<'_>| nifti_mip_for_project(scope, &sha, "axial".into(), 1, 2);
+        let mip = in_project(&native, &state, "study", query).unwrap();
+        let slice = in_project(&native, &state, "study", |scope| {
+            nifti_slice(scope, &sha, "axial".into(), 1)
+        })
+        .unwrap();
         assert_eq!(
-            in_project(&native, &state, "study", query)
-                .err()
-                .unwrap()
-                .code,
-            "blob_project_changed"
+            serde_json::to_value(mip).unwrap(),
+            serde_json::json!({
+                "axis": "axial", "start": 1, "thickness": 2, "dims": [2, 2, 4],
+                "width": 2, "height": 2, "min": -4.0, "max": 12.0, "bricks_read": 1,
+                "manifest_sha256": slice.manifest_sha256, "values": [-3.0, 7.0, -4.0, 12.0]
+            })
         );
+        for (axis, start, thickness) in [
+            ("axial", 0, 0),
+            ("axial", 0, 65),
+            ("axial", 3, 2),
+            ("other", 0, 1),
+        ] {
+            assert!(in_project(&native, &state, "study", |scope| {
+                nifti_mip_for_project(scope, &sha, axis.into(), start, thickness)
+            })
+            .is_err());
+        }
+        assert_nifti_project_scope(&native, &state, query);
+    }
+
+    #[test]
+    fn nifti_overview_pools_partial_cells_and_rejects_invalid_or_foreign_requests() {
+        let (_dir, native, state, sha) = nifti_fixture([33, 5, 9], 0..1485);
+        let query = |scope: &ProjectBlobs<'_>| {
+            nifti_overview_for_project(scope, &sha, "sagittal".into(), 8)
+        };
+        let overview = in_project(&native, &state, "study", query).unwrap();
+        let slice = in_project(&native, &state, "study", |scope| {
+            nifti_slice(scope, &sha, "sagittal".into(), 32)
+        })
+        .unwrap();
         assert_eq!(
-            in_project(&native, &state, "other", query)
-                .err()
-                .unwrap()
-                .code,
-            "blob_not_found"
+            serde_json::to_value(overview).unwrap(),
+            serde_json::json!({
+                "axis": "sagittal", "index": 8, "dims": [9, 2, 3], "source_dims": [33, 5, 9],
+                "factor": 4, "width": 2, "height": 3, "min": 626.0, "max": 1484.0,
+                "bricks_read": 2, "manifest_sha256": slice.manifest_sha256,
+                "values": [626.0, 659.0, 1286.0, 1319.0, 1451.0, 1484.0]
+            })
         );
+        for (axis, index) in [("sagittal", 9), ("other", 0)] {
+            assert!(in_project(&native, &state, "study", |scope| {
+                nifti_overview_for_project(scope, &sha, axis.into(), index)
+            })
+            .is_err());
+        }
+        assert_nifti_project_scope(&native, &state, query);
     }
 }
