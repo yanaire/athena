@@ -146,7 +146,12 @@ test('register fixture and cluster, reject unapproved SSH and approve the review
   await d.act('discover');
   assert.match(d.message(), /Approve the SSH host key first/);
 
-  const key = 'AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  const key = Buffer.concat([
+    Buffer.from([0, 0, 0, 11]),
+    Buffer.from('ssh-ed25519'),
+    Buffer.from([0, 0, 0, 32]),
+    Uint8Array.from({ length: 32 }, (_, index) => index),
+  ]).toString('base64');
   const knownHosts = '[lab.example]:2222 ssh-ed25519 ' + key;
   const fingerprint = 'SHA256:' + createHash('sha256').update(Buffer.from(key, 'base64')).digest('base64').replace(/=+$/, '');
   d.field('knownHosts').value = knownHosts;
