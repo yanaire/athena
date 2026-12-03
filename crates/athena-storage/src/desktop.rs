@@ -224,9 +224,9 @@ impl DesktopStore {
         let project_dir = root.join(project);
         let target = project_dir.join(namespace);
         let helper = self.0.windows_acl_helper.as_deref();
-        files::private_directory(&root, false, helper)?;
-        files::private_directory(&project_dir, false, helper)?;
-        files::private_directory(&target, false, helper)?;
+        files::private_directory(&root, true, helper)?;
+        files::private_directory(&project_dir, true, helper)?;
+        files::private_directory(&target, true, helper)?;
         Ok(target)
     }
 
