@@ -1,4 +1,7 @@
-use super::{next_id, ActionRisk, AppWindowScope, ComputerUseError, InputAction};
+use super::{
+    dispatch::{DispatchObservation, DispatchState},
+    next_id, ActionRisk, AppWindowScope, ComputerUseError, InputAction, SensitiveWindowGuard,
+};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio_util::sync::CancellationToken;
 
@@ -10,18 +13,37 @@ pub enum ControlState {
     EmergencyStopped,
 }
 
-struct Control {
+pub(super) struct Control {
     state: ControlState,
     epoch: Arc<CancellationToken>,
+    pub(super) dispatch: DispatchState,
 }
 
 impl Control {
-    fn active(&self) -> Result<(), ComputerUseError> {
+    pub(super) fn active(&self) -> Result<(), ComputerUseError> {
         match self.state {
             ControlState::Running | ControlState::Resumed => Ok(()),
             ControlState::HumanTakeover => Err(ComputerUseError::HumanTakeover),
             ControlState::EmergencyStopped => Err(ComputerUseError::EmergencyStopped),
         }
+    }
+
+    pub(super) fn begin(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<ActionContext, ComputerUseError> {
+        self.active()?;
+        let context = ActionContext {
+            request: cancel.clone(),
+            epoch: self.epoch.clone(),
+        };
+        context.checkpoint()?;
+        Ok(context)
+    }
+
+    fn interrupt(&mut self) {
+        self.dispatch.revoke();
+        self.epoch.cancel();
     }
 }
 
@@ -33,18 +55,27 @@ impl EmergencyStop {
         Self(Arc::new(Mutex::new(Control {
             state: ControlState::Running,
             epoch: Arc::new(CancellationToken::new()),
+            dispatch: DispatchState::default(),
         })))
     }
 
-    fn lock(&self) -> MutexGuard<'_, Control> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, Control> {
         self.0.lock().expect("computer use control poisoned")
+    }
+
+    pub(super) fn can_unbind(&self) -> bool {
+        if Arc::strong_count(&self.0) != 1 {
+            return false;
+        }
+        let control = self.lock();
+        control.active().is_ok() && control.dispatch.can_unbind()
     }
 
     /// Can be signalled independently of the runtime while it is preparing an action.
     pub fn stop(&self) {
         let mut control = self.lock();
         control.state = ControlState::EmergencyStopped;
-        control.epoch.cancel();
+        control.interrupt();
     }
 
     pub fn state(&self) -> ControlState {
@@ -55,14 +86,7 @@ impl EmergencyStop {
         &self,
         cancel: &CancellationToken,
     ) -> Result<ActionContext, ComputerUseError> {
-        let control = self.lock();
-        control.active()?;
-        let context = ActionContext {
-            request: cancel.clone(),
-            epoch: control.epoch.clone(),
-        };
-        context.checkpoint()?;
-        Ok(context)
+        self.lock().begin(cancel)
     }
 
     // Serialize a final, single window event with stop/takeover. Never hold this gate
@@ -110,10 +134,30 @@ pub enum ApprovalLevel {
     HumanConfirmed(ActionRisk),
 }
 
+impl ApprovalLevel {
+    pub(super) fn authorize(
+        self,
+        scope: &AppWindowScope,
+        risk: ActionRisk,
+    ) -> Result<(), ComputerUseError> {
+        match self {
+            Self::Standard
+                if scope.sensitive_window_guard == SensitiveWindowGuard::Ordinary
+                    && risk == ActionRisk::Ordinary =>
+            {
+                Ok(())
+            }
+            Self::HumanConfirmed(reviewed) if reviewed == risk => Ok(()),
+            _ => Err(ComputerUseError::HumanApprovalRequired),
+        }
+    }
+}
+
 #[derive(PartialEq, Eq)]
 pub(super) enum Operation {
     Observe,
     Input(InputAction),
+    Dispatch { observation_id: u64, digest: String },
 }
 
 /// Non-cloneable, single-use capability issued by the trusted host. Never deserialize
@@ -144,6 +188,17 @@ impl ApprovalGrant {
         };
         Arc::ptr_eq(&self.epoch, &context.epoch) && self.scope == *scope && operation_matches
     }
+
+    pub(super) fn matches_dispatch(
+        &self,
+        context: &ActionContext,
+        obs: &DispatchObservation,
+    ) -> bool {
+        Arc::ptr_eq(&self.epoch, &context.epoch)
+            && self.scope == *obs.observation().screenshot.scope()
+            && matches!(&self.operation, Operation::Dispatch { observation_id, digest }
+                if *observation_id == obs.id() && digest == obs.digest())
+    }
 }
 
 /// Retain on the operator side of the trust boundary. The automation runner gets
@@ -159,7 +214,17 @@ impl OperatorControl {
         let mut control = self.0.lock();
         control.active()?;
         control.state = ControlState::HumanTakeover;
-        control.epoch.cancel();
+        control.interrupt();
+        Ok(())
+    }
+
+    /// Applying a CAD GUI fallback starts a new control epoch, even if a previous
+    /// agent was already driving this document.
+    pub(super) fn enter_gui_fallback(&self) -> Result<(), ComputerUseError> {
+        let mut control = self.0.lock();
+        control.active()?;
+        control.interrupt();
+        control.epoch = Arc::new(CancellationToken::new());
         Ok(())
     }
 
@@ -188,6 +253,22 @@ impl OperatorControl {
         level: ApprovalLevel,
     ) -> Result<ApprovalGrant, ComputerUseError> {
         self.grant(scope, Operation::Input(action.clone()), level)
+    }
+
+    /// Review the action and target retained with this exact native observation.
+    pub fn approve_dispatch(
+        &self,
+        obs: &DispatchObservation,
+        level: ApprovalLevel,
+    ) -> Result<ApprovalGrant, ComputerUseError> {
+        self.grant(
+            obs.observation().screenshot.scope(),
+            Operation::Dispatch {
+                observation_id: obs.id(),
+                digest: obs.digest().to_owned(),
+            },
+            level,
+        )
     }
 
     /// Called only after the human has approved reading this specific window.

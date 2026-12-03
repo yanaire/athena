@@ -8,6 +8,17 @@ use std::{
 /// Measured from acquisition of the oldest part of a frame/tree pair.
 pub const OBSERVATION_TTL: Duration = Duration::from_secs(2);
 
+pub(super) fn check_observation_fresh(
+    acquired: Instant,
+    now: Instant,
+) -> Result<(), ComputerUseError> {
+    // Windows can report zero elapsed time for slightly reversed instants.
+    if now < acquired || now.duration_since(acquired) >= OBSERVATION_TTL {
+        return Err(ComputerUseError::StaleObservation);
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ElementIdentity {
     /// Session-local token for a retained AXUIElement. A label or child index is insufficient.
@@ -147,11 +158,40 @@ impl NativeSnapshot {
     }
 
     pub fn check_fresh(&self, now: Instant) -> Result<(), ComputerUseError> {
-        // Windows can report zero elapsed time for slightly reversed instants.
-        if now < self.acquired || now.duration_since(self.acquired) >= OBSERVATION_TTL {
+        check_observation_fresh(self.acquired, now)
+    }
+
+    pub(super) fn check_acquired_since(&self, start: Instant) -> Result<(), ComputerUseError> {
+        if self.acquired < start {
             return Err(ComputerUseError::StaleObservation);
         }
-        Ok(())
+        self.check_fresh(Instant::now())
+    }
+
+    /// Hit-test the screenshot pixel containing the requested window-local point.
+    pub(super) fn pixel_action(
+        &self,
+        action: &InputAction<f64>,
+    ) -> Result<InputAction, ComputerUseError> {
+        Ok(match action {
+            InputAction::Click { x, y } => {
+                let pixel = |coord: f64, bound: u32| {
+                    let scaled = coord * self.geometry.pixels_per_point;
+                    if coord < 0.0 || !(0.0..f64::from(bound)).contains(&scaled) {
+                        return Err(ComputerUseError::InvalidInput);
+                    }
+                    Ok(scaled.floor() as u32)
+                };
+                InputAction::Click {
+                    x: pixel(*x, self.geometry.width)?,
+                    y: pixel(*y, self.geometry.height)?,
+                }
+            }
+            InputAction::TypeText(text) => InputAction::TypeText(text.clone()),
+            InputAction::KeyChord(keys) => InputAction::KeyChord(keys.clone()),
+            InputAction::Scroll { dx, dy } => InputAction::Scroll { dx: *dx, dy: *dy },
+            InputAction::Focus => InputAction::Focus,
+        })
     }
 
     /// Called during classification and immediately before a bounded semantic event.
@@ -167,6 +207,9 @@ impl NativeSnapshot {
         }
         if target.geometry != self.geometry {
             return Err(ComputerUseError::GeometryChanged);
+        }
+        if !target.unobscured {
+            return Err(ComputerUseError::TargetOccluded);
         }
         let index = self
             .elements
@@ -187,6 +230,20 @@ impl NativeSnapshot {
         }
         Ok(None)
     }
+
+    pub(super) fn revalidate(
+        &self,
+        action: &InputAction,
+        observed: &LiveTarget,
+        live: &LiveTarget,
+        now: Instant,
+    ) -> Result<Option<MappedPoint>, ComputerUseError> {
+        let point = self.validate_target(action, live, now)?;
+        if observed != live {
+            return Err(ComputerUseError::ElementChanged);
+        }
+        Ok(point)
+    }
 }
 
 /// The provider must hit-test clicks and resolve the actual focused/semantic recipient
@@ -198,14 +255,17 @@ pub struct LiveTarget {
     pub identity: ElementIdentity,
     pub node: AccessibilityNode,
     pub risk: ActionRisk,
+    /// True only when the provider can attest visibility and an unobstructed target.
+    pub unobscured: bool,
 }
 
 /// A single-use commit scoped to this dispatch under the runtime's stop gate.
 pub struct ApprovedNativeInput<'a> {
-    action: &'a InputAction,
-    snapshot: &'a NativeSnapshot,
-    classified: LiveTarget,
-    context: &'a ActionContext,
+    pub(super) action: &'a InputAction,
+    pub(super) snapshot: &'a NativeSnapshot,
+    pub(super) classified: &'a LiveTarget,
+    pub(super) context: &'a ActionContext,
+    pub(super) expires_at: Instant,
 }
 
 impl ApprovedNativeInput<'_> {
@@ -221,13 +281,14 @@ impl ApprovedNativeInput<'_> {
         live: &LiveTarget,
         effect: impl FnOnce(&InputAction, Option<MappedPoint>) -> Result<(), DispatchError>,
     ) -> Result<(), DispatchError> {
+        let now = Instant::now();
+        if now >= self.expires_at {
+            return Err(DispatchError::Rejected(ComputerUseError::LeaseRevoked));
+        }
         let point = self
             .snapshot
-            .validate_target(self.action, live, Instant::now())
+            .revalidate(self.action, self.classified, live, now)
             .map_err(DispatchError::Rejected)?;
-        if live != &self.classified {
-            return Err(DispatchError::Rejected(ComputerUseError::ElementChanged));
-        }
         self.context.checkpoint().map_err(DispatchError::Rejected)?;
         effect(self.action, point)
     }
@@ -248,7 +309,10 @@ pub trait NativeWindowHost {
         action: &InputAction,
         context: &ActionContext,
     ) -> Result<LiveTarget, ComputerUseError>;
-    /// Re-resolve the live recipient and risk, then consume the permit with commit.
+    /// Re-resolve the live recipient, visibility and risk, then return the result of
+    /// consuming the permit with commit. This is one bounded synchronous operation
+    /// under the stop gate. Never wait for rendering or call into operator controls.
+    /// Report Uncertain whenever delivery cannot be ruled in or out.
     fn dispatch(&mut self, permit: ApprovedNativeInput<'_>) -> Result<(), DispatchError>;
 }
 
@@ -256,7 +320,6 @@ struct NativeAdapter<H> {
     platform: Platform,
     host: H,
     snapshot: RefCell<Option<NativeSnapshot>>,
-    classified: RefCell<Option<(InputAction, LiveTarget)>>,
 }
 
 impl<H: NativeWindowHost> WindowAdapter for NativeAdapter<H> {
@@ -274,7 +337,6 @@ impl<H: NativeWindowHost> WindowAdapter for NativeAdapter<H> {
         context: &ActionContext,
     ) -> Result<WindowObservation, ComputerUseError> {
         self.snapshot.take();
-        self.classified.take();
         context.checkpoint()?;
         let snapshot = self.host.snapshot(scope, context)?;
         if snapshot.geometry.platform != self.platform
@@ -295,7 +357,6 @@ impl<H: NativeWindowHost> WindowAdapter for NativeAdapter<H> {
         pre: &WindowObservation,
         context: &ActionContext,
     ) -> Result<ActionRisk, ComputerUseError> {
-        self.classified.take();
         context.checkpoint()?;
         let live = self.host.classify_target(scope, action, context)?;
         let snapshot = self.snapshot.borrow();
@@ -304,38 +365,19 @@ impl<H: NativeWindowHost> WindowAdapter for NativeAdapter<H> {
             .filter(|s| &s.observation == pre)
             .ok_or(ComputerUseError::StaleObservation)?;
         snapshot.validate_target(action, &live, Instant::now())?;
-        let risk = live.risk;
-        self.classified.replace(Some((action.clone(), live)));
-        Ok(risk)
+        Ok(live.risk)
     }
 
     fn dispatch(
         &mut self,
-        scope: &AppWindowScope,
-        action: &InputAction,
-        pre: &WindowObservation,
-        context: &ActionContext,
+        _: &AppWindowScope,
+        _: &InputAction,
+        _: &WindowObservation,
+        _: &ActionContext,
     ) -> Result<(), DispatchError> {
-        let fail = DispatchError::Rejected;
-        let snapshot = self
-            .snapshot
-            .take()
-            .ok_or(fail(ComputerUseError::StaleObservation))?;
-        let (expected, classified) = self
-            .classified
-            .take()
-            .ok_or(fail(ComputerUseError::ApprovalMismatch))?;
-        if &expected != action || &classified.scope != scope || &snapshot.observation != pre {
-            return Err(fail(ComputerUseError::ApprovalMismatch));
-        }
-        context.checkpoint().map_err(fail)?;
-        snapshot.check_fresh(Instant::now()).map_err(fail)?;
-        self.host.dispatch(ApprovedNativeInput {
-            action,
-            snapshot: &snapshot,
-            classified,
-            context,
-        })
+        // This observation binding has no dispatch lease or digest-bound approval.
+        // Only SafeDispatchController may give a backend an input permit.
+        Err(DispatchError::Rejected(ComputerUseError::BackendDisabled))
     }
 }
 
@@ -375,16 +417,16 @@ impl Platform {
         if ladder.selected() != AutomationTier::ComputerUse {
             return Err(ComputerUseError::HigherTierSelected);
         }
-        ComputerUseRuntime::bind(
+        ComputerUseRuntime::bind_with_control(
             NativeAdapter {
                 platform: self,
                 host: open()?,
                 snapshot: RefCell::default(),
-                classified: RefCell::default(),
             },
             ladder,
             app_id,
             window_id,
+            || dispatch::window_control(app_id, window_id),
         )
     }
 }

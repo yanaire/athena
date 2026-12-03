@@ -1,7 +1,7 @@
 //! Route selection and platform contracts. Platform descriptors advertise intended interfaces only.
 use super::ComputerUseError;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AutomationTier {
     OfficialApiOrMcp,
     CliOrSdk,

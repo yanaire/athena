@@ -3,6 +3,7 @@
 pub mod cad_fallback;
 mod contracts;
 mod control;
+pub mod dispatch;
 pub mod macos;
 mod native;
 mod observation;
@@ -47,10 +48,12 @@ pub struct AppWindowScope {
     pub sensitive_window_guard: SensitiveWindowGuard,
 }
 
-/// Coordinates are relative to the bound window. Focus always means this window.
+/// Coordinates are relative to the bound window. The observation runtime uses
+/// screenshot pixels (u32). Native dispatch uses window-local logical units (f64).
+/// Focus always means this window.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InputAction {
-    Click { x: u32, y: u32 },
+pub enum InputAction<C = u32> {
+    Click { x: C, y: C },
     TypeText(String),
     KeyChord(Vec<String>),
     Scroll { dx: i32, dy: i32 },
@@ -80,6 +83,13 @@ pub enum ComputerUseError {
     GeometryChanged,
     UnsupportedHost,
     BackendDisabled,
+    UnverifiedOnLinuxHost,
+    UnverifiedOnHost,
+    LeaseBusy,
+    LeaseRevoked,
+    ObservationConsumed,
+    TargetOccluded,
+    RateLimited,
     ApprovalRequired,
     ApprovalMismatch,
     HumanApprovalRequired,
@@ -169,6 +179,25 @@ pub struct ComputerUseRuntime<A> {
     receipts: Vec<ActionReceipt>,
 }
 
+fn bind_scope(
+    ladder: &ExecutionLadder,
+    app_id: &str,
+    window_id: &str,
+    resolve: impl FnOnce() -> Result<AppWindowScope, ComputerUseError>,
+) -> Result<AppWindowScope, ComputerUseError> {
+    if ladder.selected() != AutomationTier::ComputerUse {
+        return Err(ComputerUseError::HigherTierSelected);
+    }
+    if app_id.trim().is_empty() || window_id.trim().is_empty() {
+        return Err(ComputerUseError::WindowUnavailable);
+    }
+    let scope = resolve()?;
+    if scope.app_id != app_id || scope.window_id != window_id {
+        return Err(ComputerUseError::ScopeMismatch);
+    }
+    Ok(scope)
+}
+
 impl<A: WindowAdapter> ComputerUseRuntime<A> {
     pub fn bind(
         adapter: A,
@@ -176,17 +205,20 @@ impl<A: WindowAdapter> ComputerUseRuntime<A> {
         app_id: &str,
         window_id: &str,
     ) -> Result<(Self, OperatorControl), ComputerUseError> {
-        if ladder.selected() != AutomationTier::ComputerUse {
-            return Err(ComputerUseError::HigherTierSelected);
-        }
-        if app_id.trim().is_empty() || window_id.trim().is_empty() {
-            return Err(ComputerUseError::WindowUnavailable);
-        }
-        let scope = adapter.resolve(app_id, window_id)?;
-        if scope.app_id != app_id || scope.window_id != window_id {
-            return Err(ComputerUseError::ScopeMismatch);
-        }
-        let stop = EmergencyStop::new();
+        Self::bind_with_control(adapter, ladder, app_id, window_id, EmergencyStop::new)
+    }
+
+    fn bind_with_control(
+        adapter: A,
+        ladder: &ExecutionLadder,
+        app_id: &str,
+        window_id: &str,
+        control: impl FnOnce() -> EmergencyStop,
+    ) -> Result<(Self, OperatorControl), ComputerUseError> {
+        let scope = bind_scope(ladder, app_id, window_id, || {
+            adapter.resolve(app_id, window_id)
+        })?;
+        let stop = control();
         let operator = OperatorControl(stop.clone());
         Ok((
             Self {
@@ -290,11 +322,7 @@ impl<A: WindowAdapter> ComputerUseRuntime<A> {
             }
         }
         let risk = self.adapter.classify(&self.scope, action, &pre, &context)?;
-        match grant.level {
-            ApprovalLevel::Standard if risk == ActionRisk::Ordinary => (),
-            ApprovalLevel::HumanConfirmed(reviewed) if reviewed == risk => (),
-            _ => return Err(ComputerUseError::HumanApprovalRequired),
-        }
+        grant.level.authorize(&self.scope, risk)?;
 
         let dispatched = self.stop.while_active(&context, || {
             self.adapter.dispatch(&self.scope, action, &pre, &context)

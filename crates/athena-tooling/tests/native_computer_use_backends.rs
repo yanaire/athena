@@ -51,6 +51,7 @@ fn snapshot(
         identity: identity.clone(),
         node: observation.accessibility.entries()[0].node.clone(),
         risk: ActionRisk::Ordinary,
+        unobscured: true,
     };
     (
         NativeSnapshot::new(observation, vec![identity], geometry, acquired).unwrap(),

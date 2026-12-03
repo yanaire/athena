@@ -64,6 +64,16 @@ impl CadFallback {
         app_id: &str,
         window_id: &str,
     ) -> Result<(ComputerUseRuntime<A>, OperatorControl), ComputerUseError> {
-        ComputerUseRuntime::bind(adapter, &self.ladder, app_id, window_id)
+        let (runtime, operator) = ComputerUseRuntime::bind_with_control(
+            adapter,
+            &self.ladder,
+            app_id,
+            window_id,
+            || super::dispatch::window_control(app_id, window_id),
+        )?;
+        if self.application == CadApplication::FreeCad {
+            super::dispatch::FreeCadTakeoverGuard::enter(self, &operator)?;
+        }
+        Ok((runtime, operator))
     }
 }
