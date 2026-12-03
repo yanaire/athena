@@ -181,6 +181,9 @@
         "pdfPreview": {
           "type": "boolean"
         },
+        "pluginExecution": {
+          "type": "boolean"
+        },
         "projects": {
           "type": "boolean"
         },
@@ -219,9 +222,14 @@
         },
         "team_mode": {
           "type": "boolean"
+        },
+        "workspaceShell": {
+          "type": "boolean"
         }
       },
       "required": [
+        "workspaceShell",
+        "pluginExecution",
         "scopedRouting",
         "engineeringRuns",
         "attachmentImport",

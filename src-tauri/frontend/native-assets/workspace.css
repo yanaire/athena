@@ -7797,3 +7797,7 @@ html[data-athena-theme="dark"] body {
 #athena-codex .ac-literature-evidence textarea { width: 100%; min-height: 8em; resize: vertical; }
 #athena-codex .ac-literature-evidence pre { white-space: pre-wrap; }
 #athena-codex .ac-literature-evidence [role="status"]:empty { display: none; }
+
+#athena-codex .ac-product-workspace { flex: 1; min-height: 0; overflow: auto; }
+#athena-codex .ac-product-workspace > div { height: 100%; }
+#athena-codex .ac-workspace[hidden], #athena-codex .ac-product-workspace[hidden] { display: none; }

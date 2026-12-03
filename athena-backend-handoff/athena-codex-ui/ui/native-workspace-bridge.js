@@ -117,12 +117,13 @@
       } while (after != null);
       return entries;
     }
-    const [papers, datasets, executions, resources] = await Promise.all([
+    const [papers, datasets, executions, resources, notebooks] = await Promise.all([
       editions(), services.invokeBlob ? services.invokeBlob('native_blob_list', { projectId }, { signal }) : [],
       sessionId && capabilities.engineeringRuns ? services.invoke('engineering_status', { projectId, sessionId }, { signal }) : [],
-      services.listResources?.(scope) || []
+      services.listResources?.(scope) || [],
+      services.invokeNative ? services.invokeNative('native_notebook_list', { projectId }) : []
     ]);
-    return { papers, datasets, executions, resources };
+    return { papers, datasets, executions, resources, notebooks };
   }
 
   function executionJobs(rows, projectId) {
@@ -147,7 +148,7 @@
   function mountProject(host, services, snapshot, scope, data, saved, navigate) {
     const { projectId, signal } = scope;
     const ensure = () => check(!signal.aborted, 'Workspace project closed.');
-    let shell;
+    let shell, nativeNotebooks;
     const resources = new Map(), dirty = new Map(), drafts = new Map(), receipts = new Map();
     const resourceKey = r => JSON.stringify([r.kind, r.resourceRef]);
     function add(r) {
@@ -159,6 +160,11 @@
     for (const r of data.papers) add(publication(r, projectId));
     for (const d of data.datasets) dataset(d, projectId).forEach(add);
     for (const r of data.resources) add(extra(r, projectId));
+    function nativeBook(ref) {
+      check(ref?.projectId === projectId && named(ref.notebookId) && positive(ref.version) && hash(ref.sha256), 'Invalid notebook edition.');
+      return { projectId, kind: 'dataset', title: ref.notebookId, resourceRef: 'notebook/' + ref.notebookId, notebookRef: ref };
+    }
+    for (const ref of data.notebooks) add(nativeBook(ref));
     let jobs = executionJobs(data.executions, projectId);
     function addResults(rows) {
       for (const j of rows) for (const r of j.results) {
@@ -340,6 +346,7 @@
       if (!graph.nodes.length) node.append(element('p', 'No workflow tasks yet.'));
     }
     const registry = { conversation: chat, dataset(node, ctx) {
+      if (ctx.resource.notebookRef && !ctx.resource.product && nativeNotebooks) return nativeNotebooks.mount(node, ctx);
       if (ctx.resource.product === 'notebook') return notebook(node, ctx);
       node.append(element('p', metadata(ctx.resource.artifactRef)));
       if (ctx.resource.viewer) node.append(button('open-viewer', 'Open viewer', guarded(ctx, () => open(ctx.resource.viewer))));
@@ -358,6 +365,14 @@
       });
     }
     const validSave = saved?.version === 1 && saved.projectId === projectId;
+    if (services.invokeNative) {
+      nativeNotebooks = window.AthenaNativeNotebook.connect({ projectId, signal, getProjectId: () => signal.aborted ? null : projectId,
+        invoke: services.invokeNative, workspace: { openTab(entry) {
+          ensure();
+          if (entry.notebookRef) return open(nativeBook(entry.notebookRef));
+          return open(publication(entry.receipt, projectId));
+        } } });
+    }
     shell = window.AthenaWorkspaceShell.mount(host, { projectId, resources: [...resources.values()],
       storage: { getItem: () => validSave ? JSON.stringify(saved.layout) : null,
         setItem(_, json) {
@@ -488,6 +503,46 @@
       moveTab: shell.moveTab, setSplit: shell.setSplit, setActivity: shell.setActivity, setPanel: shell.setPanel,
       dockChat: shell.dockChat, undockChat: (id, group = layout().activeGroup) => shell.moveTab(id, group)
     };
+    if (nativeNotebooks) {
+      const explorer = find('project-explorer');
+      const status = element('output');
+      const create = button('new-notebook', 'New notebook', async () => {
+        create.disabled = true;
+        try {
+          const edition = await nativeNotebooks.create([{ cellId: 'cell-1', kind: 'code', source: '' }]);
+          nativeNotebooks.openTab(edition);
+        } catch (err) { if (!signal.aborted) status.textContent = err.message || String(err); }
+        finally { if (!signal.aborted) create.disabled = false; }
+      });
+      const input = element('input');
+      input.type = 'file';
+      input.accept = '.ipynb';
+      input.setAttribute('aria-label', 'Import Jupyter notebook');
+      input.onchange = async () => {
+        if (!input.files[0]) return;
+        try { nativeNotebooks.openTab(await nativeNotebooks.importIpynb(input.files[0])); }
+        catch (err) { if (!signal.aborted) status.textContent = err.message || String(err); }
+      };
+      explorer.append(create, input, status);
+      function section(parent, label) {
+        const details = element('details');
+        details.append(element('summary', label));
+        parent.append(details);
+        return details;
+      }
+      const compute = window.AthenaNativeCompute.mount({
+        devices: section(explorer, 'Compute devices'), settings: section(explorer, 'Compute settings'),
+        execution: section(find('execution-panel'), 'Compute jobs')
+      }, { projectId, signal, invoke: services.invokeNative, workspace: api });
+      signal.addEventListener('abort', compute.destroy, { once: true });
+      if (snapshot.capabilities.pluginExecution) {
+        const plugins = window.AthenaNativePluginSdk.mount(section(explorer, 'Plugins'), {
+          invoke: services.invokeNative, getProjectId: () => signal.aborted ? null : projectId,
+          onSelection: handoff(services.onSendToAgent)
+        });
+        signal.addEventListener('abort', plugins.dispose, { once: true });
+      }
+    }
     return {
       api: Object.freeze(Object.fromEntries(Object.entries(api).map(([name, value]) =>
         [name, typeof value === 'function' ? (...args) => { ensure(); return value(...args); } : value]))),
@@ -590,11 +645,13 @@
     }
     async function createProject(value) {
       check(named(value) && value.trim().length <= 120, 'Expected a project name.');
+      if (services.navigate) return services.navigate('create_project', { name: value.trim() });
       return change('create_project', { name: value.trim() });
     }
     async function switchProject(projectId) {
       check(named(projectId) && snapshot?.projects.some(p => p.id === projectId), 'Unknown project.');
       if (!changing && project?.api.projectId === projectId) return project.api;
+      if (services.navigate) return services.navigate('select_project', { projectId });
       return change('select_project', { projectId }, projectId);
     }
     const ready = services.snapshot ? (snapshot = services.snapshot, change(null)) : change('bootstrap', {});

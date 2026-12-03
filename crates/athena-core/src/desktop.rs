@@ -39,6 +39,10 @@ pub struct Selection {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct NativeCapabilities {
+    #[serde(rename = "workspaceShell")]
+    pub workspace_shell: bool,
+    #[serde(rename = "pluginExecution")]
+    pub plugin_execution: bool,
     #[serde(rename = "scopedRouting")]
     pub scoped_routing: bool,
     #[serde(rename = "engineeringRuns")]

@@ -1328,7 +1328,7 @@ try {
   await providerButton('Save key').click();
   await providerPage.getByRole('alert').getByText(/could not save the key/).waitFor();
   assert.equal(await keyInput.inputValue(), '');
-  assert.doesNotMatch(await providerPage.locator('.anp').textContent(), new RegExp(fakeKey));
+  assert.doesNotMatch(await providerPage.locator('#ast-provider-profiles-slot .anp').textContent(), new RegExp(fakeKey));
   await keyInput.fill(fakeKey);
   await providerButton('Save key').click();
   await providerStatus('API key saved.');
@@ -1362,7 +1362,7 @@ try {
   await providerButton('Discover models').click();
   await providerStatus('1 model discovered.');
   assert.equal(await reasoning.inputValue(), 'high');
-  await capture(providerPage, 'provider-settings', providerPage.locator('.anp'));
+  await capture(providerPage, 'provider-settings', providerPage.locator('#ast-provider-profiles-slot .anp'));
   await providerPage.setViewportSize({ width: 500, height: 800 });
   await providerPage.emulateMedia({ colorScheme: 'dark' });
   assert.ok(await providerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
@@ -1378,6 +1378,37 @@ try {
   await providerPage.getByText('ollama · Active · No saved profiles', { exact: true }).waitFor();
   assert.deepEqual(providerErrors, []);
   await providerPage.close();
+
+  const workspacePage = await browser.newPage();
+  const workspaceErrors = [];
+  const workspaceCalls = new Set();
+  workspacePage.on('pageerror', err => workspaceErrors.push(err.message));
+  await workspacePage.exposeFunction('workspaceInvoke', (command, args) => {
+    workspaceCalls.add(command);
+    if (command === 'native_bootstrap') return { engineKind: 'native', providerId: 'ollama',
+      capabilities: { workspaceShell: true }, selectedProjectId: 'study', selectedSessionId: null,
+      projects: [{ id: 'study', name: 'Study' }], sessions: [] };
+    if (['native_notebook_list','native_compute_list_targets','native_blob_list'].includes(command)) {
+      assert.equal(args.projectId, 'study');
+      return [];
+    }
+    if (command === 'native_list_models') return [];
+    throw new Error('Unexpected workspace invocation: ' + command);
+  });
+  await workspacePage.addInitScript(() => {
+    window.__TAURI__ = { core: {invoke: window.workspaceInvoke}, event: {listen: async () => () => {}} };
+  });
+  await workspacePage.goto(entry);
+  await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
+  await workspacePage.getByText('Compute jobs', {exact: true}).waitFor({state:'attached'});
+  assert.equal(await workspacePage.locator('.ac-workspace').isVisible(), false);
+  await workspacePage.getByRole('button', {name: 'Conversation', exact: true}).click();
+  assert.equal(await workspacePage.locator('.ac-workspace').isVisible(), true);
+  await workspacePage.getByRole('button', {name: 'Workspace', exact: true}).click();
+  await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
+  for (const cmd of ['native_notebook_list','native_compute_list_targets','native_blob_list']) assert.ok(workspaceCalls.has(cmd), cmd);
+  assert.deepEqual(workspaceErrors, []);
+  await workspacePage.close();
 
   if (evidence) {
     await writeFile(join(evidence, 'report.json'), JSON.stringify({

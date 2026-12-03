@@ -176,6 +176,8 @@ fn native_snapshot(
         active_provider_profile_id,
         selection,
         capabilities: NativeCapabilities {
+            workspace_shell: true,
+            plugin_execution: cfg!(target_os = "linux"),
             scoped_routing: true,
             engineering_runs: true,
             attachment_import: true,

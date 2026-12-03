@@ -407,15 +407,99 @@
     toggleLeft:()=>toggleSidebar(!leftOpen),toggleExpand:()=>{openPanel(panelTab);team.setExpanded(!team.isExpanded());},icons
   });
   window.AthenaControls.tooltip(root);
+  const chatLayout = q('.ac-workspace');
+  const workArea = node('section');
+  workArea.className = 'ac-product-workspace';
+  workArea.setAttribute('aria-label', 'Project workspace');
+  workArea.hidden = true;
+  chatLayout.before(workArea);
+  const workButton = button('Workspace');
+  const chatButton = button('Conversation');
+  workButton.hidden = chatButton.hidden = true;
+  q('.ac-header-title').after(workButton, chatButton);
+  let workspaceBridge, workspaceKey;
+  function showWorkArea(show) {
+    workArea.hidden = !show;
+    chatLayout.hidden = show;
+    workButton.setAttribute('aria-pressed', String(show));
+    chatButton.setAttribute('aria-pressed', String(!show));
+  }
+  workButton.onclick = () => showWorkArea(true);
+  chatButton.onclick = () => showWorkArea(false);
+
+  async function navigateWorkspace(command, args) {
+    if (!await changeSelection(command, args)) throw new Error(workspaceError || 'Workspace is busy.');
+  }
+  function draftSelection(text) {
+    showWorkArea(false);
+    const draft = composer.getValue();
+    composer.setValue(draft ? draft + '\n\n' + text : text);
+    composer.focus?.();
+  }
+  function refreshWorkspace(value) {
+    const enabled = value.capabilities?.workspaceShell === true;
+    workButton.hidden = chatButton.hidden = !enabled;
+    const key = enabled && JSON.stringify([value.selectedProjectId, value.selectedSessionId,
+      value.projects.map(p => [p.id,p.name]), value.sessions.map(s => [s.id,s.name])]);
+    if (workspaceKey === key) return;
+    const first = !workspaceKey;
+    workspaceKey = key;
+    workspaceBridge?.destroy();
+    workspaceBridge = null;
+    workArea.replaceChildren();
+    if (!enabled) { showWorkArea(false); return; }
+    const host = node('div');
+    workArea.append(host);
+    const bridge = window.AthenaNativeWorkspaceBridge.mount(host, {
+      snapshot: value, invoke, invokeNative: tauri.core.invoke, invokeBlob: tauri.core.invoke,
+      navigate: navigateWorkspace,
+      onSendToAgent: selection => draftSelection(JSON.stringify(selection)),
+      askBot: draftSelection,
+      mountChat(container, ctx) {
+        const draft = node('textarea');
+        draft.setAttribute('aria-label', 'Conversation draft');
+        draft.value = ctx.draft;
+        draft.oninput = () => ctx.setDraft(draft.value);
+        const full = button('Open full conversation');
+        const status = node('output');
+        full.onclick = async () => {
+          full.disabled = true;
+          const text = draft.value;
+          try {
+            if (project?.id !== ctx.projectId || ctx.signal.aborted) return;
+            if (binding?.sessionId !== ctx.sessionId) await navigateWorkspace('select_session', {
+              projectId: ctx.projectId, sessionId: ctx.sessionId
+            });
+            if (project?.id !== ctx.projectId || binding?.sessionId !== ctx.sessionId) return;
+            if (text) draftSelection(text); else showWorkArea(false);
+          } catch (err) { if (!ctx.signal.aborted) status.textContent = failure(err); }
+          finally { if (!ctx.signal.aborted) full.disabled = false; }
+        };
+        container.append(draft, full, status);
+      }
+    });
+    workspaceBridge = bridge;
+    bridge.ready.catch(err => {
+      if (bridge !== workspaceBridge) return;
+      const message = node('output', failure(err));
+      const retryLoad = button('Reload workspace');
+      retryLoad.onclick = () => { workspaceKey = null; refreshWorkspace(snapshot); };
+      host.replaceChildren(message, retryLoad);
+    });
+    if (first) showWorkArea(true);
+  }
+  window.addEventListener('pagehide', () => { if (workspaceBridge?.project) workspaceBridge.saveState(); });
+
   const settings = window.AthenaSettings.mount(root, {
     icons,native:true,defaultTheme:'system', getSidebarOpen:()=>leftOpen,onSidebarChange:toggleSidebar,
     onResetLayout:()=>layout.reset(), isRuntimeConnected:()=>!!snapshot,
     onChange(preferences){ composer.setSendKey?.(preferences.sendKey); },
     onSectionChange(section){
       providerSettings.update(section === 'models' && settings.isOpen());
+      localAi.update(section === 'models' && settings.isOpen());
       migration.show(section === 'files' && settings.isOpen());
     },
-    onClose(){ providerSettings.update(false); migration.show(false); },
+    onClose(){ providerSettings.update(false); localAi.update(false); migration.show(false); },
   });
   const settingsButton=button('Settings','ac-nav-button cursor-interaction');
   settingsButton.dataset.action='settings';
@@ -434,6 +518,16 @@
     getContext: () => ({ available: capabilities().nativeProviderSettings === true,
       activeProfileId: snapshot?.activeProviderProfileId, providerId: snapshot?.providerId,
       modelSelection: capabilities().modelSelection === true, project, locked: isBlocked() || runActive(latest()) }),
+  });
+  const localAiSlot = node('div');
+  q('#ast-provider-profiles-slot').after(localAiSlot);
+  const localAi = window.AthenaNativeLocalAi.mount(localAiSlot, {
+    invoke, mutate: mutateProviderSettings, failure,
+    getContext: () => ({ available: capabilities().workspaceShell === true, project,
+      activeProfileId: snapshot?.activeProviderProfileId, providerId: snapshot?.providerId,
+      modelSelection: capabilities().modelSelection, locked: isBlocked() || runActive(latest()),
+      activeStream: binding && latest().run?.status === 'running'
+        ? { projectId: project?.id, sessionId: binding.sessionId, runId: latest().run.id } : null })
   });
   settingsAction('#ast-agent-model-settings-slot','Run limits',()=>runLimits.click());
   settingsAction('#ast-files-contract-slot','Research publications',()=>openPanel('results'));
@@ -1177,6 +1271,7 @@
     q('#ast-model-settings-slot').hidden = capabilities().nativeProviderSettings === true;
     currentProvider.textContent = snapshot ? 'Provider · '+(snapshot.providerId || 'Ollama')+' · '+(project?.model || 'No project model selected') : 'Connecting to the desktop host…';
     providerSettings.update(settings.isOpen() && settings.getSection() === 'models');
+    localAi.update(settings.isOpen() && settings.getSection() === 'models');
     const canMention = !!binding && !binding.archive && (scopedRouting() || teamMode !== 'team') && mentionsAvailable();
     const mentionable = canMention ? bots.filter(bot => bot.enabled && models.includes(modelFor(bot))) : [];
     const nextMentions = JSON.stringify([canMention, mentionable.map(bot => [bot.id, bot.name, bot.model, bot.revision])]);
@@ -1284,6 +1379,7 @@
     };
     const firstToolModel = !project?.modelTools && !!nextProject?.modelTools;
     project = nextProject;
+    refreshWorkspace(snapshot);
     initializeRoster();
     if (firstToolModel && scopedRouting() && binding?.rosterInitialized && !binding.scopeChosen && teamMembers.length) teamMode='team';
     if (changedProject) {
