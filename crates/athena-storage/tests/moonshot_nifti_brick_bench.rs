@@ -19,7 +19,7 @@ const SAMPLES: usize = 32;
 const AXES: [&str; 3] = ["Axial", "Coronal", "Sagittal"];
 
 fn slice(
-    volume: &mut BrickVolume,
+    volume: &BrickVolume,
     axis: usize,
     index: usize,
 ) -> Result<Slice, athena_core::EngineError> {
@@ -75,7 +75,7 @@ fn literal_bricks_partial_edges_and_finite_windows() {
     }
     let blob = f.import(PROJECT, &bytes);
     let receipt = f.build(&blob);
-    let mut volume = f.open(&blob, &receipt);
+    let volume = f.open(&blob, &receipt);
     assert_eq!(volume.header().datatype, Datatype::F32);
     let mut mismatches = 0;
     for (axis, (width, height, depth)) in [(nx, ny, nz), (nx, nz, ny), (ny, nz, nx)]
@@ -83,12 +83,12 @@ fn literal_bricks_partial_edges_and_finite_windows() {
         .enumerate()
     {
         for index in [0, 31, 32, depth - 1] {
-            let s = slice(&mut volume, axis, index).unwrap();
+            let s = slice(&volume, axis, index).unwrap();
             assert_eq!((s.width, s.height, s.bricks_read), (width, height, 4));
             mismatches += check(&s, axis, index, |[x, y, z]| noise((z * ny + y) * nx + x));
         }
-        assert!(slice(&mut volume, axis, depth).is_err());
-        assert!(slice(&mut volume, axis, usize::MAX).is_err());
+        assert!(slice(&volume, axis, depth).is_err());
+        assert!(slice(&volume, axis, usize::MAX).is_err());
     }
     assert_eq!(mismatches, 0);
 
@@ -129,7 +129,7 @@ fn big_endian_i16_qform_permutation_scaling_and_offset() {
         bytes.extend((i as i16).to_be_bytes());
     }
     let blob = f.import(PROJECT, &bytes);
-    let mut volume = f.open(&blob, &f.build(&blob));
+    let volume = f.open(&blob, &f.build(&blob));
     assert_eq!(volume.header().orientation_code(), "ASL");
     assert_eq!(volume.header().datatype, Datatype::I16);
     for (axis, (width, height, depth)) in [(nz, nx, ny), (nz, ny, nx), (nx, ny, nz)]
@@ -137,7 +137,7 @@ fn big_endian_i16_qform_permutation_scaling_and_offset() {
         .enumerate()
     {
         for index in [0, 31, 32, depth - 1] {
-            let s = slice(&mut volume, axis, index).unwrap();
+            let s = slice(&volume, axis, index).unwrap();
             assert_eq!((s.width, s.height, s.bricks_read), (width, height, 4));
             assert_eq!(
                 check(&s, axis, index, |[r, a, s]| {
@@ -176,7 +176,7 @@ fn pin_manifest_verify_only_touched_bricks_and_never_clobber() {
     let original = fs::read(&path).unwrap();
     let mut corrupted = original.clone();
     *corrupted.last_mut().unwrap() ^= 1;
-    let mut volume = f.open(&source, &receipt);
+    let volume = f.open(&source, &receipt);
     fs::write(&path, &corrupted).unwrap();
     assert!(volume.slice_axial(31).is_ok()); // second brick is untouched
     assert_eq!(volume.slice_axial(32).unwrap_err().code, "brick_integrity");
@@ -369,7 +369,7 @@ fn check_rss(phase: &str, baseline: u64) {
     assert!(growth < 32 * 1024, "{phase} exceeded RSS budget");
 }
 
-fn measure_slices(volume: &mut BrickVolume) {
+fn measure_slices(volume: &BrickVolume) {
     assert_eq!(volume.header().orientation_code(), "LPS");
     let mut timings = [[Duration::ZERO; SAMPLES]; 3];
     let mut bricks = [[0; SAMPLES]; 3];
@@ -451,9 +451,8 @@ fn benchmark_64_mib() {
                 };
                 #[cfg(target_os = "linux")]
                 let baseline = proc_kib("VmRSS:");
-                let mut volume =
-                    BrickVolume::open(&store, PROJECT, &source, &dir, &receipt).unwrap();
-                measure_slices(&mut volume);
+                let volume = BrickVolume::open(&store, PROJECT, &source, &dir, &receipt).unwrap();
+                measure_slices(&volume);
                 #[cfg(target_os = "linux")]
                 check_rss("Slice", baseline);
             }

@@ -500,7 +500,7 @@ fn nifti_slice(
         .native
         .migration_backups
         .with_file_name("nifti-bricks");
-    let (mut volume, receipt) = BrickVolume::open_or_build(
+    let (volume, receipt) = BrickVolume::open_or_build(
         &scope.store,
         scope.project,
         &source,
@@ -509,7 +509,7 @@ fn nifti_slice(
     )?;
     let dims = volume.header().ras_dims();
     // BrickVolume validates every plane against its 4 Mi-voxel limit before allocation.
-    let plane = slice(&mut volume, index as usize)?;
+    let plane = slice(&volume, index as usize)?;
     Ok(NiftiSlice {
         axis,
         index,

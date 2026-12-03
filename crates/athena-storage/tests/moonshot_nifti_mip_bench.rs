@@ -44,7 +44,7 @@ fn equal(a: f32, b: f32) -> bool {
     a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
 }
 
-fn check_small(volume: &mut BrickVolume, dims: [usize; 3], sample: impl Fn([usize; 3]) -> f32) {
+fn check_small(volume: &BrickVolume, dims: [usize; 3], sample: impl Fn([usize; 3]) -> f32) {
     let overview = overview_4x(volume).unwrap();
     let coarse = dims.map(|n| n.div_ceil(4));
     assert_eq!(overview.dims, coarse);
@@ -135,9 +135,9 @@ fn nonfinite_partial_cells_and_three_layer_slabs() {
         }
     }
     let blob = f.import(PROJECT, &bytes);
-    let mut volume = f.open(&blob, &f.build(&blob));
-    check_small(&mut volume, dims, sample);
-    assert_eq!(slab_mip_axial(&mut volume, 1, 64).unwrap().bricks_read, 12);
+    let volume = f.open(&blob, &f.build(&blob));
+    check_small(&volume, dims, sample);
+    assert_eq!(slab_mip_axial(&volume, 1, 64).unwrap().bricks_read, 12);
     for axis in AXES {
         let d = shape(axis, dims)[2];
         for (start, t) in [
@@ -148,7 +148,7 @@ fn nonfinite_partial_cells_and_three_layer_slabs() {
             (usize::MAX, 2),
             (1, usize::MAX),
         ] {
-            assert!(slab_mip(&mut volume, axis, start, t).is_err());
+            assert!(slab_mip(&volume, axis, start, t).is_err());
         }
     }
 }
@@ -173,8 +173,8 @@ fn permuted_flipped_big_endian_scaled_i16() {
         bytes.extend((i as i16).to_be_bytes());
     }
     let blob = f.import(PROJECT, &bytes);
-    let mut volume = f.open(&blob, &f.build(&blob));
-    check_small(&mut volume, [nz, nx, ny], |[r, a, s]| {
+    let volume = f.open(&blob, &f.build(&blob));
+    check_small(&volume, [nz, nx, ny], |[r, a, s]| {
         (((nz - 1 - r) * ny * nx + s * nx + nx - 1 - a) as i16 as f32) * -1.5 + 9.
     });
 }
@@ -185,7 +185,7 @@ fn only_intersected_bricks_are_authenticated() {
     let mut bytes = header([3, 2, 33], Datatype::I16, true).to_vec();
     bytes.resize(352 + 3 * 2 * 33 * 2, 0);
     let blob = f.import(PROJECT, &bytes);
-    let mut volume = f.open(&blob, &f.build(&blob));
+    let volume = f.open(&blob, &f.build(&blob));
     let file = fs::read_dir(&f.dir)
         .unwrap()
         .next()
@@ -195,15 +195,12 @@ fn only_intersected_bricks_are_authenticated() {
     let mut bytes = fs::read(&file).unwrap();
     *bytes.last_mut().unwrap() ^= 1;
     fs::write(file, bytes).unwrap();
-    assert_eq!(slab_mip_axial(&mut volume, 0, 32).unwrap().bricks_read, 1);
+    assert_eq!(slab_mip_axial(&volume, 0, 32).unwrap().bricks_read, 1);
     assert_eq!(
-        slab_mip_axial(&mut volume, 31, 2).unwrap_err().code,
+        slab_mip_axial(&volume, 31, 2).unwrap_err().code,
         "brick_integrity"
     );
-    assert_eq!(
-        overview_4x(&mut volume).unwrap_err().code,
-        "brick_integrity"
-    );
+    assert_eq!(overview_4x(&volume).unwrap_err().code, "brick_integrity");
 }
 
 // Moonshot 3 LPS fixture, expressed independently in increasing RAS coordinates.
@@ -211,7 +208,7 @@ fn ramp([x, y, z]: [usize; 3]) -> f32 {
     ((z * N + N - 1 - y) * N + N - 1 - x) as f32 - 8_388_608.
 }
 
-fn measure_slabs(volume: &mut BrickVolume) {
+fn measure_slabs(volume: &BrickVolume) {
     // Eight aligned starts and eight distinct starts crossing an interior boundary.
     let starts = [
         0, 25, 128, 153, 64, 89, 192, 217, 32, 57, 160, 185, 96, 121, 224, 23,
@@ -252,7 +249,7 @@ fn measure_slabs(volume: &mut BrickVolume) {
         .all(|samples| samples[15] < Duration::from_millis(15)));
 }
 
-fn measure_overview(volume: &mut BrickVolume) {
+fn measure_overview(volume: &BrickVolume) {
     let begin = Instant::now();
     let overview = overview_4x(volume).unwrap();
     let build = begin.elapsed();
@@ -300,12 +297,12 @@ fn benchmark_64_mib() {
         };
         #[cfg(target_os = "linux")]
         let baseline = proc_kib("VmRSS:");
-        let mut volume =
+        let volume =
             BrickVolume::open(&store, PROJECT, &blob, &root.join("bricks"), &receipt).unwrap();
         let phase = std::env::var(PHASE).unwrap();
         match phase.as_str() {
-            "slabs" => measure_slabs(&mut volume),
-            "overview" => measure_overview(&mut volume),
+            "slabs" => measure_slabs(&volume),
+            "overview" => measure_overview(&volume),
             _ => panic!("unknown phase {phase}"),
         }
         #[cfg(target_os = "linux")]

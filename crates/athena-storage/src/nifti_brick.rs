@@ -847,19 +847,19 @@ impl BrickVolume {
     }
 
     /// R across, A down, index toward S.
-    pub fn slice_axial(&mut self, z: usize) -> Result<Slice> {
+    pub fn slice_axial(&self, z: usize) -> Result<Slice> {
         self.slice([0, 1, 2], z)
     }
     /// R across, S down, index toward A.
-    pub fn slice_coronal(&mut self, y: usize) -> Result<Slice> {
+    pub fn slice_coronal(&self, y: usize) -> Result<Slice> {
         self.slice([0, 2, 1], y)
     }
     /// A across, S down, index toward R.
-    pub fn slice_sagittal(&mut self, x: usize) -> Result<Slice> {
+    pub fn slice_sagittal(&self, x: usize) -> Result<Slice> {
         self.slice([1, 2, 0], x)
     }
 
-    fn slice(&mut self, axes: [usize; 3], index: usize) -> Result<Slice> {
+    fn slice(&self, axes: [usize; 3], index: usize) -> Result<Slice> {
         let h = &self.header;
         let [u, v, fixed] = h.storage_axes(axes);
         if index >= h.dims[fixed] {
