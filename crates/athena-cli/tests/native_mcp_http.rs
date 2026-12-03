@@ -40,12 +40,10 @@ impl Fixture {
             let state = Arc::clone(&state);
             let stop = Arc::clone(&stop);
             move || {
+                let mut stalled_call = None;
                 while !stop.load(Ordering::Acquire) {
                     match listener.accept() {
-                        Ok((socket, _)) => {
-                            let state = Arc::clone(&state);
-                            thread::spawn(move || exchange(socket, &state));
-                        }
+                        Ok((socket, _)) => exchange(socket, &state, &mut stalled_call),
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(2))
                         }
@@ -74,13 +72,17 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        self.worker.take().unwrap().join().unwrap();
+        let worker = self.worker.take().unwrap().join();
+        assert!(worker.is_ok() || thread::panicking(), "MCP fixture failed");
     }
 }
 
-fn exchange(mut socket: TcpStream, server: &ServerState) {
+fn exchange(
+    mut socket: TcpStream,
+    server: &ServerState,
+    stalled_call: &mut Option<(Value, TcpStream)>,
+) {
     // Accepted sockets can inherit the listener's nonblocking mode on BSD.
-    // Each connection has its own worker and a bounded blocking read.
     socket.set_nonblocking(false).unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(2)))
@@ -141,7 +143,9 @@ fn exchange(mut socket: TcpStream, server: &ServerState) {
         "notifications/initialized" | "notifications/cancelled" => {
             assert!(id.is_null());
             if method == "notifications/cancelled" {
-                assert_eq!(body["params"]["requestId"], 4);
+                let (request_id, _socket) = stalled_call.take().expect("no stalled tool call");
+                assert_eq!(request_id, 4);
+                assert_eq!(body["params"]["requestId"], request_id);
             }
             return respond(&mut socket, "202 Accepted", "", "");
         }
@@ -164,7 +168,8 @@ fn exchange(mut socket: TcpStream, server: &ServerState) {
             assert_eq!(body["params"]["name"], "double");
             assert_eq!(body["params"]["arguments"], json!({"value":7}));
             if server.stall.load(Ordering::Acquire) {
-                thread::sleep(Duration::from_millis(950));
+                // Keep the call pending while the listener receives cancellation and DELETE.
+                assert!(stalled_call.replace((id, socket)).is_none());
                 return;
             }
             if server.oversized.load(Ordering::Acquire) {
@@ -385,34 +390,6 @@ fn mcp_cli_pins_tools_and_audits_real_sessions() {
         1
     );
 
-    fixture.state.stall.store(true, Ordering::Release);
-    let timed_out = failed(
-        invoke(
-            "study",
-            "double",
-            new_pin,
-            r#"{"value":7}"#,
-            &["--timeout-ms", "500"],
-        ),
-        "mcp_timeout",
-    );
-    let call = timed_out["message"]
-        .as_str()
-        .unwrap()
-        .split_whitespace()
-        .last()
-        .unwrap()
-        .trim_end_matches('.');
-    let audit = output(cli(&db, "study", "audit", &["--call", call], ""));
-    assert_eq!(audit["audit"]["status"], "outcome_unknown");
-    assert_eq!(audit["outcome"]["errorCode"], "mcp_timeout");
-    assert_eq!(audit["outcome"]["sessionTermination"], "terminated");
-    assert!(fixture.observed().ends_with(&[
-        "tools/call".into(),
-        "notifications/cancelled".into(),
-        "DELETE".into()
-    ]));
-    fixture.state.stall.store(false, Ordering::Release);
     fixture.state.oversized.store(true, Ordering::Release);
     failed(
         invoke("study", "double", new_pin, r#"{"value":7}"#, &[]),
@@ -424,7 +401,86 @@ fn mcp_cli_pins_tools_and_audits_real_sessions() {
             .unwrap()
             .editions
             .len(),
-        3
+        2
+    );
+}
+
+#[test]
+fn mcp_cli_notifies_and_audits_a_timed_out_tool_call() {
+    let fixture = Fixture::spawn();
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("private/mcp.sqlite");
+    let store = DesktopStore::open(&db, None).unwrap();
+    store.create_project("study", "Study").unwrap();
+    let registered = output(cli(
+        &db,
+        "study",
+        "register",
+        &[
+            "--id",
+            "fixture",
+            "--url",
+            &fixture.endpoint(),
+            "--tool",
+            "double",
+            "--approve",
+        ],
+        "",
+    ));
+    let pin = registered["registration"]["sha256"].as_str().unwrap();
+
+    let before_call = fixture.observed().len();
+    fixture.state.stall.store(true, Ordering::Release);
+    let result = cli(
+        &db,
+        "study",
+        "call",
+        &[
+            "--id",
+            "fixture",
+            "--pin",
+            pin,
+            "--tool",
+            "double",
+            "--approve",
+            "--timeout-ms",
+            "3000",
+        ],
+        r#"{"value":7}"#,
+    );
+    assert_eq!(
+        fixture.observed()[before_call..],
+        [
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "tools/list",
+            "tools/call",
+            "notifications/cancelled",
+            "DELETE",
+        ],
+        "timeout command stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let timed_out = failed(result, "mcp_timeout");
+    let call = timed_out["message"]
+        .as_str()
+        .unwrap()
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .trim_end_matches('.');
+    let audit = output(cli(&db, "study", "audit", &["--call", call], ""));
+    assert_eq!(audit["audit"]["status"], "outcome_unknown");
+    assert_eq!(audit["outcome"]["errorCode"], "mcp_timeout");
+    assert_eq!(audit["outcome"]["sessionTermination"], "terminated");
+    assert_eq!(
+        store
+            .publications_page("study", None)
+            .unwrap()
+            .editions
+            .len(),
+        1
     );
 }
 
