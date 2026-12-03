@@ -849,7 +849,7 @@ pub(crate) async fn native_notebook_publish_artifact(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
     #[cfg(unix)]
@@ -1521,7 +1521,7 @@ df"#,
 
     // Link the real service to the Node DOM test without registering a production
     // IPC command or requiring a graphical Tauri window on the test runner.
-    fn renderer_request(s: &NotebookService, msg: &Value) -> Result<Value> {
+    pub(in crate::native) fn renderer_request(s: &NotebookService, msg: &Value) -> Result<Value> {
         fn arg<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
             serde_json::from_value(v.clone())
                 .map_err(|_| invalid("Invalid renderer test argument."))

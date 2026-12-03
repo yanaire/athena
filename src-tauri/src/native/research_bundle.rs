@@ -1091,6 +1091,9 @@ pub(crate) async fn native_bundle_verify_reproduction(
     .await
 }
 
+#[cfg(all(test, unix))]
+mod emg_acceptance;
+
 #[cfg(test)]
 mod tests {
     use super::*;
