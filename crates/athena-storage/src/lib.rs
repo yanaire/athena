@@ -20,6 +20,7 @@ pub mod nifti_mpr;
 pub mod providers;
 pub mod publication;
 pub mod reminder;
+pub mod research_bundle;
 pub mod signal_tile;
 
 pub use blob_store::{BlobRef, ScientificBlobStore, StoreQuota};
