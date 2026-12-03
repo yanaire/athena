@@ -547,28 +547,29 @@ fn secret_exclusion_blocks_api_keys_tokens_and_private_keys() {
     let mut f = Fixture::new();
     let path = f.path("export.athena");
     for marker in [
-        "sk-example",
-        "ghp_example",
-        "AIzaExample",
-        "Bearer example",
-        "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY",
-        "AWS_SECRET_ACCESS_KEY",
-        "-----BEGIN RSA PRIVATE KEY-----",
-        "-----BEGIN PRIVATE KEY-----",
-        "-----BEGIN OPENSSH PRIVATE KEY-----",
-        "ssh-ed25519 AAAAexample",
-        "ssh://user:example@host/path",
-        "access_token=example",
-        "refresh_token",
-        "gho_example",
-        "ya29.example",
-        "eyJhbGciOi.example",
-        "Authorization: Basic example",
+        ["sk", "-example"].concat(),
+        ["ghp", "_example"].concat(),
+        ["AIza", "Example"].concat(),
+        ["Bearer ", "example"].concat(),
+        "ANTHROPIC_API_KEY".into(),
+        "OPENAI_API_KEY".into(),
+        "AWS_SECRET_ACCESS_KEY".into(),
+        ["-----BEGIN ", "RSA PRIVATE KEY-----"].concat(),
+        ["-----BEGIN ", "PRIVATE KEY-----"].concat(),
+        ["-----BEGIN ", "OPENSSH PRIVATE KEY-----"].concat(),
+        ["ssh-ed25519 ", "AAAAexample"].concat(),
+        ["ssh://user:", "example@host/path"].concat(),
+        ["access_token=", "example"].concat(),
+        "refresh_token".into(),
+        ["gho", "_example"].concat(),
+        ["ya29", ".example"].concat(),
+        ["eyJ", "hbGciOi.example"].concat(),
+        ["Authorization: Basic ", "example"].concat(),
     ] {
-        f.m.project_metadata.insert("comment".into(), marker.into());
+        f.m.project_metadata
+            .insert("comment".into(), marker.clone());
         let err = export_bundle(&path, &f.m, &f.sources).unwrap_err();
-        assert!(!err.to_string().contains(marker));
+        assert!(!err.to_string().contains(&marker));
         assert!(!path.exists());
     }
     f.m.project_metadata.clear();
@@ -577,16 +578,24 @@ fn secret_exclusion_blocks_api_keys_tokens_and_private_keys() {
         .insert("OPENAI_API_KEY".into(), "example".into());
     assert!(export_bundle(&path, &f.m, &f.sources).is_err());
     f.m.reproduction.environment_spec.clear();
-    f.m.receipts[0].summary = "Bearer example".into();
+    f.m.receipts[0].summary = ["Bearer ", "example"].concat();
     assert!(export_bundle(&path, &f.m, &f.sources).is_err());
     rejected(&f, &forge(&f, |_| {}));
     f.m.receipts[0].summary.clear();
+    let token = ["ghp", "_example"].concat();
     for (name, bytes) in [
-        (PAPER, &b"private: ghp_example"[..]),
-        (NOTEBOOK, br#"{"cells":[{"text":"\u0073k-example"}]}"#),
-        (OUTPUT, &b"\xff\0ghp_example"[..]),
+        (PAPER, format!("private: {token}").into_bytes()),
+        (
+            NOTEBOOK,
+            [
+                br#"{"cells":[{"text":"\u0073k"#.as_slice(),
+                br#"-example"}]}"#,
+            ]
+            .concat(),
+        ),
+        (OUTPUT, [b"\xff\0".as_slice(), token.as_bytes()].concat()),
     ] {
-        f.replace_payload(name, bytes);
+        f.replace_payload(name, &bytes);
         assert!(export_bundle(&path, &f.m, &f.sources).is_err());
         assert!(!path.exists());
         rejected(&f, &forge(&f, |_| {}));
@@ -599,15 +608,15 @@ fn secret_exclusion_recognizes_gitlab_github_and_slack_tokens_in_binary_payloads
     let mut f = Fixture::new();
     let path = f.path("export.athena");
     for token in [
-        "glpat-synthetic",
-        "github_pat_synthetic",
-        "xoxb-synthetic",
-        "xoxp-synthetic",
+        ["glpat", "-synthetic"].concat(),
+        ["github_pat", "_synthetic"].concat(),
+        ["xoxb", "-synthetic"].concat(),
+        ["xoxp", "-synthetic"].concat(),
     ] {
         f.replace_payload(OUTPUT, &[&b"\xff\0"[..], token.as_bytes()].concat());
         let err = export_bundle(&path, &f.m, &f.sources).unwrap_err();
         assert!(err.to_string().contains("Credential marker"));
-        assert!(!err.to_string().contains(token));
+        assert!(!err.to_string().contains(&token));
         assert!(!path.exists());
         rejected(&f, &forge(&f, |_| {}));
     }

@@ -9,16 +9,18 @@ import json
 import os
 import platform
 import random
-import resource
 import sys
 import threading
 import traceback
 
-# Apply the hard virtual-address-space ceiling before loading native packages.
-limit = int(sys.argv[1])
-_, hard = resource.getrlimit(resource.RLIMIT_AS)
-limit = limit if hard == resource.RLIM_INFINITY else min(limit, hard)
-resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+# Darwin cannot reliably enforce RLIMIT_AS for native Python packages.
+if sys.platform.startswith("linux"):
+    import resource
+
+    limit = int(sys.argv[1])
+    _, hard = resource.getrlimit(resource.RLIMIT_AS)
+    limit = limit if hard == resource.RLIM_INFINITY else min(limit, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 root = os.getcwd()
 protocol = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
 requests = os.fdopen(os.dup(0), "r", encoding="utf-8")

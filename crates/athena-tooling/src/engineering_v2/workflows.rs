@@ -53,7 +53,8 @@ impl Workflow {
         }
     }
 
-    pub(super) fn tools(&self) -> &'static [&'static str] {
+    /// System interpreter, packages and solver binaries required by this workflow.
+    pub fn required_tools(&self) -> &'static [&'static str] {
         match self {
             Self::Circuit(_) => &["ngspice", "python3", "numpy", "matplotlib"],
             Self::Biomedical(_) => &["python3", "numpy", "scipy", "matplotlib"],

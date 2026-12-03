@@ -9,18 +9,24 @@ use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     env, fs,
-    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Child,
     sync::{
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender},
         Arc, Mutex,
     },
-    thread,
     time::{Duration, Instant},
+};
+#[cfg(unix)]
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    process::{Command, Stdio},
+    sync::mpsc,
+    thread,
 };
 use tokio_util::sync::CancellationToken;
 
+#[cfg(unix)]
 const WORKER: &str = include_str!("python_worker.py");
 pub const MEMORY_LIMIT_BYTES: u64 = 1024 * 1024 * 1024;
 pub const OUTPUT_LIMIT_BYTES: usize = 2 * 1024 * 1024;

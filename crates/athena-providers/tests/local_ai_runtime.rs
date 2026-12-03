@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+#[cfg(unix)]
 use athena_core::v040::PermissionGrant;
 use athena_providers::{local_runtime::*, ConfiguredProvider, ProviderKind};
 use serde_json::{json, Value};
@@ -522,6 +523,7 @@ fn lifecycle_requires_exact_registered_action_and_reaps_after_stop_and_drop() {
     assert!(rt.start(&spec, &modified).is_err());
     assert!(rt.start(&spec, &stop).is_err());
     let pid = rt.start(&spec, &start).unwrap();
+    assert!(pid > 0);
     assert_eq!(rt.state(), LoadState::Loading);
     assert!(rt.stop(&start).is_err());
     rt.stop(&stop).unwrap();
@@ -532,6 +534,7 @@ fn lifecycle_requires_exact_registered_action_and_reaps_after_stop_and_drop() {
     start.grant_id = "next-start".into();
     rt.register_grant(start.clone()).unwrap();
     let pid = rt.start(&spec, &start).unwrap();
+    assert!(pid > 0);
     drop(rt);
     #[cfg(target_os = "linux")]
     assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());

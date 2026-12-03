@@ -566,11 +566,11 @@ impl EngineeringV2Runner {
             job.capabilities = probe(
                 &job.context,
                 work.path(),
-                flow.tools(),
+                flow.required_tools(),
                 matches!(flow, Workflow::Cad(_)),
             )
             .await?;
-            for name in flow.tools() {
+            for name in flow.required_tools() {
                 job.program(name)?;
             }
             let evidence = solve(&mut job, work.path(), flow).await?;

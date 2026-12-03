@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { createHash } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -59,21 +59,70 @@ function fixture(t, cells, kernel = {}) {
   return { doc, panel, button, shell, window, handle, ready: shell.whenReady(tab) };
 }
 
-test('workspace mounts Markdown and Code, streams live Python, renders Agg PNG and DataFrame, runs all and restarts', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-notebook-ui-'));
-  const child = spawn('/usr/bin/python3', ['-s', '-P', '-B', '-u', worker, String(1024**3), '1729'], {
-    cwd: root, env: { PATH: '/usr/bin:/bin', MPLBACKEND: 'Agg', MPLCONFIGDIR: root, HOME: root, OPENBLAS_NUM_THREADS: '1' },
-    stdio: ['pipe', 'pipe', 'inherit']
+function findPython(root, env) {
+  const candidates = new Set([process.env.PYTHON3, '/usr/bin/python3', 'python3'].filter(Boolean));
+  for (const candidate of candidates) {
+    // Resolve PATH in the caller's environment, including an activated virtualenv.
+    const probe = spawnSync(candidate, ['-s', '-P', '-B', '-c',
+      'import matplotlib, pandas, sys; print(sys.executable)'], {
+      cwd: root, env, encoding: 'utf8', timeout: 15000,
+    });
+    if (probe.status === 0) return probe.stdout.trim();
+  }
+}
+
+async function liveFrames(t, python, root, env) {
+  const child = spawn(python, ['-s', '-P', '-B', '-u', worker, String(1024**3), '1729'], {
+    cwd: root, env, stdio: ['pipe', 'pipe', 'inherit']
   });
-  const exited = new Promise(resolve => child.once('exit', resolve));
-  t.after(async () => { child.kill('SIGKILL'); await exited; fs.rmSync(root, { recursive: true, force: true }); });
+  const closed = new Promise(resolve => child.once('close', resolve));
+  t.after(async () => { child.kill(); await closed; });
+  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   async function frame() {
     const line = await lines.next();
-    assert.equal(line.done, false);
+    assert.equal(line.done, false, 'Python worker exited before sending a frame');
     return JSON.parse(line.value);
   }
   assert.equal((await frame()).event, 'ready');
+  return async function* (cell) {
+    child.stdin.write(JSON.stringify({ op: 'execute', source: cell.source }) + '\n');
+    for (;;) {
+      const next = await frame();
+      yield next;
+      if (next.event === 'done') return;
+    }
+  };
+}
+
+function fixtureFrames(streamObserved) {
+  // A 14x14 Agg rendering of the same two-point line, with PNG metadata stripped.
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAA4AAAAOCAYAAAAfSC3RAAAACXBIWXMAAAsTAAALEwEAmpwYAAAAYklEQVR4nJ3LORWAMBBAwUUSdrCAC2zQIwIBSYeCxEHQ8Ol4HDl2M/0MAGLg4ynzdohg4EJiXHZcSKjjMwG6+E2qmEvNWErVWEvF2ErZqEm/qE2vaEl3tCYA6UkAMq3enAAuLCm+3DnW/JsAAAAASUVORK5CYII=';
+  let count = 0;
+  return async function* (cell) {
+    if (cell.cell_id === 'plot') {
+      yield { event: 'stream', stream: 'stdout', text: 'drawing now\n' };
+      await streamObserved;
+      yield { event: 'png', data: png };
+    } else {
+      assert.equal(cell.cell_id, 'group');
+      yield { event: 'table', table: { columns: ['mean'], index: ['trial A'], data: [[2.5]] } };
+    }
+    yield { event: 'done', execution_count: ++count };
+  };
+}
+
+test('workspace mounts Markdown and Code, streams output, renders Agg PNG and DataFrame, runs all and restarts', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-notebook-ui-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = { PATH: process.env.PATH, MPLBACKEND: 'Agg', MPLCONFIGDIR: root, HOME: root,
+    OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1' };
+  if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
+  const python = findPython(root, env);
+  let streamObserved;
+  const observed = new Promise(resolve => { streamObserved = resolve; });
+  const frames = python ? await liveFrames(t, python, root, env) : fixtureFrames(observed);
+  t.diagnostic(python ? 'Live Python worker: ' + python : 'Deterministic notebook fixture');
   let doc, runs = [], restarts = 0;
   const kernel = {
     async executeCell(req, onText) {
@@ -81,10 +130,8 @@ test('workspace mounts Markdown and Code, streams live Python, renders Agg PNG a
       assert.equal(req.version, doc.version);
       const c = doc.cells.find(c => c.cell_id === req.cellId);
       runs.push(c.cell_id);
-      child.stdin.write(JSON.stringify({ op: 'execute', source: c.source }) + '\n');
       const outputs = [];
-      for (;;) {
-        const f = await frame();
+      for await (const f of frames(c)) {
         switch (f.event) {
           case 'stream':
             onText(f.stream, f.text);
@@ -102,6 +149,7 @@ test('workspace mounts Markdown and Code, streams live Python, renders Agg PNG a
           default: assert.fail(JSON.stringify(f));
         }
       }
+      assert.fail('Missing execution count');
     },
     restart(req) { assert.equal(req.projectId, 'lab'); restarts++; }
   };
@@ -118,9 +166,12 @@ test('workspace mounts Markdown and Code, streams live Python, renders Agg PNG a
   f.button('Run Cell').click();
   await until(() => f.panel.querySelector('[data-stream=stdout]')?.textContent.includes('drawing now'));
   assert.equal(f.button('Run All').disabled, true);
+  streamObserved();
   await until(() => f.panel.querySelector('img'));
   const image = f.panel.querySelector('img');
-  assert.equal(image.dataset.sha256, sha(Buffer.from(image.src.split(',')[1], 'base64')));
+  const bytes = Buffer.from(image.src.split(',')[1], 'base64');
+  assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(image.dataset.sha256, sha(bytes));
   f.button('Run All').click();
   await until(() => f.panel.querySelector('table'));
   assert.deepEqual(runs, ['plot', 'plot', 'group']);

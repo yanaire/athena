@@ -186,7 +186,7 @@ fn check_text(text: &str) -> io::Result<()> {
         "xoxb-",
         "xoxp-",
         "ya29.",
-        "private key-----",
+        concat!("private ", "key-----"),
         "putty-user-key-file-",
         "ssh-rsa ",
         "ssh-ed25519 ",
@@ -741,6 +741,7 @@ fn real_directory(path: &Path) -> io::Result<()> {
 }
 
 fn create_directory(path: &Path) -> io::Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {

@@ -10,7 +10,7 @@ Choose the execution path according to who supplied the code and what it may acc
 | Local Python | `PythonKernelSession::start` accepts a `KernelRef` with `KernelRuntimeKind::LocalPython`, language `python`, and an absolute interpreter path. Use this path for trusted code. | A persistent POSIX process starts in the project directory. Cells can import native packages, open files, start processes and use the network with the host account's permissions. |
 | Jupyter | `KernelRuntimeKind::Jupyter` identifies a kernel whose operator controls its execution environment. A local Jupyter kernel shares the host-code trust boundary. | This module provides Jupyter file interchange. Its live execution transport implements `LocalPython` only. |
 
-The local worker starts with a cleared environment, a temporary home and Matplotlib cache, the Agg backend, and one BLAS/OpenMP thread. Rust bounds source to 256 KiB, protocol output to 2 MiB per execution and the caller's deadline to one hour. The worker caps its virtual address space at 1 GiB or the inherited hard limit, whichever is lower. These controls bound resource use. Filesystem and network access still follow host permissions.
+The local worker starts with a cleared environment, a temporary home and Matplotlib cache, the Agg backend, and one BLAS/OpenMP thread. Rust bounds source to 256 KiB, protocol output to 2 MiB per execution and the caller's deadline to one hour. On Linux the worker caps its virtual address space at 1 GiB or the inherited hard limit, whichever is lower. These controls bound resource use. Filesystem and network access still follow host permissions.
 
 ## From cell to saved notebook
 

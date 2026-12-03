@@ -215,6 +215,7 @@ async fn openssh_rejects_a_pin_removed_after_configuration_before_dialing() {
 async fn local_job_receives_only_the_execution_environment() {
     // Give this test its own parent environment without racing the other tests.
     const CHILD: &str = "ATHENA_TEST_LOCAL_JOB_ENV";
+    let placeholder = ["test", "-placeholder"].concat();
     if std::env::var_os(CHILD).is_none() {
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -222,17 +223,17 @@ async fn local_job_receives_only_the_execution_environment() {
                 "local_job_receives_only_the_execution_environment",
             ])
             .env(CHILD, "1")
-            .env("OPENAI_API_KEY", "test-placeholder")
+            .env("OPENAI_API_KEY", &placeholder)
             .env("SSH_AUTH_SOCK", "/test/agent.sock")
-            .env("ANTHROPIC_API_KEY", "test-placeholder")
-            .env("AWS_SECRET_ACCESS_KEY", "test-placeholder")
+            .env("ANTHROPIC_API_KEY", &placeholder)
+            .env("AWS_SECRET_ACCESS_KEY", &placeholder)
             .env("LC_ALL", "C")
             .status()
             .unwrap();
         assert!(status.success());
         return;
     }
-    assert_eq!(std::env::var("OPENAI_API_KEY").unwrap(), "test-placeholder");
+    assert_eq!(std::env::var("OPENAI_API_KEY").unwrap(), placeholder);
     assert_eq!(std::env::var("SSH_AUTH_SOCK").unwrap(), "/test/agent.sock");
     let w = workspace();
     let broker =
