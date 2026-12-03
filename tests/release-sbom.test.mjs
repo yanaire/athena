@@ -4,6 +4,7 @@ import test from 'node:test';
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const json = path => JSON.parse(read(path));
+const releaseVersion = '0.3.0';
 const lockfiles = ['Cargo.lock', 'src-tauri/Cargo.lock', 'sandbox/Cargo.lock'];
 const registry = 'registry+https://github.com/rust-lang/crates.io-index';
 const parseLock = path => new Map(read(path).split(/^\[\[package\]\]\s*$/m).slice(1).flatMap(block => {
@@ -18,7 +19,7 @@ const hash = (component, alg) => component.hashes?.find(entry => entry.alg === a
 const distribution = component => component.externalReferences?.find(entry => entry.type === 'distribution')?.url;
 const wholeName = component => component.group ? `${component.group}/${component.name}` : component.name;
 const forbidden = /^(?:@earendil-works\/pi-.*|@silvia-odwyer\/photon-node|proxy-agent-negotiate|athena-node|glib)$/i;
-const copyleft = /(?:^|[^\w.+:-])(?:A?GPL-[\w.+-]+)/i;
+const copyleft = /(?:^|[^\w.+:-])[AL]?GPL-[\w.+-]+/i;
 const noticeRows = [...read('THIRD_PARTY_NOTICES.md').matchAll(
   /^\| `([a-z-]+)` \| `([^\x60]+)` \| `([0-9a-f]{64})` \| \[Download\]\(([^)]+)\) \|$/gm,
 )].map(([, name, version, checksum, url]) => [`pkg:cargo/${name}@${version}`, { checksum, url }]);
@@ -36,7 +37,7 @@ const wasmPins = new Map([
 
 for (const [target, expectedCrates] of [['aarch64-apple-darwin', 403], ['x86_64-pc-windows-msvc', 404]]) {
   test(`${target} release SBOM is structurally valid and matches locked source evidence`, () => {
-    const bom = json(`docs/release/sbom/athena-0.2.0-${target}.cdx.json`);
+    const bom = json(`docs/release/sbom/athena-${releaseVersion}-${target}.cdx.json`);
     assert.equal(bom.bomFormat, 'CycloneDX');
     assert.equal(bom.specVersion, '1.5');
     assert.equal(bom.version, 1);
@@ -44,7 +45,7 @@ for (const [target, expectedCrates] of [['aarch64-apple-darwin', 403], ['x86_64-
     assert.equal(bom.serialNumber, undefined);
     assert.equal(bom.metadata.component.type, 'application');
     assert.equal(bom.metadata.component.name, 'Athena');
-    assert.equal(bom.metadata.component.version, '0.2.0');
+    assert.equal(bom.metadata.component.version, releaseVersion);
     assert.deepEqual(bom.metadata.component.licenses, [{ expression: 'Apache-2.0' }]);
 
     const metadata = props(bom.metadata);
@@ -88,7 +89,7 @@ for (const [target, expectedCrates] of [['aarch64-apple-darwin', 403], ['x86_64-
     assert.ok(!bom.components.some(component => component.name === 'athena-cli'));
     const byName = new Map(bom.components.map(component => [wholeName(component), component]));
     for (const [name, version, expression] of [
-      ['athena-desktop', '0.2.0', 'Apache-2.0'],
+      ['athena-desktop', releaseVersion, 'Apache-2.0'],
       ['athena-sandbox', '0.0.1', 'Apache-2.0'],
       ['wasmtime', '51.0.0', 'Apache-2.0 WITH LLVM-exception'],
       ['CPython WASI', '3.15.2', 'PSF-2.0 AND Python-2.0'],
@@ -96,7 +97,7 @@ for (const [target, expectedCrates] of [['aarch64-apple-darwin', 403], ['x86_64-
       ['pdfjs-dist', '6.5.438', 'Apache-2.0'],
       ['Lucide', '1.8.0', 'ISC'],
       ['Feather', undefined, 'MIT'],
-      ['@yanaire/athena', '0.2.0', 'Apache-2.0'],
+      ['@yanaire/athena', releaseVersion, 'Apache-2.0'],
     ]) {
       const component = byName.get(name);
       assert.equal(component?.version, version, name);

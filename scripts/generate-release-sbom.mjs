@@ -294,7 +294,7 @@ function summarize(app, components) {
     const [{ expression }] = component.licenses;
     assert.ok(expression, `Missing license for ${component.name}`);
     const tokens = spdxTokens(expression);
-    assert.ok(!tokens.some(token => /^(?:AGPL|GPL)-/i.test(token)), `Forbidden license for ${component.name}: ${expression}`);
+    assert.ok(!tokens.some(token => /^[AL]?GPL-/i.test(token)), `Forbidden license for ${component.name}: ${expression}`);
     if (tokens.includes('MPL-2.0')) {
       assert.equal(component.purl, cargoPurl(component), `Missing MPL-2.0 Cargo purl for ${component.name}`);
       assert.deepEqual(component.externalReferences, distribution(cargoArchive(component)),
