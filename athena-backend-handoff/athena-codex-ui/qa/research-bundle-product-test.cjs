@@ -28,7 +28,7 @@ function preview(projectId, targetProjectId, datasets, importing = false) {
   return { projectId, targetProjectId, bundleSha256: importing ? sha : null,
     artifactCount: 1, notebookCount: 0, receiptCount: 0,
     totalBytes: 2 + 4 * datasets.filter(d => d.policy.mode === embedded.mode).length,
-    licenses: [...new Set(datasets.map(d => d.license))], datasets, inheritedPolicies: {},
+    licenses: [...new Set(datasets.map(d => d.license))], datasets, inheritedPolicies: {}, expectedMetrics: {},
     redistributionLicenses: ['CC0-1.0'], entries,
     datasetAccess: Object.fromEntries(datasets.map(d => ['datasets/' + d.datasetId,
       d.policy.mode === embedded.mode ? 'archive_only' : 'external_reference'])),
@@ -113,9 +113,19 @@ test('export requires a reviewed license policy for each immutable dataset editi
   mode.onchange();
   assert.ok(d.button('export').disabled);
   const datasets = [allowed, restricted];
-  d.expect('export_preview', { options: { datasets } }, preview(active, active, datasets));
+  const expected = d.panel().querySelector('textarea');
+  const expectedMetrics = { sum: 21 };
+  expected.value = JSON.stringify(expectedMetrics);
+  expected.oninput();
+  const options = { datasets, expectedMetrics };
+  d.expect('export_preview', { options }, { ...preview(active, active, datasets), expectedMetrics });
   await d.act('export-preview');
-  d.expect('export', { options: { datasets } }, { projectId: active, path: 'bundles/project-unique.athena' });
+  assert.match(d.panel().textContent, /Expected metric sum · 21/);
+  expected.oninput();
+  assert.ok(d.button('export').disabled);
+  d.expect('export_preview', { options }, { ...preview(active, active, datasets), expectedMetrics });
+  await d.act('export-preview');
+  d.expect('export', { options }, { projectId: active, path: 'bundles/project-unique.athena' });
   await d.act('export');
   assert.match(d.status(), /bundles\/project-unique\.athena/);
 });
@@ -186,7 +196,7 @@ test('fresh project restores a dataset and compares a separately published editi
   assert.equal(d.bridge.project.projectId, target);
   assert.ok(!d.panel().textContent.includes(sha));
   const metrics = { sum: 21 };
-  d.panel().querySelector('textarea').value = JSON.stringify(metrics);
+  d.panel().querySelectorAll('textarea')[1].value = JSON.stringify(metrics);
   const expectedArtifacts = { 'results/sum': d.imported.entries['results/sum'].artifact };
   const datasets = Object.fromEntries(Object.entries(d.imported.datasetAccess)
     .map(([entry, access]) => [entry, { access, artifact: d.imported.entries[entry].artifact }]));

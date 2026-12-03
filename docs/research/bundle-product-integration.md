@@ -20,6 +20,8 @@ This document describes how Athena's Reproducible Research Bundle format (`proje
 
 ## Rerun in the imported project
 
+Record the expected numerical values in **Expected metrics (JSON)** when previewing the export. The preview and sealed bundle include those expectations.
+
 1. Import the approved bundle, open the imported project, and choose **Inspect imported inputs and outputs** in the Research Bundle panel.
 2. Use **Restore into dataset registry** for each embedded dataset you need. The archive stays intact, and a conflicting existing edition blocks restoration. Digest-only entries require separate acquisition. Older bundles without dataset format metadata restore the bytes and version with no recorded format.
 3. Run the analysis using the normal notebook or tool controls and publish each output under its original name. Enter the new publication edition numbers and any observed metrics. The comparison checks recorded digests and numerical tolerances. Every supplied publication must be a distinct edition newer than the imported history for its name. The comparison uses supplied observations and neither launches code nor attests how that code ran.

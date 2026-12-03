@@ -26,6 +26,13 @@
     return item;
   }
 
+  function readMetrics(text) {
+    const metrics = JSON.parse(text);
+    if (!metrics || typeof metrics !== 'object' || Array.isArray(metrics) ||
+        !Object.values(metrics).every(Number.isFinite)) throw new Error('Enter a JSON object of numeric metrics.');
+    return metrics;
+  }
+
   function mount(host, { projectId, signal, invoke, openImportedProject }) {
     const panel = element('details');
     panel.append(element('summary', 'Research bundle'));
@@ -88,6 +95,9 @@
       view.replaceChildren(element('p', p.targetProjectId + ' · ' + p.artifactCount + ' artifacts · ' +
         p.notebookCount + ' notebooks · ' + p.receiptCount + ' receipts · ' + p.totalBytes + ' embedded bytes'));
       if (importing) view.append(element('p', 'Bundle SHA-256 ' + p.bundleSha256));
+      for (const [name, value] of Object.entries(p.expectedMetrics)) {
+        view.append(element('p', 'Expected metric ' + name + ' · ' + value));
+      }
       const choices = [];
       for (const [path, { artifact: a, kind }] of rows) {
         const row = element('fieldset');
@@ -134,12 +144,20 @@
     }
 
     const exportView = element('section');
+    const expected = field(controls, 'Expected metrics (JSON)', element('textarea'));
+    expected.value = '{}';
+    expected.oninput = () => {
+      reviewedExport = null;
+      refresh();
+    };
     action('export-preview', 'Preview export', async () => {
       reviewedExport = null;
       const options = { datasets: readChoices.map(read => read()) };
+      const metrics = readMetrics(expected.value);
+      if (Object.keys(metrics).length) options.expectedMetrics = metrics;
       const p = await call('export_preview', { options });
       readChoices = showPreview(exportView, p, false);
-      reviewedExport = { datasets: readChoices.map(read => read()) };
+      reviewedExport = { ...options, datasets: readChoices.map(read => read()) };
     });
     controls.append(exportView);
     action('export', 'Export bundle', async () => {
@@ -184,10 +202,8 @@
     const datasetView = element('section');
     const editionInputs = new Map();
     const auditButton = action('audit', 'Inspect imported inputs and outputs', async () => {
-      const observed = JSON.parse(metrics.value);
-      if (!observed || typeof observed !== 'object' || Array.isArray(observed) ||
-          !Object.values(observed).every(Number.isFinite)) throw new Error('Enter a JSON object of numeric metrics.');
-      const editions = {};
+      const observed = readMetrics(metrics.value);
+      const editions = Object.create(null);
       for (const [path, input] of editionInputs) {
         if (input.value === '') continue;
         const version = Number(input.value);

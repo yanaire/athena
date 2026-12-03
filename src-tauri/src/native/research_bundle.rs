@@ -84,6 +84,7 @@ pub(crate) struct Preview {
     receipt_count: usize,
     total_bytes: u64,
     licenses: BTreeSet<String>,
+    expected_metrics: BTreeMap<String, f64>,
     datasets: Vec<DatasetChoice>,
     dataset_access: BTreeMap<String, DatasetAccess>,
     redistribution_licenses: &'static [&'static str],
@@ -157,6 +158,7 @@ impl Preview {
             receipt_count: m.receipts.len(),
             total_bytes: 0,
             licenses: BTreeSet::new(),
+            expected_metrics: m.expected_metrics,
             datasets: Vec::new(),
             dataset_access,
             redistribution_licenses: REDISTRIBUTION_LICENSES,
@@ -755,6 +757,9 @@ impl<'a> ResearchBundleService<'a> {
             })
             .ok_or_else(|| invalid("Select an embedded dataset from this bundle."))?
             .artifact;
+        if pin.project_id != project {
+            return Err(invalid("Archived dataset belongs to a different project."));
+        }
         let format: Option<DatasetFormat> = manifest
             .parameters
             .get(DATASET_FORMATS)
