@@ -270,6 +270,67 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  live-engineering:
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      github.head_ref == 'integration/athena-v0.4.0' ||
+      github.base_ref == 'integration/athena-v0.4.0'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    env:
+      ATHENA_REQUIRE_LIVE_SCIENCE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      TAURI_CONFIG: '{"build":{"frontendDist":"frontend"},"bundle":{"active":false,"externalBin":null,"resources":null}}'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+          cache: npm
+          cache-dependency-path: athena-backend-handoff/athena-codex-ui/qa/package-lock.json
+      - name: Provision the native solver dependencies
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup override set 1.99.1
+          sudo apt-get update
+          # The native launcher probes /usr/bin/python3 with -I. Use packages
+          # built for that interpreter from this Ubuntu release.
+          packages=(
+            bubblewrap ngspice python3 python3-numpy python3-scipy
+            python3-matplotlib python3-pandas python3-sklearn python3-sympy
+          )
+          sudo apt-get install -y --no-install-recommends "${packages[@]}" \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libseccomp2
+          npm ci --prefix athena-backend-handoff/athena-codex-ui/qa --ignore-scripts --no-audit --no-fund
+          git rev-parse HEAD HEAD^{tree}
+          uname -srvm
+          dpkg-query -W "${packages[@]}"
+          sha256sum /usr/bin/bwrap /usr/bin/ngspice /usr/bin/python3
+          /usr/bin/python3 -I - <<'PY'
+          import importlib, pathlib, sys
+          print(sys.executable, sys.version)
+          for name in ("numpy", "scipy", "matplotlib", "pandas", "sklearn", "sympy"):
+              module = importlib.import_module(name)
+              path = pathlib.Path(module.__file__).resolve()
+              assert path.is_relative_to("/usr/lib/python3/dist-packages"), (name, path)
+              print(name, module.__version__, path)
+          PY
+      - name: Require the native filesystem boundary
+        run: cargo test --locked -p athena-tooling --test engineering_isolation_negative filesystem_escape_is_denied -- --nocapture
+      - name: Execute and verify the native solvers
+        run: cargo test --locked -p athena-tooling --test engineering_automation_v2 -- --nocapture
+      - name: Verify published editions through the desktop Rust service
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --bin athena-desktop native::engineering_v2::tests -- --nocapture
+      - name: Run the Engineering renderer against the live Rust transport
+        env:
+          ATHENA_REQUIRE_RUST_QA_TRANSPORT: '1'
+        run: node --test athena-backend-handoff/athena-codex-ui/qa/engineering-agent-v2-test.cjs
+      - name: Record incomplete live acceptance
+        if: failure()
+        run: echo 'Live Engineering acceptance is pending. See the failed step for the runner or solver evidence.' >> "$GITHUB_STEP_SUMMARY"
+
   desktop-platform:
     name: desktop-${{ matrix.name }}
     runs-on: ${{ matrix.os }}

@@ -229,13 +229,8 @@ mod tests {
             }
         }
         println!(
-            "{} {} / editions {:?}",
-            objective.task.workflow().id(),
-            run.verification.metrics,
-            run.editions
-                .iter()
-                .map(|p| (&p.name, p.size))
-                .collect::<Vec<_>>()
+            "ENGINEERING_V2_LIVE {}",
+            serde_json::to_string(&run).unwrap()
         );
         Some(run)
     }
