@@ -56,6 +56,10 @@ pub struct PythonEnvironment {
 
 /// Probe both the system installation and the first executable python3 on PATH.
 pub fn discover_python_environments() -> Vec<PythonEnvironment> {
+    discover_python_environments_with_cancel(&CancellationToken::new())
+}
+
+fn discover_python_environments_with_cancel(cancel: &CancellationToken) -> Vec<PythonEnvironment> {
     let mut paths = vec![PathBuf::from("/usr/bin/python3")];
     if let Some(path) = env::var_os("PATH") {
         if let Some(p) = env::split_paths(&path)
@@ -79,6 +83,7 @@ pub fn discover_python_environments() -> Vec<PythonEnvironment> {
     let mut seen = HashSet::new();
     paths
         .into_iter()
+        .take_while(|_| !cancel.is_cancelled())
         .filter_map(|p| {
             // Keep virtual-environment symlinks; their parent determines sys.prefix.
             let p = p.parent()?.canonicalize().ok()?.join(p.file_name()?);
@@ -87,9 +92,7 @@ pub fn discover_python_environments() -> Vec<PythonEnvironment> {
             }
             let workspace = tempfile::tempdir().ok()?;
             let mut worker = Process::spawn(&p, workspace.path(), "probe").ok()?;
-            let env = worker
-                .ready(Instant::now() + START_TIMEOUT, &CancellationToken::new())
-                .ok()?;
+            let env = worker.ready(Instant::now() + START_TIMEOUT, cancel).ok()?;
             let path = p.to_str()?.to_owned();
             Some(PythonEnvironment {
                 kernel: KernelRef {
@@ -106,7 +109,11 @@ pub fn discover_python_environments() -> Vec<PythonEnvironment> {
 }
 
 pub fn discover_python_kernels() -> Vec<KernelRef> {
-    discover_python_environments()
+    discover_python_kernels_with_cancel(&CancellationToken::new())
+}
+
+pub fn discover_python_kernels_with_cancel(cancel: &CancellationToken) -> Vec<KernelRef> {
+    discover_python_environments_with_cancel(cancel)
         .into_iter()
         .map(|e| e.kernel)
         .collect()
@@ -285,6 +292,25 @@ impl PythonKernelSession {
         directory: &Path,
         seed: u32,
     ) -> Result<Self> {
+        Self::start_with_cancel(
+            kernel,
+            project_id,
+            directory,
+            seed,
+            &CancellationToken::new(),
+        )
+    }
+
+    pub fn start_with_cancel(
+        kernel: &KernelRef,
+        project_id: &str,
+        directory: &Path,
+        seed: u32,
+        cancel: &CancellationToken,
+    ) -> Result<Self> {
+        if cancel.is_cancelled() {
+            return Err(crate::cancelled());
+        }
         kernel.validate()?;
         if kernel.runtime_kind != KernelRuntimeKind::LocalPython
             || kernel.language != "python"
@@ -302,8 +328,7 @@ impl PythonKernelSession {
             .ok_or_else(|| invalid("Expected absolute interpreter path."))?;
         let directory = fs::canonicalize(directory).map_err(crate::io_error)?;
         let mut process = Process::spawn(&executable, &directory, &seed.to_string())?;
-        let environment =
-            process.ready(Instant::now() + START_TIMEOUT, &CancellationToken::new())?;
+        let environment = process.ready(Instant::now() + START_TIMEOUT, cancel)?;
         if kernel
             .version
             .as_ref()
@@ -341,10 +366,16 @@ impl PythonKernelSession {
         self.closed = true;
     }
     pub fn restart(&mut self) -> Result<()> {
+        self.restart_with_cancel(&CancellationToken::new())
+    }
+    pub fn restart_with_cancel(&mut self, cancel: &CancellationToken) -> Result<()> {
         self.process.take();
-        self.ensure_process(Instant::now() + START_TIMEOUT, &CancellationToken::new())
+        self.ensure_process(Instant::now() + START_TIMEOUT, cancel)
     }
     fn ensure_process(&mut self, deadline: Instant, cancel: &CancellationToken) -> Result<()> {
+        if cancel.is_cancelled() {
+            return Err(crate::cancelled());
+        }
         if self.closed {
             return Err(EngineError::new(
                 "kernel_closed",
@@ -361,14 +392,19 @@ impl PythonKernelSession {
     }
 
     pub fn inspect_variables(&mut self) -> Result<Vec<Variable>> {
+        self.inspect_variables_with_cancel(&CancellationToken::new())
+    }
+    pub fn inspect_variables_with_cancel(
+        &mut self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<Variable>> {
         let deadline = Instant::now() + Duration::from_secs(5);
-        let cancel = CancellationToken::new();
-        self.ensure_process(deadline, &cancel)?;
+        self.ensure_process(deadline, cancel)?;
         let p = self.process.as_ref().unwrap();
         let result = (|| {
             p.request(json!({"op":"inspect"}))?;
             let mut budget = OUTPUT_LIMIT_BYTES;
-            let mut frame = p.next(deadline, &cancel, &mut budget)?;
+            let mut frame = p.next(deadline, cancel, &mut budget)?;
             if frame["event"] != "variables" {
                 return Err(transport());
             }

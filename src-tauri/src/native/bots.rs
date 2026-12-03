@@ -426,12 +426,7 @@ pub(crate) async fn native_bot_open_session(
     bot_id: String,
     revision: i64,
 ) -> Result<super::Snapshot> {
-    let owner = host(&app)?;
-    let selection = owner.store.open_bot_session(
-        &project_id,
-        &bot_id,
-        revision,
-        &Uuid::new_v4().to_string(),
-    )?;
-    owner.snapshot(selection)
+    host(&app)?.change_selection(|store| {
+        store.open_bot_session(&project_id, &bot_id, revision, &Uuid::new_v4().to_string())
+    })
 }

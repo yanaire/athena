@@ -80,6 +80,7 @@ pub struct NativeHost {
     launcher: Result<ConfiguredProvider>,
     launcher_id: String,
     provider_edit: Mutex<()>,
+    notebook_kernels: notebook::ProjectKernels,
     activity: Mutex<Activity>,
     drained: Notify,
 }
@@ -253,6 +254,7 @@ impl NativeHost {
             launcher,
             launcher_id,
             provider_edit: Mutex::default(),
+            notebook_kernels: notebook::ProjectKernels::default(),
             windows_storage_helper: helper.clone(),
             store: DesktopStore::open(path, helper)?,
             migration_backups: path.with_file_name("migration-backups"),
@@ -276,6 +278,16 @@ impl NativeHost {
             }
         }
         Ok(native_snapshot(selection, provider_id, profile_id, ready))
+    }
+
+    fn change_selection(
+        &self,
+        change: impl FnOnce(&DesktopStore) -> Result<Selection>,
+    ) -> Result<Snapshot> {
+        let ((), selection) = self
+            .notebook_kernels
+            .change_selection(|| Ok(((), change(&self.store)?)))?;
+        self.snapshot(selection)
     }
 
     fn session_model(
@@ -785,20 +797,12 @@ pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
 
 #[tauri::command]
 pub async fn native_create_project(app: AppHandle, name: String) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .create_project(&Uuid::new_v4().to_string(), &name)
-        .and_then(|selection| owner.snapshot(selection))
+    host(&app)?.change_selection(|store| store.create_project(&Uuid::new_v4().to_string(), &name))
 }
 
 #[tauri::command]
 pub async fn native_select_project(app: AppHandle, project_id: String) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .select_project(&project_id)
-        .and_then(|selection| owner.snapshot(selection))
+    host(&app)?.change_selection(|store| store.select_project(&project_id))
 }
 
 #[tauri::command]
@@ -807,11 +811,9 @@ pub async fn native_create_session(
     project_id: String,
     name: String,
 ) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .create_session(&project_id, &Uuid::new_v4().to_string(), &name)
-        .and_then(|selection| owner.snapshot(selection))
+    host(&app)?.change_selection(|store| {
+        store.create_session(&project_id, &Uuid::new_v4().to_string(), &name)
+    })
 }
 
 #[tauri::command]
@@ -820,11 +822,7 @@ pub async fn native_select_session(
     project_id: String,
     session_id: String,
 ) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .select_session(&project_id, &session_id)
-        .and_then(|selection| owner.snapshot(selection))
+    host(&app)?.change_selection(|store| store.select_session(&project_id, &session_id))
 }
 
 #[tauri::command]

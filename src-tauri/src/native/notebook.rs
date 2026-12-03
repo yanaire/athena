@@ -3,7 +3,7 @@
 // Wave 8 registers these commands in the central invoke handler.
 #![allow(dead_code)]
 
-use super::{host, require_selected_project, unavailable, NativeHost, Result, WINDOW};
+use super::{host, require_selected_project, unavailable, NativeHost, Result, Selection, WINDOW};
 use athena_core::{
     v040::{KernelRef, NotebookRef},
     EngineError,
@@ -44,6 +44,9 @@ fn no_kernel() -> EngineError {
         "kernel_not_started",
         "Start a local host kernel for this notebook.",
     )
+}
+fn cancelled() -> EngineError {
+    EngineError::new("cancelled", "The notebook's project selection ended.")
 }
 fn segment(id: &str) -> Result<()> {
     if id.is_empty()
@@ -179,18 +182,27 @@ pub(crate) struct Chunk<'a> {
 
 #[derive(Default)]
 struct Slot {
+    lifetime: CancellationToken,
     kernel: Mutex<Option<PythonKernelSession>>,
     // Independent of the session mutex held throughout blocking execution.
     running: Mutex<Option<CancellationToken>>,
 }
 impl Slot {
+    fn ensure_active(&self) -> Result<()> {
+        if self.lifetime.is_cancelled() {
+            return Err(cancelled());
+        }
+        Ok(())
+    }
     fn available(&self) -> Result<MutexGuard<'_, Option<PythonKernelSession>>> {
-        self.kernel.try_lock().map_err(|err| match err {
+        let kernel = self.kernel.try_lock().map_err(|err| match err {
             TryLockError::WouldBlock => {
                 EngineError::new("notebook_busy", "Another notebook operation is running.")
             }
             TryLockError::Poisoned(_) => unavailable(),
-        })
+        })?;
+        self.ensure_active()?;
+        Ok(kernel)
     }
     fn interrupt(&self) -> Result<()> {
         if let Some(token) = self.running.lock().map_err(|_| unavailable())?.as_ref() {
@@ -207,11 +219,64 @@ impl Slot {
     }
 }
 
-type Slots = HashMap<(String, String), Arc<Slot>>;
+#[derive(Default)]
+struct ProjectPool {
+    project: Option<String>,
+    lifetime: CancellationToken,
+    slots: HashMap<String, Arc<Slot>>,
+}
+
+impl ProjectPool {
+    fn shutdown(self) {
+        self.lifetime.cancel();
+        for slot in self.slots.values() {
+            let _ = slot.shutdown();
+        }
+    }
+}
+
+pub(super) struct ProjectKernels(Mutex<Option<ProjectPool>>);
+
+impl Default for ProjectKernels {
+    fn default() -> Self {
+        Self(Mutex::new(Some(ProjectPool::default())))
+    }
+}
+
+impl ProjectKernels {
+    pub(super) fn change_selection<T>(
+        &self,
+        change: impl FnOnce() -> Result<(T, Selection)>,
+    ) -> Result<(T, Selection)> {
+        // Keep the previous pool closed through disposal, even if the next selection returns to it.
+        let mut pool = self.0.lock().map_err(|_| unavailable())?;
+        let (value, selection) = change()?;
+        if let Some(pool) = pool.as_mut() {
+            if pool.project.is_some() && pool.project != selection.selected_project_id {
+                std::mem::take(pool).shutdown();
+            }
+        }
+        Ok((value, selection))
+    }
+
+    fn shutdown_all(&self) {
+        if let Ok(mut pool) = self.0.lock() {
+            if let Some(pool) = pool.take() {
+                pool.shutdown();
+            }
+        }
+    }
+}
+
+impl Drop for ProjectKernels {
+    fn drop(&mut self) {
+        self.shutdown_all();
+    }
+}
+
 pub(crate) struct NotebookService {
     host: Arc<NativeHost>,
     root: PathBuf,
-    slots: Mutex<Option<Slots>>,
 }
 
 impl NotebookService {
@@ -219,7 +284,6 @@ impl NotebookService {
         Self {
             host,
             root: database.with_extension("v040"),
-            slots: Mutex::new(Some(HashMap::new())),
         }
     }
     fn selected(&self, project: &str) -> Result<()> {
@@ -239,16 +303,30 @@ impl NotebookService {
         Ok(self.project_dir(project)?.join(format!("book-{id}.json")))
     }
     fn slot(&self, project: &str, id: &str) -> Result<Arc<Slot>> {
+        let mut pool = self
+            .host
+            .notebook_kernels
+            .0
+            .lock()
+            .map_err(|_| unavailable())?;
+        let pool = pool.as_mut().ok_or_else(unavailable)?;
         let path = self.path(project, id)?;
         if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
             return Err(invalid("Notebook unavailable in the selected project."));
         }
-        let mut map = self.slots.lock().map_err(|_| unavailable())?;
-        Ok(map
-            .as_mut()
-            .ok_or_else(unavailable)?
-            .entry((project.into(), id.into()))
-            .or_default()
+        if pool.project.as_deref() != Some(project) {
+            std::mem::take(pool).shutdown();
+            pool.project = Some(project.into());
+        }
+        Ok(pool
+            .slots
+            .entry(id.into())
+            .or_insert_with(|| {
+                Arc::new(Slot {
+                    lifetime: pool.lifetime.child_token(),
+                    ..Slot::default()
+                })
+            })
             .clone())
     }
     fn read(&self, project: &str, id: &str) -> Result<Edition> {
@@ -396,9 +474,16 @@ impl NotebookService {
         self.open(project, id)?.document.to_ipynb()
     }
     pub(crate) fn kernels(&self, project: &str) -> Result<Vec<KernelChoice>> {
+        self.discover_kernels(project, &CancellationToken::new())
+    }
+    fn discover_kernels(
+        &self,
+        project: &str,
+        _cancel: &CancellationToken,
+    ) -> Result<Vec<KernelChoice>> {
         self.selected(project)?;
         #[cfg(unix)]
-        let choices = athena_tooling::notebook::discover_python_kernels()
+        let choices = athena_tooling::notebook::discover_python_kernels_with_cancel(_cancel)
             .into_iter()
             .filter(|k| k.runtime_kind == athena_core::v040::KernelRuntimeKind::LocalPython)
             .map(|kernel| KernelChoice {
@@ -411,15 +496,14 @@ impl NotebookService {
         self.selected(project)?;
         Ok(choices)
     }
-    pub(crate) fn kernel_start(
+    fn kernel_start(
         &self,
         project: &str,
         id: &str,
         grant: &KernelGrant,
+        slot: &Slot,
     ) -> Result<Environment> {
-        self.selected(project)?;
         grant.check()?;
-        let slot = self.slot(project, id)?;
         let mut session = slot.available()?;
         self.read(project, id)?;
         if session.as_ref().is_some_and(|k| k.process_id().is_some()) {
@@ -428,19 +512,24 @@ impl NotebookService {
                 "This notebook already has a kernel.",
             ));
         }
-        let kernel = self
-            .kernels(project)?
+        let kernels = self.discover_kernels(project, &slot.lifetime);
+        slot.ensure_active()?;
+        let kernel = kernels?
             .into_iter()
             .find(|k| k.kernel.kernel_id == grant.kernel_id)
             .ok_or_else(|| invalid("Select an available local Python kernel."))?
             .kernel;
         let dir = self.project_dir(project)?.join(format!("work-{id}"));
         directory(&dir)?;
-        let worker = PythonKernelSession::start(&kernel, project, &dir, grant.seed)?;
+        let worker = PythonKernelSession::start_with_cancel(
+            &kernel,
+            project,
+            &dir,
+            grant.seed,
+            &slot.lifetime,
+        )?;
+        slot.ensure_active()?;
         self.selected(project)?;
-        if self.slots.lock().map_err(|_| unavailable())?.is_none() {
-            return Err(unavailable());
-        }
         let environment = worker.environment().clone();
         *session = Some(worker);
         Ok(environment)
@@ -465,7 +554,7 @@ impl NotebookService {
         }) {
             return Err(invalid("Stale or unknown code cell."));
         }
-        let cancel = CancellationToken::new();
+        let cancel = slot.lifetime.child_token();
         *running = Some(cancel.clone());
         drop(running);
         let result = kernel.execute_document_cell_streaming(
@@ -474,7 +563,7 @@ impl NotebookService {
             Duration::from_millis(cell.timeout_ms.unwrap_or(30_000)),
             cancel.clone(),
             |stream, text| {
-                if self.selected(project).is_err() {
+                if cancel.is_cancelled() || self.selected(project).is_err() {
                     cancel.cancel();
                 } else {
                     emit(Chunk {
@@ -490,6 +579,7 @@ impl NotebookService {
         );
         slot.running.lock().map_err(|_| unavailable())?.take();
         result?;
+        slot.ensure_active()?;
         self.save(doc, false)
     }
     pub(crate) fn interrupt(&self, project: &str, id: &str) -> Result<()> {
@@ -499,7 +589,8 @@ impl NotebookService {
         let slot = self.slot(project, id)?;
         let mut session = slot.available()?;
         let kernel = session.as_mut().ok_or_else(no_kernel)?;
-        kernel.restart()?;
+        kernel.restart_with_cancel(&slot.lifetime)?;
+        slot.ensure_active()?;
         self.selected(project)?;
         Ok(kernel.environment().clone())
     }
@@ -512,7 +603,8 @@ impl NotebookService {
             .available()?
             .as_mut()
             .ok_or_else(no_kernel)?
-            .inspect_variables()?;
+            .inspect_variables_with_cancel(&slot.lifetime)?;
+        slot.ensure_active()?;
         self.selected(project)?;
         Ok(variables)
     }
@@ -581,24 +673,6 @@ impl NotebookService {
         )?;
         Ok(verified)
     }
-    fn shutdown_all(&self) {
-        if let Ok(mut pool) = self.slots.lock() {
-            let slots = pool.take().unwrap_or_default();
-            drop(pool);
-            for slot in slots.values() {
-                let _ = slot.interrupt();
-            }
-            for slot in slots.values() {
-                let _ = slot.shutdown();
-            }
-        }
-    }
-}
-
-impl Drop for NotebookService {
-    fn drop(&mut self) {
-        self.shutdown_all();
-    }
 }
 
 fn service(app: &AppHandle) -> Result<Arc<NotebookService>> {
@@ -613,7 +687,7 @@ fn service(app: &AppHandle) -> Result<Arc<NotebookService>> {
         if app.manage(service.clone()) {
             window.on_window_event(move |event| {
                 if matches!(event, tauri::WindowEvent::Destroyed) {
-                    service.shutdown_all();
+                    service.host.notebook_kernels.shutdown_all();
                 }
             });
         }
@@ -689,15 +763,21 @@ pub(crate) async fn native_notebook_kernel_start(
     grant: KernelGrant,
 ) -> Result<Environment> {
     grant.check()?;
-    host(&app).and_then(|host| require_selected_project(&host.store, &project_id))?;
-    segment(&notebook_id)?;
-    super::research_api::workflow::confirm(&app, format!(
+    let service = service(&app)?;
+    let slot = service.slot(&project_id, &notebook_id)?;
+    let confirmation = super::research_api::workflow::confirm(&app, format!(
         "Start local host Python for notebook {notebook_id} in project {project_id}?\nInterpreter: {}\nTrusted cells can access files, processes and the network as your OS account. This approval lasts for this kernel session.", grant.kernel_id
-    )).await?;
-    blocking(&app, move |s| {
-        s.kernel_start(&project_id, &notebook_id, &grant)
+    ));
+    tokio::select! {
+        biased;
+        _ = slot.lifetime.cancelled() => return Err(cancelled()),
+        result = confirmation => result?,
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        service.kernel_start(&project_id, &notebook_id, &grant, &slot)
     })
     .await
+    .map_err(|_| unavailable())?
 }
 #[tauri::command]
 pub(crate) async fn native_notebook_execute_cell(
@@ -816,7 +896,11 @@ mod tests {
         }
         #[cfg(unix)]
         fn start(&self, id: &str, grant: &KernelGrant) -> Environment {
-            self.service.kernel_start(PROJECT, id, grant).unwrap()
+            self.start_for(id, grant).unwrap()
+        }
+        fn start_for(&self, id: &str, grant: &KernelGrant) -> Result<Environment> {
+            let slot = self.service.slot(PROJECT, id)?;
+            self.service.kernel_start(PROJECT, id, grant, &slot)
         }
         #[cfg(unix)]
         fn run(&self, id: &str, name: &str) -> Result<Edition> {
@@ -885,7 +969,20 @@ mod tests {
             !Path::new(&format!("/proc/{pid}")).exists(),
             "Worker {pid} still present"
         );
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            let result = std::process::Command::new("/bin/kill")
+                .args(["-0", &pid.to_string()])
+                .env("LC_ALL", "C")
+                .output()
+                .unwrap();
+            assert!(
+                !result.status.success()
+                    && String::from_utf8_lossy(&result.stderr).contains("No such process"),
+                "Worker {pid} still present: {result:?}"
+            );
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let _ = pid;
     }
 
@@ -1103,6 +1200,97 @@ df"#,
     }
 
     #[test]
+    fn project_switch_revokes_pending_approval_even_after_return() {
+        let f = Fixture::new();
+        f.book(BOOK, &[]);
+        let approval = f.service.slot(PROJECT, BOOK).unwrap();
+        let host = &f.service.host;
+        host.change_selection(|store| store.select_project(PROJECT))
+            .unwrap();
+        assert!(host
+            .change_selection(|store| store.select_project("missing"))
+            .is_err());
+        assert!(!approval.lifetime.is_cancelled());
+        host.change_selection(|store| store.create_session("other", "s", "Session"))
+            .unwrap();
+        assert!(approval.lifetime.is_cancelled());
+        host.change_selection(|store| store.select_project(PROJECT))
+            .unwrap();
+        let grant = KernelGrant {
+            kernel_id: String::new(),
+            trust_boundary: KernelTrustBoundary::LocalHostPython,
+            approve_local_host: true,
+            seed: 1,
+        };
+        assert_eq!(
+            f.service
+                .kernel_start(PROJECT, BOOK, &grant, &approval)
+                .unwrap_err()
+                .code,
+            "cancelled"
+        );
+        assert!(!f
+            .service
+            .slot(PROJECT, BOOK)
+            .unwrap()
+            .lifetime
+            .is_cancelled());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn project_switch_reaps_idle_and_silent_workers() {
+        let Some(grant) = live(&[]) else { return };
+        let f = Fixture::new();
+        let edition = f.book(BOOK, &[("wait", "from pathlib import Path\nfrom time import sleep\nPath('started').touch()\nsleep(20)")]);
+        f.book("idle", &[]);
+        f.start(BOOK, &grant);
+        f.start("idle", &grant);
+        let old_workers = [f.pid(BOOK), f.pid("idle")];
+        let marker = f
+            .service
+            .project_dir(PROJECT)
+            .unwrap()
+            .join(format!("work-{BOOK}/started"));
+        thread::scope(|scope| {
+            let task = scope.spawn(|| {
+                f.service
+                    .execute_cell(PROJECT, BOOK, &request(&edition, "wait"), |_| {
+                        panic!("unexpected cell output")
+                    })
+            });
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !marker.exists() {
+                assert!(std::time::Instant::now() < deadline, "Cell did not start");
+                thread::sleep(Duration::from_millis(10));
+            }
+            f.service
+                .host
+                .change_selection(|store| store.create_project("next", "Next"))
+                .unwrap();
+            assert_eq!(task.join().unwrap().unwrap_err().code, "cancelled");
+        });
+        for pid in old_workers {
+            reaped(pid);
+        }
+        f.service
+            .host
+            .change_selection(|store| store.select_project(PROJECT))
+            .unwrap();
+        assert_eq!(
+            f.service.open(PROJECT, BOOK).unwrap().notebook_ref,
+            edition.notebook_ref
+        );
+        for id in [BOOK, "idle"] {
+            assert_eq!(
+                f.service.restart(PROJECT, id).unwrap_err().code,
+                "kernel_not_started"
+            );
+        }
+        f.start(BOOK, &grant);
+    }
+
+    #[test]
     #[cfg(unix)]
     fn concurrent_notebooks_have_separate_sessions_and_directories() {
         let Some(grant) = live(&[]) else { return };
@@ -1180,10 +1368,7 @@ df"#,
             seed: 1,
         };
         assert_eq!(
-            f.service
-                .kernel_start(PROJECT, BOOK, &grant)
-                .unwrap_err()
-                .code,
+            f.start_for(BOOK, &grant).unwrap_err().code,
             "kernel_approval_required"
         );
         let grant = KernelGrant {
@@ -1192,16 +1377,16 @@ df"#,
             ..grant
         };
         assert_eq!(
-            f.service
-                .kernel_start(PROJECT, BOOK, &grant)
-                .unwrap_err()
-                .code,
+            f.start_for(BOOK, &grant).unwrap_err().code,
             "kernel_approval_required"
         );
         #[cfg(not(unix))]
         assert!(f.service.kernels(PROJECT).unwrap().is_empty());
         let export = f.service.export_ipynb(PROJECT, BOOK).unwrap();
-        f.service.host.store.select_project("other").unwrap();
+        f.service
+            .host
+            .change_selection(|store| store.select_project("other"))
+            .unwrap();
         let artifact = OutputPin {
             pin: book.notebook_ref.clone(),
             cell_id: "run".into(),
@@ -1347,7 +1532,11 @@ df"#,
             .ok_or_else(|| invalid("Missing projectId."))?;
         let id = a["notebookId"].as_str().unwrap_or_default();
         let result = match msg["command"].as_str().unwrap_or_default() {
-            "select_test_project" => json!(s.host.store.select_project(p)?),
+            "select_test_project" => json!(
+                s.host
+                    .change_selection(|store| store.select_project(p))?
+                    .selection
+            ),
             "native_notebook_create" => {
                 json!(s.create(p, arg(&a["notebookId"])?, arg(&a["cells"])?)?)
             }
@@ -1362,7 +1551,10 @@ df"#,
             )?),
             "native_notebook_export_ipynb" => s.export_ipynb(p, id)?,
             "native_notebook_kernels" => json!(s.kernels(p)?),
-            "native_notebook_kernel_start" => json!(s.kernel_start(p, id, &arg(&a["grant"])?)?),
+            "native_notebook_kernel_start" => {
+                let slot = s.slot(p, id)?;
+                json!(s.kernel_start(p, id, &arg(&a["grant"])?, &slot)?)
+            }
             "native_notebook_execute_cell" => {
                 json!(s.execute_cell(p, id, &arg(&a["cell"])?, |chunk| {
                     println!("NOTEBOOK {}", json!({"event":STREAM_EVENT,"payload":chunk}));
