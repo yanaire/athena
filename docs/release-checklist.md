@@ -1,5 +1,7 @@
 # Athena v0.2.0 Developer Preview release checklist
 
+The v0.3.0 candidate has six pending release holds. Its checklist records the automated gates, platform support, upgrade procedure and SBOM digests. [v0.3.0 release candidate](release/v0.3.0-release-candidate.md)
+
 For v0.2.1, v0.3.0 and v0.4.0, use the [Phase 3 real-device acceptance and release gates](release/phase3-real-device-acceptance.md).
 
 Review the [open PR and Dependabot audit](release/open-pr-dependabot-audit.md) when selecting release changes.
