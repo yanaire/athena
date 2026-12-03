@@ -837,7 +837,6 @@ mod tests {
                 .unwrap()
         }
     }
-    #[cfg(unix)]
     fn request(edition: &Edition, name: &str) -> ExecuteCell {
         ExecuteCell {
             pin: edition.notebook_ref.clone(),
