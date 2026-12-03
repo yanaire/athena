@@ -595,6 +595,25 @@ fn secret_exclusion_blocks_api_keys_tokens_and_private_keys() {
 }
 
 #[test]
+fn secret_exclusion_recognizes_gitlab_github_and_slack_tokens_in_binary_payloads() {
+    let mut f = Fixture::new();
+    let path = f.path("export.athena");
+    for token in [
+        "glpat-synthetic",
+        "github_pat_synthetic",
+        "xoxb-synthetic",
+        "xoxp-synthetic",
+    ] {
+        f.replace_payload(OUTPUT, &[&b"\xff\0"[..], token.as_bytes()].concat());
+        let err = export_bundle(&path, &f.m, &f.sources).unwrap_err();
+        assert!(err.to_string().contains("Credential marker"));
+        assert!(!err.to_string().contains(token));
+        assert!(!path.exists());
+        rejected(&f, &forge(&f, |_| {}));
+    }
+}
+
+#[test]
 fn non_redistributable_dataset_exports_digest_only_and_verifies_external_copy() {
     let mut f = Fixture::new();
     let path = f.export();

@@ -56,6 +56,12 @@ def build(inline_path=None, show_settings=False, show_agents=False):
     standalone = (
         '<!doctype html>\n<html lang="en">\n<head>\n'
         '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        # The document and knowledge viewers embed local PDFs as data: and blob: objects.
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
+        'script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src \'self\' data: blob:; '
+        'font-src \'self\' data:; media-src data: blob:; object-src data: blob:; '
+        'frame-src \'none\'; child-src \'none\'; connect-src \'self\' http://127.0.0.1:* http://localhost:*; '
+        'base-uri \'none\'; form-action \'none\';">\n'
         '<title>Athena · Research workspace</title>\n'
         '<meta name="description" content="Athena research workspace with resizable panels, inline agent activity, tool execution, workflows, artifacts, model preferences, and project knowledge.">\n'
         + script("if(window.AthenaHosted===true||(/^https?:$/.test(location.protocol)&&location.pathname==='/'))document.documentElement.dataset.athenaHosted='true';")

@@ -184,6 +184,12 @@
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.setAttribute('title', pluginId + ' / ' + surfaceId);
       frame.setAttribute('csp', policy);
+      // Only the initial srcdoc load owns this binding.
+      let loaded = false;
+      frame.addEventListener('load', () => {
+        if (loaded) dispose();
+        loaded = true;
+      });
       frame.style.width = frame.style.height = '100%';
       // Always put the host CSP before any untrusted bytes, even for malformed input HTML.
       const literal = JSON.stringify(plugin.html).replace(/</g, '\\u003c');

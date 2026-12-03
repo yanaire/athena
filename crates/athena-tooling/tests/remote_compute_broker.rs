@@ -212,6 +212,41 @@ async fn openssh_rejects_a_pin_removed_after_configuration_before_dialing() {
         .is_err());
 }
 #[tokio::test]
+async fn local_job_receives_only_the_execution_environment() {
+    // Give this test its own parent environment without racing the other tests.
+    const CHILD: &str = "ATHENA_TEST_LOCAL_JOB_ENV";
+    if std::env::var_os(CHILD).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "local_job_receives_only_the_execution_environment",
+            ])
+            .env(CHILD, "1")
+            .env("OPENAI_API_KEY", "test-placeholder")
+            .env("SSH_AUTH_SOCK", "/test/agent.sock")
+            .env("ANTHROPIC_API_KEY", "test-placeholder")
+            .env("AWS_SECRET_ACCESS_KEY", "test-placeholder")
+            .env("LC_ALL", "C")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    assert_eq!(std::env::var("OPENAI_API_KEY").unwrap(), "test-placeholder");
+    assert_eq!(std::env::var("SSH_AUTH_SOCK").unwrap(), "/test/agent.sock");
+    let w = workspace();
+    let broker =
+        ComputeBroker::local(target(ComputeTargetKind::LocalCpu), w.path().into()).unwrap();
+    let spec = job(&["/usr/bin/python3", "-I", "-c",
+        "import os; assert os.environ['LC_ALL'] == 'C'; assert set(os.environ) <= {'PATH','LANG','LC_ALL','TMPDIR','TEMP'}"]);
+    let result = broker
+        .run(&spec, &CancellationToken::new(), &|_, _| {})
+        .await
+        .unwrap();
+    assert_eq!(result.job().state, ExecutionStatus::Completed);
+}
+
+#[tokio::test]
 async fn direct_jobs_stream_both_pipes_and_emit_deterministic_receipts() {
     let w = workspace();
     let broker = fixture(w.path(), ComputeTargetKind::SshHost);
@@ -712,6 +747,54 @@ async fn partial_upload_resumes_from_serialized_checkpoint_before_publication() 
     assert_eq!(receipt.chunks, 3);
     assert_eq!(receipt.artifact.sha256, digest);
     assert_eq!(receipt.artifact.size_bytes, PAYLOAD.len() as u64);
+}
+
+#[tokio::test]
+async fn download_enforces_the_approved_limit_before_touching_the_destination() {
+    let w = workspace();
+    let broker = fixture(w.path(), ComputeTargetKind::SshHost);
+    let engine = ChunkedTransferEngine::new(&broker, "p", CHUNK)
+        .unwrap()
+        .with_download_limit(6);
+    fs::write(w.path().join("p/work/result"), PAYLOAD).unwrap();
+    let mut cp = engine
+        .begin(Direction::Download, "work/result", &hash(PAYLOAD))
+        .unwrap();
+    let cancel = CancellationToken::new();
+    let mut dest = tempfile::tempfile().unwrap();
+    let mut offsets = Vec::new();
+    let err = engine
+        .download(&mut dest, &mut cp, &cancel, |cp| offsets.push(cp.offset()))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "compute_download_limit");
+    assert_eq!(offsets, [4]);
+    assert_eq!(cp.offset(), 4);
+    dest.rewind().unwrap();
+    let mut bytes = Vec::new();
+    dest.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, PAYLOAD[..4]);
+
+    // Reopening the checkpoint under the default ceiling preserves the original approval.
+    let mut restored = from_slice(&to_vec(&cp).unwrap()).unwrap();
+    let engine = ChunkedTransferEngine::new(&broker, "p", CHUNK).unwrap();
+    let err = engine
+        .download(&mut dest, &mut restored, &cancel, |_| panic!("advanced"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "compute_download_limit");
+    assert_eq!(restored, cp);
+    assert_eq!(dest.metadata().unwrap().len(), 4);
+
+    // A stricter caller must reject the resumed offset before prefix reads or truncation.
+    dest.write_all(b"tail").unwrap();
+    let err = engine
+        .with_download_limit(3)
+        .download(&mut dest, &mut restored, &cancel, |_| panic!("advanced"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "compute_download_limit");
+    assert_eq!(dest.metadata().unwrap().len(), 8);
 }
 
 #[tokio::test]

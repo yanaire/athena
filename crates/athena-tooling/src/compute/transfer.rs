@@ -16,6 +16,18 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 pub const MAX_CHUNK: usize = 256 * 1024;
+pub const DEFAULT_MAX_TRANSFER_BYTES: u64 = 256 * 1024 * 1024;
+
+fn default_max_transfer_bytes() -> u64 {
+    DEFAULT_MAX_TRANSFER_BYTES
+}
+
+fn download_limit_error() -> athena_core::EngineError {
+    athena_core::EngineError::new(
+        "compute_download_limit",
+        "Download exceeds the approved byte limit.",
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Direction {
@@ -31,6 +43,8 @@ pub struct TransferCheckpoint {
     remote_path: String,
     direction: Direction,
     chunk_size: usize,
+    #[serde(default = "default_max_transfer_bytes")]
+    max_total_bytes: u64,
     expected_sha256: String,
     offset: u64,
     prefix_sha256: String,
@@ -171,6 +185,7 @@ pub struct ChunkedTransferEngine<'a, T> {
     broker: &'a ComputeBroker<T>,
     project: &'a str,
     chunk_size: usize,
+    max_download_bytes: u64,
 }
 impl<'a, T: SshTransport> ChunkedTransferEngine<'a, T> {
     pub fn new(broker: &'a ComputeBroker<T>, project: &'a str, chunk_size: usize) -> Result<Self> {
@@ -184,7 +199,14 @@ impl<'a, T: SshTransport> ChunkedTransferEngine<'a, T> {
             broker,
             project,
             chunk_size,
+            max_download_bytes: DEFAULT_MAX_TRANSFER_BYTES,
         })
+    }
+
+    /// Set the caller-approved ceiling for new and resumed downloads.
+    pub fn with_download_limit(mut self, max_total_bytes: u64) -> Self {
+        self.max_download_bytes = max_total_bytes;
+        self
     }
 
     pub fn begin(
@@ -203,6 +225,7 @@ impl<'a, T: SshTransport> ChunkedTransferEngine<'a, T> {
             remote_path: path.into(),
             direction,
             chunk_size: self.chunk_size,
+            max_total_bytes: self.max_download_bytes,
             expected_sha256: expected_sha256.into(),
             offset: 0,
             prefix_sha256: crate::digest(&[]),
@@ -324,6 +347,10 @@ impl<'a, T: SshTransport> ChunkedTransferEngine<'a, T> {
         cancel: &CancellationToken,
         mut progress: impl FnMut(&TransferCheckpoint),
     ) -> Result<TransferReceipt> {
+        let limit = self.max_download_bytes.min(cp.max_total_bytes);
+        if cp.offset > limit {
+            return Err(download_limit_error());
+        }
         let mut hash = self.resume(file, cp, Direction::Download, cancel).await?;
         file.set_len(cp.offset).map_err(crate::io_error)?;
         loop {
@@ -334,6 +361,13 @@ impl<'a, T: SshTransport> ChunkedTransferEngine<'a, T> {
                 return Err(protocol());
             }
             let (digest, data) = frame.split_at(64);
+            if cp
+                .offset
+                .checked_add(data.len() as u64)
+                .is_none_or(|end| end > limit)
+            {
+                return Err(download_limit_error());
+            }
             if crate::digest(data).as_bytes() != digest {
                 return Err(integrity());
             }

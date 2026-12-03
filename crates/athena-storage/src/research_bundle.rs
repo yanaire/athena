@@ -181,6 +181,7 @@ fn check_text(text: &str) -> io::Result<()> {
         "ghs_",
         "ghr_",
         "github_pat_",
+        "glpat-",
         "aiza",
         "xoxb-",
         "xoxp-",

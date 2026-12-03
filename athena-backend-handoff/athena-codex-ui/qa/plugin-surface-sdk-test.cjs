@@ -162,7 +162,7 @@ test('iframe grants scripts only and places the exact offline CSP before the gue
   assert.equal(meta.getAttribute('content'), frame.getAttribute('csp'));
   assert.deepEqual(meta.getAttribute('content').split('; '), [
     "default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", 'img-src data:',
-    "connect-src 'none'", "form-action 'none'", "base-uri 'none'", "frame-ancestors 'none'"
+    "connect-src 'none'", "navigate-to 'none'", "form-action 'none'", "base-uri 'none'", "frame-ancestors 'none'"
   ]);
   assert.equal(document.querySelectorAll('script').length, 1);
   for (const name of ['__TAURI__', '__TAURI_INTERNALS__']) {
@@ -174,6 +174,20 @@ test('iframe grants scripts only and places the exact offline CSP before the gue
   const clean = guest(t, h);
   assert.deepEqual(Object.keys(clean.window.athenaSurface).sort(), ['readArtifact', 'select']);
   assert.equal(clean.window.__TAURI__, undefined);
+});
+
+test('a secondary iframe load revokes the port and removes the guest', { timeout: 5000 }, async t => {
+  const h = mountPlugin(t, loadPackage('biosignal-stats'));
+  const g = guest(t, h);
+  g.frame.dispatchEvent(new Event('load'));
+  const initial = nextEvent(g.window, 'athena:update');
+  g.handshake();
+  await initial;
+  const closed = new Promise(resolve => g.channel.port1.once('close', resolve));
+  g.frame.dispatchEvent(new Event('load'));
+  await closed;
+  assert.equal(h.container.querySelector('iframe'), null);
+  assert.throws(() => h.handle.update({}), /active project/);
 });
 
 test('only the versioned connect from this opaque frame binds a port', { timeout: 5000 }, async t => {
@@ -331,10 +345,10 @@ if (process.argv.includes('--browser')) {
     t.after(() => browser.close());
     const page = await browser.newPage();
     await page.route('https://preview.test/', route => route.fulfill({
-      contentType: 'text/html', body: '<!doctype html><main></main>'
+      contentType: 'text/html', body: readFileSync(path.join(ui, '../athena-preview.html'))
     }));
     await page.goto('https://preview.test/');
-    for (const file of scripts) await page.addScriptTag({ path: path.join(ui, file) });
+    await page.evaluate(() => document.body.appendChild(document.createElement('div')).id = 'sdk-test');
     for (const example of examples) {
       const plugin = loadPackage(example.id);
       const data = exampleOutput(example, plugin);
@@ -343,12 +357,12 @@ if (process.argv.includes('--browser')) {
         window.__TAURI__ = { core: {} };
         window.lastSelection = null;
         const grants = plugin.manifest.required_permissions.map(capability => ({ projectId: ref.projectId, capability }));
-        window.handle = window.AthenaSurfaceSdk.mount(document.querySelector('main'), {
+        window.handle = window.AthenaSurfaceSdk.mount(document.querySelector('#sdk-test'), {
           placement: 'workspace', surfaceId: 'results', artifactRef: ref, data, plugin,
           getProjectId: () => ref.projectId, getGrants: () => grants, onSelection: value => { window.lastSelection = value; }
         });
       }, { plugin, data, ref });
-      const gui = page.frameLocator('iframe');
+      const gui = page.frameLocator('#sdk-test iframe');
       await gui.locator('select').selectOption(String(example.row));
       assert.deepEqual(await gui.locator('tbody tr').nth(example.row).locator('td').allTextContents(), example.cells);
       const isolation = await gui.locator('body').evaluate(async () => {
@@ -365,6 +379,19 @@ if (process.argv.includes('--browser')) {
       const selection = await page.evaluate(() => window.lastSelection);
       checkPin(selection, ref, example.id + '/results', '1.0.0');
       example.selection(selection, data);
+      if (example === examples[0]) {
+        const destination = 'https://navigation.test/';
+        let requests = 0;
+        await page.route(destination, route => { requests++; return route.abort(); });
+        const blocked = page.evaluate(() => new Promise(resolve => {
+          document.addEventListener('securitypolicyviolation', e => {
+            if (e.effectiveDirective === 'frame-src') resolve(e.blockedURI);
+          });
+        }));
+        await gui.locator('body').evaluate((_, url) => location.assign(url), destination);
+        assert.equal(new URL(await blocked).origin, new URL(destination).origin);
+        assert.equal(requests, 0);
+      }
       await page.evaluate(() => window.handle.dispose());
     }
   });

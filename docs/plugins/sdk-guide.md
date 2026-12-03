@@ -143,7 +143,7 @@ The adapter routes both `onAskBot` and `onRerun` through `buildStructuredSelecti
 Each packaged surface runs in an opaque-origin `srcdoc` iframe with `sandbox="allow-scripts"` and `referrerpolicy="no-referrer"`. The host sets the iframe's `csp` attribute and places the matching CSP meta tag before any guest HTML. An offline surface gets the following policy.
 
 ```text
-default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; navigate-to 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
 ```
 
 At mount, the host intersects each surface CSP list with declared origins carrying a matching `network.connect` grant. Admitted `connect_domains` populate `connect-src`. Admitted `resource_domains` extend `style-src` and `img-src` only. External scripts remain blocked. This CSP is fixed for that document's lifetime. The host can dispose and remount to apply a changed network policy. [CSP builder](../../athena-backend-handoff/athena-codex-ui/ui/mcp-app-host.js)

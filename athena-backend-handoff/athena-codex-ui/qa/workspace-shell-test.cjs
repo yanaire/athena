@@ -26,9 +26,10 @@ function resource(kind, ref = kind, id = projectId) {
 }
 function fixture(t, configure = () => ({})) {
   const { window, document } = parseHTML('<html><body><main></main></body></html>');
-  const context = vm.createContext({ window, document, AbortController, MutationObserver: window.MutationObserver, TextDecoder });
+  const context = vm.createContext({ window, document, AbortController, MutationObserver: window.MutationObserver,
+    TextDecoder, TextEncoder, crypto: require('node:crypto').webcrypto, structuredClone });
   for (const name of ['surfaces-contract', 'engineering-renderers', 'surface-csv-viewer', 'surface-signal-viewer',
-    'surface-nifti-viewer', 'workspace-shell']) {
+    'surface-nifti-viewer', 'mcp-app-host', 'surface-sdk', 'workspace-shell']) {
     const file = path.join(__dirname, '../ui', name + '.js');
     vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
   }
@@ -372,32 +373,47 @@ test('strict wire validation rejects malformed selections and mixed naming witho
   assert.equal(tool[0].provenance.sourceId, 'paper/v2');
 });
 
-test('SDK mount receives the wire SurfaceRef and stale resource resolution cannot revive a closed tab', async t => {
-  const descriptor = { surfaceId: 'paper-view', kind: 'json', placement: 'workspace', pluginId: 'notes',
+test('shell mounts and disposes a real SDK surface and ignores late resource resolution', async t => {
+  const descriptor = { surfaceId: 'results', kind: 'json', placement: 'workspace', pluginId: 'biosignal-stats',
     artifact: { projectId, artifactId: 'paper', version: 2, sha256, sizeBytes: 12, mediaType: 'application/json',
       verificationLevel: 'published' } };
-  const entry = { ...resource('plugin_surface'), surfaceRef: descriptor };
-  let ctx, finish, resolverSignal, disposals = 0;
+  const dir = path.resolve(__dirname, '../../../examples/plugins/biosignal-stats');
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'plugin.json')));
+  const entry = { ...resource('plugin_surface'), surfaceRef: descriptor, data: { run: 1 },
+    plugin: { manifest, html: fs.readFileSync(path.join(dir, manifest.surfaces[0].entry), 'utf8') } };
+  let binding, handle, finish, resolverSignal, disposals = 0;
   const f = fixture(t, ({ window }) => {
-    window.AthenaSurfaceSdk = { mount(node, context) {
-      ctx = context;
-      node.textContent = 'SDK view';
-      return { destroy() { disposals++; } };
+    const sdk = window.AthenaSurfaceSdk;
+    window.AthenaSurfaceSdk = { mount(node, options) {
+      binding = options;
+      handle = sdk.mount(node, options);
+      return { dispose() { disposals++; handle.dispose(); } };
     } };
-    return { resolveResource(tab, { signal }) {
+    return { getGrants: () => manifest.required_permissions.map(capability => ({ projectId, capability })),
+      readArtifact: () => new Uint8Array(), resolveResource(tab, { signal }) {
       resolverSignal = signal;
       return new Promise(resolve => { finish = resolve; });
     } };
   });
-  await f.open(entry);
-  assert.deepEqual(json(ctx.resource.surfaceRef), descriptor);
-  assert.equal(ctx.getPlacement(), 'workspace');
-  assert.throws(() => ctx.setSelection(selection('experiment_result', { artifactVersion: 1 })), /edition/);
-  ctx.sendToTool(selection('experiment_result'));
+  const view = await f.open(entry);
+  assert.ok(view.querySelector('iframe'));
+  assert.equal(binding.placement, 'workspace');
+  assert.equal(binding.surfaceId, descriptor.surfaceId);
+  assert.deepEqual(json(binding.artifactRef), descriptor.artifact);
+  assert.equal(binding.data, entry.data);
+  assert.equal(binding.getProjectId(), projectId);
+  assert.equal(binding.readArtifact, f.options.readArtifact);
+  assert.throws(() => binding.onSelection(selection('experiment_result', { artifactVersion: 1 })), /edition/);
+  handle.selection({ channels: ['ECG'] });
+  f.shell.sendToTool();
+  assert.equal(f.tool[0].sourceKind, 'experiment_result');
+  assert.equal(f.tool[0].provenance.sourceId, 'biosignal-stats/results');
   assert.throws(() => f.shell.openTab({ ...entry, surfaceRef: { ...descriptor,
     artifact: { ...descriptor.artifact, projectId: foreign } } }), /foreign/);
   f.shell.switchProject(foreign);
   assert.equal(disposals, 1);
+  assert.equal(view.querySelector('iframe'), null);
+  assert.equal(binding.getProjectId(), null);
   f.shell.switchProject(projectId);
   const pending = f.shell.whenReady(entry.tabId);
   f.shell.closeTab(entry.tabId);

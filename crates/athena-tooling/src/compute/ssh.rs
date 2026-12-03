@@ -350,7 +350,12 @@ impl SshTransport for LoopbackTransport {
     ) -> Result<CommandOutput> {
         let (program, args) = argv.split_first().ok_or_else(invalid)?;
         let mut command = Command::new(program);
-        command.args(args);
+        command.args(args).env_clear();
+        for name in ["PATH", "LANG", "LC_ALL", "TMPDIR", "TEMP"] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
         if let Some(path) = &self.fixture_path {
             command.env("PATH", path);
         }

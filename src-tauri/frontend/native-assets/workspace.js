@@ -5848,6 +5848,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       'style-src ' + resources,
       'img-src ' + imgSrc,
       'connect-src ' + connect,
+      "navigate-to 'none'",
       "form-action 'none'",
       "base-uri 'none'",
       "frame-ancestors 'none'"
@@ -8758,6 +8759,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.setAttribute('title', pluginId + ' / ' + surfaceId);
       frame.setAttribute('csp', policy);
+      // Only the initial srcdoc load owns this binding.
+      let loaded = false;
+      frame.addEventListener('load', () => {
+        if (loaded) dispose();
+        loaded = true;
+      });
       frame.style.width = frame.style.height = '100%';
       // Always put the host CSP before any untrusted bytes, even for malformed input HTML.
       const literal = JSON.stringify(plugin.html).replace(/</g, '\\u003c');
@@ -9265,7 +9272,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       return map;
     }
     function dispose(handle) {
-      try { handle?.destroy?.(); } catch { /* Continue retiring the other project views. */ }
+      try {
+        if (typeof handle?.dispose === 'function') handle.dispose();
+        else handle?.destroy?.();
+      } catch { /* Continue retiring the other project views. */ }
     }
     function retire(view) {
       views.delete(view.id);
@@ -9418,7 +9428,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           else {
             const sdk = window.AthenaSurfaceSdk;
             requireThat(typeof sdk?.mount === 'function', 'No viewer registered for ' + t.title + '.');
-            handle = sdk.mount(node, context);
+            const { surfaceRef, artifactRef, plugin, data } = view.resource;
+            requireThat(surfaceRef?.placement === 'workspace', 'Expected a workspace surface reference.');
+            requireThat(!surfaceRef.pluginId || surfaceRef.pluginId === plugin?.manifest.plugin_id,
+              'Workspace surface belongs to a different plugin.');
+            handle = sdk.mount(node, {
+              placement: 'workspace', surfaceId: surfaceRef.surfaceId, artifactRef: artifactRef ?? surfaceRef.artifact,
+              plugin, data, getGrants: options.getGrants, readArtifact: options.readArtifact, invoke: options.invoke,
+              getProjectId: () => signal.aborted ? null : project(),
+              onSelection: s => scopedSelection({ ...s, sourceKind: selectionKinds.includes(s.sourceKind) ? s.sourceKind : 'experiment_result' })
+            });
           }
         }
         if (handle?.then) handle = await handle;

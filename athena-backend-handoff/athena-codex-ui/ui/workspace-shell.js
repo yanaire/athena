@@ -212,7 +212,10 @@
       return map;
     }
     function dispose(handle) {
-      try { handle?.destroy?.(); } catch { /* Continue retiring the other project views. */ }
+      try {
+        if (typeof handle?.dispose === 'function') handle.dispose();
+        else handle?.destroy?.();
+      } catch { /* Continue retiring the other project views. */ }
     }
     function retire(view) {
       views.delete(view.id);
@@ -365,7 +368,16 @@
           else {
             const sdk = window.AthenaSurfaceSdk;
             requireThat(typeof sdk?.mount === 'function', 'No viewer registered for ' + t.title + '.');
-            handle = sdk.mount(node, context);
+            const { surfaceRef, artifactRef, plugin, data } = view.resource;
+            requireThat(surfaceRef?.placement === 'workspace', 'Expected a workspace surface reference.');
+            requireThat(!surfaceRef.pluginId || surfaceRef.pluginId === plugin?.manifest.plugin_id,
+              'Workspace surface belongs to a different plugin.');
+            handle = sdk.mount(node, {
+              placement: 'workspace', surfaceId: surfaceRef.surfaceId, artifactRef: artifactRef ?? surfaceRef.artifact,
+              plugin, data, getGrants: options.getGrants, readArtifact: options.readArtifact, invoke: options.invoke,
+              getProjectId: () => signal.aborted ? null : project(),
+              onSelection: s => scopedSelection({ ...s, sourceKind: selectionKinds.includes(s.sourceKind) ? s.sourceKind : 'experiment_result' })
+            });
           }
         }
         if (handle?.then) handle = await handle;
