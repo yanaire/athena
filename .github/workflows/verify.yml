@@ -275,7 +275,9 @@ jobs:
       github.ref == 'refs/heads/main' ||
       github.head_ref == 'integration/athena-v0.4.0' ||
       github.base_ref == 'integration/athena-v0.4.0'
-    runs-on: ubuntu-26.04
+    # GitHub's ubuntu-latest image is Ubuntu 26.04. Check it before installing
+    # packages so a later runner migration cannot change this acceptance host.
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
       ATHENA_REQUIRE_LIVE_SCIENCE: '1'
@@ -292,6 +294,11 @@ jobs:
           cache-dependency-path: athena-backend-handoff/athena-codex-ui/qa/package-lock.json
       - name: Provision the native solver dependencies
         run: |
+          . /etc/os-release
+          if [[ "$ID" != ubuntu || "$VERSION_ID" != 26.04 ]]; then
+            echo "::error::Live Engineering acceptance requires Ubuntu 26.04, got $PRETTY_NAME."
+            exit 1
+          fi
           rustup toolchain install 1.99.1 --profile minimal
           rustup override set 1.99.1
           sudo apt-get update
