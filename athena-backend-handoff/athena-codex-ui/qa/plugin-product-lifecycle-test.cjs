@@ -12,6 +12,7 @@ const { host, guest, nextEvent, examples, packages } = require('./plugin-surface
 
 const projectId = 'study';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const linuxOnly = { skip: process.platform !== 'linux' && 'The plugin QA transport requires Linux.' };
 let binary;
 
 test.before(() => {
@@ -105,7 +106,7 @@ function publication(db, artifact) {
 
 for (const example of examples) {
   for (const placement of ['workspace', 'inline', 'inspector']) {
-    test(example.id + ' lifecycle in ' + placement, { timeout: 60000 }, async t => {
+    test(example.id + ' lifecycle in ' + placement, { ...linuxOnly, timeout: 60000 }, async t => {
       const f = fixture(t);
       const dir = catalogFor(f, example.id, placement);
       const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'plugin.json')));
@@ -203,7 +204,7 @@ for (const example of examples) {
   }
 }
 
-test('invalid manifest fails discovery before installation', async t => {
+test('invalid manifest fails discovery before installation', linuxOnly, async t => {
   const f = fixture(t);
   const dir = catalogFor(f, examples[0].id, 'inline');
   const file = path.join(dir, 'plugin.json');
@@ -214,7 +215,7 @@ test('invalid manifest fails discovery before installation', async t => {
 });
 
 for (const osName of ['macos', 'windows', 'freebsd']) {
-  test(osName + ' fails closed before opening the store', async t => {
+  test(osName + ' fails closed before opening the store', linuxOnly, async t => {
     const f = fixture(t);
     f.env.ATHENA_PLUGIN_QA_OS = osName;
     const { native } = f.startHost();
@@ -222,3 +223,9 @@ for (const osName of ['macos', 'windows', 'freebsd']) {
     assert.equal(fs.existsSync(f.db), false);
   });
 }
+
+test('the actual host rejects the plugin executor outside Linux', { skip: process.platform === 'linux' }, () => {
+  const name = 'native::plugin_sdk::tests::unsupported_hosts_reject_the_executor';
+  const output = execFileSync(binary, ['--exact', name], { encoding: 'utf8', timeout: 15000 });
+  assert.ok(output.includes(`test ${name} ... ok`), 'The native platform assertion must run and pass.');
+});
