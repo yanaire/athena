@@ -5,6 +5,7 @@ mod analysis;
 pub mod code_mode;
 mod csv;
 mod engineering;
+pub mod engineering_v2;
 pub mod freecad;
 pub mod http_mcp;
 mod matlab;
