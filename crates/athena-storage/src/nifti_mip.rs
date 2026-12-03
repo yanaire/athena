@@ -202,7 +202,7 @@ impl SlabBrick<'_> {
 /// Project the half-open slab starting at `start` in increasing anatomical
 /// order. Thickness must be 1..=64 and the entire slab must fit.
 pub fn slab_mip(
-    volume: &mut BrickVolume,
+    volume: &BrickVolume,
     axis: Axis,
     start: usize,
     thickness: usize,
@@ -292,25 +292,13 @@ pub fn slab_mip(
     })
 }
 
-pub fn slab_mip_axial(
-    volume: &mut BrickVolume,
-    start: usize,
-    thickness: usize,
-) -> Result<MipSlice> {
+pub fn slab_mip_axial(volume: &BrickVolume, start: usize, thickness: usize) -> Result<MipSlice> {
     slab_mip(volume, Axis::Axial, start, thickness)
 }
-pub fn slab_mip_coronal(
-    volume: &mut BrickVolume,
-    start: usize,
-    thickness: usize,
-) -> Result<MipSlice> {
+pub fn slab_mip_coronal(volume: &BrickVolume, start: usize, thickness: usize) -> Result<MipSlice> {
     slab_mip(volume, Axis::Coronal, start, thickness)
 }
-pub fn slab_mip_sagittal(
-    volume: &mut BrickVolume,
-    start: usize,
-    thickness: usize,
-) -> Result<MipSlice> {
+pub fn slab_mip_sagittal(volume: &BrickVolume, start: usize, thickness: usize) -> Result<MipSlice> {
     slab_mip(volume, Axis::Sagittal, start, thickness)
 }
 
@@ -325,7 +313,7 @@ pub struct OverviewVolume {
 }
 
 /// Pool 4×4×4 cells anchored at RAS index zero, including partial edge cells.
-pub fn overview_4x(volume: &mut BrickVolume) -> Result<OverviewVolume> {
+pub fn overview_4x(volume: &BrickVolume) -> Result<OverviewVolume> {
     let h = volume.header();
     let axes = h.storage_axes([0, 1, 2]);
     let dims = axes.map(|a| h.dims[a].div_ceil(4));

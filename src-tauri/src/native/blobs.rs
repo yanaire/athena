@@ -560,7 +560,7 @@ fn nifti_slice(
     index: u32,
 ) -> Result<NiftiSlice> {
     let plane_axis = nifti_axis(&axis)?;
-    let (mut volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
+    let (volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
     let dims = volume.header().ras_dims();
     let plane = match plane_axis {
         Axis::Axial => volume.slice_axial(index as usize),
@@ -602,10 +602,10 @@ fn nifti_mip_for_project(
     if !(1..=64).contains(&thickness) {
         return Err(invalid());
     }
-    let (mut volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
+    let (volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
     let dims = volume.header().ras_dims();
     // The brick layout already bounds all three source planes before allocation.
-    let mip = slab_mip(&mut volume, plane_axis, start as usize, thickness as usize)?;
+    let mip = slab_mip(&volume, plane_axis, start as usize, thickness as usize)?;
     if mip.values.len() > 4_194_304 {
         return Err(invalid());
     }
@@ -646,7 +646,7 @@ fn nifti_overview_for_project(
 ) -> Result<NiftiSlice> {
     const FACTOR: usize = 4;
     let plane_axis = nifti_axis(&axis)?;
-    let (mut volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
+    let (volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
     let source_dims = volume.header().ras_dims();
     let fixed = match plane_axis {
         Axis::Axial => 2,
@@ -657,7 +657,7 @@ fn nifti_overview_for_project(
     if index as usize >= source_dims[fixed].div_ceil(FACTOR) {
         return Err(invalid());
     }
-    let overview = overview_4x(&mut volume)?;
+    let overview = overview_4x(&volume)?;
     let plane = overview.slice(plane_axis, index as usize)?;
     Ok(indexed_nifti_plane(
         axis,
