@@ -666,6 +666,11 @@ struct Entry {
     digest: [u8; 32],
 }
 
+pub(crate) struct BrickBuffers {
+    encoded: Vec<u8>,
+    unpacked: Vec<u8>,
+}
+
 pub struct BrickVolume {
     file: File,
     #[cfg(not(unix))]
@@ -814,6 +819,32 @@ impl BrickVolume {
         &self.header
     }
 
+    pub(crate) fn brick_buffers(&self) -> BrickBuffers {
+        let capacity = self.layout.extent([0; 3]).iter().product::<usize>() * self.layout.elem;
+        BrickBuffers {
+            encoded: Vec::with_capacity(capacity),
+            unpacked: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// Authenticate the complete payload before exposing any of its byte planes.
+    pub(crate) fn read_brick<'a>(
+        &self,
+        brick: [usize; 3],
+        buffers: &'a mut BrickBuffers,
+    ) -> Result<([usize; 3], BytePlanes<'a>, usize)> {
+        let entry = &self.entries[self.layout.ordinal(brick)];
+        self.read_entry(entry, &mut buffers.encoded)?;
+        let extent = self.layout.extent(brick);
+        let voxels = extent.iter().product::<usize>();
+        let data = unpack(
+            &buffers.encoded,
+            voxels * self.layout.elem,
+            &mut buffers.unpacked,
+        )?;
+        Ok((extent, self.header.byte_planes(data, voxels), entry.len))
+    }
+
     /// Visit authenticated, unpacked byte planes in file order. Both I/O buffers
     /// are sized once and reused even when a partial brick precedes a full one.
     pub(crate) fn visit_bricks(
@@ -821,9 +852,7 @@ impl BrickVolume {
         ranges: [std::ops::Range<usize>; 3],
         mut visit: impl FnMut(&Header, [usize; 3], [usize; 3], BytePlanes<'_>),
     ) -> Result<(usize, usize)> {
-        let capacity = self.layout.extent([0; 3]).iter().product::<usize>() * self.layout.elem;
-        let mut encoded = Vec::with_capacity(capacity);
-        let mut scratch = Vec::with_capacity(capacity);
+        let mut buffers = self.brick_buffers();
         let mut bricks_read = 0;
         let mut bytes_read = 0;
         let [xs, ys, zs] = ranges;
@@ -831,15 +860,10 @@ impl BrickVolume {
             for y in ys.clone() {
                 for x in xs.clone() {
                     let brick = [x, y, z];
-                    let entry = &self.entries[self.layout.ordinal(brick)];
-                    self.read_entry(entry, &mut encoded)?;
-                    let extent = self.layout.extent(brick);
-                    let voxels = extent.iter().product::<usize>();
-                    let data = unpack(&encoded, voxels * self.layout.elem, &mut scratch)?;
-                    let planes = self.header.byte_planes(data, voxels);
+                    let (extent, planes, len) = self.read_brick(brick, &mut buffers)?;
                     visit(&self.header, brick.map(|b| b * EDGE), extent, planes);
                     bricks_read += 1;
-                    bytes_read += entry.len;
+                    bytes_read += len;
                 }
             }
         }

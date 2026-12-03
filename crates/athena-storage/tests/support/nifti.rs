@@ -83,8 +83,15 @@ impl Fixture {
     }
 }
 
-// Same unique f32 ramp and LPS sform as Moonshot 2. Generate one row at a time.
-pub fn import_benchmark(store: &ScientificBlobStore) -> BlobRef {
+pub fn storage_ramp([x, y, z]: [usize; 3]) -> f32 {
+    ((z * N + y) * N + x) as f32 - 8_388_608.
+}
+
+// Same LPS sform as Moonshot 2. Generate one storage row at a time.
+pub fn import_benchmark(
+    store: &ScientificBlobStore,
+    sample: impl Fn([usize; 3]) -> f32,
+) -> BlobRef {
     let mut file = tempfile::tempfile().unwrap();
     let mut h = header([N; 3], Datatype::F32, true);
     short(&mut h, 252, 1, true);
@@ -101,7 +108,7 @@ pub fn import_benchmark(store: &ScientificBlobStore) -> BlobRef {
         let mut row = [0; N * 4];
         for line in 0..N * N {
             for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                *pixel = ((line * N + x) as f32 - 8_388_608.).to_le_bytes();
+                *pixel = sample([x, line % N, line / N]).to_le_bytes();
             }
             writer.write_all(&row).unwrap();
         }
