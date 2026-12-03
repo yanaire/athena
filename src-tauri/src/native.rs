@@ -30,14 +30,20 @@ pub(crate) mod autonomous;
 pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
+pub(crate) mod compute;
 pub(crate) mod engineering;
+pub(crate) mod engineering_v2;
 pub(crate) mod extensions;
 pub(crate) mod knowledge;
+pub(crate) mod local_ai;
 pub(crate) mod migration;
 mod multimodal;
+pub(crate) mod notebook;
+pub(crate) mod plugin_sdk;
 pub(crate) mod provider_settings;
 pub(crate) mod publications;
 pub(crate) mod research_api;
+pub(crate) mod research_bundle;
 pub(crate) mod scheduler;
 pub(crate) mod team;
 #[cfg(test)]
@@ -755,6 +761,18 @@ fn host(app: &AppHandle) -> Result<Arc<NativeHost>> {
     app.try_state::<Arc<NativeHost>>()
         .map(|state| Arc::clone(state.inner()))
         .ok_or_else(unavailable)
+}
+
+#[allow(dead_code)]
+pub(crate) fn require_selected_project(store: &DesktopStore, project_id: &str) -> Result<()> {
+    store.require_project(project_id)?;
+    if store.selection()?.selected_project_id.as_deref() != Some(project_id) {
+        return Err(EngineError::new(
+            "project_mismatch",
+            "Active project does not match the requested project scope.",
+        ));
+    }
+    Ok(())
 }
 
 #[tauri::command]

@@ -203,6 +203,32 @@ impl DesktopStore {
         Ok(())
     }
 
+    /// Return a validated, project-scoped private directory for v0.4.0 feature state
+    /// without altering the SQLite schema (`PRAGMA user_version = 1`).
+    pub fn v040_project_dir(&self, project: &str, namespace: &str) -> Result<PathBuf> {
+        let valid_segment = |segment: &str| {
+            !segment.is_empty()
+                && segment.len() <= 64
+                && segment
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        };
+        if !valid_segment(project) || !valid_segment(namespace) {
+            return Err(EngineError::new(
+                "invalid_v040_scope",
+                "Project and feature namespace identifiers must be safe ASCII segments.",
+            ));
+        }
+        self.require_project(project)?;
+        let root = self.0.path.with_extension("v040");
+        let project_dir = root.join(project);
+        let target = project_dir.join(namespace);
+        files::private_directory(&root, false, None)?;
+        files::private_directory(&project_dir, false, None)?;
+        files::private_directory(&target, false, None)?;
+        Ok(target)
+    }
+
     pub fn require_session(&self, project: &str, session: &str) -> Result<()> {
         let exists: bool = self
             .0
