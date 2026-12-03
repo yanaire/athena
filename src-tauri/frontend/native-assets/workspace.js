@@ -8915,12 +8915,23 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       showPatch(proposed);
     }));
     controls.append(history);
+    const restore = bridge?.restore && button('Restore version', async () => {
+      ensure();
+      if (busy || edition === doc) return;
+      busy = true;
+      buttons();
+      try {
+        accept(await bridge.restore(request(), edition.version));
+        clearPatch();
+        render();
+      } finally { busy = false; if (scoped()) buttons(); }
+    });
     host.replaceChildren(controls, status, cells, preview);
 
     function request(c) {
       ensure();
       return { projectId, notebookId: doc.notebook_id, version: doc.version, sha256: pin.sha256,
-        cellId: c?.cell_id, cellVersion: c?.cell_version, signal: lifetime.signal };
+        pin, cellId: c?.cell_id, cellVersion: c?.cell_version, signal: lifetime.signal };
     }
     function buttons() {
       const live = scoped() && edition === doc && !busy;
@@ -8930,6 +8941,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       reset.disabled = !live || !bridge?.restart;
       agent.disabled = !live || !bridge?.proposePatch || !bridge?.applyPatch || cell()?.kind !== 'code';
       history.disabled = busy;
+      if (restore) restore.disabled = !scoped() || busy || edition === doc;
     }
     function select(id) {
       ensure();
@@ -8966,7 +8978,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           body.innerHTML = window.AthenaMarkdown.render(c.source);
           section.append(body);
         } else section.append(element('pre', c.source));
-        for (const o of c.outputs) section.append(outputNode(o));
+        for (const [index, output] of c.outputs.entries()) {
+          section.append(outputNode(output));
+          if (bridge?.publishArtifact && edition === doc) {
+            button('Publish output ' + (index + 1), () => operation(() =>
+              bridge.publishArtifact(request(c), index, output)), section);
+          }
+        }
         cells.append(section);
       }
       if (!cell()) selected = edition.cells[0]?.cell_id;
@@ -9054,7 +9072,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     render();
     return { destroy, select, previewPatch: p => { check(!busy, 'Notebook is busy.'); showPatch(p); } };
   }
-  window.AthenaNotebookSurface = Object.freeze({ mount });
+  window.AthenaNotebookSurface = Object.freeze({ mount, outputNode });
 })();
 
 ;
