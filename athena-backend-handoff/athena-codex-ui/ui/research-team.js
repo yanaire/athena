@@ -232,7 +232,11 @@
     const currentCaps = () => getCapabilities(lastSnapshot);
     const canManageBots = () => currentCaps().engineKind !== 'native-m1' || (currentCaps().botRegistry && !!lastSnapshot.projectId);
     const managedBots = () => currentCaps().engineKind === 'native-m1' && currentCaps().botRegistry;
-    const modeAvailable = (selected, caps = currentCaps()) => selected === 'single' || (caps.engineKind === 'native-m1'
+    const optimizeAvailable = () => options.nativeDesktop && lastSnapshot.optimizeAvailable === true;
+    const modeChoices = () => optimizeAvailable()
+      ? [{ id: 'single', label: 'Single' }, { id: 'team', label: 'Team' }, { id: 'optimize', label: 'Optimize' }]
+      : MODES;
+    const modeAvailable = (selected, caps = currentCaps()) => selected === 'single' || (selected === 'optimize' ? optimizeAvailable() : caps.engineKind === 'native-m1'
       ? selected === 'team' && caps.multiBotDelegation
       : !caps.connected || caps.multiBotDelegation);
     const effectiveMode = () => modeAvailable(mode) ? mode : 'single';
@@ -263,25 +267,27 @@
       if (!modeHost) return;
       const caps = currentCaps();
       const selected = effectiveMode();
-      const supported = options.nativeDesktop && caps.multiBotDelegation;
+      const supported = options.nativeDesktop && (caps.multiBotDelegation || optimizeAvailable());
       modeHost.hidden = !supported;
       if (!supported) { modeHost.replaceChildren(); return; }
       let select = q('#ac-mode-select');
-      if (!select) {
+      if (!select || select.dataset.optimize !== String(optimizeAvailable())) {
         const label = document.createElement('label');
         label.className = 'ac-sr-only';
         label.htmlFor = 'ac-mode-select';
-        label.textContent = 'Delegation scope';
+        label.textContent = optimizeAvailable() ? 'Chat mode' : 'Delegation scope';
         select = document.createElement('select');
         select.id = 'ac-mode-select';
         select.className = 'art-mode-select cursor-interaction';
-        select.setAttribute('aria-label', 'Delegation scope');
-        for (const scope of MODES) {
+        select.setAttribute('aria-label', label.textContent);
+        select.dataset.optimize = String(optimizeAvailable());
+        for (const scope of modeChoices()) {
           const option = document.createElement('option');
           option.value = scope.id; option.textContent = scope.label; select.append(option);
         }
         modeHost.replaceChildren(label, select);
       }
+      select.querySelector('[value="team"]').disabled = !caps.multiBotDelegation;
       select.value = selected;
       select.disabled = !!lastSnapshot.teamLocked;
     }
@@ -530,7 +536,7 @@
     function syncInspectorTabs(sideView, workspaceView) {
       if (!inspectorNav) return;
       let tab = activeInspectorTab;
-      if (sideView === 'team') tab = 'team';
+      if (sideView === 'team' || sideView === 'optimize') tab = sideView;
       else if (sideView === 'tools') tab = 'tools';
       else if (sideView === 'surface') tab = 'tools';
       else if (sideView === 'workbench') tab = workspaceView === 'artifacts' ? 'results' : 'flow';
@@ -739,14 +745,14 @@
 
     function setMode(next, from = null) {
       if (from && (lastSnapshot.teamLocked || options.canChangeMode?.() === false)) { from.value = effectiveMode(); return; }
-      if (next === mode || !MODES.some(m => m.id === next) || !modeAvailable(next)) return;
+      if (next === mode || !modeChoices().some(m => m.id === next) || !modeAvailable(next)) return;
       mode = next;
       if (!options.nativeDesktop) {
         try { window.localStorage.setItem(MODE_STORAGE_KEY, mode); } catch (_) { /* ignore */ }
       }
       syncRootDataset();
       options.onModeChange?.(mode, from);
-      options.toast?.('Switched to ' + MODES.find(m => m.id === mode).label + '.');
+      options.toast?.('Switched to ' + modeChoices().find(m => m.id === mode).label + '.');
     }
 
     syncRootDataset();
@@ -770,7 +776,7 @@
         const previousProject = lastSnapshot.projectId;
         lastSnapshot = snapshot || {};
         if (previousProject !== lastSnapshot.projectId || !allBots().some(bot => bot.id === activeBotId)) activeBotId = null;
-        if (options.nativeDesktop && MODES.some(scope => scope.id === lastSnapshot.teamMode)) mode = lastSnapshot.teamMode;
+        if (options.nativeDesktop && modeChoices().some(scope => scope.id === lastSnapshot.teamMode)) mode = lastSnapshot.teamMode;
         syncRootDataset();
         renderModeSwitcher();
         renderSidebar();

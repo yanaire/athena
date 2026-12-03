@@ -32,9 +32,15 @@ fn client() -> Result<Client> {
 }
 pub fn doi(value: &str) -> Option<String> {
     let mut v = value.trim().to_ascii_lowercase();
-    for prefix in ["https://doi.org/", "http://doi.org/", "doi:"] {
+    for prefix in [
+        "https://doi.org/",
+        "http://doi.org/",
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "doi:",
+    ] {
         if let Some(rest) = v.strip_prefix(prefix) {
-            v = rest.to_owned();
+            v = rest.trim().to_owned();
             break;
         }
     }
@@ -161,7 +167,7 @@ fn crossref_names(v: &Value, path: &str) -> Vec<String> {
         .collect()
 }
 
-fn from_json(provider: &str, v: &Value) -> Result<Paper> {
+pub(crate) fn from_json(provider: &str, v: &Value) -> Result<Paper> {
     let (id, d, t, y, n, oa) = match provider {
         "crossref" => (
             string(v, "/DOI"),
@@ -216,6 +222,14 @@ fn from_json(provider: &str, v: &Value) -> Result<Paper> {
             crossref_names(v, "/z_authors"),
             string(v, "/best_oa_location/url"),
         ),
+        "arxiv" => (
+            string(v, "/id"),
+            string(v, "/doi"),
+            string(v, "/title"),
+            year(v, "/published"),
+            authors(v, "/author", "/name"),
+            None,
+        ),
         _ => return Err(malformed()),
     };
     Ok(Paper {
@@ -239,6 +253,8 @@ struct AtomEntry {
     title: String,
     published: String,
     doi: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
     #[serde(default)]
     author: Vec<AtomAuthor>,
 }
@@ -247,7 +263,7 @@ struct AtomFeed {
     #[serde(default)]
     entry: Vec<AtomEntry>,
 }
-fn atom(data: &[u8]) -> Result<Vec<Paper>> {
+pub fn parse_arxiv_feed(data: &[u8]) -> Result<Vec<Paper>> {
     let feed: AtomFeed = quick_xml::de::from_reader(data).map_err(|_| malformed())?;
     feed.entry
         .into_iter()
@@ -313,29 +329,24 @@ pub async fn search(
     limit: usize,
     creds: Credentials<'_>,
 ) -> Result<Search> {
-    let term = term.trim();
-    if term.is_empty()
-        || term.len() > 500
-        || term.chars().any(char::is_control)
-        || !(1..=20).contains(&limit)
-    {
-        return Err(error(
-            "invalid_search",
-            "Enter a query of 1 to 500 bytes and a limit of 1 to 20.",
-        ));
+    let adapter = crate::intelligence::Provider::parse(provider)?;
+    let normalized = adapter.normalize_query(term)?;
+    let term = normalized.as_str();
+    if !(1..=20).contains(&limit) {
+        return Err(error("invalid_search", "Enter a limit of 1 to 20."));
     }
     let client = client()?;
     let count = limit.to_string();
     let (response, path) = match provider {
         "crossref" => {
             let req = client
-                .get("https://api.crossref.org/works")
+                .get(adapter.adapter().endpoint)
                 .query(&[("query.bibliographic", term), ("rows", &count)]);
             (json_body(req).await?, "/message/items")
         }
         "openalex" => {
             let mut req = client
-                .get("https://api.openalex.org/works")
+                .get(adapter.adapter().endpoint)
                 .query(&[("search", term), ("per_page", &count)]);
             if let Some(key) = creds.openalex_key {
                 req = req.query(&[("api_key", key)]);
@@ -344,13 +355,13 @@ pub async fn search(
         }
         "semantic-scholar" => {
             let mut req = client
-                .get("https://api.semanticscholar.org/graph/v1/paper/search")
+                .get(adapter.adapter().endpoint)
                 .query(&[
                     ("query", term),
                     ("limit", &count),
                     (
                         "fields",
-                        "title,year,authors,externalIds,openAccessPdf,referenceCount,citationCount",
+                        "title,year,authors,externalIds,isOpenAccess,openAccessPdf,referenceCount,citationCount",
                     ),
                 ]);
             if let Some(key) = creds.semantic_key {
@@ -359,22 +370,17 @@ pub async fn search(
             (json_body(req).await?, "/data")
         }
         "europe-pmc" => (
-            json_body(
-                client
-                    .get("https://www.ebi.ac.uk/europepmc/webservices/rest/search")
-                    .query(&[
-                        ("query", term),
-                        ("format", "json"),
-                        ("resultType", "core"),
-                        ("pageSize", &count),
-                    ]),
-            )
+            json_body(client.get(adapter.adapter().endpoint).query(&[
+                ("query", term),
+                ("format", "json"),
+                ("resultType", "core"),
+                ("pageSize", &count),
+            ]))
             .await?,
             "/resultList/result",
         ),
         "unpaywall" => {
-            let id =
-                doi(term).ok_or_else(|| error("invalid_doi", "Unpaywall resolves a known DOI."))?;
+            let id = term;
             let contact = creds
                 .contact
                 .filter(|s| {
@@ -387,29 +393,25 @@ pub async fn search(
                     )
                 })?;
             let mut url =
-                reqwest::Url::parse("https://api.unpaywall.org/v2/").map_err(|_| malformed())?;
+                reqwest::Url::parse(adapter.adapter().endpoint).map_err(|_| malformed())?;
             url.path_segments_mut()
                 .map_err(|_| malformed())?
                 .pop_if_empty()
-                .push(&id);
+                .push(id);
             let raw = json_body(client.get(url).query(&[("email", contact)])).await?;
-            if raw["doi"].as_str().and_then(doi).as_deref() != Some(&id) {
+            if raw["doi"].as_str().and_then(doi).as_deref() != Some(id) {
                 return Err(malformed());
             }
             (json!([raw]), "")
         }
         "pubmed" => {
-            let found = json_body(
-                client
-                    .get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi")
-                    .query(&[
-                        ("db", "pubmed"),
-                        ("retmode", "json"),
-                        ("retmax", &count),
-                        ("term", term),
-                        ("tool", "athena"),
-                    ]),
-            )
+            let found = json_body(client.get(adapter.adapter().endpoint).query(&[
+                ("db", "pubmed"),
+                ("retmode", "json"),
+                ("retmax", &count),
+                ("term", term),
+                ("tool", "athena"),
+            ]))
             .await?;
             let ids: Vec<&str> = rows(&found, "/esearchresult/idlist")?
                 .iter()
@@ -447,7 +449,7 @@ pub async fn search(
             }
         }
         "arxiv" => {
-            let data = bytes(client.get("https://export.arxiv.org/api/query").query(&[
+            let data = bytes(client.get(adapter.adapter().endpoint).query(&[
                 ("search_query", format!("all:{term}")),
                 ("max_results", count),
             ]))
@@ -455,7 +457,7 @@ pub async fn search(
             return Ok(batch(
                 provider,
                 term,
-                atom(&data)?.into_iter().take(limit).collect(),
+                parse_arxiv_feed(&data)?.into_iter().take(limit).collect(),
             ));
         }
         _ => return Err(error("unknown_source", "Unknown literature source.")),
@@ -603,7 +605,7 @@ mod tests {
         assert!(doi("10.1000/with spaces").is_none());
         assert!(from_json("openalex", &json!({"doi":"10.1000/abc"})).is_err());
         let xml=br#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom"><entry><id>arxiv:test-v2</id><published>2024-01-01</published><title>A &amp; B</title><arxiv:doi>10.1000/ABC</arxiv:doi><author><name>Jane Doe</name></author></entry></feed>"#;
-        let p = atom(xml).unwrap().remove(0);
+        let p = parse_arxiv_feed(xml).unwrap().remove(0);
         assert_eq!(p.doi.as_deref(), Some("10.1000/abc"));
         assert_eq!(p.authors, ["Jane Doe"]);
         assert_eq!(tex_text(&p.title), "A \\& B");

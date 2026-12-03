@@ -148,6 +148,9 @@
         "figurePreview": {
           "type": "boolean"
         },
+        "literatureEvidence": {
+          "type": "boolean"
+        },
         "measurementScheduling": {
           "type": "boolean"
         },
@@ -161,6 +164,9 @@
           "type": "boolean"
         },
         "numericMission": {
+          "type": "boolean"
+        },
+        "optimize": {
           "type": "boolean"
         },
         "paperDiscovery": {
@@ -242,9 +248,11 @@
         "bot_registry",
         "bot_direct",
         "team_mode",
+        "optimize",
         "extensions",
         "mention_routing",
         "paperDiscovery",
+        "literatureEvidence",
         "researchBoard",
         "citationVerification",
         "publications",

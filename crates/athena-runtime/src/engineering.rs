@@ -18,6 +18,8 @@ use tokio_util::sync::CancellationToken;
 
 pub mod bot;
 pub use athena_core::engineering::ApprovalPreview;
+// Trusted host integrations share the launcher's policy and receipt types.
+pub use athena_tooling::plugins::{policy, process};
 
 const MAX_INPUT: usize = 4 << 20;
 type Result<T> = std::result::Result<T, EngineError>;
@@ -314,6 +316,7 @@ pub fn prepare(store: &DesktopStore, request: ExecutionRequest) -> Result<Prepar
         surfaces: vec![],
         verification: vec![],
         log: None,
+        execution_receipt: None,
         error_code: None,
     };
     Ok(Preparation::Approval(Box::new(Prepared {
@@ -376,7 +379,7 @@ pub async fn execute(
         return Ok(*recorded);
     }
     let started = Instant::now();
-    let output = {
+    let (output, receipt) = process::with_execution_receipt(async {
         let execution_cancel = cancel.child_token();
         let action = adapter.execute(Execution {
             tool,
@@ -400,7 +403,9 @@ pub async fn execute(
                 Err(error("tool_timeout", "Engineering execution exceeded its deadline."))
             }
         }
-    };
+    })
+    .await;
+    result.execution_receipt = receipt.map(Box::new);
     result.duration_ms = Some(started.elapsed().as_millis() as u64);
     match output {
         Ok(outcome) if !cancel.is_cancelled() => {

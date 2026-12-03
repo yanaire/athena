@@ -21221,6 +21221,7 @@
       "ref": "local:cargo/athena-storage@0.1.0",
       "dependsOn": [
         "local:cargo/athena-core@0.1.0",
+        "pkg:cargo/flate2@1.1.11",
         "pkg:cargo/rusqlite@0.43.0",
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.154",

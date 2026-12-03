@@ -30,11 +30,13 @@ export type NativeCapabilities = {
   readonly "engineeringRuns": boolean;
   readonly "extensions": boolean;
   readonly "figurePreview": boolean;
+  readonly "literatureEvidence": boolean;
   readonly "measurementScheduling": boolean;
   readonly "mention_routing": boolean;
   readonly "modelSelection": boolean;
   readonly "nativeProviderSettings": boolean;
   readonly "numericMission": boolean;
+  readonly "optimize": boolean;
   readonly "paperDiscovery": boolean;
   readonly "paperExport": boolean;
   readonly "paperWriting": boolean;

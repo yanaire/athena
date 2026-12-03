@@ -1,7 +1,8 @@
-use super::{catalog, process, read_local_file, Artifact, Outcome};
+use super::policy::{ExecutionPolicy, Platform, ResourceLimits, WorkerPolicy};
+use super::{catalog, process, read_local_file, Artifact, Execution, ExecutionReceipt, Outcome};
 use crate::{digest, http_mcp::schema, io_error};
 use athena_core::{
-    engineering::{Environment, ProcessLog, RuntimeKind, Tool, Verification},
+    engineering::{Environment, RuntimeKind, Verification},
     EngineError,
 };
 use serde::{Deserialize, Serialize};
@@ -85,7 +86,7 @@ fn error(code: &'static str, message: &str) -> EngineError {
 
 pub(super) fn supported() -> bool {
     matches!(std::env::consts::ARCH, "x86_64" | "aarch64")
-        && (cfg!(target_os = "linux")
+        && (cfg!(target_os = "linux") && process::bubblewrap_available()
             || cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").is_file())
 }
 
@@ -224,6 +225,23 @@ fn profile(path: &Path, pin: &str, package: Package) -> Result<(PathBuf, Profile
 }
 
 impl Installed {
+    pub(super) async fn verify_packages(
+        &self,
+        package: Package,
+        expected: &BTreeMap<String, String>,
+        cancel: &CancellationToken,
+    ) -> Result<(), EngineError> {
+        let observed = probe(&self.python, package, cancel).await?;
+        if observed != self.profile.environment
+            || !expected
+                .iter()
+                .all(|(name, version)| observed.packages.get(name) == Some(version))
+        {
+            return Err(environment_error());
+        }
+        verify_executable(&self.python, &self.profile.executable_sha256, cancel).await
+    }
+
     pub(super) fn environment(&self) -> Environment {
         let data = &self.profile.environment;
         Environment {
@@ -239,11 +257,20 @@ impl Installed {
     }
 }
 
+fn worker_parent() -> u32 {
+    // Bubblewrap supervises and reaps the worker as PID 1 in its namespace.
+    if cfg!(target_os = "linux") {
+        1
+    } else {
+        std::process::id()
+    }
+}
+
 fn worker_command(python: &Path, work: &Path) -> Result<Command, EngineError> {
     let mut command = if cfg!(target_os = "macos") {
         process::macos_command(python, work)?
     } else {
-        process::command(python, work)
+        process::linux_command(python, work)?
     };
     command
         .env("MPLBACKEND", "Agg")
@@ -273,17 +300,20 @@ fn worker_workspace() -> Result<tempfile::TempDir, EngineError> {
     Ok(work)
 }
 
-fn report<T: serde::de::DeserializeOwned>(output: &process::Output) -> Result<T, EngineError> {
+fn report<T: serde::de::DeserializeOwned>(
+    code: Option<i32>,
+    stdout: &[u8],
+) -> Result<T, EngineError> {
     let failure = || {
         error(
             "engineering_worker_failed",
             "The bounded plugin process did not return a valid result.",
         )
     };
-    if output.code != 0 {
+    if code != Some(0) {
         return Err(failure());
     }
-    let mut lines = std::str::from_utf8(&output.stdout)
+    let mut lines = std::str::from_utf8(stdout)
         .map_err(|_| failure())?
         .lines()
         .filter_map(|line| line.strip_prefix("ATHENA_RESULT "));
@@ -303,10 +333,10 @@ async fn probe(
     let work = worker_workspace()?;
     let mut command = worker_command(python, work.path())?;
     command
-        .args(["probe", &std::process::id().to_string(), "45", "3072"])
+        .args(["probe", &worker_parent().to_string(), "45", "3072"])
         .args(package.modules);
     let output = process::run(&mut command, Duration::from_secs(50), MAX_STREAM, cancel).await?;
-    let probe: Probe = report(&output).map_err(|_| {
+    let probe: Probe = report(output.code, &output.stdout).map_err(|_| {
         error(
             "engineering_dependency_probe",
             "Could not import the pinned Python packages or establish the platform process policy.",
@@ -371,7 +401,7 @@ pub(super) async fn install(
     if process::run(&mut check, Duration::from_secs(5), MAX_STREAM, cancel)
         .await?
         .code
-        != 0
+        != Some(0)
     {
         return Err(error(
             "engineering_python_version",
@@ -393,7 +423,7 @@ pub(super) async fn install(
     if process::run(&mut create, Duration::from_secs(90), MAX_STREAM, cancel)
         .await?
         .code
-        != 0
+        != Some(0)
     {
         return Err(install_failed());
     }
@@ -438,7 +468,7 @@ pub(super) async fn install(
     if process::run(&mut pip, Duration::from_secs(600), 1 << 20, cancel)
         .await?
         .code
-        != 0
+        != Some(0)
     {
         return Err(install_failed());
     }
@@ -454,7 +484,7 @@ pub(super) async fn install(
     if process::run(&mut verify, Duration::from_secs(30), MAX_STREAM, cancel)
         .await?
         .code
-        != 0
+        != Some(0)
     {
         return Err(install_failed());
     }
@@ -504,12 +534,16 @@ pub(super) fn remove(root: &Path, pin: &str) -> Result<bool, EngineError> {
 pub(super) async fn execute(
     installed: &Installed,
     package: Package,
-    tool: &Tool,
-    parameters: &Value,
-    input: Option<&[u8]>,
-    deadline: Duration,
-    cancel: &CancellationToken,
+    request: Execution<'_>,
+    receipt: &mut Option<ExecutionReceipt>,
 ) -> Result<Outcome, EngineError> {
+    let Execution {
+        tool,
+        parameters,
+        input,
+        timeout: deadline,
+        cancel,
+    } = request;
     verify_executable(
         &installed.python,
         &installed.profile.executable_sha256,
@@ -532,12 +566,25 @@ pub(super) async fn execute(
     let mut command = worker_command(&installed.python, root)?;
     command.args([
         "run",
-        &std::process::id().to_string(),
+        &worker_parent().to_string(),
         &deadline.as_secs().max(1).to_string(),
         &tool.resources.memory_mib.to_string(),
     ]);
-    let output = process::run(&mut command, deadline, MAX_STREAM, cancel).await?;
-    let result: Response = report(&output)?;
+    let policy = ExecutionPolicy::for_platform(
+        Platform::host(),
+        WorkerPolicy::ManagedPython {
+            cpu_seconds: deadline.as_secs().max(1) + 1,
+            memory_mib: tool.resources.memory_mib.into(),
+        },
+        ResourceLimits {
+            timeout: deadline,
+            max_stream_bytes: MAX_STREAM,
+        },
+    );
+    let output = process::run_tool(&mut command, &installed.python, &tool.id, policy, cancel)
+        .await?
+        .record(receipt)?;
+    let result: Response = report(output.receipt.exit_code, &output.stdout)?;
     if result.environment != installed.profile.environment {
         return Err(environment_error());
     }
@@ -615,10 +662,7 @@ pub(super) async fn execute(
         data: result.data,
         verification,
         files,
-        log: ProcessLog {
-            stdout_sha256: digest(&output.stdout),
-            stderr_sha256: digest(&output.stderr),
-            exit_code: output.code,
-        },
+        log: output.log(),
+        receipt: output.receipt,
     })
 }

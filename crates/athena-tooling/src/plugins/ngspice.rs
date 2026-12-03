@@ -1,5 +1,5 @@
 //! Runs only Athena's typed RC circuit. Netlist directives and output paths are host-owned.
-use super::{local, read_local_file, Artifact, Execution, Outcome};
+use super::{local, read_local_file, Artifact, Execution, ExecutionReceipt, Outcome};
 use crate::io_error;
 use athena_core::{engineering::Verification, EngineError};
 use serde_json::json;
@@ -15,6 +15,7 @@ fn invalid() -> EngineError {
 pub(super) async fn execute(
     adapter: &local::Installed,
     request: Execution<'_>,
+    receipt: &mut Option<ExecutionReceipt>,
 ) -> Result<Outcome, EngineError> {
     let params = request.parameters;
     let tool = request.tool;
@@ -33,9 +34,9 @@ pub(super) async fn execute(
         .map_err(io_error)?;
     fs::write(work.path().join("rc.cir"), &deck).map_err(io_error)?;
     let output = adapter
-        .run(work.path(), &["-n", "-b", "rc.cir"], &request)
+        .run(work.path(), &["-n", "-b", "rc.cir"], &request, receipt)
         .await?;
-    if output.code != 0 {
+    if output.code() != 0 {
         return Err(invalid());
     }
     let ac = rows::<3>(work.path(), "ac.dat")?;
@@ -121,7 +122,8 @@ pub(super) async fn execute(
             .zip(files)
             .map(|(file, bytes)| Artifact { file, bytes })
             .collect(),
-        log: local::log(&output),
+        log: output.log(),
+        receipt: output.receipt,
     })
 }
 

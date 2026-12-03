@@ -122,6 +122,85 @@
                 "packages"
             ]
         },
+        "ExecutionReceipt": {
+            "type": "object",
+            "properties": {
+                "cancelled": {
+                    "type": "boolean"
+                },
+                "duration_ms": {
+                    "type": "integer",
+                    "format": "uint128",
+                    "minimum": 0
+                },
+                "exit_code": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ],
+                    "format": "int32"
+                },
+                "isolation_level": {
+                    "$ref": "#/$defs/PlatformIsolation"
+                },
+                "isolation_verification": {
+                    "description": "Evidence for the outer process boundary only. In particular a Linux\nprocess group makes no assertion about network or filesystem access.",
+                    "$ref": "#/$defs/PolicyVerification"
+                },
+                "platform": {
+                    "$ref": "#/$defs/Platform"
+                },
+                "policy_hash": {
+                    "type": "string"
+                },
+                "program": {
+                    "type": "string"
+                },
+                "stderr_bytes": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                },
+                "stderr_sha256": {
+                    "type": "string"
+                },
+                "stdout_bytes": {
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                },
+                "stdout_sha256": {
+                    "type": "string"
+                },
+                "streams_complete": {
+                    "description": "False if cleanup closed a pipe before observing EOF. Counts and hashes\nalways cover exactly the captured bytes.",
+                    "type": "boolean"
+                },
+                "timed_out": {
+                    "type": "boolean"
+                },
+                "tool_id": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "program",
+                "tool_id",
+                "platform",
+                "isolation_level",
+                "isolation_verification",
+                "exit_code",
+                "timed_out",
+                "cancelled",
+                "duration_ms",
+                "stdout_bytes",
+                "stderr_bytes",
+                "stdout_sha256",
+                "stderr_sha256",
+                "streams_complete",
+                "policy_hash"
+            ]
+        },
         "ExecutionRequest": {
             "type": "object",
             "properties": {
@@ -177,6 +256,16 @@
                 },
                 "executionId": {
                     "type": "string"
+                },
+                "executionReceipt": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/ExecutionReceipt"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
                 },
                 "files": {
                     "type": "array",
@@ -411,6 +500,39 @@
                 "publish_project_artifact"
             ]
         },
+        "Platform": {
+            "type": "string",
+            "enum": [
+                "linux",
+                "macos",
+                "windows",
+                "other"
+            ]
+        },
+        "PlatformIsolation": {
+            "oneOf": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "process_group",
+                        "seatbelt_and_process_group",
+                        "unsupported"
+                    ]
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "windows_job_object": {
+                            "$ref": "#/$defs/WindowsIsolation"
+                        }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                        "windows_job_object"
+                    ]
+                }
+            ]
+        },
         "PluginInfo": {
             "type": "object",
             "properties": {
@@ -506,6 +628,14 @@
                 "plugin",
                 "revision",
                 "enabled"
+            ]
+        },
+        "PolicyVerification": {
+            "type": "string",
+            "enum": [
+                "verified",
+                "declared",
+                "unverified_by_host_os"
             ]
         },
         "ProcessLog": {
@@ -733,6 +863,26 @@
                 "expected",
                 "absoluteTolerance",
                 "passed"
+            ]
+        },
+        "WindowsIsolation": {
+            "description": "Required Windows launch contract. A Job Object controls lifetime and resource\nuse. Security isolation also requires a Restricted Token and an AppContainer.\nAll three must be in place before any tool code runs.",
+            "type": "object",
+            "properties": {
+                "app_container_required": {
+                    "type": "boolean"
+                },
+                "kill_process_tree_on_job_close": {
+                    "type": "boolean"
+                },
+                "restricted_token_required": {
+                    "type": "boolean"
+                }
+            },
+            "required": [
+                "kill_process_tree_on_job_close",
+                "restricted_token_required",
+                "app_container_required"
             ]
         }
     }
