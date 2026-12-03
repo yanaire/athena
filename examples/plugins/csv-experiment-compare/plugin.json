@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "plugin_id": "csv-experiment-compare",
+  "version": "1.0.0",
+  "author": "Athena",
+  "license": "Apache-2.0",
+  "runtime_compatibility": "0.4.0",
+  "supported_platforms": [
+    "linux"
+  ],
+  "tools": [
+    {
+      "name": "compare",
+      "description": "Compare metric means across baseline and candidate CSV tables.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "baseline_csv": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 245760
+          },
+          "candidate_csv": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 245760
+          },
+          "lower_is_better": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "maxItems": 256
+          },
+          "tolerance_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "baseline_csv",
+          "candidate_csv"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "baseline": {
+                  "type": "number"
+                },
+                "candidate": {
+                  "type": "number"
+                },
+                "delta": {
+                  "type": "number"
+                },
+                "percent_change": {
+                  "type": "number"
+                },
+                "classification": {
+                  "type": "string",
+                  "enum": [
+                    "pass",
+                    "regression"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "baseline",
+                "candidate",
+                "delta",
+                "classification"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 256
+          },
+          "regressions": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "metrics",
+          "regressions"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "required_permissions": [
+    {
+      "capabilityId": "tool.run",
+      "scope": "compare",
+      "version": "1",
+      "readOnly": false
+    },
+    {
+      "capabilityId": "selection.send",
+      "scope": "results",
+      "version": "1",
+      "readOnly": true
+    }
+  ],
+  "network_requirements": null,
+  "surfaces": [
+    {
+      "id": "results",
+      "placement": "workspace",
+      "media_type": "text/html",
+      "entry": "surface.html",
+      "csp": {
+        "connect_domains": [],
+        "resource_domains": []
+      }
+    }
+  ],
+  "artifact_types": [
+    "application/json"
+  ],
+  "installation_requirements": {
+    "runtime": "python3",
+    "entry": "tool.py"
+  }
+}
