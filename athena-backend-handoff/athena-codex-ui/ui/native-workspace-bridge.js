@@ -611,8 +611,8 @@
       if (snapshot.selectedProjectId) {
         window.AthenaNativeResearchBundle?.mount(parent, {
           projectId: snapshot.selectedProjectId, signal: token,
-          invoke: services.invokeBundle || services.invoke,
-          openImportedProject: projectId => change('select_project', { projectId }, projectId)
+          invoke: services.invokeBundle || services.invokeNative || services.invoke,
+          openImportedProject: projectId => services.navigate ? services.navigate('select_project', {projectId}) : change('select_project', { projectId }, projectId)
         });
       }
     }
