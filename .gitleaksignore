@@ -38,3 +38,6 @@ e036283f17d56fcceb634f17bfd89eb5774d31bc:crates/athena-providers/tests/fixtures/
 baa106fab0f8b8e425f9fb52fc5f50036a9dee9f:crates/athena-storage/tests/reproducible_research_bundle.rs:private-key:557
 baa106fab0f8b8e425f9fb52fc5f50036a9dee9f:crates/athena-storage/tests/reproducible_research_bundle.rs:private-key:558
 baa106fab0f8b8e425f9fb52fc5f50036a9dee9f:crates/athena-storage/tests/reproducible_research_bundle.rs:private-key:559
+
+# Synthetic SSH public host key for the mocked Slurm approval flow.
+49e528dbd8a32151f9c13ec885e126c588faf2a7:athena-backend-handoff/athena-codex-ui/qa/remote-compute-product-test.cjs:generic-api-key:149
