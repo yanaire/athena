@@ -45,12 +45,12 @@
           (name === 'approve' && !approvedPreview) || (name === 'reopen' && !imported);
       }
     }
-    function action(name, caption, run) {
+    function action(name, caption, run, parent = controls) {
       const button = element('button', caption);
       button.type = 'button';
       button.dataset.bundleAction = name;
       actions.set(name, button);
-      controls.append(button);
+      parent.append(button);
       button.onclick = async () => {
         if (signal.aborted || busy || button.disabled) return;
         busy = true;
@@ -65,6 +65,7 @@
           if (!signal.aborted) refresh();
         }
       };
+      return button;
     }
 
     async function call(name, args = {}) {
@@ -95,8 +96,11 @@
         view.append(row);
         if (kind.type !== 'dataset') continue;
         if (importing) {
-          row.append(element('p', kind.license + ' · ' + (kind.policy.mode === embed ? 'Embedded' :
-            'Digest only · ' + kind.policy.acquisition)));
+          const access = p.datasetAccess[path];
+          if (access !== 'archive_only' && access !== 'external_reference') throw new Error('Unknown dataset availability.');
+          row.append(element('p', kind.license + ' · ' + (access === 'archive_only' ?
+            'Embedded in archive. Restore into the dataset registry after import.' :
+            'Digest only. Acquire separately · ' + kind.policy.acquisition)));
         } else {
           choices.push(editDataset(row, a, kind, p.inheritedPolicies[path], p.redistributionLicenses));
         }
@@ -138,7 +142,7 @@
       reviewedExport = { datasets: readChoices.map(read => read()) };
     });
     controls.append(exportView);
-    action('export', 'Export project.athena', async () => {
+    action('export', 'Export bundle', async () => {
       const options = reviewedExport;
       reviewedExport = null;
       const result = await call('export', { options });
@@ -165,28 +169,87 @@
       const result = await call('import_atomic', args);
       if (result?.importedProjectId !== args.targetProjectId) throw new Error('Unexpected imported project.');
       imported = result.importedProjectId;
-      status.textContent = 'Imported ' + imported;
+      const datasets = Object.values(result.datasetAccess);
+      const archived = datasets.filter(access => access === 'archive_only').length;
+      const referenced = datasets.filter(access => access === 'external_reference').length;
+      status.textContent = 'Imported ' + imported + (archived ? ' · ' + archived + ' archive-only dataset editions' : '') +
+        (referenced ? ' · ' + referenced + ' dataset references to acquire separately' : '');
     });
     action('reopen', 'Open imported project in Workspace', () => openImportedProject(imported));
 
-    const metrics = field(controls, 'Observed reproduction metrics (JSON)', element('textarea'));
+    const metrics = field(controls, 'Observed metrics (JSON)', element('textarea'));
     metrics.value = '{}';
     const auditView = element('section');
-    action('audit', 'Verify reproduction', async () => {
-      auditView.replaceChildren();
+    const editionsView = element('section');
+    const datasetView = element('section');
+    const editionInputs = new Map();
+    const auditButton = action('audit', 'Inspect imported inputs and outputs', async () => {
       const observed = JSON.parse(metrics.value);
       if (!observed || typeof observed !== 'object' || Array.isArray(observed) ||
           !Object.values(observed).every(Number.isFinite)) throw new Error('Enter a JSON object of numeric metrics.');
-      const { audit } = await call('verify_reproduction', { metrics: observed, tolerance: null });
-      auditView.append(element('p', audit.passed ? 'Reproduction passed' : 'Reproduction failed'));
-      for (const [group, checks] of [['Metric', audit.metrics], ['Artifact', audit.artifacts]]) {
-        for (const [name, check] of Object.entries(checks)) {
-          auditView.append(element('p', group + ' ' + name + ' · ' + (check.passed ? 'Passed' : 'Failed') +
-            ' · expected ' + check.expected + ' · observed ' + (check.actual ?? 'missing')));
+      const editions = {};
+      for (const [path, input] of editionInputs) {
+        if (input.value === '') continue;
+        const version = Number(input.value);
+        if (!Number.isSafeInteger(version) || version < 1) throw new Error('Enter a positive whole edition number.');
+        editions[path] = version;
+      }
+      const { audit, expectedArtifacts, datasets } = await call('verify_reproduction', { metrics: observed, editions, tolerance: null });
+      auditButton.textContent = 'Compare outputs';
+      for (const name of actions.keys()) {
+        if (name.startsWith('restore:')) actions.delete(name);
+      }
+      datasetView.replaceChildren();
+      for (const [path, { artifact, access }] of Object.entries(datasets)) {
+        const row = element('fieldset');
+        row.append(element('legend', artifact.artifactId + ' · v' + artifact.version));
+        const availability = element('p', {
+          archive_only: 'Available in the bundle archive.',
+          registered: 'Available in the dataset registry.',
+          registry_conflict: 'This dataset edition conflicts with the registry.',
+          external_reference: 'Digest only. Acquire this dataset separately.'
+        }[access]);
+        row.append(availability);
+        if (access === 'archive_only') {
+          action('restore:' + path, 'Restore into dataset registry', async () => {
+            const { dataset } = await call('restore_dataset', { entry: path });
+            if (dataset.dataset_id !== artifact.artifactId || dataset.version !== artifact.version ||
+                dataset.blob.project_id !== projectId || dataset.blob.sha256 !== artifact.sha256) {
+              throw new Error('Unexpected restored dataset edition.');
+            }
+            availability.textContent = 'Available in the dataset registry.';
+            actions.get('restore:' + path).remove();
+            actions.delete('restore:' + path);
+            status.textContent = 'Dataset restored';
+          }, row);
+        }
+        datasetView.append(row);
+      }
+      if (editionInputs.size === 0 && Object.keys(expectedArtifacts).length) {
+        editionsView.append(element('p', 'Publish each rerun output under its original name, then enter its new edition number.'));
+        for (const [path, artifact] of Object.entries(expectedArtifacts)) {
+          const input = element('input');
+          input.type = 'number';
+          input.min = artifact.version + 1;
+          input.step = 1;
+          field(editionsView, artifact.artifactId + ' (imported v' + artifact.version + ')', input);
+          editionInputs.set(path, input);
         }
       }
+      auditView.replaceChildren(element('p', audit.passed ? 'Supplied observations match' : 'Missing or different observations'));
+      for (const [name, check] of Object.entries(audit.metrics)) {
+        auditView.append(element('p', 'Metric ' + name + ' · ' + (check.passed ? 'Passed' : 'Failed') +
+          ' · expected ' + check.expected + ' · observed ' + (check.actual ?? 'missing')));
+      }
+      for (const [path, check] of Object.entries(audit.artifacts)) {
+        const artifact = expectedArtifacts[path];
+        const edition = editions[path];
+        const result = edition == null ? ' · New edition required' : ' vs v' + edition + ' · ' +
+          (check.passed ? 'Passed' : 'Failed') + ' · expected ' + check.expected + ' · observed ' + check.actual;
+        auditView.append(element('p', artifact.artifactId + ' v' + artifact.version + result));
+      }
     });
-    controls.append(auditView);
+    controls.append(datasetView, editionsView, auditView);
     refresh();
     signal.addEventListener('abort', () => panel.remove(), { once: true });
   }

@@ -30,6 +30,8 @@ function preview(projectId, targetProjectId, datasets, importing = false) {
     totalBytes: 2 + 4 * datasets.filter(d => d.policy.mode === embedded.mode).length,
     licenses: [...new Set(datasets.map(d => d.license))], datasets, inheritedPolicies: {},
     redistributionLicenses: ['CC0-1.0'], entries,
+    datasetAccess: Object.fromEntries(datasets.map(d => ['datasets/' + d.datasetId,
+      d.policy.mode === embedded.mode ? 'archive_only' : 'external_reference'])),
     digestOnly: datasets.filter(d => d.policy.mode === reference.mode).map(d => 'datasets/' + d.datasetId),
     secretScan: 'clear', conflict: false };
 }
@@ -113,9 +115,9 @@ test('export requires a reviewed license policy for each immutable dataset editi
   const datasets = [allowed, restricted];
   d.expect('export_preview', { options: { datasets } }, preview(active, active, datasets));
   await d.act('export-preview');
-  d.expect('export', { options: { datasets } }, { projectId: active, path: 'bundles/project.athena' });
+  d.expect('export', { options: { datasets } }, { projectId: active, path: 'bundles/project-unique.athena' });
   await d.act('export');
-  assert.match(d.status(), /bundles\/project\.athena/);
+  assert.match(d.status(), /bundles\/project-unique\.athena/);
 });
 
 test('host secret rejection clears export eligibility and displays a redacted error', async t => {
@@ -141,6 +143,7 @@ test('import review displays digests, licenses and acquisition instructions befo
   for (const value of [sha, hash('21'), allowed.sha256, restricted.sha256, restricted.license, reference.acquisition, 'CC0-1.0']) {
     assert.ok(text.includes(value));
   }
+  assert.match(text, /Restore into the dataset registry after import/);
   assert.equal(d.requests.length, 1);
   assert.ok(!d.button('approve').disabled);
   assert.ok(d.button('reopen').disabled);
@@ -171,12 +174,12 @@ test('existing project conflicts block approval and a raced conflict blocks reop
   assert.match(d.status(), /already exists/);
 });
 
-test('approved atomic import registers a fresh project, reopens Workspace and audits the result', async t => {
+test('fresh project restores a dataset and compares a separately published edition', async t => {
   const d = await desktop(t);
   await d.pick();
   await d.approve(() => {
     d.projects.add(target);
-    return { projectId: active, importedProjectId: target };
+    return { projectId: active, importedProjectId: target, datasetAccess: d.imported.datasetAccess };
   });
   assert.equal(d.bridge.project.projectId, active);
   await d.act('reopen');
@@ -184,14 +187,33 @@ test('approved atomic import registers a fresh project, reopens Workspace and au
   assert.ok(!d.panel().textContent.includes(sha));
   const metrics = { sum: 21 };
   d.panel().querySelector('textarea').value = JSON.stringify(metrics);
-  d.expect('verify_reproduction', { metrics, tolerance: null }, { projectId: target, audit: {
+  const expectedArtifacts = { 'results/sum': d.imported.entries['results/sum'].artifact };
+  const datasets = Object.fromEntries(Object.entries(d.imported.datasetAccess)
+    .map(([entry, access]) => [entry, { access, artifact: d.imported.entries[entry].artifact }]));
+  d.expect('verify_reproduction', { metrics, editions: {}, tolerance: null }, { projectId: target, expectedArtifacts, datasets, audit: {
     passed: false, metrics: { sum: { expected: 21, actual: 21, passed: true } },
     artifacts: { 'results/sum': { expected: hash('21'), actual: null, passed: false } }
   } });
   await d.act('audit');
-  assert.match(d.panel().textContent, /Reproduction failed/);
+  assert.match(d.panel().textContent, /Missing or different observations/);
   assert.match(d.panel().textContent, /Metric sum · Passed/);
-  assert.match(d.panel().textContent, /results\/sum · Failed.*observed missing/);
+  assert.match(d.panel().textContent, /sum\.txt v1 · New edition required/);
+  d.expect('restore_dataset', { entry: 'datasets/calibration' }, { projectId: target, dataset: {
+    dataset_id: 'calibration', version: 1, blob: { project_id: target, sha256: allowed.sha256 }
+  } });
+  await d.act('restore:datasets/calibration');
+  assert.match(d.panel().textContent, /Available in the dataset registry/);
+  assert.match(d.panel().textContent, /Acquire this dataset separately/);
+  d.panel().querySelector('input[type="number"]').value = '2';
+  d.expect('verify_reproduction', { metrics, editions: { 'results/sum': 2 }, tolerance: null }, {
+    projectId: target, expectedArtifacts, datasets, audit: {
+      passed: true, metrics: { sum: { expected: 21, actual: 21, passed: true } },
+      artifacts: { 'results/sum': { expected: hash('21'), actual: hash('21'), passed: true } }
+    }
+  });
+  await d.act('audit');
+  assert.match(d.panel().textContent, /Supplied observations match/);
+  assert.match(d.panel().textContent, /sum\.txt v1 vs v2 · Passed/);
 });
 
 test('switching projects retires pending previews and detached approval controls', async t => {

@@ -952,10 +952,15 @@ fn walk_tree(root: &Path, mut visit: impl FnMut(&Path, bool) -> io::Result<()>) 
     Ok(())
 }
 
-struct Stage(PathBuf);
+struct Stage {
+    path: PathBuf,
+    remove_on_drop: bool,
+}
 impl Drop for Stage {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if self.remove_on_drop {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }
 
@@ -1135,14 +1140,17 @@ pub fn import_bundle_atomic_with_hook(
         Err(e) => return Err(e),
     }
     create_directory(&stage)?;
-    let stage = Stage(stage);
+    let mut stage = Stage {
+        path: stage,
+        remove_on_drop: true,
+    };
     let json = canonical_manifest(m)?;
     #[cfg(unix)]
-    let stage_directory = directory_handle(&stage.0)?;
+    let stage_directory = directory_handle(&stage.path)?;
     #[cfg(unix)]
     let anchor = &stage_directory;
     #[cfg(not(unix))]
-    let anchor = stage.0.as_path();
+    let anchor = stage.path.as_path();
     stage_file(anchor, MANIFEST_FILE, &json)?;
     file.seek(SeekFrom::Start(offset))?;
     for (i, (name, e)) in embedded(m).enumerate() {
@@ -1154,10 +1162,11 @@ pub fn import_bundle_atomic_with_hook(
         hook(i + 1)?;
     }
     walk_tree(&root, |_, _| Ok(()))?;
-    verify_stage(&stage.0, m, &json)?;
+    verify_stage(&stage.path, m, &json)?;
     ensure_fresh()?;
     sync_directory(parent)?;
-    rename_new(&stage.0, &dest)?;
+    rename_new(&stage.path, &dest)?;
+    stage.remove_on_drop = false;
     sync_directory(&root)?;
     Ok(dest)
 }
@@ -1188,6 +1197,19 @@ pub fn verify_reproduction(
     manifest: &BundleManifest,
     metrics: &BTreeMap<String, f64>,
     outputs: &BTreeMap<String, Vec<u8>>,
+    tolerance: NumericalTolerance,
+) -> io::Result<ReproductionAudit> {
+    let digests = outputs
+        .iter()
+        .map(|(path, bytes)| (path.clone(), sha(bytes)))
+        .collect();
+    verify_reproduction_digests(manifest, metrics, &digests, tolerance)
+}
+
+pub fn verify_reproduction_digests(
+    manifest: &BundleManifest,
+    metrics: &BTreeMap<String, f64>,
+    output_digests: &BTreeMap<String, String>,
     tolerance: NumericalTolerance,
 ) -> io::Result<ReproductionAudit> {
     validate_manifest(manifest, BundleLimits::default())?;
@@ -1237,7 +1259,7 @@ pub fn verify_reproduction(
             }
         ) {
             let expected = e.artifact.sha256.clone();
-            let actual = outputs.get(path).map(|bytes| sha(bytes));
+            let actual = output_digests.get(path).cloned();
             let passed = actual.as_ref() == Some(&expected);
             audit.artifacts.insert(
                 path.clone(),
@@ -1400,7 +1422,7 @@ impl DesktopStore {
         approval: &ImportApproval,
         notebook_name: impl Fn(&BundleEntry, &[u8]) -> crate::Result<Option<String>>,
         before_commit: impl FnOnce() -> crate::Result<()>,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<BundleManifest> {
         let preview = preview_bundle(path).map_err(bundle_error)?;
         let m = &preview.manifest;
         if preview.bundle_sha256 != approval.bundle_sha256 || m.reproduction.project_id != target {
@@ -1456,6 +1478,10 @@ impl DesktopStore {
         let bundles = project.join("bundles");
         let archives = bundles.join("imported");
         let archive = archives.join(target);
+        let mut stage = Stage {
+            path: loc.pending.clone(),
+            remove_on_drop: false,
+        };
         if resumed {
             verify_stage(&archive, m, &json).map_err(bundle_error)?;
         } else {
@@ -1463,7 +1489,9 @@ impl DesktopStore {
                 real_directory(&loc.pending).map_err(bundle_error)?;
                 fs::remove_dir_all(&loc.pending).map_err(bundle_error)?;
             }
-            for dir in [&loc.pending, &tree, &bundles] {
+            create_directory(&loc.pending).map_err(bundle_error)?;
+            stage.remove_on_drop = true;
+            for dir in [&tree, &bundles] {
                 create_directory(dir).map_err(bundle_error)?;
             }
             import_bundle_atomic(path, &archives, target, approval).map_err(bundle_error)?;
@@ -1526,13 +1554,15 @@ impl DesktopStore {
                 sync_directory(dir).map_err(bundle_error)?;
             }
             rename_new(&tree, &loc.destination).map_err(bundle_error)?;
+            // The durable approval is needed if SQLite fails after publication.
+            stage.remove_on_drop = false;
         }
         sync_directory(&loc.root).map_err(bundle_error)?;
         sync_directory(&loc.pending).map_err(bundle_error)?;
         before_commit()?;
         tx.commit().map_err(sql_error)?;
         let _ = fs::remove_dir_all(loc.pending);
-        Ok(())
+        Ok(preview.manifest)
     }
 }
 

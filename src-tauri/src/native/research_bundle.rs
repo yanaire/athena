@@ -4,8 +4,9 @@
 
 use super::{host, require_selected_project, unavailable, NativeHost, Result};
 use athena_core::{
+    engineering::Receipt as PublicationReceipt,
     surface::VerificationLevel,
-    v040::{ArtifactRef, ExecutionReceipt, ReproductionManifest},
+    v040::{ArtifactRef, ExecutionReceipt, PermissionGrant, ReproductionManifest},
     EngineError,
 };
 use athena_storage::{
@@ -13,7 +14,7 @@ use athena_storage::{
         self as bundle, BundleEntry, BundleLimits, BundleManifest, BundleSnapshot,
         DatasetInclusionPolicy, EntryKind, ImportApproval, NumericalTolerance, ReproductionAudit,
     },
-    DesktopStore, ScientificBlobStore, StoreQuota,
+    DatasetEntry, DatasetFormat, DesktopStore, ScientificBlobStore, StoreQuota,
 };
 use athena_tooling::notebook::NotebookDocument;
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,7 @@ const REDISTRIBUTION_LICENSES: &[&str] = &[
     "MIT",
     "Apache-2.0",
 ];
+const DATASET_FORMATS: &str = "athena.datasetFormats";
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -83,6 +85,7 @@ pub(crate) struct Preview {
     total_bytes: u64,
     licenses: BTreeSet<String>,
     datasets: Vec<DatasetChoice>,
+    dataset_access: BTreeMap<String, DatasetAccess>,
     redistribution_licenses: &'static [&'static str],
     inherited_policies: BTreeMap<String, DatasetInclusionPolicy>,
     digest_only: Vec<String>,
@@ -91,8 +94,60 @@ pub(crate) struct Preview {
     secret_scan: &'static str,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DatasetAccess {
+    ArchiveOnly,
+    ExternalReference,
+    Registered,
+    RegistryConflict,
+}
+
+#[derive(Debug, Serialize)]
+struct DatasetAvailability {
+    artifact: ArtifactRef,
+    access: DatasetAccess,
+}
+
+fn imported_dataset_access(
+    entries: &BTreeMap<String, BundleEntry>,
+    registered: &[DatasetEntry],
+) -> BTreeMap<String, DatasetAccess> {
+    let registered: BTreeMap<_, _> = registered
+        .iter()
+        .map(|d| ((d.dataset_id.as_str(), d.version as u64), &d.blob))
+        .collect();
+    entries
+        .iter()
+        .filter_map(|(path, entry)| {
+            let EntryKind::Dataset { policy, .. } = &entry.kind else {
+                return None;
+            };
+            let pin = &entry.artifact;
+            let access = match registered.get(&(pin.artifact_id.as_str(), pin.version)) {
+                Some(blob)
+                    if blob.sha256 == pin.sha256
+                        && blob.media_type == pin.media_type
+                        && blob.size_bytes == pin.size_bytes =>
+                {
+                    DatasetAccess::Registered
+                }
+                Some(_) => DatasetAccess::RegistryConflict,
+                None if external(policy) => DatasetAccess::ExternalReference,
+                None => DatasetAccess::ArchiveOnly,
+            };
+            Some((path.clone(), access))
+        })
+        .collect()
+}
+
 impl Preview {
     fn from_manifest(active: &str, m: BundleManifest, sha: Option<String>, conflict: bool) -> Self {
+        let dataset_access = if sha.is_some() {
+            imported_dataset_access(&m.entries, &[])
+        } else {
+            BTreeMap::new()
+        };
         let mut p = Self {
             project_id: active.into(),
             target_project_id: m.reproduction.project_id,
@@ -103,6 +158,7 @@ impl Preview {
             total_bytes: 0,
             licenses: BTreeSet::new(),
             datasets: Vec::new(),
+            dataset_access,
             redistribution_licenses: REDISTRIBUTION_LICENSES,
             inherited_policies: BTreeMap::new(),
             digest_only: Vec::new(),
@@ -442,8 +498,24 @@ impl<'a> ResearchBundleService<'a> {
                     blobs.verify(project, &b.sha256, &cancel)?;
                     None
                 };
+                let path = format!("datasets/{}/{}", d.version, digest(d.dataset_id.as_bytes()));
+                if let Some(format) = d.format {
+                    let formats = result
+                        .snapshot
+                        .manifest
+                        .parameters
+                        .entry(DATASET_FORMATS.into())
+                        .or_insert_with(|| serde_json::json!({}))
+                        .as_object_mut()
+                        .ok_or_else(|| invalid("Invalid bundle dataset formats."))?;
+                    formats.insert(
+                        path.clone(),
+                        serde_json::to_value(format)
+                            .map_err(|_| invalid("Invalid dataset format."))?,
+                    );
+                }
                 result.add(
-                    format!("datasets/{}/{}", d.version, digest(d.dataset_id.as_bytes())),
+                    path,
                     BundleEntry {
                         recorded_at: b.created_at.to_string(),
                         kind: EntryKind::Dataset {
@@ -467,13 +539,25 @@ impl<'a> ResearchBundleService<'a> {
         if !choices.is_empty() {
             return Err(invalid("Unknown dataset edition."));
         }
-        self.receipts(project, &mut result.snapshot.manifest)?;
+        self.plugin_receipts(project, &mut result.snapshot.manifest)?;
+        self.engineering_receipts(project, &mut result.snapshot.manifest)?;
+        result
+            .snapshot
+            .manifest
+            .receipts
+            .sort_by(|a, b| a.receipt_id.cmp(&b.receipt_id));
+        result
+            .snapshot
+            .manifest
+            .reproduction
+            .execution_receipts
+            .sort();
         result.snapshot.scan().map_err(io_error)?;
         require_selected_project(self.store, project)?;
         Ok(result)
     }
 
-    fn receipts(&self, project: &str, m: &mut BundleManifest) -> Result<()> {
+    fn plugin_receipts(&self, project: &str, m: &mut BundleManifest) -> Result<()> {
         #[derive(Deserialize)]
         struct Run {
             result: RunResult,
@@ -508,28 +592,98 @@ impl<'a> ResearchBundleService<'a> {
                 let run: Run = serde_json::from_slice(&bytes)
                     .map_err(|_| invalid("Invalid stored plugin run."))?;
                 let receipt = run.result.receipt;
-                receipt.validate()?;
-                if receipt.project_id != project
-                    || path.file_name().and_then(|s| s.to_str())
-                        != Some(&digest(receipt.invocation_id.as_bytes()))
+                if path.file_name().and_then(|s| s.to_str())
+                    != Some(&digest(receipt.invocation_id.as_bytes()))
                 {
-                    return Err(invalid("Foreign or mismatched execution receipt."));
+                    return Err(invalid("Mismatched plugin execution receipt."));
                 }
-                if let Some(prior) = m
-                    .receipts
-                    .iter()
-                    .find(|r| r.receipt_id == receipt.receipt_id)
-                {
-                    if prior != &receipt {
-                        return Err(invalid("Conflicting execution receipts."));
-                    }
-                    continue;
-                }
-                m.reproduction
-                    .execution_receipts
-                    .push(receipt.receipt_id.clone());
-                m.receipts.push(receipt);
+                add_receipt(project, m, receipt)?;
             }
+        }
+        Ok(())
+    }
+
+    fn engineering_receipts(&self, project: &str, m: &mut BundleManifest) -> Result<()> {
+        #[derive(Deserialize)]
+        struct CommittedRun {
+            permission: PermissionGrant,
+            receipt: ExecutionReceipt,
+            artifacts: Vec<ArtifactRef>,
+            editions: Vec<PublicationReceipt>,
+        }
+        let Some(dir) = self.store.bundle_source_dir(project, "engineering_v2")? else {
+            return Ok(());
+        };
+        let publications: BTreeMap<_, _> = m
+            .entries
+            .values()
+            .filter_map(|entry| {
+                matches!(
+                    entry.kind,
+                    EntryKind::Artifact { .. } | EntryKind::Manuscript
+                )
+                .then(|| {
+                    let a = &entry.artifact;
+                    ((a.artifact_id.clone(), a.version), a.clone())
+                })
+            })
+            .collect();
+        for file in fs::read_dir(dir).map_err(io_error)? {
+            let path = file.map_err(io_error)?.path();
+            // A pending engineering publication is recovered by its own service.
+            let Some(id) = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.strip_prefix("run-"))
+                .and_then(|s| s.strip_suffix(".json"))
+                .filter(|s| uuid::Uuid::parse_str(s).is_ok())
+            else {
+                continue;
+            };
+            let bytes = bundle::read_bounded(&path, 256 << 10).map_err(io_error)?;
+            let run: CommittedRun = serde_json::from_slice(&bytes)
+                .map_err(|_| invalid("Invalid committed engineering run."))?;
+            run.permission.validate()?;
+            if run.permission.grant_id != id
+                || run.permission.project_id != project
+                || !run.permission.single_use
+                || run.permission.scope_digest.is_none()
+                || run.receipt.provenance.source_kind != "engineering_v2"
+                || run.receipt.receipt_id != format!("receipt-{}", run.receipt.invocation_id)
+                || run
+                    .receipt
+                    .output_digests
+                    .iter()
+                    .ne(run.artifacts.iter().map(|a| &a.sha256))
+                || run.artifacts.len() != run.editions.len()
+            {
+                return Err(invalid("Mismatched engineering execution receipt."));
+            }
+            for (artifact, edition) in run.artifacts.iter().zip(&run.editions) {
+                artifact.validate()?;
+                let leaf = artifact
+                    .artifact_id
+                    .rsplit('/')
+                    .next()
+                    .ok_or_else(unavailable)?;
+                let pin = publications
+                    .get(&(edition.name.clone(), edition.version))
+                    .ok_or_else(|| invalid("Missing engineering publication edition."))?;
+                if artifact.project_id != project
+                    || edition.project != project
+                    || edition.name != format!("{id}-{leaf}")
+                    || edition.version != 1
+                    || edition.sha256 != artifact.sha256
+                    || edition.sha256 != pin.sha256
+                    || edition.media_type != artifact.media_type
+                    || edition.media_type != pin.media_type
+                    || edition.size as u64 != artifact.size_bytes
+                    || edition.size as u64 != pin.size_bytes
+                {
+                    return Err(invalid("Mismatched engineering publication edition."));
+                }
+            }
+            add_receipt(project, m, run.receipt)?;
         }
         Ok(())
     }
@@ -546,7 +700,8 @@ impl<'a> ResearchBundleService<'a> {
         let path = self
             .store
             .bundle_export_dir(project)?
-            .join("project.athena");
+            .join(format!("project-{}.athena", uuid::Uuid::new_v4()));
+        require_selected_project(self.store, project)?;
         snapshot.export(&path).map_err(io_error)?;
         Ok(path)
     }
@@ -568,40 +723,176 @@ impl<'a> ResearchBundleService<'a> {
         target: &str,
         path: &Path,
         approval: &ImportApproval,
-    ) -> Result<()> {
-        self.store
-            .import_desktop_bundle(active, target, path, approval, notebook_filename, || Ok(()))
+    ) -> Result<BTreeMap<String, DatasetAccess>> {
+        let manifest = self.store.import_desktop_bundle(
+            active,
+            target,
+            path,
+            approval,
+            notebook_filename,
+            || Ok(()),
+        )?;
+        Ok(imported_dataset_access(&manifest.entries, &[]))
+    }
+
+    fn restore_dataset(&self, project: &str, entry: &str) -> Result<DatasetEntry> {
+        require_selected_project(self.store, project)?;
+        let manifest = self
+            .store
+            .imported_bundle_manifest(project)?
+            .ok_or_else(|| invalid("Select an imported project."))?;
+        let pin = &manifest
+            .entries
+            .get(entry)
+            .filter(|e| {
+                matches!(
+                    e.kind,
+                    EntryKind::Dataset {
+                        policy: DatasetInclusionPolicy::RedistributableEmbed,
+                        ..
+                    }
+                )
+            })
+            .ok_or_else(|| invalid("Select an embedded dataset from this bundle."))?
+            .artifact;
+        let format: Option<DatasetFormat> = manifest
+            .parameters
+            .get(DATASET_FORMATS)
+            .and_then(|formats| formats.get(entry))
+            .map(|format| serde_json::from_value(format.clone()))
+            .transpose()
+            .map_err(|_| invalid("Invalid archived dataset format."))?;
+        let root = self.store.v040_project_dir(project, "bundles")?;
+        let archive = root.join("imported").join(project);
+        let bytes = bundle::read_bounded(&archive.join(entry), pin.size_bytes).map_err(io_error)?;
+        let blobs = ScientificBlobStore::open_with_helper(
+            &self.blob_root,
+            StoreQuota::default(),
+            self.helper,
+        )?;
+        require_selected_project(self.store, project)?;
+        let dataset = blobs.registry().restore_edition(
+            pin,
+            format,
+            bytes.as_slice(),
+            &AtomicBool::new(false),
+        )?;
+        require_selected_project(self.store, project)?;
+        Ok(dataset)
     }
     fn verify_reproduction(
         &self,
         project: &str,
         metrics: BTreeMap<String, f64>,
+        editions: BTreeMap<String, u64>,
         tolerance: NumericalTolerance,
-    ) -> Result<ReproductionAudit> {
+    ) -> Result<ReproductionComparison> {
         require_selected_project(self.store, project)?;
         let m = self
             .store
             .imported_bundle_manifest(project)?
             .ok_or_else(|| invalid("Select an imported project."))?;
-        let mut outputs = BTreeMap::new();
-        for (name, e) in &m.entries {
+        let mut imported_versions = BTreeMap::new();
+        for entry in m.entries.values() {
             if matches!(
-                e.kind,
-                EntryKind::Artifact {
-                    deterministic: true
-                }
+                entry.kind,
+                EntryKind::Artifact { .. } | EntryKind::Manuscript
             ) {
-                let (_, bytes) =
-                    self.store
-                        .publication(project, &e.artifact.artifact_id, e.artifact.version)?;
-                outputs.insert(name.clone(), bytes);
+                let max = imported_versions
+                    .entry(entry.artifact.artifact_id.as_str())
+                    .or_insert(0);
+                *max = (*max).max(entry.artifact.version);
             }
         }
-        let audit =
-            bundle::verify_reproduction(&m, &metrics, &outputs, tolerance).map_err(io_error)?;
+        let mut seen = BTreeSet::new();
+        let mut outputs = BTreeMap::new();
+        for (path, version) in editions {
+            let entry = m
+                .entries
+                .get(&path)
+                .filter(|entry| {
+                    matches!(
+                        entry.kind,
+                        EntryKind::Artifact {
+                            deterministic: true
+                        }
+                    )
+                })
+                .ok_or_else(|| invalid("Unknown deterministic bundle artifact."))?;
+            let name = entry.artifact.artifact_id.as_str();
+            if version <= imported_versions[name] || !seen.insert((name, version)) {
+                return Err(invalid(
+                    "Choose a distinct publication edition created after import.",
+                ));
+            }
+            let (publication, _) = self.store.publication(project, name, version)?;
+            if publication.media_type != entry.artifact.media_type {
+                return Err(invalid(
+                    "Publication media type differs from the bundle artifact.",
+                ));
+            }
+            outputs.insert(path, publication.sha256);
+        }
+        let audit = bundle::verify_reproduction_digests(&m, &metrics, &outputs, tolerance)
+            .map_err(io_error)?;
+        let expected_artifacts = audit
+            .artifacts
+            .keys()
+            .map(|path| (path.clone(), m.entries[path].artifact.clone()))
+            .collect();
+        let mut registered = Vec::new();
+        if !m.reproduction.dataset_digests.is_empty()
+            && self.blob_root.try_exists().map_err(io_error)?
+        {
+            let blobs = ScientificBlobStore::open_with_helper(
+                &self.blob_root,
+                StoreQuota::default(),
+                self.helper,
+            )?;
+            registered = blobs.registry().list(project)?;
+        }
+        let datasets = imported_dataset_access(&m.entries, &registered)
+            .into_iter()
+            .map(|(path, access)| {
+                let artifact = m.entries[&path].artifact.clone();
+                (path, DatasetAvailability { artifact, access })
+            })
+            .collect();
         require_selected_project(self.store, project)?;
-        Ok(audit)
+        Ok(ReproductionComparison {
+            project_id: project.into(),
+            audit,
+            expected_artifacts,
+            datasets,
+        })
     }
+}
+
+fn add_receipt(
+    project: &str,
+    manifest: &mut BundleManifest,
+    receipt: ExecutionReceipt,
+) -> Result<()> {
+    receipt.validate()?;
+    if receipt.project_id != project {
+        return Err(invalid("Foreign execution receipt."));
+    }
+    if let Some(prior) = manifest
+        .receipts
+        .iter()
+        .find(|r| r.receipt_id == receipt.receipt_id)
+    {
+        if prior != &receipt {
+            return Err(invalid("Conflicting execution receipts."));
+        }
+        return Ok(());
+    }
+    manifest
+        .reproduction
+        .execution_receipts
+        .push(receipt.receipt_id.clone());
+    manifest.receipts.push(receipt);
+    Ok(())
 }
 
 fn external(p: &DatasetInclusionPolicy) -> bool {
@@ -713,6 +1004,7 @@ pub(crate) async fn native_bundle_import_preview(
 pub(crate) struct Imported {
     project_id: String,
     imported_project_id: String,
+    dataset_access: BTreeMap<String, DatasetAccess>,
 }
 #[tauri::command]
 pub(crate) async fn native_bundle_import_atomic(
@@ -737,32 +1029,59 @@ pub(crate) async fn native_bundle_import_atomic(
             .clone()
     };
     work(app, move |s| {
-        s.import_atomic(&project_id, &target_project_id, &path, &approval)?;
+        let dataset_access = s.import_atomic(&project_id, &target_project_id, &path, &approval)?;
         Ok(Imported {
             project_id,
             imported_project_id: target_project_id,
+            dataset_access,
         })
     })
     .await
 }
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Audit {
+pub(crate) struct ReproductionComparison {
     project_id: String,
     audit: ReproductionAudit,
+    expected_artifacts: BTreeMap<String, ArtifactRef>,
+    datasets: BTreeMap<String, DatasetAvailability>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RestoredDataset {
+    project_id: String,
+    dataset: DatasetEntry,
+}
+#[tauri::command]
+pub(crate) async fn native_bundle_restore_dataset(
+    app: AppHandle,
+    project_id: String,
+    entry: String,
+) -> Result<RestoredDataset> {
+    work(app, move |s| {
+        let dataset = s.restore_dataset(&project_id, &entry)?;
+        Ok(RestoredDataset {
+            project_id,
+            dataset,
+        })
+    })
+    .await
 }
 #[tauri::command]
 pub(crate) async fn native_bundle_verify_reproduction(
     app: AppHandle,
     project_id: String,
     metrics: BTreeMap<String, f64>,
+    editions: Option<BTreeMap<String, u64>>,
     tolerance: Option<NumericalTolerance>,
-) -> Result<Audit> {
+) -> Result<ReproductionComparison> {
     work(app, move |s| {
-        Ok(Audit {
-            audit: s.verify_reproduction(&project_id, metrics, tolerance.unwrap_or_default())?,
-            project_id,
-        })
+        s.verify_reproduction(
+            &project_id,
+            metrics,
+            editions.unwrap_or_default(),
+            tolerance.unwrap_or_default(),
+        )
     })
     .await
 }
@@ -774,7 +1093,7 @@ mod tests {
 
     const PROJECT: &str = "sampling";
     const ACTIVE: &str = "receiving-lab";
-    const INPUT: &[u8] = &[3, 7, 11];
+    const INPUT: &[u8] = b"3,7,11\n";
     const CONTROLLED: &[u8] = b"controlled source observations";
 
     struct Workspace {
@@ -798,20 +1117,15 @@ mod tests {
                 helper: None,
             }
         }
-        fn dataset(&self, name: &str, bytes: &[u8]) {
+        fn dataset(&self, name: &str, media: &str, bytes: &[u8], format: Option<DatasetFormat>) {
             let blobs = ScientificBlobStore::open(&self.service().blob_root, StoreQuota::default())
                 .unwrap();
             let blob = blobs
-                .import(
-                    PROJECT,
-                    "application/octet-stream",
-                    bytes,
-                    &AtomicBool::new(false),
-                )
+                .import(PROJECT, media, bytes, &AtomicBool::new(false))
                 .unwrap();
             blobs
                 .registry()
-                .register(PROJECT, name, &blob.sha256)
+                .register_with_format(PROJECT, name, &blob.sha256, format)
                 .unwrap();
         }
     }
@@ -842,8 +1156,8 @@ mod tests {
                 b"Sampling notes",
             )
             .unwrap();
-        a.dataset("observations", INPUT);
-        a.dataset("controlled", CONTROLLED);
+        a.dataset("observations", "text/csv", INPUT, Some(DatasetFormat::Csv));
+        a.dataset("controlled", "application/octet-stream", CONTROLLED, None);
         let service = a.service();
         let defaults = service
             .export_preview(PROJECT, ExportOptions::default())
@@ -866,7 +1180,7 @@ mod tests {
         assert_eq!(preview.artifact_count, 2);
         assert_eq!(preview.digest_only.len(), 1);
         let path = service.export(PROJECT, options()).unwrap();
-        assert_eq!(path.file_name().unwrap(), "project.athena");
+        assert_eq!(path.extension().unwrap(), "athena");
         let wire = fs::read(&path).unwrap();
         assert!(!wire
             .windows(CONTROLLED.len())
@@ -882,7 +1196,8 @@ mod tests {
             BTreeSet::from(["Institutional agreement".into(), "CC0-1.0".into()])
         );
         assert!(b.store.require_project(PROJECT).is_err());
-        b.service()
+        let access = b
+            .service()
             .import_atomic(ACTIVE, PROJECT, &path, &approval(&preview))
             .unwrap();
         let selection = b.store.selection().unwrap();
@@ -911,39 +1226,227 @@ mod tests {
             .iter()
             .find(|(_, e)| e.artifact.artifact_id == "observations")
             .unwrap();
-        let input = fs::read(archive.join(embedded.0)).unwrap();
-        assert_eq!(embedded.1.artifact.sha256, digest(&input));
-        assert_eq!(input, INPUT);
+        assert_eq!(access[embedded.0], DatasetAccess::ArchiveOnly);
+        assert_eq!(fs::read(archive.join(embedded.0)).unwrap(), INPUT);
         let controlled = &preview.digest_only[0];
+        assert_eq!(access[controlled], DatasetAccess::ExternalReference);
         assert_eq!(
             manifest.entries[controlled].artifact.sha256,
             digest(CONTROLLED)
         );
         assert!(!archive.join(controlled).exists());
-        let sum: u64 = input.iter().map(|x| u64::from(*x)).sum();
-        let (pin, output) = b.store.publication(PROJECT, "sum.txt", 1).unwrap();
-        assert_eq!(output, sum.to_string().as_bytes());
-        assert_eq!(pin.sha256, digest(&output));
+        assert!(b.service().restore_dataset(PROJECT, controlled).is_err());
+        let dataset = b.service().restore_dataset(PROJECT, embedded.0).unwrap();
+        assert_eq!(
+            b.service().restore_dataset(PROJECT, embedded.0).unwrap(),
+            dataset
+        );
+        let blobs =
+            ScientificBlobStore::open(&b.service().blob_root, StoreQuota::default()).unwrap();
+        let registered = blobs.registry().get(PROJECT, "observations", 1).unwrap();
+        assert_eq!(registered, dataset);
+        assert_eq!(registered.format, Some(DatasetFormat::Csv));
+        assert!(blobs.registry().get(PROJECT, "controlled", 1).is_err());
+        let input = blobs
+            .read_range(PROJECT, &registered.blob.sha256, 0, INPUT.len())
+            .unwrap();
+        let sum: u64 = std::str::from_utf8(&input)
+            .unwrap()
+            .trim()
+            .split(',')
+            .map(|value| value.parse::<u64>().unwrap())
+            .sum();
+        assert_eq!(sum, 21);
         assert_eq!(
             b.store.publication(PROJECT, "notes.md", 1).unwrap().1,
             b"Sampling notes"
         );
-        let audit = b
-            .service()
-            .verify_reproduction(
+        let compare = |editions| {
+            b.service().verify_reproduction(
                 PROJECT,
                 BTreeMap::from([("sum".into(), sum as f64)]),
+                editions,
                 NumericalTolerance::default(),
             )
+        };
+        let original = compare(BTreeMap::new()).unwrap();
+        assert!(!original.audit.passed && original.audit.metrics["sum"].passed);
+        assert_eq!(
+            original.datasets[embedded.0].access,
+            DatasetAccess::Registered
+        );
+        let output_path = original.expected_artifacts.keys().next().unwrap();
+        assert!(compare(BTreeMap::from([(output_path.clone(), 1)])).is_err());
+        let different = b
+            .store
+            .publish(PROJECT, "sum.txt", "text/plain", None, b"20")
             .unwrap();
-        assert!(audit.passed && audit.metrics["sum"].passed);
-        assert_eq!(audit.artifacts.len(), 1);
-        assert!(audit.artifacts.values().all(|check| check.passed));
+        assert!(
+            !compare(BTreeMap::from([(output_path.clone(), different.version)]))
+                .unwrap()
+                .audit
+                .passed
+        );
+        let output = b
+            .store
+            .publish(
+                PROJECT,
+                "sum.txt",
+                "text/plain",
+                None,
+                sum.to_string().as_bytes(),
+            )
+            .unwrap();
+        let audit = compare(BTreeMap::from([(output_path.clone(), output.version)]))
+            .unwrap()
+            .audit;
+        assert!(audit.passed && audit.artifacts[output_path].passed);
         let replay = b
             .service()
             .export_preview(PROJECT, ExportOptions::default())
             .unwrap();
-        assert_eq!(replay.entries, preview.entries);
+        for (path, original) in &preview.entries {
+            assert_eq!(&replay.entries[path], original);
+        }
+    }
+
+    #[test]
+    fn repeated_exports_preserve_previous_files() {
+        let a = source();
+        let service = a.service();
+        let first = service.export(PROJECT, ExportOptions::default()).unwrap();
+        let first_bytes = fs::read(&first).unwrap();
+        a.store
+            .publish(PROJECT, "sum.txt", "text/plain", None, b"22")
+            .unwrap();
+        let second = service.export(PROJECT, ExportOptions::default()).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read(&first).unwrap(), first_bytes);
+        assert_ne!(fs::read(&second).unwrap(), first_bytes);
+        assert_eq!(
+            bundle::preview_bundle(&second)
+                .unwrap()
+                .manifest
+                .entries
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn engineering_receipts_require_matching_committed_publications() {
+        use athena_core::{
+            engineering::ExecutionStatus,
+            v040::{CapabilityRef, ProvenanceRef},
+        };
+        let a = source();
+        let id = uuid::Uuid::new_v4().to_string();
+        let edition = a
+            .store
+            .publish(
+                PROJECT,
+                &format!("{id}-result.csv"),
+                "text/csv",
+                None,
+                INPUT,
+            )
+            .unwrap();
+        let artifact = ArtifactRef {
+            project_id: PROJECT.into(),
+            artifact_id: "engineering-artifacts-example/result.csv".into(),
+            version: 1,
+            sha256: edition.sha256.clone(),
+            media_type: edition.media_type.clone(),
+            size_bytes: edition.size as u64,
+            verification_level: VerificationLevel::IndependentlyVerified,
+        };
+        let permission = PermissionGrant {
+            grant_id: id.clone(),
+            project_id: PROJECT.into(),
+            capability: CapabilityRef {
+                capability_id: "engineering_v2".into(),
+                scope: "circuit".into(),
+                version: "2".into(),
+                read_only: false,
+            },
+            single_use: true,
+            issued_at: "1".into(),
+            expires_at: Some("100".into()),
+            scope_digest: Some("a".repeat(64)),
+        };
+        let receipt = ExecutionReceipt {
+            receipt_id: "receipt-test".into(),
+            invocation_id: "test".into(),
+            project_id: PROJECT.into(),
+            status: ExecutionStatus::Completed,
+            started_at: "2".into(),
+            finished_at: "3".into(),
+            output_digests: vec![edition.sha256.clone()],
+            exit_code: Some(0),
+            summary: "Circuit completed.".into(),
+            provenance: ProvenanceRef {
+                source_kind: "engineering_v2".into(),
+                source_id: "circuit".into(),
+                project_id: PROJECT.into(),
+                digest: Some("b".repeat(64)),
+                tool_version: Some("2".into()),
+                seed: None,
+                recorded_at: Some("3".into()),
+            },
+        };
+        let dir = a.store.v040_project_dir(PROJECT, "engineering_v2").unwrap();
+        fs::write(dir.join(format!("pending-{id}.json")), b"uncommitted").unwrap();
+        let path = dir.join(format!("run-{id}.json"));
+        let mut record = serde_json::json!({
+            "permission": permission, "receipt": receipt, "artifacts": [artifact], "editions": [edition]
+        });
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let service = a.service();
+        let exported = service.export(PROJECT, ExportOptions::default()).unwrap();
+        let manifest = bundle::preview_bundle(&exported).unwrap().manifest;
+        assert_eq!(manifest.receipts, vec![receipt]);
+        assert_eq!(
+            manifest.reproduction.execution_receipts,
+            vec!["receipt-test"]
+        );
+        record["editions"][0]["sha256"] = "0".repeat(64).into();
+        fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(service
+            .export_preview(PROJECT, ExportOptions::default())
+            .is_err());
+    }
+
+    #[test]
+    fn failed_publication_registration_discards_unpublished_stage() {
+        let a = source();
+        let mut snapshot = a
+            .service()
+            .snapshot(PROJECT, ExportOptions::default())
+            .unwrap()
+            .snapshot;
+        let bad_name = "nested/output.txt".to_owned();
+        snapshot
+            .manifest
+            .entries
+            .values_mut()
+            .next()
+            .unwrap()
+            .artifact
+            .artifact_id = bad_name.clone();
+        snapshot.manifest.reproduction.artifact_digests[0].artifact_id = bad_name;
+        let path = a.root.path().join("invalid.athena");
+        snapshot.export(&path).unwrap();
+        let b = Workspace::new(ACTIVE, "Receiving lab");
+        let preview = b.service().import_preview(ACTIVE, &path).unwrap();
+        assert!(b
+            .service()
+            .import_atomic(ACTIVE, PROJECT, &path, &approval(&preview))
+            .is_err());
+        assert!(b.store.require_project(PROJECT).is_err());
+        assert_eq!(
+            fs::read_dir(b.db.with_extension("v040")).unwrap().count(),
+            0
+        );
     }
 
     #[test]
