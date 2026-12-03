@@ -145,3 +145,84 @@ fn failed_bundle_insertion_rolls_back_earlier_artifacts() {
         .editions
         .is_empty());
 }
+
+#[test]
+fn cancellation_preserves_published_editions_and_retry_version_numbers() {
+    use athena_core::EngineError;
+    use athena_storage::publication::Publication;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("private/native.db");
+    let store = DesktopStore::open(&db, None).unwrap();
+    store.create_project("p", "Project").unwrap();
+    store.create_session("p", "s", "Session").unwrap();
+    let original = store
+        .publish("p", "paper.md", "text/markdown", None, b"Original")
+        .unwrap();
+    let bundle = [
+        Publication {
+            name: "paper.md",
+            media_type: "text/markdown",
+            bytes: b"Revision",
+        },
+        Publication {
+            name: "data.csv",
+            media_type: "text/csv",
+            bytes: b"x\n1\n",
+        },
+    ];
+    store
+        .journal()
+        .begin_run("s", "cancelled", "Draft")
+        .unwrap();
+    store
+        .journal()
+        .finish("s", "cancelled", "run.cancelled", &json!({}))
+        .unwrap();
+    assert_eq!(
+        store
+            .publish_bundle("p", Some(("s", "cancelled")), &bundle)
+            .unwrap_err()
+            .code,
+        "invalid_producer"
+    );
+
+    store.journal().begin_run("s", "done", "Revise").unwrap();
+    store
+        .journal()
+        .complete("s", "done", &[], &json!({}))
+        .unwrap();
+    let producer = Some(("s", "done"));
+    let error = store
+        .publish_bundle_checked("p", producer, &bundle, || {
+            Err(EngineError::new(
+                "cancelled",
+                "Export cancelled before commit.",
+            ))
+        })
+        .unwrap_err();
+    assert_eq!(error.code, "cancelled");
+    drop(store);
+
+    let reopened = DesktopStore::open_existing(&db).unwrap();
+    assert_eq!(
+        reopened.publications_page("p", None).unwrap().editions,
+        std::slice::from_ref(&original)
+    );
+    assert_eq!(
+        reopened.publication("p", "paper.md", 1).unwrap(),
+        (original, b"Original".to_vec())
+    );
+    let receipts = reopened.publish_bundle("p", producer, &bundle).unwrap();
+    assert_eq!((receipts[0].version, receipts[1].version), (2, 1));
+    for (receipt, edition) in receipts.into_iter().zip(bundle) {
+        assert_eq!(receipt.run.as_deref(), Some("done"));
+        assert_eq!(
+            reopened
+                .publication("p", edition.name, receipt.version)
+                .unwrap(),
+            (receipt, edition.bytes.to_vec())
+        );
+    }
+}

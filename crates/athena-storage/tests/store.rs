@@ -101,6 +101,63 @@ fn abandoned_lease_is_recovered_once_without_replaying_failed_prompt() {
     );
 }
 
+#[test]
+fn competing_reopened_writers_interrupt_once_and_only_one_can_finish() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("private/native.db");
+    let original = Store::open(&db).unwrap();
+    original.begin_run("s", "old", "abandoned").unwrap();
+    drop(original);
+
+    let a = Store::open_existing(&db).unwrap();
+    let b = Store::open_existing(&db).unwrap();
+    let start = std::sync::Barrier::new(2);
+    let claim = |store: &Store, id| {
+        start.wait();
+        store.begin_run("s", id, "resume")
+    };
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| claim(&a, "a"));
+        let second = claim(&b, "b");
+        (first.join().unwrap(), second)
+    });
+    let (winner, loser, run, rejected) = if first.is_ok() {
+        (&a, &b, "a", second)
+    } else {
+        assert!(second.is_ok());
+        (&b, &a, "b", first)
+    };
+    assert_eq!(rejected.unwrap_err().code, "session_busy");
+    assert_eq!(
+        loser
+            .finish("s", run, "run.cancelled", &json!({}))
+            .unwrap_err()
+            .code,
+        "inactive_run"
+    );
+    winner.complete("s", run, &[], &json!({})).unwrap();
+    drop((a, b));
+
+    let reopened = Store::open_existing(&db).unwrap();
+    let events = reopened.replay("s", 0).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| (e.seq, e.run_id.as_str(), e.kind.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (1, "old", "run.started"),
+            (2, "old", "run.interrupted"),
+            (3, run, "run.started"),
+            (4, run, "run.completed")
+        ]
+    );
+    assert_eq!(
+        reopened.history("s").unwrap(),
+        [Message::text(Role::User, "resume")]
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn never_mutates_legacy_or_unknown_schema_and_rejects_linked_paths() {
