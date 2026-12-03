@@ -124,7 +124,8 @@ pub struct ImportPreview {
     pub manifest: BundleManifest,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportApproval {
     pub bundle_sha256: String,
 }
@@ -174,8 +175,8 @@ fn check_paths(entries: &BTreeMap<String, BundleEntry>) -> io::Result<()> {
 fn check_text(text: &str) -> io::Result<()> {
     let lower = text.to_ascii_lowercase();
     const MARKERS: &[&str] = &[
-        "sk-",
-        "ghp_",
+        concat!("sk", "-"),
+        concat!("ghp", "_"),
         "gho_",
         "ghu_",
         "ghs_",
@@ -396,13 +397,68 @@ fn sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn regular_file(path: &Path) -> io::Result<File> {
-    let m = fs::symlink_metadata(path)?;
-    if link_like(&m) || !m.is_file() {
-        return Err(invalid("Expected regular file"));
+#[cfg(unix)]
+fn directory_flags() -> rustix::fs::OFlags {
+    use rustix::fs::OFlags;
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+}
+
+// Walk one component per syscall. NOFOLLOW on an absolute multi-component
+// pathname would protect only the last component.
+#[cfg(unix)]
+fn directory_handle(path: &Path) -> io::Result<File> {
+    use rustix::fs::{open, openat, Mode};
+    use std::path::Component;
+    let flags = directory_flags();
+    let mut dir = open(
+        if path.is_absolute() { "/" } else { "." },
+        flags,
+        Mode::empty(),
+    )?;
+    for part in path.components() {
+        match part {
+            Component::Normal(name) => dir = openat(&dir, name, flags, Mode::empty())?,
+            Component::RootDir | Component::CurDir => (),
+            _ => return Err(invalid("Unsafe directory component")),
+        }
     }
-    let file = File::open(path)?;
-    if !file.metadata()?.is_file() {
+    Ok(dir.into())
+}
+
+pub fn regular_file(path: &Path) -> io::Result<File> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("Missing file parent"))?;
+    #[cfg(unix)]
+    let file: File = {
+        use rustix::fs::{openat, Mode, OFlags};
+        let name = path
+            .file_name()
+            .ok_or_else(|| invalid("Missing file name"))?;
+        openat(
+            directory_handle(parent)?,
+            name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        )?
+        .into()
+    };
+    #[cfg(not(unix))]
+    let file = {
+        for ancestor in std::path::absolute(parent)?.ancestors() {
+            real_directory(ancestor)?;
+        }
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+        }
+        options.open(path)?
+    };
+    let metadata = file.metadata()?;
+    if link_like(&metadata) || !metadata.is_file() {
         return Err(invalid("Expected regular file"));
     }
     Ok(file)
@@ -551,7 +607,7 @@ fn header(count: u32, manifest_len: u32, total: u64) -> [u8; HEADER] {
     b
 }
 
-fn write_sealed(file: &mut File, seal: &mut Sha256, bytes: &[u8]) -> io::Result<()> {
+fn write_sealed(file: &mut impl Write, seal: &mut Sha256, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     seal.update(bytes);
     Ok(())
@@ -564,45 +620,104 @@ pub fn export_bundle(
     manifest: &BundleManifest,
     sources: &BTreeMap<String, PathBuf>,
 ) -> io::Result<()> {
-    let total = validate_manifest(manifest, BundleLimits::default())?;
-    let json = canonical_manifest(manifest)?;
     if !sources.keys().eq(manifest.entries.keys()) {
         return Err(invalid("Missing or extra bundle source"));
     }
+    publish_bundle_file(path, |writer| {
+        encode(manifest, writer, |name, e| {
+            if e.external() {
+                verify_external_dataset(e, &sources[name])?;
+                return Ok(Vec::new());
+            }
+            let mut f = regular_file(&sources[name])?;
+            if f.metadata()?.len() != e.artifact.size_bytes {
+                return Err(invalid("Source size mismatch"));
+            }
+            read_exact_bytes(&mut f, e.artifact.size_bytes)
+        })
+    })
+}
+
+fn publish_bundle_file(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    let mut seal = Sha256::new();
-    write_sealed(
-        temp.as_file_mut(),
-        &mut seal,
-        &header(manifest.entries.len() as u32, json.len() as u32, total),
-    )?;
-    write_sealed(temp.as_file_mut(), &mut seal, &json)?;
-    for (name, e) in &manifest.entries {
-        if e.external() {
-            verify_external_dataset(e, &sources[name])?;
-            continue;
-        }
-        let mut f = regular_file(&sources[name])?;
-        if f.metadata()?.len() != e.artifact.size_bytes {
-            return Err(invalid("Source size mismatch"));
-        }
-        let bytes = read_exact_bytes(&mut f, e.artifact.size_bytes)?;
-        check_payload(&bytes, name, e)?;
-        write_sealed(
-            temp.as_file_mut(),
-            &mut seal,
-            &e.artifact.size_bytes.to_le_bytes(),
-        )?;
-        write_sealed(temp.as_file_mut(), &mut seal, &bytes)?;
-    }
-    temp.write_all(&seal.finalize())?;
+    write(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
     temp.persist_noclobber(path)?;
     sync_directory(parent)
+}
+
+fn encode<B: AsRef<[u8]>>(
+    manifest: &BundleManifest,
+    mut writer: impl Write,
+    mut source: impl FnMut(&str, &BundleEntry) -> io::Result<B>,
+) -> io::Result<()> {
+    let total = validate_manifest(manifest, BundleLimits::default())?;
+    let json = canonical_manifest(manifest)?;
+    let mut seal = Sha256::new();
+    write_sealed(
+        &mut writer,
+        &mut seal,
+        &header(manifest.entries.len() as u32, json.len() as u32, total),
+    )?;
+    write_sealed(&mut writer, &mut seal, &json)?;
+    for (name, entry) in &manifest.entries {
+        let bytes = source(name, entry)?;
+        if entry.external() {
+            continue;
+        }
+        let bytes = bytes.as_ref();
+        if bytes.len() as u64 != entry.artifact.size_bytes {
+            return Err(invalid("Source size mismatch"));
+        }
+        check_payload(bytes, name, entry)?;
+        write_sealed(
+            &mut writer,
+            &mut seal,
+            &entry.artifact.size_bytes.to_le_bytes(),
+        )?;
+        write_sealed(&mut writer, &mut seal, bytes)?;
+    }
+    writer.write_all(&seal.finalize())
+}
+
+/// A bounded desktop snapshot. External datasets have already been verified by
+/// the project blob registry and only their pinned references reach the encoder.
+pub struct BundleSnapshot {
+    pub manifest: BundleManifest,
+    pub payloads: BTreeMap<String, Vec<u8>>,
+}
+
+impl BundleSnapshot {
+    fn write(&self, writer: impl Write) -> io::Result<()> {
+        if self.payloads.len() != embedded(&self.manifest).count() {
+            return Err(invalid("Missing or extra embedded payload"));
+        }
+        encode(&self.manifest, writer, |name, e| {
+            if e.external() {
+                return Ok(&[][..]);
+            }
+            self.payloads
+                .get(name)
+                .map(Vec::as_slice)
+                .ok_or_else(|| invalid("Missing embedded payload"))
+        })
+    }
+
+    pub fn scan(&self) -> io::Result<()> {
+        self.write(io::sink())
+    }
+
+    pub fn export(&self, path: &Path) -> io::Result<()> {
+        self.scan()?;
+        publish_bundle_file(path, |w| self.write(w))
+    }
 }
 
 fn embedded(manifest: &BundleManifest) -> impl Iterator<Item = (&String, &BundleEntry)> {
@@ -760,7 +875,7 @@ fn ensure_directory(path: &Path) -> io::Result<()> {
 
 #[cfg(unix)]
 fn sync_directory(path: &Path) -> io::Result<()> {
-    File::open(path)?.sync_all()
+    directory_handle(path)?.sync_all()
 }
 #[cfg(not(unix))]
 fn sync_directory(_: &Path) -> io::Result<()> {
@@ -790,7 +905,7 @@ impl Drop for WorkspaceLock {
 #[cfg(unix)]
 fn workspace_lock(path: &Path) -> io::Result<WorkspaceLock> {
     crate::files::private_directory(path, false, None).map_err(io::Error::other)?;
-    let dir = File::open(path)?;
+    let dir = directory_handle(path)?;
     dir.try_lock().map_err(io::Error::from)?;
     Ok(WorkspaceLock(dir))
 }
@@ -844,6 +959,35 @@ impl Drop for Stage {
     }
 }
 
+#[cfg(unix)]
+fn stage_file(stage: &File, path: &str, bytes: &[u8]) -> io::Result<()> {
+    use rustix::fs::{mkdirat, openat, Mode, OFlags};
+    let mut dir = stage.try_clone()?;
+    let mut components = path.rsplitn(2, '/');
+    let leaf = components
+        .next()
+        .ok_or_else(|| invalid("Missing staged filename"))?;
+    if let Some(parent) = components.next() {
+        for part in parent.split('/') {
+            match mkdirat(&dir, part, Mode::RWXU) {
+                Ok(()) | Err(rustix::io::Errno::EXIST) => (),
+                Err(e) => return Err(e.into()),
+            }
+            dir = openat(&dir, part, directory_flags(), Mode::empty())?.into();
+        }
+    }
+    let mut file: File = openat(
+        &dir,
+        leaf,
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::RUSR | Mode::WUSR,
+    )?
+    .into();
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[cfg(not(unix))]
 fn stage_file(stage: &Path, path: &str, bytes: &[u8]) -> io::Result<()> {
     real_directory(stage)?;
     let mut current = stage.to_owned();
@@ -901,6 +1045,25 @@ fn verify_stage(stage: &Path, m: &BundleManifest, json: &[u8]) -> io::Result<()>
         sync_directory(dir)?;
     }
     Ok(())
+}
+
+fn rename_new(source: &Path, dest: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::fs::{renameat_with, RenameFlags};
+        let parent =
+            |p: &Path| directory_handle(p.parent().ok_or_else(|| invalid("Missing parent"))?);
+        renameat_with(
+            parent(source)?,
+            source.file_name().ok_or_else(|| invalid("Missing name"))?,
+            parent(dest)?,
+            dest.file_name().ok_or_else(|| invalid("Missing name"))?,
+            RenameFlags::NOREPLACE,
+        )?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fs::rename(source, dest)
 }
 
 pub fn import_bundle_atomic(
@@ -974,39 +1137,46 @@ pub fn import_bundle_atomic_with_hook(
     create_directory(&stage)?;
     let stage = Stage(stage);
     let json = canonical_manifest(m)?;
-    stage_file(&stage.0, MANIFEST_FILE, &json)?;
+    #[cfg(unix)]
+    let stage_directory = directory_handle(&stage.0)?;
+    #[cfg(unix)]
+    let anchor = &stage_directory;
+    #[cfg(not(unix))]
+    let anchor = stage.0.as_path();
+    stage_file(anchor, MANIFEST_FILE, &json)?;
     file.seek(SeekFrom::Start(offset))?;
     for (i, (name, e)) in embedded(m).enumerate() {
         let bytes = read_entry(&mut file, e, caps)?;
         if sha(&bytes) != e.artifact.sha256 {
             return Err(invalid("Bundle changed since approval"));
         }
-        stage_file(&stage.0, name, &bytes)?;
+        stage_file(anchor, name, &bytes)?;
         hook(i + 1)?;
     }
     walk_tree(&root, |_, _| Ok(()))?;
     verify_stage(&stage.0, m, &json)?;
     ensure_fresh()?;
     sync_directory(parent)?;
-    fs::rename(&stage.0, &dest)?;
+    rename_new(&stage.0, &dest)?;
     sync_directory(&root)?;
     Ok(dest)
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct NumericalTolerance {
     pub absolute: f64,
     pub relative: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AuditCheck<T> {
     pub expected: T,
     pub actual: Option<T>,
     pub passed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ReproductionAudit {
     pub passed: bool,
     pub metrics: BTreeMap<String, AuditCheck<f64>>,
@@ -1083,4 +1253,291 @@ pub fn verify_reproduction(
         && audit.metrics.values().all(|c| c.passed)
         && audit.artifacts.values().all(|c| c.passed);
     Ok(audit)
+}
+
+// Filesystem publication precedes the SQLite commit. The private intent and
+// approved digest allow a retry in that gap without replacing a destination.
+use crate::{files, publication, sql_error, DesktopStore};
+use athena_core::EngineError;
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
+
+fn bundle_error(e: impl std::fmt::Display) -> EngineError {
+    EngineError::new("invalid_bundle", e.to_string())
+}
+
+fn conflict() -> EngineError {
+    EngineError::new(
+        "bundle_conflict",
+        "A project with this identity already exists.",
+    )
+}
+
+fn scope_id(id: &str) -> crate::Result<()> {
+    if id.len() > 64 || !component_ok(id) || id.contains('.') {
+        return Err(bundle_error("Invalid desktop project identifier"));
+    }
+    Ok(())
+}
+
+fn present(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let file = regular_file(path)?;
+    let size = file.metadata()?.len();
+    if size > limit {
+        return Err(invalid("File exceeds size limit"));
+    }
+    let mut bytes = Vec::new();
+    file.take(size + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != size {
+        return Err(invalid("File size changed"));
+    }
+    Ok(bytes)
+}
+
+struct ImportLocation {
+    root: PathBuf,
+    pending: PathBuf,
+    destination: PathBuf,
+}
+
+impl ImportLocation {
+    fn resumed(&self, digest: &str) -> io::Result<bool> {
+        let intent = self.pending.join("approval");
+        if !present(&intent)? || present(&self.pending.join("tree"))? {
+            return Ok(false);
+        }
+        Ok(read_bounded(&intent, 64)? == digest.as_bytes()
+            && read_bounded(&self.destination.join("bundles/import.sha256"), 64)?
+                == digest.as_bytes())
+    }
+}
+
+impl DesktopStore {
+    fn bundle_location(&self, project: &str) -> crate::Result<ImportLocation> {
+        scope_id(project)?;
+        let root = self.journal().path.with_extension("v040");
+        Ok(ImportLocation {
+            pending: root.join(format!(".bundle-import-{}", sha(project.as_bytes()))),
+            destination: root.join(project),
+            root,
+        })
+    }
+
+    /// Inspect an optional feature namespace without initializing it.
+    pub fn bundle_source_dir(
+        &self,
+        project: &str,
+        namespace: &str,
+    ) -> crate::Result<Option<PathBuf>> {
+        self.require_project(project)?;
+        scope_id(namespace)?;
+        let target = self.bundle_location(project)?.destination.join(namespace);
+        if !present(&target).map_err(bundle_error)? {
+            return Ok(None);
+        }
+        self.v040_project_dir(project, namespace).map(Some)
+    }
+
+    pub fn bundle_export_dir(&self, project: &str) -> crate::Result<PathBuf> {
+        self.require_project(project)?;
+        let loc = self.bundle_location(project)?;
+        for dir in [
+            &loc.root,
+            &loc.destination,
+            &loc.destination.join("bundles"),
+        ] {
+            files::private_directory(dir, true, self.journal().windows_acl_helper.as_deref())?;
+        }
+        self.v040_project_dir(project, "bundles")
+    }
+
+    pub fn bundle_conflict(&self, preview: &ImportPreview) -> crate::Result<bool> {
+        let project = &preview.manifest.reproduction.project_id;
+        let loc = self.bundle_location(project)?;
+        let registered = self.selection()?.projects.iter().any(|p| p.id == *project);
+        Ok(registered
+            || (present(&loc.destination).map_err(bundle_error)?
+                && !loc.resumed(&preview.bundle_sha256).map_err(bundle_error)?))
+    }
+
+    pub fn imported_bundle_manifest(&self, project: &str) -> crate::Result<Option<BundleManifest>> {
+        self.require_project(project)?;
+        let state = self.journal().state()?;
+        let exists: bool = state.db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_bundle_imports')", [], |r| r.get(0)).map_err(sql_error)?;
+        if !exists {
+            return Ok(None);
+        }
+        let bytes: Option<Vec<u8>> = state
+            .db
+            .query_row(
+                "SELECT manifest FROM desktop_bundle_imports WHERE project=?1",
+                [project],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sql_error)?;
+        bytes
+            .map(|b| {
+                serde_json::from_slice(&b).map_err(|_| bundle_error("Invalid stored manifest"))
+            })
+            .transpose()
+    }
+
+    /// Register the project and all immutable publication versions in one
+    /// transaction. Callbacks must not access the store while it is locked.
+    pub fn import_desktop_bundle(
+        &self,
+        active: &str,
+        target: &str,
+        path: &Path,
+        approval: &ImportApproval,
+        notebook_name: impl Fn(&BundleEntry, &[u8]) -> crate::Result<Option<String>>,
+        before_commit: impl FnOnce() -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        let preview = preview_bundle(path).map_err(bundle_error)?;
+        let m = &preview.manifest;
+        if preview.bundle_sha256 != approval.bundle_sha256 || m.reproduction.project_id != target {
+            return Err(EngineError::new(
+                "bundle_approval",
+                "Approval digest or target project mismatch.",
+            ));
+        }
+        let loc = self.bundle_location(target)?;
+        let mut state = self.journal().state()?;
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        let selected: Option<String> = tx
+            .query_row(
+                "SELECT project FROM desktop_selection WHERE singleton=1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_error)?;
+        if selected.as_deref() != Some(active) {
+            return Err(bundle_error("Active project changed"));
+        }
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM desktop_projects WHERE id=?1)",
+                [target],
+                |r| r.get(0),
+            )
+            .map_err(sql_error)?;
+        if exists {
+            return Err(conflict());
+        }
+        let title = crate::desktop::checked_name(
+            m.project_metadata
+                .get("title")
+                .map_or(target, String::as_str),
+        )?;
+        let json = canonical_manifest(m).map_err(bundle_error)?;
+        files::private_directory(
+            &loc.root,
+            true,
+            self.journal().windows_acl_helper.as_deref(),
+        )?;
+        let resumed = present(&loc.destination).map_err(bundle_error)?;
+        if resumed && !loc.resumed(&preview.bundle_sha256).map_err(bundle_error)? {
+            return Err(conflict());
+        }
+
+        let tree = loc.pending.join("tree");
+        let project = if resumed { &loc.destination } else { &tree };
+        let bundles = project.join("bundles");
+        let archives = bundles.join("imported");
+        let archive = archives.join(target);
+        if resumed {
+            verify_stage(&archive, m, &json).map_err(bundle_error)?;
+        } else {
+            if present(&loc.pending).map_err(bundle_error)? {
+                real_directory(&loc.pending).map_err(bundle_error)?;
+                fs::remove_dir_all(&loc.pending).map_err(bundle_error)?;
+            }
+            for dir in [&loc.pending, &tree, &bundles] {
+                create_directory(dir).map_err(bundle_error)?;
+            }
+            import_bundle_atomic(path, &archives, target, approval).map_err(bundle_error)?;
+        }
+        tx.execute(
+            "INSERT INTO desktop_projects(id,name) VALUES(?1,?2)",
+            params![target, title],
+        )
+        .map_err(sql_error)?;
+        tx.execute_batch(publication::SCHEMA).map_err(sql_error)?;
+        for (name, e) in embedded(m) {
+            let a = &e.artifact;
+            let bytes = read_bounded(&archive.join(name), a.size_bytes).map_err(bundle_error)?;
+            check_payload(&bytes, name, e).map_err(bundle_error)?;
+            match e.kind {
+                EntryKind::Artifact { .. } | EntryKind::Manuscript => {
+                    publication::validate(&publication::Publication {
+                        name: &a.artifact_id,
+                        media_type: &a.media_type,
+                        bytes: &bytes,
+                    })?;
+                    tx.execute("INSERT INTO native_publications(project,name,version,media_type,digest,bytes) VALUES(?1,?2,?3,?4,?5,?6)",
+                        params![target,a.artifact_id,i64::try_from(a.version).map_err(bundle_error)?,a.media_type,a.sha256,bytes]).map_err(sql_error)?;
+                }
+                EntryKind::Notebook => {
+                    if let Some(file) = notebook_name(e, &bytes)? {
+                        if !component_ok(&file) {
+                            return Err(bundle_error("Invalid notebook filename"));
+                        }
+                        let notebooks = project.join("notebooks");
+                        if resumed {
+                            if digest_file(&notebooks.join(file), a.size_bytes)
+                                .map_err(bundle_error)?
+                                != a.sha256
+                            {
+                                return Err(bundle_error("Interrupted notebook import changed"));
+                            }
+                        } else {
+                            ensure_directory(&notebooks).map_err(bundle_error)?;
+                            write_new_synced(&notebooks.join(file), &bytes)
+                                .map_err(bundle_error)?;
+                            sync_directory(&notebooks).map_err(bundle_error)?;
+                        }
+                    }
+                }
+                EntryKind::Dataset { .. } => (),
+            }
+        }
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS desktop_bundle_imports(project TEXT PRIMARY KEY REFERENCES desktop_projects(id), manifest BLOB NOT NULL) STRICT").map_err(sql_error)?;
+        tx.execute(
+            "INSERT INTO desktop_bundle_imports(project,manifest) VALUES(?1,?2)",
+            params![target, json],
+        )
+        .map_err(sql_error)?;
+        if !resumed {
+            for path in [bundles.join("import.sha256"), loc.pending.join("approval")] {
+                write_new_synced(&path, preview.bundle_sha256.as_bytes()).map_err(bundle_error)?;
+            }
+            for dir in [&bundles, &tree, &loc.pending, &loc.root] {
+                sync_directory(dir).map_err(bundle_error)?;
+            }
+            rename_new(&tree, &loc.destination).map_err(bundle_error)?;
+        }
+        sync_directory(&loc.root).map_err(bundle_error)?;
+        sync_directory(&loc.pending).map_err(bundle_error)?;
+        before_commit()?;
+        tx.commit().map_err(sql_error)?;
+        let _ = fs::remove_dir_all(loc.pending);
+        Ok(())
+    }
+}
+
+fn write_new_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = File::create_new(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }

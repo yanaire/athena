@@ -553,6 +553,13 @@
       status.dataset.athenaComponent = 'project-status';
       form.append(name, create);
       parent.prepend(picker, form, status);
+      if (snapshot.selectedProjectId) {
+        window.AthenaNativeResearchBundle?.mount(parent, {
+          projectId: snapshot.selectedProjectId, signal: token,
+          invoke: services.invokeBundle || services.invoke,
+          openImportedProject: projectId => change('select_project', { projectId }, projectId)
+        });
+      }
     }
     async function bind(value, expected) {
       check(!destroyed, 'Workspace closed.');
