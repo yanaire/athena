@@ -72,7 +72,7 @@ jobs:
           PY
       - name: Preserve the candidate scan for review
         if: always() && hashFiles('codeql-results/*.sarif') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: candidate-codeql-${{ matrix.language }}
           path: codeql-results/*.sarif
@@ -177,7 +177,7 @@ jobs:
         id: receipt
         run: node scripts/record-release-candidate.mjs
       - name: Upload the verified release candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: athena-${{ steps.receipt.outputs.version }}-mac-arm64-${{ github.sha }}
           path: release-evidence/
@@ -187,7 +187,7 @@ jobs:
 
       - name: Retain screenshots from an incomplete installed-app check
         if: failure() && hashFiles('release-evidence/*.png', 'release-evidence/*.json') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: desktop-diagnostics-mac-arm64-${{ github.sha }}
           path: |
@@ -231,7 +231,7 @@ jobs:
         run: npm --prefix qa run test:browser
       - name: Preserve synthetic browser verification evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: browser-chat-evidence
           path: athena-backend-handoff/athena-codex-ui/qa/browser-evidence/
@@ -305,7 +305,7 @@ jobs:
         id: receipt
         run: node scripts/record-release-candidate.mjs
       - name: Upload the verified release candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: athena-${{ steps.receipt.outputs.version }}-${{ matrix.name }}-${{ github.sha }}
           path: release-evidence/
@@ -315,7 +315,7 @@ jobs:
 
       - name: Retain diagnostics from an incomplete installed-app check
         if: failure() && hashFiles('release-evidence/*.png', 'release-evidence/*.json') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: desktop-diagnostics-${{ matrix.name }}-${{ github.sha }}
           path: |
@@ -398,7 +398,7 @@ jobs:
         run: bash scripts/ci-native-emg.sh
       - name: Upload the available synthetic study receipts and manuscript
         if: always() && runner.os == 'Linux' && (github.head_ref == 'feat/athena-native-release-integration' || github.head_ref == 'integration/athena-unified-engineering-desktop')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: native-emg-research-${{ github.sha }}
           path: emg-acceptance/
