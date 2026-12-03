@@ -808,6 +808,7 @@ fn workspace_lock(path: &Path) -> io::Result<WorkspaceLock> {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(true)
         .share_mode(0)
         .open(&lock_path)?;
     file.try_lock().map_err(io::Error::from)?;
