@@ -767,23 +767,54 @@ fn sync_directory(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
-// The directory itself is the lock identity. A crash releases it, with no
-// orphan lock file and no window where a racing importer can unlink the lock.
 #[cfg(unix)]
-fn workspace_lock(path: &Path) -> io::Result<File> {
+struct WorkspaceLock(#[allow(dead_code)] File);
+
+#[cfg(windows)]
+struct WorkspaceLock {
+    file: Option<File>,
+    path: PathBuf,
+}
+
+#[cfg(windows)]
+impl Drop for WorkspaceLock {
+    fn drop(&mut self) {
+        drop(self.file.take());
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+// The directory itself is the lock identity on Unix; on Windows an exclusive
+// sibling lock file enforces mutual exclusion across threads and processes and
+// is released immediately by the OS if the process crashes.
+#[cfg(unix)]
+fn workspace_lock(path: &Path) -> io::Result<WorkspaceLock> {
     crate::files::private_directory(path, false, None).map_err(io::Error::other)?;
     let dir = File::open(path)?;
     dir.try_lock().map_err(io::Error::from)?;
-    Ok(dir)
+    Ok(WorkspaceLock(dir))
 }
 #[cfg(windows)]
-fn workspace_lock(path: &Path) -> io::Result<File> {
+fn workspace_lock(path: &Path) -> io::Result<WorkspaceLock> {
     use std::os::windows::fs::OpenOptionsExt;
-    File::options()
-        .access_mode(0x180)
-        .share_mode(1)
-        .custom_flags(0x02000000)
-        .open(path)
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("Expected a workspace below filesystem root"))?;
+    let lock_path = parent.join(format!(
+        ".athena-import-lock-{}.lock",
+        sha(path.to_string_lossy().as_bytes())
+    ));
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .share_mode(0)
+        .open(&lock_path)?;
+    file.try_lock().map_err(io::Error::from)?;
+    Ok(WorkspaceLock {
+        file: Some(file),
+        path: lock_path,
+    })
 }
 
 fn walk_tree(root: &Path, mut visit: impl FnMut(&Path, bool) -> io::Result<()>) -> io::Result<()> {

@@ -12,7 +12,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
-use tempfile::{tempdir, TempDir};
+use tempfile::TempDir;
 
 const PROJECT: &str = "study-A";
 const INPUT: &str = "data/calibration.bin";
@@ -61,7 +61,7 @@ impl Fixture {
             "startedAt":DATE, "finishedAt":DATE, "outputDigests":[], "summary":"Sample produced", "provenance":node
         })).unwrap();
         let mut f = Self {
-            dir: tempdir().unwrap(),
+            dir: tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap(),
             sources: BTreeMap::new(),
             m: BundleManifest {
                 reproduction: ReproductionManifest {
