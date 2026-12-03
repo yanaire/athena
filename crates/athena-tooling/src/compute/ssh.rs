@@ -162,10 +162,12 @@ impl SshHostConfig {
 
     /// The final argument is one POSIX-shell word per original argv element.
     /// The returned argv can contain an identity path and must not be logged.
-    pub fn ssh_argv(&self, argv: &[String]) -> Result<SshArgv> {
-        self.validate()?;
-        self.argv_with_pins(argv, &self.known_hosts_path)
-            .map(SshArgv)
+    pub fn ssh_argv(&self, argv: &[String]) -> Result<PinnedSshCommand> {
+        let (_, pin_file) = self.pinned_file()?;
+        Ok(PinnedSshCommand {
+            argv: self.argv_with_pins(argv, pin_file.path())?,
+            _pin_file: pin_file,
+        })
     }
 
     fn argv_with_pins(&self, argv: &[String], pins: &Path) -> Result<Vec<String>> {
@@ -205,18 +207,22 @@ impl SshHostConfig {
     }
 }
 
-pub struct SshArgv(Vec<String>);
-impl SshArgv {
-    pub fn as_slice(&self) -> &[String] {
-        &self.0
+/// Keep this guard alive until OpenSSH has exited.
+pub struct PinnedSshCommand {
+    argv: Vec<String>,
+    _pin_file: tempfile::NamedTempFile,
+}
+impl PinnedSshCommand {
+    pub fn argv(&self) -> &[String] {
+        &self.argv
     }
 }
-impl fmt::Debug for SshArgv {
+impl fmt::Debug for PinnedSshCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("SshArgv([redacted])")
+        f.write_str("PinnedSshCommand([redacted])")
     }
 }
-impl fmt::Display for SshArgv {
+impl fmt::Display for PinnedSshCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(self, f)
     }

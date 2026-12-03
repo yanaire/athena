@@ -165,6 +165,31 @@ fn external_key_ref_is_redacted_from_debug_display_and_json() {
         assert!(rendered.contains("redacted"));
     }
 }
+fn frozen_pin(command: &athena_tooling::compute::ssh::PinnedSshCommand) -> &Path {
+    Path::new(
+        command
+            .argv()
+            .iter()
+            .find_map(|arg| arg.strip_prefix("UserKnownHostsFile="))
+            .unwrap(),
+    )
+}
+
+#[test]
+fn command_owns_its_reviewed_pin_until_drop() {
+    let w = workspace();
+    let cfg = config(w.path());
+    let approved = fs::read(&cfg.known_hosts_path).unwrap();
+    let command = cfg.ssh_argv(&["true".into()]).unwrap();
+    let frozen = frozen_pin(&command).to_owned();
+    assert_ne!(frozen, cfg.known_hosts_path);
+    fs::write(&cfg.known_hosts_path, b"replacement").unwrap();
+    assert_eq!(fs::read(&frozen).unwrap(), approved);
+    fs::remove_file(&cfg.known_hosts_path).unwrap();
+    assert_eq!(fs::read(&frozen).unwrap(), approved);
+    drop(command);
+    assert!(!frozen.exists());
+}
 #[test]
 fn system_openssh_parses_the_pinned_options_and_remote_argv() {
     let w = workspace();
@@ -173,7 +198,7 @@ fn system_openssh_parses_the_pinned_options_and_remote_argv() {
     let args = cfg
         .ssh_argv(&["printf".into(), "%s".into(), arg.into(), "".into()])
         .unwrap();
-    let values = args.as_slice();
+    let values = args.argv();
     let boundary = values.iter().position(|s| s == "--").unwrap();
     assert_eq!(values[boundary + 1], "research@localhost");
     assert_eq!(
@@ -195,7 +220,7 @@ fn system_openssh_parses_the_pinned_options_and_remote_argv() {
         "connecttimeout 4",
         "port 2222",
         "user research",
-        &format!("userknownhostsfile {}", cfg.known_hosts_path.display()),
+        &format!("userknownhostsfile {}", frozen_pin(&args).display()),
     ] {
         assert!(effective.lines().any(|line| line == setting), "{setting}");
     }
