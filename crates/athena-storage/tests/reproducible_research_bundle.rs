@@ -852,3 +852,42 @@ fn manifest_pins_receipts_and_wire_schema_must_agree() {
         }),
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn source_parent_and_staged_leaf_replacements_cannot_redirect_io() {
+    use std::os::unix::fs::symlink;
+    let mut f = Fixture::new();
+    let bundle = f.export();
+    let original = f.sources[OUTPUT].clone();
+    let alias = f.path("source-alias");
+    symlink(original.parent().unwrap(), &alias).unwrap();
+    f.sources
+        .insert(OUTPUT.into(), alias.join(original.file_name().unwrap()));
+    assert!(export_bundle(&f.path("alias.athena"), &f.m, &f.sources).is_err());
+    let leaf = f.path("leaf");
+    symlink(original, &leaf).unwrap();
+    f.sources.insert(OUTPUT.into(), leaf);
+    assert!(export_bundle(&f.path("alias.athena"), &f.m, &f.sources).is_err());
+
+    let workspace = f.path("workspace");
+    let outside = f.path("sentinel");
+    fs::write(&outside, b"intact").unwrap();
+    let result =
+        import_bundle_atomic_with_hook(&bundle, &workspace, PROJECT, &approval(&bundle), |n| {
+            if n == 1 {
+                let stage = fs::read_dir(&workspace)?.next().unwrap()?.path();
+                let second =
+                    f.m.entries
+                        .keys()
+                        .filter(|k| k.as_str() != EXTERNAL)
+                        .nth(1)
+                        .unwrap();
+                symlink(&outside, stage.join(second))?;
+            }
+            Ok(())
+        });
+    assert!(result.is_err());
+    assert_eq!(fs::read(outside).unwrap(), b"intact");
+    assert!(ls(&workspace).is_empty());
+}

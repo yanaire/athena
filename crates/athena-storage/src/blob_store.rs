@@ -228,7 +228,7 @@ impl ScientificBlobStore {
         input: impl Read,
         cancel: &AtomicBool,
     ) -> Result<BlobRef> {
-        self.ingest(project, media_type, input, cancel, None)
+        self.ingest(project, media_type, input, cancel, None, |_, _| Ok(()))
     }
 
     /// Restore a single backed-up object with its original metadata. The expected
@@ -244,16 +244,24 @@ impl ScientificBlobStore {
         if expected.project_id != project || expected.version != 1 {
             return Err(invalid());
         }
-        self.ingest(project, &expected.media_type, input, cancel, Some(expected))
+        self.ingest(
+            project,
+            &expected.media_type,
+            input,
+            cancel,
+            Some(expected),
+            |_, _| Ok(()),
+        )
     }
 
-    fn ingest(
+    pub(crate) fn ingest(
         &self,
         project: &str,
         media: &str,
         mut input: impl Read,
         cancel: &AtomicBool,
         expected: Option<&BlobRef>,
+        register: impl FnOnce(&Connection, &BlobRef) -> Result<()>,
     ) -> Result<BlobRef> {
         validate_id(project)?;
         if media.is_empty() || media.len() > 255 || media.chars().any(char::is_control) {
@@ -369,6 +377,7 @@ impl ScientificBlobStore {
         if expected.is_some_and(|e| *e != blob) {
             return Err(integrity());
         }
+        register(&tx, &blob)?;
         stage.as_file().sync_all().map_err(io_error)?;
         check_cancel(cancel)?;
         stage
