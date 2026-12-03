@@ -319,7 +319,7 @@ fn benchmark_64_mib() {
     }
     // Independent process peaks exclude fixture preparation and other tests.
     let f = Fixture::new();
-    let blob = import_benchmark(&f.store);
+    let blob = import_benchmark(&f.store, storage_ramp);
     fs::write(
         f.temp.path().join("receipt"),
         f.build(&blob).manifest_sha256,

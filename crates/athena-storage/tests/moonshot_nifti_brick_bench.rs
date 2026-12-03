@@ -466,7 +466,7 @@ fn benchmark_64_mib() {
     // generator and concurrent tests. Slice timing includes I/O, verification,
     // decoding, canonical ordering and statistics on a warm filesystem cache.
     let f = Fixture::new();
-    let source = import_benchmark(&f.store);
+    let source = import_benchmark(&f.store, storage_ramp);
     for phase in ["build", "slice"] {
         assert!(
             Command::new(std::env::current_exe().unwrap())
