@@ -304,3 +304,131 @@ test('NIfTI slices track the axis and index, guard stale and foreign reads, and 
   assert.equal(calls.length, 6);
   assert.equal(reruns.length, 1);
 });
+
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+
+async function mountNiftiModes(t, { getProjectId = () => project, respond = plane => plane } = {}) {
+  const { window, contract, host } = setup();
+  const { entry, options } = fixture(contract, Buffer.alloc(400));
+  entry.blob.media_type = 'application/x-nifti';
+  const ref = contract.createArtifactRef(entry, project, 'nifti_2d');
+  const sourceDims = [5, 9, 17], overviewDims = [2, 3, 5], digest = 'b4'.repeat(32);
+  const calls = [], reruns = [];
+  const view = window.AthenaNiftiViewer.mount(host, {
+    ...options, artifactRef: ref, getProjectId, onRerun: (...args) => reruns.push(args),
+    invoke(command, args) {
+      calls.push({ command, ...args });
+      const { axis, index, start, thickness } = args;
+      const overview = command === 'native_blob_nifti_overview';
+      const dims = overview ? overviewDims : sourceDims;
+      const [x, y, z] = dims;
+      const [width, height] = { axial: [x, y], coronal: [x, z], sagittal: [y, z] }[axis];
+      const min = (index ?? start) - 10;
+      const values = Array.from({ length: width * height }, (_, i) => min + i);
+      const position = command === 'native_blob_nifti_mip' ? { start, thickness } : { index };
+      const plane = { axis, ...position, dims, width, height, min, max: values.at(-1),
+        bricks_read: 2, manifest_sha256: digest, values };
+      if (overview) Object.assign(plane, { factor: 4, source_dims: sourceDims });
+      return respond(plane);
+    }
+  });
+  t.after(() => view.destroy());
+  await view.ready;
+  function choose(optionSelector) {
+    const option = host.querySelector(optionSelector);
+    option.selected = true;
+    option.parentElement.dispatchEvent(new window.Event('change'));
+    return nextTurn();
+  }
+  function input(control, value) {
+    control.value = String(value);
+    control.dispatchEvent(new window.Event('input'));
+    return nextTurn();
+  }
+  return { host, ref, calls, reruns, sourceDims, overviewDims, digest, choose, input };
+}
+
+test('NIfTI Slab MIP uses the chosen thickness, bounds the slab start and sends slab provenance', async t => {
+  const { host, ref, calls, reruns, sourceDims, digest, choose, input } = await mountNiftiModes(t);
+  const slider = host.querySelector('input[type=range]');
+  const thickness = host.querySelector('[aria-label="Slab thickness"]');
+  await choose('option[value=coronal]');
+  await choose('[aria-label="NIfTI view mode"] option[value=mip]');
+  assert.equal(calls.at(-1).command, 'native_blob_nifti_mip');
+  assert.equal(thickness.disabled, false);
+  assert.equal(Number(slider.max), sourceDims[1] - Number(thickness.value));
+
+  await input(thickness, 3);
+  const request = { command: 'native_blob_nifti_mip', projectId: project, sha256: ref.sha256,
+    axis: 'coronal', thickness: 3 };
+  assert.deepEqual(calls.at(-1), { ...request, start: 0 });
+  assert.equal(Number(slider.max), sourceDims[1] - 3);
+  await input(slider, 6);
+  assert.deepEqual(calls.at(-1), { ...request, start: 6 });
+  assert.equal(host.querySelector('output').textContent,
+    'coronal Slab MIP 6–8 · Dimensions 5 × 9 × 17 · Window -4 to 80 · Bricks read 2 · Manifest SHA-256 ' + digest);
+  assert.equal(host.querySelector('[role=status]').textContent, '');
+  assert.ok(host.querySelector('svg path'));
+
+  host.querySelector('button').click();
+  assert.equal(reruns.length, 1);
+  assert.equal(reruns[0][0], ref);
+  assert.deepEqual({ ...reruns[0][1] }, { mode: 'mip', axis: 'coronal', start: 6, thickness: 3,
+    dims: sourceDims, manifestSha256: digest, min: -4, max: 80 });
+});
+
+test('NIfTI 4× Overview rejects stale and foreign reads and sends overview provenance', async t => {
+  let active = project, finishOverview;
+  const { host, ref, calls, reruns, sourceDims, overviewDims, digest, choose, input } = await mountNiftiModes(t, {
+    getProjectId: () => active,
+    respond(plane) {
+      if (plane.factor === 4 && plane.index === 1) {
+        return new Promise(resolve => { finishOverview = () => resolve(plane); });
+      }
+      return plane;
+    }
+  });
+  const slider = host.querySelector('input[type=range]'), bot = host.querySelector('button');
+  const readout = host.querySelector('output'), status = host.querySelector('[role=status]');
+  const request = { command: 'native_blob_nifti_overview', projectId: project, sha256: ref.sha256 };
+  await choose('[aria-label="NIfTI view mode"] option[value=overview]');
+  assert.deepEqual(calls.at(-1), { ...request, axis: 'axial', index: 0 });
+  assert.equal(Number(slider.max), overviewDims[2] - 1);
+
+  await input(slider, 1);
+  assert.deepEqual(calls.at(-1), { ...request, axis: 'axial', index: 1 });
+  await choose('option[value=coronal]');
+  await input(slider, 2);
+  assert.deepEqual(calls.at(-1), { ...request, axis: 'coronal', index: 2 });
+  finishOverview();
+  await nextTurn();
+  assert.equal(Number(slider.max), overviewDims[1] - 1);
+  assert.equal(host.querySelector('svg').getAttribute('aria-label'), 'coronal 4× Overview slice 2');
+  assert.equal(readout.textContent, 'coronal 4× Overview slice 2 · Dimensions 2 × 3 × 5'
+    + ' · Source dimensions 5 × 9 × 17 · Window -8 to 1 · Bricks read 2 · Manifest SHA-256 ' + digest);
+  bot.click();
+  assert.equal(reruns.length, 1);
+  assert.equal(reruns[0][0], ref);
+  assert.deepEqual({ ...reruns[0][1] }, { mode: 'overview', factor: 4, axis: 'coronal', index: 2,
+    dims: overviewDims, sourceDims, manifestSha256: digest, min: -8, max: 1 });
+
+  active = 'lab-b';
+  bot.click();
+  assert.equal(reruns.length, 1);
+  assert.match(status.textContent, /project/);
+  active = project;
+  await input(slider, 1);
+  assert.deepEqual(calls.at(-1), { ...request, axis: 'coronal', index: 1 });
+  const readsBeforeSwitch = calls.length;
+  active = 'lab-b';
+  finishOverview();
+  await nextTurn();
+  assert.match(status.textContent, /project/);
+  assert.equal(readout.textContent, '');
+  assert.equal(host.querySelector('svg path'), null);
+  assert.equal(bot.disabled, true);
+  await input(slider, 0);
+  bot.click();
+  assert.equal(calls.length, readsBeforeSwitch);
+  assert.equal(reruns.length, 1);
+});
