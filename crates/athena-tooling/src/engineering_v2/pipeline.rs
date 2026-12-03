@@ -540,6 +540,18 @@ impl EngineeringV2Runner {
         grant: Option<&PermissionGrant>,
         cancel: &CancellationToken,
     ) -> Result<WorkflowResult, EngineError> {
+        self.run_with_inventory_check(flow, grant, cancel, |_| true)
+            .await
+    }
+
+    /// Run a workflow whose native approval includes a specific solver inventory.
+    pub async fn run_with_inventory_check(
+        &self,
+        flow: Workflow,
+        grant: Option<&PermissionGrant>,
+        cancel: &CancellationToken,
+        matches_approval: impl FnOnce(&[CapabilityRef]) -> bool,
+    ) -> Result<WorkflowResult, EngineError> {
         let timeout = self.admit(flow, grant)?;
         let started = now_us().to_string();
         let context = Context {
@@ -570,6 +582,12 @@ impl EngineeringV2Runner {
                 matches!(flow, Workflow::Cad(_)),
             )
             .await?;
+            if !matches_approval(&job.capabilities) {
+                return Err(EngineError::new(
+                    "engineering_environment_changed",
+                    "The solver inventory changed. Preview and approve a new plan.",
+                ));
+            }
             for name in flow.required_tools() {
                 job.program(name)?;
             }

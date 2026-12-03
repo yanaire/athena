@@ -93,7 +93,7 @@ impl ResearchObjective {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapabilitySummary {
     pub name: String,
@@ -167,23 +167,25 @@ impl EngineeringPlan {
 
 pub async fn plan_objective(objective: &ResearchObjective) -> Result<EngineeringPlan> {
     objective.validate()?;
-    let required = objective.task.workflow().required_tools();
     let mut plan = EngineeringPlan {
         objective: objective.clone(),
-        capabilities: capabilities()
-            .await
-            .into_iter()
-            .filter(|c| {
-                required.contains(&c.name.as_str())
-                    || (matches!(objective.task, EngineeringTask::ParametricCadStl(_))
-                        && c.name == "freecadcmd")
-            })
-            .collect(),
+        capabilities: workflow_inventory(objective.task.workflow(), capabilities().await),
         plan_sha256: String::new(),
     };
-    plan.capabilities.sort_by(|a, b| a.name.cmp(&b.name));
     plan.plan_sha256 = plan.digest()?;
     Ok(plan)
+}
+
+fn workflow_inventory(
+    workflow: Workflow,
+    mut inventory: Vec<CapabilitySummary>,
+) -> Vec<CapabilitySummary> {
+    inventory.retain(|row| {
+        workflow.required_tools().contains(&row.name.as_str())
+            || (matches!(workflow, Workflow::Cad(_)) && row.name == "freecadcmd")
+    });
+    inventory.sort_by(|a, b| a.name.cmp(&b.name));
+    inventory
 }
 
 /// Authenticated in-process grant. There is deliberately no deserializer or public constructor.
@@ -319,7 +321,12 @@ pub async fn execute_approved_plan(
         &root,
         std::slice::from_ref(&runner_grant),
     )?;
-    let run = runner.run(workflow, Some(&runner_grant), cancel).await?;
+    let run = runner
+        .run_with_inventory_check(workflow, Some(&runner_grant), cancel, |observed| {
+            let current = observed.iter().cloned().map(Into::into).collect();
+            workflow_inventory(workflow, current) == plan.capabilities
+        })
+        .await?;
     let mut outcome = HarnessExecutionOutcome {
         plan: plan.clone(),
         permission: permission.clone(),
@@ -482,4 +489,42 @@ pub fn load_receipts(store: &DesktopStore, project: &str) -> Result<Vec<HarnessE
         receipts.insert((run.receipt.started_at.clone(), id.to_owned()), run);
     }
     Ok(receipts.into_values().rev().collect())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use athena_core::engineering::ExecutionStatus;
+
+    #[tokio::test]
+    async fn changed_inventory_cannot_publish_under_an_approved_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DesktopStore::open(&dir.path().join("private/workspace.sqlite"), None).unwrap();
+        let project = "engineering";
+        store.create_project(project, "Engineering").unwrap();
+        let objective = ResearchObjective {
+            project_id: project.into(),
+            objective: "Measure held-out Iris accuracy.".into(),
+            task: EngineeringTask::ReproducibleMl(MlInput { seed: 42 }),
+        };
+        let mut plan = plan_objective(&objective).await.unwrap();
+        // Simulate an inventory change between native confirmation and solver launch.
+        plan.capabilities[0].version = Some("stale-version".into());
+        plan.plan_sha256 = plan.digest().unwrap();
+        let approval = approve_plan(&plan, project, "operator").unwrap();
+        let result = execute_approved_plan(&store, &plan, &approval, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(result.receipt.status, ExecutionStatus::Failed);
+        assert!(result
+            .verification
+            .detail
+            .contains("engineering_environment_changed"));
+        assert!(result.artifacts.is_empty() && result.editions.is_empty());
+        assert!(
+            execute_approved_plan(&store, &plan, &approval, &CancellationToken::new())
+                .await
+                .is_err()
+        );
+    }
 }
