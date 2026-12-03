@@ -1,5 +1,5 @@
 //! KiCad ERC/DRC reads a frozen document with fixed arguments and collects JSON.
-use super::{local, read_local_file, Artifact, Execution, Outcome};
+use super::{local, read_local_file, Artifact, Execution, ExecutionReceipt, Outcome};
 use crate::io_error;
 use athena_core::{engineering::Verification, EngineError};
 use serde_json::{json, Value};
@@ -15,6 +15,7 @@ fn invalid() -> EngineError {
 pub(super) async fn execute(
     adapter: &local::Installed,
     request: Execution<'_>,
+    receipt: &mut Option<ExecutionReceipt>,
 ) -> Result<Outcome, EngineError> {
     let (domain, action, source, prefix, schema) = match request.tool.id.as_str() {
         "pcb_drc" => (
@@ -56,6 +57,7 @@ pub(super) async fn execute(
                 source,
             ],
             &request,
+            receipt,
         )
         .await?;
     let raw = read_local_file(root.path(), "rules.json", 1 << 20)?;
@@ -80,14 +82,14 @@ pub(super) async fn execute(
     };
     // KiCad uses 5 for a completed check that found rule violations.
     let expected = if issues == 0 { 0 } else { 5 };
-    if output.code != expected {
+    if output.code() != expected {
         return Err(invalid());
     }
     Ok(Outcome {
         data: json!({"violations":issues,"rulesPassed":issues==0}),
         verification: vec![Verification {
             metric: "KiCad CLI exit consistency".into(),
-            actual: output.code.into(),
+            actual: output.code().into(),
             expected: expected.into(),
             absolute_tolerance: 0.0,
             passed: true,
@@ -96,6 +98,7 @@ pub(super) async fn execute(
             file: request.tool.outputs[0].clone(),
             bytes: raw,
         }],
-        log: local::log(&output),
+        log: output.log(),
+        receipt: output.receipt,
     })
 }

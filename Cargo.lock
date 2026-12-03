@@ -162,6 +162,7 @@ name = "athena-storage"
 version = "0.1.0"
 dependencies = [
  "athena-core",
+ "flate2",
  "rusqlite",
  "rustix",
  "serde",

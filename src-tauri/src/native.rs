@@ -26,6 +26,8 @@ use tokio::sync::{oneshot, Notify};
 use uuid::Uuid;
 
 pub(crate) mod analysis;
+pub(crate) mod autonomous;
+pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
 pub(crate) mod engineering;
@@ -67,6 +69,7 @@ fn open_test_store(root: &Path) -> DesktopStore {
 
 pub struct NativeHost {
     store: DesktopStore,
+    pub(crate) windows_storage_helper: Option<PathBuf>,
     migration_backups: PathBuf,
     launcher: Result<ConfiguredProvider>,
     launcher_id: String,
@@ -193,9 +196,11 @@ fn native_snapshot(
             bot_registry: true,
             bot_direct: true,
             team_mode: tool_model_ready,
+            optimize: true,
             extensions: true,
             mention_routing: true,
             paper_discovery: true,
+            literature_evidence: true,
             research_board: true,
             citation_verification: true,
             publications: true,
@@ -240,6 +245,7 @@ impl NativeHost {
             launcher,
             launcher_id,
             provider_edit: Mutex::default(),
+            windows_storage_helper: helper.clone(),
             store: DesktopStore::open(path, helper)?,
             migration_backups: path.with_file_name("migration-backups"),
             activity: Mutex::default(),

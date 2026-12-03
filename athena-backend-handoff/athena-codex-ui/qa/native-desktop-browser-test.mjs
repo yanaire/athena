@@ -570,7 +570,7 @@ try {
   publishEdition(selectedProjectId, 'measurement.txt', 1, 'Saved measurement 5.0');
   publishEdition(selectedProjectId, 'measurement.txt', 2, 'Saved measurement 8.0');
   publishEdition('foreign-project', 'foreign.txt', 1, 'Foreign edition');
-  await results.getByRole('button', { name: 'Refresh' }).click();
+  await results.getByRole('button', { name: 'Refresh', exact: true }).click();
   await results.getByRole('button', { name: 'Read measurement.txt · v1' }).click();
   await waitText(results, 'Saved measurement 5.0');
   await waitText(results, 'Verified SHA-256');

@@ -15,7 +15,7 @@ fn invalid() -> EngineError {
     )
 }
 
-fn canonical_text(value: &str) -> String {
+pub(crate) fn canonical_text(value: &str) -> String {
     value
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -23,7 +23,15 @@ fn canonical_text(value: &str) -> String {
         .to_lowercase()
 }
 
-fn comparison(saved: &Paper, registered: &Paper) -> Value {
+/// Field agreement is relative to a specific provider record.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct FieldAgreement {
+    pub title: bool,
+    pub year: Option<bool>,
+    pub ordered_author_names: Option<bool>,
+}
+
+pub fn field_agreement(saved: &Paper, registered: &Paper) -> FieldAgreement {
     let title = canonical_text(&saved.title) == canonical_text(&registered.title);
     let year = saved.year.zip(registered.year).map(|(a, b)| a == b);
     let authors = if saved.authors.is_empty() || registered.authors.is_empty() {
@@ -33,10 +41,32 @@ fn comparison(saved: &Paper, registered: &Paper) -> Value {
             saved
                 .authors
                 .iter()
-                .map(|a| canonical_text(a))
-                .eq(registered.authors.iter().map(|a| canonical_text(a))),
+                .map(|a| canonical_author(a))
+                .eq(registered.authors.iter().map(|a| canonical_author(a))),
         )
     };
+    FieldAgreement {
+        title,
+        year,
+        ordered_author_names: authors,
+    }
+}
+
+fn canonical_author(value: &str) -> String {
+    if let Some((family, given)) = value.split_once(',') {
+        canonical_text(&format!("{given} {family}"))
+    } else {
+        canonical_text(value)
+    }
+}
+
+fn comparison(saved: &Paper, registered: &Paper) -> Value {
+    let fields = field_agreement(saved, registered);
+    let FieldAgreement {
+        title,
+        year,
+        ordered_author_names: authors,
+    } = fields;
     let status = if !title || year == Some(false) || authors == Some(false) {
         "metadata_difference"
     } else if year.is_none() || authors.is_none() {
@@ -50,7 +80,7 @@ fn comparison(saved: &Paper, registered: &Paper) -> Value {
         .flatten()
         .filter_map(|entry| entry["DOI"].as_str().and_then(doi))
         .collect();
-    json!({"status":status,"fields":{"title":title,"year":year,"ordered_author_names":authors},
+    json!({"status":status,"fields":fields,
         "registered_reference_dois":references,"claim_support_assessed":false})
 }
 

@@ -17,6 +17,9 @@
   border: 1px solid var(--ac-line); border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere;
 }
 #athena-codex .ac-native-edition-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+#athena-codex .ac-native-dataset-fields { display: grid; gap: 8px; margin-block: 12px; min-width: 0; }
+#athena-codex .ac-native-dataset-fields label { display: grid; gap: 4px; }
+#athena-codex .ac-native-dataset-fields label[hidden] { display: none; }
 #athena-codex .ac-native-edition-preview { margin-top: 14px; }
 #athena-codex .ac-native-edition-preview pre { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #athena-codex .ac-native-edition-outcome { display: grid; gap: 3px; margin: 12px 0; }
@@ -79,3 +82,29 @@
   width: 10px;
   border-block-start: 1px solid var(--ac-line);
 }
+
+#athena-codex .ac-optimize { display: grid; align-content: start; gap: 12px; min-width: 0; }
+#athena-codex .ac-optimize h2, #athena-codex .ac-optimize h3, #athena-codex .ac-optimize p { margin: 0; }
+#athena-codex .ac-optimize form, #athena-codex .ac-optimize section { display: grid; gap: 8px; }
+#athena-codex .ac-optimize fieldset {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 8px 12px; margin: 0; min-width: 0; border: 1px solid var(--ac-line); border-radius: 8px; padding: 10px;
+}
+#athena-codex .ac-optimize label { display: grid; gap: 4px; align-content: start; font-size: 13px; }
+#athena-codex .ac-optimize label input, #athena-codex .ac-optimize label select { min-width: 0; }
+#athena-codex .ac-optimize input[type=checkbox] { justify-self: start; }
+#athena-codex .ac-optimize button { justify-self: start; }
+#athena-codex .ac-optimize-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#athena-codex .ac-optimize-dag { padding-inline-start: 18px; }
+#athena-codex .ac-optimize svg { width: 100%; max-height: 100px; }
+#athena-codex .ac-optimize table { width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
+#athena-codex .ac-optimize[hidden], #athena-codex .ac-optimize [hidden] { display: none; }
+
+#athena-codex .ac-literature-evidence { display: grid; gap: 10px; overflow-wrap: anywhere; }
+#athena-codex .ac-literature-evidence form { display: flex; flex-wrap: wrap; gap: 6px; }
+#athena-codex .ac-literature-evidence input[type="search"] { flex: 1 1 14ch; min-width: 0; }
+#athena-codex .ac-literature-evidence ul { margin: 0; padding-inline-start: 18px; }
+#athena-codex .ac-literature-evidence button { white-space: normal; text-align: start; }
+#athena-codex .ac-literature-evidence textarea { width: 100%; min-height: 8em; resize: vertical; }
+#athena-codex .ac-literature-evidence pre { white-space: pre-wrap; }
+#athena-codex .ac-literature-evidence [role="status"]:empty { display: none; }

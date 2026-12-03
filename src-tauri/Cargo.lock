@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "athena-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "athena-core",
@@ -280,6 +280,7 @@ name = "athena-storage"
 version = "0.1.0"
 dependencies = [
  "athena-core",
+ "flate2",
  "rusqlite",
  "rustix",
  "serde",

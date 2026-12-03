@@ -169,7 +169,11 @@ pub(super) fn read_provider_key(
     Ok(key)
 }
 
-fn initialize(path: &Path, parent: &Path, _windows_acl_helper: Option<&Path>) -> Result<()> {
+pub(super) fn initialize(
+    path: &Path,
+    parent: &Path,
+    _windows_acl_helper: Option<&Path>,
+) -> Result<()> {
     // Publish the complete schema in one no-clobber operation. Empty, foreign and
     // newer databases are never adopted. A racing opener sees a complete store.
     let candidate = tempfile::NamedTempFile::new_in(parent).map_err(|_| path_error())?;
@@ -276,7 +280,7 @@ fn validate_directory(path: &Path, _: Option<&Path>) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn validate_file(path: &Path, _: Option<&Path>) -> Result<()> {
+pub(super) fn validate_file(path: &Path, _: Option<&Path>) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let info = fs::symlink_metadata(path).map_err(|_| path_error())?;
     if info.is_file()
@@ -363,7 +367,7 @@ fn validate_directory(path: &Path, helper: Option<&Path>) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn validate_file(path: &Path, helper: Option<&Path>) -> Result<()> {
+pub(super) fn validate_file(path: &Path, helper: Option<&Path>) -> Result<()> {
     if !fs::symlink_metadata(path).is_ok_and(|info| info.is_file()) {
         return Err(path_error());
     }

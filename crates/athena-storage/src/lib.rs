@@ -1,21 +1,30 @@
 //! Versioned native session database. Each session has at most one writer across hosts.
 #![forbid(unsafe_code)]
 
+pub mod blob_store;
 pub mod book;
 mod bots;
+pub mod dataset_registry;
 mod desktop;
 pub mod engineering;
 pub mod extensions;
 mod files;
+pub mod fts_index;
 pub mod http_mcp;
 pub mod knowledge;
 pub mod measurement;
 pub mod migration;
+pub mod nifti_brick;
+pub mod nifti_mip;
+pub mod nifti_mpr;
 pub mod providers;
 pub mod publication;
 pub mod reminder;
+pub mod signal_tile;
 
+pub use blob_store::{BlobRef, ScientificBlobStore, StoreQuota};
 pub use bots::{BotDelivery, BotDispatch, BotDraft, BotProfile, BotRole, BotRunReceipt, BotTask};
+pub use dataset_registry::{DatasetEntry, DatasetFormat, DatasetRegistry};
 pub use desktop::{BoundModel, DesktopStore, Project, Selection, Session};
 
 use athena_core::{EngineError, Event, Message, Role};

@@ -4,7 +4,7 @@ use athena_core::{
     desktop::Started,
     engineering::{
         ExecutionRequest, ExecutionResult, ExecutionStatus, Invocation, PluginInfo, PluginPin,
-        Policy,
+        PluginState, Policy,
     },
     EngineError,
 };
@@ -16,7 +16,11 @@ use athena_storage::{
     publication::{Publication, Receipt},
     BoundModel,
 };
-use athena_tooling::{freecad, measure_rc_low_pass, RcInput};
+use athena_tooling::{
+    freecad, measure_rc_low_pass,
+    plugins::{discovery::Availability, matrix::{support_matrix, SupportMatrix}},
+    RcInput,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{future::Future, pin::Pin};
@@ -135,13 +139,88 @@ pub(crate) async fn native_engineering_configure(
     engineering::configure(&owner.store, &project_id, &plugin, revision, enabled)
 }
 
+#[derive(Clone, Copy, Serialize)]
+enum ToolState {
+    Installed, NotInstalled, Unsupported, Verified, PermissionRequired,
+    Running, Completed, Failed, Cancelled,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolStatus<'a> {
+    name: &'a str,
+    plugin_id: Option<String>,
+    states: Vec<ToolState>,
+    diagnostic: &'static str,
+}
+
+#[derive(Serialize)]
+struct ExecutionView {
+    #[serde(flatten)]
+    result: ExecutionResult,
+    state: Option<ToolState>,
+}
+
+impl From<ExecutionResult> for ExecutionView {
+    fn from(result: ExecutionResult) -> Self {
+        use ExecutionStatus::*;
+        let state = match result.status {
+            ApprovalRequired => Some(ToolState::PermissionRequired),
+            Running => Some(ToolState::Running),
+            Completed => Some(ToolState::Completed),
+            Failed | Interrupted | TimedOut => Some(ToolState::Failed),
+            Cancelled => Some(ToolState::Cancelled),
+            Queued | Preparing | Cancelling => None,
+        };
+        Self { result, state }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PlatformStatus {
+    support_matrix: SupportMatrix,
+    tools: Vec<ToolStatus<'static>>,
+    executions: Vec<ExecutionView>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum StatusResponse {
+    History(Vec<ExecutionResult>),
+    Platform(PlatformStatus),
+}
+
 #[tauri::command]
-pub(crate) fn native_engineering_status(
-    app: AppHandle, project_id: String, session_id: String,
-) -> Result<Vec<ExecutionResult>> {
+pub(crate) async fn native_engineering_status(
+    app: AppHandle, project_id: String, session_id: String, platform_details: Option<bool>,
+) -> Result<StatusResponse> {
     let owner = host(&app)?;
     workflow::require_selection(&owner.store, &project_id, &session_id)?;
-    owner.store.engineering_executions(&project_id, &session_id)
+    if platform_details != Some(true) {
+        return owner.store.engineering_executions(&project_id, &session_id).map(StatusResponse::History);
+    }
+
+    let matrix = support_matrix(&owner.store.engineering_environment_root(), &Default::default()).await?;
+    workflow::require_selection(&owner.store, &project_id, &session_id)?;
+    let catalog = engineering::list(&owner.store, &project_id, None)?;
+    let tools = matrix.tools.iter().map(|(&name, tool)| {
+        let probe = &tool.host_discovery;
+        let mut states = match probe.availability {
+            Availability::Ready => vec![ToolState::Installed, ToolState::Verified],
+            Availability::NotInstalled => vec![ToolState::NotInstalled],
+            Availability::Unsupported => vec![ToolState::Unsupported],
+        };
+        if probe.availability == Availability::Ready && catalog.iter().any(|info|
+            Some(&info.manifest.plugin.id) == tool.plugin_id.as_ref()
+                && info.state == PluginState::PermissionRequired) {
+            states.push(ToolState::PermissionRequired);
+        }
+        ToolStatus { name, plugin_id: tool.plugin_id.clone(), states, diagnostic: probe.reason }
+    }).collect();
+    let executions = owner.store.engineering_executions(&project_id, &session_id)?
+        .into_iter().map(ExecutionView::from).collect();
+    Ok(StatusResponse::Platform(PlatformStatus { support_matrix: matrix, tools, executions }))
 }
 
 #[tauri::command]

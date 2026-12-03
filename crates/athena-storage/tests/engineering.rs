@@ -41,6 +41,7 @@ fn record(id: &str, run: &str, pin: PluginPin) -> ExecutionResult {
         surfaces: vec![],
         verification: vec![],
         log: None,
+        execution_receipt: None,
         error_code: None,
     }
 }

@@ -8,25 +8,36 @@
   <p><strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
 </div>
 
-**Athena v0.2.0 — Native Rust Developer Preview** uses the Native Rust Engine by default as its sole desktop runtime. The desktop ships without the Pi SDK or the Node.js sidecar (`athena-node`).
+**Athena v0.3.0 — Native Rust Release Candidate / Developer Preview** uses the Native Rust Engine as its sole desktop runtime. The desktop package contains neither the Pi SDK nor the Node.js sidecar (`athena-node`).
 
 - **Models and networking.** Connect through 15 provider adapters, including OpenAI Chat Completions and Responses, Anthropic, Gemini, Azure and Ollama. The Credential Broker uses OS permissions to protect credentials. Multimodal image processing runs in pure Rust. Providers and HTTP MCP share a network policy for enterprise proxies and custom CA certificates. Remote inference sends inputs to the selected provider.
 - **Research workflow.** Delegate numerical missions to Research Bots, follow work in Team, and review measurements and citations in the Research Inspector. Open drafts in the manuscript editor and PDFs in the built-in PDF.js preview.
 - **Tools and engineering.** Connect MCP servers over stdio or Streamable HTTP, run QuickJS and Python in WASI Code Mode, and review engineering results in Engineering Surfaces. [Engineering SDK](docs/engineering/README.md)
 
+## What’s new in v0.3.0
+
+- **Optimize.** Run an autonomous research loop through your configured model provider. Adaptive optimization uses earlier measurements to choose the next trial, and durable checkpoints let you resume after restarting Athena.
+- **Cross-platform engineering.** Inspect solver diagnostics tied to the pinned execution policy and run approved solvers in isolation on supported platforms. On Windows x64, external solver isolation remains `unsupported`. [Engineering support matrix](docs/engineering/support.md)
+- **Scientific datasets and surfaces.** Browse large CSV files within a project. The 8-channel EMG/ECG/EEG/EDA signal viewer uses a min-max pyramid to preserve peaks as you zoom. The 3D NIfTI viewer reads `.nii.gz`, respects physical voxel spacing and offers Single Slice, Slab MIP, 4× Overview and Oblique MPR.
+- **Literature and local evidence.** The literature client queries seven providers with strict TLS certificate verification. Cite individual PDF passages and export references as BibTeX or CSL-JSON. Each project has its own SQLite FTS5 index, with results ranked by BM25.
+
+Computer Use is scoped to v0.4.0 and is disabled in v0.3.0. [PR #64](https://github.com/yanaire/athena/pull/64)
+
 ## Native desktop workspace
 
 ![Native Research Inspector showing the synthetic EMG research plan and recorded worker and reviewer attempts.](docs/integration/evidence/native-research-board.png)
 
-The screenshot shows the packaged Native desktop frontend captured in Chromium with controlled Tauri responses and recorded data from a synthetic EMG study. The Research Inspector lets you review the plan, measurements and their verification status. The manuscript editor shows cited evidence and the review decision, and PDF.js previews the compiled manuscript. [Manuscript editor capture](docs/integration/evidence/native-manuscript-editor.png) · [Capture evidence](docs/integration/acceptance-report.md#browser-and-desktop-captures) · [Installed-app acceptance and benchmarks](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [Security and license clearance](docs/release/v0.2.0-security-license-clearance.md)
+The screenshot shows the packaged Native desktop frontend captured in Chromium with controlled Tauri responses and recorded data from a synthetic EMG study. The Research Inspector lets you review the plan, measurements and their verification status. The manuscript editor shows cited evidence and the review decision, and PDF.js previews the compiled manuscript. [Manuscript editor capture](docs/integration/evidence/native-manuscript-editor.png) · [Capture evidence](docs/integration/acceptance-report.md#browser-and-desktop-captures) · [Installed-app acceptance and benchmarks (v0.2.0)](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [Security and license clearance (v0.2.0)](docs/release/v0.2.0-security-license-clearance.md)
 
 ## Quick start
 
-### Option A — Release installer or launcher
+### Option A — Install & update
 
-The public `v0.2.0` Developer Preview is pending. Once published, choose the Apple Silicon DMG or the Windows x64 NSIS `-setup.exe` from GitHub Releases. The legacy `v0.0.1` release contains source archives only. [GitHub Releases](https://github.com/yanaire/athena/releases)
+The public v0.3.0 GitHub Release is pending GUI acceptance on physical Apple Silicon Macs and Windows 11 x64 PCs, live model and API checks, and final security sign-off. After publication, choose the Apple Silicon DMG or the Windows x64 NSIS `-setup.exe`. [GitHub Releases](https://github.com/yanaire/athena/releases)
 
-The launcher and package metadata are prepared in the repository. These channels require external registry publication before use. [Distribution setup](docs/desktop-distribution.md)
+Upgrading from v0.2.0 or v0.2.1 preserves your local SQLite workspace (`PRAGMA user_version = 1`). Athena stores new scientific datasets and the project’s evidence index in separate files alongside the workspace database.
+
+Distribution through npm/Bun, Homebrew and WinGet is still pending. [Distribution setup](docs/desktop-distribution.md)
 
 | Channel | Command after publication |
 | --- | --- |
@@ -48,17 +59,15 @@ After installation, open Athena and use **Settings → Models & connections** to
 
 ## Platform support
 
-| Platform | v0.2.0 desktop distribution |
+| Platform | v0.3.0 RC desktop distribution targets |
 | --- | --- |
 | macOS 13.5+ · Apple Silicon (ARM64) | DMG installer target. Build `Athena.app` with `npm run desktop:build` before creating a local DMG. Intel Macs (x86_64) are unsupported. |
 | Windows 10/11 x64 | NSIS `-setup.exe` target. Build with `npm run desktop:build:windows`. Requires .NET Framework 4.8+ and WebView2. |
-| Linux | Development platform for the Native CLI, Rust workspace tests and browser UI QA. No packaged desktop installer in v0.2.0. |
-
-On Windows, managed subprocess isolation for external Engineering SDK solvers reports `unsupported`. [Engineering support matrix](docs/engineering/support.md)
+| Linux | Development platform for the Native CLI, Rust workspace tests and browser UI QA. No packaged desktop installer in v0.3.0. |
 
 ### First launch and installer verification
 
-The macOS Developer Preview uses **ad hoc signing** and has no Apple notarization. The Windows NSIS installer is **unsigned** (Authenticode `NotSigned`). Keep **Gatekeeper and SmartScreen active**. Before opening an installer, compute its SHA-256 and compare it with the digest in the release's `SHA256SUMS.txt` and `release-manifest.json`. [Distribution setup](docs/desktop-distribution.md)
+Developer ID signing, Apple notarization and Windows Authenticode signing are unverified for this candidate. Keep **Gatekeeper and SmartScreen active**. Once installers are published, compare the SHA-256 of your download with the digest in both `SHA256SUMS.txt` and `release-manifest.json` before opening it. [Distribution setup](docs/desktop-distribution.md)
 
 ## Migrate a legacy workspace
 
@@ -68,6 +77,7 @@ From the CLI, use `athena-native migration` with `plan-workspace`, `import-works
 
 ## Release evidence and notices
 
-- [Installed-app acceptance and benchmarks](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [Security and license clearance](docs/release/v0.2.0-security-license-clearance.md) · [Remaining release gates](docs/oss-preview-status.md)
-- [CycloneDX SBOM for macOS ARM64](docs/release/sbom/athena-0.2.0-aarch64-apple-darwin.cdx.json) · [CycloneDX SBOM for Windows x64](docs/release/sbom/athena-0.2.0-x86_64-pc-windows-msvc.cdx.json)
+- [v0.3.0 release candidate](docs/release/v0.3.0-release-candidate.md) · [Real-device acceptance checklist](docs/release/phase3-real-device-acceptance.md)
+- [CycloneDX SBOM for macOS ARM64](docs/release/sbom/athena-0.3.0-aarch64-apple-darwin.cdx.json) · [CycloneDX SBOM for Windows x64](docs/release/sbom/athena-0.3.0-x86_64-pc-windows-msvc.cdx.json)
+- v0.2.0 · [Installed-app acceptance and benchmarks](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [Security and license clearance](docs/release/v0.2.0-security-license-clearance.md) · [OSS preview status](docs/oss-preview-status.md)
 - [Third-party notices](THIRD_PARTY_NOTICES.md) · [Apache-2.0 license](LICENSE) · [Privacy and data](PRIVACY.md)
