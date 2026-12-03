@@ -4,6 +4,7 @@ use athena_core::EngineError;
 use athena_storage::{
     nifti_brick::{BrickVolume, Slice},
     nifti_mip::{overview_4x, slab_mip, Axis},
+    nifti_mpr::{oblique_mpr, ObliquePlane},
     signal_tile::{self, Bucket, PositionedViewport, SampleFormat},
     BlobRef, DatasetEntry, DesktopStore, ScientificBlobStore, StoreQuota,
 };
@@ -474,22 +475,31 @@ pub(crate) async fn native_blob_signal_viewport(
 #[serde(untagged)]
 enum NiftiPosition {
     Slice {
+        axis: String,
         index: u32,
     },
     Slab {
+        axis: String,
         start: u32,
         thickness: u32,
     },
     Overview {
+        axis: String,
         index: u32,
         source_dims: [usize; 3],
         factor: usize,
+    },
+    Oblique {
+        mode: &'static str,
+        origin: [f32; 3],
+        u_axis: [f32; 3],
+        v_axis: [f32; 3],
+        step: f32,
     },
 }
 
 #[derive(Serialize)]
 pub(crate) struct NiftiSlice {
-    axis: String,
     #[serde(flatten)]
     position: NiftiPosition,
     dims: [usize; 3],
@@ -532,7 +542,6 @@ fn open_nifti_volume(scope: &ProjectBlobs<'_>, sha256: &str) -> Result<(BrickVol
 }
 
 fn indexed_nifti_plane(
-    axis: String,
     position: NiftiPosition,
     dims: [usize; 3],
     manifest_sha256: String,
@@ -540,7 +549,6 @@ fn indexed_nifti_plane(
     plane: Slice,
 ) -> NiftiSlice {
     NiftiSlice {
-        axis,
         position,
         dims,
         width: plane.width,
@@ -568,8 +576,7 @@ fn nifti_slice(
         Axis::Sagittal => volume.slice_sagittal(index as usize),
     }?;
     Ok(indexed_nifti_plane(
-        axis,
-        NiftiPosition::Slice { index },
+        NiftiPosition::Slice { axis, index },
         dims,
         manifest_sha256,
         plane.bricks_read,
@@ -610,8 +617,11 @@ fn nifti_mip_for_project(
         return Err(invalid());
     }
     Ok(NiftiSlice {
-        axis,
-        position: NiftiPosition::Slab { start, thickness },
+        position: NiftiPosition::Slab {
+            axis,
+            start,
+            thickness,
+        },
         dims,
         width: mip.width,
         height: mip.height,
@@ -660,8 +670,8 @@ fn nifti_overview_for_project(
     let overview = overview_4x(&volume)?;
     let plane = overview.slice(plane_axis, index as usize)?;
     Ok(indexed_nifti_plane(
-        axis,
         NiftiPosition::Overview {
+            axis,
             index,
             source_dims,
             factor: FACTOR,
@@ -683,6 +693,62 @@ pub(crate) async fn native_blob_nifti_overview(
 ) -> Result<NiftiSlice> {
     scoped(app, project_id, move |scope| {
         nifti_overview_for_project(scope, &sha256, axis, index)
+    })
+    .await
+}
+
+fn nifti_mpr_for_project(
+    scope: &ProjectBlobs<'_>,
+    sha256: &str,
+    plane: ObliquePlane,
+) -> Result<NiftiSlice> {
+    if !(1..=1024).contains(&plane.width) || !(1..=1024).contains(&plane.height) {
+        return Err(invalid());
+    }
+    let (volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
+    let mpr = oblique_mpr(&volume, &plane)?;
+    Ok(NiftiSlice {
+        position: NiftiPosition::Oblique {
+            mode: "oblique",
+            origin: plane.origin,
+            u_axis: plane.u_axis,
+            v_axis: plane.v_axis,
+            step: plane.step,
+        },
+        dims: volume.header().ras_dims(),
+        width: mpr.width,
+        height: mpr.height,
+        min: mpr.finite_min,
+        max: mpr.finite_max,
+        bricks_read: mpr.bricks_read,
+        manifest_sha256,
+        values: mpr.values,
+    })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn native_blob_nifti_mpr(
+    app: AppHandle,
+    project_id: String,
+    sha256: String,
+    origin: [f32; 3],
+    u_axis: [f32; 3],
+    v_axis: [f32; 3],
+    width: u32,
+    height: u32,
+    step: f32,
+) -> Result<NiftiSlice> {
+    scoped(app, project_id, move |scope| {
+        let plane = ObliquePlane {
+            origin,
+            u_axis,
+            v_axis,
+            width: width as usize,
+            height: height as usize,
+            step,
+        };
+        nifti_mpr_for_project(scope, &sha256, plane)
     })
     .await
 }
@@ -902,6 +968,68 @@ mod tests {
                 nifti_overview_for_project(scope, &sha, axis.into(), index)
             })
             .is_err());
+        }
+        assert_nifti_project_scope(&native, &state, query);
+    }
+
+    #[test]
+    fn nifti_mpr_reslices_oblique_plane_and_rejects_invalid_or_foreign_requests() {
+        // Only the far corner is nonzero, so the trilinear field is 64*x*y*z.
+        let (_dir, native, state, sha) = nifti_fixture([2; 3], [0, 0, 0, 0, 0, 0, 0, 64]);
+        let plane = ObliquePlane {
+            origin: [0.5; 3],
+            u_axis: [1., 2., 2.],
+            v_axis: [2., 1., -2.],
+            width: 2,
+            height: 2,
+            step: 0.375,
+        };
+        let query = |scope: &ProjectBlobs<'_>| nifti_mpr_for_project(scope, &sha, plane);
+        let mpr = in_project(&native, &state, "study", query).unwrap();
+        let slice = in_project(&native, &state, "study", |scope| {
+            nifti_slice(scope, &sha, "axial".into(), 0)
+        })
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(mpr).unwrap(),
+            serde_json::json!({
+                "mode": "oblique", "origin": plane.origin, "u_axis": plane.u_axis,
+                "v_axis": plane.v_axis, "step": 0.375, "dims": [2, 2, 2],
+                "width": 2, "height": 2, "min": 3.125, "max": 15.125, "bricks_read": 1,
+                "manifest_sha256": slice.manifest_sha256, "values": [3.125, 11.8125, 3.9375, 15.125]
+            })
+        );
+        let invalid_axes = ObliquePlane {
+            v_axis: plane.u_axis,
+            ..plane
+        };
+        assert_eq!(
+            in_project(&native, &state, "study", |scope| {
+                nifti_mpr_for_project(scope, &sha, invalid_axes)
+            })
+            .err()
+            .unwrap()
+            .code,
+            "invalid_nifti"
+        );
+        for (width, height) in [(0, 2), (1025, 2), (2, 0), (2, 1025)] {
+            assert_eq!(
+                in_project(&native, &state, "study", |scope| {
+                    nifti_mpr_for_project(
+                        scope,
+                        &sha,
+                        ObliquePlane {
+                            width,
+                            height,
+                            ..plane
+                        },
+                    )
+                })
+                .err()
+                .unwrap()
+                .code,
+                "invalid_blob_request"
+            );
         }
         assert_nifti_project_scope(&native, &state, query);
     }

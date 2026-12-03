@@ -80,6 +80,7 @@ commands.allow = [
   "native_blob_nifti_slice",
   "native_blob_nifti_mip",
   "native_blob_nifti_overview",
+  "native_blob_nifti_mpr",
   "native_blob_cancel",
   "native_blob_quota_status",
   "native_blob_verify_integrity",

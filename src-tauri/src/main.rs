@@ -211,6 +211,7 @@ fn main() -> Result<()> {
             native::blobs::native_blob_nifti_slice,
             native::blobs::native_blob_nifti_mip,
             native::blobs::native_blob_nifti_overview,
+            native::blobs::native_blob_nifti_mpr,
             native::blobs::native_blob_cancel,
             native::blobs::native_blob_quota_status,
             native::blobs::native_blob_verify_integrity,
