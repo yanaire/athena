@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 mod analysis;
+pub mod cad_mesh;
 pub mod code_mode;
+pub mod computer_use;
 mod csv;
 mod engineering;
 pub mod freecad;
