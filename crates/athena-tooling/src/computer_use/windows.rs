@@ -23,12 +23,5 @@ pub fn bind_probe(
     pid: u32,
     hwnd: u64,
 ) -> Result<(ComputerUseRuntime<impl WindowAdapter>, OperatorControl), ComputerUseError> {
-    probe::bind(
-        Platform::Windows,
-        mode,
-        ladder,
-        pid,
-        hwnd,
-        "athena-uia-probe.exe",
-    )
+    probe::bind(Platform::Windows, mode, ladder, pid, hwnd)
 }

@@ -253,7 +253,7 @@ impl<H: NativeWindowHost> SafeDispatchController<H> {
             self.check_lease(&control, lease)?;
             control.begin(cancel)?
         };
-        if self.host.discover()? != self.scope {
+        if self.host.discover_with_context(&context)? != self.scope {
             return Err(ComputerUseError::ScopeMismatch);
         }
         context.checkpoint()?;

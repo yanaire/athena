@@ -95,7 +95,7 @@ private struct Tree {
                       Int(ceil((clipped.maxY - rect.minY) * scale)) - y]
         }
         let label = attribute(element, kAXTitleAttribute) as? String ?? ""
-        var record: Record = ["role": role, "label": String(label.prefix(256)), "bounds": bounds, "id": id]
+        var record: Record = ["role": role, "label": String(label.prefix(256)), "bounds": bounds, "id": id, "actionable": false]
         if let parent { record["parent"] = parent }
         nodes.append(record)
 
@@ -116,53 +116,165 @@ private struct Tree {
     }
 }
 
-@main private struct Probe {
-    static func main() async throws {
-        guard CommandLine.arguments.count == 3, let pid = Int32(CommandLine.arguments[1]), pid > 0,
-              let id = UInt32(CommandLine.arguments[2]), id != 0 else { throw ProbeError.unavailable }
-        let pinned = try await Binding.resolve(pid, id)
-        var retained = [(element: AXUIElement, token: UInt64)]()
-        var nextToken: UInt64 = 1
-        while let command = readLine() {
-            let binding = try await pinned.current()
-            var reply = binding.discovery
-            switch command {
-            case "discover": break
-            case "capture":
-                let filter = SCContentFilter(desktopIndependentWindow: binding.window)
-                let scale = CGFloat(filter.pointPixelScale)
-                let rect = binding.window.frame
-                let width = rect.width * scale, height = rect.height * scale
-                guard width > 0, height > 0, width.rounded() == width, height.rounded() == height,
-                      width * height <= 32 * 1024 * 1024 else { throw ProbeError.unavailable }
-                let config = SCStreamConfiguration()
-                config.width = Int(width)
-                config.height = Int(height)
-                config.showsCursor = false
-                config.ignoreShadowsSingleWindow = true
-                config.includeChildWindows = false
-                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-                guard image.width == config.width, image.height == config.height,
-                      let pixels = image.dataProvider?.data else { throw ProbeError.unavailable }
-                var tree = Tree()
-                try tree.visit(binding.root, parent: nil, depth: 0, binding: binding,
-                               scale: scale, previous: retained, next: &nextToken)
-                let after = try await pinned.current()
-                guard after.window.frame == rect,
-                      SCContentFilter(desktopIndependentWindow: after.window).pointPixelScale == filter.pointPixelScale
-                else { throw ProbeError.unavailable }
-                retained = tree.retained
-                reply["nodes"] = tree.nodes
-                reply["truncated"] = tree.truncated
-                reply["origin"] = [rect.minX, rect.minY]
-                reply["width"] = image.width
-                reply["height"] = image.height
-                reply["scale"] = scale
-                reply["sha256"] = SHA256.hash(data: pixels as Data).map { String(format: "%02x", $0) }.joined()
+// Foundation coalesces duplicate object members. Count separators outside strings
+// and compare with the validated schema's member count before accepting a request.
+private let maxFrameBytes = 1 << 20
+
+private func nextFrame() throws -> Data? {
+    var frame = Data()
+    while frame.count < maxFrameBytes {
+        let byte = getchar()
+        if byte == EOF {
+            if frame.isEmpty { return nil }
+            throw ProbeError.unavailable
+        }
+        if byte == 10 { return frame }
+        guard byte >= 32 && byte != 127 else { throw ProbeError.unavailable }
+        frame.append(UInt8(byte))
+    }
+    throw ProbeError.unavailable
+}
+
+private func integer(_ value: Any?, _ range: ClosedRange<Int64>) throws -> Int64 {
+    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+          let n = Int64(number.stringValue), range.contains(n) else { throw ProbeError.unavailable }
+    return n
+}
+
+private func clean(_ value: Any?) -> Bool {
+    guard let s = value as? String else { return false }
+    return !s.isEmpty && !s.unicodeScalars.contains { $0.value < 32 || (127...159).contains($0.value) }
+}
+
+private func actionMembers(_ value: Any?) throws -> Int {
+    if (value as? String) == "Focus" { return 0 }
+    guard let action = value as? Record, action.count == 1, let (kind, payload) = action.first
+    else { throw ProbeError.unavailable }
+    switch kind {
+    case "Click", "Scroll":
+        let click = kind == "Click"
+        guard let coords = payload as? Record, coords.count == 2 else { throw ProbeError.unavailable }
+        let range = click ? 0...Int64(UInt32.max) : Int64(Int32.min)...Int64(Int32.max)
+        _ = try integer(coords[click ? "x" : "dx"], range)
+        _ = try integer(coords[click ? "y" : "dy"], range)
+        return 3
+    case "TypeText":
+        guard clean(payload) else { throw ProbeError.unavailable }
+    case "KeyChord":
+        guard let keys = payload as? [String], !keys.isEmpty, keys.allSatisfy({ clean($0) }) else { throw ProbeError.unavailable }
+    default: throw ProbeError.unavailable
+    }
+    return 1
+}
+
+private func parse(_ data: Data, previous: Int64) throws -> (Int64, String) {
+    var members = 0, depth = 0
+    var quoted = false, escaped = false
+    var last: UInt8 = 0
+    for byte in data {
+        if quoted {
+            if escaped { escaped = false }
+            else if byte == 92 { escaped = true }
+            else if byte == 34 { quoted = false }
+        } else {
+            switch byte {
+            case 34: quoted = true
+            case 58: members += 1
+            case 123, 91:
+                depth += 1
+                guard depth <= 8 else { throw ProbeError.unavailable }
+            case 125, 93:
+                depth -= 1
+                guard last != 44, depth >= 0 else { throw ProbeError.unavailable }
+            // Requests contain only integer numbers, strings, objects and arrays.
+            case 32, 44, 45, 48...57: break
             default: throw ProbeError.unavailable
             }
-            var line = try JSONSerialization.data(withJSONObject: reply)
+        }
+        if byte != 32 { last = byte }
+    }
+    guard String(data: data, encoding: .utf8) != nil,
+          let root = try JSONSerialization.jsonObject(with: data) as? Record, root.count == 3,
+          try integer(root["version"], 1...1) == 1,
+          let body = root["request"] as? Record, let op = body["op"] as? String else { throw ProbeError.unavailable }
+    let id = try integer(root["id"], 1...Int64(UInt32.max))
+    guard id == previous + 1 else { throw ProbeError.unavailable }
+    var expected = 3 + body.count
+    switch op {
+    case "discover", "observe":
+        guard body.count == 1 else { throw ProbeError.unavailable }
+    case "resolve", "dispatch":
+        guard body.count == (op == "dispatch" ? 3 : 2) else { throw ProbeError.unavailable }
+        expected += try actionMembers(body["action"])
+        if op == "dispatch" {
+            guard try integer(body["target"], 1...Int64(UInt32.max)) == id - 1 else { throw ProbeError.unavailable }
+        }
+    default: throw ProbeError.unavailable
+    }
+    guard expected == members else { throw ProbeError.unavailable }
+    return (id, op)
+}
+
+@main private struct Probe {
+    static func main() async throws {
+        let args = CommandLine.arguments
+        let optIn = args.count == 4 && args[3] == "--host-acceptance-dispatch"
+        guard args.count == 3 || optIn, let pid = Int32(args[1]), pid > 0,
+              let id = UInt32(args[2]), id != 0 else { throw ProbeError.unavailable }
+        var pinned: Binding?
+        var retained = [(element: AXUIElement, token: UInt64)]()
+        var nextToken: UInt64 = 1
+        var previous: Int64 = 0
+        while let frame = try nextFrame() {
+            let (seq, op) = try parse(frame, previous: previous)
+            previous = seq
+            var reply: Record = ["op": op]
+            if op == "dispatch" || op == "resolve" {
+                reply = ["op": "error", "code": optIn ? "UnverifiedOnHost" : "BackendDisabled"]
+            } else {
+                if pinned == nil { pinned = try await Binding.resolve(pid, id) }
+                guard let pinned else { throw ProbeError.unavailable }
+                let binding = try await pinned.current()
+                if op == "discover" {
+                    reply["scope"] = binding.discovery
+                } else {
+                    var capture: Record = ["scope": binding.discovery]
+                    let filter = SCContentFilter(desktopIndependentWindow: binding.window)
+                    let scale = CGFloat(filter.pointPixelScale)
+                    let rect = binding.window.frame
+                    let width = rect.width * scale, height = rect.height * scale
+                    guard width > 0, height > 0, width.rounded() == width, height.rounded() == height,
+                          width * height <= 32 * 1024 * 1024 else { throw ProbeError.unavailable }
+                    let config = SCStreamConfiguration()
+                    config.width = Int(width)
+                    config.height = Int(height)
+                    config.showsCursor = false
+                    config.ignoreShadowsSingleWindow = true
+                    config.includeChildWindows = false
+                    let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                    guard image.width == config.width, image.height == config.height,
+                          let pixels = image.dataProvider?.data else { throw ProbeError.unavailable }
+                    var tree = Tree()
+                    try tree.visit(binding.root, parent: nil, depth: 0, binding: binding,
+                                   scale: scale, previous: retained, next: &nextToken)
+                    let after = try await pinned.current()
+                    guard after.window.frame == rect,
+                          SCContentFilter(desktopIndependentWindow: after.window).pointPixelScale == filter.pointPixelScale
+                    else { throw ProbeError.unavailable }
+                    retained = tree.retained
+                    capture["nodes"] = tree.nodes
+                    capture["truncated"] = tree.truncated
+                    capture["origin"] = [rect.minX, rect.minY]
+                    capture["width"] = image.width
+                    capture["height"] = image.height
+                    capture["scale"] = scale
+                    capture["sha256"] = SHA256.hash(data: pixels as Data).map { String(format: "%02x", $0) }.joined()
+                    reply["capture"] = capture
+                }
+            }
+            var line = try JSONSerialization.data(withJSONObject: ["version": 1, "id": seq, "response": reply] as Record)
             line.append(10)
+            guard line.count <= maxFrameBytes else { throw ProbeError.unavailable }
             FileHandle.standardOutput.write(line)
         }
     }

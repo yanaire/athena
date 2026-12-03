@@ -8,6 +8,7 @@ use super::{
 pub enum CadApplication {
     FreeCad,
     KiCad,
+    SafeTestApp,
 }
 
 /// Availability is established by the trusted host for this operation and document.
@@ -34,7 +35,7 @@ impl CadFallback {
     }
 
     pub fn selected(&self) -> AutomationTier {
-        self.ladder.selected()
+        self.ladder.execution_tier()
     }
 
     /// Re-probe task capabilities after the human edits the document. Leave the GUI
@@ -71,9 +72,30 @@ impl CadFallback {
             window_id,
             || super::dispatch::window_control(app_id, window_id),
         )?;
-        if self.application == CadApplication::FreeCad {
-            super::dispatch::FreeCadTakeoverGuard::enter(self, &operator)?;
-        }
+        operator.enter_gui_fallback()?;
         Ok((runtime, operator))
     }
+}
+
+/// Accept a closed, positively wound CAD solid with the document's expected topology
+/// and volume range (cubic model units). The receipt hashes the exact exported bytes.
+pub fn verify_cad_stl_output(
+    bytes: &[u8],
+    expected_euler: i64,
+    volume: std::ops::RangeInclusive<f64>,
+) -> Result<crate::cad_mesh::MeshReport, athena_core::EngineError> {
+    use crate::cad_mesh::{verify_stl_bytes, MeshLimits};
+    let report = verify_stl_bytes(bytes, MeshLimits::default())?;
+    if !report.watertight
+        || report.euler_characteristic != expected_euler
+        || !volume.start().is_finite()
+        || !volume.end().is_finite()
+        || !volume.contains(&report.signed_volume)
+    {
+        return Err(athena_core::EngineError::new(
+            "cad_stl_mismatch",
+            "STL does not match the expected closed solid, topology or volume.",
+        ));
+    }
+    Ok(report)
 }

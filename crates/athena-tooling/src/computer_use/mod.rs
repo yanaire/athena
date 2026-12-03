@@ -4,6 +4,7 @@ pub mod cad_fallback;
 mod contracts;
 mod control;
 pub mod dispatch;
+pub mod helper_protocol;
 pub mod macos;
 mod native;
 mod observation;
@@ -14,6 +15,7 @@ pub use contracts::*;
 pub use control::{
     ActionContext, ApprovalGrant, ApprovalLevel, ControlState, EmergencyStop, OperatorControl,
 };
+pub use native::NativeWindowHost as NativeBackend;
 pub use native::*;
 pub use observation::*;
 
@@ -51,7 +53,8 @@ pub struct AppWindowScope {
 /// Coordinates are relative to the bound window. The observation runtime uses
 /// screenshot pixels (u32). Native dispatch uses window-local logical units (f64).
 /// Focus always means this window.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub enum InputAction<C = u32> {
     Click { x: C, y: C },
     TypeText(String),
@@ -60,7 +63,7 @@ pub enum InputAction<C = u32> {
     Focus,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
 pub enum ActionRisk {
     Ordinary,
     FileDeletion,
@@ -99,6 +102,8 @@ pub enum ComputerUseError {
     ControlInterrupted,
     Cancelled,
     AdapterFailure,
+    HelperProtocol,
+    HelperTimeout,
 }
 
 impl std::fmt::Display for ComputerUseError {
@@ -124,6 +129,15 @@ pub enum DispatchError {
 /// The runtime never accepts a caller's assertion that a window or action is ordinary.
 pub trait WindowAdapter {
     fn resolve(&self, app_id: &str, window_id: &str) -> Result<AppWindowScope, ComputerUseError>;
+    fn resolve_with_context(
+        &self,
+        app_id: &str,
+        window_id: &str,
+        context: &ActionContext,
+    ) -> Result<AppWindowScope, ComputerUseError> {
+        context.checkpoint()?;
+        self.resolve(app_id, window_id)
+    }
     /// Capture just this window, including its accessibility subtree. Fail closed if
     /// the live scope (including sensitivity) has changed.
     fn capture(
@@ -185,7 +199,7 @@ fn bind_scope(
     window_id: &str,
     resolve: impl FnOnce() -> Result<AppWindowScope, ComputerUseError>,
 ) -> Result<AppWindowScope, ComputerUseError> {
-    if ladder.selected() != AutomationTier::ComputerUse {
+    if ladder.execution_tier() != AutomationTier::ComputerUse {
         return Err(ComputerUseError::HigherTierSelected);
     }
     if app_id.trim().is_empty() || window_id.trim().is_empty() {
@@ -245,7 +259,7 @@ impl<A: WindowAdapter> ComputerUseRuntime<A> {
         self.stop.while_active(context, || ())?;
         if self
             .adapter
-            .resolve(&self.scope.app_id, &self.scope.window_id)?
+            .resolve_with_context(&self.scope.app_id, &self.scope.window_id, context)?
             != self.scope
         {
             return Err(ComputerUseError::ScopeMismatch);

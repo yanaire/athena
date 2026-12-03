@@ -17,10 +17,10 @@ const PRIORITY: [AutomationTier; 4] = [
 ];
 
 /// The host supplies the available tiers for this particular task. A justified explicit
-/// request can override their order, but cannot make an unavailable adapter available.
+/// request records operator intent. Execution always uses the highest available tier.
 #[derive(Debug)]
 pub struct ExecutionLadder {
-    selected: AutomationTier,
+    highest_available: AutomationTier,
     justification: Option<String>,
 }
 
@@ -29,30 +29,35 @@ impl ExecutionLadder {
         available: &[AutomationTier],
         computer_use_request: Option<&str>,
     ) -> Result<Self, ComputerUseError> {
-        if let Some(reason) = computer_use_request {
-            if reason.trim().is_empty() {
-                return Err(ComputerUseError::MissingJustification);
+        let justification = match computer_use_request.map(str::trim) {
+            Some("") => return Err(ComputerUseError::MissingJustification),
+            Some(_) if !available.contains(&AutomationTier::ComputerUse) => {
+                return Err(ComputerUseError::TierUnavailable)
             }
-            if !available.contains(&AutomationTier::ComputerUse) {
-                return Err(ComputerUseError::TierUnavailable);
-            }
-            return Ok(Self {
-                selected: AutomationTier::ComputerUse,
-                justification: Some(reason.trim().to_owned()),
-            });
-        }
-        let selected = PRIORITY
+            reason => reason.map(str::to_owned),
+        };
+        let highest_available = PRIORITY
             .into_iter()
             .find(|tier| available.contains(tier))
             .ok_or(ComputerUseError::TierUnavailable)?;
         Ok(Self {
-            selected,
-            justification: None,
+            highest_available,
+            justification,
         })
     }
 
+    /// Historical selection for review, including an explicit operator request.
     pub fn selected(&self) -> AutomationTier {
-        self.selected
+        if self.justification.is_some() {
+            AutomationTier::ComputerUse
+        } else {
+            self.highest_available
+        }
+    }
+
+    /// Authoritative route for execution, including when the operator requested GUI.
+    pub fn execution_tier(&self) -> AutomationTier {
+        self.highest_available
     }
     pub fn justification(&self) -> Option<&str> {
         self.justification.as_deref()

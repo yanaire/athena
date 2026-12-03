@@ -18,12 +18,5 @@ pub fn bind_probe(
     pid: u32,
     cg_window_id: u32,
 ) -> Result<(ComputerUseRuntime<impl WindowAdapter>, OperatorControl), ComputerUseError> {
-    probe::bind(
-        Platform::MacOs,
-        mode,
-        ladder,
-        pid,
-        cg_window_id.into(),
-        "athena-ax-probe",
-    )
+    probe::bind(Platform::MacOs, mode, ladder, pid, cg_window_id.into())
 }

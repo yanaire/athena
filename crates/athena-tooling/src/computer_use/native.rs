@@ -157,6 +157,10 @@ impl NativeSnapshot {
         &self.observation
     }
 
+    pub(super) fn valid_until(&self) -> Instant {
+        self.acquired + OBSERVATION_TTL
+    }
+
     pub fn check_fresh(&self, now: Instant) -> Result<(), ComputerUseError> {
         check_observation_fresh(self.acquired, now)
     }
@@ -298,6 +302,13 @@ impl ApprovedNativeInput<'_> {
 /// handles, changed ownership, disconnected providers and ambiguous roots fail closed.
 pub trait NativeWindowHost {
     fn discover(&self) -> Result<AppWindowScope, ComputerUseError>;
+    fn discover_with_context(
+        &self,
+        context: &ActionContext,
+    ) -> Result<AppWindowScope, ComputerUseError> {
+        context.checkpoint()?;
+        self.discover()
+    }
     fn snapshot(
         &self,
         scope: &AppWindowScope,
@@ -325,6 +336,19 @@ struct NativeAdapter<H> {
 impl<H: NativeWindowHost> WindowAdapter for NativeAdapter<H> {
     fn resolve(&self, app_id: &str, window_id: &str) -> Result<AppWindowScope, ComputerUseError> {
         let scope = self.host.discover()?;
+        if scope.app_id != app_id || scope.window_id != window_id {
+            return Err(ComputerUseError::ScopeMismatch);
+        }
+        Ok(scope)
+    }
+
+    fn resolve_with_context(
+        &self,
+        app_id: &str,
+        window_id: &str,
+        context: &ActionContext,
+    ) -> Result<AppWindowScope, ComputerUseError> {
+        let scope = self.host.discover_with_context(context)?;
         if scope.app_id != app_id || scope.window_id != window_id {
             return Err(ComputerUseError::ScopeMismatch);
         }
@@ -414,7 +438,7 @@ impl Platform {
         open: impl FnOnce() -> Result<H, ComputerUseError>,
     ) -> Result<(ComputerUseRuntime<impl WindowAdapter>, OperatorControl), ComputerUseError> {
         self.check_activation(mode)?;
-        if ladder.selected() != AutomationTier::ComputerUse {
+        if ladder.execution_tier() != AutomationTier::ComputerUse {
             return Err(ComputerUseError::HigherTierSelected);
         }
         ComputerUseRuntime::bind_with_control(

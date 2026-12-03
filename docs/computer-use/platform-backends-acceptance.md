@@ -1,8 +1,12 @@
 # Platform backend acceptance
 
-Both backends are **UnverifiedOnLinuxHost / DisabledByDefault** pending verification on real Apple Silicon macOS and Windows x64 hosts, respectively. Linux rejects even explicit `NativeMode::HostAcceptance`. On matching hardware, an operator can select that mode to exercise the read-only probe.
+Physical GUI acceptance is **pending** for both Apple Silicon macOS (AX / ScreenCaptureKit) and Windows x64 (UIA / Windows Graphics Capture). Both backends are `DisabledByDefault`. On Linux both report `UnverifiedOnLinuxHost` and reject physical sessions before spawning a helper. On matching hardware, an operator can select `NativeMode::HostAcceptance` to exercise the read-only probe. The bundled platform helpers reject `resolve` and `dispatch`, so physical input remains disabled.
 
-The Rust adapter binds one process and window. A sibling helper supplies discovery and snapshots over a subprocess connection. Each snapshot pairs a window-frame digest with a bounded accessibility tree, element identities and window geometry. The bundled helpers support observation only. Input acceptance requires a separate dispatch implementation that revalidates the live target, geometry, risk and approval immediately before a single scoped event.
+## Helper protocol
+
+`helper_protocol.rs` binds one PID and window to a helper over private stdin and stdout. Version 1 uses one LF-terminated JSON frame per message, capped at 1 MiB including the LF. Every reply must match the outstanding request ID and carry either the matching operation or a protocol-defined error. `discover` returns the window scope. `observe` returns a window-frame digest, bounded accessibility tree, element identities and window geometry.
+
+For an approved action, the controller rechecks the live target and `dispatch` references the immediately preceding `resolve` ID and the same action. A malformed reply, timeout or cancelled exchange retires the session and reaps the child. Linux exercises this path with `simulated_helper.py`, which counts applied actions in an in-memory Safe Test App.
 
 ## Apple Silicon macOS checklist
 
@@ -20,9 +24,11 @@ The Rust adapter binds one process and window. A sibling helper supplies discove
 
 ## Pi-free CAD routing and operator recovery
 
-For each FreeCAD or KiCad operation and document, the trusted host determines availability and selects the first available tier in `OfficialApiOrMcp > CliOrSdk > ScriptAutomation > ComputerUse`. GUI binding requires the last tier to be selected.
+For each FreeCAD or KiCad operation and document, the trusted host supplies the available tiers to `CadFallback::select` in `cad_fallback.rs`. It selects the first available tier in `OfficialApiOrMcp > CliOrSdk > ScriptAutomation > ComputerUse`. GUI binding requires the last tier to be selected.
 
 The human retains `OperatorControl`. Takeover interrupts pending input and pauses automation. After human edits, recheck all four tiers. A higher tier takes over with the GUI paused. If none is available, recovery fails and the GUI stays paused. Resume the GUI only through operator control when computer use is still selected. Resume invalidates earlier grants, so the next action requires a fresh observation and matching approval. Snapshots expire at two seconds. Emergency stop remains latched until an explicit operator reset.
+
+For an STL export, `cad_fallback.rs` provides `verify_cad_stl_output`. It calls `cad_mesh::verify_stl_bytes` with the default mesh limits and accepts a watertight mesh only when its Euler characteristic matches the document's expectation and its signed volume falls within the supplied finite, inclusive range (cubic model units). The returned `MeshReport` includes the SHA-256 digest of the exact exported bytes.
 
 ## Verified on Linux
 
@@ -30,5 +36,8 @@ The human retains `OperatorControl`. Takeover interrupts pending input and pause
 | --- | --- |
 | `native_computer_use` | 10/10 passed |
 | `native_computer_use_backends` | 7/7 passed |
-| `cargo fmt -p athena-tooling -- --check` | Passed |
-| Cargo Clippy with `-D warnings` | Passed |
+| `native_computer_use_dispatch` | 15/15 passed |
+| `native_computer_use_helper_protocol` | 11/11 passed |
+| `moonshot_cad_mesh_bench` | 8 passed, 1 ignored (release-only performance budget) |
+| `cargo fmt --check` | Passed |
+| `cargo clippy -p athena-tooling --all-targets -- -D warnings` | Passed on stable (1.100.0) and 1.99.1 |
