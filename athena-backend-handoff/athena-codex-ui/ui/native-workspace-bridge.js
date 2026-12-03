@@ -231,13 +231,23 @@
       const returned = publication(preview.receipt, projectId).artifactRef;
       check(sameEdition(returned, a) && returned.mediaType === a.mediaType && returned.sizeBytes === a.sizeBytes &&
         (preview.text === null || typeof preview.text === 'string'), 'Publication reader returned a different edition.');
-      if (kind === 'pdf') {
-        const payload = await invoke('publication_pdf', args);
-        check(Array.isArray(payload) || ArrayBuffer.isView(payload) || payload instanceof ArrayBuffer, 'Invalid PDF bytes.');
+      if (kind === 'pdf' || receipt.media_type === 'image/png') {
+        const pdf = kind === 'pdf';
+        const payload = await invoke(pdf ? 'publication_pdf' : 'publication_figure', args);
+        check(Array.isArray(payload) || ArrayBuffer.isView(payload) || payload instanceof ArrayBuffer, 'Invalid publication bytes.');
         const bytes = new Uint8Array(payload);
-        check(bytes.length === a.sizeBytes && bytes.length <= 8 * 1024 * 1024, 'Invalid PDF size.');
+        check(bytes.length === a.sizeBytes && bytes.length <= (pdf ? 8 : 4) * 1024 * 1024, 'Invalid publication size.');
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-        check(Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') === a.sha256, 'Invalid PDF digest.');
+        check(Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') === a.sha256, 'Invalid publication digest.');
+        if (!pdf) {
+          const image = element('img');
+          image.alt = receipt.name;
+          const reader = new FileReader();
+          reader.onload = () => { if (!ctx.signal.aborted) image.src = reader.result; };
+          reader.readAsDataURL(new Blob([bytes], {type: 'image/png'}));
+          node.append(image);
+          return {dispose() { if (reader.readyState === FileReader.LOADING) reader.abort(); }};
+        }
         const render = services.mountPdf || (await import(new URL('./native-assets/pdf-viewer.mjs', document.baseURI).href)).mountPdf;
         return { dispose: guarded(ctx, render)(node, bytes) };
       }
@@ -534,7 +544,14 @@
         devices: section(explorer, 'Compute devices'), settings: section(explorer, 'Compute settings'),
         execution: section(find('execution-panel'), 'Compute jobs')
       }, { projectId, signal, invoke: services.invokeNative, workspace: api });
-      signal.addEventListener('abort', compute.destroy, { once: true });
+      compute.ready.catch(err => { if (!signal.aborted) status.textContent = err.message || String(err); });
+      if (scope.sessionId) {
+        const engineering = window.AthenaNativeEngineeringV2.mount(section(explorer, 'Engineering tools'), {
+          invoke: services.invoke, getContext: () => signal.aborted ? null : scope,
+          openSurfaceTab: ({ref}, {receipt}) => api.onOpenSurfaceTab(ref, {receipt})
+        });
+        signal.addEventListener('abort', engineering.destroy, {once: true});
+      }
       if (snapshot.capabilities.pluginExecution) {
         const plugins = window.AthenaNativePluginSdk.mount(section(explorer, 'Plugins'), {
           invoke: services.invokeNative, getProjectId: () => signal.aborted ? null : projectId,

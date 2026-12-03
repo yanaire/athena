@@ -144,7 +144,7 @@
             const ref = window.AthenaSurfaceContract.createPublicationRefFromReceipt(pin, {
               verificationContext: {reviewStatus: evidence.verificationLevel}
             });
-            openSurfaceTab({ref, title, tabId: ref.dataVersionKey}, {expand: true});
+            openSurfaceTab({ref, title, tabId: ref.dataVersionKey}, {expand: true, receipt: pin});
           }));
         }
         card.append(button('Reproduce…', () => {
