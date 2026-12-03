@@ -142,12 +142,15 @@ async function fixture(t, n = native()) {
   const { window: dom, document } = parseHTML('<html><body><aside id="native"></aside><main></main></body></html>');
   const window = new EventTarget();
   const context = vm.createContext({ window, document, AbortController, MutationObserver: dom.MutationObserver,
-    crypto: webcrypto, structuredClone, CustomEvent, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer });
+    crypto: webcrypto, structuredClone, CustomEvent, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer,
+    setTimeout, clearTimeout });
   for (const name of ['surfaces-contract', 'mcp-app-host', 'surface-renderer', 'engineering-renderers', 'surface-sdk',
     'surface-csv-viewer', 'surface-signal-viewer', 'surface-nifti-viewer', 'native-results', 'native-literature-evidence',
-    'surface-notebook', 'workflow-graph', 'workspace-shell', 'native-workspace-bridge']) {
+    'surface-notebook', 'workflow-graph', 'workspace-shell', 'native-workspace-state', 'native-workspace-bridge']) {
     vm.runInContext(readFileSync(path.join(ui, name + '.js'), 'utf8'), context, { filename: name + '.js' });
   }
+  if (n.workspaceInvoke) n.services.workspaceState = window.AthenaNativeWorkspaceState.connect(n.workspaceInvoke,
+    (_, error) => assert.ifError(error));
   const host = document.querySelector('main');
   const bridge = window.AthenaNativeWorkspaceBridge.mount(host, n.services);
   t.after(() => bridge.destroy());
@@ -357,6 +360,42 @@ test('Flow 7 · save, explicit restore and a new app instance recover layout and
   n.values.set('athena:workspace-product:v1:alpha', JSON.stringify({ ...expected, version: 99 }));
   await g.bridge.restoreState();
   assert.equal(g.p.getLayout().tabs.length, 0);
+});
+
+test('Native Workspace queues private references and restores them in a new bridge', async t => {
+  const n = native(), saved = new Map();
+  n.workspaceInvoke = async (command, { projectId, state }) => {
+    assert.equal(projectId, n.snapshot().selectedProjectId);
+    if (command === 'workspace_state_load') return saved.get(projectId) || null;
+    assert.equal(command, 'workspace_state_save');
+    saved.set(projectId, json(state));
+  };
+  const f = await fixture(t, n);
+  const chat = await f.open('conversation'), paper = await f.open('manuscript');
+  const draft = chat.querySelector('textarea');
+  draft.value = 'Remember this'; event(draft, 'input');
+  f.p.dockChat(chat.dataset.athenaTabId);
+  f.p.moveTab(paper.dataset.athenaTabId, 'secondary');
+  f.p.setSplit('vertical');
+  await f.bridge.switchProject('beta');
+  assert.equal(f.p.getLayout().tabs.length, 0);
+  assert.deepEqual(saved.get('alpha').drafts, [['session', 'Remember this']]);
+  assert.equal(saved.get('alpha').layout.split, 'vertical');
+  assert.ok(!Object.hasOwn(saved.get('alpha').layout.tabs[0], 'title'));
+  assert.doesNotMatch(JSON.stringify(saved.get('alpha')), /Revised discussion/);
+  await f.bridge.switchProject('alpha');
+  draft.value = 'Retired project';
+  assert.throws(() => draft.oninput(), /closed/i);
+  f.bridge.destroy();
+  const g = await fixture(t, n);
+  assert.equal(g.p.getLayout().split, 'vertical');
+  assert.equal(component(g.host, 'chat-dock').querySelector('textarea').value, 'Remember this');
+  assert.equal(g.p.getLayout().tabs.length, 2);
+  const catalog = n.projects.get('alpha');
+  catalog.editions = catalog.editions.filter(edition => edition.media_type !== 'text/markdown');
+  await g.bridge.restoreState();
+  assert.equal(g.p.getLayout().tabs.length, 1);
+  assert.equal(g.p.getLayout().groups.secondary.activeTabId, null);
 });
 
 test('Flow 8 · cross-project resources, jobs, publication reads, selections and retired callbacks are rejected', async t => {

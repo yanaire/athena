@@ -22,6 +22,7 @@ use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
 struct Desktop {
     stopping: AtomicBool,
     stopped: AtomicBool,
+    workspace_flushed: tokio::sync::Notify,
 }
 
 fn is_local_app_asset(url: &Url) -> bool {
@@ -110,9 +111,26 @@ fn wait_for_shutdown(app: &AppHandle, state: &State<'_, Desktop>) {
         let exit = app.clone();
         if let Some(host) = app.try_state::<Arc<native::NativeHost>>() {
             let host = Arc::clone(host.inner());
+            let flush_requested = workspace_window(app).is_some_and(|window| {
+                window
+                    .eval("window.dispatchEvent(new Event('athena-workspace-flush'))")
+                    .is_ok()
+            });
             host.stop();
             tauri::async_runtime::spawn(async move {
-                let _ = tokio::time::timeout(Duration::from_secs(12), host.drain()).await;
+                let flush = async {
+                    if flush_requested {
+                        let state = exit.state::<Desktop>();
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(2),
+                            state.workspace_flushed.notified(),
+                        )
+                        .await;
+                    }
+                };
+                tokio::join!(flush, async {
+                    let _ = tokio::time::timeout(Duration::from_secs(12), host.drain()).await;
+                });
                 finish_shutdown(&exit);
             });
             return;
@@ -139,6 +157,9 @@ fn main() -> Result<()> {
             native::native_select_project,
             native::native_create_session,
             native::native_select_session,
+            native::workspace_state::native_workspace_state_load,
+            native::workspace_state::native_workspace_state_save,
+            native::workspace_state::native_workspace_state_flushed,
             native::native_list_models,
             native::native_select_model,
             native::provider_settings::native_provider_catalog,

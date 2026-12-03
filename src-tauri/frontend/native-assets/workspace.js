@@ -14003,6 +14003,58 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 })();
 
 ;
+/* Queue one current Workspace snapshot per project across bridge remounts. */
+(() => {
+  'use strict';
+  function connect(invoke, onStatus) {
+    const pending = new Map();
+    function flush(projectId) {
+      const entry = pending.get(projectId);
+      if (!entry) return Promise.resolve();
+      if (entry.writing) return entry.writing;
+      clearTimeout(entry.timer);
+      entry.timer = null;
+      entry.writing = (async () => {
+        while (entry.state) {
+          const state = entry.state;
+          entry.state = null;
+          try { await invoke('workspace_state_save', { projectId, state }); }
+          catch (error) {
+            entry.state ||= state;
+            onStatus(projectId, error);
+            throw error;
+          }
+        }
+        pending.delete(projectId);
+        onStatus(projectId, null);
+      })().finally(() => { entry.writing = null; });
+      return entry.writing;
+    }
+    function queue({ version, projectId, layout, drafts }) {
+      const entry = pending.get(projectId) || {};
+      const tabs = layout.tabs.map(({ tabId, projectId, kind, resourceRef, pinned, dirty, closable }) =>
+        ({ tabId, projectId, kind, resourceRef, pinned, dirty, closable }));
+      entry.state = { version, projectId, layout: { ...layout, tabs }, drafts };
+      pending.set(projectId, entry);
+      if (!entry.timer && !entry.writing) {
+        entry.timer = setTimeout(() => { void flush(projectId).catch(() => {}); }, 200);
+      }
+    }
+    async function read(projectId) {
+      try {
+        await flush(projectId);
+        return await invoke('workspace_state_load', { projectId });
+      } catch (error) {
+        onStatus(projectId, error);
+        return pending.get(projectId)?.state || null;
+      }
+    }
+    return Object.freeze({ queue, read, flush });
+  }
+  window.AthenaNativeWorkspaceState = Object.freeze({ connect });
+})();
+
+;
 /* Native product bindings. The shell owns all six layout regions and their controls. */
 (() => {
   'use strict';
@@ -14150,7 +14202,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
   }
 
-  function mountProject(host, services, snapshot, scope, data, saved, navigate) {
+  function mountProject(host, services, snapshot, scope, data, saved, navigate, changed) {
     const { projectId, signal } = scope;
     const ensure = () => check(!signal.aborted, 'Workspace project closed.');
     let shell, nativeNotebooks;
@@ -14179,6 +14231,24 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
     }
     addResults(jobs);
+    if (services.workspaceState && saved?.version === 1 && saved.projectId === projectId) {
+      // Open only references that still resolve in the current project catalog.
+      const l = copy(saved.layout);
+      l.tabs = l.tabs.flatMap(tab => {
+        const resource = tab.projectId === projectId && resources.get(resourceKey(tab));
+        return resource ? [{ ...tab, title: resource.title }] : [];
+      });
+      const ids = new Set(l.tabs.map(tab => tab.tabId));
+      for (const group of Object.values(l.groups)) {
+        group.tabIds = group.tabIds.filter(id => ids.has(id));
+        if (!ids.has(group.activeTabId)) group.activeTabId = group.tabIds.at(-1) || null;
+      }
+      if (!ids.has(l.dockedChatId)) {
+        l.dockedChatId = null;
+        l.panels.inspector.dockGroup = null;
+      }
+      saved = { ...saved, layout: l };
+    }
     if (saved?.version === 1 && saved.projectId === projectId && Array.isArray(saved.drafts)) {
       for (const pair of saved.drafts) if (Array.isArray(pair) && named(pair[0]) && typeof pair[1] === 'string' &&
         snapshot.sessions.some(s => s.id === pair[0])) drafts.set(...pair);
@@ -14207,7 +14277,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       draft.value = drafts.get(sessionId) || '';
       const setDraft = guarded(ctx, value => {
         check(typeof value === 'string', 'Expected draft text.');
-        drafts.set(sessionId, value);
+        if (value) drafts.set(sessionId, value); else drafts.delete(sessionId);
         setDirty(ctx.tab.tabId, Boolean(value));
       });
       if (services.mountChat) return services.mountChat(node, { projectId, sessionId, signal: ctx.signal,
@@ -14391,9 +14461,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     shell = window.AthenaWorkspaceShell.mount(host, { projectId, resources: [...resources.values()],
       storage: { getItem: () => validSave ? JSON.stringify(saved.layout) : null,
         setItem(_, json) {
-          if (!dirty.size) return;
-          const ids = new Set(JSON.parse(json).tabs.map(t => t.tabId));
-          for (const id of dirty.keys()) if (!ids.has(id)) dirty.delete(id);
+          if (dirty.size) {
+            const ids = new Set(JSON.parse(json).tabs.map(t => t.tabId));
+            for (const id of dirty.keys()) if (!ids.has(id)) dirty.delete(id);
+          }
+          if (!signal.aborted) changed();
         } },
       surfaceRegistry: registry, usePyramid: services.usePyramid ?? true,
       invoke: async (cmd, args, ctx) => {
@@ -14412,6 +14484,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       check(typeof value === 'boolean' && shell.getLayout().tabs.some(t => t.tabId === id), 'Invalid dirty tab.');
       dirty.set(id, value);
       decorate();
+      changed();
     }
     function reorder(id, index) {
       ensure();
@@ -14575,26 +14648,34 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
   function mount(host, services) {
     check(host?.replaceChildren && typeof services?.invoke === 'function', 'Expected a dedicated workspace host and native invoke.');
+    const workspaceState = services.workspaceState;
     let storage = services.storage;
-    if (storage === undefined) try { storage = window.localStorage; } catch { /* Storage is optional. */ }
+    if (!workspaceState && storage === undefined) try { storage = window.localStorage; } catch { /* Storage is optional. */ }
     const memory = new Map();
     let project, lifetime, snapshot, changing = false, destroyed = false;
     function read(id) {
+      if (workspaceState) return workspaceState.read(id);
       try {
         const raw = storage?.getItem(key(id));
         if (raw != null) return JSON.parse(raw);
       } catch { /* Invalid or unavailable storage. */ }
       return memory.get(id);
     }
+    const changed = () => {
+      if (project && workspaceState) workspaceState.queue(project.state());
+    };
     function saveState() {
       check(!destroyed && project, 'No mounted project.');
       const state = project.state();
-      memory.set(state.projectId, state);
-      storage?.setItem(key(state.projectId), JSON.stringify(state));
+      if (workspaceState) workspaceState.queue(state);
+      else {
+        memory.set(state.projectId, state);
+        storage?.setItem(key(state.projectId), JSON.stringify(state));
+      }
       return copy(state);
     }
     function retire(save) {
-      if (project && save) saveState();
+      if (project && save && !workspaceState) saveState();
       lifetime?.abort();
       project?.destroy();
       project = null;
@@ -14650,14 +14731,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       lifetime = new AbortController();
       if (id == null) { navigation(host); return; }
       const scope = Object.freeze({ projectId: id, sessionId: value.selectedSessionId, signal: lifetime.signal });
-      const data = await loadCatalog(services, snapshot, scope);
+      const [data, saved] = await Promise.all([loadCatalog(services, snapshot, scope), read(id)]);
       check(!scope.signal.aborted, 'Workspace closed.');
-      project = mountProject(host, services, snapshot, scope, data, read(id), navigation);
+      project = mountProject(host, services, snapshot, scope, data, saved, navigation, changed);
     }
     async function change(command, args, expected, save = true) {
       check(!destroyed && !changing, 'Workspace closed or project switch in progress.');
       changing = true;
       try {
+        if (project && save && workspaceState) await workspaceState.flush(project.api.projectId).catch(() => {});
         retire(save);
         const value = command ? await services.invoke(command, args) : snapshot;
         await bind(value, expected);
@@ -16186,6 +16268,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   workButton.hidden = chatButton.hidden = true;
   q('.ac-header-title').after(workButton, chatButton);
   let workspaceBridge, workspaceKey;
+  const workspaceStateNotice = node('output');
+  workspaceStateNotice.hidden = true;
+  const workspaceState = window.AthenaNativeWorkspaceState.connect(invoke, (projectId, error) => {
+    if (projectId !== project?.id) return;
+    workspaceStateNotice.textContent = error ? failure(error) : '';
+    workspaceStateNotice.hidden = !error;
+  });
+  const flushWorkspace = () => workspaceState.flush(project?.id).catch(() => {});
   function showWorkArea(show) {
     workArea.hidden = !show;
     chatLayout.hidden = show;
@@ -16214,13 +16304,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     workspaceKey = key;
     workspaceBridge?.destroy();
     workspaceBridge = null;
+    workspaceStateNotice.hidden = true;
     workArea.replaceChildren();
     if (!enabled) { showWorkArea(false); return; }
     const host = node('div');
-    workArea.append(host);
+    workArea.append(workspaceStateNotice, host);
     const bridge = window.AthenaNativeWorkspaceBridge.mount(host, {
       snapshot: value, invoke, invokeNative: tauri.core.invoke, invokeBlob: tauri.core.invoke,
-      navigate: navigateWorkspace,
+      navigate: navigateWorkspace, workspaceState,
       onSendToAgent: selection => draftSelection(JSON.stringify(selection)),
       askBot: draftSelection,
       mountChat(container, ctx) {
@@ -16256,7 +16347,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
     if (first) showWorkArea(true);
   }
-  window.addEventListener('pagehide', () => { if (workspaceBridge?.project) workspaceBridge.saveState(); });
+  window.addEventListener('athena-workspace-flush', async () => {
+    workArea.inert = true;
+    await flushWorkspace();
+    await invoke('workspace_state_flushed');
+  });
 
   const settings = window.AthenaSettings.mount(root, {
     icons,native:true,defaultTheme:'system', getSidebarOpen:()=>leftOpen,onSidebarChange:toggleSidebar,
@@ -17363,15 +17458,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   async function changeSelection(command, args) {
     if (isBlocked()) return false;
     changing = true;
+    workArea.inert = true;
     workspaceError = '';
     scheduleRender();
     try {
+      await flushWorkspace();
       applySnapshot(await invoke(command, args));
       return true;
     } catch (error) {
       workspaceError = failure(error);
       return false;
     } finally {
+      workArea.inert = false;
       changing = false;
       scheduleRender();
     }
@@ -17380,9 +17478,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   async function mutateMigration(command, args) {
     if (!snapshot || isBlocked() || runActive(latest())) throw new Error('Wait for the current workspace operation to finish.');
     changing = true;
+    workArea.inert = true;
     workspaceError = '';
     scheduleRender();
     try {
+      await flushWorkspace();
       const receipt = await invoke(command, args);
       if (receipt?.selection) {
         try { applySnapshot({ ...snapshot, ...receipt.selection }); }
@@ -17390,6 +17490,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       return receipt;
     } finally {
+      workArea.inert = false;
       changing = false;
       scheduleRender();
     }

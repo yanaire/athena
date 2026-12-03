@@ -418,6 +418,14 @@
   workButton.hidden = chatButton.hidden = true;
   q('.ac-header-title').after(workButton, chatButton);
   let workspaceBridge, workspaceKey;
+  const workspaceStateNotice = node('output');
+  workspaceStateNotice.hidden = true;
+  const workspaceState = window.AthenaNativeWorkspaceState.connect(invoke, (projectId, error) => {
+    if (projectId !== project?.id) return;
+    workspaceStateNotice.textContent = error ? failure(error) : '';
+    workspaceStateNotice.hidden = !error;
+  });
+  const flushWorkspace = () => workspaceState.flush(project?.id).catch(() => {});
   function showWorkArea(show) {
     workArea.hidden = !show;
     chatLayout.hidden = show;
@@ -446,13 +454,14 @@
     workspaceKey = key;
     workspaceBridge?.destroy();
     workspaceBridge = null;
+    workspaceStateNotice.hidden = true;
     workArea.replaceChildren();
     if (!enabled) { showWorkArea(false); return; }
     const host = node('div');
-    workArea.append(host);
+    workArea.append(workspaceStateNotice, host);
     const bridge = window.AthenaNativeWorkspaceBridge.mount(host, {
       snapshot: value, invoke, invokeNative: tauri.core.invoke, invokeBlob: tauri.core.invoke,
-      navigate: navigateWorkspace,
+      navigate: navigateWorkspace, workspaceState,
       onSendToAgent: selection => draftSelection(JSON.stringify(selection)),
       askBot: draftSelection,
       mountChat(container, ctx) {
@@ -488,7 +497,11 @@
     });
     if (first) showWorkArea(true);
   }
-  window.addEventListener('pagehide', () => { if (workspaceBridge?.project) workspaceBridge.saveState(); });
+  window.addEventListener('athena-workspace-flush', async () => {
+    workArea.inert = true;
+    await flushWorkspace();
+    await invoke('workspace_state_flushed');
+  });
 
   const settings = window.AthenaSettings.mount(root, {
     icons,native:true,defaultTheme:'system', getSidebarOpen:()=>leftOpen,onSidebarChange:toggleSidebar,
@@ -1595,15 +1608,18 @@
   async function changeSelection(command, args) {
     if (isBlocked()) return false;
     changing = true;
+    workArea.inert = true;
     workspaceError = '';
     scheduleRender();
     try {
+      await flushWorkspace();
       applySnapshot(await invoke(command, args));
       return true;
     } catch (error) {
       workspaceError = failure(error);
       return false;
     } finally {
+      workArea.inert = false;
       changing = false;
       scheduleRender();
     }
@@ -1612,9 +1628,11 @@
   async function mutateMigration(command, args) {
     if (!snapshot || isBlocked() || runActive(latest())) throw new Error('Wait for the current workspace operation to finish.');
     changing = true;
+    workArea.inert = true;
     workspaceError = '';
     scheduleRender();
     try {
+      await flushWorkspace();
       const receipt = await invoke(command, args);
       if (receipt?.selection) {
         try { applySnapshot({ ...snapshot, ...receipt.selection }); }
@@ -1622,6 +1640,7 @@
       }
       return receipt;
     } finally {
+      workArea.inert = false;
       changing = false;
       scheduleRender();
     }
