@@ -74,6 +74,7 @@ commands.allow = [
   "native_browser_acquire_pdf",
   "native_blob_import_stream",
   "native_blob_register_dataset",
+  "native_blob_list",
   "native_blob_metadata",
   "native_blob_read_range",
   "native_blob_signal_viewport",

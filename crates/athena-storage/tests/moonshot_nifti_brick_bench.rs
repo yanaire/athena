@@ -131,6 +131,7 @@ fn big_endian_i16_qform_permutation_scaling_and_offset() {
     let blob = f.import(PROJECT, &bytes);
     let volume = f.open(&blob, &f.build(&blob));
     assert_eq!(volume.header().orientation_code(), "ASL");
+    assert_eq!(volume.header().ras_spacing(), [4., 1.25, 2.5]);
     assert_eq!(volume.header().datatype, Datatype::I16);
     for (axis, (width, height, depth)) in [(nz, nx, ny), (nz, ny, nx), (nx, ny, nz)]
         .into_iter()
@@ -155,6 +156,29 @@ fn tiny() -> Vec<u8> {
         bytes.extend(i.to_le_bytes());
     }
     bytes
+}
+
+#[test]
+fn gzip_build_pins_original_bytes_and_checks_the_trailer() {
+    let f = Fixture::new();
+    let raw = tiny();
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&raw).unwrap();
+    let mut gzip = encoder.finish().unwrap();
+    assert!(gzip.len() < raw.len());
+    let blob = f.import(PROJECT, &gzip);
+    assert_eq!(blob.sha256, format!("{:x}", Sha256::digest(&gzip)));
+    let volume = f.open(&blob, &f.build(&blob));
+    assert_eq!(
+        volume.slice_axial(32).unwrap().pixels,
+        [192., 193., 194., 195., 196., 197.]
+    );
+
+    let crc = gzip.len() - 8;
+    gzip[crc] ^= 1;
+    let corrupt = f.import(PROJECT, &gzip);
+    assert!(build(&f.store, PROJECT, &corrupt, &f.dir).is_err());
+    assert_eq!(fs::read_dir(f.dir).unwrap().count(), 1);
 }
 
 fn only_file(dir: &Path) -> PathBuf {

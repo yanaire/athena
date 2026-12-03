@@ -11,24 +11,29 @@ const { parseHTML } = require('linkedom');
 const project = 'lab-a';
 const rangeLimit = 256 * 1024;
 
-function setup() {
+function setup(globals = {}) {
   const { document, window } = parseHTML('<html><body><main></main></body></html>');
-  const context = vm.createContext({ window, document, TextDecoder });
-  for (const file of ['surfaces-contract.js', 'engineering-renderers.js', 'surface-csv-viewer.js', 'surface-signal-viewer.js', 'surface-nifti-viewer.js']) {
+  const context = vm.createContext({ window, document, TextDecoder, ...globals });
+  for (const file of ['surfaces-contract.js', 'engineering-renderers.js', 'surface-csv-viewer.js', 'surface-signal-viewer.js', 'surface-nifti-viewer.js', 'native-results.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui', file), 'utf8'), context, { filename: file });
   }
   return { window, contract: window.AthenaSurfaceContract, host: document.querySelector('main') };
 }
 
-function fixture(contract, bytes, signal) {
-  const entry = {
-    dataset_id: signal ? signal.modality + '-recording' : 'observations',
+function datasetEntry(id, bytes, mediaType) {
+  return {
+    dataset_id: id,
     version: 3,
     blob: {
       project_id: project, sha256: createHash('sha256').update(bytes).digest('hex'),
-      size_bytes: bytes.length, version: 1, media_type: signal ? 'application/octet-stream' : 'text/csv'
+      size_bytes: bytes.length, version: 1, media_type: mediaType
     }
   };
+}
+
+function fixture(contract, bytes, signal) {
+  const entry = datasetEntry(signal ? signal.modality + '-recording' : 'observations', bytes,
+    signal ? 'application/octet-stream' : 'text/csv');
   const viewer = signal ? 'biomedical_signal' : 'large_csv';
   const ref = contract.createArtifactRef(entry, project, viewer, signal);
   const reads = [];
@@ -514,4 +519,146 @@ test('NIfTI Oblique MPR rotates a centered plane, rejects stale and foreign read
   bot.click();
   assert.equal(calls.length, readsBeforeSwitch);
   assert.equal(reruns.length, 1);
+});
+
+test('NIfTI draws anisotropic slices in physical units and falls back to unit voxel spacing', async t => {
+  const spacings = [[1, 4], undefined, [2, 0], [2, Infinity], [4]];
+  const { host, input } = await mountNiftiModes(t, {
+    sourceDims: [256, 64, spacings.length],
+    respond(plane) {
+      const spacing = spacings[plane.index];
+      return spacing === undefined ? plane : { ...plane, spacing };
+    }
+  });
+  const svg = host.querySelector('svg'), slider = host.querySelector('input[type=range]');
+  for (const index of spacings.keys()) {
+    if (index) await input(slider, index);
+    assert.equal(svg.getAttribute('viewBox'), index === 0 ? '0 0 256 256' : '0 0 256 64');
+    assert.notEqual(svg.getAttribute('preserveAspectRatio'), 'none');
+    const pixels = svg.querySelector('g[transform]');
+    assert.ok(pixels?.querySelector('path'));
+    const scale = /^scale\(([\d.]+) ([\d.]+)\)$/.exec(pixels.getAttribute('transform'));
+    assert.ok(scale);
+    // The 192 × 48 sampled pixels must fill the physical extent of the slice.
+    assert.deepEqual([192 * Number(scale[1]), 48 * Number(scale[2])], [256, index === 0 ? 256 : 64]);
+  }
+});
+
+test('native Results lists, imports and opens scientific datasets, forwards selections and rejects stale project reads', async t => {
+  const operationId = '00000000-0000-4000-8000-000000000001';
+  const { window, contract, host } = setup({ crypto: { randomUUID: () => operationId } });
+  const csvBytes = Buffer.from('trial,value\nA,7\n');
+  const csv = datasetEntry('trials', csvBytes, 'text/csv');
+  const scan = { ...datasetEntry('scan', Buffer.alloc(400), 'application/x-nifti'), format: { kind: 'nifti' } };
+  const recording = datasetEntry('recording', Buffer.alloc(32), 'application/octet-stream');
+  const format = { kind: 'signal', modality: 'EEG', samplingHz: 4, channels: ['F3', 'F4'] };
+  const entries = [csv, scan], calls = [], sent = [];
+  const pendingSlice = Promise.withResolvers();
+  let projectId = project, pendingList;
+  const panel = window.AthenaNativeResults.mount(host, {
+    getContext: () => ({ projectId, sessionId: 'session' }), surfaceStore: contract.createSurfaceStore(),
+    failure: error => error.message, sendToBot: (...args) => sent.push(args),
+    invoke: () => ({ editions: [] }),
+    invokeBlob(command, args) {
+      calls.push({ command, ...structuredClone(args) });
+      switch (command) {
+        case 'native_blob_list': return args.projectId === project ? pendingList?.promise ?? [...entries] : [];
+        case 'native_blob_import_stream': return recording.blob;
+        case 'native_blob_register_dataset': {
+          const entry = { ...recording, dataset_id: args.datasetId, format: args.format };
+          entries.push(entry);
+          return entry;
+        }
+        case 'native_blob_read_range': return csvBytes.subarray(args.offset, args.offset + args.length);
+        case 'native_blob_signal_viewport': return { source: 'pyramid', start_frame: 0, end_frame: 4, bins: 1,
+          channels: format.channels.map(name => ({ name, buckets: [{ min: 0, max: 0, min_at: 0, max_at: 0 }] })) };
+        case 'native_blob_nifti_slice': {
+          const plane = { axis: 'axial', index: args.index, dims: [2, 1, 2], width: 2, height: 1,
+            min: 0, max: 1, values: [0, 1], bricks_read: 1, manifest_sha256: 'ab'.repeat(32) };
+          return args.index === 0 ? plane : pendingSlice.promise.then(() => plane);
+        }
+        default: throw new Error('Unexpected blob command: ' + command);
+      }
+    }
+  });
+  t.after(() => panel.hide());
+  const action = key => host.querySelector('[data-edition-action="' + key + '"]');
+  const datasetButton = entry => action('dataset:' + entry.dataset_id + ' · v' + entry.version);
+  const detail = () => host.querySelector('.ac-native-surface-detail');
+  function askBot(entry, viewer, selector = 'button') {
+    const button = detail().querySelector(selector), before = sent.length;
+    assert.equal(button.disabled, false);
+    button.click();
+    assert.equal(sent.length, before + 1);
+    const [ref, selection] = sent.at(-1);
+    assert.deepEqual([ref.viewer, ref.projectId, ref.artifactId, ref.version, ref.sha256],
+      [viewer, project, entry.dataset_id, entry.version, entry.blob.sha256]);
+    return structuredClone(contract.buildStructuredSelectionContext(ref, selection));
+  }
+
+  panel.show(projectId, true);
+  await nextTurn();
+  assert.deepEqual(calls, [{ command: 'native_blob_list', projectId }]);
+  datasetButton(csv).click();
+  await nextTurn();
+  const row = detail().querySelector('tbody input');
+  row.checked = true;
+  row.dispatchEvent(new window.Event('change'));
+  assert.deepEqual(askBot(csv, 'large_csv').selectedRows, [0]);
+
+  action('import-dataset').click();
+  await nextTurn();
+  assert.deepEqual(calls.at(-1), { command: 'native_blob_import_stream', projectId, operationId });
+  const fields = host.querySelector('.ac-native-dataset-fields');
+  const [name, rate, channels] = fields.querySelectorAll('input');
+  name.value = recording.dataset_id;
+  fields.querySelector('option[value=EEG]').selected = true;
+  fields.querySelector('select').dispatchEvent(new window.Event('change'));
+  rate.value = '4';
+  channels.value = 'F3, F4';
+  action('confirm-dataset').click();
+  await nextTurn();
+  assert.deepEqual(calls.filter(call => call.command === 'native_blob_register_dataset'),
+    [{ command: 'native_blob_register_dataset', projectId, datasetId: recording.dataset_id, sha256: recording.blob.sha256, format }]);
+  assert.ok(datasetButton(recording));
+  assert.equal(detail().querySelectorAll('.signal-traces svg').length, 2);
+  const from = detail().querySelector('input[type=number]');
+  from.value = '0.25';
+  from.dispatchEvent(new window.Event('input'));
+  const signal = askBot(recording, 'biomedical_signal', '.rerun');
+  assert.deepEqual(signal.selectedChannels, format.channels);
+  assert.deepEqual(signal.timeRangeSeconds, [0.25, 1]);
+
+  datasetButton(scan).click();
+  await nextTurn();
+  const plane = askBot(scan, 'nifti_2d').niftiPlane;
+  assert.deepEqual([plane.axis, plane.index, plane.manifestSha256], ['axial', 0, 'ab'.repeat(32)]);
+  const slider = detail().querySelector('input[type=range]');
+  slider.value = '1';
+  slider.dispatchEvent(new window.Event('input'));
+  assert.deepEqual(calls.at(-1), { command: 'native_blob_nifti_slice', projectId, sha256: scan.blob.sha256, axis: 'axial', index: 1 });
+  pendingList = Promise.withResolvers();
+  action('refresh-datasets').click();
+  assert.deepEqual(calls.at(-1), { command: 'native_blob_list', projectId });
+  const beforeSwitch = calls.length;
+
+  // The desktop binding can change before Results has repainted for the new project.
+  projectId = 'lab-b';
+  pendingSlice.resolve();
+  await nextTurn();
+  assert.match(detail().querySelector('[role=status]').textContent, /project/);
+  assert.equal(detail().querySelector('svg path'), null);
+  slider.value = '0';
+  slider.dispatchEvent(new window.Event('input'));
+  detail().querySelector('button').click();
+  assert.equal(calls.length, beforeSwitch);
+  assert.equal(sent.length, 3);
+
+  panel.show(projectId, true);
+  await nextTurn();
+  pendingList.resolve(entries);
+  await nextTurn();
+  assert.deepEqual(calls.slice(beforeSwitch), [{ command: 'native_blob_list', projectId }]);
+  assert.match(host.textContent, /No registered datasets in this project/);
+  assert.equal(host.querySelector('[data-edition-action^="dataset:"]'), null);
 });

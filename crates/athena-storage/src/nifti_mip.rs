@@ -8,6 +8,8 @@ use crate::{
 use athena_core::EngineError;
 use std::ops::Range;
 
+pub const OVERVIEW_FACTOR: usize = 4;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
     Axial,
@@ -16,8 +18,8 @@ pub enum Axis {
 }
 
 impl Axis {
-    // Horizontal, vertical, and projection axes in RAS order.
-    fn plane(self) -> [usize; 3] {
+    /// Horizontal, vertical, and projection axes in RAS order.
+    pub fn plane(self) -> [usize; 3] {
         match self {
             Self::Axial => [0, 1, 2],
             Self::Coronal => [0, 2, 1],
@@ -316,7 +318,7 @@ pub struct OverviewVolume {
 pub fn overview_4x(volume: &BrickVolume) -> Result<OverviewVolume> {
     let h = volume.header();
     let axes = h.storage_axes([0, 1, 2]);
-    let dims = axes.map(|a| h.dims[a].div_ceil(4));
+    let dims = axes.map(|a| h.dims[a].div_ceil(OVERVIEW_FACTOR));
     let mut stride = [0; 3];
     for (axis, step) in axes.into_iter().zip([1, dims[0], dims[0] * dims[1]]) {
         stride[axis] = step;
@@ -332,10 +334,11 @@ pub fn overview_4x(volume: &BrickVolume) -> Result<OverviewVolume> {
                 planes,
                 extent.map(|n| 0..n),
                 |[x, y, z], row| {
-                    let mut offset =
-                        (x / 4) * stride[0] + (y / 4) * stride[1] + (z / 4) * stride[2];
+                    let mut offset = (x / OVERVIEW_FACTOR) * stride[0]
+                        + (y / OVERVIEW_FACTOR) * stride[1]
+                        + (z / OVERVIEW_FACTOR) * stride[2];
                     // Reversed partial edge bricks can begin in the middle of a RAS cell.
-                    let prefix = ((4 - x % 4) % 4).min(row.len());
+                    let prefix = (x.next_multiple_of(OVERVIEW_FACTOR) - x).min(row.len());
                     let mut pool = |samples: &[f32]| {
                         values[offset] = samples.iter().copied().fold(values[offset], peak);
                         offset += stride[0];
@@ -343,7 +346,7 @@ pub fn overview_4x(volume: &BrickVolume) -> Result<OverviewVolume> {
                     if prefix != 0 {
                         pool(&row[..prefix]);
                     }
-                    let (groups, tail) = row[prefix..].as_chunks::<4>();
+                    let (groups, tail) = row[prefix..].as_chunks::<OVERVIEW_FACTOR>();
                     for group in groups {
                         pool(group);
                     }

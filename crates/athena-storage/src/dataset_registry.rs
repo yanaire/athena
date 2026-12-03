@@ -1,20 +1,107 @@
 //! Immutable, project-local dataset histories. Every version pins its blob during collection.
 use crate::blob_store::{blob_metadata, validate_id, validate_sha, BlobRef, ScientificBlobStore};
 use crate::{sql_error, Result};
+use athena_core::EngineError;
 use rusqlite::{params, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 
 pub struct DatasetRegistry<'a>(pub(crate) &'a ScientificBlobStore);
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DatasetFormat {
+    Csv,
+    Nifti,
+    /// Interleaved little-endian Float32 samples, in the recorded channel order.
+    Signal {
+        modality: String,
+        #[serde(rename = "samplingHz")]
+        sampling_hz: f64,
+        channels: Vec<String>,
+    },
+}
+
+impl DatasetFormat {
+    fn validate(&self, blob: &BlobRef) -> Result<()> {
+        if let Self::Signal {
+            modality,
+            sampling_hz,
+            channels,
+        } = self
+        {
+            if !matches!(modality.as_str(), "EMG" | "ECG" | "EEG" | "EDA")
+                || !sampling_hz.is_finite()
+                || *sampling_hz <= 0.
+                || !(1..=64).contains(&channels.len())
+                || channels.iter().enumerate().any(|(i, name)| {
+                    name.trim().is_empty()
+                        || name.chars().count() > 128
+                        || channels[..i].contains(name)
+                })
+                || blob.size_bytes == 0
+                || !blob.size_bytes.is_multiple_of(4 * channels.len() as u64)
+                || !(blob.size_bytes as f64 / (4. * channels.len() as f64 * sampling_hz))
+                    .is_finite()
+            {
+                return Err(EngineError::new(
+                    "invalid_dataset_format",
+                    "Invalid interleaved Float32 recording metadata.",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DatasetEntry {
     pub dataset_id: String,
     pub version: i64,
     pub blob: BlobRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<DatasetFormat>,
+}
+
+const ENTRIES: &str = "SELECT d.name,d.version,b.project,b.sha,b.size,b.media,b.created,f.format
+    FROM scientific_datasets d JOIN scientific_blobs b USING(project,sha)
+    LEFT JOIN scientific_dataset_formats f USING(project,name,version)";
+
+fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<DatasetEntry> {
+    let format = row
+        .get::<_, Option<String>>(7)?
+        .map(|json| serde_json::from_str(&json))
+        .transpose()
+        .map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, e.into())
+        })?;
+    Ok(DatasetEntry {
+        dataset_id: row.get(0)?,
+        version: row.get(1)?,
+        blob: BlobRef {
+            project_id: row.get(2)?,
+            sha256: row.get(3)?,
+            size_bytes: row.get::<_, i64>(4)? as u64,
+            media_type: row.get(5)?,
+            created_at: row.get(6)?,
+            version: 1,
+        },
+        format,
+    })
 }
 
 impl DatasetRegistry<'_> {
     /// Append the next version, beginning at one. Look up metadata in the owning project.
     pub fn register(&self, project: &str, dataset: &str, sha: &str) -> Result<DatasetEntry> {
+        self.register_with_format(project, dataset, sha, None)
+    }
+
+    pub fn register_with_format(
+        &self,
+        project: &str,
+        dataset: &str,
+        sha: &str,
+        format: Option<DatasetFormat>,
+    ) -> Result<DatasetEntry> {
         validate_id(project)?;
         validate_id(dataset)?;
         validate_sha(sha)?;
@@ -23,6 +110,9 @@ impl DatasetRegistry<'_> {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
         let blob = blob_metadata(&tx, project, sha)?;
+        if let Some(format) = &format {
+            format.validate(&blob)?;
+        }
         let version = tx
             .query_row(
                 "INSERT INTO scientific_datasets(project,name,version,sha)
@@ -32,29 +122,45 @@ impl DatasetRegistry<'_> {
                 |r| r.get(0),
             )
             .map_err(sql_error)?;
+        if let Some(format) = &format {
+            let json = serde_json::to_string(format).map_err(|_| {
+                EngineError::new("invalid_dataset_format", "Invalid dataset format.")
+            })?;
+            tx.execute("INSERT INTO scientific_dataset_formats(project,name,version,format) VALUES (?1,?2,?3,?4)",
+                params![project, dataset, version, json]).map_err(sql_error)?;
+        }
         tx.commit().map_err(sql_error)?;
         Ok(DatasetEntry {
             dataset_id: dataset.into(),
             version,
             blob,
+            format,
         })
     }
 
     pub fn get(&self, project: &str, dataset: &str, version: i64) -> Result<DatasetEntry> {
         validate_id(project)?;
         validate_id(dataset)?;
-        let db = self.0.connect()?;
-        let sha: String = db
+        self.0
+            .connect()?
             .query_row(
-                "SELECT sha FROM scientific_datasets WHERE project=?1 AND name=?2 AND version=?3",
+                &format!("{ENTRIES} WHERE d.project=?1 AND d.name=?2 AND d.version=?3"),
                 params![project, dataset, version],
-                |r| r.get(0),
+                entry,
             )
+            .map_err(sql_error)
+    }
+
+    /// Registered editions only, including those created before format metadata was recorded.
+    pub fn list(&self, project: &str) -> Result<Vec<DatasetEntry>> {
+        validate_id(project)?;
+        let db = self.0.connect()?;
+        let mut stmt = db
+            .prepare(&format!(
+                "{ENTRIES} WHERE d.project=?1 ORDER BY d.name,d.version DESC"
+            ))
             .map_err(sql_error)?;
-        Ok(DatasetEntry {
-            dataset_id: dataset.into(),
-            version,
-            blob: blob_metadata(&db, project, &sha)?,
-        })
+        let rows = stmt.query_map([project], entry).map_err(sql_error)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(sql_error)
     }
 }

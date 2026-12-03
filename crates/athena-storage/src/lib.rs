@@ -24,7 +24,7 @@ pub mod signal_tile;
 
 pub use blob_store::{BlobRef, ScientificBlobStore, StoreQuota};
 pub use bots::{BotDelivery, BotDispatch, BotDraft, BotProfile, BotRole, BotRunReceipt, BotTask};
-pub use dataset_registry::{DatasetEntry, DatasetRegistry};
+pub use dataset_registry::{DatasetEntry, DatasetFormat, DatasetRegistry};
 pub use desktop::{BoundModel, DesktopStore, Project, Selection, Session};
 
 use athena_core::{EngineError, Event, Message, Role};

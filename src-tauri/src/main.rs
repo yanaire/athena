@@ -205,6 +205,7 @@ fn main() -> Result<()> {
             native::browser::native_browser_acquire_pdf,
             native::blobs::native_blob_import_stream,
             native::blobs::native_blob_register_dataset,
+            native::blobs::native_blob_list,
             native::blobs::native_blob_metadata,
             native::blobs::native_blob_read_range,
             native::blobs::native_blob_signal_viewport,

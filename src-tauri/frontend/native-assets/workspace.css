@@ -7638,6 +7638,9 @@ html[data-athena-theme="dark"] body {
   border: 1px solid var(--ac-line); border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere;
 }
 #athena-codex .ac-native-edition-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+#athena-codex .ac-native-dataset-fields { display: grid; gap: 8px; margin-block: 12px; min-width: 0; }
+#athena-codex .ac-native-dataset-fields label { display: grid; gap: 4px; }
+#athena-codex .ac-native-dataset-fields label[hidden] { display: none; }
 #athena-codex .ac-native-edition-preview { margin-top: 14px; }
 #athena-codex .ac-native-edition-preview pre { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #athena-codex .ac-native-edition-outcome { display: grid; gap: 3px; margin: 12px 0; }

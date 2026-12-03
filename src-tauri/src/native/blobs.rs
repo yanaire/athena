@@ -2,11 +2,11 @@
 use super::{host, unavailable, NativeHost, Result};
 use athena_core::EngineError;
 use athena_storage::{
-    nifti_brick::{BrickVolume, Slice},
-    nifti_mip::{overview_4x, slab_mip, Axis},
+    nifti_brick::{BrickVolume, Header, Slice},
+    nifti_mip::{overview_4x, slab_mip, Axis, OVERVIEW_FACTOR},
     nifti_mpr::{oblique_mpr, ObliquePlane},
     signal_tile::{self, Bucket, PositionedViewport, SampleFormat},
-    BlobRef, DatasetEntry, DesktopStore, ScientificBlobStore, StoreQuota,
+    BlobRef, DatasetEntry, DatasetFormat, DesktopStore, ScientificBlobStore, StoreQuota,
 };
 use serde::Serialize;
 use std::{
@@ -191,6 +191,19 @@ fn open_picked_file(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+fn picked_media_type(path: &Path) -> &'static str {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    if name.ends_with(".nii") || name.ends_with(".nii.gz") {
+        "application/x-nifti"
+    } else if name.ends_with(".csv") {
+        "text/csv"
+    } else if name.ends_with(".edf") {
+        "application/edf"
+    } else {
+        "application/octet-stream"
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn native_blob_import_stream(
     app: AppHandle,
@@ -216,21 +229,11 @@ pub(crate) async fn native_blob_import_stream(
     };
     let path = file.into_path().map_err(|_| invalid())?;
     scoped(app, project_id, move |scope| {
-        let media = match path
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("csv") => "text/csv",
-            Some("edf") => "application/edf",
-            _ => "application/octet-stream",
-        };
         scope
             .store
             .import(
                 scope.project,
-                media,
+                picked_media_type(&path),
                 open_picked_file(&path)?,
                 &operation.cancelled,
             )
@@ -245,14 +248,20 @@ pub(crate) async fn native_blob_register_dataset(
     project_id: String,
     dataset_id: String,
     sha256: String,
+    format: Option<DatasetFormat>,
 ) -> Result<DatasetEntry> {
     scoped(app, project_id, move |scope| {
         scope
             .store
             .registry()
-            .register(scope.project, &dataset_id, &sha256)
+            .register_with_format(scope.project, &dataset_id, &sha256, format)
     })
     .await
+}
+
+#[tauri::command]
+pub(crate) async fn native_blob_list(app: AppHandle, project_id: String) -> Result<Vec<DatasetEntry>> {
+    scoped(app, project_id, |scope| scope.store.registry().list(scope.project)).await
 }
 
 #[tauri::command]
@@ -505,6 +514,7 @@ pub(crate) struct NiftiSlice {
     dims: [usize; 3],
     width: usize,
     height: usize,
+    spacing: [f32; 2],
     min: Option<f32>,
     max: Option<f32>,
     bricks_read: usize,
@@ -519,6 +529,12 @@ fn nifti_axis(axis: &str) -> Result<Axis> {
         "sagittal" => Ok(Axis::Sagittal),
         _ => Err(invalid()),
     }
+}
+
+fn plane_spacing(header: &Header, axis: Axis) -> [f32; 2] {
+    let [col, row, _] = axis.plane();
+    let ras = header.ras_spacing();
+    [ras[col], ras[row]]
 }
 
 fn open_nifti_volume(scope: &ProjectBlobs<'_>, sha256: &str) -> Result<(BrickVolume, String)> {
@@ -544,6 +560,7 @@ fn open_nifti_volume(scope: &ProjectBlobs<'_>, sha256: &str) -> Result<(BrickVol
 fn indexed_nifti_plane(
     position: NiftiPosition,
     dims: [usize; 3],
+    spacing: [f32; 2],
     manifest_sha256: String,
     bricks_read: usize,
     plane: Slice,
@@ -553,6 +570,7 @@ fn indexed_nifti_plane(
         dims,
         width: plane.width,
         height: plane.height,
+        spacing,
         min: plane.range.map(|r| r[0]),
         max: plane.range.map(|r| r[1]),
         bricks_read,
@@ -578,6 +596,7 @@ fn nifti_slice(
     Ok(indexed_nifti_plane(
         NiftiPosition::Slice { axis, index },
         dims,
+        plane_spacing(volume.header(), plane_axis),
         manifest_sha256,
         plane.bricks_read,
         plane,
@@ -625,6 +644,7 @@ fn nifti_mip_for_project(
         dims,
         width: mip.width,
         height: mip.height,
+        spacing: plane_spacing(volume.header(), plane_axis),
         min: mip.finite_min,
         max: mip.finite_max,
         bricks_read: mip.bricks_read,
@@ -654,17 +674,12 @@ fn nifti_overview_for_project(
     axis: String,
     index: u32,
 ) -> Result<NiftiSlice> {
-    const FACTOR: usize = 4;
     let plane_axis = nifti_axis(&axis)?;
     let (volume, manifest_sha256) = open_nifti_volume(scope, sha256)?;
     let source_dims = volume.header().ras_dims();
-    let fixed = match plane_axis {
-        Axis::Axial => 2,
-        Axis::Coronal => 1,
-        Axis::Sagittal => 0,
-    };
+    let [_, _, fixed] = plane_axis.plane();
     // Reject an invalid coarse index before pooling the whole source.
-    if index as usize >= source_dims[fixed].div_ceil(FACTOR) {
+    if index as usize >= source_dims[fixed].div_ceil(OVERVIEW_FACTOR) {
         return Err(invalid());
     }
     let overview = overview_4x(&volume)?;
@@ -674,9 +689,10 @@ fn nifti_overview_for_project(
             axis,
             index,
             source_dims,
-            factor: FACTOR,
+            factor: OVERVIEW_FACTOR,
         },
         overview.dims,
+        plane_spacing(volume.header(), plane_axis).map(|s| s * OVERVIEW_FACTOR as f32),
         manifest_sha256,
         overview.bricks_read,
         plane,
@@ -718,6 +734,7 @@ fn nifti_mpr_for_project(
         dims: volume.header().ras_dims(),
         width: mpr.width,
         height: mpr.height,
+        spacing: mpr.spacing,
         min: mpr.finite_min,
         max: mpr.finite_max,
         bricks_read: mpr.bricks_read,
@@ -782,6 +799,36 @@ mod tests {
     }
 
     #[test]
+    fn list_registered_editions_and_recording_formats_only_in_the_selected_project() {
+        let (_dir, native, state, sha) = fixture(&[0; 24]);
+        let format = DatasetFormat::Signal {
+            modality: "EEG".into(), sampling_hz: 128.5, channels: vec!["F3".into(), "F4".into()],
+        };
+        let editions = in_project(&native, &state, "study", |scope| {
+            let registry = scope.store.registry();
+            assert!(registry.list(scope.project)?.is_empty()); // An unregistered import.
+            let old = registry.register(scope.project, "recording", &sha)?;
+            let invalid_format = DatasetFormat::Signal {
+                modality: "EEG".into(), sampling_hz: 128., channels: vec!["F3".into(); 2],
+            };
+            assert!(registry.register_with_format(scope.project, "recording", &sha, Some(invalid_format)).is_err());
+            let new = registry.register_with_format(scope.project, "recording", &sha, Some(format.clone()))?;
+            assert_eq!(new.version, 2);
+            assert_eq!(new.format, Some(format));
+            assert_eq!(registry.get(scope.project, "recording", 2)?, new);
+            Ok(vec![new, old])
+        }).unwrap();
+        let list = |scope: &ProjectBlobs<'_>| scope.store.registry().list(scope.project);
+        assert_eq!(in_project(&native, &BlobState::default(), "study", list).unwrap(), editions);
+        native.store.select_project("other").unwrap();
+        assert!(in_project(&native, &state, "other", list).unwrap().is_empty());
+        assert_eq!(in_project(&native, &state, "study", list).unwrap_err().code, "blob_project_changed");
+        assert_eq!(picked_media_type(Path::new("scan.NII.GZ")), "application/x-nifti");
+        assert_eq!(picked_media_type(Path::new("scan.nii")), "application/x-nifti");
+        assert_eq!(picked_media_type(Path::new("values.CSV")), "text/csv");
+    }
+
+    #[test]
     fn signal_viewport_preserves_exact_spikes_and_project_scope() {
         let mut samples = vec![[0f32, 1.0]; 1024];
         samples[0][0] = 300.; // Outside the clipped request.
@@ -826,10 +873,10 @@ mod tests {
         );
     }
 
-    fn nifti_fixture(
+    fn nifti_bytes(
         [nx, ny, nz]: [i16; 3],
         voxels: impl IntoIterator<Item = i16>,
-    ) -> (tempfile::TempDir, Arc<NativeHost>, BlobState, String) {
+    ) -> Vec<u8> {
         let mut bytes = vec![0; 352];
         bytes[..4].copy_from_slice(&348i32.to_le_bytes());
         for (offset, v) in [(40, 3), (42, nx), (44, ny), (46, nz), (70, 4), (72, 16)] {
@@ -841,7 +888,37 @@ mod tests {
         bytes[108..112].copy_from_slice(&352f32.to_le_bytes());
         bytes[344..348].copy_from_slice(b"n+1\0");
         bytes.extend(voxels.into_iter().flat_map(i16::to_le_bytes));
-        fixture(&bytes)
+        bytes
+    }
+
+    fn nifti_fixture(
+        dims: [i16; 3], voxels: impl IntoIterator<Item = i16>,
+    ) -> (tempfile::TempDir, Arc<NativeHost>, BlobState, String) {
+        fixture(&nifti_bytes(dims, voxels))
+    }
+
+    #[test]
+    fn anisotropic_spacing_follows_ras_columns_rows_pooling_and_oblique_steps() {
+        let mut bytes = nifti_bytes([6, 7, 5], 0..210);
+        bytes[254..256].copy_from_slice(&1i16.to_le_bytes());
+        // Storage axes increase toward S, L, A. In RAS order the spacings are 1, 2, 4.
+        for (at, value) in [(80, 4f32), (84, 1.), (88, 2.), (312, 4.), (284, -1.), (304, 2.)] {
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let (_dir, native, state, sha) = fixture(&bytes);
+        in_project(&native, &state, "study", |scope| {
+            for (axis, expected) in [("axial", [1., 2.]), ("coronal", [1., 4.]), ("sagittal", [2., 4.])] {
+                assert_eq!(nifti_slice(scope, &sha, axis.into(), 0)?.spacing, expected);
+                assert_eq!(nifti_mip_for_project(scope, &sha, axis.into(), 0, 2)?.spacing, expected);
+                assert_eq!(nifti_overview_for_project(scope, &sha, axis.into(), 0)?.spacing, expected.map(|s| 4. * s));
+            }
+            let plane = ObliquePlane { origin: [2.; 3], u_axis: [2., 0., 2.], v_axis: [0., -3., 0.],
+                width: 3, height: 3, step: 0.5 };
+            let [col, row] = nifti_mpr_for_project(scope, &sha, plane)?.spacing;
+            assert!((col - 0.5 * (17f32 / 2.).sqrt()).abs() < 1e-6);
+            assert_eq!(row, 1.);
+            Ok(())
+        }).unwrap();
     }
 
     fn assert_nifti_project_scope(
@@ -890,6 +967,7 @@ mod tests {
             })
             .unwrap();
             assert_eq!(slice.dims, [2, 3, 4]);
+            assert_eq!(slice.spacing, [1., 1.]);
             assert_eq!((slice.width, slice.height), (width, height));
             assert_eq!(slice.values, values);
             assert_eq!(
@@ -925,6 +1003,7 @@ mod tests {
             serde_json::to_value(mip).unwrap(),
             serde_json::json!({
                 "axis": "axial", "start": 1, "thickness": 2, "dims": [2, 2, 4],
+                "spacing": [1.0, 1.0],
                 "width": 2, "height": 2, "min": -4.0, "max": 12.0, "bricks_read": 1,
                 "manifest_sha256": slice.manifest_sha256, "values": [-3.0, 7.0, -4.0, 12.0]
             })
@@ -959,6 +1038,7 @@ mod tests {
             serde_json::json!({
                 "axis": "sagittal", "index": 8, "dims": [9, 2, 3], "source_dims": [33, 5, 9],
                 "factor": 4, "width": 2, "height": 3, "min": 626.0, "max": 1484.0,
+                "spacing": [4.0, 4.0],
                 "bricks_read": 2, "manifest_sha256": slice.manifest_sha256,
                 "values": [626.0, 659.0, 1286.0, 1319.0, 1451.0, 1484.0]
             })
@@ -995,6 +1075,7 @@ mod tests {
             serde_json::json!({
                 "mode": "oblique", "origin": plane.origin, "u_axis": plane.u_axis,
                 "v_axis": plane.v_axis, "step": 0.375, "dims": [2, 2, 2],
+                "spacing": [0.375, 0.375],
                 "width": 2, "height": 2, "min": 3.125, "max": 15.125, "bricks_read": 1,
                 "manifest_sha256": slice.manifest_sha256, "values": [3.125, 11.8125, 3.9375, 15.125]
             })

@@ -11,11 +11,11 @@
   const citationStatuses = new Map([['metadata_match', 'Metadata match'], ['partial_metadata_match', 'Partial metadata match'],
     ['metadata_difference', 'Metadata differences'], ['not_found_at_crossref', 'DOI not found at Crossref']]);
   const citationStatus = key => citationStatuses.get(key);
-  function mount(host, { invoke, failure, onBrowse, onMeasurements, onCommitted, onEntriesLoaded, onOpenSurfaceTab, onAskBot, onRerun, onEngineeringSubmit, surfaceStore, getContext = () => ({}) }) {
+  function mount(host, { invoke, invokeBlob, sendToBot, failure, onBrowse, onMeasurements, onCommitted, onEntriesLoaded, onOpenSurfaceTab, onAskBot, onRerun, onEngineeringSubmit, surfaceStore, getContext = () => ({}) }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
     let active = false, state = null;
-    let pdfView, activeSurfaceHandle = null;
+    let pdfView, datasets, activeSurfaceHandle = null;
     function clearSurface() {
       if (!activeSurfaceHandle) return;
       try { activeSurfaceHandle.destroy(); } catch (_) { /* ignore */ }
@@ -86,6 +86,159 @@
     const editionKey = edition => edition.name + '@' + edition.version;
     const editionArgs = edition => ({ projectId: edition.project, name: edition.name, version: edition.version, sha256: edition.sha256 });
     const editionTitle = edition => edition.name + ' · v' + edition.version;
+
+    function mountDatasets(scope) {
+      const { projectId, sessionId } = scope, C = window.AthenaSurfaceContract;
+      const node = element('section'), heading = element('header', null, 'art-inspector-head');
+      const rows = element('ul', null, 'ac-native-edition-list'), editor = element('div'), detail = element('div');
+      const listStatus = element('p', '', 'art-mini-meta'), status = element('p', '', 'art-mini-meta');
+      listStatus.setAttribute('role', 'status');
+      status.setAttribute('role', 'status');
+      let closed = false, listRequest = 0, handle, selected;
+      const current = () => {
+        const context = getContext();
+        return !closed && active && state === scope && context.projectId === projectId && (context.sessionId || null) === sessionId;
+      };
+      const detectedFormat = blob => ({ 'text/csv': 'csv', 'application/x-nifti': 'nifti' })[blob.media_type];
+      const viewers = { csv: 'large_csv', signal: 'biomedical_signal', nifti: 'nifti_2d' };
+      const artifact = (entry, format) => C.createArtifactRef(entry, projectId, viewers[format.kind],
+        format.kind === 'signal' ? { ...format, encoding: 'float32le-interleaved' } : null);
+
+      function openDataset(ref) {
+        if (!current()) return;
+        handle?.destroy();
+        selected = ref;
+        const getProjectId = () => current() && selected === ref ? projectId : null;
+        const forward = sessionId && sendToBot ? (pin, selection) => {
+          if (getProjectId() && pin === ref) sendToBot(ref, selection);
+        } : null;
+        const host = element('div', null, 'ac-native-surface-detail');
+        detail.replaceChildren(element('h3', ref.name + ' · v' + ref.version), host);
+        const options = { artifactRef: ref, view: 'results', getProjectId, invoke: invokeBlob,
+          store: surfaceStore, usePyramid: true, onAskBot: forward, onRerun: forward };
+        if (ref.viewer === 'large_csv') handle = window.AthenaCsvViewer.mount(host, options);
+        else if (ref.viewer === 'biomedical_signal') handle = window.AthenaSignalViewer.mount(host, options);
+        else if (ref.viewer === 'nifti_2d') handle = window.AthenaNiftiViewer.mount(host, options);
+      }
+
+      // A raw recording has no channel order or clock in its bytes. Collect them
+      // once for the edition. Older untyped entries can also be opened explicitly.
+      function configure(blob, existing) {
+        const fields = element('fieldset', null, 'ac-native-dataset-fields');
+        fields.append(element('legend', existing ? 'Open ' + existing.dataset_id : 'Register dataset'));
+        function field(label, input) {
+          const wrapper = element('label', label);
+          wrapper.append(input);
+          fields.append(wrapper);
+          return wrapper;
+        }
+        const name = element('input');
+        name.maxLength = 128;
+        name.value = existing?.dataset_id || '';
+        if (!existing) field('Dataset ID (letters, digits, - or _)', name);
+        const format = element('select');
+        const formats = [['', 'Choose format'], ['csv', 'CSV'], ['nifti', 'NIfTI (.nii or .nii.gz)'],
+          ...['EMG', 'ECG', 'EEG', 'EDA'].map(m => [m, m + ' · interleaved Float32 LE'])];
+        for (const [value, label] of formats) {
+          const option = element('option', label);
+          option.value = value;
+          format.append(option);
+          if (value === (detectedFormat(blob) || '')) option.selected = true;
+        }
+        field('File format', format);
+        const rate = element('input'), channels = element('input');
+        rate.type = 'number'; rate.min = '0'; rate.step = 'any';
+        const rateLabel = field('Sampling rate (Hz)', rate);
+        const channelsLabel = field('Channel names in file order (comma separated)', channels);
+        function showSignalFields() {
+          rateLabel.hidden = channelsLabel.hidden = !['EMG', 'ECG', 'EEG', 'EDA'].includes(format.value);
+        }
+        format.onchange = showSignalFields;
+        showSignalFields();
+        const confirm = control(existing ? 'Open dataset' : 'Register and open', 'confirm-dataset', async () => {
+          if (!current() || !editor.contains(fields) || fields.disabled) return;
+          fields.disabled = true;
+          status.textContent = '';
+          try {
+            const datasetId = name.value.trim();
+            if (!/^[A-Za-z0-9_-]{1,128}$/.test(datasetId)) throw new Error('Enter a dataset ID using letters, digits, - or _.');
+            if (!format.value) throw new Error('Choose the dataset format.');
+            const descriptor = rateLabel.hidden ? { kind: format.value } : { kind: 'signal', modality: format.value,
+              samplingHz: Number(rate.value), channels: channels.value.split(',').map(c => c.trim()) };
+            let ref = artifact(existing || { dataset_id: datasetId, version: 1, blob }, descriptor);
+            if (!existing) {
+              const entry = await invokeBlob('native_blob_register_dataset', { projectId, datasetId, sha256: blob.sha256, format: descriptor });
+              if (!current() || !editor.contains(fields)) return;
+              ref = artifact(entry, entry.format);
+              if (ref.artifactId !== datasetId || ref.sha256 !== blob.sha256) throw new Error('Invalid registered dataset.');
+              void refresh();
+            }
+            editor.replaceChildren();
+            openDataset(ref);
+          } catch (error) {
+            if (current() && editor.contains(fields)) status.textContent = failure(error);
+          } finally {
+            fields.disabled = false;
+          }
+        });
+        fields.append(confirm, control('Cancel', 'cancel-dataset', () => { editor.replaceChildren(); status.textContent = ''; }));
+        editor.replaceChildren(fields);
+        (existing ? format : name).focus();
+      }
+
+      async function refresh() {
+        if (!current()) return;
+        const request = ++listRequest;
+        listStatus.textContent = 'Loading datasets…';
+        try {
+          const entries = await invokeBlob('native_blob_list', { projectId });
+          if (!current() || request !== listRequest) return;
+          const items = entries.map(entry => {
+            const blob = C.createBlobRef(entry.blob, projectId);
+            if (!/^[A-Za-z0-9_-]{1,128}$/.test(entry.dataset_id) || typeof entry.dataset_id !== 'string'
+                || !Number.isSafeInteger(entry.version) || entry.version < 1) throw new Error('Invalid dataset edition.');
+            const kind = detectedFormat(blob);
+            const format = entry.format || (kind && { kind });
+            const ref = format ? artifact(entry, format) : null;
+            const item = element('li'), title = entry.dataset_id + ' · v' + entry.version;
+            item.append(control(title, 'dataset:' + title, () => {
+              if (!current()) return;
+              editor.replaceChildren();
+              status.textContent = '';
+              if (ref) openDataset(ref); else configure(blob, entry);
+            }), element('span', ' · ' + (format?.modality || format?.kind || blob.media_type) + ' · ' + blob.size_bytes + ' bytes', 'art-mini-meta'));
+            return item;
+          });
+          rows.replaceChildren(...items);
+          listStatus.textContent = items.length ? '' : 'No registered datasets in this project.';
+        } catch (error) {
+          if (current() && request === listRequest) { rows.replaceChildren(); listStatus.textContent = failure(error); }
+        }
+      }
+
+      const pick = control('Import dataset…', 'import-dataset', async () => {
+        if (!current() || pick.disabled) return;
+        pick.disabled = true;
+        status.textContent = 'Importing dataset…';
+        editor.replaceChildren();
+        try {
+          const blob = await invokeBlob('native_blob_import_stream', { projectId, operationId: crypto.randomUUID() });
+          if (!current()) return;
+          status.textContent = '';
+          if (blob != null) configure(C.createBlobRef(blob, projectId));
+        } catch (error) {
+          if (current()) status.textContent = failure(error);
+        } finally {
+          pick.disabled = false;
+        }
+      });
+      heading.append(element('h2', 'Scientific Datasets'));
+      const actions = element('div', null, 'ac-native-edition-actions');
+      actions.append(pick, control('Refresh datasets', 'refresh-datasets', refresh));
+      node.append(heading, actions, editor, status, listStatus, rows, detail);
+      void refresh();
+      return { node, destroy() { closed = true; handle?.destroy(); node.remove(); } };
+    }
 
     function researchSummary(preview) {
       const { receipt, text, truncated } = preview;
@@ -245,7 +398,7 @@
       const header = element('header', null, 'art-inspector-head');
       header.append(element('h2', 'Published artifacts'));
       if (state.projectId && state.enabled) header.append(control('Refresh', 'refresh', () => void list(null, []), state.loading));
-      const body = [header];
+      const body = datasets ? [datasets.node, header] : [header];
       if (!state.enabled) body.push(element('p', 'Published artifacts are unavailable on this host.', 'art-empty-note'));
       else if (!state.projectId) body.push(element('p', 'Select a project to view its published artifacts.', 'art-empty-note'));
       else if (!state.entries.length && !state.error) body.push(element('p', state.loading ? 'Loading published artifacts…' : 'No published artifacts in this project.', 'art-empty-note'));
@@ -465,8 +618,12 @@
           clearPdf();
           clearSurface();
           state = { projectId, sessionId, enabled, boardEnabled, browserEnabled, measurementEnabled, entries: [], executions: [], next: null, after: null, previous: [], readRequest: 0, error: '', message: '' };
-          if (enabled && projectId) { void list(null, []); return; }
         }
+        if (changed || !wasActive) {
+          datasets?.destroy();
+          datasets = projectId && invokeBlob ? mountDatasets(state) : null;
+        }
+        if (changed && enabled && projectId) { void list(null, []); return; }
         if (changed || !wasActive || !container.firstElementChild) render();
       },
       openEdition(edition) {
@@ -479,6 +636,8 @@
       getExecutions: () => state?.executions || [],
       hide() {
         active = false;
+        datasets?.destroy();
+        datasets = null;
         clearPdf();
         clearSurface();
         state?.actions?.querySelector('dialog[open]')?.close();

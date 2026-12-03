@@ -317,6 +317,14 @@
 
   const results = window.AthenaNativeResults.mount(q('#ac-workbench-slot'), {
     invoke, failure, onBrowse: edition => openBrowser(null, edition), onMeasurements: openMeasurementSchedules,
+    invokeBlob: (command, args) => tauri.core.invoke(command, args),
+    sendToBot(ref, selection) {
+      if (changing || !binding || binding.archive || binding.projectId !== ref.projectId || project?.id !== ref.projectId) return;
+      const context = window.AthenaSurfaceContract.buildStructuredSelectionContext(ref, selection);
+      composer.setValue('Analyze the selection from ' + ref.name + ' · v' + ref.version + '.\n' + JSON.stringify(context));
+      if (root.dataset.panelLayout === 'overlay') closePanel();
+      composer.focus();
+    },
     getContext, onCommitted: refreshWorkflow, surfaceStore,
     onEntriesLoaded() {
       if (binding?.sessionId && surfaceWorkspace) {

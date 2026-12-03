@@ -10,10 +10,15 @@
 
   // Sample a bounded preview while preserving the plane's aspect ratio. Each
   // grayscale level uses a single SVG path, even for multi-megapixel slices.
-  function draw(svg, { width, height, min, max, values }) {
+  function draw(svg, { width, height, spacing, min, max, values }) {
     const scale = Math.min(1, 192 / Math.max(width, height));
     const cols = Math.max(1, Math.round(width * scale)), rows = Math.max(1, Math.round(height * scale));
-    svg.setAttribute('viewBox', '0 0 ' + cols + ' ' + rows);
+    const [sx, sy] = Array.isArray(spacing) && spacing.length === 2 && spacing.every(s => Number.isFinite(s) && s > 0)
+      ? spacing : [1, 1];
+    const physW = width * sx, physH = height * sy;
+    svg.setAttribute('viewBox', '0 0 ' + physW + ' ' + physH);
+    const pixels = document.createElementNS(ns, 'g');
+    pixels.setAttribute('transform', 'scale(' + physW / cols + ' ' + physH / rows + ')');
     const paths = new Map();
     for (let y = 0; y < rows; y++) {
       const row = Math.floor((y + 0.5) * height / rows) * width;
@@ -28,8 +33,9 @@
       const path = document.createElementNS(ns, 'path');
       path.setAttribute('fill', 'rgb(' + [shade, shade, shade].join(',') + ')');
       path.setAttribute('d', d);
-      svg.append(path);
+      pixels.append(path);
     }
+    svg.append(pixels);
   }
 
   function select(choices) {

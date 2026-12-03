@@ -383,6 +383,7 @@
     return Object.freeze({
       projectId: String(pubRef?.projectId || 'default'),
       ...(pubRef?.kind === 'artifact_ref' ? { blobRef: pubRef.blobRef, datasetId: pubRef.artifactId, signal: pubRef.signal } : {}),
+      ...(pubRef?.viewer === 'nifti_2d' ? { niftiPlane: { ...selection } } : {}),
       artifactName: String(pubRef?.name || 'artifact'),
       artifactVersion: Number.isSafeInteger(versionNum) && versionNum > 0 ? versionNum : 1,
       artifactSha256: validSha256(pubRef?.sha256) ? pubRef.sha256 : null,

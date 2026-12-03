@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::File,
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -194,11 +194,19 @@ impl Header {
 
     /// Dimensions in the RAS axis order used by the orthogonal slice APIs.
     pub fn ras_dims(&self) -> [usize; 3] {
-        let mut dims = [0; 3];
-        for (i, axis) in self.axes.iter().enumerate() {
-            dims[*axis] = self.dims[i];
-        }
-        dims
+        self.storage_axes([0, 1, 2]).map(|i| self.dims[i])
+    }
+
+    /// Physical voxel sizes in the same RAS order as `ras_dims`.
+    pub fn ras_spacing(&self) -> [f32; 3] {
+        self.storage_axes([0, 1, 2]).map(|i| {
+            let s = self.spacing[i];
+            if s.is_finite() && s > 0. {
+                s
+            } else {
+                1.
+            }
+        })
     }
 
     pub(crate) fn storage_axes(&self, world: [usize; 3]) -> [usize; 3] {
@@ -437,20 +445,17 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(h: &Header, size: u64) -> Result<Self> {
+    fn new(h: &Header) -> Result<Self> {
         let [x, y, z] = h.dims;
         let elem = h.datatype.bytes();
         let grid = h.dims.map(|d| d.div_ceil(EDGE));
         // NIfTI-1 dimensions are positive i16s. Check products in u64 before
         // converting to native allocation sizes, including on 32-bit targets.
-        if h.required_len() > size
-            || grid.map(|n| n as u64).iter().product::<u64>() > MAX_BRICKS as u64
+        if grid.map(|n| n as u64).iter().product::<u64>() > MAX_BRICKS as u64
             || x as u64 * y as u64 * z.min(EDGE) as u64 * elem as u64 > MAX_SLAB_BYTES as u64
             || (x * y).max(x * z).max(y * z) > MAX_PLANE_PIXELS
         {
-            return Err(invalid(
-                "Truncated volume or brick, slab or plane limit exceeded.",
-            ));
+            return Err(invalid("Brick, slab or plane limit exceeded."));
         }
         Ok(Self {
             dims: h.dims,
@@ -588,13 +593,28 @@ pub fn build_with_helper(
     dir: &Path,
     windows_acl_helper: Option<&Path>,
 ) -> Result<BrickRef> {
-    let mut reader = store.open_reader(project, source)?;
+    let mut source_reader = store.open_reader(project, source)?;
+    let mut input = BufReader::new(&mut source_reader);
+    let gzip = input
+        .fill_buf()
+        .map_err(io_error)?
+        .starts_with(&[0x1f, 0x8b]);
+    let mut decoder;
+    let reader: &mut dyn Read = if gzip {
+        decoder = flate2::bufread::MultiGzDecoder::new(input);
+        &mut decoder
+    } else {
+        &mut input
+    };
     let mut raw = [0; 348];
     reader.read_exact(&mut raw).map_err(io_error)?;
     let h = Header::parse(&raw)?;
-    let layout = Layout::new(&h, source.size_bytes)?;
+    if !gzip && h.required_len() > source.size_bytes {
+        return Err(invalid("Truncated volume."));
+    }
+    let layout = Layout::new(&h)?;
     let skip = h.voxel_offset - raw.len() as u64;
-    if io::copy(&mut (&mut reader).take(skip), &mut io::sink()).map_err(io_error)? != skip {
+    if io::copy(&mut reader.take(skip), &mut io::sink()).map_err(io_error)? != skip {
         return Err(invalid("Truncated NIfTI voxel offset."));
     }
 
@@ -625,7 +645,12 @@ pub fn build_with_helper(
             }
         }
     }
-    reader.finish()?;
+    // Read through the gzip trailer (including its CRC) before publishing a
+    // companion pinned to the SHA-256 of the original, possibly compressed file.
+    if gzip {
+        io::copy(reader, &mut io::sink()).map_err(io_error)?;
+    }
+    source_reader.finish()?;
     stage
         .rewind()
         .and_then(|_| stage.write_all(&manifest))
@@ -772,7 +797,7 @@ impl BrickVolume {
             return Err(integrity());
         }
         let header = Header::parse(raw)?;
-        let layout = Layout::new(&header, source.size_bytes)?;
+        let layout = Layout::new(&header)?;
         let mut table = vec![0; layout.count() * ENTRY_LEN];
         file.read_exact(&mut table).map_err(io_error)?;
         if Sha256::new()

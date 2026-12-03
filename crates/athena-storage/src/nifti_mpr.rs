@@ -28,6 +28,8 @@ pub struct ObliquePlane {
 pub struct MprSlice {
     pub width: usize,
     pub height: usize,
+    /// Physical distance between adjacent column and row sample centers.
+    pub spacing: [f32; 2],
     /// Row-major calibrated intensities. Invalid samples are NaN.
     pub values: Vec<f32>,
     pub finite_min: Option<f32>,
@@ -64,6 +66,7 @@ struct AxisCell {
 
 struct Raster {
     width: usize,
+    spacing: [f32; 2],
     half_width: f64,
     column: [f64; 3],
     rows: Vec<[f64; 3]>,
@@ -102,6 +105,15 @@ impl Raster {
             p
         };
         let step = f64::from(plane.step);
+        let ras_spacing = h.ras_spacing().map(f64::from);
+        let spacing = [u, v].map(|dir| {
+            let sum = dir
+                .into_iter()
+                .zip(ras_spacing)
+                .map(|(d, s)| (d * s).powi(2))
+                .sum::<f64>();
+            (sum.sqrt() * step) as f32
+        });
         let origin = storage_order(plane.origin.map(f64::from));
         let column = storage_order(u.map(|x| x * step));
         let down = storage_order(v.map(|x| x * step));
@@ -124,6 +136,7 @@ impl Raster {
         });
         Ok(Self {
             width: plane.width,
+            spacing,
             half_width: (plane.width - 1) as f64 * 0.5,
             column,
             rows,
@@ -321,6 +334,7 @@ pub fn oblique_mpr(volume: &BrickVolume, plane: &ObliquePlane) -> Result<MprSlic
     Ok(MprSlice {
         width: plane.width,
         height: plane.height,
+        spacing: raster.spacing,
         values,
         finite_min: (lo <= hi).then_some(lo),
         finite_max: (lo <= hi).then_some(hi),
