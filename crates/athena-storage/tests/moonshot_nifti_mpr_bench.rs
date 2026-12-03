@@ -32,11 +32,11 @@ fn rejects_invalid_planes() {
     let mut bytes = header([1; 3], Datatype::I16, true).to_vec();
     bytes.extend(7_i16.to_le_bytes());
     let source = f.import(PROJECT, &bytes);
-    let mut volume = f.open(&source, &f.build(&source));
+    let volume = f.open(&source, &f.build(&source));
     let p = pixel_at([0.; 3]);
-    let mut reject = |plane| {
+    let reject = |plane| {
         assert_eq!(
-            oblique_mpr(&mut volume, &plane).unwrap_err().code,
+            oblique_mpr(&volume, &plane).unwrap_err().code,
             "invalid_nifti",
             "{plane:?}"
         );
@@ -76,9 +76,9 @@ fn authenticates_only_bricks_in_the_interpolation_stencil() {
         }
     }
     let source = f.import(PROJECT, &bytes);
-    let mut volume = f.open(&source, &f.build(&source));
-    let sample = |volume: &mut BrickVolume, z| oblique_mpr(volume, &pixel_at([0., 0., z]));
-    let clean = sample(&mut volume, 31.5).unwrap();
+    let volume = f.open(&source, &f.build(&source));
+    let sample = |z| oblique_mpr(&volume, &pixel_at([0., 0., z]));
+    let clean = sample(31.5).unwrap();
     assert_eq!(clean.bricks_read, 2);
     assert_eq!(
         clean.values,
@@ -95,12 +95,12 @@ fn authenticates_only_bricks_in_the_interpolation_stencil() {
     let mut payload = fs::read(&path).unwrap();
     *payload.last_mut().unwrap() ^= 1;
     fs::write(path, payload).unwrap();
-    let untouched = sample(&mut volume, 30.).unwrap();
+    let untouched = sample(30.).unwrap();
     assert_eq!(untouched.bricks_read, 1);
     assert_eq!(untouched.values, [storage_ramp([0, 0, 30])]);
     // At 31 the corrupted neighbor has zero weight but still belongs to the stencil.
     for z in [31., 31.5, 32.] {
-        assert_eq!(sample(&mut volume, z).unwrap_err().code, "brick_integrity");
+        assert_eq!(sample(z).unwrap_err().code, "brick_integrity");
     }
 }
 
@@ -131,7 +131,7 @@ fn exact_trilinear_on_permuted_flipped_scaled_big_endian_i16() {
         }
     }
     let source = f.import(PROJECT, &bytes);
-    let mut volume = f.open(&source, &f.build(&source));
+    let volume = f.open(&source, &f.build(&source));
     let expected = |r, a, s| (-1.5 * raw(34. - a, s, 36. - r) + 9.) as f32;
     // Each axis has length 3, so the pixel increments are exact multiples of 1/4.
     // The center interpolates corners from eight different bricks.
@@ -143,7 +143,7 @@ fn exact_trilinear_on_permuted_flipped_scaled_big_endian_i16() {
         height: 9,
         step: 0.75,
     };
-    let slice = oblique_mpr(&mut volume, &plane).unwrap();
+    let slice = oblique_mpr(&volume, &plane).unwrap();
     assert_eq!(
         (slice.width, slice.height, slice.values.len()),
         (13, 9, 117)
@@ -176,11 +176,11 @@ fn exact_trilinear_on_permuted_flipped_scaled_big_endian_i16() {
             p[axis] = edge;
             let [r, a, s] = p.map(f64::from);
             assert_eq!(
-                oblique_mpr(&mut volume, &pixel_at(p)).unwrap().values,
+                oblique_mpr(&volume, &pixel_at(p)).unwrap().values,
                 [expected(r, a, s)]
             );
             p[axis] += delta;
-            let slice = oblique_mpr(&mut volume, &pixel_at(p)).unwrap();
+            let slice = oblique_mpr(&volume, &pixel_at(p)).unwrap();
             assert!(slice.values[0].is_nan());
             assert_eq!((slice.finite_min, slice.finite_max), (None, None));
             assert_eq!((slice.bricks_read, slice.payload_bytes_read), (0, 0));
@@ -218,7 +218,7 @@ fn latency_ms(timings: &mut [Duration]) -> (f64, f64) {
     (percentile(50), percentile(95))
 }
 
-fn check_polynomial_planes(volume: &mut BrickVolume) {
+fn check_polynomial_planes(volume: &BrickVolume) {
     const PLANES: usize = 16;
     let mut timings = [Duration::ZERO; PLANES];
     let (mut bricks_read, mut payload_bytes_read) = (0, 0);
@@ -284,7 +284,7 @@ fn check_polynomial_planes(volume: &mut BrickVolume) {
     assert!(max_error <= 1e-4);
 }
 
-fn measure_central_plane(volume: &mut BrickVolume, fixture: &str) -> f64 {
+fn measure_central_plane(volume: &BrickVolume, fixture: &str) -> f64 {
     const SAMPLES: usize = 40;
     let plane = rotated_plane(45., 45., 45., 127.5);
     // Warm the filesystem cache once. Each timed call still reads and hashes every brick.
@@ -331,17 +331,17 @@ fn benchmark_64_mib() {
         };
         #[cfg(target_os = "linux")]
         let baseline = support::proc_kib("VmRSS:");
-        let mut volume =
+        let volume =
             BrickVolume::open(&store, PROJECT, &source, &root.join("bricks"), &receipt).unwrap();
         let limit_ms = match fixture.as_str() {
             "polynomial" => {
-                check_polynomial_planes(&mut volume);
+                check_polynomial_planes(&volume);
                 60.
             }
             "storage_ramp" => 15.,
             _ => panic!("unknown MPR benchmark fixture {fixture}"),
         };
-        let p95 = measure_central_plane(&mut volume, &fixture);
+        let p95 = measure_central_plane(&volume, &fixture);
         #[cfg(target_os = "linux")]
         {
             let peak = support::proc_kib("VmHWM:");

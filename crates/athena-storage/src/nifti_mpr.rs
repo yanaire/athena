@@ -275,7 +275,7 @@ fn decode(h: &Header, [nx, ny, nz]: [usize; 3], planes: BytePlanes<'_>, data: &m
 ///
 /// Each intersected payload (including the one-voxel halo) is authenticated
 /// once per call. Each worker holds a single padded brick and reusable I/O buffers.
-pub fn oblique_mpr(volume: &mut BrickVolume, plane: &ObliquePlane) -> Result<MprSlice> {
+pub fn oblique_mpr(volume: &BrickVolume, plane: &ObliquePlane) -> Result<MprSlice> {
     let raster = Raster::new(plane, volume.header())?;
     let mut sums = vec![f64::NAN; plane.width * plane.height];
     let work = raster.plan(&mut sums);

@@ -307,17 +307,24 @@ test('NIfTI slices track the axis and index, guard stale and foreign reads, and 
 
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 
-async function mountNiftiModes(t, { getProjectId = () => project, respond = plane => plane } = {}) {
+async function mountNiftiModes(t, { getProjectId = () => project, respond = plane => plane, sourceDims = [5, 9, 17] } = {}) {
   const { window, contract, host } = setup();
   const { entry, options } = fixture(contract, Buffer.alloc(400));
   entry.blob.media_type = 'application/x-nifti';
   const ref = contract.createArtifactRef(entry, project, 'nifti_2d');
-  const sourceDims = [5, 9, 17], overviewDims = [2, 3, 5], digest = 'b4'.repeat(32);
+  const overviewDims = sourceDims.map(d => Math.ceil(d / 4)), digest = 'b4'.repeat(32);
   const calls = [], reruns = [];
   const view = window.AthenaNiftiViewer.mount(host, {
     ...options, artifactRef: ref, getProjectId, onRerun: (...args) => reruns.push(args),
     invoke(command, args) {
       calls.push({ command, ...args });
+      if (command === 'native_blob_nifti_mpr') {
+        const { origin, uAxis, vAxis, width, height, step } = args;
+        const values = Array.from({ length: width * height }, (_, i) => i);
+        return respond({ mode: 'oblique', origin: Array.from(origin, Math.fround), u_axis: Array.from(uAxis, Math.fround),
+          v_axis: Array.from(vAxis, Math.fround), step, width, height, dims: sourceDims,
+          min: 0, max: values.at(-1), bricks_read: 2, manifest_sha256: digest, values });
+      }
       const { axis, index, start, thickness } = args;
       const overview = command === 'native_blob_nifti_overview';
       const dims = overview ? overviewDims : sourceDims;
@@ -428,6 +435,82 @@ test('NIfTI 4× Overview rejects stale and foreign reads and sends overview prov
   assert.equal(host.querySelector('svg path'), null);
   assert.equal(bot.disabled, true);
   await input(slider, 0);
+  bot.click();
+  assert.equal(calls.length, readsBeforeSwitch);
+  assert.equal(reruns.length, 1);
+});
+
+test('NIfTI Oblique MPR rotates a centered plane, rejects stale and foreign reads and sends oblique provenance', async t => {
+  let active = project, delay = false, finish;
+  const { host, ref, calls, reruns, sourceDims, digest, choose, input } = await mountNiftiModes(t, {
+    sourceDims: [4, 5, 6], getProjectId: () => active,
+    respond(plane) {
+      if (delay && plane.mode === 'oblique') return new Promise(resolve => { finish = () => resolve(plane); });
+      return plane;
+    }
+  });
+  const angles = ['yaw', 'pitch', 'roll'].map(name => host.querySelector('[aria-label="Oblique ' + name + '"]'));
+  const [yaw, pitch, roll] = angles, svg = host.querySelector('svg'), bot = host.querySelector('button');
+  const readout = host.querySelector('output'), status = host.querySelector('[role=status]');
+  const oblique = '[aria-label="NIfTI view mode"] option[value=oblique]';
+  assert.equal(host.querySelector(oblique).textContent, 'Oblique MPR');
+  for (const angle of angles) {
+    assert.equal(angle.value, '0');
+    assert.equal(angle.min, '-180');
+    assert.equal(angle.max, '180');
+    assert.equal(angle.disabled, true);
+  }
+  await choose(oblique);
+  assert.ok(angles.every(angle => !angle.disabled));
+  assert.equal(host.querySelector('input[type=range]').disabled, true);
+  assert.deepEqual(Array.from(calls.at(-1).origin), [1.5, 2, 2.5]);
+
+  await input(yaw, 45);
+  await input(pitch, 30);
+  delay = true;
+  await input(roll, 90);
+  assert.ok(Math.abs(calls.at(-1).vAxis[2] - Math.sqrt(3) / 2) < 1e-6);
+  delay = false;
+  await input(roll, 0);
+  finish(); // The older, rolled plane must not replace this one.
+  await nextTurn();
+
+  const { uAxis, vAxis, origin, ...request } = calls.at(-1);
+  assert.deepEqual(request, { command: 'native_blob_nifti_mpr', projectId: project, sha256: ref.sha256,
+    width: 4, height: 5, step: 1 });
+  assert.deepEqual(Array.from(origin), [1.5, 2, 2.5]);
+  assert.ok(Math.abs(Math.hypot(...uAxis) - 1) < 1e-6 && Math.abs(Math.hypot(...vAxis) - 1) < 1e-6);
+  assert.ok(Math.abs(uAxis.reduce((dot, u, i) => dot + u * vAxis[i], 0)) < 1e-6);
+  const expectedU = [Math.sqrt(6) / 4, Math.sqrt(6) / 4, -0.5], expectedV = [-Math.SQRT1_2, Math.SQRT1_2, 0];
+  assert.ok(expectedU.every((value, i) => Math.abs(uAxis[i] - value) < 1e-6));
+  assert.ok(expectedV.every((value, i) => Math.abs(vAxis[i] - value) < 1e-6));
+
+  const label = 'Oblique MPR · Yaw 45° · Pitch 30° · Roll 0°';
+  assert.equal(svg.getAttribute('aria-label'), label);
+  assert.ok(svg.querySelector('path[fill="rgb(255,255,255)"]'));
+  assert.equal(readout.textContent, label + ' · Dimensions 4 × 5 × 6 · Window 0 to 19 · Bricks read 2 · Manifest SHA-256 ' + digest);
+  bot.click();
+  assert.equal(reruns.length, 1);
+  assert.equal(reruns[0][0], ref);
+  assert.deepEqual({ ...reruns[0][1] }, { mode: 'oblique', yaw: 45, pitch: 30, roll: 0,
+    origin: [1.5, 2, 2.5], uAxis: expectedU.map(Math.fround), vAxis: expectedV.map(Math.fround),
+    step: 1, dims: sourceDims, manifestSha256: digest, min: 0, max: 19 });
+
+  const validReads = calls.length;
+  await input(yaw, 181);
+  assert.equal(calls.length, validReads);
+  assert.match(status.textContent, /180°/);
+  delay = true;
+  await input(yaw, 44);
+  const readsBeforeSwitch = calls.length;
+  active = 'lab-b';
+  finish();
+  await nextTurn();
+  assert.match(status.textContent, /project/);
+  assert.equal(readout.textContent, '');
+  assert.equal(svg.querySelector('path'), null);
+  assert.equal(bot.disabled, true);
+  await input(pitch, 29);
   bot.click();
   assert.equal(calls.length, readsBeforeSwitch);
   assert.equal(reruns.length, 1);
