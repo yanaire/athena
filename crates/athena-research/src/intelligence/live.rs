@@ -178,7 +178,7 @@ impl LiveClient {
         Ok(url)
     }
 
-    pub(crate) async fn europe_pmc_full_text(&self, id: &str) -> Result<(String, Vec<u8>)> {
+    pub(crate) async fn open_full_text(&self, id: &str) -> Result<(String, Vec<u8>)> {
         if super::pmcid(id).as_deref() != Some(id) {
             return Err(invalid("Select a canonical PMC accession."));
         }
@@ -187,6 +187,25 @@ impl LiveClient {
             .endpoint(provider)?
             .join(&format!("{id}/fullTextXML"))
             .map_err(|_| malformed())?;
+        let request = self
+            .client
+            .get(url.clone())
+            .timeout(Duration::from_secs(12))
+            .header(header::ACCEPT, "application/xml, text/xml");
+        match self.body(provider, request, &url, &mut Vec::new()).await {
+            Ok(bytes) => return Ok((url.to_string(), bytes)),
+            Err(error) if matches!(error.code, "literature_transport" | "discovery_not_found") => {}
+            Err(error) => return Err(error),
+        }
+
+        let provider = Provider::Pubmed;
+        let mut url = self
+            .endpoint(provider)?
+            .join("efetch.fcgi")
+            .map_err(|_| malformed())?;
+        url.query_pairs_mut()
+            .append_pair("db", "pmc")
+            .append_pair("id", &id[3..]);
         let request = self
             .client
             .get(url.clone())

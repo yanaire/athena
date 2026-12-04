@@ -331,7 +331,7 @@ pub async fn discover(
             } else {
                 attempts += 1;
                 let result = cancel
-                    .run_until_cancelled(client.europe_pmc_full_text(&expected))
+                    .run_until_cancelled(client.open_full_text(&expected))
                     .await;
                 let result = result
                     .ok_or_else(|| {
@@ -960,6 +960,15 @@ mod tests {
 
     #[tokio::test]
     async fn loopback_discovery_deduplicates_and_pins_open_xml() {
+        check_open_xml(false).await;
+    }
+
+    #[tokio::test]
+    async fn loopback_discovery_uses_approved_pmc_accession_at_public_fallback() {
+        check_open_xml(true).await;
+    }
+
+    async fn check_open_xml(fallback: bool) {
         use std::{
             io::{BufRead, BufReader, Write},
             net::TcpListener,
@@ -973,7 +982,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
-            for _ in 0..3 {
+            for _ in 0..(3 + usize::from(fallback)) {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(5)))
@@ -1001,8 +1010,14 @@ mod tests {
                         .to_string()
                         .into_bytes(),
                     )
+                } else if request.contains("/rest/PMC13702270/fullTextXML ") {
+                    if fallback {
+                        stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                        continue;
+                    }
+                    ("application/xml", body.clone())
                 } else {
-                    assert!(request.contains("/rest/PMC13702270/fullTextXML "));
+                    assert!(fallback && request.contains("/efetch.fcgi?db=pmc&id=13702270 "));
                     ("application/xml", body.clone())
                 };
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", payload.len()).unwrap();
@@ -1029,6 +1044,14 @@ mod tests {
         let record = &discovery.records[0];
         assert_eq!(record.origins.len(), 2);
         assert_eq!(record.coverage, Coverage::OpenFullText);
+        assert_eq!(
+            record
+                .full_text_endpoint
+                .as_deref()
+                .unwrap()
+                .contains("efetch.fcgi"),
+            fallback
+        );
         let pin = record.full_text.as_ref().unwrap();
         let (reopened, bytes) = store.publication("study", &pin.name, pin.version).unwrap();
         assert_eq!(*pin, reopened);
@@ -1037,11 +1060,14 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "contacts public Europe PMC"]
+    #[ignore = "contacts public Europe PMC or PMC EFetch"]
     async fn public_full_text_endpoint_matches_pmcid() {
         let client = LiveClient::new(&NetworkPolicy::from_env().unwrap()).unwrap();
-        let (endpoint, xml) = client.europe_pmc_full_text("PMC13702270").await.unwrap();
-        assert!(endpoint.ends_with("/PMC13702270/fullTextXML"));
+        let (endpoint, xml) = client.open_full_text("PMC13702270").await.unwrap();
+        assert!(
+            endpoint.ends_with("/PMC13702270/fullTextXML")
+                || endpoint.ends_with("/efetch.fcgi?db=pmc&id=13702270")
+        );
         assert!(body_excerpt(&xml, "PMC13702270").is_some());
     }
 }
