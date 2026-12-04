@@ -1,42 +1,51 @@
-# Variant 구현 handoff: Athena workspace
+# Variant implementation handoff — integrated Workspace
 
-기준 구현은 [workspace shell contract](workspace/variant-ui-contract.md), [product bridge](workspace/product-integration.md), [shell source](../athena-backend-handoff/athena-codex-ui/ui/workspace-shell.js), [bridge source](../athena-backend-handoff/athena-codex-ui/ui/native-workspace-bridge.js)다. Variant는 이 계약을 스타일링하고 화면별 빈 상태/오류 표시를 보완한다. DOM 구조와 명령 이름을 새로 정하지 않는다.
+기준은 `863084a`의 [workspace shell](../athena-backend-handoff/athena-codex-ui/ui/workspace-shell.js), [native product bridge](../athena-backend-handoff/athena-codex-ui/ui/native-workspace-bridge.js), [desktop host integration](../athena-backend-handoff/athena-codex-ui/integrations/native-desktop.js), [structural CSS](../athena-backend-handoff/athena-codex-ui/ui/workspace-shell.css), [native state adapter](../athena-backend-handoff/athena-codex-ui/ui/native-workspace-state.js)다. 구조/accessibility/selection의 상세 schema는 [기존 contract](workspace/variant-ui-contract.md)을 따른다.
 
-## 소유권과 구성요소
+## Mount와 ownership
 
-| 영역 | 구현 소유자 | Variant 작업 |
-|---|---|---|
-| 6개 shell slot: activity bar, project explorer, workspace center, inspector, execution panel, status bar | shell | slot/component/data 속성으로 스타일링. 순서와 접근성 역할 유지 |
-| 프로젝트/catalog 연결 및 renderer mount | native workspace bridge | project 상태/edition을 읽고 UI 데이터는 bridge API에서 소비 |
-| CSV, signal, NIfTI, PDF, literature, manuscript, notebook 등 surface 본문 | 해당 renderer | surface host 내부만 스타일링. unmount 및 unavailable 상태는 호스트 의미 보존 |
-| 탭/분할/도킹/패널 크기/키보드 포커스 | shell controller | 외형만 변경. interaction을 CSS 장식으로 대체하지 않음 |
-| 실행 상태 및 receipt 열기 | bridge + shell job panel | `job-status`, `open-execution-result` action으로 표시 |
+Desktop host는 root `AthenaNativeWorkspaceBridge.mount(host, services)`를 호출하고 `bridge.ready`를 기다린다. `native-desktop.js`는 다음 services를 실제로 주입한다.
 
-shell controller는 `window.AthenaWorkspaceShell.mount(host, { projectId, ...options })` 반환값을 통해 `setPanel`, 탭, selection, job 동작을 노출한다. 구조를 직접 재생성하거나 shell 버튼의 동작을 덮어쓰지 않는다. Bridge는 `window.AthenaNativeWorkspaceBridge.mount(host, services)` 후 `ready`를 기다리고, `project.listResources()`/project API를 사용한다. 프로젝트 전환 시 API 객체는 retire되므로 이전 project API를 캐시해 쓰면 안 된다.
+| Service | 계약 |
+|---|---|
+| `snapshot` | 현재 native bootstrap 결과. `workspaceShell`이 켜져 있을 때 Workspace 진입 버튼을 보여준다. |
+| `invoke(command, args)` | `native_` prefix를 붙여 Tauri core invoke. Project/chat/publication/workspace-state service 경로. |
+| `invokeNative(command, args)` / `invokeBlob(command, args)` | Tauri native 또는 blob command를 직접 호출. 해당 adapter가 필요한 renderer에 한해 전달. |
+| `navigate(command, args)` | 기존 desktop navigation/controller로 프로젝트 또는 세션 변경. |
+| `workspaceState` | 프로젝트별 `read`, coalescing `queue`, `flush`를 제공하는 `AthenaNativeWorkspaceState`. |
+| `onSendToAgent(selection)` / `askBot(text)` | SelectionContext를 chat composer로 넘기는 host callback. 이 데스크톱 host에서는 JSON selection을 composer에 넣는다. 자체 Agent/Tool 실행으로 오해하지 말 것. |
+| `mountChat(host, context)` | 기존 conversation draft를 Workspace dock 안에 보이는 editor로 연결한다. Full conversation 이동은 native session selection을 사용한다. |
 
-## 스타일 계약
+Shell은 여섯 direct slot과 탭·split·dock·resize·keyboard behavior를 소유한다. Bridge는 project catalog, IPC와 renderer lifecycle을 소유하고, 각 viewer/renderer는 surface host 내부 UI를 소유한다. Variant는 shell의 DOM을 다시 만들거나 callback을 대체하지 않고, presentation과 사용자에게 보이는 상태 문구를 구현한다.
 
-- 필수 theme tokens: `--ac-canvas` (배경), `--ac-text` (전경), `--ac-accent` (키보드 focus와 resize 강조). 상속 변수로 shell root에 제공한다.
-- 안정적 selector: `data-athena-slot`, `data-athena-component`, `data-athena-action`, `data-athena-kind`, `data-athena-state`, `data-athena-collapsed`, `data-athena-split`, `data-athena-active`.
-- 상태 값은 문자열 boolean (`"true"`/`"false"`)이다. `hidden`은 실제 접힘/비활성 panel과 surface 상태에 쓰이며 CSS에서 노출 상태를 임의 override하지 않는다.
-- geometry는 shell의 다섯 grid track custom property가 제어한다. 크기 조절은 controller `setPanel(panel, { sizeRatio, collapsed })`; 트랙을 CSS에서 고정해 resize를 끊지 않는다.
-- surface는 host의 `data-athena-state="loading|ready|unavailable"`를 따른다. 장착 전, 리소스 부재, 검증 실패를 각각 사용자에게 식별 가능하게 표시한다. bridge가 탭을 unavailable로 만든 경우 내용을 추측해 복구하지 않는다.
+Project boundary는 hard requirement다. Project switch/close 시 bridge는 해당 project scope와 surface signal을 retire하고 늦게 끝난 renderer mount/callback을 폐기한다. Bridge가 제공한 project API와 `tab` 값은 복사본이며, 선택·artifact handoff의 project/version/hash를 바꾸지 않는다.
 
-## 데이터/선택 handoff
+## Exact UI and data interface
 
-Artifact edition pin은 `{ projectId, artifactId, version, sha256 }`를 사용하며 SHA-256은 lowercase 64 hex다. Renderer selection은 mounted edition을 검증한 뒤 Inspector의 `send-to-agent` 또는 `send-to-tool` callback에 전달한다. selection은 여섯 required field (`projectId`, `artifactId`, `artifactVersion`, `sha256`, `sourceKind`, `provenance`)와 kind별 좌표를 갖는다. UI에서 가공해 project/version/hash를 바꾸지 않는다. 지원하는 선택 종류는 CSV range, signal interval/channels, NIfTI slice, literature passage, manuscript section, research graph node, engineering artifact, experiment result다. Selection은 layout persistence 대상이 아니다.
+| UI contract | 정확한 식별자/행동 |
+|---|---|
+| Shell root | `section[data-athena-component="workspace-shell"]`; host는 bounded block size 제공 |
+| Direct slots 순서 | `activity-bar`, `project-explorer`, `workspace-center`, `inspector`, `execution-panel`, `status-bar`; slot과 component 값이 각 slot 이름 |
+| Work areas | Activity별 resource kind filter. Explorer resource button은 `open-resource`; center tablist는 `role=tablist`; tab은 `role=tab`; surface는 `role=tabpanel` |
+| Layout controls | `data-athena-split="single|horizontal|vertical"`; `primary|secondary` groups. Shell controller가 split, panel, tab, docking 상태를 변경 |
+| Panel geometry | controller `setPanel("explorer"|"inspector"|"execution", { sizeRatio, collapsed })`; shell은 `--athena-explorer-track`, `--athena-center-track`, `--athena-inspector-track`, `--athena-main-track`, `--athena-execution-track`을 계산해 inline style로 설정 |
+| Tab/surface state | `data-athena-kind`, `data-athena-tab-id`, `data-athena-pinned`, `data-athena-dirty`; surface `data-athena-state="loading|ready|unavailable"` |
+| Main actions | `activity`, `split`, `open-resource`, `activate-tab`, `pin-tab`, `close-tab`, `move-tab`, `dock-chat`, `undock-chat`, `toggle-panel`, `send-to-agent`, `send-to-tool`; bridge는 renderer 내부 명령도 `data-athena-action` 사용 |
+| Job result | `job-status` 행과 receipt별 `data-athena-action="open-execution-result"`. open handler는 receipt를 검증하고 같은 edition tab을 재사용 |
+| Selection | `setSelection`, `sendToAgent`, `sendToTool`; `ArtifactRef` project/artifact/version/hash pin 및 provenance schema는 [selection contract](workspace/variant-ui-contract.md#selectioncontext-handoff) 그대로 사용 |
 
-Notebook adapter의 호출 규약은 `native_notebook_*`이나, 감사한 기준 `main.rs` handler 목록에는 notebook 명령 등록이 없다. 이 연결을 desktop 실행 가능하다고 디자인 산출물에서 약속하지 말고, native command registration이 해결된 뒤 QA에서 확인한다.
+Shell CSS가 직접 필요로 하는 세 inherited theme tokens는 `--ac-canvas`, `--ac-text`, `--ac-accent`다. Surface CSS도 현재 host theme의 `--ac-surface`, `--ac-surface-subtle`, `--ac-surface-hover`, `--ac-text-secondary`, `--ac-muted`, `--ac-line`, `--ac-border`, `--ac-status-ok[-bg]`, `--ac-status-err[-bg]`를 참조한다. 이 값은 앱의 light/dark theme root에서 온다. 새 토큰 이름을 도입할 때는 두 theme와 surface CSS 사용처를 함께 맞춘다.
 
-## 반응형 및 접근성 제약
+Boolean data attribute는 문자열 `"true"`/`"false"`; state는 `hidden`와 위에 적힌 lifecycle 값을 사용한다. CSS에서 `[hidden]`을 되살리지 말 것. Shell의 accessible name, role, order는 고정이다. Tab list는 Left/Right, Home/End로 탐색하고 tab focus는 roving tabindex. Resize handle은 focusable `role=separator`, orientation/value, pointer capture와 Arrow key resize를 유지한다. Panel toggle `aria-expanded`; activity/split/pin `aria-pressed`와 visible focus를 보존한다.
 
-현재 shell contract에는 breakpoint 숫자나 자동 재배치 breakpoint가 정의돼 있지 않다. 그러므로 특정 px 값을 acceptance로 단정하지 않는다. Variant는 host에 bounded block size를 주고, 사용 가능한 폭이 줄어도 shell의 panel collapse, single/split 전환, scroll 및 overflow가 조작 가능하도록 시안을 맞춘다. 최종 breakpoint와 좁은 화면에서의 자동 collapse 여부는 UI owner가 구현과 viewport 증거로 확정할 항목이다.
+## Persistence, receipts, and permissions
 
-- 기존 tablist의 ArrowLeft/ArrowRight, Home/End, roving tabindex를 보존한다.
-- panel toggle의 `aria-expanded`, activity/split/pin의 `aria-pressed`, resize separator의 orientation/value를 숨기거나 중복된 포커스 대상으로 만들지 않는다.
-- 키보드 focus indicator는 `--ac-accent`를 이용해 식별 가능해야 한다. 버튼 hit area를 아이콘만큼으로 축소하지 않는다.
-- `data-athena-component` 구조를 보존한다. 테스트가 확인하는 shell DOM/role/name 계약은 [variant-ui-contract.md](workspace/variant-ui-contract.md)에 있다.
+Desktop production path는 localStorage-only가 아니다. Bridge state 변경은 native workspace state adapter가 debounce/coalesce하고 `native_workspace_state_save`로 저장한다. Restore는 `native_workspace_state_load`, app shutdown handshake는 flush 후 `native_workspace_state_flushed`를 호출한다. Rust는 active project/session, state version/schema, 탭 reference 수/길이, panel ratios 및 draft 소유권을 확인한다. Layout은 project DB에 저장하지만 renderer state, selection, process handles, live Python kernel은 저장하지 않는다. Restart 후 layout/drafts 복구, catalog 재조회, receipt-backed resource remount가 가능하다. Missing/foreign reference는 unavailable/거부로 표시한다.
 
-## 완료 증거
+Variant가 보여주는 permission/confirmation UI는 실제 service outcome을 따라야 한다. Engineering 실행은 digest-bound plan preview와 native operator approval 후 one-shot grant를 발급한다. Notebook local Python은 사용자가 선택한 interpreter/kernel을 명시적으로 시작 승인하며 Python 자체는 OS account와 같은 trust boundary다. Plugin은 plugin manifest의 scoped grants 및 opaque-origin surface bridge를 사용한다. Remote compute는 승인된 SSH host key, non-replayable job, chunk size/hash 검사를 사용한다. Research bundle은 export/import preview digest에 대한 동의와 path/secret/quota validation을 거친다. Loading, denied, interrupted, failed, integrity mismatch, completed states를 success로 합치지 않는다.
 
-Variant PR에서 최소한 desktop 및 narrow viewport 캡처, 탭 이동/분할/도킹/패널 resize를 마우스와 키보드로 확인한 결과, loading/unavailable 상태, focus 및 aria 상태 확인을 남긴다. 기존 문서가 기록한 workspace product QA 25/25와 shell QA 10/10은 별도 fixture 실행 결과이며 이번 Variant 변경의 검증으로 재사용할 수 없다.
+## Responsive behavior and evidence
+
+Shell stylesheet에는 breakpoint 수치가 정의돼 있지 않다. Slots는 `minmax(0, …)`, `min-inline-size: 0`, `overflow: auto`로 좁아지는 패널에서 content scroll을 허용한다. Activity/navigation, tab focus, split-pane 선택은 shell controller가 제공한다. Variant handoff는 새로운 자동 panel-collapse breakpoint나 모바일 nav pattern을 contract로 요구하지 않는다. 만약 디자인에서 추가한다면, native host의 narrow width에서 focus order와 resize/split controls가 계속 조작되는 viewport 캡처 및 실제 interaction proof를 함께 제공해야 한다.
+
+각 surface는 empty, loading, unavailable, permission denied, interrupted/error, successful artifact/receipt state를 사용자에게 구분해 보여야 한다. Receipt/hash/edition 정보를 확인할 수 있는 위치를 제공하되, 이를 과학적 정확성 badge로 표현하지 않는다. Variant 작업 완료 evidence는 native desktop 창 캡처와 좁은 viewport, mouse/keyboard 탭·dock·panel 조작, permission refusal 및 저장오류 상태를 포함한다. 통합 commit의 기존 tests/fixture 숫자는 미실행 상태에서 이 디자인 acceptance를 대체하지 않는다.
