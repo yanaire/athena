@@ -11291,7 +11291,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const citationStatuses = new Map([['metadata_match', 'Metadata match'], ['partial_metadata_match', 'Partial metadata match'],
     ['metadata_difference', 'Metadata differences'], ['not_found_at_crossref', 'DOI not found at Crossref']]);
   const citationStatus = key => citationStatuses.get(key);
-  function mount(host, { invoke, invokeBlob, sendToBot, failure, onBrowse, onMeasurements, onCommitted, onEntriesLoaded, onOpenSurfaceTab, onAskBot, onRerun, onEngineeringSubmit, surfaceStore, getContext = () => ({}) }) {
+  function mount(host, { invoke, invokeBlob, sendToBot, failure, onBrowse, onMeasurements, onCommitted, onEntriesLoaded, onOpenSurfaceTab, onAskBot, onRerun, onEngineeringSubmit, surfaceStore, onDatasetRegistered, getContext = () => ({}) }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
     let active = false, state = null;
@@ -11451,6 +11451,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               if (!current() || !editor.contains(fields)) return;
               ref = artifact(entry, entry.format);
               if (ref.artifactId !== datasetId || ref.sha256 !== blob.sha256) throw new Error('Invalid registered dataset.');
+              onDatasetRegistered?.(entry);
               void refresh();
             }
             editor.replaceChildren();
@@ -14577,15 +14578,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         shell.setResources(id, [...resources.values()]);
         paintJobs();
       },
+      addDataset(entry) {
+        const items = dataset(entry, projectId);
+        items.forEach(add);
+        shell.setResources(projectId, [...resources.values()]);
+        return items.at(-1);
+      },
       async registerDataset(datasetId, blob, format) {
         C().createBlobRef(blob, projectId);
         const entry = await services.invokeBlob('native_blob_register_dataset', { projectId, datasetId, sha256: blob.sha256, format }, { signal });
         ensure();
         check(entry.dataset_id === datasetId && entry.blob.sha256 === blob.sha256, 'Registered a different dataset.');
-        const items = dataset(entry, projectId);
-        items.forEach(add);
-        shell.setResources(projectId, [...resources.values()]);
-        return open(items.at(-1));
+        return open(api.addDataset(entry));
       },
       setDirty, reorderTab: reorder, activateTab: shell.activateTab, closeTab: shell.closeTab, pinTab: shell.pinTab,
       moveTab: shell.moveTab, setSplit: shell.setSplit, setActivity: shell.setActivity, setPanel: shell.setPanel,
@@ -14594,11 +14598,17 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (nativeNotebooks) {
       const explorer = find('project-explorer');
       const status = element('output');
+      if (services.manageDatasets) explorer.append(button('manage-datasets', 'Manage datasets', services.manageDatasets));
+      const source = element('textarea');
+      source.setAttribute('aria-label', 'First notebook cell (Python)');
+      source.placeholder = 'First notebook cell (Python)';
       const create = button('new-notebook', 'New notebook', async () => {
         create.disabled = true;
         try {
-          const edition = await nativeNotebooks.create([{ cellId: 'cell-1', kind: 'code', source: '' }]);
+          const code = source.value;
+          const edition = await nativeNotebooks.create([{ cellId: 'cell-1', kind: 'code', source: code }]);
           nativeNotebooks.openTab(edition);
+          if (source.value === code) source.value = '';
         } catch (err) { if (!signal.aborted) status.textContent = err.message || String(err); }
         finally { if (!signal.aborted) create.disabled = false; }
       });
@@ -14611,7 +14621,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         try { nativeNotebooks.openTab(await nativeNotebooks.importIpynb(input.files[0])); }
         catch (err) { if (!signal.aborted) status.textContent = err.message || String(err); }
       };
-      explorer.append(create, input, status);
+      explorer.append(source, create, input, status);
       function section(parent, label) {
         const details = element('details');
         details.append(element('summary', label));
@@ -14738,16 +14748,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     async function change(command, args, expected, save = true) {
       check(!destroyed && !changing, 'Workspace closed or project switch in progress.');
       changing = true;
+      let retired = false;
       try {
-        if (project && save && workspaceState) await workspaceState.flush(project.api.projectId).catch(() => {});
+        if (project && save && workspaceState) await workspaceState.flush(project.api.projectId);
         retire(save);
+        retired = true;
         const value = command ? await services.invoke(command, args) : snapshot;
         await bind(value, expected);
         return project?.api;
       } catch (error) {
         // Selection IPC may have succeeded before catalog loading failed. Recover
         // against the authoritative snapshot, including the empty first-run case.
-        if (!destroyed && command !== 'bootstrap') {
+        if (retired && !destroyed && command !== 'bootstrap') {
           retire(false);
           await bind(await services.invoke('bootstrap', {}));
         }
@@ -15870,6 +15882,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   let maxTokens = 16384, timeoutSeconds = 120, costLimit = 'local_only';
   const attachments = new Map();
   let connecting = false, changing = false, listing = false, listening = false, modelRequest = 0;
+  let closingWorkspace = null;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
   let literaturePanel = null;
   let browserReturnTab = 'tools';
@@ -15942,11 +15955,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return {lead:lead ? {botId:lead.id,revision:lead.revision} : null, members,
       allowDelegation:teamMode === 'team',maxTokens,timeoutSeconds,costLimit};
   }
-  const canSend = () => {
+  const canSend = (prompt = q('#ac-prompt-input')?.value || '') => {
     if (teamMode === 'optimize') return false;
     if (!capabilities().streaming || !binding || binding.loading || binding.archive || binding.error || changing) return false;
     if (!actorSelectionValid()) return false;
-    const prompt = q('#ac-prompt-input')?.value || '';
     if (capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
     if (isManuscriptFollowup(prompt) && scopedRouting()) return true;
     if (teamMode === 'team' && (!scopedRouting() || delegates().length)) return !teamIssue();
@@ -15954,7 +15966,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const model = modelFor(target);
     return !!((!chosenMention || target) && (!target || target.enabled) && model && models.includes(model));
   };
-  const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
+  const isBlocked = () => connecting || changing || Boolean(binding?.admitting || closingWorkspace);
   const button = (label, cls = 'ac-button cursor-interaction') => {
     const element = document.createElement('button');
     element.type = 'button';
@@ -16176,6 +16188,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       composer.focus();
     },
     getContext, onCommitted: refreshWorkflow, surfaceStore,
+    onDatasetRegistered(entry) { workspaceBridge?.project?.addDataset(entry); },
     onEntriesLoaded() {
       if (binding?.sessionId && surfaceWorkspace) {
         surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
@@ -16268,6 +16281,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   workButton.hidden = chatButton.hidden = true;
   q('.ac-header-title').after(workButton, chatButton);
   let workspaceBridge, workspaceKey;
+  const workspaceChats = new Set();
   const workspaceStateNotice = node('output');
   workspaceStateNotice.hidden = true;
   const workspaceState = window.AthenaNativeWorkspaceState.connect(invoke, (projectId, error) => {
@@ -16275,7 +16289,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     workspaceStateNotice.textContent = error ? failure(error) : '';
     workspaceStateNotice.hidden = !error;
   });
-  const flushWorkspace = () => workspaceState.flush(project?.id).catch(() => {});
+  const flushWorkspace = () => workspaceState.flush(project?.id);
+  let changingWorkspace = false;
+  function syncWorkspaceInput() {
+    workArea.inert = changingWorkspace || Boolean(closingWorkspace);
+  }
   function showWorkArea(show) {
     workArea.hidden = !show;
     chatLayout.hidden = show;
@@ -16314,11 +16332,34 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       navigate: navigateWorkspace, workspaceState,
       onSendToAgent: selection => draftSelection(JSON.stringify(selection)),
       askBot: draftSelection,
+      manageDatasets() { showWorkArea(false); openPanel('results'); },
       mountChat(container, ctx) {
         const draft = node('textarea');
         draft.setAttribute('aria-label', 'Conversation draft');
         draft.value = ctx.draft;
-        draft.oninput = () => ctx.setDraft(draft.value);
+        const history = node('div');
+        const stream = window.AthenaConversationStream.mount(history, { icons, localOnly: true });
+        const submit = button('Send');
+        const activeSession = () => !ctx.signal.aborted && project?.id === ctx.projectId && binding?.sessionId === ctx.sessionId;
+        function update() {
+          submit.disabled = !activeSession() || !draft.value.trim() || !canSend(draft.value) || isBlocked() || runActive(latest());
+          if (activeSession()) status.textContent = binding.operationError || binding.error || '';
+        }
+        draft.oninput = () => { ctx.setDraft(draft.value); update(); };
+        submit.onclick = async () => {
+          if (!activeSession() || submit.disabled) return;
+          const value = draft.value;
+          if (isEmgRequest(value) || isManuscriptFollowup(value)) {
+            full.click();
+            return;
+          }
+          submit.disabled = true;
+          if (await send(value, {workspaceTab:true}) && activeSession() && draft.value === value) {
+            draft.value = '';
+            ctx.setDraft('');
+          }
+          if (!ctx.signal.aborted) update();
+        };
         const full = button('Open full conversation');
         const status = node('output');
         full.onclick = async () => {
@@ -16334,7 +16375,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           } catch (err) { if (!ctx.signal.aborted) status.textContent = failure(err); }
           finally { if (!ctx.signal.aborted) full.disabled = false; }
         };
-        container.append(draft, full, status);
+        const chat = {activeSession, stream, update};
+        workspaceChats.add(chat);
+        container.append(history, draft, submit, full, status);
+        update();
+        scheduleRender();
+        return {destroy() { workspaceChats.delete(chat); stream.destroy(); }};
       }
     });
     workspaceBridge = bridge;
@@ -16347,10 +16393,40 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
     if (first) showWorkArea(true);
   }
-  window.addEventListener('athena-workspace-flush', async () => {
-    workArea.inert = true;
-    await flushWorkspace();
-    await invoke('workspace_state_flushed');
+  function cancelWorkspaceClose(requestId) {
+    if (closingWorkspace !== requestId) return;
+    closingWorkspace = null;
+    syncWorkspaceInput();
+    scheduleRender();
+  }
+  window.addEventListener('athena-workspace-flush', async ({ detail: requestId }) => {
+    closingWorkspace = requestId;
+    syncWorkspaceInput();
+    scheduleRender();
+    let saved = false;
+    try {
+      await flushWorkspace();
+      saved = true;
+    } catch (_) {
+      showWorkArea(true);
+    }
+    if (closingWorkspace !== requestId) return;
+    const accepted = await invoke('workspace_state_flushed', { requestId, saved }).catch(() => false);
+    if (!saved || !accepted) cancelWorkspaceClose(requestId);
+  });
+  window.addEventListener('athena-workspace-flush-cancelled', ({ detail: requestId }) => {
+    if (closingWorkspace !== requestId) return;
+    cancelWorkspaceClose(requestId);
+    workspaceStateNotice.textContent = 'Workspace is still saving. Try closing Athena again after it finishes.';
+    workspaceStateNotice.hidden = false;
+    showWorkArea(true);
+  });
+  window.addEventListener('keydown', async event => {
+    if (event.key !== 'Escape' || !closingWorkspace) return;
+    const requestId = closingWorkspace;
+    if (await invoke('workspace_state_flushed', { requestId, saved: false }).catch(() => false)) {
+      cancelWorkspaceClose(requestId);
+    }
   });
 
   const settings = window.AthenaSettings.mount(root, {
@@ -17188,14 +17264,20 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     runLimits.hidden = !scopedRouting() || !binding || !!binding.archive;
     q('#ac-composer-slot').hidden = !!binding?.archive || teamMode === 'optimize';
     if (teamMode === 'optimize') emptyMessage.hidden = true;
-    if (binding?.archive) transcript.archive(binding.archive.entries);
+    const streams = [transcript];
+    for (const chat of workspaceChats) {
+      chat.update();
+      if (chat.activeSession()) streams.push(chat.stream);
+    }
+    if (binding?.archive) for (const stream of streams) stream.archive(binding.archive.entries);
     else {
       const steps = researchSteps(state);
       const artifacts = state.artifacts.map(item => {
         const step = steps.get(researchKey(item.receipt));
         return {...item,actionLabel:step?.runId === item.runId ? step.label : null};
       });
-      transcript.native({ ...state,bots,artifacts, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
+      const conversation = { ...state,bots,artifacts, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) };
+      for (const stream of streams) stream.native(conversation);
     }
     renderWorkbench(state);
     icons();
@@ -17458,7 +17540,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   async function changeSelection(command, args) {
     if (isBlocked()) return false;
     changing = true;
-    workArea.inert = true;
+    changingWorkspace = true;
+    syncWorkspaceInput();
     workspaceError = '';
     scheduleRender();
     try {
@@ -17469,7 +17552,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       workspaceError = failure(error);
       return false;
     } finally {
-      workArea.inert = false;
+      changingWorkspace = false;
+      syncWorkspaceInput();
       changing = false;
       scheduleRender();
     }
@@ -17478,7 +17562,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   async function mutateMigration(command, args) {
     if (!snapshot || isBlocked() || runActive(latest())) throw new Error('Wait for the current workspace operation to finish.');
     changing = true;
-    workArea.inert = true;
+    changingWorkspace = true;
+    syncWorkspaceInput();
     workspaceError = '';
     scheduleRender();
     try {
@@ -17490,7 +17575,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       return receipt;
     } finally {
-      workArea.inert = false;
+      changingWorkspace = false;
+      syncWorkspaceInput();
       changing = false;
       scheduleRender();
     }
@@ -17527,9 +17613,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
   }
 
-  async function send(value) {
+  async function send(value, {workspaceTab = false} = {}) {
     const scope = binding;
-    if (!scope || !canSend() || runActive(latest()) || !value.trim()) return;
+    if (!scope || !canSend(value) || isBlocked() || runActive(latest()) || !value.trim()) return;
     if (capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
       await openEmg(value,scope); return;
     }
@@ -17554,10 +17640,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       attachments.delete(scope.sessionId);
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
-      if (binding === scope && composer.getValue() === value && submittedMention === chosenMention) {
+      if (!workspaceTab && binding === scope && composer.getValue() === value && submittedMention === chosenMention) {
         composer.setValue('');
         composer.clearBotMention();
       }
+      return true;
     } catch (error) {
       if (binding === scope) scope.operationError = failure(error);
       if ((target || members) && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);

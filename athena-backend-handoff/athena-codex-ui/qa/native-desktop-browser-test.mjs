@@ -1383,17 +1383,25 @@ try {
   const workspaceErrors = [];
   const workspaceCalls = new Set();
   const closeReplies = [];
-  let refuseWorkspaceSave = true;
+  let refuseWorkspaceSave = false;
+  const chatEvents = [];
   workspacePage.on('pageerror', err => workspaceErrors.push(err.message));
   await workspacePage.exposeFunction('workspaceInvoke', (command, args) => {
     workspaceCalls.add(command);
-    if (command === 'native_workspace_state_load' || command === 'native_workspace_state_save') {
-      assert.equal(args.projectId, 'study');
-      return null;
-    }
     if (command === 'native_bootstrap') return { engineKind: 'native', providerId: 'ollama',
-      capabilities: { workspaceShell: true }, selectedProjectId: 'study', selectedSessionId: null,
-      projects: [{ id: 'study', name: 'Study' }], sessions: [] };
+      capabilities: { workspaceShell: true, streaming: true, modelSelection: true, replay: true }, selectedProjectId: 'study', selectedSessionId: 'research',
+      projects: [{ id: 'study', name: 'Study', model: 'Local fixture' }],
+      sessions: [{ id: 'research', projectId: 'study', name: 'Working conversation' }] };
+    if (command === 'native_send') {
+      assert.deepEqual(args, {projectId:'study', sessionId:'research', prompt:'Workspace test message'});
+      for (const [kind, payload] of [['run.started', {message:{role:'user',content:args.prompt}}], ['run.completed', {}]]) {
+        chatEvents.push({version:1, session_id:'research', run_id:'r1', task_id:'r1', bot_id:'chief', seq:chatEvents.length+1, kind, payload});
+      }
+      return {runId:'r1'};
+    }
+    if (command === 'native_replay') return {highWater:chatEvents.length, events:chatEvents.slice(args.after)};
+    if (command === 'native_engineering_v2_capabilities') return [];
+    if (command === 'native_engineering_v2_receipts') return [];
     if (['native_notebook_list','native_compute_list_targets','native_blob_list'].includes(command)) {
       assert.equal(args.projectId, 'study');
       return [];
@@ -1401,15 +1409,17 @@ try {
     if (command === 'native_workspace_state_load') return null;
     if (command === 'native_workspace_state_save') {
       assert.equal(args.projectId, 'study');
-      assert.equal(args.state.layout.split, 'vertical');
-      if (refuseWorkspaceSave) throw new Error('Workspace storage is unavailable.');
+      if (refuseWorkspaceSave) {
+        assert.equal(args.state.layout.split, 'vertical');
+        throw new Error('Workspace storage is unavailable.');
+      }
       return null;
     }
     if (command === 'native_workspace_state_flushed') {
       closeReplies.push(args);
       return true;
     }
-    if (command === 'native_list_models') return [];
+    if (command === 'native_list_models') return ['Local fixture'];
     throw new Error('Unexpected workspace invocation: ' + command);
   });
   await workspacePage.addInitScript(() => {
@@ -1428,6 +1438,19 @@ try {
   assert.equal(await workspacePage.locator('.ac-workspace').isVisible(), true);
   await workspacePage.getByRole('button', {name: 'Workspace', exact: true}).click();
   await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
+  await workspacePage.getByRole('button', {name:'Manage datasets'}).click();
+  await workspacePage.getByRole('button', {name:'Import dataset…'}).waitFor();
+  await workspacePage.locator('#ac-prompt-input').fill('Workspace test message');
+  await workspacePage.getByRole('button', {name:'Workspace',exact:true}).click();
+  await workspacePage.locator('.ac-product-workspace').getByRole('button', {name:'Conversations', exact:true}).click();
+  await workspacePage.locator('.ac-product-workspace').getByRole('button', {name:'Working conversation', exact:true}).click();
+  const dockedChat = workspacePage.locator('.ac-product-workspace');
+  await dockedChat.getByLabel('Conversation draft').fill('Workspace test message');
+  await dockedChat.getByRole('button', {name:'Send',exact:true}).click();
+  await dockedChat.getByText('Workspace test message', {exact:true}).waitFor();
+  assert.equal(await dockedChat.getByLabel('Conversation draft').inputValue(), '');
+  assert.equal(await workspacePage.locator('#ac-prompt-input').inputValue(), 'Workspace test message');
+  refuseWorkspaceSave = true;
   await workspacePage.getByRole('button', {name: 'Split top and bottom'}).click();
   const requestClose = requestId => workspacePage.evaluate(detail => {
     window.dispatchEvent(new CustomEvent('athena-workspace-flush', { detail }));

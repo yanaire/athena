@@ -492,7 +492,7 @@
             return;
           }
           submit.disabled = true;
-          if (await send(value) && activeSession() && draft.value === value) {
+          if (await send(value, {workspaceTab:true}) && activeSession() && draft.value === value) {
             draft.value = '';
             ctx.setDraft('');
           }
@@ -1751,7 +1751,7 @@
     }
   }
 
-  async function send(value) {
+  async function send(value, {workspaceTab = false} = {}) {
     const scope = binding;
     if (!scope || !canSend(value) || isBlocked() || runActive(latest()) || !value.trim()) return;
     if (capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
@@ -1778,7 +1778,7 @@
       attachments.delete(scope.sessionId);
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
-      if (binding === scope && composer.getValue() === value && submittedMention === chosenMention) {
+      if (!workspaceTab && binding === scope && composer.getValue() === value && submittedMention === chosenMention) {
         composer.setValue('');
         composer.clearBotMention();
       }
