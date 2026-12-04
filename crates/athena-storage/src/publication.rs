@@ -59,6 +59,7 @@ pub(super) fn validate(edition: &Publication<'_>) -> Result<()> {
         || !matches!(
             media_type,
             "application/json"
+                | "application/x-athena-bundle"
                 | "application/x-extension-fcstd"
                 | "model/step"
                 | "model/stl"
@@ -194,6 +195,53 @@ impl DesktopStore {
         editions: &[Publication<'_>],
         before_commit: impl FnOnce() -> Result<()>,
     ) -> Result<Vec<Receipt>> {
+        self.publish_transaction(project, producer, editions, |_, _| before_commit())
+    }
+
+    /// Seal an archive using the exact editions it will be committed with.
+    /// The seal and cancellation callbacks must not access the store.
+    pub fn publish_sealed_bundle(
+        &self,
+        project: &str,
+        editions: &[Publication<'_>],
+        archive_name: &str,
+        seal: impl FnOnce(&[Receipt]) -> Result<Vec<u8>>,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<Vec<Receipt>> {
+        if editions.len() >= 32 {
+            return Err(invalid());
+        }
+        let mut names = std::collections::BTreeSet::from([archive_name]);
+        if editions.iter().any(|edition| !names.insert(edition.name)) {
+            return Err(invalid());
+        }
+        self.publish_transaction(project, None, editions, |tx, receipts| {
+            let bytes = seal(receipts)?;
+            let archive = Publication {
+                name: archive_name,
+                media_type: "application/x-athena-bundle",
+                bytes: &bytes,
+            };
+            validate(&archive)?;
+            receipts.push(insert_publication(
+                tx,
+                project,
+                archive.name,
+                archive.media_type,
+                (None, None),
+                archive.bytes,
+            )?);
+            before_commit()
+        })
+    }
+
+    fn publish_transaction(
+        &self,
+        project: &str,
+        producer: Option<(&str, &str)>,
+        editions: &[Publication<'_>],
+        before_commit: impl FnOnce(&rusqlite::Connection, &mut Vec<Receipt>) -> Result<()>,
+    ) -> Result<Vec<Receipt>> {
         if !(1..=32).contains(&editions.len()) {
             return Err(invalid());
         }
@@ -233,7 +281,7 @@ impl DesktopStore {
                 bytes,
             )?);
         }
-        before_commit()?;
+        before_commit(&tx, &mut receipts)?;
         tx.commit().map_err(sql_error)?;
         Ok(receipts)
     }
@@ -280,13 +328,95 @@ impl DesktopStore {
         name: &str,
         version: u64,
     ) -> Result<(Receipt, Vec<u8>)> {
+        self.read_publication(project, name, Some(version))?
+            .ok_or_else(|| {
+                EngineError::new(
+                    "publication_not_found",
+                    "Publication is unavailable in this project.",
+                )
+            })
+    }
+
+    /// Read the newest edition and verify its digest, or report that it has no editions.
+    pub fn latest_publication(
+        &self,
+        project: &str,
+        name: &str,
+    ) -> Result<Option<(Receipt, Vec<u8>)>> {
+        self.read_publication(project, name, None)
+    }
+
+    /// Commit only when the latest edition equals `expected` (zero means absent).
+    pub fn publish_if_latest(
+        &self,
+        project: &str,
+        edition: Publication<'_>,
+        expected: u64,
+    ) -> Result<Option<Receipt>> {
+        validate(&edition)?;
+        self.require_project(project)?;
+        let mut state = self.journal().state()?;
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        tx.execute_batch(SCHEMA).map_err(sql_error)?;
+        let current: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(version),0) FROM native_publications WHERE project=?1 AND name=?2",
+            params![project, edition.name],
+            |row| row.get(0),
+        ).map_err(sql_error)?;
+        if u64::try_from(current).ok() != Some(expected) {
+            return Ok(None);
+        }
+        let receipt = insert_publication(
+            &tx,
+            project,
+            edition.name,
+            edition.media_type,
+            (None, None),
+            edition.bytes,
+        )?;
+        tx.commit().map_err(sql_error)?;
+        Ok(Some(receipt))
+    }
+
+    fn read_publication(
+        &self,
+        project: &str,
+        name: &str,
+        version: Option<u64>,
+    ) -> Result<Option<(Receipt, Vec<u8>)>> {
         self.require_project(project)?;
         let state = self.journal().state()?;
         state.db.execute_batch(SCHEMA).map_err(sql_error)?;
-        let (receipt,bytes)=state.db.query_row("SELECT media_type,session,run,digest,length(bytes),CASE WHEN length(bytes)<=?4 THEN bytes END FROM native_publications WHERE project=?1 AND name=?2 AND version=?3",params![project,name,i64::try_from(version).map_err(|_|invalid())?, MAX_PUBLICATION_BYTES as i64],|r| {
-            let receipt=Receipt {project:project.into(),name:name.into(),version,media_type:r.get(0)?,session:r.get(1)?,run:r.get(2)?,sha256:r.get(3)?,size:r.get::<_,i64>(4)? as usize};
-            Ok((receipt,r.get::<_,Option<Vec<u8>>>(5)?))
-        }).optional().map_err(sql_error)?.ok_or_else(||EngineError::new("publication_not_found","Publication is unavailable in this project."))?;
+        let version = version
+            .map(i64::try_from)
+            .transpose()
+            .map_err(|_| invalid())?;
+        let record = state.db.query_row(
+            "SELECT version,media_type,session,run,digest,length(bytes),CASE WHEN length(bytes)<=?4 THEN bytes END
+             FROM native_publications WHERE project=?1 AND name=?2 AND version=COALESCE(?3,(
+                 SELECT MAX(version) FROM native_publications WHERE project=?1 AND name=?2
+             ))",
+            params![project, name, version, MAX_PUBLICATION_BYTES as i64],
+            |r| {
+                let receipt = Receipt {
+                    project: project.into(),
+                    name: name.into(),
+                    version: r.get::<_, i64>(0)?.try_into().map_err(|_| rusqlite::Error::InvalidQuery)?,
+                    media_type: r.get(1)?,
+                    session: r.get(2)?,
+                    run: r.get(3)?,
+                    sha256: r.get(4)?,
+                    size: r.get::<_, i64>(5)?.try_into().map_err(|_| rusqlite::Error::InvalidQuery)?,
+                };
+                Ok((receipt, r.get::<_, Option<Vec<u8>>>(6)?))
+            },
+        ).optional().map_err(sql_error)?;
+        let Some((receipt, bytes)) = record else {
+            return Ok(None);
+        };
         let Some(bytes) =
             bytes.filter(|bytes| format!("{:x}", Sha256::digest(bytes)) == receipt.sha256)
         else {
@@ -295,7 +425,7 @@ impl DesktopStore {
                 "Published bytes failed their recorded digest.",
             ));
         };
-        Ok((receipt, bytes))
+        Ok(Some((receipt, bytes)))
     }
 }
 
