@@ -14,7 +14,7 @@ Desktop host는 root `AthenaNativeWorkspaceBridge.mount(host, services)`를 호�
 | `navigate(command, args)` | 기존 desktop navigation/controller로 프로젝트 또는 세션 변경. |
 | `workspaceState` | 프로젝트별 `read`, coalescing `queue`, `flush`를 제공하는 `AthenaNativeWorkspaceState`. |
 | `onSendToAgent(selection)` / `askBot(text)` | SelectionContext를 chat composer로 넘기는 host callback. 이 데스크톱 host에서는 JSON selection을 composer에 넣는다. 자체 Agent/Tool 실행으로 오해하지 말 것. |
-| `mountChat(host, context)` | 기존 conversation draft를 Workspace dock 안에 보이는 editor로 연결한다. Full conversation 이동은 native session selection을 사용한다. |
+| `mountChat(host, context)` | 선택된 conversation tab 안에 독립 transcript, draft, Send 버튼, Full conversation 이동을 붙인다. `send(value, {workspaceTab:true})`는 transcript를 해당 탭에 표시하면서 full composer의 초안을 보존한다. |
 
 Shell은 여섯 direct slot과 탭·split·dock·resize·keyboard behavior를 소유한다. Bridge는 project catalog, IPC와 renderer lifecycle을 소유하고, 각 viewer/renderer는 surface host 내부 UI를 소유한다. Variant는 shell의 DOM을 다시 만들거나 callback을 대체하지 않고, presentation과 사용자에게 보이는 상태 문구를 구현한다.
 
@@ -40,7 +40,9 @@ Boolean data attribute는 문자열 `"true"`/`"false"`; state는 `hidden`와 위
 
 ## Persistence, receipts, and permissions
 
-Desktop production path는 localStorage-only가 아니다. Bridge state 변경은 native workspace state adapter가 debounce/coalesce하고 `native_workspace_state_save`로 저장한다. Restore는 `native_workspace_state_load`, app shutdown handshake는 flush 후 `native_workspace_state_flushed`를 호출한다. Rust는 active project/session, state version/schema, 탭 reference 수/길이, panel ratios 및 draft 소유권을 확인한다. Layout은 project DB에 저장하지만 renderer state, selection, process handles, live Python kernel은 저장하지 않는다. Restart 후 layout/drafts 복구, catalog 재조회, receipt-backed resource remount가 가능하다. Missing/foreign reference는 unavailable/거부로 표시한다.
+Desktop production path는 localStorage-only가 아니다. Bridge state 변경은 native workspace state adapter가 debounce/coalesce하고 `native_workspace_state_save`로 저장한다. Restore는 `native_workspace_state_load`, app shutdown handshake는 flush 후 `native_workspace_state_flushed`를 호출한다. Rust는 active project/session, state version/schema, 탭 reference 수/길이, panel ratios 및 draft 소유권을 확인한다. State는 SQLite가 아니라 private project directory의 hash-named JSON file에 기록한다. 임시 파일을 같은 디렉터리에 만들고 내용을 sync한 다음 atomic persist한다. Renderer state, selection, process handles, live Python kernel은 저장하지 않는다. Restart 후 layout/drafts 복구, catalog 재조회, receipt-backed resource remount가 가능하다. Missing/foreign reference는 unavailable/거부로 표시한다.
+
+Workspace 저장에 실패하면 기존 탭/context를 닫거나 project navigation으로 버리지 않는다. Close handshake는 request ID와 save 결과를 native host에 답하며 실패/timeout이면 종료를 막고 다시 시도하게 한다. `167ea87`의 자동 browser fixture는 저장 실패와 retry를 확인했다. Worker의 packaged macOS acceptance는 close failure 뒤 창을 유지하고 성공적인 retry 후 재시작했을 때 tab 2개, split, draft가 되살아나는 것을 직접 확인했다. 재시작 복구 대상은 파일에 저장된 layout과 draft이며 renderer나 실행 중 process 상태는 포함하지 않는다.
 
 Variant가 보여주는 permission/confirmation UI는 실제 service outcome을 따라야 한다. Engineering 실행은 digest-bound plan preview와 native operator approval 후 one-shot grant를 발급한다. Notebook local Python은 사용자가 선택한 interpreter/kernel을 명시적으로 시작 승인하며 Python 자체는 OS account와 같은 trust boundary다. Plugin은 plugin manifest의 scoped grants 및 opaque-origin surface bridge를 사용한다. Remote compute는 승인된 SSH host key, non-replayable job, chunk size/hash 검사를 사용한다. Research bundle은 export/import preview digest에 대한 동의와 path/secret/quota validation을 거친다. Loading, denied, interrupted, failed, integrity mismatch, completed states를 success로 합치지 않는다.
 
@@ -48,4 +50,4 @@ Variant가 보여주는 permission/confirmation UI는 실제 service outcome을 
 
 Shell stylesheet에는 breakpoint 수치가 정의돼 있지 않다. Slots는 `minmax(0, …)`, `min-inline-size: 0`, `overflow: auto`로 좁아지는 패널에서 content scroll을 허용한다. Activity/navigation, tab focus, split-pane 선택은 shell controller가 제공한다. Variant handoff는 새로운 자동 panel-collapse breakpoint나 모바일 nav pattern을 contract로 요구하지 않는다. 만약 디자인에서 추가한다면, native host의 narrow width에서 focus order와 resize/split controls가 계속 조작되는 viewport 캡처 및 실제 interaction proof를 함께 제공해야 한다.
 
-각 surface는 empty, loading, unavailable, permission denied, interrupted/error, successful artifact/receipt state를 사용자에게 구분해 보여야 한다. Receipt/hash/edition 정보를 확인할 수 있는 위치를 제공하되, 이를 과학적 정확성 badge로 표현하지 않는다. Variant 작업 완료 evidence는 native desktop 창 캡처와 좁은 viewport, mouse/keyboard 탭·dock·panel 조작, permission refusal 및 저장오류 상태를 포함한다. 통합 commit의 기존 tests/fixture 숫자는 미실행 상태에서 이 디자인 acceptance를 대체하지 않는다.
+각 surface는 empty, loading, unavailable, permission denied, interrupted/error, successful artifact/receipt state를 사용자에게 구분해 보여야 한다. Receipt/hash/edition 정보를 확인할 수 있는 위치를 제공하되, 이를 과학적 정확성 badge로 표현하지 않는다. Variant 작업 완료 evidence는 native desktop 창 캡처와 좁은 viewport, mouse/keyboard 탭·dock·panel 조작, permission refusal 및 저장오류 상태를 포함한다. 현재 source의 narrow viewport 계약에는 고정 breakpoint 수치가 없다. 통합 commit의 기존 tests/fixture 숫자는 미실행 상태에서 이 디자인 acceptance를 대체하지 않는다.
