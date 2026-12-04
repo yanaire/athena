@@ -510,7 +510,7 @@
           detail: 'Run engineering analyses with project inputs.', action: 'engineering'
         }] : []),
         ...(isNativeM1 ? [{ id: 'stats', label: 'Descriptive statistics', icon: 'calculator', available: caps.numericTool, detail: 'Count, range and mean from supplied measurements.' }] : []),
-        { id: 'browser', label: 'Browser', icon: 'globe', available: caps.browserLinks, detail: 'Open public references in the system browser.', action: 'surface:browser' },
+        { id: 'browser', label: 'Browser', icon: 'globe', available: caps.browserLinks, detail: 'Browse web pages and saved references in Athena.', action: 'surface:browser' },
         { id: 'files', label: 'Files', icon: 'files', available: caps.files, detail: 'Read files granted to this project.', action: 'surface:files' },
         { id: 'terminal', label: 'Terminal', icon: 'terminal', available: false, detail: 'Interactive command execution.' },
         { id: 'device', label: 'Device', icon: 'smartphone', available: caps.device, detail: 'Connect a workspace device.', action: 'surface:device' },

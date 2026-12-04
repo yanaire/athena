@@ -4,7 +4,7 @@
 mod analysis;
 pub mod code_mode;
 pub mod compute;
-mod csv;
+pub mod csv;
 mod engineering;
 pub mod engineering_v2;
 pub mod freecad;

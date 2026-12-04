@@ -341,6 +341,7 @@ impl NativeHost {
                 route: resolved.route,
                 model: resolved.selected.model,
                 limits,
+                chat_tools: Vec::new(),
                 target: RunTarget::Bot { task },
             },
             emit,

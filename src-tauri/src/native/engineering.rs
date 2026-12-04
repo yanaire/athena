@@ -419,6 +419,7 @@ pub(crate) async fn native_engineering_chat(
                 route,
                 model: selected.model,
                 limits,
+                chat_tools: Vec::new(),
                 target: super::RunTarget::Engineering {
                     prompt,
                     approver: DesktopApprover(app.clone()),

@@ -322,3 +322,148 @@ pub(super) fn insert_publication(
         size: bytes.len(),
     })
 }
+
+const ATTACHMENTS: &str = "CREATE TABLE IF NOT EXISTS native_chat_attachments (
+    project TEXT NOT NULL, session TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL,
+    PRIMARY KEY(project, name, version),
+    FOREIGN KEY(project, session) REFERENCES desktop_sessions(project, session),
+    FOREIGN KEY(project, name, version) REFERENCES native_publications(project, name, version)
+) STRICT";
+
+impl DesktopStore {
+    /// Bind the selected input edition to the conversation that imported it.
+    pub fn publish_chat_attachment(
+        &self,
+        project: &str,
+        session: &str,
+        edition: Publication<'_>,
+    ) -> Result<Receipt> {
+        validate(&edition)?;
+        self.require_writable_session(project, session)?;
+        let mut state = self.journal().state()?;
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        tx.execute_batch(SCHEMA).map_err(sql_error)?;
+        tx.execute_batch(ATTACHMENTS).map_err(sql_error)?;
+        let receipt = insert_publication(
+            &tx,
+            project,
+            edition.name,
+            edition.media_type,
+            (None, None),
+            edition.bytes,
+        )?;
+        tx.execute(
+            "INSERT INTO native_chat_attachments VALUES(?1,?2,?3,?4)",
+            params![project, session, receipt.name, receipt.version as i64],
+        )
+        .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(receipt)
+    }
+
+    /// Obtain the receipt for approval without loading the input bytes.
+    pub fn chat_attachment_receipt(
+        &self,
+        project: &str,
+        session: &str,
+        name: &str,
+        version: u64,
+        sha256: &str,
+    ) -> Result<Receipt> {
+        let state = self.journal().state()?;
+        state.db.execute_batch(SCHEMA).map_err(sql_error)?;
+        state.db.execute_batch(ATTACHMENTS).map_err(sql_error)?;
+        state
+            .db
+            .query_row(
+                "SELECT p.media_type, length(p.bytes) FROM native_chat_attachments a
+             JOIN native_publications p USING(project,name,version)
+             WHERE a.project=?1 AND a.session=?2 AND a.name=?3 AND a.version=?4 AND p.digest=?5",
+                params![
+                    project,
+                    session,
+                    name,
+                    i64::try_from(version).map_err(|_| invalid())?,
+                    sha256
+                ],
+                |r| {
+                    Ok(Receipt {
+                        project: project.into(),
+                        name: name.into(),
+                        version,
+                        media_type: r.get(0)?,
+                        session: None,
+                        run: None,
+                        sha256: sha256.into(),
+                        size: r.get::<_, i64>(1)? as usize,
+                    })
+                },
+            )
+            .optional()
+            .map_err(sql_error)?
+            .ok_or_else(|| {
+                EngineError::new(
+                    "invalid_attachment",
+                    "Attach the file in this conversation to use its verified edition.",
+                )
+            })
+    }
+}
+
+impl crate::Store {
+    /// Commit the result and all native tool artifacts in the run's terminal transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_with_publications(
+        &self,
+        project: &str,
+        session: &str,
+        run: &str,
+        messages: &[athena_core::Message],
+        payload: &serde_json::Value,
+        editions: &[Publication<'_>],
+        check_active: impl FnOnce() -> Result<()>,
+    ) -> Result<athena_core::Event> {
+        if editions.len() > 32 {
+            return Err(invalid());
+        }
+        for edition in editions {
+            validate(edition)?;
+        }
+        self.persist(session, run, messages, "run.completed", payload, |tx| {
+            let authorized: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM desktop_sessions WHERE project=?1 AND session=?2)",
+                    params![project, session],
+                    |r| r.get(0),
+                )
+                .map_err(sql_error)?;
+            if !authorized {
+                return Err(EngineError::new(
+                    "invalid_producer",
+                    "Expected a run in the publication project.",
+                ));
+            }
+            tx.execute_batch(SCHEMA).map_err(sql_error)?;
+            let receipts = editions
+                .iter()
+                .map(|edition| {
+                    insert_publication(
+                        tx,
+                        project,
+                        edition.name,
+                        edition.media_type,
+                        (Some(session), Some(run)),
+                        edition.bytes,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+            check_active()?;
+            let mut payload = payload.clone();
+            payload["workflowReceipt"] = serde_json::json!({"editions":receipts});
+            Ok(Some(payload))
+        })
+    }
+}

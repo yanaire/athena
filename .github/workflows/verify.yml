@@ -37,7 +37,8 @@ jobs:
       github.head_ref == 'release/athena-universal-distribution' ||
       github.head_ref == 'feat/athena-native-cutover' ||
       github.head_ref == 'integration/athena-v0.4.0' ||
-      github.base_ref == 'integration/athena-v0.4.0'
+      github.base_ref == 'integration/athena-v0.4.0' ||
+      github.head_ref == 'feature/athena-v0.5.0-research-execution'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -277,7 +278,8 @@ jobs:
       github.ref == 'refs/heads/main' ||
       github.ref == 'refs/heads/integration/athena-v0.4.0' ||
       github.head_ref == 'integration/athena-v0.4.0' ||
-      github.base_ref == 'integration/athena-v0.4.0'
+      github.base_ref == 'integration/athena-v0.4.0' ||
+      github.head_ref == 'feature/athena-v0.5.0-research-execution'
     # GitHub's ubuntu-latest image is Ubuntu 26.04. Check it before installing
     # packages so a later runner migration cannot change this acceptance host.
     runs-on: ubuntu-latest
