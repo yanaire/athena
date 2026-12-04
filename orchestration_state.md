@@ -261,3 +261,11 @@ macOS 27.2 ARM64, CPU 18코어, 메모리 64 GiB. 작업 시작 시 여유 공�
 Windows 초기 통합 실행은 11개 중 10개가 통과했다. 실패한 데스크톱 번들 시험 8개는 모두 테스트용 ACL 도우미 경로에서 멈췄다. Windows 전체 빌드, 네이티브 엔진과 별도 MCP 회귀는 통과했다. 후속 후보는 동일한 도우미를 테스트와 복구 subprocess에 명시적으로 전달한다. [실패한 Windows 단계](https://github.com/yanaire/athena/actions/runs/47232788165/job/144704122061)
 
 macOS의 통합 소스에서 Rust workspace·desktop, 두 manifest의 fmt·Clippy, 선언·타입·생성 JS, SBOM 2종과 npm release contracts를 검사했다. 별도로 실제 Wasmtime 도우미와 Python·QuickJS 게스트, 등록 데이터셋을 첨부하는 합성 EMG, 로컬 Ollama 모델의 검색 및 스트리밍을 실행했다. DesktopStore 레이아웃 복원에는 기존 DB 스키마와 별도인 프로젝트별 비공개 JSON 파일을 사용한다. 공개 승인 판단은 최종 후보 SHA의 중앙 PR 검사와 남은 플랫폼 범위를 함께 따른다.
+
+### Windows 설치 앱 경로 재검증
+
+통합 후보 `8829346`에서 Windows의 데스크톱 Rust 시험 59개가 통과했다. 앞선 실행에서 실패했던 ACL 도우미와 복구 자식 프로세스 시험도 이 결과에 포함된다. 설치 파일의 네이티브 페이로드 검사 뒤 WebView2 시험이 첫 화면에 없는 대화 입력창을 기다리다 멈췄다. 실패 시점의 화면에는 프로젝트 생성과 Workspace·Conversation 전환이 표시됐다. [Windows 설치 시험 로그](https://github.com/yanaire/athena/actions/runs/47236586489/job/144717314778)
+
+`4a55312`에서 설치 검사를 현재 사용 경로에 맞췄다. 첫 실행은 Workspace에서 프로젝트를 만들고 Conversation을 연다. 재실행은 복원된 프로젝트와 대화를 확인하고 해당 대화를 연다. 기존의 모델 응답·취소, 추론 없는 재생, PDF 페이지 실제 렌더링 검사는 그대로 실행한다. 같은 드라이버의 로컬 Chromium 시험에서는 첫 실행과 재실행의 추론 요청이 각각 2건과 0건이었고, 복원한 PDF 두 번째 페이지에서 어두운 픽셀 25,048개를 확인했다. 최종 후보의 두 운영체제 설치 결과와 영수증은 중앙 PR의 최종 검증 기록에 남긴다.
+
+같은 `8829346`에서 Linux 네이티브 승인과 실제 solver, 합성 EMG 재현, 3개 OS 엔진, 브라우저 및 코드 검사가 통과했다. 독립 검토자는 권한 회수 시 고정 플러그인 탭을 정리하는 P2 수정도 다시 확인했다. [Linux 실제 실행과 입력·출력 해시](https://github.com/yanaire/athena/actions/runs/47236586489/job/144717314651)
