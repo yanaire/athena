@@ -1,0 +1,72 @@
+[
+  {
+    "action": "open",
+    "title": "Harbor measurements A17",
+    "tree": [
+      "AXWebArea |  | Harbor measurements A17 |"
+    ],
+    "address": [
+      "AXTextField | Web address | Web address | http://127.0.0.1:21873/"
+    ]
+  },
+  {
+    "action": "follow link",
+    "title": "Calibration notes B29",
+    "tree": [
+      "AXWebArea |  | Calibration notes B29 |"
+    ],
+    "address": [
+      "AXTextField | Web address | Web address | http://127.0.0.1:21873/methods.html"
+    ]
+  },
+  {
+    "action": "back",
+    "title": "Harbor measurements A17",
+    "tree": [
+      "AXWebArea |  | Harbor measurements A17 |"
+    ],
+    "address": [
+      "AXTextField | Web address | Web address | http://127.0.0.1:21873/"
+    ]
+  },
+  {
+    "action": "new tab",
+    "title": "Independent table C43",
+    "tree": [
+      "AXWebArea |  | Independent table C43 |"
+    ],
+    "address": [
+      "AXTextField | Web address | Web address | http://127.0.0.1:21873/other.html"
+    ]
+  },
+  {
+    "action": "switch first",
+    "title": "Harbor measurements A17",
+    "tree": [
+      "AXWebArea |  | Harbor measurements A17 |"
+    ],
+    "address": [
+      "AXTextField | Web address | Web address | http://127.0.0.1:21873/"
+    ]
+  },
+  {
+    "action": "switch second",
+    "title": "Independent table C43",
+    "tree": [
+      "AXWebArea |  | Independent table C43 |"
+    ],
+    "address": [
+      "AXTextField | Web address | Web address | http://127.0.0.1:21873/other.html"
+    ]
+  },
+  {
+    "action": "reload",
+    "title": "Independent table C43",
+    "tree": [
+      "AXWebArea |  | Independent table C43 |"
+    ],
+    "address": [
+      "AXTextField | Web address | Web address | http://127.0.0.1:21873/other.html"
+    ]
+  }
+]

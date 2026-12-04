@@ -46,3 +46,5 @@ Direct execution writes `run.started`, `tool.started` and then `run.completed`. 
 Errors use `EngineError { code, message }`. Handle `tool_denied` for an unregistered name, `invalid_call` for a malformed arguments envelope, tool-specific codes for invalid input, `approval_declined` for refusal, `cancelled` for stop and `timeout` for an expired deadline. An external failure or ambiguous delivery is recorded in the MCP audit when dispatch was prepared. An unknown outcome requires reconciliation with the external service before a new call. An error before run admission has no execution receipt.
 
 The executable integration examples live in [direct dispatch tests](../../crates/athena-runtime/tests/direct_dispatch.rs), [FreeCAD tests](../../crates/athena-runtime/tests/freecad_chat.rs), [native CSV tests](../../src-tauri/src/native/team/csv_tests.rs) and [native MCP tests](../../src-tauri/src/native/team/mcp_tests.rs).
+
+See the [macOS acceptance record and generated research files](evidence/research-tool-execution/README.md).

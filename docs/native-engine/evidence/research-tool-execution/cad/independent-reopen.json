@@ -1,0 +1,66 @@
+{
+  "freecad": [
+    "26",
+    "3",
+    "0"
+  ],
+  "method": "Independent read of FCStd and STEP, solid-line sections and cylindrical surfaces",
+  "files": {
+    "AthenaModel.FCStd": {
+      "solidCount": 1,
+      "extentMm": [
+        30.0,
+        50.0,
+        23.0
+      ],
+      "baseThicknessMm": 3.0,
+      "wallThicknessMm": 3.0,
+      "holes": [
+        {
+          "xyMm": [
+            7.5,
+            23.5
+          ],
+          "diameterMm": 4.0,
+          "throughDepthMm": 3.0
+        },
+        {
+          "xyMm": [
+            22.5,
+            23.5
+          ],
+          "diameterMm": 4.0,
+          "throughDepthMm": 3.0
+        }
+      ]
+    },
+    "AthenaModel.step": {
+      "solidCount": 1,
+      "extentMm": [
+        30.0,
+        50.0,
+        23.0
+      ],
+      "baseThicknessMm": 3.0,
+      "wallThicknessMm": 3.0,
+      "holes": [
+        {
+          "xyMm": [
+            7.5,
+            23.5
+          ],
+          "diameterMm": 4.0,
+          "throughDepthMm": 3.0
+        },
+        {
+          "xyMm": [
+            22.5,
+            23.5
+          ],
+          "diameterMm": 4.0,
+          "throughDepthMm": 3.0
+        }
+      ]
+    }
+  }
+}

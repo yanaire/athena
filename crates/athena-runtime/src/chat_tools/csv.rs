@@ -24,7 +24,7 @@ impl Tool for Csv {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: format!("Compute the mean and missing-value count of the attached CSV {}. Use this for requests to analyze the selected CSV or calculate statistics. Specify a column by exact header if the user supplied it, otherwise summarize all columns. The native host asks the operator to approve the analysis before reading the attachment.", self.source.name),
+            description: format!("Compute the mean and missing-value count of the attached CSV {}. Use this for requests to analyze the selected CSV or calculate statistics. Specify a column by exact header if the user supplied it, otherwise summarize all columns. rowCount includes every data row. Each column count is numeric observations only. Missing and nonnumeric values are separate and excluded from the mean. The native host asks the operator to approve the analysis before reading the attachment.", self.source.name),
             parameters: json!({"type":"object","properties":{"column":{"type":"string","minLength":1,"maxLength":256}},"additionalProperties":false}),
         }
     }
