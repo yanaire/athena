@@ -9,7 +9,6 @@ use athena_research::{
 };
 use athena_storage::DesktopStore;
 use serde::{Deserialize, Serialize};
-pub(crate) use tabs::page_context;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use url::Url;

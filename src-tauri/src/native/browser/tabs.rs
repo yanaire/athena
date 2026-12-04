@@ -70,7 +70,7 @@ fn web_url(url: &Url) -> bool {
         && url.as_str().len() <= 8192
 }
 
-pub(super) fn address(raw: &str) -> Result<Url> {
+pub(crate) fn address(raw: &str) -> Result<Url> {
     let raw = raw.trim();
     if raw.is_empty() || raw.chars().any(char::is_control) || raw.contains('\\') {
         return Err(failure("Enter an HTTP or HTTPS web address."));
@@ -252,7 +252,7 @@ fn new_tab(app: &AppHandle, window: &Window, url: Option<Url>) -> Result<()> {
     select(app, &id)
 }
 
-pub(super) async fn open(app: &AppHandle, project: &str, url: Url) -> Result<()> {
+pub(crate) async fn open(app: &AppHandle, project: &str, url: Url) -> Result<()> {
     let browser = app.state::<Browser>();
     let _command = browser.commands.lock().await;
     selected_project(&host(app)?.store, project)?;
@@ -281,17 +281,31 @@ pub(super) async fn open(app: &AppHandle, project: &str, url: Url) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn page_context(app: &AppHandle, project: &str) -> Option<String> {
+pub(crate) fn summary(
+    app: &AppHandle,
+    project: &str,
+) -> athena_runtime::chat_tools::browser::BrowserTabs {
+    use athena_runtime::chat_tools::browser::{BrowserTab, BrowserTabs};
     let state = app.state::<Browser>();
-    let tabs = state.tabs.lock().ok()?;
+    let tabs = state.tabs.lock().unwrap();
     if tabs.project != project {
-        return None;
+        return BrowserTabs::default();
     }
-    let id = tabs.active.as_deref()?;
-    tabs.tabs
-        .iter()
-        .find(|t| t.id == id && !t.title.is_empty() && !t.address.is_empty())
-        .map(|t| t.title.clone())
+    BrowserTabs {
+        active: tabs.active.clone(),
+        tabs: tabs
+            .tabs
+            .iter()
+            .map(|tab| BrowserTab {
+                id: tab.id.clone(),
+                title: if tab.address.is_empty() {
+                    String::new()
+                } else {
+                    tab.title.clone()
+                },
+            })
+            .collect(),
+    }
 }
 
 #[tauri::command]
@@ -305,13 +319,27 @@ pub(crate) async fn native_browser_control(
             "Browser controls require the local Athena toolbar.",
         ));
     }
+    control(&app, None, action).await
+}
+
+pub(crate) async fn control(
+    app: &AppHandle,
+    expected: Option<(&str, Option<&str>)>,
+    action: Action,
+) -> Result<Tabs> {
     let browser = app.state::<Browser>();
     let _command = browser.commands.lock().await;
     let before = browser.tabs.lock().unwrap().clone();
+    if let Some((project, active)) = expected {
+        selected_project(&host(app)?.store, project)?;
+        if before.project != project || before.active.as_deref() != active {
+            return Err(failure("The browser selection changed before dispatch."));
+        }
+    }
     let window = app.get_window(WINDOW).ok_or_else(unavailable)?;
     if !matches!(action, Action::Conversation | Action::Close { .. }) && !before.project.is_empty()
     {
-        selected_project(&host(&app)?.store, &before.project)?;
+        selected_project(&host(app)?.store, &before.project)?;
     }
     let active = || {
         before
@@ -323,12 +351,12 @@ pub(crate) async fn native_browser_control(
     match action {
         Action::List => (),
         Action::Conversation => {
-            crate::focus(&app);
+            crate::focus(app);
         }
         Action::New => {
-            new_tab(&app, &window, None)?;
+            new_tab(app, &window, None)?;
         }
-        Action::Select { id } => select(&app, &id)?,
+        Action::Select { id } => select(app, &id)?,
         Action::Navigate { address: raw } => {
             active()?.navigate(address(&raw)?).map_err(ui_error)?;
         }
@@ -356,7 +384,7 @@ pub(crate) async fn native_browser_control(
                 }
             };
             if let Some(next) = next {
-                select(&app, &next)?;
+                select(app, &next)?;
             }
         }
     }

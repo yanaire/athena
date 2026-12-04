@@ -5316,18 +5316,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     function deviceHTML() {
       const apps = [
-        { name: 'FreeCAD', status: 'PR #29/#30 pending', note: 'Headless CAD job & GUI takeover fallback' },
+        { name: 'FreeCAD', status: 'Local installation required', note: 'Approved parametric model generation in Engineering' },
         { name: 'SPICE / ngspice', status: 'Built-in RC worker', note: 'Circuit simulation via approved MCP worker' },
         { name: 'Python / WASI', status: 'Sandboxed analysis', note: 'Offline statistical execution worker' },
         { name: 'MATLAB', status: 'Permission required', note: 'App-scoped desktop control (PR #28 / M6)' },
         { name: 'Jupyter', status: 'Backend pending', note: 'Notebook kernel & plot inspection' },
-        { name: 'Browser Automation', status: 'Web links only', note: 'System URL launch only; agent browsing not active' }
+        { name: 'Browser Automation', status: 'Athena Browser', note: 'Isolated tabs, approved navigation and selected page titles' }
       ];
       return header('device') + '<div class="acs-scroll acs-device-pane">'
         + '<div class="acs-empty-state acs-device-empty"><span class="acs-device-icon">' + icon('monitor') + '</span><h2>No devices connected</h2><p>Device connection is not implemented. Athena cannot pair a computer or lab server, control its desktop, or access its folders from this panel.</p><span class="acs-status-label"><span class="acs-neutral-dot"></span>Connection unavailable</span></div>'
         + '<section class="acs-cu-section" aria-label="Computer Use and engineering applications">'
-        + '<div class="acs-cu-head"><h3>Computer Use &amp; Engineering Apps</h3><span class="acs-cu-pill">OS permission not granted</span></div>'
-        + '<p class="acs-cu-note">No live screen capture is active. Desktop automation, window capture, and user takeover activate only when a desktop-control host is connected and OS permission is explicitly granted.</p>'
+        + '<div class="acs-cu-head"><h3>Computer Use &amp; Engineering Apps</h3><span class="acs-cu-pill">Physical input unavailable</span></div>'
+        + '<p class="acs-cu-note">No live screen capture is active. Physical input is disabled in this build. The registered research tools remain available through their own approvals.</p>'
         + '<div class="acs-cu-controls" role="group" aria-label="Computer Use controls">'
         + '<button type="button" class="acs-cu-btn" disabled title="Requires connected desktop-control host (PR #28 / M6)">Request permission</button>'
         + '<button type="button" class="acs-cu-btn" disabled title="No active Computer Use session">User takeover</button>'
