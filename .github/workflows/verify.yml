@@ -2,7 +2,7 @@ name: Verify Athena
 
 on:
   push:
-    branches: [main]
+    branches: [main, integration/athena-v0.4.0]
   pull_request:
 
 permissions:
@@ -30,6 +30,7 @@ jobs:
     name: CodeQL (${{ matrix.language }})
     if: >-
       github.ref == 'refs/heads/main' ||
+      github.ref == 'refs/heads/integration/athena-v0.4.0' ||
       github.head_ref == 'feat/athena-native-release-integration' ||
       github.head_ref == 'integration/athena-unified-engineering-desktop' ||
       github.head_ref == 'release/athena-universal-distribution' ||
@@ -273,6 +274,7 @@ jobs:
   live-engineering:
     if: >-
       github.ref == 'refs/heads/main' ||
+      github.ref == 'refs/heads/integration/athena-v0.4.0' ||
       github.head_ref == 'integration/athena-v0.4.0' ||
       github.base_ref == 'integration/athena-v0.4.0'
     # GitHub's ubuntu-latest image is Ubuntu 26.04. Check it before installing
