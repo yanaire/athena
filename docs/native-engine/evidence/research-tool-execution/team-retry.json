@@ -1,0 +1,435 @@
+{
+  "answer": "The arithmetic mean is 10 and one reading is missing.",
+  "approvalRequests": 2,
+  "attempts": [
+    {
+      "editionsAfterAttempt": [
+        {
+          "media_type": "text/csv",
+          "name": "attachment-measurements.csv",
+          "project": "p",
+          "run": null,
+          "session": null,
+          "sha256": "311f41a31f6ada830ad68d6f0594342e1c2b29b225c35c6a8e24a53f7030a03a",
+          "size": 88,
+          "version": 1
+        }
+      ],
+      "events": [
+        {
+          "bot_id": "chief",
+          "kind": "run.started",
+          "payload": {
+            "message": {
+              "content": "Summarize the attached readings.",
+              "role": "user"
+            }
+          },
+          "run_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "seq": 1,
+          "session_id": "team-retry",
+          "task_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "model.requested",
+          "payload": {
+            "context_policy": "team-v1",
+            "model": "fixture:1",
+            "provider": "ollama",
+            "round": 1
+          },
+          "run_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "seq": 2,
+          "session_id": "team-retry",
+          "task_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "tool.started",
+          "payload": {
+            "id": "ollama-call-0-0",
+            "name": "analyze_attached_csv",
+            "round": 1
+          },
+          "run_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "seq": 3,
+          "session_id": "team-retry",
+          "task_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "tool.completed",
+          "payload": {
+            "id": "ollama-call-0-0",
+            "name": "analyze_attached_csv",
+            "result": {
+              "columns": [
+                "reading",
+                "condition"
+              ],
+              "rowCount": 4,
+              "schemaVersion": 1,
+              "statistics": [
+                {
+                  "column": "reading",
+                  "count": 3,
+                  "max": 16.0,
+                  "mean": 10.0,
+                  "min": 4.0,
+                  "missing": 1,
+                  "nonNumeric": 0
+                }
+              ]
+            },
+            "round": 1
+          },
+          "run_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "seq": 4,
+          "session_id": "team-retry",
+          "task_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "model.turn_completed",
+          "payload": {
+            "round": 1,
+            "tool_calls": 1,
+            "usage": {
+              "input_tokens": 100,
+              "output_tokens": 20
+            }
+          },
+          "run_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "seq": 5,
+          "session_id": "team-retry",
+          "task_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "model.requested",
+          "payload": {
+            "context_policy": "team-v1",
+            "model": "fixture:1",
+            "provider": "ollama",
+            "round": 2
+          },
+          "run_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "seq": 6,
+          "session_id": "team-retry",
+          "task_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "run.failed",
+          "payload": {
+            "code": "empty_response"
+          },
+          "run_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "seq": 7,
+          "session_id": "team-retry",
+          "task_id": "10a93143-85a3-493e-a613-467e81598cbf",
+          "version": 1
+        }
+      ],
+      "runId": "10a93143-85a3-493e-a613-467e81598cbf",
+      "terminal": {
+        "bot_id": "chief",
+        "kind": "run.failed",
+        "payload": {
+          "code": "empty_response"
+        },
+        "run_id": "10a93143-85a3-493e-a613-467e81598cbf",
+        "seq": 7,
+        "session_id": "team-retry",
+        "task_id": "10a93143-85a3-493e-a613-467e81598cbf",
+        "version": 1
+      }
+    },
+    {
+      "editionsAfterAttempt": [
+        {
+          "media_type": "application/json",
+          "name": "attachment-measurements-analysis.json",
+          "project": "p",
+          "run": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "session": "team-retry",
+          "sha256": "9abecaac5724c2be4223fc9accec40c5c78749ed30ffa9479e7d10d8eb265567",
+          "size": 831,
+          "version": 1
+        },
+        {
+          "media_type": "text/csv",
+          "name": "attachment-measurements.csv",
+          "project": "p",
+          "run": null,
+          "session": null,
+          "sha256": "311f41a31f6ada830ad68d6f0594342e1c2b29b225c35c6a8e24a53f7030a03a",
+          "size": 88,
+          "version": 1
+        }
+      ],
+      "events": [
+        {
+          "bot_id": "chief",
+          "kind": "run.started",
+          "payload": {
+            "message": {
+              "content": "Summarize the attached readings.",
+              "role": "user"
+            }
+          },
+          "run_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "seq": 8,
+          "session_id": "team-retry",
+          "task_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "model.requested",
+          "payload": {
+            "context_policy": "team-v1",
+            "model": "fixture:1",
+            "provider": "ollama",
+            "round": 1
+          },
+          "run_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "seq": 9,
+          "session_id": "team-retry",
+          "task_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "tool.started",
+          "payload": {
+            "id": "ollama-call-0-0",
+            "name": "analyze_attached_csv",
+            "round": 1
+          },
+          "run_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "seq": 10,
+          "session_id": "team-retry",
+          "task_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "tool.completed",
+          "payload": {
+            "id": "ollama-call-0-0",
+            "name": "analyze_attached_csv",
+            "result": {
+              "columns": [
+                "reading",
+                "condition"
+              ],
+              "rowCount": 4,
+              "schemaVersion": 1,
+              "statistics": [
+                {
+                  "column": "reading",
+                  "count": 3,
+                  "max": 16.0,
+                  "mean": 10.0,
+                  "min": 4.0,
+                  "missing": 1,
+                  "nonNumeric": 0
+                }
+              ]
+            },
+            "round": 1
+          },
+          "run_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "seq": 11,
+          "session_id": "team-retry",
+          "task_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "model.turn_completed",
+          "payload": {
+            "round": 1,
+            "tool_calls": 1,
+            "usage": {
+              "input_tokens": 100,
+              "output_tokens": 20
+            }
+          },
+          "run_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "seq": 12,
+          "session_id": "team-retry",
+          "task_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "model.requested",
+          "payload": {
+            "context_policy": "team-v1",
+            "model": "fixture:1",
+            "provider": "ollama",
+            "round": 2
+          },
+          "run_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "seq": 13,
+          "session_id": "team-retry",
+          "task_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "model.text_delta",
+          "payload": {
+            "round": 2,
+            "text": "The arithmetic mean is 10 and one reading is missing."
+          },
+          "run_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "seq": 14,
+          "session_id": "team-retry",
+          "task_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "version": 1
+        },
+        {
+          "bot_id": "chief",
+          "kind": "run.completed",
+          "payload": {
+            "round": 2,
+            "tool_calls": 0,
+            "usage": {
+              "input_tokens": 100,
+              "output_tokens": 20
+            },
+            "workflowReceipt": {
+              "editions": [
+                {
+                  "media_type": "application/json",
+                  "name": "attachment-measurements-analysis.json",
+                  "project": "p",
+                  "run": "65cec2cb-d452-43ba-ab32-2a188f969782",
+                  "session": "team-retry",
+                  "sha256": "9abecaac5724c2be4223fc9accec40c5c78749ed30ffa9479e7d10d8eb265567",
+                  "size": 831,
+                  "version": 1
+                }
+              ]
+            }
+          },
+          "run_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "seq": 15,
+          "session_id": "team-retry",
+          "task_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+          "version": 1
+        }
+      ],
+      "runId": "65cec2cb-d452-43ba-ab32-2a188f969782",
+      "terminal": {
+        "bot_id": "chief",
+        "kind": "run.completed",
+        "payload": {
+          "round": 2,
+          "tool_calls": 0,
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 20
+          },
+          "workflowReceipt": {
+            "editions": [
+              {
+                "media_type": "application/json",
+                "name": "attachment-measurements-analysis.json",
+                "project": "p",
+                "run": "65cec2cb-d452-43ba-ab32-2a188f969782",
+                "session": "team-retry",
+                "sha256": "9abecaac5724c2be4223fc9accec40c5c78749ed30ffa9479e7d10d8eb265567",
+                "size": 831,
+                "version": 1
+              }
+            ]
+          }
+        },
+        "run_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+        "seq": 15,
+        "session_id": "team-retry",
+        "task_id": "65cec2cb-d452-43ba-ab32-2a188f969782",
+        "version": 1
+      }
+    }
+  ],
+  "durableAnalysisEditions": 1,
+  "entryPoint": "NativeHost::send_scoped (RunTarget::Team)",
+  "fixtureTurns": [
+    {
+      "availableTools": [
+        "delegate_team",
+        "analyze_attached_csv"
+      ],
+      "fixtureReply": "select_csv",
+      "ordinal": 1,
+      "toolMessages": 0,
+      "userPrompts": [
+        "Summarize the attached readings."
+      ]
+    },
+    {
+      "availableTools": [
+        "delegate_team"
+      ],
+      "fixtureReply": "empty",
+      "ordinal": 2,
+      "toolMessages": 1,
+      "userPrompts": [
+        "Summarize the attached readings."
+      ]
+    },
+    {
+      "availableTools": [
+        "delegate_team",
+        "analyze_attached_csv"
+      ],
+      "fixtureReply": "select_csv",
+      "ordinal": 3,
+      "toolMessages": 0,
+      "userPrompts": [
+        "Summarize the attached readings."
+      ]
+    },
+    {
+      "availableTools": [
+        "delegate_team"
+      ],
+      "fixtureReply": "answer",
+      "ordinal": 4,
+      "toolMessages": 1,
+      "userPrompts": [
+        "Summarize the attached readings."
+      ]
+    }
+  ],
+  "prompt": "Summarize the attached readings.",
+  "provider": "Simulated loopback Ollama HTTP provider fixture",
+  "session": "team-retry",
+  "sourceRevision": "2ae59bb4b6b3ee706bac1cd2ccf775ed933881ca",
+  "validation": {
+    "testResult": "pass",
+    "provider": "Local deterministic HTTP fixture. No real inference.",
+    "sameSession": true,
+    "samePrompt": true,
+    "newRunId": true,
+    "failedRunAnalysisEditions": 0,
+    "retryAnalysisEditions": 1,
+    "analysisEditionV2Exists": false,
+    "csvComputations": 2,
+    "failedRunModelHistoryMessages": 0,
+    "paidApiUsed": false,
+    "desktopGuiUsed": false
+  }
+}

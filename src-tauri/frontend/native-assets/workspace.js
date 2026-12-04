@@ -777,15 +777,17 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const run = runs.get(runId);
       if (event.kind === 'run.started') {
         const message = payload.message;
-        const prompt = typeof message === 'string' ? message : message?.role === 'user' ? message.content : null;
+        const directTool = payload.source === 'direct' && event.bot_id === 'chief' && message == null &&
+          typeof payload.tool === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(payload.tool) ? payload.tool : null;
+        const prompt = directTool || (typeof message === 'string' ? message : message?.role === 'user' ? message.content : null);
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
-          runId, taskId, botId: event.bot_id, status: 'running', mode: 'single', firstSeq: event.seq,
+          runId, taskId, botId: event.bot_id, status: 'running', mode: 'single', firstSeq: event.seq, directTool,
           goal: sanitizePublicText(prompt).slice(0, 180),
           workflowTasks: new Map(), rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
-        messages.push({
+        if (!directTool) messages.push({
           id: 'native-user-' + runId + '-' + event.seq, role: 'user', speakerBotId: null,
           runId, taskId, botId: event.bot_id, seq: event.seq, text: prompt, partial: false
         });
@@ -812,8 +814,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const error = applyWorkflowTask(run, event, projectId);
         return error ? reject(event,error) : {applied:true,seq:event.seq};
       }
-      if (!event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
-      if (event.kind.startsWith('tool.') && (!hasId(payload.id) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
+      const direct = run.directTool != null;
+      if (direct && !event.kind.startsWith('run.') &&
+        (!['tool.started','tool.failed'].includes(event.kind) || payload.source !== 'direct' || payload.name !== run.directTool)) {
+        return reject(event, 'invalid_direct_tool');
+      }
+      const callId = direct ? runId : payload.id;
+      if (!direct && !event.kind.startsWith('run.') && !isRound(round)) return reject(event, 'invalid_round');
+      if (event.kind.startsWith('tool.') && (!hasId(callId) || !hasId(payload.name))) return reject(event, 'invalid_tool_identity');
 
       function finishRound(roundNumber) {
         const draft = run.drafts.get(roundNumber);
@@ -832,6 +840,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           if (usage[field] == null && Number.isSafeInteger(count) && count >= 0) usage[field] = count;
         }
         run.usageByRound.set(roundNumber, usage);
+      }
+
+      function recordMcpAudit(name, result) {
+        const audit = result?.audit;
+        if (/^mcp_[0-9]+_/.test(name) && publicationInProject(audit, projectId) &&
+          /^mcp-call-[a-f0-9-]{36}\.json$/.test(audit.name) && audit.media_type === 'application/json' &&
+          audit.session === sessionId && audit.run === runId) {
+          publications.push({receipt:{...audit}, runId, taskId, seq:event.seq});
+        }
       }
 
       switch (event.kind) {
@@ -858,13 +875,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         case 'tool.started':
         case 'tool.completed':
         case 'tool.failed': {
-          const key = runId + ':' + round + ':' + payload.id;
+          const key = direct ? runId : runId + ':' + round + ':' + callId;
           const current = tools.get(key);
           if (event.kind === 'tool.started') {
             if (current) return reject(event, 'duplicate_tool_start');
             const members = run.mode === 'team' && payload.name === 'delegate_team' ? teamMembers(payload.team, event) : null;
             tools.set(key, {
-              key, id: payload.id, runId, taskId, botId: run.botId, round, seq: event.seq, name: payload.name,
+              key, id: callId, runId, taskId, botId: run.botId, round, seq: event.seq, name: payload.name,
               status: 'running', result: null, errorCode: null, artifactHandle: null, members
             });
             run.tools.add(key);
@@ -873,6 +890,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             if (event.kind === 'tool.completed') {
               if (payload.result == null) return reject(event, 'missing_tool_result');
               current.status = 'succeeded';
+              recordMcpAudit(current.name, payload.result);
               if (current.name !== 'delegate_team') current.result = payload.result;
               else if (current.members) {
                 settleTeam(current.members, payload.result, event.seq);
@@ -893,12 +911,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         case 'run.failed':
         case 'run.cancelled':
         case 'run.interrupted': {
+          if (direct && event.kind === 'run.completed') {
+            if (payload.source !== 'direct' || payload.name !== run.directTool) return reject(event,'invalid_direct_tool');
+            const tool = tools.get(runId);
+            if (!tool || tool.status !== 'running') return reject(event,'unmatched_tool_receipt');
+            Object.assign(tool, {status:'succeeded', result:payload.result, terminalSeq:event.seq});
+            recordMcpAudit(tool.name, payload.result);
+          }
           run.status = terminalStates[event.kind];
           run.terminalSeq = event.seq;
           const editions = payload.workflowReceipt?.editions;
           if (Array.isArray(editions) && editions.length <= 32) {
             for (const receipt of editions) {
-              if (!publicationInProject(receipt,projectId)) continue;
+              if (!publicationInProject(receipt,projectId) || (direct && (receipt.run !== runId || receipt.session !== sessionId))) continue;
               const audit = receipt.name === 'mcp-call-' + runId + '.json' && receipt.run === runId && receipt.session === sessionId;
               if (run.status !== 'succeeded' && !audit) continue;
               const next = run.status === 'succeeded' && nextForEdition(payload.workflowReceipt.next, receipt);
@@ -914,7 +939,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             }
           }
           if (run.status === 'succeeded') {
-            finishRound(isRound(round) ? round : Math.max(1, ...run.rounds.keys(), ...run.drafts.keys(), ...run.usageByRound.keys()));
+            if (!direct) finishRound(isRound(round) ? round : Math.max(1, ...run.rounds.keys(), ...run.drafts.keys(), ...run.usageByRound.keys()));
             for (const draft of run.drafts.values()) draft.message.partial = false;
           } else {
             if (run.status === 'interrupted') run.interruptedReason = isPublicCode(payload.reason) ? payload.reason : 'writer_lost';
@@ -968,7 +993,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         runs: runList.map(summarizeRun),
         tasks: runList.flatMap(run => [{
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
-          title: [...run.tools].some(key => tools.get(key)?.members?.length) ? 'Research team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
+          title: run.directTool || ([...run.tools].some(key => tools.get(key)?.members?.length) ? 'Research team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run'),
           status: run.status, mode: run.mode, dependencies: [], seq: run.firstSeq, terminalSeq: run.terminalSeq,
           model: [...run.rounds.values()].at(-1)?.model ?? null, inputSummary: run.goal,
           outputSummary: redactCredentials(run.summary || [...run.drafts.values()].at(-1)?.message.text || '').trim().slice(0, 180),
@@ -4689,7 +4714,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           detail: 'Run engineering analyses with project inputs.', action: 'engineering'
         }] : []),
         ...(isNativeM1 ? [{ id: 'stats', label: 'Descriptive statistics', icon: 'calculator', available: caps.numericTool, detail: 'Count, range and mean from supplied measurements.' }] : []),
-        { id: 'browser', label: 'Browser', icon: 'globe', available: caps.browserLinks, detail: 'Open public references in the system browser.', action: 'surface:browser' },
+        { id: 'browser', label: 'Browser', icon: 'globe', available: caps.browserLinks, detail: 'Browse web pages and saved references in Athena.', action: 'surface:browser' },
         { id: 'files', label: 'Files', icon: 'files', available: caps.files, detail: 'Read files granted to this project.', action: 'surface:files' },
         { id: 'terminal', label: 'Terminal', icon: 'terminal', available: false, detail: 'Interactive command execution.' },
         { id: 'device', label: 'Device', icon: 'smartphone', available: caps.device, detail: 'Connect a workspace device.', action: 'surface:device' },
@@ -5289,13 +5314,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     function browserHTML() {
       const native = runtimeMode && webAddressOpener;
-      const action = native ? 'Open in system browser' : 'Open in a new tab';
-      const scope = researchBrowser ? 'Open a public DOI, PubMed, PMC, or arXiv reference. Read and download articles in your system browser.' : native ? 'Opens HTTP and HTTPS links in your system browser.' : 'Opens HTTP and HTTPS links in a new tab when available. You can also copy the address.';
+      const action = researchBrowser ? 'Open in Athena Browser' : native ? 'Open in system browser' : 'Open in a new tab';
+      const scope = researchBrowser ? 'Open a web address or DOI in Athena Browser.' : native ? 'Opens HTTP and HTTPS links in your system browser.' : 'Opens HTTP and HTTPS links in a new tab when available. You can also copy the address.';
       const preview = researchBrowser ? '<p class="acs-browser-note" data-acs-browser-status role="status"></p><div data-acs-references></div>' : runtimeMode
         ? '<div class="acs-empty-state">' + icon('globe') + '<h3>Browser automation is not connected</h3><p>Athena cannot read pages, control tabs, or perform browser actions from this panel. Opening a link does not give it to an agent.</p></div>'
         : '<div class="acs-document-preview"><div class="acs-document-kicker">Project document · sample</div><h2>RC low-pass filter</h2><p>Review the circuit conditions and notes beside your conversation.</p><div class="acs-formula">f<sub>c</sub> = 1 / (2πRC)</div><dl class="acs-properties"><div><dt>Resistance R</dt><dd>1 kΩ</dd></div><div><dt>Capacitance C</dt><dd>100 nF</dd></div><div><dt>Theoretical cutoff</dt><dd>Approx. 1.5915 kHz</dd></div></dl><h3>What to check</h3><ul><li>Error between theory and calculated results</li><li>Response changes within component tolerances</li><li>Additional conditions for physical measurements</li></ul><button type="button" class="acs-text-button cursor-interaction" data-acs-research="results">View linked research results' + icon('arrow-up-right') + '</button></div>';
       const copyAddress = researchBrowser ? '' : '<button type="button" class="acs-icon-button cursor-interaction" data-acs-action="copy-address" aria-label="Copy web address" title="Copy web address"' + (!state.address.trim() ? ' disabled' : '') + '>' + icon('copy') + '</button>';
-      const inputText = researchBrowser ? 'DOI or public reference URL' : 'Web address to open or copy';
+      const inputText = researchBrowser ? 'Web address or DOI' : 'Web address to open or copy';
       return header('browser') + '<div class="acs-scroll"><form class="acs-address-bar" data-acs-address-form><label class="acs-address-label">' + icon('globe') + '<input type="text" inputmode="url" autocomplete="' + (researchBrowser ? 'off' : 'url') + '" data-acs-address aria-label="' + inputText + '" aria-describedby="acs-browser-scope" placeholder="' + (researchBrowser ? inputText : 'Enter a web address') + '" value="' + esc(state.address) + '"></label><button type="submit" class="acs-icon-button cursor-interaction" aria-label="' + action + '" title="' + action + '">' + icon('arrow-up-right') + '</button>' + copyAddress + '</form><p class="acs-browser-note" id="acs-browser-scope">' + scope + '</p>' + preview + '</div>';
     }
 
@@ -5316,18 +5341,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     function deviceHTML() {
       const apps = [
-        { name: 'FreeCAD', status: 'PR #29/#30 pending', note: 'Headless CAD job & GUI takeover fallback' },
+        { name: 'FreeCAD', status: 'Local installation required', note: 'Approved parametric model generation in Engineering' },
         { name: 'SPICE / ngspice', status: 'Built-in RC worker', note: 'Circuit simulation via approved MCP worker' },
         { name: 'Python / WASI', status: 'Sandboxed analysis', note: 'Offline statistical execution worker' },
         { name: 'MATLAB', status: 'Permission required', note: 'App-scoped desktop control (PR #28 / M6)' },
         { name: 'Jupyter', status: 'Backend pending', note: 'Notebook kernel & plot inspection' },
-        { name: 'Browser Automation', status: 'Web links only', note: 'System URL launch only; agent browsing not active' }
+        { name: 'Browser Automation', status: 'Athena Browser', note: 'Isolated tabs, approved navigation and selected page titles' }
       ];
       return header('device') + '<div class="acs-scroll acs-device-pane">'
         + '<div class="acs-empty-state acs-device-empty"><span class="acs-device-icon">' + icon('monitor') + '</span><h2>No devices connected</h2><p>Device connection is not implemented. Athena cannot pair a computer or lab server, control its desktop, or access its folders from this panel.</p><span class="acs-status-label"><span class="acs-neutral-dot"></span>Connection unavailable</span></div>'
         + '<section class="acs-cu-section" aria-label="Computer Use and engineering applications">'
-        + '<div class="acs-cu-head"><h3>Computer Use &amp; Engineering Apps</h3><span class="acs-cu-pill">OS permission not granted</span></div>'
-        + '<p class="acs-cu-note">No live screen capture is active. Desktop automation, window capture, and user takeover activate only when a desktop-control host is connected and OS permission is explicitly granted.</p>'
+        + '<div class="acs-cu-head"><h3>Computer Use &amp; Engineering Apps</h3><span class="acs-cu-pill">Physical input unavailable</span></div>'
+        + '<p class="acs-cu-note">No live screen capture is active. Physical input is disabled in this build. The registered research tools remain available through their own approvals.</p>'
         + '<div class="acs-cu-controls" role="group" aria-label="Computer Use controls">'
         + '<button type="button" class="acs-cu-btn" disabled title="Requires connected desktop-control host (PR #28 / M6)">Request permission</button>'
         + '<button type="button" class="acs-cu-btn" disabled title="No active Computer Use session">User takeover</button>'
@@ -12604,7 +12629,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       setStatus('Waiting for confirmation…');
       try {
         const confirmed = await invoke('browser_open', { projectId: requested.projectId, target });
-        if (current(requested)) setStatus(confirmed === true ? 'Opened in system browser.' : 'Opening cancelled.');
+        if (current(requested)) setStatus(confirmed === true ? 'Opened in Athena Browser.' : 'Opening cancelled.');
       } catch (error) {
         if (current(requested)) setStatus(failure(error));
       } finally { dispatching = false; }

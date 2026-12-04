@@ -4,12 +4,12 @@ use std::{collections::HashSet, iter::Peekable, str::Chars};
 
 const MAX_ROWS: u64 = 100_000;
 const MAX_COLUMNS: usize = 128;
-pub(super) const MAX_INPUT: usize = 1 << 20;
+pub const MAX_INPUT: usize = 1 << 20;
 pub(super) const MAX_RESULT: usize = 64 << 10;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Summary {
+pub struct Summary {
     schema_version: u16,
     pub row_count: u64,
     columns: Vec<String>,
@@ -57,7 +57,7 @@ fn invalid(message: &'static str) -> EngineError {
     EngineError::new("invalid_csv", message)
 }
 
-pub(crate) fn check_args(column: Option<&str>) -> Result<(), EngineError> {
+pub fn check_args(column: Option<&str>) -> Result<(), EngineError> {
     if column
         .is_some_and(|value| value.trim().is_empty() || value.len() > 256 || value.contains('\0'))
     {
@@ -145,7 +145,7 @@ fn valid_headers(columns: &[String]) -> bool {
         && columns.iter().collect::<HashSet<_>>().len() == columns.len()
 }
 
-pub(crate) fn calculate(csv: &[u8], column: Option<&str>) -> Result<Summary, EngineError> {
+pub fn calculate(csv: &[u8], column: Option<&str>) -> Result<Summary, EngineError> {
     check_args(column)?;
     if csv.is_empty() || csv.len() > MAX_INPUT {
         return Err(invalid("CSV input size is invalid."));

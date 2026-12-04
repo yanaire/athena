@@ -980,3 +980,41 @@ test('failed MCP calls expose the audit pinned to the same project, session and 
   assert.equal(projector.getState().artifacts.length,1);
   assert.equal(projector.getState().artifacts[0].receipt.name,audit.name);
 });
+
+test('a direct research call restores its tool and edition without inventing a chat or model turn', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const p = win.AthenaEngineAdapter.createNativeV1Projector({projectId:'proj-alpha'});
+  const name = 'analyze_attached_csv';
+  const receipt = {project:'proj-alpha',name:'output.json',version:1,media_type:'application/json',
+    size:12,sha256:'a'.repeat(64),session:'sess-m1-001',run:'run-m1-001'};
+  const result = {mean:7.5};
+  const batch = [
+    makeEvent(1,'run.started',{source:'direct',tool:name}),
+    makeEvent(2,'tool.started',{source:'direct',name,argumentsSha256:'b'.repeat(64)}),
+    makeEvent(3,'run.completed',{source:'direct',name,result,workflowReceipt:{editions:[receipt,{...receipt,session:'foreign'}]}})
+  ];
+  p.applyReplayBatch(batch);
+  const state = p.getState();
+  assert.equal(state.diagnostics.length,0);
+  assert.equal(state.messages.length,0);
+  assert.equal(state.tools[0].result.mean,7.5);
+  assert.equal(state.tools[0].status,'succeeded');
+  assert.equal(state.artifacts.length,1);
+  assert.equal(state.artifacts[0].receipt.sha256,receipt.sha256);
+  assert.equal(state.run.rounds.length,0);
+});
+
+test('MCP audit artifacts must match the completed call project, session and run', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const audit = {project:'proj-alpha',name:'mcp-call-00000000-0000-4000-8000-000000000000.json',
+    version:1,media_type:'application/json',size:15,sha256:'c'.repeat(64),session:'sess-m1-001',run:'run-m1-001'};
+  for (const [candidate, expected] of [[audit,1],[{...audit,run:'other'},0],[{...audit,project:'other'},0]]) {
+    const p = win.AthenaEngineAdapter.createNativeV1Projector({projectId:'proj-alpha'});
+    const call = {round:1,id:'call',name:'mcp_1_double'};
+    p.applyReplayBatch([makeEvent(1,'run.started',{message:'Double 19.'}),
+      makeEvent(2,'tool.started',call),makeEvent(3,'tool.completed',{...call,result:{audit:candidate}})]);
+    assert.equal(p.getState().artifacts.length,expected);
+  }
+});

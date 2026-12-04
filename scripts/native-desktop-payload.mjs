@@ -6,6 +6,9 @@ import { join } from 'node:path';
 
 export const nativeFrontend = [
   'native.html',
+  'browser.html',
+  'native-assets/browser-controls.js',
+  'native-assets/browser-controls.css',
   'native-assets/workspace.css',
   'native-assets/workspace.js',
   'native-assets/plugin-surface-guest.js',

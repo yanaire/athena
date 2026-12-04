@@ -1,4 +1,5 @@
-//! Operator navigation from the native research panel to public references.
+//! Operator navigation and scoped research references.
+pub(crate) mod tabs;
 use super::research_api::workflow::{confirm, finish, require_selection, start};
 use super::{host, publications::verified_edition, unavailable, Result, WINDOW};
 use athena_core::EngineError;
@@ -184,7 +185,11 @@ fn load_references(
 fn resolve(store: &DesktopStore, project: &str, target: Target) -> Result<String> {
     selected_project(store, project)?;
     let address = match target {
-        Target::Typed { address } => canonical_address(&address),
+        Target::Typed { address } => {
+            return canonical_address(&address)
+                .map(Ok)
+                .unwrap_or_else(|| tabs::address(&address).map(Into::into))
+        }
         Target::Saved {
             name,
             version,
@@ -287,18 +292,6 @@ pub(crate) async fn native_browser_references(
         .collect())
 }
 
-fn approved_dispatch(
-    approved: bool,
-    address: &str,
-    dispatch: impl FnOnce(&str) -> Result<()>,
-) -> Result<bool> {
-    if !approved {
-        return Ok(false);
-    }
-    dispatch(address)?;
-    Ok(true)
-}
-
 #[tauri::command]
 pub(crate) async fn native_browser_open(
     app: AppHandle,
@@ -313,80 +306,21 @@ pub(crate) async fn native_browser_open(
     let window = app.get_webview_window(WINDOW).ok_or_else(unavailable)?;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.dialog()
-        .message(format!(
-            "Open this public reference in your system browser?\n\n{address}"
-        ))
+        .message(format!("Open this address in Athena Browser?\n\n{address}"))
         .title("Open research reference")
         .parent(&window)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Open in browser".into(),
+            "Open in Athena".into(),
             "Cancel".into(),
         ))
         .show(move |approved| {
             let _ = sender.send(approved);
         });
     let approved = receiver.await.map_err(|_| unavailable())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        approved_dispatch(approved, &address, |address| {
-            selected_project(&host.store, &project_id)?;
-            system_open(address)
-        })
-    })
-    .await
-    .map_err(|_| open_failed())?
-}
-
-fn open_failed() -> EngineError {
-    EngineError::new(
-        "browser_open_failed",
-        "The system browser could not be opened.",
-    )
-}
-
-#[cfg(target_os = "macos")]
-fn system_open(address: &str) -> Result<()> {
-    use std::process::{Command, Stdio};
-    let status = Command::new("/usr/bin/open")
-        .arg(address)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|_| open_failed())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(open_failed())
+    if approved {
+        tabs::open(&app, &project_id, tabs::address(&address)?, None).await?;
     }
-}
-
-#[cfg(windows)]
-fn system_open(address: &str) -> Result<()> {
-    use std::ptr::{null, null_mut};
-    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let address: Vec<u16> = address.encode_utf16().chain(Some(0)).collect();
-    let operation = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
-    // The canonical HTTPS address uses ASCII. Both UTF-16 strings are NUL-terminated.
-    let result = unsafe {
-        ShellExecuteW(
-            null_mut(),
-            operation.as_ptr(),
-            address.as_ptr(),
-            null(),
-            null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if result as isize > 32 {
-        Ok(())
-    } else {
-        Err(open_failed())
-    }
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn system_open(_address: &str) -> Result<()> {
-    Err(unavailable())
+    Ok(approved)
 }
 
 #[cfg(test)]
@@ -464,15 +398,6 @@ mod tests {
         assert_eq!(address, "https://pubmed.ncbi.nlm.nih.gov/123456/");
         assert!(resolve(&store, "project-a", target("0".repeat(64), 0)).is_err());
         assert!(resolve(&store, "project-a", target(receipt.sha256.clone(), 1)).is_err());
-        assert!(!approved_dispatch(false, &address, |_| panic!(
-            "Cancelled navigation dispatched"
-        ))
-        .unwrap());
-        assert!(approved_dispatch(true, &address, |dispatched| {
-            assert_eq!(dispatched, address);
-            Ok(())
-        })
-        .unwrap());
         store.create_project("project-b", "Project B").unwrap();
         assert_eq!(
             resolve(&store, "project-a", target(receipt.sha256.clone(), 0))

@@ -158,9 +158,14 @@ impl HttpMcpConfig {
 }
 
 impl HttpMcpPin {
+    /// Validate the stored pin without contacting the server.
+    pub fn validate(&self) -> Result<(), EngineError> {
+        check_pin(self, &self.config.clone().normalized()?)
+    }
+
     /// Validate the stored pin and the exact arguments without contacting the server.
     pub fn validate_arguments(&self, tool: &str, arguments: &Value) -> Result<(), EngineError> {
-        check_pin(self, &self.config.clone().normalized()?)?;
+        self.validate()?;
         self.checked_tool(tool, arguments).map(|_| ())
     }
 
@@ -705,6 +710,13 @@ async fn with_session<'a, T>(
         _ = cancel.cancelled() => Err(cancelled()),
         result = tokio::time::timeout(duration, operation(&mut session)) => result.unwrap_or_else(|_| Err(expired())),
     };
+    close_session(&session, result).await
+}
+
+async fn close_session<T>(
+    session: &Session<'_>,
+    result: Result<T, EngineError>,
+) -> HttpMcpOutcome<T> {
     let termination = session
         .close(
             result
@@ -815,12 +827,19 @@ async fn invoke_tool(
     before_dispatch: impl FnOnce() -> Result<(), EngineError>,
     input_schema_changed: fn() -> EngineError,
 ) -> HttpMcpOutcome<Value> {
-    with_session(
-        pin.config.clone(),
-        token,
-        duration,
-        cancel,
-        async |session| {
+    let mut session = match Session::new(pin.config.clone(), token) {
+        Ok(session) => session,
+        Err(error) => {
+            return HttpMcpOutcome {
+                result: Err(error),
+                termination: "not_started",
+            }
+        }
+    };
+    let result = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(cancelled()),
+        result = tokio::time::timeout(duration, async {
             check_pin(pin, &session.config)?;
             let expected = pin.checked_tool(tool, arguments)?;
             if token.is_some_and(|token| arguments.to_string().contains(token)) {
@@ -830,7 +849,7 @@ async fn invoke_tool(
                 ));
             }
 
-            let current = refresh_pin(session, pin, None).await?;
+            let current = refresh_pin(&mut session, pin, None).await?;
             if current
                 .tools
                 .iter()
@@ -849,9 +868,9 @@ async fn invoke_tool(
                 .request("tools/call", json!({"name":tool,"arguments":arguments}))
                 .await?;
             tool_result(&result, expected.output_schema.as_ref())
-        },
-    )
-    .await
+        }) => result.unwrap_or_else(|_| Err(expired())),
+    };
+    close_session(&session, result).await
 }
 
 fn tool_result(result: &Value, output_schema: Option<&Value>) -> Result<Value, EngineError> {
