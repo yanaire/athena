@@ -114,6 +114,9 @@ def native_plugin_surfaces():
 def build_native(check=False):
     output = ROOT.parents[1] / "src-tauri" / "frontend"
     shared_shell = re.sub(r"<!-- legacy-only -->.*?<!-- /legacy-only -->", "", source("app.html"), flags=re.DOTALL)
+    # Use the WebView's modal focus and accessibility semantics for native editors.
+    shared_shell = re.sub(r'<section class="ac-dialog" role="dialog"([^>]*)>(.*?)</section>',
+                          r'<dialog class="ac-dialog" tabindex="-1"\1>\2</dialog>', shared_shell, flags=re.DOTALL)
     shared_shell = shared_shell.replace("RC filter validation", "Research workspace")
     shared_shell = shared_shell.replace("Biosignal circuits", "").replace("UI preview · sample data", "")
     body = embed_assets(versioned_shell(shared_shell)).replace(

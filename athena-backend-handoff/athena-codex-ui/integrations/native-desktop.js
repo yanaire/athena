@@ -358,6 +358,8 @@
     });
   }
   const dialog = q('#ac-dialog-backdrop');
+  const editorDialog = dialog.querySelector('dialog');
+  editorDialog?.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
   const scrim = q('#ac-overlay-scrim');
   const sidebar = q('#ac-sidebar');
   const panelToggle = q('#ac-panel-toggle');
@@ -737,10 +739,12 @@
     input.maxLength = 120;
     const label = node('label', creatingProject ? 'Project name' : 'Conversation name', 'ac-field-label');
     label.htmlFor = input.id;
-    openEditor(creatingProject ? 'New project' : 'New conversation', [label, input], 'Create', async () => {
+    const projectOptions = creatingProject ? window.AthenaNativeWorkspaceBridge?.projectOptions?.(snapshot) : null;
+    const fields = projectOptions ? [label, input, projectOptions.node] : [label, input];
+    openEditor(creatingProject ? 'New project' : 'New conversation', fields, 'Create', async () => {
       const name = input.value.trim();
       if (!name) return false;
-      return changeSelection(command, creatingProject ? { name } : { projectId: project.id, name });
+      return changeSelection(command, creatingProject ? { name, ...projectOptions?.values() } : { projectId: project.id, name });
     });
   }
 
@@ -772,8 +776,9 @@
     primary.onclick = submit;
     input?.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(event); } });
     dialog.hidden = false;
+    if (editorDialog && !editorDialog.open) editorDialog.showModal?.();
     syncOverlay();
-    input?.focus();
+    (input || editorDialog || primary).focus();
   }
 
   function openMeasurementSchedules(edition) {
@@ -1026,6 +1031,7 @@
   function closeDialog() {
     if (changing) return;
     disposeLiterature();
+    editorDialog?.close?.();
     dialog.hidden = true;
     syncOverlay();
     if (dialogOpener?.isConnected && dialogOpener.getClientRects().length) dialogOpener.focus();
@@ -1465,6 +1471,7 @@
     if (nextProject?.id !== project?.id || nextSession?.id !== previous?.sessionId) {
       if (literaturePanel) {
         disposeLiterature();
+        editorDialog?.close?.();
         dialog.hidden = true;
         syncOverlay();
       }

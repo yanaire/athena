@@ -355,7 +355,7 @@ test('Flow 7 · save, explicit restore and a new app instance recover layout and
   assert.equal(component(g.host, 'chat-dock').querySelector('textarea').value, 'restart draft');
   const completed = g.host.querySelector('[data-athena-job-id="alpha-job-1"]');
   assert.ok(completed);
-  assert.equal(completed.textContent, 'Engineering run · completed');
+  assert.match(completed.textContent, /^Engineering run · completed/);
   const saved = n.values.get('athena:workspace-product:v1:alpha');
   assert.equal(JSON.parse(saved).version, 1);
   assert.doesNotMatch(saved, /srcdoc|provenance|executionReceipt|size_bytes|channel statistics/i);

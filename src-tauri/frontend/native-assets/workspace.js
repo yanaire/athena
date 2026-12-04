@@ -9793,7 +9793,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (s) {
         const coords = [s.range?.join('–'), s.channels?.join(', '), s.slice, s.passage, s.graphNodeId, s.manuscriptSection]
           .filter(value => value != null && value !== '').join(' · ');
-        label = [s.sourceKind.replaceAll('_', ' '), s.artifactId + ' v' + s.artifactVersion, coords].filter(Boolean).join(' · ');
+        const resourceLabel = v?.resource?.notebookRef?.notebookId === s.artifactId ? active.title : s.artifactId;
+        label = [s.sourceKind.replaceAll('_', ' '), resourceLabel + ' v' + s.artifactVersion, coords].filter(Boolean).join(' · ');
       }
       activeTitle.textContent = active?.title || 'Inspector';
       selectionLabel.textContent = label;
@@ -13873,7 +13874,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return metrics;
   }
 
-  function mount(host, { projectId, signal, invoke, openImportedProject }) {
+  function mount(host, { projectId, projectName, signal, invoke, openImportedProject }) {
     const panel = element('details');
     panel.append(element('summary', 'Research bundle'));
     const controls = element('fieldset');
@@ -13932,7 +13933,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (rows.some(([, e]) => e.artifact.projectId !== p.targetProjectId || !digest(e.artifact.sha256))) {
         throw new Error('Invalid project or digest in bundle preview.');
       }
-      view.replaceChildren(element('p', p.targetProjectId + ' · ' + p.artifactCount + ' artifacts · ' +
+      view.replaceChildren(element('p', (importing ? 'Incoming project' : projectName || 'Current project') + ' · ' + p.artifactCount + ' artifacts · ' +
         p.notebookCount + ' notebooks · ' + p.receiptCount + ' receipts · ' + p.totalBytes + ' embedded bytes'));
       if (importing) view.append(element('p', 'Bundle SHA-256 ' + p.bundleSha256));
       for (const [name, value] of Object.entries(p.expectedMetrics)) {
@@ -14340,9 +14341,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     for (const r of data.papers) add(publication(r, projectId));
     for (const d of data.datasets) dataset(d, projectId).forEach(add);
     for (const r of data.resources) add(extra(r, projectId));
+    const notebookNames = new Map();
     function nativeBook(ref) {
       check(ref?.projectId === projectId && named(ref.notebookId) && positive(ref.version) && hash(ref.sha256), 'Invalid notebook edition.');
-      return { projectId, kind: 'dataset', title: ref.notebookId, resourceRef: 'notebook/' + ref.notebookId, notebookRef: ref };
+      if (!notebookNames.has(ref.notebookId)) {
+        const generated = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(ref.notebookId);
+        notebookNames.set(ref.notebookId, generated ? 'Notebook ' + (notebookNames.size + 1) : ref.notebookId);
+      }
+      return { projectId, kind: 'dataset', title: notebookNames.get(ref.notebookId), resourceRef: 'notebook/' + ref.notebookId, notebookRef: ref };
     }
     for (const ref of data.notebooks) add(nativeBook(ref));
     let jobs = executionJobs(data.executions, projectId);
@@ -14696,6 +14702,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           shell.setPanel('explorer', { collapsed: false });
           if (activity === 'Plugins') reveal('plugins');
           if (activity === 'Engineering') reveal('engineering');
+          if (activity === 'Literature') reveal('literature');
         });
       }
       services.refreshIcons?.();
@@ -14824,7 +14831,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       function section(parent, label) {
         const details = element('details');
         const body = element('div');
-        details.dataset.workspaceTools = ({'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins'})[label] || '';
+        details.dataset.workspaceTools = ({'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins', 'Literature evidence': 'literature'})[label] || '';
         details.append(element('summary', label), body);
         parent.append(details);
         return body;
@@ -14873,6 +14880,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           }
         });
         signal.addEventListener('abort', plugins.dispose, { once: true });
+      } else {
+        section(explorer, 'Plugins').append(element('p', 'Plugin execution is unavailable in this desktop runtime.'));
       }
     }
     return {
@@ -14881,6 +14890,30 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       state: () => ({ version: 1, projectId, layout: layout(), drafts: [...drafts] }),
       destroy() { observer.disconnect(); shell.destroy(); }
     };
+  }
+
+  function projectOptions(snapshot) {
+    const options = element('details');
+    const description = element('textarea');
+    description.maxLength = 2000;
+    const descriptionLabel = element('label', 'Research description (optional)');
+    descriptionLabel.append(description);
+    const template = element('select');
+    for (const [value, title] of [['', 'Blank project'], ['research', 'Research notes']]) {
+      const option = element('option', title);
+      option.value = value;
+      template.append(option);
+    }
+    const templateLabel = element('label', 'Project template');
+    templateLabel.append(template);
+    const location = element('p', 'Storage location · ' + (snapshot.managedStoragePath || 'Athena local project library'));
+    options.append(element('summary', 'Project options'), descriptionLabel, templateLabel, location);
+    return { node: options, values() {
+      const data = {};
+      if (description.value?.trim()) data.description = description.value.trim();
+      if (template.value) data.template = template.value;
+      return data;
+    } };
   }
 
   function mount(host, services) {
@@ -14942,22 +14975,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const line = element('div');
       line.className = 'ac-create-line';
       line.append(nameLabel, create);
-      const options = element('details');
-      const description = element('textarea');
-      description.maxLength = 2000;
-      const descriptionLabel = element('label', 'Research description (optional)');
-      descriptionLabel.append(description);
-      const template = element('select');
-      for (const [value, title] of [['', 'Blank project'], ['research', 'Research notes']]) {
-        const option = element('option', title);
-        option.value = value;
-        template.append(option);
-      }
-      const templateLabel = element('label', 'Project template');
-      templateLabel.append(template);
-      const location = element('p', 'Storage location · ' + (snapshot.managedStoragePath || 'Athena local project library'));
-      options.append(element('summary', 'Project options'), descriptionLabel, templateLabel, location);
-      form.append(line, options);
+      const options = projectOptions(snapshot);
+      form.append(line, options.node);
       let nextAction = null;
       function report(error) {
         const target = host.querySelector('[data-athena-component="project-status"]') || status;
@@ -14969,7 +14988,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         create.disabled = true;
         status.textContent = 'Creating project…';
         try {
-          await createProject(name.value, description.value, template.value);
+          await createProject(name.value, options.values());
           if (nextAction) await services.continueImport?.(nextAction);
         } catch (error) { report(error); }
         finally { if (!token.aborted) create.disabled = false; }
@@ -15026,7 +15045,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       parent.prepend(area);
       if (!home) {
         window.AthenaNativeResearchBundle?.mount(parent, {
-          projectId: snapshot.selectedProjectId, signal: token,
+          projectId: snapshot.selectedProjectId, projectName: snapshot.projects.find(p => p.id === snapshot.selectedProjectId)?.name, signal: token,
           invoke: services.invokeBundle || services.invokeNative || services.invoke,
           openImportedProject: projectId => services.navigate ? services.navigate('select_project', {projectId}) : change('select_project', { projectId }, projectId)
         });
@@ -15069,11 +15088,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         throw error;
       } finally { changing = false; }
     }
-    async function createProject(value, description = '', template = '') {
+    async function createProject(value, options = {}) {
       check(named(value) && value.trim().length <= 120, 'Expected a project name.');
       const args = { name: value.trim() };
-      if (description?.trim()) args.description = description.trim();
-      if (template) args.template = template;
+      if (options.description) args.description = options.description;
+      if (options.template) args.template = options.template;
       if (services.navigate) return services.navigate('create_project', args);
       return change('create_project', args);
     }
@@ -15097,7 +15116,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
     });
   }
-  window.AthenaNativeWorkspaceBridge = Object.freeze({ mount });
+  window.AthenaNativeWorkspaceBridge = Object.freeze({ mount, projectOptions });
 })();
 
 ;
@@ -16526,6 +16545,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
   }
   const dialog = q('#ac-dialog-backdrop');
+  const editorDialog = dialog.querySelector('dialog');
+  editorDialog?.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
   const scrim = q('#ac-overlay-scrim');
   const sidebar = q('#ac-sidebar');
   const panelToggle = q('#ac-panel-toggle');
@@ -16905,10 +16926,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     input.maxLength = 120;
     const label = node('label', creatingProject ? 'Project name' : 'Conversation name', 'ac-field-label');
     label.htmlFor = input.id;
-    openEditor(creatingProject ? 'New project' : 'New conversation', [label, input], 'Create', async () => {
+    const projectOptions = creatingProject ? window.AthenaNativeWorkspaceBridge?.projectOptions?.(snapshot) : null;
+    const fields = projectOptions ? [label, input, projectOptions.node] : [label, input];
+    openEditor(creatingProject ? 'New project' : 'New conversation', fields, 'Create', async () => {
       const name = input.value.trim();
       if (!name) return false;
-      return changeSelection(command, creatingProject ? { name } : { projectId: project.id, name });
+      return changeSelection(command, creatingProject ? { name, ...projectOptions?.values() } : { projectId: project.id, name });
     });
   }
 
@@ -16940,8 +16963,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     primary.onclick = submit;
     input?.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(event); } });
     dialog.hidden = false;
+    if (editorDialog && !editorDialog.open) editorDialog.showModal?.();
     syncOverlay();
-    input?.focus();
+    (input || editorDialog || primary).focus();
   }
 
   function openMeasurementSchedules(edition) {
@@ -17194,6 +17218,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   function closeDialog() {
     if (changing) return;
     disposeLiterature();
+    editorDialog?.close?.();
     dialog.hidden = true;
     syncOverlay();
     if (dialogOpener?.isConnected && dialogOpener.getClientRects().length) dialogOpener.focus();
@@ -17633,6 +17658,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (nextProject?.id !== project?.id || nextSession?.id !== previous?.sessionId) {
       if (literaturePanel) {
         disposeLiterature();
+        editorDialog?.close?.();
         dialog.hidden = true;
         syncOverlay();
       }

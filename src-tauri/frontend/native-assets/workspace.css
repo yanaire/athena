@@ -7809,7 +7809,7 @@ html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native
 #athena-codex[data-native-desktop] {
   --ux-background: var(--ac-canvas); --ux-sidebar: var(--ac-sidebar); --ux-panel: var(--ac-surface);
   --ux-text: var(--ac-text); --ux-secondary: var(--ac-text-secondary); --ux-muted: var(--ac-muted);
-  --ux-border: var(--ac-line); --ux-hover: var(--ac-button-hover); --ux-selection: var(--ac-user-bubble);
+  --ux-border: var(--ac-line); --ux-hover: var(--ac-button-hover); --ux-selection: var(--ac-surface-active);
   --ux-focus: var(--ac-focus-ring); --ux-accent: var(--ac-accent); --ux-success: var(--ac-status-ok);
   --ux-warning: var(--ac-status-warn); --ux-error: var(--ac-status-err); --ux-disabled: var(--ac-muted);
   --ux-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Apple SD Gothic Neo', sans-serif;
@@ -7900,3 +7900,9 @@ html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native
 @container (max-width: 960px) {
   #athena-codex [data-athena-slot=activity-bar] button:has(svg) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
+
+#athena-codex .ac-dialog-backdrop:has(dialog) { background: transparent; }
+#athena-codex dialog.ac-dialog { position: fixed; inset: 0; margin: auto; height: fit-content; color: var(--ux-text); }
+#athena-codex dialog.ac-dialog::backdrop { background: rgb(0 0 0 / .32); }
+#athena-codex dialog.ac-dialog details { margin-block: 10px; }
+#athena-codex dialog.ac-dialog details label { display: grid; gap: 4px; margin-top: 8px; }

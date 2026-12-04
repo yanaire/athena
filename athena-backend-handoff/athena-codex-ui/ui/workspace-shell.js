@@ -656,7 +656,8 @@
       if (s) {
         const coords = [s.range?.join('–'), s.channels?.join(', '), s.slice, s.passage, s.graphNodeId, s.manuscriptSection]
           .filter(value => value != null && value !== '').join(' · ');
-        label = [s.sourceKind.replaceAll('_', ' '), s.artifactId + ' v' + s.artifactVersion, coords].filter(Boolean).join(' · ');
+        const resourceLabel = v?.resource?.notebookRef?.notebookId === s.artifactId ? active.title : s.artifactId;
+        label = [s.sourceKind.replaceAll('_', ' '), resourceLabel + ' v' + s.artifactVersion, coords].filter(Boolean).join(' · ');
       }
       activeTitle.textContent = active?.title || 'Inspector';
       selectionLabel.textContent = label;

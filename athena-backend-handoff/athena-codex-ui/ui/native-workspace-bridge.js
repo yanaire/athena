@@ -172,9 +172,14 @@
     for (const r of data.papers) add(publication(r, projectId));
     for (const d of data.datasets) dataset(d, projectId).forEach(add);
     for (const r of data.resources) add(extra(r, projectId));
+    const notebookNames = new Map();
     function nativeBook(ref) {
       check(ref?.projectId === projectId && named(ref.notebookId) && positive(ref.version) && hash(ref.sha256), 'Invalid notebook edition.');
-      return { projectId, kind: 'dataset', title: ref.notebookId, resourceRef: 'notebook/' + ref.notebookId, notebookRef: ref };
+      if (!notebookNames.has(ref.notebookId)) {
+        const generated = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(ref.notebookId);
+        notebookNames.set(ref.notebookId, generated ? 'Notebook ' + (notebookNames.size + 1) : ref.notebookId);
+      }
+      return { projectId, kind: 'dataset', title: notebookNames.get(ref.notebookId), resourceRef: 'notebook/' + ref.notebookId, notebookRef: ref };
     }
     for (const ref of data.notebooks) add(nativeBook(ref));
     let jobs = executionJobs(data.executions, projectId);
@@ -528,6 +533,7 @@
           shell.setPanel('explorer', { collapsed: false });
           if (activity === 'Plugins') reveal('plugins');
           if (activity === 'Engineering') reveal('engineering');
+          if (activity === 'Literature') reveal('literature');
         });
       }
       services.refreshIcons?.();
@@ -656,7 +662,7 @@
       function section(parent, label) {
         const details = element('details');
         const body = element('div');
-        details.dataset.workspaceTools = ({'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins'})[label] || '';
+        details.dataset.workspaceTools = ({'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins', 'Literature evidence': 'literature'})[label] || '';
         details.append(element('summary', label), body);
         parent.append(details);
         return body;
@@ -705,6 +711,8 @@
           }
         });
         signal.addEventListener('abort', plugins.dispose, { once: true });
+      } else {
+        section(explorer, 'Plugins').append(element('p', 'Plugin execution is unavailable in this desktop runtime.'));
       }
     }
     return {
@@ -713,6 +721,30 @@
       state: () => ({ version: 1, projectId, layout: layout(), drafts: [...drafts] }),
       destroy() { observer.disconnect(); shell.destroy(); }
     };
+  }
+
+  function projectOptions(snapshot) {
+    const options = element('details');
+    const description = element('textarea');
+    description.maxLength = 2000;
+    const descriptionLabel = element('label', 'Research description (optional)');
+    descriptionLabel.append(description);
+    const template = element('select');
+    for (const [value, title] of [['', 'Blank project'], ['research', 'Research notes']]) {
+      const option = element('option', title);
+      option.value = value;
+      template.append(option);
+    }
+    const templateLabel = element('label', 'Project template');
+    templateLabel.append(template);
+    const location = element('p', 'Storage location · ' + (snapshot.managedStoragePath || 'Athena local project library'));
+    options.append(element('summary', 'Project options'), descriptionLabel, templateLabel, location);
+    return { node: options, values() {
+      const data = {};
+      if (description.value?.trim()) data.description = description.value.trim();
+      if (template.value) data.template = template.value;
+      return data;
+    } };
   }
 
   function mount(host, services) {
@@ -774,22 +806,8 @@
       const line = element('div');
       line.className = 'ac-create-line';
       line.append(nameLabel, create);
-      const options = element('details');
-      const description = element('textarea');
-      description.maxLength = 2000;
-      const descriptionLabel = element('label', 'Research description (optional)');
-      descriptionLabel.append(description);
-      const template = element('select');
-      for (const [value, title] of [['', 'Blank project'], ['research', 'Research notes']]) {
-        const option = element('option', title);
-        option.value = value;
-        template.append(option);
-      }
-      const templateLabel = element('label', 'Project template');
-      templateLabel.append(template);
-      const location = element('p', 'Storage location · ' + (snapshot.managedStoragePath || 'Athena local project library'));
-      options.append(element('summary', 'Project options'), descriptionLabel, templateLabel, location);
-      form.append(line, options);
+      const options = projectOptions(snapshot);
+      form.append(line, options.node);
       let nextAction = null;
       function report(error) {
         const target = host.querySelector('[data-athena-component="project-status"]') || status;
@@ -801,7 +819,7 @@
         create.disabled = true;
         status.textContent = 'Creating project…';
         try {
-          await createProject(name.value, description.value, template.value);
+          await createProject(name.value, options.values());
           if (nextAction) await services.continueImport?.(nextAction);
         } catch (error) { report(error); }
         finally { if (!token.aborted) create.disabled = false; }
@@ -858,7 +876,7 @@
       parent.prepend(area);
       if (!home) {
         window.AthenaNativeResearchBundle?.mount(parent, {
-          projectId: snapshot.selectedProjectId, signal: token,
+          projectId: snapshot.selectedProjectId, projectName: snapshot.projects.find(p => p.id === snapshot.selectedProjectId)?.name, signal: token,
           invoke: services.invokeBundle || services.invokeNative || services.invoke,
           openImportedProject: projectId => services.navigate ? services.navigate('select_project', {projectId}) : change('select_project', { projectId }, projectId)
         });
@@ -901,11 +919,11 @@
         throw error;
       } finally { changing = false; }
     }
-    async function createProject(value, description = '', template = '') {
+    async function createProject(value, options = {}) {
       check(named(value) && value.trim().length <= 120, 'Expected a project name.');
       const args = { name: value.trim() };
-      if (description?.trim()) args.description = description.trim();
-      if (template) args.template = template;
+      if (options.description) args.description = options.description;
+      if (options.template) args.template = options.template;
       if (services.navigate) return services.navigate('create_project', args);
       return change('create_project', args);
     }
@@ -929,5 +947,5 @@
       }
     });
   }
-  window.AthenaNativeWorkspaceBridge = Object.freeze({ mount });
+  window.AthenaNativeWorkspaceBridge = Object.freeze({ mount, projectOptions });
 })();
