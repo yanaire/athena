@@ -51,6 +51,7 @@ macOS 27.2 ARM64, CPU 18코어, 메모리 64 GiB. 작업 시작 시 여유 공�
 ## 인수 시험과 릴리스 권고
 
 - Workspace 복원은 macOS의 별도 식별자와 임시 데이터로 패키징한 QA 앱에서 시험했다. 저장 디렉터리를 일시적으로 읽기 전용으로 바꾸자 닫기 요청이 실패하고 창과 대화 초안이 남았다. 쓰기 권한을 복구하고 다시 닫은 뒤 재실행하자 노트북·대화 두 탭, 세로 분할과 동일한 초안이 복원됐다.
+- 같은 macOS QA 앱(`d90c134`, 실행 파일 SHA-256 `1901f410f456727baf67f4ebff7ba1acceb0cee14146f398368bf6f5abc2e5e7`)에서 파일 선택기로 1,024바이트 Float32 신호를 가져와 두 채널, 32 Hz로 등록했다. Signal Viewer는 채널 A의 −1~1, B의 −0.5~0.5 범위를 표시했다. A에서 0.5~1.5초를 선택해 Bot 동작을 누르자 작성창에 정확한 채널·구간·데이터 SHA-256이 들어갔다. 종료 후 등록 파일 해시가 원본과 일치했고 저널에는 전송 메시지와 실행이 각각 0건이었다.
 - Ubuntu에서 실제 ngspice, SciPy, NumPy STL 생성·Rust 재검증, scikit-learn, 네이티브 승인과 결과 영수증·Bode PNG 재열기가 통과했다. 같은 통합 실행에서 Linux 플러그인 생명주기와 브라우저 검사도 통과했다. [Ubuntu 실솔버](https://github.com/yanaire/athena/actions/runs/47232788165/job/144704122158) · [Linux 제품·브라우저](https://github.com/yanaire/athena/actions/runs/47232788165/job/144704122205)
 - 실 CPU 작업과 로컬 Slurm fixture에서 로그·취소·재연결·부분 다운로드·SHA-256 검증·발행을 점검했다. 등록한 실제 SSH/Slurm 엔드포인트는 호스트 키 승인 이후에도 원격 제출을 보류하는 제품 상태다. 연구실 계정에 접근하지 않았다.
 - 추천 RC 범위는 워크스페이스, 지원 OS의 로컬 노트북·엔지니어링 실행, 검증된 결과 발행과 번들 복원이다. 최종 커밋과 각 작업 결과는 [중앙 PR](https://github.com/yanaire/athena/pull/74)에서 확인한다. 설치한 Windows 앱의 사람 주도 사용성 검토와 아래 실장비 항목은 공개 승인 전에 남는다.
