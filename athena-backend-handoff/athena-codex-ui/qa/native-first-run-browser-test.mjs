@@ -19,19 +19,19 @@ const server = createServer((req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const browser = await chromium.launch(process.env.ATHENA_TEST_CHROMIUM ? { executablePath: process.env.ATHENA_TEST_CHROMIUM } : {});
 const entry = `http://127.0.0.1:${server.address().port}/native.html`;
-async function launch({ notebooks = false, replay = true } = {}) {
+async function launch({ notebooks = false, replay = true, chatSend = false } = {}) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(6500);
   const calls = [], errors = [];
   let project = null, session = null, failCreate = false, failPreferences = false;
   let preferences = { theme: 'system', textSize: 'default', reducedMotion: false, defaultSideView: 'home', sendKey: 'enter' };
-  const snapshot = () => ({ engineKind: 'native', capabilities: { projects: true, sessions: true, replay, workspaceShell: true, appearancePreferences: true },
+  const snapshot = () => ({ engineKind: 'native', capabilities: { projects: true, sessions: true, replay, streaming:chatSend, modelSelection:chatSend, workspaceShell: true, appearancePreferences: true },
     projects: project ? [project] : [], sessions: session ? [session] : [], selectedProjectId: project?.id ?? null, selectedSessionId: session?.id ?? null });
   page.on('pageerror', error => errors.push(error.message));
   await page.exposeFunction('testInvoke', (command, args) => {
     calls.push([command, args]);
     if (command === 'native_bootstrap') return snapshot();
-    if (command === 'native_list_models') return [];
+    if (command === 'native_list_models') return chatSend ? ['local-fixture'] : [];
     if (command === 'native_load_appearance_preferences') return preferences;
     if (command === 'native_save_appearance_preferences') {
       if (failPreferences) throw Error('Preferences storage unavailable');
@@ -47,6 +47,8 @@ async function launch({ notebooks = false, replay = true } = {}) {
       session = { id: 'conversation', projectId: args.projectId, name: args.name };
       return snapshot();
     }
+    if (command === 'native_select_model') { project.model = args.model; return snapshot(); }
+    if (command === 'native_send') return {runId:'fixture-run'};
     if (command === 'native_replay') return { highWater: 0, events: [] };
     if (command === 'native_workspace_state_load') return null;
     if (command === 'native_workspace_state_save') return null;
@@ -60,8 +62,10 @@ async function launch({ notebooks = false, replay = true } = {}) {
   await page.goto(entry);
   await page.locator('#athena-codex[data-desktop-view="conversation"]').waitFor();
   await page.getByRole('heading', {name:'What are we researching?', exact:true}).waitFor();
-  await page.locator('#ac-sidebar').getByRole('button', {name:'Workspace', exact:true}).click();
-  await page.getByRole('heading', { name: 'Start a research project' }).waitFor();
+  if (!chatSend) {
+    await page.locator('#ac-sidebar').getByRole('button', {name:'Workspace', exact:true}).click();
+    await page.getByRole('heading', { name: 'Start a research project' }).waitFor();
+  }
   return { page, calls, errors, setFail: value => { failCreate = value; }, setFailPreferences: value => { failPreferences = value; } };
 }
 try {
@@ -180,6 +184,22 @@ try {
   assert.ok(!unsupported.calls.some(([command]) => command === 'native_replay'));
   assert.deepEqual(unsupported.errors, []);
   await unsupported.page.close();
+  const unbound = await launch({chatSend:true});
+  await unbound.page.getByRole('button', {name:'Select model', exact:true}).click();
+  await unbound.page.getByRole('button', {name:'local-fixture', exact:true}).click();
+  const longPrompt = '🧬'.repeat(80) + '\nAnalyze these measurements.';
+  await unbound.page.locator('#ac-prompt-input').fill(longPrompt);
+  await unbound.page.getByRole('button', {name:'Send message', exact:true}).click();
+  for (let attempt = 0; attempt < 100 && !unbound.calls.some(([command]) => command === 'native_send'); attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  const created = unbound.calls.find(([command]) => command === 'native_create_session')[1];
+  const submitted = unbound.calls.find(([command]) => command === 'native_send')[1];
+  assert.ok(Buffer.byteLength(created.name, 'utf8') <= 256);
+  assert.doesNotMatch(created.name, /[\r\n]/);
+  assert.equal(submitted.prompt, longPrompt);
+  assert.deepEqual(unbound.errors, []);
+  await unbound.page.close();
   console.log('Native first-run browser flows verified with controlled IPC.');
 } finally {
   await browser.close();

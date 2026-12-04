@@ -562,10 +562,12 @@
           run.status = terminalStates[event.kind];
           run.terminalSeq = event.seq;
           const editions = payload.workflowReceipt?.editions;
-          if (run.status === 'succeeded' && Array.isArray(editions) && editions.length <= 32) {
+          if (Array.isArray(editions) && editions.length <= 32) {
             for (const receipt of editions) {
               if (!publicationInProject(receipt,projectId)) continue;
-              const next = nextForEdition(payload.workflowReceipt.next, receipt);
+              const audit = receipt.name === 'mcp-call-' + runId + '.json' && receipt.run === runId && receipt.session === sessionId;
+              if (run.status !== 'succeeded' && !audit) continue;
+              const next = run.status === 'succeeded' && nextForEdition(payload.workflowReceipt.next, receipt);
               publications.push({receipt:{...receipt}, runId, taskId, seq:event.seq, ...(next ? {next} : {})});
             }
           }

@@ -496,6 +496,9 @@ try {
   await create('Conversation', 'Baseline');
   const model = page.getByRole('button', {name:'Select model', exact:true});
   await model.click();
+  await page.waitForFunction(() => document.querySelector('#native-model-trigger').getAttribute('aria-expanded') === 'true');
+  await page.getByRole('searchbox', {name:'Search models'}).fill('Stats');
+  assert.equal(await page.getByRole('button', {name:'Athena Text', exact:true}).count(), 0);
   await page.getByRole('button', {name:'Athena Stats', exact:true}).click();
   await waitFor(() => document.querySelector('#ac-native-model').value === 'Athena Stats');
 
@@ -537,7 +540,7 @@ try {
   await lab.getByRole('button', { name: 'Remove', exact: true }).click();
   await lab.waitFor({ state: 'detached' });
   await inspector.getByRole('button', { name: 'Team', exact: true }).click();
-  await waitText(page.locator('#ac-inspector-team-slot'), 'Chief');
+  await waitText(page.locator('#ac-sidebar-team'), 'Chief');
   assert.equal(await page.locator('#ac-inspector-team-slot [data-art-bot="data-analyst"]').count(), 0);
 
   await doSend('Retain this unsent draft');
@@ -550,8 +553,10 @@ try {
     runId: active.runId, taskId: active.taskId ?? active.runId, skillId: 'athena-data-quality',
     skillVersion: '0.1.0', status: 'limited', missingCapabilities: ['read'], loadedAt: 1796027800000,
   });
+  await prompt.focus();
   await emit('model.text_delta', { round: 1, text: 'Public <ThI' });
   await waitText(transcript, 'Public');
+  assert.equal(await prompt.evaluate(node => node === document.activeElement), true, 'streaming does not steal composer focus');
   append('model.text_delta', { round: 1, text: 'nK style=">">hidden clue' });
   await emit('model.text_delta', { round: 1, text: '</think >**interim**.' });
   await waitText(transcript, 'interim');
@@ -831,6 +836,7 @@ try {
   await waitText(transcript, 'Research bot');
   assert.doesNotMatch(await transcript.textContent(), /native\.reviewer/);
 
+  await inspector.getByRole('button', {name:'Team', exact:true}).click();
   await page.getByRole('button', { name: 'Create or configure research bot' }).click();
   await page.getByRole('textbox', { name: 'Bot name' }).fill('Stats reviewer');
   await page.getByLabel('Bot role').selectOption('reviewer');
@@ -884,6 +890,8 @@ try {
   await page.reload();
   await waitText(transcript, 'Verified directed response.');
   await waitText(transcript, 'Measurement <reviewer> & readings');
+  await openInspector();
+  await inspector.getByRole('button', {name:'Team', exact:true}).click();
   await waitText(page.locator('#ac-sidebar-team'), 'Measurement <reviewer> & readings');
 
   const addMember = async (name, tag) => {
@@ -957,6 +965,7 @@ try {
   const finishAbandoned = await abandonedSearch;
   await waitText(paperDialog, 'Searching PubMed…');
   await paperDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await page.getByRole('button', {name:'Research projects', exact:true}).click();
   await page.getByRole('button', { name: 'Signal lab', exact: true }).click();
   await waitText(transcript, 'Partial answer remains visible.');
   await inspector.getByRole('button', { name: 'Results', exact: true }).click();
@@ -1025,6 +1034,8 @@ try {
     botProfiles.push({id,name,project:selectedProjectId,role:'worker',model:null,modelTools:false,enabled:true,revision:3});
   }
   await page.reload();
+  await openInspector();
+  await inspector.getByRole('button', {name:'Team', exact:true}).click();
   await waitText(page.locator('#ac-sidebar-team'), 'Data Analyst');
   const delegation = page.getByLabel('Delegation scope');
   assert.equal(await delegation.inputValue(),'team');
@@ -1032,6 +1043,7 @@ try {
   await page.getByRole('button',{name:'Configure role'}).click();
   await page.getByRole('button',{name:'Open direct conversation'}).click();
   await waitText(page.locator('#ac-thread-title'),'Chat with Data Analyst');
+  await page.getByRole('button',{name:'Add attachment or tool',exact:true}).click();
   await page.getByRole('button',{name:'Run limits',exact:true}).click();
   const limits = page.getByRole('dialog',{name:'Run limits'});
   await limits.getByLabel('Time limit (seconds)').fill('42');
@@ -1125,6 +1137,7 @@ try {
   journals.set(archivedSession,[]);
   publications.push(...archivedEditions.values());
   await page.reload();
+  await page.getByRole('button',{name:'Research projects',exact:true}).click();
   await page.getByRole('button',{name:'Synthetic EMG study',exact:true}).click();
   await waitText(page.locator('#ac-thread-title'),'Review recorded editions');
   await openInspector();
@@ -1174,9 +1187,10 @@ try {
   botProfiles.push(...publicJournal.bots);
   journals.set(publicJournal.session.id,publicJournal.events);
   await page.reload();
+  await page.getByRole('button',{name:'Research projects',exact:true}).click();
   await page.getByRole('button',{name:publicJournal.project.name,exact:true}).click();
   const child = realTeamRun.delegations[0].result.children[0];
-  const childRow = transcript.locator('[data-bot-id="'+child.bot_id+'"]');
+  const childRow = transcript.locator('[data-role="assistant"][data-bot-id="'+child.bot_id+'"]');
   await waitText(childRow,child.result.text.trim());
   await waitText(transcript,realTeamRun.output.answer.trim());
   await capture(page,'bot-collaboration',childRow);
@@ -1189,6 +1203,7 @@ try {
     botProfiles.push({id,name,role,project:taskProject.id,model:null,modelTools:false,enabled:true,revision:3});
   }
   await page.reload();
+  await page.getByRole('button',{name:'Research projects',exact:true}).click();
   await page.getByRole('button',{name:taskProject.name,exact:true}).click();
   await waitText(page.locator('#ac-thread-title'),taskSession.name);
   const study = {projectId:selectedProjectId,sessionId:selectedSessionId,runId:'emg-flow-contract'};
@@ -1211,7 +1226,7 @@ try {
   const pinned = results.locator('.ac-native-edition-preview').filter({hasText:'test-emg.json'});
   await waitText(pinned,'{"rms":0.25}');
   await emit('run.completed',{workflowReceipt:{editions:[measured]}},study);
-  await waitText(operationInChat,'Completed');
+  await waitText(operationInChat.filter({hasText:'Completed'}),'Completed');
   await waitText(pinned,'{"rms":0.25}');
   assert.equal(await transcript.getByRole('button',{name:'Open test-emg.json · v1'}).count(),1);
   assert.equal(await operationInChat.locator('[data-role="assistant"]').count(),0);
@@ -1490,11 +1505,19 @@ try {
   for (const name of ['New chat', 'Search', 'Research projects', 'Workspace', 'Plugins & MCP', 'Settings']) {
     assert.equal(await primarySidebar.getByRole('button', {name, exact:true}).count(), 1, name);
   }
+  const sidebarSearch = primarySidebar.getByRole('button', {name:'Search', exact:true});
+  await sidebarSearch.click();
+  const searchPalette = workspacePage.getByRole('dialog', {name:'Command palette'});
+  await searchPalette.getByRole('combobox').fill('Working conversation');
+  await searchPalette.getByText('Working conversation', {exact:false}).first().waitFor();
+  await workspacePage.keyboard.press('Escape');
+  assert.equal(await sidebarSearch.evaluate(node => node === document.activeElement), true);
   const chatInput = workspacePage.locator('#ac-prompt-input');
   await chatInput.fill('Unsent research draft');
   await workspacePage.getByRole('button', {name:'Add attachment or tool', exact:true}).click();
   await workspacePage.getByRole('button', {name:'Attach file', exact:true}).click();
-  await workspacePage.getByRole('button', {name:'Replace measurement.csv', exact:true}).waitFor({state:'attached'});
+  await workspacePage.locator('button').filter({hasText:'Replace measurement.csv'}).waitFor({state:'attached'});
+  assert.ok(workspaceCalls.has('native_attachment_import'));
   await workspacePage.getByRole('button', {name:'Open side view', exact:true}).click();
   const chatTabs = workspacePage.getByRole('navigation', {name:'Research inspector tabs'});
   for (const [width, height] of [[1024,684], [1280,800], [1440,900], [1536,989], [1920,1080]]) {
@@ -1642,6 +1665,7 @@ try {
   assert.deepEqual(closeReplies, [{ requestId: 'failed-save', saved: false }, { requestId: 'retry-save', saved: true }]);
   for (const cmd of ['native_notebook_list','native_compute_list_targets','native_blob_list']) assert.ok(workspaceCalls.has(cmd), cmd);
   await workspacePage.reload();
+  await primarySidebar.getByRole('button', {name:'Workspace', exact:true}).click();
   await pluginFrame.waitFor({state:'attached'});
   await dockedChat.getByRole('button', {name:'Plugins', exact:true}).click();
   await pluginDetails.getByRole('button', {name:'Disable'}).click();

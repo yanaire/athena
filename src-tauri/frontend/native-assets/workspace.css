@@ -8101,3 +8101,5 @@ html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native
 #athena-codex[data-chat-dock=true] .acm-tools { gap:1px; }
 #athena-codex[data-chat-dock=true] .acm-tools :is(.ac-toolbar-button,#ac-mode-select) { padding-inline:4px; }
 #athena-codex[data-chat-dock=true] .ac-model-trigger { max-width:95px; }
+#athena-codex .ac-draft-file { display:block; width:fit-content; max-width:100%; margin:4px 4px 0; padding:2px 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:4px; background:var(--ux-selection); color:var(--ux-text); font:12px/20px var(--ux-font); }
+#athena-codex[data-desktop-view=conversation][data-chat-panel=agents] #ac-inspector-team-slot :is(.art-team-cards,.art-inspector-section:first-child > header [data-art-action=create-bot]) { display:none; }

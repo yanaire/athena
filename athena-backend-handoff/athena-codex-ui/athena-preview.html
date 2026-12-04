@@ -8803,10 +8803,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           run.status = terminalStates[event.kind];
           run.terminalSeq = event.seq;
           const editions = payload.workflowReceipt?.editions;
-          if (run.status === 'succeeded' && Array.isArray(editions) && editions.length <= 32) {
+          if (Array.isArray(editions) && editions.length <= 32) {
             for (const receipt of editions) {
               if (!publicationInProject(receipt,projectId)) continue;
-              const next = nextForEdition(payload.workflowReceipt.next, receipt);
+              const audit = receipt.name === 'mcp-call-' + runId + '.json' && receipt.run === runId && receipt.session === sessionId;
+              if (run.status !== 'succeeded' && !audit) continue;
+              const next = run.status === 'succeeded' && nextForEdition(payload.workflowReceipt.next, receipt);
               publications.push({receipt:{...receipt}, runId, taskId, seq:event.seq, ...(next ? {next} : {})});
             }
           }
@@ -24202,7 +24204,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           options.onChange?.(getState());
         }
         while (editedPreferences.size) {
-          const stored = Object.fromEntries(preferenceKeys.filter(key => preferences[key] !== undefined).map(key => [key, preferences[key]]));
+          const stored = Object.fromEntries(preferenceKeys.filter(key => preferences[key] !== undefined && (!['sidebarCollapsed','dismissedMigrationFingerprints'].includes(key) || editedPreferences.has(key))).map(key => [key, preferences[key]]));
           await deviceStore.write(stored);
           for (const [key, value] of editedPreferences) {
             if (stored[key] === value) editedPreferences.delete(key);

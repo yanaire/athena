@@ -162,6 +162,10 @@
   });
   const attachButton = button('Attach file', 'ac-text-button cursor-interaction');
   const removeAttachment = button('Remove attachment', 'ac-text-button cursor-interaction');
+  const attachedFile = node('span','','ac-draft-file');
+  attachedFile.setAttribute('role','status');
+  attachedFile.hidden = true;
+  q('.acm-input-row').after(attachedFile);
   const runLimits = button('Run limits', 'ac-text-button cursor-interaction');
   const controls = q('.ac-composer-caption');
   controls.append(attachButton,removeAttachment,runLimits);
@@ -1659,6 +1663,11 @@
     attachButton.hidden = capabilities().attachmentImport !== true || !!binding?.archive;
     attachButton.disabled = changing || active;
     const attachment = attachments.get(binding?.sessionId);
+    attachedFile.hidden = !attachment;
+    if (attachment && attachedFile.textContent !== attachment.name) {
+      attachedFile.textContent = attachment.name;
+      attachedFile.title = 'Attached file · ' + attachment.name;
+    }
     attachButton.textContent = attachment ? 'Replace ' + attachment.name : 'Attach file';
     removeAttachment.hidden = !attachment || attachButton.hidden;
     runLimits.hidden = !scopedRouting() || !binding || !!binding.archive;
@@ -2035,7 +2044,7 @@
   }
 
   async function send(value, {workspaceTab = false} = {}) {
-    if (!binding && (!value.trim() || !canSend(value) || !await ensureChat(value.trim().slice(0,80)))) return;
+    if (!binding && (!value.trim() || !canSend(value) || !await ensureChat(Array.from(value.replace(/[\s\p{Cc}]+/gu,' ').trim()).slice(0,60).join('') || 'New conversation'))) return;
     const scope = binding;
     if (!scope || !canSend(value) || isBlocked() || runActive(latest()) || !value.trim()) return;
     if (capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {

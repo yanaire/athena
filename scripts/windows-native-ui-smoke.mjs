@@ -152,9 +152,10 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
     await sidebar.getByRole('button',{name:'Research projects',exact:true}).click();
     await sidebar.getByRole('button',{name:projectName,exact:true}).and(page.locator('[aria-current="true"]')).waitFor();
     await prompt.waitFor();
-    await page.getByRole('button',{name:'Research team',exact:true}).click();
+    await page.getByRole('button',{name:'Open side view',exact:true}).click();
+    await inspector.getByRole('button',{name:'Team',exact:true}).click();
     for (const bot of expectedRoster) await page.locator('[data-art-bot="'+bot+'"]').first().waitFor();
-    await page.getByRole('button',{name:'Research team',exact:true}).click();
+    await page.getByRole('button',{name:'Close side view',exact:true}).click();
     if (launch===1) {
       await sidebar.getByRole('button',{name:'New chat',exact:true}).click();
       await sidebar.getByRole('button',{name:'Rename conversation',exact:true}).click();

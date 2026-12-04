@@ -50,6 +50,7 @@ const archive = Array.from({ length: 26 }, (_, index) => ({ seq: index + 1, cate
 
 async function launch(handle) {
   const page = await browser.newPage({ viewport: { width: 1160, height: 850 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(6500);
   const commands = [], failures = [];
   page.on('pageerror', error => failures.push(error.message));
   await page.exposeFunction('testNativeCommand', (command, args) => {
@@ -70,7 +71,7 @@ async function launch(handle) {
     };
   });
   await page.goto(entry);
-  await page.getByText('Create your first project.', { exact: true }).waitFor();
+  await page.getByRole('heading', {name:'What are we researching?', exact:true}).waitFor();
   return { page, commands, failures };
 }
 
@@ -154,7 +155,7 @@ try {
   assert.equal(await review.evaluate(el => document.activeElement === el), true);
   await notice.getByRole('button', { name: 'Dismiss' }).click();
   assert.equal(await notice.isVisible(), false);
-  assert.equal(await page.locator('#ac-command-palette-trigger').evaluate(el => document.activeElement === el), true);
+  assert.equal(await page.locator('#ac-prompt-input').evaluate(el => document.activeElement === el), true);
   await openFiles(page);
 
   const operations = () => previous.commands.filter(([command]) => ['native_migration_execute', 'native_migration_rollback'].includes(command));

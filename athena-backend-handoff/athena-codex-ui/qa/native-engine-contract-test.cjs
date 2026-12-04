@@ -966,3 +966,17 @@ test('reopened native manuscript journal projects each actual producer, dependen
   assert.equal(tasks.at(-1).editorialStatus,'rejected');
   assert.equal(review.editorialStatus,'rejected');
 });
+
+test('failed MCP calls expose the audit pinned to the same project, session and run', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const start = makeEvent(1,'run.started',{message:'Run a local MCP tool'});
+  const projector = win.AthenaEngineAdapter.createNativeV1Projector({projectId:'project',sessionId:start.session_id});
+  projector.apply(start);
+  const audit = {project:'project',session:start.session_id,run:start.run_id,name:'mcp-call-' + start.run_id + '.json',
+    version:1,sha256:'a'.repeat(64),size:128,media_type:'application/json'};
+  projector.apply(makeEvent(2,'run.failed',{code:'outcome_unknown',workflowReceipt:{editions:[audit,
+    {...audit,session:'another-session'},{...audit,name:'record.json'}]}}));
+  assert.equal(projector.getState().artifacts.length,1);
+  assert.equal(projector.getState().artifacts[0].receipt.name,audit.name);
+});

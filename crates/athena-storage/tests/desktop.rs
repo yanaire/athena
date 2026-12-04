@@ -126,12 +126,16 @@ fn appearance_updates_preserve_legacy_settings_and_merge_scoped_migration_dismis
         Some(state.clone())
     );
 
-    let exceeds_saved_limit = (0..32).map(|n| format!("{n:064x}")).collect();
-    for invalid in [
-        vec!["/tmp/path".into()],
-        vec!["c".repeat(64); 33],
-        exceeds_saved_limit,
-    ] {
+    let newest = (0..32).map(|n| format!("{n:064x}")).collect::<Vec<_>>();
+    let mut rollover = state.clone();
+    rollover.dismissed_migration_fingerprints = newest.clone();
+    first.save_appearance_preferences(&rollover).unwrap();
+    second
+        .save_appearance_preferences(&serde_json::from_value(legacy).unwrap())
+        .unwrap();
+    state = first.appearance_preferences().unwrap().unwrap();
+    assert_eq!(state.dismissed_migration_fingerprints, newest);
+    for invalid in [vec!["/tmp/path".into()], vec!["c".repeat(64); 33]] {
         let mut bad = state.clone();
         bad.dismissed_migration_fingerprints = invalid;
         assert_eq!(

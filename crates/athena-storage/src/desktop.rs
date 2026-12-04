@@ -101,7 +101,7 @@ impl DesktopStore {
                 fingerprints.push(fingerprint.clone());
             }
         }
-        validate_migration_dismissals(&fingerprints)?;
+        fingerprints.drain(..fingerprints.len().saturating_sub(MAX_DISMISSED_MIGRATIONS));
         merged.dismissed_migration_fingerprints = fingerprints;
         let json = serde_json::to_string(&merged).map_err(super::decode_error)?;
         tx.execute(

@@ -57,7 +57,7 @@
           options.onChange?.(getState());
         }
         while (editedPreferences.size) {
-          const stored = Object.fromEntries(preferenceKeys.filter(key => preferences[key] !== undefined).map(key => [key, preferences[key]]));
+          const stored = Object.fromEntries(preferenceKeys.filter(key => preferences[key] !== undefined && (!['sidebarCollapsed','dismissedMigrationFingerprints'].includes(key) || editedPreferences.has(key))).map(key => [key, preferences[key]]));
           await deviceStore.write(stored);
           for (const [key, value] of editedPreferences) {
             if (stored[key] === value) editedPreferences.delete(key);
