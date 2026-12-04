@@ -8686,7 +8686,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const message = payload.message;
         const directTool = payload.source === 'direct' && event.bot_id === 'chief' && message == null &&
           typeof payload.tool === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(payload.tool) ? payload.tool : null;
-        const prompt = directTool || (typeof message === 'string' ? message : message?.role === 'user' ? message.content : null);
+        const continuation = payload.continuation === true && message === undefined && payload.label === 'Resume autonomous research';
+        const prompt = directTool || (continuation ? payload.label : typeof message === 'string' ? message : message?.role === 'user' ? message.content : null);
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
           runId, taskId, botId: event.bot_id, status: 'running', mode: 'single', firstSeq: event.seq, directTool,
@@ -8694,7 +8695,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           workflowTasks: new Map(), rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
-        if (!directTool) messages.push({
+        if (!directTool && !continuation) messages.push({
           id: 'native-user-' + runId + '-' + event.seq, role: 'user', speakerBotId: null,
           runId, taskId, botId: event.bot_id, seq: event.seq, text: prompt, partial: false
         });
@@ -14446,7 +14447,10 @@ window.AthenaResearchFlow={mount(root,options){
         throw new TypeError('Invalid interleaved Float32 recording metadata.');
       }
       recording = Object.freeze({ modality: signal.modality, encoding: signal.encoding,
-        samplingHz: signal.samplingHz, channels: Object.freeze([...names]), ...(signal.pyramid === true ? { pyramid: true } : {}) });
+        samplingHz: signal.samplingHz, channels: Object.freeze([...names]),
+        ...(typeof signal.unit === 'string' && signal.unit ? {unit:signal.unit} : {}),
+        ...(typeof signal.fileName === 'string' && signal.fileName ? {fileName:signal.fileName} : {}),
+        ...(signal.pyramid === true ? { pyramid: true } : {}) });
     }
     return Object.freeze({ kind: 'artifact_ref', artifactId: entry.dataset_id, name: entry.dataset_id,
       projectId, version: entry.version, sha256: blob.sha256, bytes: blob.size_bytes, mediaType: blob.media_type,
@@ -16462,14 +16466,28 @@ window.AthenaResearchFlow={mount(root,options){
     let usePyramid = typeof invoke === 'function' && options.usePyramid !== false
       && (ref.signal.pyramid === true || options.usePyramid === true);
     const key = ref.dataVersionKey;
-    let start = 0, end = Math.min(frames, Math.max(1, Math.round(10 * samplingHz))), revision = 0, closed = false;
+    function firstFrame(time) {
+      let lo = 0, hi = frames;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (mid / samplingHz < time) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    }
+    const [initialStart, initialEnd] = options.initialRange?.map(firstFrame) ||
+      [0, Math.min(frames, Math.max(1, Math.round(10 * samplingHz)))];
+    let start = initialStart, end = initialEnd, revision = 0, closed = false;
     host.innerHTML = '<h3></h3><fieldset><legend>Channels</legend></fieldset><div class="asw-toolbar"></div>' +
       '<output></output><div class="signal-traces"></div><label>Interval start (s) <input type="number" step="any" min="0"></label>' +
-      '<label>Interval end (s) <input type="number" step="any" min="0"></label><button type="button" class="rerun">Re-analyze interval with Bot</button><p role="status"></p>';
+      '<label>Interval end (s) <input type="number" step="any" min="0"></label><button type="button" class="rerun">Use interval in chat</button><p role="status"></p>';
     const q = s => host.querySelector(s);
     const status = q('p'), plot = q('.signal-traces'), rerun = q('.rerun');
     const [from, to] = host.querySelectorAll('input');
-    q('h3').textContent = modality + ' · ' + samplingHz + ' Hz';
+    q('h3').textContent = modality + ' · ' + samplingHz + ' Hz' + (ref.signal.unit ? ' · ' + ref.signal.unit : '');
+    if (options.initialRange) {
+      q('fieldset').hidden = true;
+      from.parentElement.hidden = to.parentElement.hidden = rerun.hidden = true;
+    }
     const selection = () => store.getSelection(key) || {};
     const selected = () => selection().selectedChannels?.length ? selection().selectedChannels : channels;
     function set(patch) { store.setSelection(key, { ...selection(), ...patch }); }
@@ -23063,6 +23081,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           retry.onclick = () => options.onRecover(entry.athena.runId);
           article.append(retry);
         }
+      } else if (entry.kind === 'signal-rms') {
+        window.AthenaNativeSignalRms.card(article, entry.result, options.onOpenSignalSource);
       } else if (entry.kind === 'edition') {
         const button = document.createElement('button');
         button.type = 'button';
@@ -23264,7 +23284,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           node.children[1].textContent = entry.title + ' · ' + entry.status;
           continue;
         }
-        if (entry.kind === 'edition') continue;
+        if (entry.kind === 'edition' || entry.kind === 'signal-rms') continue;
         if (entry.kind === 'tool') {
           const row = view.getToolElement(entry.toolId);
           if (row && row.parentElement !== node) node.appendChild(row);
@@ -23505,6 +23525,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           } else if (item.kind === 'tool-invocation' && tool) {
             tools.set(tool.key,{id:tool.key,toolName:tool.name,status:tool.status,active:tool.status === 'running',args:{},nativeReceipt:tool,athena:base.athena});
             entries.push({...base,kind:'tool',toolId:tool.key});
+          } else if (item.kind === 'tool-result' && tool?.name === 'signal_rms_compare' && tool.status === 'succeeded' &&
+              window.AthenaNativeSignalRms?.validResult(tool.result, snapshot, tool)) {
+            entries.push({...base,kind:'signal-rms',result:tool.result});
           } else if (item.kind === 'artifact') {
             const r = item.receipt;
             if (!options.onOpenEdition || !window.AthenaNativeResults?.validEdition(r,snapshot.projectId)) continue;
@@ -24195,6 +24218,18 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
   function mount(root, options = {}) {
     if (!root) throw new TypeError('AthenaSettings.mount requires an application root.');
+    const sections = options.native ? [
+      ['general', 'General', 'settings'],
+      ['models', 'Models & Providers', 'cpu'],
+      ['execution', 'Agents & Research', 'users'],
+      ['tools', 'Tools & Plugins', 'plug'],
+      ['compute', 'Execution & Compute', 'workflow'],
+      ['browser', 'Browser & Computer Use', 'globe'],
+      ['files', 'Files & Storage', 'folder-clock'],
+      ['appearance', 'Appearance', 'sun'],
+      ['notifications', 'Notifications', 'bell'],
+      ['about', 'About & Diagnostics', 'info'],
+    ] : SECTIONS;
     instances.get(root)?.destroy();
     const controller = new AbortController();
     const { signal } = controller;
@@ -24273,7 +24308,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         </header>
         <div class="ast-body">
           <nav class="ast-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
-            ${SECTIONS.map(([id, label, glyph]) => `<button type="button" class="ast-nav-item" id="ast-tab-${id}" data-ast-section="${id}" role="tab" aria-controls="ast-panel-${id}" aria-selected="${id === 'models'}" tabindex="${id === 'models' ? 0 : -1}">${icon(glyph)}<span>${label}</span></button>`).join('')}
+            ${sections.map(([id, label, glyph]) => `<button type="button" class="ast-nav-item" id="ast-tab-${id}" data-ast-section="${id}" role="tab" aria-controls="ast-panel-${id}" aria-selected="${id === 'models'}" tabindex="${id === 'models' ? 0 : -1}">${icon(glyph)}<span>${label}</span></button>`).join('')}
           </nav>
           <div class="ast-content">
             <section class="ast-panel" tabindex="0" id="ast-panel-general" role="tabpanel" aria-labelledby="ast-tab-general">
@@ -24361,7 +24396,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       oldSections.set(key, panel); panel.remove();
     }
     const categoryPanels = new Map();
-    for (const [id] of SECTIONS) {
+    for (const [id] of sections) {
       const panel = document.createElement('section'); panel.className = 'ast-panel'; panel.id = 'ast-panel-' + id;
       panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', 'ast-tab-' + id); panel.tabIndex = 0; panel.hidden = id !== 'models';
       content.appendChild(panel); categoryPanels.set(id, panel);
@@ -24372,10 +24407,33 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     oldSections.get('connections').querySelector('h2').textContent = 'Tools & plugins';
     oldSections.get('connections').querySelector('.ast-connection-footnote').textContent = 'Installed packages, available skills and connection checks come from the connected host.';
     categoryPanels.get('files').innerHTML = '<div class="ast-section-heading"><h2>Files &amp; history</h2><p>Project sources, document versions and conversation history.</p></div><div class="ast-connection-notice">' + icon('database') + '<p>Durable file storage, extraction and version history require the project host. A PDF preview does not mean its content has been extracted or understood.</p></div><div id="ast-files-contract-slot"></div>' + (options.native ? '<div id="ast-native-migration-slot"></div>' : '');
-    for (const id of ['general', 'appearance', 'workspace']) categoryPanels.get('appearance').appendChild(oldSections.get(id));
+    for (const id of ['general', 'appearance', 'workspace']) {
+      categoryPanels.get(options.native && id === 'general' ? 'general' : 'appearance').appendChild(oldSections.get(id));
+    }
     oldSections.get('general').querySelector('h2').textContent = 'Conversation';
     oldSections.get('appearance').querySelector('h2').textContent = 'Appearance & notifications';
     const notificationNote = document.createElement('p'); notificationNote.className = 'ast-connection-footnote'; notificationNote.textContent = 'Extension notifications follow the connected session. Operating-system notification permissions are managed by the host.'; oldSections.get('appearance').appendChild(notificationNote);
+    if (options.native) {
+      oldSections.get('appearance').querySelector('h2').textContent = 'Appearance';
+      categoryPanels.get('execution').querySelector('h2').textContent = 'Agents & Research';
+      categoryPanels.get('execution').querySelector('.ast-connection-notice p').textContent = 'Open the research team to edit project roles and model settings.';
+      categoryPanels.get('files').querySelector('h2').textContent = 'Files & Storage';
+      for (const [id, title, text] of [
+        ['compute', 'Execution & Compute', 'Manage run limits and open the compute tools in your project workspace.'],
+        ['browser', 'Browser & Computer Use', 'Open public references or search the literature catalog from this workspace.'],
+        ['notifications', 'Notifications', 'Manage research reminders for the selected project.'],
+      ]) {
+        const group = document.createElement('div');
+        group.className = 'ast-section-heading';
+        const heading = document.createElement('h2');
+        heading.textContent = title;
+        const copy = document.createElement('p');
+        copy.textContent = text;
+        group.append(heading, copy);
+        categoryPanels.get(id).append(group);
+      }
+      categoryPanels.get('notifications').appendChild(notificationNote);
+    }
     categoryPanels.get('about').appendChild(oldSections.get('about'));
     oldSections.get('about').querySelector('[data-ast-version]').textContent = root.dataset.athenaVersion || 'Development';
     oldSections.get('about').querySelector('h2').textContent = 'About & diagnostics';
@@ -24470,7 +24528,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     }
 
     function syncSaveScope() {
-      const mode = section === 'appearance' ? (sessionOnly ? 'session' : 'automatic') : (!options.native && (section === 'models' || section === 'execution' && !window.AthenaHosted)) ? 'explicit' : 'host';
+      const mode = ['appearance', 'general'].includes(section) ? (sessionOnly ? 'session' : 'automatic') : (!options.native && (section === 'models' || section === 'execution' && !window.AthenaHosted)) ? 'explicit' : 'host';
       q('.ast-footer').dataset.saveMode = mode;
       const messages = {
         models: options.native ? 'Provider and model changes apply after the desktop host confirms them.' : window.AthenaHosted ? 'Worker assignments save when selected and apply to the next run.' : 'Model changes require Save settings. Connection checks are separate.',
@@ -24480,11 +24538,11 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         appearance: deviceStatus || (sessionOnly ? 'UI changes apply to this session. Device storage is unavailable.' : 'UI changes save automatically on this device.'),
         about: 'Connection status and diagnostics are reported by the attached host.'
       };
-      q('[data-ast-save-status]').textContent = messages[section];
+      q('[data-ast-save-status]').textContent = messages[section] || (section === 'general' ? messages.appearance : '');
     }
     function selectSection(next, focus = false, notify = true) {
-      next = ALIASES[next] || next;
-      if (!SECTIONS.some(([id]) => id === next)) next = 'models';
+      next = options.native && next === 'general' ? next : ALIASES[next] || next;
+      if (!sections.some(([id]) => id === next)) next = 'models';
       section = next;
       if (DEFAULT_RUNTIME[section]) {
         if (RUNTIME_CATEGORY[runtimeSection] !== section) runtimeSection = DEFAULT_RUNTIME[section];
@@ -24602,10 +24660,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const tab = event.target.closest('[data-ast-section]');
       if (tab && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
         event.preventDefault();
-        const index = SECTIONS.findIndex(([id]) => id === section);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? SECTIONS.length - 1
-          : (index + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + SECTIONS.length) % SECTIONS.length;
-        selectSection(SECTIONS[next][0], true);
+        const index = sections.findIndex(([id]) => id === section);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? sections.length - 1
+          : (index + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + sections.length) % sections.length;
+        selectSection(sections[next][0], true);
         return;
       }
       const themeButton = event.target.closest('[data-ast-theme]');
@@ -26332,7 +26390,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           + '<div class="art-bot-detail-head">'
           + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 28) + '</span>'
           + '<div><strong>' + esc(bot.name) + '</strong><small>' + esc(persistence) + ' · ' + esc(bot.role) + '</small></div>'
-          + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="' + (bot.builtIn || bot.nativeProfile ? 'bot-settings' : 'edit-bot') + '" data-art-bot-id="' + esc(bot.id) + '">' + icon('sliders-horizontal') + '<span>Configure</span></button>'
+          + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="' + (bot.builtIn || bot.nativeProfile ? 'bot-settings' : 'edit-bot') + '" data-art-bot-id="' + esc(bot.id) + '">' + icon('sliders-horizontal') + '<span>Advanced configuration</span></button>'
           + '</div>'
           + '<dl class="art-bot-meta">'
           + '<div><dt>Model</dt><dd>' + esc(modelText) + '</dd></div>'
@@ -26387,6 +26445,21 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const inspector = teamSlot.firstElementChild;
       if (options.nativeDesktop && effectiveMode() === 'team') inspector.prepend(renderTeamMembers(snapshot));
       if (snapshot.run?.mode === 'team') inspector.append(renderTeamResults(snapshot.teamResults || [], bots));
+      if (snapshot.study?.study) {
+        const team = document.createElement('section');
+        team.className = 'art-inspector-section';
+        const heading = document.createElement('h3');
+        heading.textContent = 'Autonomous research';
+        const model = document.createElement('p');
+        model.textContent = snapshot.study.study.model + ' · Selected local model';
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'art-chip-btn cursor-interaction';
+        link.dataset.inspectorTab = 'flow';
+        link.textContent = 'Open research progress';
+        team.append(heading, model, link);
+        inspector.prepend(team);
+      }
       if (focusedMember) qa('[data-art-team-member]').find(input => input.dataset.artTeamMember === focusedMember)?.focus({ preventScroll: true });
       options.icons?.();
     }
@@ -26461,7 +26534,14 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           detail: 'Run engineering analyses with project inputs.', action: 'engineering'
         }] : []),
         ...(isNativeM1 ? [{ id: 'stats', label: 'Descriptive statistics', icon: 'calculator', available: caps.numericTool, detail: 'Count, range and mean from supplied measurements.' }] : []),
-        { id: 'browser', label: 'Browser', icon: 'globe', available: caps.browserLinks, detail: 'Browse web pages and saved references in Athena.', action: 'surface:browser' },
+        { id: 'browser', label: 'Browser', icon: 'globe', available: caps.browserLinks,
+          detail: 'Browse saved references and approve navigation requests to public pages.', action: 'surface:browser' },
+        ...(isNativeM1 ? [
+          { id: 'literature', label: 'Literature Search', icon: 'search', available: lastSnapshot.capabilities?.paperDiscovery,
+            detail: 'Search public paper metadata and inspect source editions. Autonomous research uses this discovery service.', action:'literature' },
+          { id: 'reader', label: 'Paper Reader', icon: 'book-open', available: lastSnapshot.capabilities?.pdfPreview,
+            detail: 'Open a published PDF from Artifacts.', action:'results' },
+        ] : []),
         { id: 'files', label: 'Files', icon: 'files', available: caps.files, detail: 'Read files granted to this project.', action: 'surface:files' },
         { id: 'terminal', label: 'Terminal', icon: 'terminal', available: false, detail: 'Interactive command execution.' },
         { id: 'device', label: 'Device', icon: 'smartphone', available: caps.device, detail: 'Connect a workspace device.', action: 'surface:device' },
@@ -26470,7 +26550,12 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         { id: 'mcp', label: 'MCP Servers', icon: 'plug', available: caps.mcp, detail: 'Inspect server registrations and project grants.', action: 'settings:tools' },
         { id: 'plugins', label: 'Plugins', icon: 'package', available: caps.plugins, detail: 'Inspect installed packages and permissions.', action: 'settings:tools' },
         { id: 'skills', label: 'Skills', icon: 'sparkles', available: caps.skills || Boolean(lastSnapshot.capabilities?.extensions), detail: 'Inspect the skills enabled for this project.', action: options.openExtensions ? 'extensions' : 'settings:tools' }
-      ].map(tool => ({ ...tool, action: tool.available && tool.action || 'none', status: tool.available ? 'Available' : 'Unavailable', tone: tool.available ? 'ok' : 'idle' }));
+      ].map(tool => ({
+        ...tool,
+        action: tool.available && tool.action || 'none',
+        status: tool.available ? 'Ready' : tool.id === 'terminal' || tool.id === 'computer-use' ? 'Unsupported' : 'Unavailable',
+        tone: tool.available ? 'ok' : 'idle',
+      }));
       toolsSlot.innerHTML = '<div class="art-inspector-scroll">'
         + '<header class="art-inspector-head"><div><h2>Research tools</h2></div></header>'
         + '<div class="art-tools-grid">'
@@ -26660,6 +26745,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const toolBtn = event.target.closest('[data-art-tool-nav]');
       if (toolBtn && !toolBtn.disabled && root.contains(toolBtn)) {
         const target = toolBtn.dataset.artToolNav;
+        if (target === 'literature') { options.openLiterature?.(); return; }
+        if (target === 'results') { options.onInspectorTab?.('results'); return; }
         if (target === 'knowledge') options.openKnowledge?.();
         else if (target === 'code-mode') options.openCodeMode?.();
         else if (target === 'engineering') options.openEngineering?.(toolBtn);

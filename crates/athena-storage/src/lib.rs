@@ -35,7 +35,6 @@ use rusqlite::{
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -51,13 +50,14 @@ pub struct Store {
 struct State {
     db: Connection,
     // Keeping these handles open owns the kernel locks even between transactions.
-    leases: HashMap<String, (String, File)>,
+    leases: HashMap<String, (String, files::Lease)>,
 }
 
 enum RunStart<'a> {
     User(&'a str),
     Bot(&'a str, bots::Admission<'a>),
     Tool(&'a str),
+    StudyResume,
 }
 
 fn sql_error(_: rusqlite::Error) -> EngineError {
@@ -136,6 +136,11 @@ impl Store {
         self.begin_run_internal(session, run, RunStart::Tool(tool))
     }
 
+    /// Resume a study without inserting another conversation message.
+    pub fn begin_study_resume(&self, session: &str, run: &str) -> Result<Event> {
+        self.begin_run_internal(session, run, RunStart::StudyResume)
+    }
+
     pub fn begin_bot_run(
         &self,
         project: &str,
@@ -212,6 +217,7 @@ impl Store {
                 json!({"message":message})
             }
             RunStart::Tool(tool) => json!({"source":"direct","tool":tool}),
+            RunStart::StudyResume => json!({"continuation":true,"label":"Resume autonomous research"}),
         };
         let event = append_event(&tx, session, run, "run.started", &payload)?;
         tx.commit().map_err(sql_error)?;

@@ -445,7 +445,8 @@
         const message = payload.message;
         const directTool = payload.source === 'direct' && event.bot_id === 'chief' && message == null &&
           typeof payload.tool === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(payload.tool) ? payload.tool : null;
-        const prompt = directTool || (typeof message === 'string' ? message : message?.role === 'user' ? message.content : null);
+        const continuation = payload.continuation === true && message === undefined && payload.label === 'Resume autonomous research';
+        const prompt = directTool || (continuation ? payload.label : typeof message === 'string' ? message : message?.role === 'user' ? message.content : null);
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
           runId, taskId, botId: event.bot_id, status: 'running', mode: 'single', firstSeq: event.seq, directTool,
@@ -453,7 +454,7 @@
           workflowTasks: new Map(), rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
-        if (!directTool) messages.push({
+        if (!directTool && !continuation) messages.push({
           id: 'native-user-' + runId + '-' + event.seq, role: 'user', speakerBotId: null,
           runId, taskId, botId: event.bot_id, seq: event.seq, text: prompt, partial: false
         });

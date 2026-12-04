@@ -9,6 +9,7 @@ mod paper_cmd;
 mod plugin_cmd;
 mod research_cmd;
 mod schedule_cmd;
+mod study_cmd;
 mod team_cmd;
 mod tool_cmd;
 
@@ -141,6 +142,11 @@ enum Command {
         #[command(subcommand)]
         command: paper_cmd::PaperCommand,
     },
+    /// Start, resume, or inspect a durable local research study.
+    Study {
+        #[command(subcommand)]
+        command: study_cmd::StudyCommand,
+    },
     /// Run Chief with a finite wave of explicitly selected project bots.
     Team {
         #[command(subcommand)]
@@ -204,6 +210,18 @@ async fn execute(cli: Cli) -> Result<(), EngineError> {
                 ));
             }
             Box::pin(paper_cmd::execute(command, cli.endpoint.as_deref())).await
+        }
+        Command::Study { command } => {
+            if cli.provider != ProviderKind::Ollama
+                || cli.api_key_env.is_some()
+                || cli.api_key_origin.is_some()
+            {
+                return Err(EngineError::new(
+                    "invalid_provider",
+                    "Autonomous studies use an unauthenticated local Ollama model.",
+                ));
+            }
+            Box::pin(study_cmd::execute(command, cli.endpoint.as_deref())).await
         }
         Command::Engineering { command } => Box::pin(engineering_cmd::execute(command)).await,
         Command::Plugin { command } => Box::pin(plugin_cmd::execute(command)).await,

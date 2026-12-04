@@ -109,6 +109,8 @@ pub struct NativeCapabilities {
     pub engineering_runs: bool,
     #[serde(rename = "attachmentImport")]
     pub attachment_import: bool,
+    #[serde(rename = "autonomousStudy")]
+    pub autonomous_study: bool,
     #[serde(rename = "emgAnalysis")]
     pub emg_analysis: bool,
     #[serde(rename = "numericMission")]

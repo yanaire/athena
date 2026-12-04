@@ -39,6 +39,7 @@ export type LiveEvent = {
 export type NativeCapabilities = {
   readonly "appearancePreferences": boolean;
   readonly "attachmentImport": boolean;
+  readonly "autonomousStudy": boolean;
   readonly "bot_direct": boolean;
   readonly "bot_registry": boolean;
   readonly "cancellation": boolean;
