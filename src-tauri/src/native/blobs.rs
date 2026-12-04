@@ -2,6 +2,7 @@
 use super::{host, unavailable, NativeHost, Result};
 use athena_core::EngineError;
 use athena_storage::{
+    dataset_registry::valid_recording_file_name,
     nifti_brick::{BrickVolume, Header, Slice},
     nifti_mip::{overview_4x, slab_mip, Axis, OVERVIEW_FACTOR},
     nifti_mpr::{oblique_mpr, ObliquePlane},
@@ -126,6 +127,13 @@ fn cached_store(
     Ok(store)
 }
 
+pub(super) fn scientific_store(
+    app: &AppHandle,
+    native: &NativeHost,
+) -> Result<ScientificBlobStore> {
+    cached_store(&state(app).storage, native, "scientific-blobs")
+}
+
 struct ProjectBlobs<'a> {
     native: &'a NativeHost,
     state: &'a BlobState,
@@ -208,12 +216,20 @@ fn picked_media_type(path: &Path) -> &'static str {
     }
 }
 
+#[derive(Serialize)]
+pub(crate) struct ImportedBlob {
+    #[serde(flatten)]
+    blob: BlobRef,
+    #[serde(rename = "fileName", skip_serializing_if = "Option::is_none")]
+    file_name: Option<String>,
+}
+
 #[tauri::command]
 pub(crate) async fn native_blob_import_stream(
     app: AppHandle,
     project_id: String,
     operation_id: String,
-) -> Result<Option<BlobRef>> {
+) -> Result<Option<ImportedBlob>> {
     selected(&host(&app)?.store, &project_id)?;
     let operation = Operation::begin(&app, &project_id, operation_id)?;
     let (send, receive) = tokio::sync::oneshot::channel();
@@ -233,15 +249,18 @@ pub(crate) async fn native_blob_import_stream(
     };
     let path = file.into_path().map_err(|_| invalid())?;
     scoped(app, project_id, move |scope| {
-        scope
-            .store
-            .import(
-                scope.project,
-                picked_media_type(&path),
-                open_picked_file(&path)?,
-                &operation.cancelled,
-            )
-            .map(Some)
+        let blob = scope.store.import(
+            scope.project,
+            picked_media_type(&path),
+            open_picked_file(&path)?,
+            &operation.cancelled,
+        )?;
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| valid_recording_file_name(name))
+            .map(str::to_owned);
+        Ok(Some(ImportedBlob { blob, file_name }))
     })
     .await
 }
@@ -815,6 +834,8 @@ mod tests {
             modality: "EEG".into(),
             sampling_hz: 128.5,
             channels: vec!["F3".into(), "F4".into()],
+            unit: None,
+            file_name: None,
         };
         let editions = in_project(&native, &state, "study", |scope| {
             let registry = scope.store.registry();
@@ -824,6 +845,8 @@ mod tests {
                 modality: "EEG".into(),
                 sampling_hz: 128.,
                 channels: vec!["F3".into(); 2],
+                unit: None,
+                file_name: None,
             };
             assert!(registry
                 .register_with_format(scope.project, "recording", &sha, Some(invalid_format))

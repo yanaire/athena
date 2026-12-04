@@ -330,6 +330,7 @@ fn main() -> Result<()> {
             native::team::native_conversation_send,
             native::chat_mcp::native_chat_mcp_tools,
             native::chat_mcp::native_chat_mcp_call,
+            native::signal_rms::native_signal_rms_send,
             native::extensions::native_extension_snapshot,
             native::extensions::native_extension_change,
             native::engineering::native_engineering_run,

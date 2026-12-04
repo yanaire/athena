@@ -408,3 +408,28 @@ html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native
 #athena-codex[data-chat-dock=true] .ac-model-trigger { max-width:95px; }
 #athena-codex .ac-draft-file { display:block; width:fit-content; max-width:100%; margin:4px 4px 0; padding:2px 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:4px; background:var(--ux-selection); color:var(--ux-text); font:12px/20px var(--ux-font); }
 #athena-codex[data-desktop-view=conversation][data-chat-panel=agents] #ac-inspector-team-slot :is(.art-team-cards,.art-inspector-section:first-child > header [data-art-action=create-bot]) { display:none; }
+
+#athena-codex .ac-signal-draft:not(:empty) { padding: .25rem .75rem; }
+#athena-codex .ac-signal-draft summary, #athena-codex .ac-signal-rms-card summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+#athena-codex .ac-signal-draft fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .75rem;
+  margin: .25rem 0;
+  min-width: 0;
+  border: 0;
+}
+#athena-codex .ac-signal-draft input[type=number] { width: 5.5rem; }
+#athena-codex .ac-signal-draft label > :is(input, select) { margin-inline-start: .3rem; }
+#athena-codex .ac-signal-draft p { margin: .25rem 0; }
+#athena-codex .ac-signal-draft p:empty { margin: 0; }
+#athena-codex .ac-signal-rms-card { overflow-wrap: anywhere; }
+#athena-codex .ac-signal-rms-table { overflow-x: auto; margin-block-end: .5rem; }
+#athena-codex .ac-signal-rms-table table { width: 100%; white-space: nowrap; border-collapse: collapse; }
+#athena-codex .ac-signal-rms-table :is(caption, th, td) { padding: .35rem; text-align: start; }
+#athena-codex .ac-signal-rms-table caption { font-weight: 600; }
+#athena-codex .ac-signal-rms-table :is(th, td) { border-bottom: 1px solid currentColor; }
