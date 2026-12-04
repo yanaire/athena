@@ -265,10 +265,10 @@ impl Worker<'_, '_> {
         &mut self,
         role: &str,
         prompt: String,
-        validate: impl Fn(&T) -> Result<()>,
+        validate: impl Fn(&mut T) -> Result<()>,
     ) -> Result<T> {
-        let validate_output = |value: T| {
-            validate(&value)?;
+        let validate_output = |mut value: T| {
+            validate(&mut value)?;
             Ok(value)
         };
         let issue = match self.ask(role, prompt.clone()).await {
@@ -335,7 +335,7 @@ impl Worker<'_, '_> {
                     .ask_validated(
                         "literature search worker",
                         literature::query_prompt(&study.goal),
-                        QueryPlan::validate,
+                        |plan: &mut QueryPlan| plan.validate(),
                     )
                     .await?;
                 authorize_queries(plan.queries.clone()).await?;
@@ -362,7 +362,7 @@ impl Worker<'_, '_> {
                     .ask_validated(
                         "research director and literature critic",
                         literature::review_prompt(&study.goal, &discovery)?,
-                        |review: &Review| review.validate(&discovery),
+                        |review: &mut Review| review.ground(&discovery),
                     )
                     .await?;
                 vec![task(study, Stage::Review, &review, vec![])?]
@@ -410,7 +410,7 @@ impl Worker<'_, '_> {
                         "{}\nStudy goal and selected topic (JSON data): {}",
                         experiment::PROTOCOL_INSTRUCTIONS,
                         json!({"goal":study.goal,"title":selected.title,"question":selected.question,"gap":selected.gap}),
-                    ), Protocol::validate).await?
+                    ), |protocol: &mut Protocol| protocol.validate()).await?
                 };
                 protocol.validate()?;
                 vec![task(study, Stage::Design, &protocol, vec![])?]

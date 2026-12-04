@@ -619,6 +619,16 @@ pub fn review_prompt(goal: &str, discovery: &Discovery) -> Result<String> {
 }
 
 impl Review {
+    pub(super) fn ground(&mut self, discovery: &Discovery) -> Result<()> {
+        if !review_rows(discovery)
+            .iter()
+            .any(|(record, _)| record.excerpt.is_some())
+        {
+            self.claims.clear();
+        }
+        self.validate(discovery)
+    }
+
     pub fn validate(&self, discovery: &Discovery) -> Result<()> {
         let rows = review_rows(discovery);
         let lookup: BTreeMap<_, _> = rows.into_iter().map(|(r, _)| (r.id.as_str(), r)).collect();
@@ -941,6 +951,11 @@ mod tests {
         review.claims[0].evidence_ids[0] = "e-fixture".into();
         discovery.records[0].excerpt = None;
         assert!(review.validate(&discovery).is_err());
+        review.ground(&discovery).unwrap();
+        assert!(review.claims.is_empty());
+        assert_eq!(review.selected, "topic-1");
+        review.candidates[0].evidence_ids = vec!["e-invented".into()];
+        assert!(review.ground(&discovery).is_err());
     }
 
     #[tokio::test]
