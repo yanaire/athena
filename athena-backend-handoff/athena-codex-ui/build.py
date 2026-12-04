@@ -18,7 +18,7 @@ NATIVE_SCRIPTS = [
     "ui/native-optimize.js", "ui/native-analysis.js", "ui/native-engineering.js", "ui/native-knowledge.js", "ui/native-research-actions.js", "ui/native-results.js", "ui/native-browser.js", "ui/native-measurements.js",
     "ui/native-literature-evidence.js", "ui/native-notebook.js", "ui/native-plugin-sdk.js", "ui/native-compute.js",
     "ui/native-local-ai.js", "ui/native-engineering-v2.js", "ui/native-research-bundle.js", "ui/native-workspace-state.js", "ui/native-workspace-bridge.js",
-    "ui/extensions.js", "ui/native-extensions.js", "ui/native-provider-settings.js", "ui/native-migration.js", "ui/native-chat-controls.js", "integrations/native-desktop.js",
+    "ui/extensions.js", "ui/native-extensions.js", "ui/native-provider-settings.js", "ui/native-migration.js", "ui/native-chat-controls.js", "ui/native-signal-rms.js", "integrations/native-desktop.js",
 ]
 
 

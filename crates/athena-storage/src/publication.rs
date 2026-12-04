@@ -1,9 +1,10 @@
 //! Immutable project editions. Payload and receipt are committed together.
-use crate::{sql_error, DesktopStore, Result};
+use crate::{append_event, sql_error, DesktopStore, Result};
 pub use athena_core::engineering::Receipt;
-use athena_core::EngineError;
+use athena_core::{EngineError, Event};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS native_publications (
@@ -84,6 +85,63 @@ pub(super) fn validate(edition: &Publication<'_>) -> Result<()> {
 }
 
 impl DesktopStore {
+    /// Publish a local tool result and journal its receipt in the same active run.
+    pub fn publish_run_tool_result(
+        &self,
+        project: &str,
+        (session, run): (&str, &str),
+        edition: Publication<'_>,
+        tool: &str,
+        mut result: Map<String, Value>,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<(Receipt, Event)> {
+        validate(&edition)?;
+        let inactive = || EngineError::new("inactive_run", "The conversation run has closed.");
+        let mut state = self.journal().state()?;
+        if !state
+            .leases
+            .get(session)
+            .is_some_and(|(owner, _)| owner == run)
+        {
+            return Err(inactive());
+        }
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        let active: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs r JOIN desktop_sessions s ON s.session=r.session
+             WHERE s.project=?1 AND r.session=?2 AND r.run=?3 AND r.state='running')",
+                params![project, session, run],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !active {
+            return Err(inactive());
+        }
+        tx.execute_batch(SCHEMA).map_err(sql_error)?;
+        let receipt = insert_publication(
+            &tx,
+            project,
+            edition.name,
+            edition.media_type,
+            (Some(session), Some(run)),
+            edition.bytes,
+        )?;
+        result.insert("receipt".to_owned(), json!(receipt));
+        let event = append_event(
+            &tx,
+            session,
+            run,
+            "tool.completed",
+            &json!({"round":1,"id":tool,"name":tool,"result":result}),
+        )?;
+        before_commit()?;
+        tx.commit().map_err(sql_error)?;
+        Ok((receipt, event))
+    }
+
     /// Returns exact edition receipts without allocating their published bytes.
     pub fn publications_page(
         &self,

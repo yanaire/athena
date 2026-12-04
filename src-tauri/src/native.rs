@@ -47,6 +47,7 @@ pub(crate) mod publications;
 pub(crate) mod research_api;
 pub(crate) mod research_bundle;
 pub(crate) mod scheduler;
+pub(crate) mod signal_rms;
 pub(crate) mod team;
 #[cfg(test)]
 mod test_http;

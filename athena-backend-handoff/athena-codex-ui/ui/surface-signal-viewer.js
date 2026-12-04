@@ -45,14 +45,28 @@
     let usePyramid = typeof invoke === 'function' && options.usePyramid !== false
       && (ref.signal.pyramid === true || options.usePyramid === true);
     const key = ref.dataVersionKey;
-    let start = 0, end = Math.min(frames, Math.max(1, Math.round(10 * samplingHz))), revision = 0, closed = false;
+    function firstFrame(time) {
+      let lo = 0, hi = frames;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (mid / samplingHz < time) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    }
+    const [initialStart, initialEnd] = options.initialRange?.map(firstFrame) ||
+      [0, Math.min(frames, Math.max(1, Math.round(10 * samplingHz)))];
+    let start = initialStart, end = initialEnd, revision = 0, closed = false;
     host.innerHTML = '<h3></h3><fieldset><legend>Channels</legend></fieldset><div class="asw-toolbar"></div>' +
       '<output></output><div class="signal-traces"></div><label>Interval start (s) <input type="number" step="any" min="0"></label>' +
-      '<label>Interval end (s) <input type="number" step="any" min="0"></label><button type="button" class="rerun">Re-analyze interval with Bot</button><p role="status"></p>';
+      '<label>Interval end (s) <input type="number" step="any" min="0"></label><button type="button" class="rerun">Use interval in chat</button><p role="status"></p>';
     const q = s => host.querySelector(s);
     const status = q('p'), plot = q('.signal-traces'), rerun = q('.rerun');
     const [from, to] = host.querySelectorAll('input');
-    q('h3').textContent = modality + ' · ' + samplingHz + ' Hz';
+    q('h3').textContent = modality + ' · ' + samplingHz + ' Hz' + (ref.signal.unit ? ' · ' + ref.signal.unit : '');
+    if (options.initialRange) {
+      q('fieldset').hidden = true;
+      from.parentElement.hidden = to.parentElement.hidden = rerun.hidden = true;
+    }
     const selection = () => store.getSelection(key) || {};
     const selected = () => selection().selectedChannels?.length ? selection().selectedChannels : channels;
     function set(patch) { store.setSelection(key, { ...selection(), ...patch }); }

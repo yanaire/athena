@@ -12,7 +12,11 @@
   const nativeEngine = { engineKind: 'native', capabilities: {} };
   const projector = (projectId, sessionId) => window.AthenaEngineAdapter.createNativeV1Projector({ projectId, sessionId });
   const empty = projector().getState();
-  const drafts = new Map();
+  const drafts = new Map(), signalDrafts = new Map();
+  const rms = window.AthenaNativeSignalRms;
+  const signalRequest = (scope, prompt) => signalDrafts.has(scope?.sessionId) &&
+    rms.requestsRms(prompt) && (!asksForExplanation(prompt) || /(?:비교|계산|측정|분석)(?:해|하)/.test(prompt) ||
+      /^\s*(?:please\s+|(?:can|could|would)\s+you\s+)?(?:compare|calculate|compute|measure|analy[sz]e)\b/i.test(prompt));
   let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
   let bots = [], botsError = '', botRequest = 0, focusedBotId = null, chosenMention = null, mentionSignature = '';
   let teamMode = 'single', teamMembers = [];
@@ -94,12 +98,13 @@
       allowDelegation:teamMode === 'team',maxTokens,timeoutSeconds,costLimit};
   }
   let pendingModel = '', creatingFirstChat = false;
-  const canSend = (prompt = q('#ac-prompt-input')?.value || '') => {
+  const canSend = (prompt = q('#ac-prompt-input')?.value || '', workspaceTab = false) => {
     if (teamMode === 'optimize') return false;
     if (!capabilities().streaming || changing || connecting) return false;
     if (!binding) return capabilities().sessions && (project || capabilities().projects) && models.includes(project?.model || pendingModel);
     if (binding.loading || binding.archive || binding.error) return false;
     if (!actorSelectionValid()) return false;
+    if (!workspaceTab && signalRequest(binding, prompt)) return true;
     if (capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
     if (isManuscriptFollowup(prompt) && scopedRouting()) return true;
     if (teamMode === 'team' && (!scopedRouting() || delegates().length)) return !teamIssue();
@@ -165,6 +170,8 @@
   const attachedFile = node('span','','ac-draft-file');
   attachedFile.setAttribute('role','status');
   attachedFile.hidden = true;
+  const signalDraftSlot = node('div', '', 'ac-signal-draft');
+  q('.acm-input-row').before(signalDraftSlot);
   q('.acm-input-row').after(attachedFile);
   const runLimits = button('Run limits', 'ac-text-button cursor-interaction');
   const controls = q('.ac-composer-caption');
@@ -202,6 +209,7 @@
     icons, localOnly: true,
     onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
     onResearchStep: openResearchStep,
+    onOpenSignalSource: openSignalSource,
     onRecover(runId) {
       const prompt = latest().messages.find(message => message.runId === runId && message.role === 'user');
       if (prompt) draftSelection(prompt.text);
@@ -331,6 +339,12 @@
     invokeBlob: (command, args) => tauri.core.invoke(command, args),
     sendToBot(ref, selection) {
       if (changing || !binding || binding.archive || binding.projectId !== ref.projectId || project?.id !== ref.projectId) return;
+      if (ref.viewer === 'biomedical_signal' && selection.timeRange) {
+        if (root.dataset.panelLayout === 'overlay') closePanel();
+        void attachSignalInterval({projectId:ref.projectId, artifactId:ref.artifactId, artifactVersion:ref.version,
+          sha256:ref.sha256, sourceKind:'signal_interval', channels:selection.selectedChannels, range:selection.timeRange});
+        return;
+      }
       const context = window.AthenaSurfaceContract.buildStructuredSelectionContext(ref, selection);
       composer.setValue('Analyze the selection from ' + ref.name + ' · v' + ref.version + '.\n' + JSON.stringify(context));
       if (root.dataset.panelLayout === 'overlay') closePanel();
@@ -545,6 +559,124 @@
     composer.setValue(draft ? draft + '\n\n' + text : text);
     composer.focus?.();
   }
+  async function pinnedSignal(source, current) {
+    const entries = await invoke('blob_list', {projectId:source.projectId});
+    if (!current()) throw new Error('The conversation changed.');
+    const entry = entries.find(item => item.dataset_id === source.artifactId &&
+      item.version === source.artifactVersion && item.blob?.sha256 === source.sha256 && item.format?.kind === 'signal');
+    if (!entry) throw new Error('The recorded signal edition is unavailable.');
+    return window.AthenaSurfaceContract.createArtifactRef(entry, source.projectId, 'biomedical_signal',
+      {...entry.format, encoding:'float32le-interleaved'});
+  }
+
+  async function openSignalSource(source, row, target, live) {
+    const scope = binding;
+    const current = () => live() && scope === binding && binding?.projectId === source.projectId;
+    if (!current()) throw new Error('The conversation changed.');
+    const ref = await pinnedSignal(source, current);
+    if (!ref.signal.channels.includes(row.channel)) throw new Error('The recorded channel is unavailable.');
+    const store = window.AthenaSurfaceContract.createSurfaceStore();
+    store.setSelection(ref.dataVersionKey, {selectedChannels:[row.channel], timeRange:row.range});
+    const viewer = window.AthenaSignalViewer.mount(target, {artifactRef:ref, view:'inline_chat', store,
+      getProjectId:() => current() ? ref.projectId : null, initialRange:row.range, usePyramid:false,
+      invoke:(command, args) => tauri.core.invoke(command, args)});
+    await viewer.ready;
+    return viewer;
+  }
+
+  async function attachSignalInterval(selection) {
+    const scope = binding;
+    if (!scope || scope.archive || scope.projectId !== selection.projectId || isBlocked() ||
+        runActive(latest()) || !rms.rangeValid(selection.range)) return;
+    const request = Symbol();
+    scope.signalDraftRequest = request;
+    const current = () => binding === scope && scope.signalDraftRequest === request;
+    try {
+      const ref = await pinnedSignal(selection, current);
+      if (!current() || isBlocked() || runActive(latest())) return;
+      signalDrafts.set(scope.sessionId, {ref, selection, channels:[...selection.channels],
+        range:selection.range.map(String), comparison:['',''], comparisonChannel:''});
+      scope.operationError = '';
+      showWorkArea(false);
+      composer.focus();
+    } catch (error) {
+      if (current()) scope.operationError = failure(error);
+    } finally {
+      if (current()) scheduleRender();
+    }
+  }
+
+  let renderedSignalDraft;
+  function renderSignalDraft(active) {
+    const draft = signalDrafts.get(binding?.sessionId);
+    if (draft !== renderedSignalDraft) {
+      renderedSignalDraft = draft;
+      signalDraftSlot.replaceChildren();
+      if (draft) {
+        const details = node('details');
+        const summary = node('summary');
+        const remove = button('Remove signal interval', 'ac-text-button cursor-interaction');
+        const fields = node('fieldset');
+        const liveStatus = node('p');
+        liveStatus.setAttribute('role', 'status');
+        const updateTitle = () => {
+          const description = draft.channels.join(', ') + ' · [' + draft.range.join(', ') + ') s';
+          summary.textContent = (draft.ref.signal.fileName || draft.ref.name) + ' · v' + draft.ref.version + ' · ' + description;
+        };
+        const channels = node('fieldset');
+        channels.append(node('legend', 'Selected channels'));
+        for (const channel of draft.ref.signal.channels) {
+          const label = node('label');
+          const check = node('input');
+          check.type = 'checkbox'; check.checked = draft.channels.includes(channel);
+          check.onchange = () => {
+            draft.channels = draft.ref.signal.channels.filter(name => name === channel ? check.checked : draft.channels.includes(name));
+            updateTitle();
+          };
+          label.append(check, channel);
+          channels.append(label);
+        }
+        function ranges(values, name) {
+          return values.map((value, index) => {
+            const label = node('label', name + (index ? ' end (s)' : ' start (s)'));
+            const input = node('input', '', 'ac-select');
+            input.type = 'number'; input.min = '0'; input.step = 'any'; input.value = value;
+            input.oninput = () => { values[index] = input.value; updateTitle(); };
+            label.append(input);
+            fields.append(label);
+            return input;
+          });
+        }
+        fields.append(channels);
+        ranges(draft.range, 'Selection');
+        const comparisonInputs = ranges(draft.comparison, 'Comparison');
+        const label = node('label', 'Comparison channel');
+        const select = node('select', '', 'ac-select');
+        select.append(new Option('Same as selection', ''), ...draft.ref.signal.channels.map(name => new Option(name, name)));
+        select.onchange = () => { draft.comparisonChannel = select.value; };
+        label.append(select);
+        fields.append(label, remove);
+        updateTitle();
+        remove.onclick = () => {
+          signalDrafts.delete(binding.sessionId);
+          binding.operationError = '';
+          renderSignalDraft(false);
+          composer.focus();
+          scheduleRender();
+        };
+        draft.askComparison = message => {
+          details.open = true;
+          liveStatus.textContent = message;
+          comparisonInputs[0].focus();
+        };
+        details.append(summary, fields);
+        signalDraftSlot.append(details, liveStatus);
+      }
+    }
+    const fields = signalDraftSlot.querySelector('details > fieldset');
+    if (fields) fields.disabled = active || isBlocked();
+  }
+
   function refreshWorkspace(value) {
     const enabled = value.capabilities?.workspaceShell === true;
     workButton.hidden = !enabled;
@@ -593,7 +725,8 @@
         preview.closest('details').open = true;
         preview.focus();
       },
-      onSendToAgent: selection => draftSelection(JSON.stringify(selection)),
+      onSendToAgent: selection => selection.sourceKind === 'signal_interval' ? attachSignalInterval(selection) :
+        draftSelection(JSON.stringify(selection)),
       askBot: draftSelection,
       manageDatasets() { showWorkArea(false); openPanel('results'); },
       mountChat(container, ctx) {
@@ -601,11 +734,11 @@
         draft.setAttribute('aria-label', 'Conversation draft');
         draft.value = ctx.draft;
         const history = node('div');
-        const stream = window.AthenaConversationStream.mount(history, { icons, localOnly: true });
+        const stream = window.AthenaConversationStream.mount(history, { icons, localOnly: true, onOpenSignalSource:openSignalSource });
         const submit = button('Send');
         const activeSession = () => !ctx.signal.aborted && project?.id === ctx.projectId && binding?.sessionId === ctx.sessionId;
         function update() {
-          submit.disabled = !activeSession() || !draft.value.trim() || !canSend(draft.value) || isBlocked() || runActive(latest());
+          submit.disabled = !activeSession() || !draft.value.trim() || !canSend(draft.value, true) || isBlocked() || runActive(latest());
           if (activeSession()) status.textContent = binding.operationError || binding.error || '';
         }
         draft.oninput = () => { ctx.setDraft(draft.value); update(); };
@@ -1667,6 +1800,7 @@
     attachButton.disabled = changing || active;
     const attachment = attachments.get(binding?.sessionId);
     attachedFile.hidden = !attachment;
+    renderSignalDraft(active || Boolean(binding?.archive));
     if (attachment && attachedFile.textContent !== attachment.name) {
       attachedFile.textContent = attachment.name;
       attachedFile.title = 'Attached file · ' + attachment.name;
@@ -2049,13 +2183,55 @@
   async function send(value, {workspaceTab = false} = {}) {
     if (!binding && (!value.trim() || !canSend(value) || !await ensureChat(Array.from(value.replace(/[\s\p{Cc}]+/gu,' ').trim()).slice(0,60).join('') || 'New conversation'))) return;
     const scope = binding;
-    if (!scope || !canSend(value) || isBlocked() || runActive(latest()) || !value.trim()) return;
-    if (capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
+    if (!scope || !canSend(value, workspaceTab) || isBlocked() || runActive(latest()) || !value.trim()) return;
+    const signalDraft = workspaceTab ? null : signalDrafts.get(scope.sessionId);
+    const signalAnalysis = signalDraft && signalRequest(scope, value);
+    if (!signalAnalysis && capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
       await openEmg(value,scope); return;
     }
-    if (scopedRouting() && isManuscriptFollowup(value)) {
+    if (!signalAnalysis && scopedRouting() && isManuscriptFollowup(value)) {
       await openManuscriptFollowup(scope,value);
       return;
+    }
+    let signalArgs, signalContext;
+    if (signalDraft) {
+      const {ref, selection, range, channels} = signalDraft;
+      const editedRange = range.every(value => value !== '') ? range.map(Number) : null;
+      const duration = ref.bytes / (4 * ref.signal.channels.length) / ref.signal.samplingHz;
+      if (!rms.rangeValid(editedRange) || editedRange[1] > duration || !channels.length) {
+        scope.operationError = 'Choose at least one channel and a selection inside the recording.';
+        scheduleRender();
+        return;
+      }
+      signalContext = {...selection, channels, range:editedRange};
+    }
+    if (signalAnalysis) {
+      const {ref, comparison, comparisonChannel} = signalDraft;
+      const {range:editedRange, channels, artifactId, artifactVersion, sha256} = signalContext;
+      const readRange = values => values.every(value => value !== '') ? values.map(Number) : null;
+      const match = comparison.some(value => value !== '')
+        ? {range:readRange(comparison), channel:comparisonChannel || undefined}
+        : rms.comparisonFromPrompt(value, editedRange || [], ref.signal.channels, channels);
+      if (match && comparisonChannel) match.channel = comparisonChannel;
+      const duration = ref.bytes / (4 * ref.signal.channels.length) / ref.signal.samplingHz;
+      if (!rms.rangeValid(match?.range) || match.range[1] > duration ||
+          (match.channel && !ref.signal.channels.includes(match.channel))) {
+        signalDraft.askComparison(/[가-힣]/.test(value) ? '비교할 구간의 시작과 끝을 초 단위로 입력해 주세요.' :
+          'Enter the start and end of the comparison interval in seconds.');
+        return;
+      }
+      if (scope.directBot || routeBot()) {
+        scope.operationError = 'Select Chief in the main conversation for this signal analysis.';
+        scheduleRender();
+        return;
+      }
+      if (!ref.signal.unit) {
+        scope.operationError = 'This edition has no recorded unit. Register the signal with its unit and choose the new edition.';
+        scheduleRender();
+        return;
+      }
+      signalArgs = {selection:{artifactId,artifactVersion,sha256,channels,range:editedRange},
+        comparison:match,costLimit,maxTokens,timeoutSeconds};
     }
     scope.admitting = true;
     scope.operationError = '';
@@ -2065,13 +2241,16 @@
     const members = teamMode === 'team' ? [...teamMembers] : null;
     scheduleRender();
     try {
-      const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
-      const reply = scopedRouting() ? await invoke('conversation_send',{...args,
+      const prompt = value.trim() + (signalContext && !signalArgs ? '\n\n' + JSON.stringify(signalContext) : '');
+      const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt };
+      const reply = signalArgs ? await invoke('signal_rms_send', {...args,...signalArgs})
+        : scopedRouting() ? await invoke('conversation_send',{...args,
         scope:{...executionScope(),attachment:attachments.get(scope.sessionId) || null}}) : members ? await invoke('team_send', { ...args, members })
         : target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision })
           : await invoke('send', args);
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
-      attachments.delete(scope.sessionId);
+      if (signalContext) signalDrafts.delete(scope.sessionId);
+      if (!signalArgs) attachments.delete(scope.sessionId);
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
       if (!workspaceTab && binding === scope && composer.getValue() === value && submittedMention === chosenMention) {
