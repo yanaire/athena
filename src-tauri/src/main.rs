@@ -85,7 +85,10 @@ fn startup_native(app: &tauri::App) -> Result<()> {
         helper,
         athena_providers::desktop_provider(),
     )?;
-    app.manage(native::compute::ComputeService::new(Arc::clone(&host), &data.join("athena-core.sqlite")));
+    app.manage(native::compute::ComputeService::new(
+        Arc::clone(&host),
+        &data.join("athena-core.sqlite"),
+    ));
     app.manage(Arc::clone(&host));
     WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
         .title("Athena")

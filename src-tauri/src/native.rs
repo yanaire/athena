@@ -46,11 +46,11 @@ pub(crate) mod research_api;
 pub(crate) mod research_bundle;
 pub(crate) mod scheduler;
 pub(crate) mod team;
-pub(crate) mod workspace_state;
 #[cfg(test)]
 mod test_http;
 #[cfg(all(test, unix))]
 mod tests;
+pub(crate) mod workspace_state;
 
 pub const WINDOW: &str = "native";
 const EVENT: &str = "athena-native-event";
