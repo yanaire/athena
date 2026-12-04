@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS desktop_project_reasoning (
     reasoning_level TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS desktop_project_descriptions (
+    project TEXT PRIMARY KEY REFERENCES desktop_projects(id) ON DELETE CASCADE,
+    description TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS desktop_appearance_preferences (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    preferences TEXT NOT NULL
+) STRICT;
+
 -- Internal worker journals retain their runtime receipts outside the user's conversation list.
 CREATE TABLE IF NOT EXISTS desktop_internal_sessions (
     session TEXT PRIMARY KEY REFERENCES desktop_sessions(session),

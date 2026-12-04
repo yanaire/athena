@@ -142,26 +142,33 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
       if (await toggle.isVisible()) await toggle.click();
       await inspector.getByRole('button',{name:'Results',exact:true}).click();
     }
-    await page.getByRole('button',{name:'Workspace',exact:true,pressed:true}).waitFor();
+    await page.locator('#athena-codex[data-desktop-view="conversation"]').waitFor();
     if (launch===1) {
+      await sidebar.getByRole('button',{name:'Workspace',exact:true}).click();
       await workspace.getByRole('textbox',{name:'New project name',exact:true}).fill(projectName);
       await workspace.getByRole('button',{name:'Create project',exact:true}).click();
+      await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
     }
+    await sidebar.getByRole('button',{name:'Research projects',exact:true}).click();
     await sidebar.getByRole('button',{name:projectName,exact:true}).and(page.locator('[aria-current="true"]')).waitFor();
-    await page.getByRole('button',{name:'Conversation',exact:true}).click();
     await prompt.waitFor();
-    for (const bot of expectedRoster) await sidebar.locator('[data-art-bot="'+bot+'"]').waitFor();
+    await page.getByRole('button',{name:'Open side view',exact:true}).click();
+    await inspector.getByRole('button',{name:'Team',exact:true}).click();
+    for (const bot of expectedRoster) await page.locator('[data-art-bot="'+bot+'"]').first().waitFor();
+    await page.getByRole('button',{name:'Close side view',exact:true}).click();
     if (launch===1) {
-      await sidebar.getByRole('button',{name:'New conversation',exact:true}).click();
-      const dialog = page.getByRole('dialog',{name:'New conversation',exact:true});
+      await sidebar.getByRole('button',{name:'New chat',exact:true}).click();
+      await sidebar.getByRole('button',{name:'Rename conversation',exact:true}).click();
+      const dialog = page.getByRole('dialog',{name:'Rename conversation',exact:true});
       await dialog.getByRole('textbox',{name:'Conversation name',exact:true}).fill(conversationName);
-      await dialog.getByRole('button',{name:'Create',exact:true}).click();
+      await dialog.getByRole('button',{name:'Save',exact:true}).click();
       await dialog.waitFor({state:'hidden'});
     }
     await sidebar.getByRole('button',{name:conversationName,exact:true}).and(page.locator('[aria-current="page"]')).waitFor();
     const chooser=page.locator('#ac-native-model');
     if (launch===1) {
-      await chooser.selectOption(model);
+      await page.getByRole('button',{name:'Select model',exact:true}).click();
+      await page.getByRole('button',{name:model,exact:true}).click();
       await waitForSelectedModel();
       const mode = page.locator('#ac-mode-select');
       if (await mode.isVisible() && await mode.isEnabled()) await mode.selectOption('single');

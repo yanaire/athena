@@ -64,10 +64,20 @@ function fixture(t, configure = () => ({})) {
   Object.assign(options, configure({ window, options, csv, signal, nifti, chat, invoke }));
   const shell = window.AthenaWorkspaceShell.mount(host, options);
   t.after(() => shell.destroy());
+  const menu = host.querySelector('[popover]');
+  menu.matches = selector => selector === ':popover-open' ? false : window.Element.prototype.matches.call(menu, selector);
+  menu.showPopover = menu.hidePopover = () => {};
   const component = name => host.querySelector('[data-athena-component="' + name + '"]');
   const action = (name, inside = host) => inside.querySelector('[data-athena-action="' + name + '"]');
   const view = id => [...host.querySelectorAll('[data-athena-component="surface-host"]')].find(n => n.dataset.athenaTabId === id);
-  const act = (name, prop, value) => [...host.querySelectorAll('[data-athena-action="' + name + '"]')].find(n => n.dataset[prop] === value).click();
+  const act = (name, prop, value) => {
+    if (name === 'split') action('split-menu').click();
+    if (['pin-tab', 'move-tab', 'dock-chat'].includes(name)) {
+      const tab = [...host.querySelectorAll('[role=tab]')].find(n => n.dataset.athenaTabId === value);
+      tab.dispatchEvent(new window.Event('contextmenu', { bubbles: true, cancelable: true }));
+    }
+    [...host.querySelectorAll('[data-athena-action="' + name + '"]')].find(n => n.dataset[prop] === value).click();
+  };
   const event = (node, type) => node.dispatchEvent(new window.Event(type, { bubbles: true }));
   async function open(entry, placement) {
     const id = shell.openTab(entry, placement);
@@ -140,6 +150,18 @@ test('split panes keep independent active tabs and all three panels resize and c
   act('split', 'athenaSplit', 'single');
   assert.equal(shell.getLayout().groups.primary.activeTabId, csv.tabId);
   assert.deepEqual(json(shell.getLayout().groups.secondary.tabIds), []);
+});
+
+test('moving the last secondary tab back collapses the empty split', async t => {
+  const { shell, open, csv, signal, component } = fixture(t);
+  await open(csv);
+  await open(signal);
+  shell.setSplit('horizontal');
+  assert.deepEqual(json(shell.getLayout().groups.secondary.tabIds), [signal.tabId]);
+  shell.moveTab(signal.tabId, 'primary');
+  assert.equal(shell.getLayout().split, 'single');
+  assert.deepEqual(json(shell.getLayout().groups.primary.tabIds), [csv.tabId, signal.tabId]);
+  assert.equal(component('workspace-shell').dataset.athenaSplit, 'single');
 });
 
 test('Chat can close, dock and return with its draft while data stays in the center', async t => {

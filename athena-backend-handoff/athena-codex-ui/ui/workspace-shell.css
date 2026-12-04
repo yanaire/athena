@@ -65,3 +65,9 @@
 }
 [data-athena-component="resize-handle"]:focus-visible { outline: 2px solid var(--ac-accent); outline-offset: -2px; }
 [data-athena-component="workspace-shell"] [data-athena-component][hidden] { display: none; }
+
+[data-athena-split="horizontal"] [data-athena-component="split-panes"] { grid-template-columns:minmax(0,var(--editor-first)) 5px minmax(0,var(--editor-second)); }
+[data-athena-component="workspace-shell"][data-athena-split="vertical"] [data-athena-component="split-panes"] { grid-template-rows:minmax(0,var(--editor-first)) 5px minmax(0,var(--editor-second)); }
+[data-athena-component="editor-divider"] { background:var(--ac-line); touch-action:none; cursor:col-resize; }
+[data-athena-component="editor-divider"][aria-orientation="horizontal"] { cursor:row-resize; }
+[data-athena-component="editor-divider"]:is(:focus-visible,:hover) { background:var(--ac-accent); }

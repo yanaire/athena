@@ -462,6 +462,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
   const hasId = value => typeof value === 'string' && value.trim().length > 0;
   const botIdPattern = /^[a-zA-Z0-9._-]{1,128}$/;
+  const isPublicCode = value => typeof value === 'string' && /^[a-z0-9_]{1,80}$/.test(value);
   const isRound = value => Number.isSafeInteger(value) && value > 0;
   const terminalStates = {
     'run.completed': 'succeeded', 'run.failed': 'failed',
@@ -616,7 +617,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       task.editions = editions.map(({project,name,version,sha256,size,media_type,run,session}) =>
         ({project,name,version,sha256,size,media_type,run,session}));
     } else {
-      if (typeof p.code !== 'string' || !/^[a-z0-9_]{1,80}$/.test(p.code)) return 'invalid_workflow_task_error';
+      if (!isPublicCode(p.code)) return 'invalid_workflow_task_error';
       task.errorCode = p.code;
     }
     task.status = workflowTerminal.get(event.kind);
@@ -624,14 +625,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return null;
   }
 
-  function teamMembers(receipt) {
+  function teamMembers(receipt, event) {
     const children = receipt?.children;
     if (receipt?.depth !== 1 || ![1, 2].includes(receipt?.max_parallel) || !Array.isArray(children) ||
       !children.length || children.length > 4) return null;
     const members = [];
     for (const child of children) {
-      if (!hasId(child?.bot_id) || child.bot_id === 'chief' || !botIdPattern.test(child.bot_id) ||
+      if (!hasId(child?.bot_id) || child.bot_id === 'chief' || child.bot_id === event.bot_id || !botIdPattern.test(child.bot_id) ||
         !isRound(child.bot_revision) || !hasId(child.session_id) || !hasId(child.task_id) || !hasId(child.run_id) ||
+        child.session_id === event.session_id || child.task_id === event.task_id || child.run_id === event.run_id ||
         members.some(member => member.botId === child.bot_id || member.sessionId === child.session_id ||
           member.taskId === child.task_id || member.runId === child.run_id)) return null;
       members.push({
@@ -642,7 +644,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return members;
   }
 
-  function settleTeam(members, result) {
+  function settleTeam(members, result, seq) {
     const children = result?.children;
     if (!Array.isArray(children) || children.length > members.length) return;
     for (const member of members) {
@@ -653,13 +655,76 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (child.state === 'run.completed' && typeof child.result?.text === 'string') {
         const draft = { message: { text: '' }, pending: '', hidden: [], tail: null };
         appendPublicText(draft, child.result.text);
-        if (!draft.message.text.trim()) continue;
-        member.text = redactCredentials(draft.message.text);
+        if (draft.message.text.trim()) member.text = redactCredentials(draft.message.text);
       } else if (['run.failed', 'run.cancelled', 'run.interrupted', 'not_started', 'result_unavailable'].includes(child.state)) {
-        if (typeof child.result?.code === 'string' && /^[a-z0-9_]{1,80}$/.test(child.result.code)) member.code = child.result.code;
+        if (isPublicCode(child.result?.code)) member.code = child.result.code;
       } else continue;
       member.state = child.state;
+      member.statusSeq = seq;
     }
+  }
+
+  const memberStatus = {
+    'run.completed': 'succeeded', 'run.failed': 'failed', 'run.cancelled': 'cancelled', 'run.interrupted': 'interrupted'
+  };
+
+  function projectTimeline({messages, tools, tasks, teamResults, artifacts, runs}) {
+    const entries = [];
+    const byRun = new Map(runs.map(run => [run.id, run]));
+    const add = (kind, key, seq, {runId, taskId, botId, workerRunId}, details) => {
+      entries.push({kind, key, seq, timestamp: null, runId, taskId, botId, workerRunId, ...details});
+    };
+    for (const message of messages) {
+      // Native run outcome summaries belong to the corresponding terminal event.
+      if (message.role === 'status') continue;
+      const status = message.partial ? (byRun.get(message.runId)?.status === 'running' ? 'streaming' : 'partial') : 'complete';
+      add('message', message.id, message.seq, message, {message, status});
+    }
+    for (const tool of tools) {
+      const toolKey = tool.key;
+      add('tool-invocation', 'tool-start:' + toolKey, tool.seq, tool, {toolKey, status: 'running'});
+      if (tool.terminalSeq) {
+        add('tool-result', 'tool-result:' + toolKey, tool.terminalSeq, tool, {toolKey, status: tool.status, errorCode: tool.errorCode});
+      }
+    }
+    const editionKeys = new Set();
+    function addArtifact(receipt, seq, owner) {
+      const key = 'edition:' + JSON.stringify([owner.runId, receipt.name, receipt.version, receipt.sha256]);
+      if (editionKeys.has(key)) return;
+      editionKeys.add(key);
+      add('artifact', key, seq, owner, {receipt, status: 'published'});
+    }
+    for (const task of tasks) {
+      if (!task.parentTaskId) continue;
+      const key = JSON.stringify([task.runId, task.id]);
+      const owner = {...task, taskId: task.id};
+      add(task.delegated ? 'agent-delegation' : 'agent-status', 'task-start:' + key, task.seq, owner,
+        {status: task.teamToolKey ? 'delegated' : 'running', parentTaskId: task.parentTaskId});
+      const statusSeq = task.terminalSeq || task.statusSeq;
+      if (statusSeq) {
+        add('agent-status', 'task-status:' + key, statusSeq, owner,
+          {status: task.status, parentTaskId: task.parentTaskId, errorCode: task.errorCode});
+      }
+      for (const receipt of task.editions) addArtifact(receipt, task.terminalSeq, owner);
+    }
+    for (const result of teamResults) {
+      const id = 'team-message:' + JSON.stringify([result.runId, result.taskId]);
+      const message = {...result, id, role: 'assistant', speakerBotId: result.botId, partial: false};
+      add('message', id, result.seq, {...result, workerRunId: result.childRunId}, {message, status: 'complete'});
+    }
+    for (const artifact of artifacts) {
+      const run = byRun.get(artifact.runId);
+      addArtifact(artifact.receipt, artifact.seq, {...artifact, botId: run?.botId});
+    }
+    for (const run of runs) {
+      if (!run.terminalSeq) continue;
+      const kind = run.status === 'failed' ? 'error' : 'task-completion';
+      add(kind, 'run-outcome:' + run.id, run.terminalSeq, {...run, runId: run.id}, {
+        status: run.status, errorCode: run.errorCode || run.interruptedReason,
+        summary: run.summary
+      });
+    }
+    return entries.sort((a, b) => a.seq - b.seq);
   }
 
   function createNativeV1Projector(options = {}) {
@@ -715,7 +780,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const prompt = typeof message === 'string' ? message : message?.role === 'user' ? message.content : null;
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
-          runId, taskId, botId: event.bot_id, status: 'running', mode: 'single',
+          runId, taskId, botId: event.bot_id, status: 'running', mode: 'single', firstSeq: event.seq,
           goal: sanitizePublicText(prompt).slice(0, 180),
           workflowTasks: new Map(), rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
@@ -781,7 +846,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           if (!draft) {
             const message = {
               id: 'native-assistant-' + runId + '-r' + round, role: 'assistant', speakerBotId: run.botId,
-              runId, taskId, round, seq: event.seq, text: '', partial: true
+              runId, taskId, botId: run.botId, round, seq: event.seq, text: '', partial: true
             };
             draft = { message, pending: '', hidden: [], tail: null };
             run.drafts.set(round, draft);
@@ -797,9 +862,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           const current = tools.get(key);
           if (event.kind === 'tool.started') {
             if (current) return reject(event, 'duplicate_tool_start');
-            const members = run.mode === 'team' && payload.name === 'delegate_team' ? teamMembers(payload.team) : null;
+            const members = run.mode === 'team' && payload.name === 'delegate_team' ? teamMembers(payload.team, event) : null;
             tools.set(key, {
-              key, id: payload.id, runId, taskId, round, seq: event.seq, name: payload.name,
+              key, id: payload.id, runId, taskId, botId: run.botId, round, seq: event.seq, name: payload.name,
               status: 'running', result: null, errorCode: null, artifactHandle: null, members
             });
             run.tools.add(key);
@@ -810,13 +875,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               current.status = 'succeeded';
               if (current.name !== 'delegate_team') current.result = payload.result;
               else if (current.members) {
-                settleTeam(current.members, payload.result);
+                settleTeam(current.members, payload.result, event.seq);
                 current.completedSeq = event.seq;
               }
             } else {
               current.status = 'failed';
-              current.errorCode = hasId(payload.code) ? payload.code : 'tool_failed';
+              current.errorCode = isPublicCode(payload.code) ? payload.code : 'tool_failed';
             }
+            current.terminalSeq = event.seq;
           }
           break;
         }
@@ -828,28 +894,37 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         case 'run.cancelled':
         case 'run.interrupted': {
           run.status = terminalStates[event.kind];
+          run.terminalSeq = event.seq;
           const editions = payload.workflowReceipt?.editions;
-          if (run.status === 'succeeded' && Array.isArray(editions) && editions.length <= 32) {
+          if (Array.isArray(editions) && editions.length <= 32) {
             for (const receipt of editions) {
               if (!publicationInProject(receipt,projectId)) continue;
-              const next = nextForEdition(payload.workflowReceipt.next, receipt);
+              const audit = receipt.name === 'mcp-call-' + runId + '.json' && receipt.run === runId && receipt.session === sessionId;
+              if (run.status !== 'succeeded' && !audit) continue;
+              const next = run.status === 'succeeded' && nextForEdition(payload.workflowReceipt.next, receipt);
               publications.push({receipt:{...receipt}, runId, taskId, seq:event.seq, ...(next ? {next} : {})});
             }
           }
           if (typeof payload.summary === 'string' && (editions || run.status !== 'succeeded')) {
             const text = sanitizePublicText(payload.summary);
-            if (text.trim()) messages.push({ id: 'native-outcome-' + runId, role: 'status', speakerBotId: null,
-              runId, taskId, seq: event.seq, text, partial: false });
+            if (text.trim()) {
+              run.summary = text;
+              messages.push({ id: 'native-outcome-' + runId, role: 'status', speakerBotId: null,
+                runId, taskId, seq: event.seq, text, partial: false });
+            }
           }
           if (run.status === 'succeeded') {
             finishRound(isRound(round) ? round : Math.max(1, ...run.rounds.keys(), ...run.drafts.keys(), ...run.usageByRound.keys()));
             for (const draft of run.drafts.values()) draft.message.partial = false;
           } else {
-            if (run.status === 'interrupted') run.interruptedReason = hasId(payload.reason) ? payload.reason : 'writer_lost';
-            else run.errorCode = hasId(payload.code) ? payload.code : run.status;
+            if (run.status === 'interrupted') run.interruptedReason = isPublicCode(payload.reason) ? payload.reason : 'writer_lost';
+            else run.errorCode = isPublicCode(payload.code) ? payload.code : run.status;
           }
           for (const task of run.workflowTasks.values()) {
-            if (task.status === 'running') task.status = 'unreported';
+            if (task.status === 'running') {
+              task.status = 'unreported';
+              task.statusSeq = event.seq;
+            }
           }
           for (const key of run.tools) {
             const tool = tools.get(key);
@@ -857,7 +932,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               tool.status = run.status === 'succeeded' ? 'stopped' : run.status;
               tool.errorCode = run.errorCode || run.interruptedReason;
             }
-            for (const member of tool.members || []) if (member.state === 'delegated') member.state = 'unreported';
+            for (const member of tool.members || []) {
+              if (member.state !== 'delegated') continue;
+              member.state = 'unreported';
+              member.statusSeq = event.seq;
+            }
           }
           break;
         }
@@ -872,27 +951,40 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           if (counts[field] != null) usage[field] = (usage[field] ?? 0) + counts[field];
         }
       }
+      const rounds = [...run.rounds.values()].map(round => ({ ...round }));
       return {
         id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode, goal: run.goal,
         status: run.status, botStatus: run.status === 'succeeded' ? 'completed' : run.status,
-        errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage,
-        rounds: [...run.rounds.values()].map(round => ({ ...round }))
+        errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage, rounds,
+        firstSeq: run.firstSeq, terminalSeq: run.terminalSeq, model: rounds.at(-1)?.model ?? null, summary: run.summary
       };
     }
 
     function getState() {
       const runList = [...runs.values()];
-      return {
+      const state = {
         engineKind: 'native-m1', dbId, projectId, sessionId, lastAppliedSeq, needsReplayFrom,
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
         runs: runList.map(summarizeRun),
         tasks: runList.flatMap(run => [{
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
           title: [...run.tools].some(key => tools.get(key)?.members?.length) ? 'Research team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
-          status: run.status, mode: run.mode, dependencies: []
+          status: run.status, mode: run.mode, dependencies: [], seq: run.firstSeq, terminalSeq: run.terminalSeq,
+          model: [...run.rounds.values()].at(-1)?.model ?? null, inputSummary: run.goal,
+          outputSummary: redactCredentials(run.summary || [...run.drafts.values()].at(-1)?.message.text || '').trim().slice(0, 180),
+          errorCode: run.errorCode || run.interruptedReason
         }, ...[...run.workflowTasks.values()].map(task => ({
           ...task, dependencies: [...task.dependencies], editions:task.editions.map(receipt => ({...receipt}))
-        }))]),
+        })), ...[...run.tools].flatMap(key => {
+          const tool = tools.get(key);
+          return (tool.members || []).map(member => ({
+            id: member.taskId, runId: run.runId, parentTaskId: run.taskId, leadBotId: run.botId,
+            botId: member.botId, botRevision: member.revision, workerRunId: member.runId, workerSessionId: member.sessionId,
+            title: 'Delegated research task', delegated: true, teamToolKey: tool.key, seq: tool.seq,
+            status: memberStatus[member.state] ?? member.state, statusSeq: member.statusSeq,
+            model: null, errorCode: member.code, outputSummary: member.text, dependencies: [], editions: []
+          }));
+        })]),
         messages: messages.filter(message => message.text.trim()).map(message => ({ ...message, text: redactCredentials(message.text) })),
         tools: [...tools.values()].map(tool => ({ ...tool, members: tool.members?.map(member => ({ ...member })) || null })),
         teamResults: [...tools.values()].filter(tool => tool.completedSeq).flatMap(tool => (tool.members || [])
@@ -904,6 +996,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         approvals: [],
         diagnostics: diagnostics.map(diagnostic => ({ ...diagnostic }))
       };
+      return { ...state, timeline: projectTimeline(state) };
     }
 
     function applyReplayBatch(batch) {
@@ -2619,7 +2712,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         article.className = 'ac-stream-workflow-task';
         article.setAttribute('aria-label','Research task');
         article.append(document.createElement('strong'),document.createElement('div'));
-        article.lastElementChild.className = 'art-mini-meta';
+        article.children[1].className = 'art-mini-meta';
+        if (entry.description) {
+          const detail = document.createElement('details'), label = document.createElement('summary'), body = document.createElement('p');
+          label.textContent = 'Details'; body.textContent = entry.description;
+          detail.append(label,body); article.append(detail);
+        }
+        if (entry.recovery && options.onRecover) {
+          const retry = document.createElement('button');
+          retry.type = 'button'; retry.textContent = 'Edit and retry';
+          retry.onclick = () => options.onRecover(entry.athena.runId);
+          article.append(retry);
+        }
       } else if (entry.kind === 'edition') {
         const button = document.createElement('button');
         button.type = 'button';
@@ -2818,7 +2922,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (entry.kind === 'workflow-task') {
           node.dataset.botId = entry.botId;
           node.firstElementChild.textContent = entry.participants;
-          node.lastElementChild.textContent = entry.title + ' · ' + entry.status;
+          node.children[1].textContent = entry.title + ' · ' + entry.status;
           continue;
         }
         if (entry.kind === 'edition') continue;
@@ -3037,7 +3141,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       render();
     }
     function native(snapshot) {
-      const owner = item => ({ runId: item.runId, taskId: item.taskId, attemptId: item.runId });
+      const owner = item => ({ runId: item.runId, taskId: item.taskId, attemptId: item.workerRunId || item.runId });
       tools.clear();
       entries = (snapshot.messages || []).map(message => ({
         key: message.id, kind: 'message', role: message.role, text: message.text,
@@ -3045,6 +3149,42 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         botRequest: message.role === 'user' && message.botId !== 'chief',
         partial: message.partial, order: message.seq, athena: owner(message)
       }));
+      if (Array.isArray(snapshot.timeline)) {
+        const receipts = new Map((snapshot.artifacts || []).map(item => [JSON.stringify([item.runId,item.receipt.name,item.receipt.version,item.receipt.sha256]),item]));
+        const toolRows = new Map((snapshot.tools || []).map(tool => [tool.key,tool]));
+        const taskRows = new Map((snapshot.tasks || []).map(task => [JSON.stringify([task.runId,task.id]),task]));
+        const botName = id => (snapshot.bots || []).find(bot => bot.id === id)?.name || (id === 'chief' ? 'Chief' : 'Research bot');
+        const statuses = {succeeded:'Completed',completed:'Completed',failed:'Failed',cancelled:'Cancelled',interrupted:'Interrupted',running:'Running',delegated:'Delegated',not_started:'Did not start',result_unavailable:'Result unavailable',unreported:'No terminal receipt'};
+        entries = [];
+        for (const item of snapshot.timeline) {
+          const base = {key:item.key,order:item.seq,athena:owner(item)};
+          const tool = toolRows.get(item.toolKey);
+          if (item.kind === 'message') {
+            const m = item.message;
+            entries.push({...base,kind:'message',role:m.role,text:m.text,partial:m.partial,
+              speakerBotId:m.speakerBotId,speakerBotName:botName(m.speakerBotId),botRequest:m.role === 'user' && m.botId !== 'chief'});
+          } else if (item.kind === 'tool-invocation' && tool) {
+            tools.set(tool.key,{id:tool.key,toolName:tool.name,status:tool.status,active:tool.status === 'running',args:{},nativeReceipt:tool,athena:base.athena});
+            entries.push({...base,kind:'tool',toolId:tool.key});
+          } else if (item.kind === 'artifact') {
+            const r = item.receipt;
+            if (!options.onOpenEdition || !window.AthenaNativeResults?.validEdition(r,snapshot.projectId)) continue;
+            const source = receipts.get(JSON.stringify([item.runId,r.name,r.version,r.sha256]));
+            entries.push({...base,key:base.key + ':' + (source?.actionLabel || ''),kind:'edition',receipt:r,actionLabel:source?.actionLabel});
+          } else {
+            const task = taskRows.get(JSON.stringify([item.runId,item.taskId]));
+            const operation = task?.operation && window.AthenaEngineAdapter.describeWorkflowTask(task,snapshot.bots || []);
+            const labels = {'tool-result':'Tool result','agent-delegation':'Delegation','agent-status':'Task update',error:'Run failed','task-completion':'Run outcome'};
+            if (!labels[item.kind]) continue;
+            const title = item.kind === 'tool-result' ? tool?.name?.replaceAll('_',' ') : task?.operation ? task.title : botName(item.botId);
+            entries.push({...base,kind:'workflow-task',participants:operation ? operation.participants : labels[item.kind],title:title || 'Research task',
+              status:operation && item.kind === 'agent-status' && task.status === item.status ? operation.status : statuses[item.status] || 'Status unavailable',botId:item.botId,description:item.summary || item.errorCode || '',
+              recovery:item.kind === 'error' || ['cancelled','interrupted'].includes(item.status)});
+          }
+        }
+        render();
+        return;
+      }
       const operationEditions = [];
       for (const task of snapshot.tasks || []) {
         if (!task.operation) continue;
@@ -3107,6 +3247,158 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
   }
   window.AthenaConversationStream = Object.freeze({ mount });
+})();
+
+;
+/* Read-only Workflow graph. Edges come only from TaskManager's reported relations.
+ * waitFor() records children in the parent's dependencies: child -> coordinator.
+ * A delegation association is laid out in that same direction, without an arrow,
+ * until a dependency is reported. It never claims that the child ran first.
+ * Attempts/processes keep their own recorded status; the task is not their status.
+ */
+(() => {
+  'use strict';
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  const STATUS = { ready: 'Ready', queued: 'Queued', running: 'Running', cancelling: 'Cancelling', paused: 'Paused', blocked: 'Waiting', succeeded: 'Complete', failed: 'Failed', cancelled: 'Cancelled', timed_out: 'Timed out', interrupted: 'Interrupted' };
+  const status = value => STATUS[value] || 'Not reported';
+  const statusKey = value => Object.hasOwn(STATUS, value) ? value : 'unknown';
+  const ownScope = (item, snapshot) => ![['projectId', snapshot.projectId], ['sessionId', snapshot.sessionId], ['runId', snapshot.run?.id]].some(([key, value]) => item[key] && value && item[key] !== value);
+  const array = value => Array.isArray(value) ? value : [];
+
+  function project(snapshot = {}) {
+    const nodes = [], byId = new Map(), edges = [], missing = [], duplicates = [], edgeKeys = new Set();
+    for (const task of array(snapshot.tasks)) {
+      if (!task || typeof task.id !== 'string' || !task.id || !ownScope(task, snapshot)) continue;
+      if (byId.has(task.id)) { duplicates.push(task.id); continue; }
+      const node = { id: task.id, task, index: nodes.length, attempts: [], processes: [], dependencies: [], delegatedBy: null, childCount: 0 };
+      nodes.push(node); byId.set(node.id, node);
+    }
+    const addEdge = (source, target, kind) => {
+      const key = JSON.stringify([source, target]);
+      if (edgeKeys.has(key)) return;
+      if (!byId.has(source) || !byId.has(target)) { missing.push({ source, target, kind }); return; }
+      edgeKeys.add(key); edges.push({ source, target, kind });
+    };
+    // Dependency edges take precedence over an association for the same pair.
+    for (const node of nodes) {
+      node.dependencies = [...new Set(array(node.task.dependencies).filter(id => typeof id === 'string' && id))];
+      for (const id of node.dependencies) addEdge(id, node.id, 'dependency');
+    }
+    for (const node of nodes) {
+      const parent = node.task.parentTaskId;
+      if (typeof parent === 'string' && parent) {
+        node.delegatedBy = parent;
+        if (byId.has(parent)) byId.get(parent).childCount++;
+        addEdge(node.id, parent, 'delegation');
+      }
+      node.attempts = array(snapshot.attempts).filter(item => item?.taskId === node.id && ownScope(item, snapshot));
+      node.processes = array(snapshot.processes).filter(item => item?.taskId === node.id && ownScope(item, snapshot));
+    }
+
+    // Condense strongly connected components before ranking. A bad dependency
+    // cycle remains visible as a cycle; its members never get a made-up order.
+    const outgoing = new Map(nodes.map(node => [node.id, []]));
+    edges.forEach(edge => outgoing.get(edge.source).push(edge.target));
+    let serial = 0;
+    const indices = new Map(), low = new Map(), stack = [], onStack = new Set(), components = [];
+    function visit(id) {
+      indices.set(id, serial); low.set(id, serial++); stack.push(id); onStack.add(id);
+      for (const target of outgoing.get(id)) {
+        if (!indices.has(target)) { visit(target); low.set(id, Math.min(low.get(id), low.get(target))); }
+        else if (onStack.has(target)) low.set(id, Math.min(low.get(id), indices.get(target)));
+      }
+      if (low.get(id) !== indices.get(id)) return;
+      const members = []; let member;
+      do { member = stack.pop(); onStack.delete(member); members.push(member); } while (member !== id);
+      components.push(members.sort((a, b) => byId.get(a).index - byId.get(b).index));
+    }
+    nodes.forEach(node => { if (!indices.has(node.id)) visit(node.id); });
+    const componentOf = new Map();
+    components.forEach((members, index) => members.forEach(id => componentOf.set(id, index)));
+    const componentEdges = components.map(() => new Set()), indegree = components.map(() => 0), rank = components.map(() => 0);
+    edges.forEach(edge => {
+      const from = componentOf.get(edge.source), to = componentOf.get(edge.target);
+      edge.cyclic = from === to && (components[from].length > 1 || edge.source === edge.target);
+      if (from !== to && !componentEdges[from].has(to)) { componentEdges[from].add(to); indegree[to]++; }
+    });
+    const queue = components.map((_, index) => index).filter(index => indegree[index] === 0);
+    for (let i = 0; i < queue.length; i++) {
+      const from = queue[i];
+      for (const to of componentEdges[from]) { rank[to] = Math.max(rank[to], rank[from] + 1); if (--indegree[to] === 0) queue.push(to); }
+    }
+    const cyclicIds = new Set(edges.filter(edge => edge.cyclic).flatMap(edge => [edge.source, edge.target]));
+    const layers = [];
+    nodes.forEach(node => {
+      node.rank = rank[componentOf.get(node.id)]; node.cyclic = cyclicIds.has(node.id);
+      (layers[node.rank] ||= []).push(node);
+    });
+    // At most four cards in a row; large levels wrap without inventing edges.
+    const cardWidth = 224, gap = 24, margin = 24, maxColumns = 4;
+    const rowColumns = Math.max(1, ...layers.map(layer => Math.min(maxColumns, layer.length)));
+    const width = margin * 2 + rowColumns * cardWidth + (rowColumns - 1) * gap;
+    let y = margin;
+    for (const layer of layers) {
+      for (let start = 0; start < layer.length; start += maxColumns) {
+        const row = layer.slice(start, start + maxColumns), left = (width - (row.length * cardWidth + (row.length - 1) * gap)) / 2;
+        let maxHeight = 0;
+        row.forEach((node, index) => {
+          const processRows = Math.min(2, node.processes.length);
+          node.height = 116 + (node.attempts.length > 1 ? 24 : 0) + (processRows ? processRows * 31 + 8 : 0) + (node.processes.length > 2 ? 24 : 0);
+          node.width = cardWidth; node.x = left + index * (cardWidth + gap); node.y = y;
+          maxHeight = Math.max(maxHeight, node.height);
+        });
+        y += maxHeight + 68;
+      }
+    }
+    return { nodes, edges, missing, duplicates, cyclicIds: [...cyclicIds], layers, width, height: Math.max(180, y - 68 + margin) };
+  }
+
+  function render(model, options = {}) {
+    if (!model.nodes.length) return '<div class="awg-empty"><span aria-hidden="true">◇</span><p>No workflow tasks yet</p><small>Reported tasks and their relationships will appear here.</small></div>';
+    const byId = new Map(model.nodes.map(node => [node.id, node]));
+    const title = item => options.taskTitle?.(item) || window.AthenaActivityLabels?.task(item, model.nodes.map(node => node.task)) || 'Task';
+    const clean = (value, fallback, ids) => window.AthenaActivityLabels?.text(value, fallback, ids) || fallback;
+    const knownIds = model.nodes.flatMap(node => [node.id, node.task.parentTaskId, node.task.attemptId, node.task.agentSessionId, ...node.attempts.map(attempt => attempt.id), ...node.processes.flatMap(process => [process.id, process.toolId, process.attemptId, process.agentSessionId])]);
+    const processName = process => {
+      const job = process.job || process;
+      return clean(window.AthenaResultFiles?.mcp(job.mcp)?.name || job.program, job.mcp ? 'Engineering calculation' : 'Background process', knownIds);
+    };
+    const nodeTitle = id => byId.has(id) ? title(byId.get(id).task) : 'Unavailable task';
+    function edgePath(edge) {
+      const from = byId.get(edge.source), to = byId.get(edge.target);
+      const x1 = from.x + from.width / 2, y1 = from.y + from.height, x2 = to.x + to.width / 2, y2 = to.y;
+      if (edge.cyclic) {
+        if (edge.source === edge.target) return 'M ' + (from.x + from.width) + ' ' + (from.y + 32) + ' C ' + (from.x + from.width + 22) + ' ' + (from.y + 32) + ', ' + (from.x + from.width + 22) + ' ' + (from.y + from.height - 24) + ', ' + (from.x + from.width) + ' ' + (from.y + from.height - 24);
+        return 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + (y1 + 28) + ', ' + x2 + ' ' + (to.y + to.height + 28) + ', ' + x2 + ' ' + (to.y + to.height);
+      }
+      const mid = y1 + (y2 - y1) / 2;
+      return 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + mid + ', ' + x2 + ' ' + mid + ', ' + x2 + ' ' + y2;
+    }
+    const warnings = [model.missing.length ? 'Some linked tasks are not available in this run.' : '', model.cyclicIds.length ? 'Circular relationships were reported. These tasks are grouped without a claimed execution order.' : '', model.duplicates.length ? 'Duplicate task records were reported; each task is shown once.' : ''].filter(Boolean);
+    const summary = model.nodes.filter(node => node.task.status === 'succeeded').length + ' complete · ' + model.nodes.filter(node => ['running', 'queued', 'cancelling'].includes(node.task.status)).length + ' active · ' + model.nodes.filter(node => ['failed', 'cancelled', 'timed_out', 'paused', 'interrupted'].includes(node.task.status)).length + ' stopped';
+    return '<section class="awg" aria-label="Workflow graph">'
+      + '<div class="awg-controls"><span class="awg-summary">' + esc(summary) + '</span><div role="group" aria-label="Graph zoom"><button type="button" data-workspace-view="timeline" aria-label="Switch to execution timeline">Timeline</button><button type="button" data-awv-action="graph-zoom-out" data-awv-focus="graph-zoom-out" aria-label="Zoom out workflow graph">−</button><output data-awg-zoom aria-label="Graph zoom">100%</output><button type="button" data-awv-action="graph-zoom-in" data-awv-focus="graph-zoom-in" aria-label="Zoom in workflow graph">+</button><button type="button" data-awv-action="graph-fit" data-awv-focus="graph-fit">Fit</button><button type="button" data-awv-action="graph-actual" data-awv-focus="graph-actual" aria-label="Show workflow graph at actual size">1:1</button></div></div>'
+      + (warnings.length ? '<p class="awg-warning" role="status">' + warnings.map(esc).join(' ') + '</p>' : '')
+      + '<div class="awg-viewport" data-awg-viewport tabindex="0" aria-label="Workflow graph. Scroll to explore. Use Tab to select a task or process."><div class="awg-plane" data-awg-plane style="width:' + model.width + 'px;height:' + model.height + 'px"><div class="awg-canvas" data-awg-canvas style="width:' + model.width + 'px;height:' + model.height + 'px">'
+      + '<svg class="awg-edges" width="' + model.width + '" height="' + model.height + '" viewBox="0 0 ' + model.width + ' ' + model.height + '" aria-hidden="true"><defs><marker id="awg-dependency-arrow" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="7" refY="4" orient="auto-start-reverse"><path d="M 0 0 L 8 4 L 0 8 z"/></marker></defs>'
+      + model.edges.map(edge => '<path data-awg-edge="' + esc(edge.kind) + '" class="awg-edge awg-edge-' + edge.kind + (edge.cyclic ? ' awg-edge-cyclic' : '') + '" d="' + edgePath(edge) + '"' + (edge.kind === 'dependency' ? ' marker-end="url(#awg-dependency-arrow)"' : '') + '/>').join('') + '</svg>'
+      + '<div class="awg-nodes" role="list" aria-label="Tasks and their recorded work">' + model.nodes.map(node => {
+        const selected = options.selectedTaskId === node.id, attempts = node.attempts;
+        const current = attempts.find(attempt => attempt.id === node.task.attemptId);
+        const currentIndex = current ? attempts.indexOf(current) + 1 : null;
+        const relation = (node.dependencies.length ? 'Depends on ' + node.dependencies.map(nodeTitle).join(', ') + '. ' : '') + (node.delegatedBy ? 'Delegated by ' + nodeTitle(node.delegatedBy) + '. ' : '');
+        const caption = node.childCount ? 'Coordinator · ' + node.childCount + (node.childCount === 1 ? ' child' : ' children') : node.delegatedBy ? 'Delegated task' : 'Task';
+        const owner = clean(options.taskOwner?.(node.task), '', knownIds);
+        const prior = attempts.filter(attempt => attempt.id !== node.task.attemptId).map(attempt => status(attempt.status)).join(', ');
+        return '<article class="awg-node' + (selected ? ' awg-node-selected' : '') + (node.cyclic ? ' awg-node-cyclic' : '') + '" role="listitem" data-awg-node="' + esc(node.id) + '" data-awg-status="' + statusKey(node.task.status) + '" style="left:' + node.x + 'px;top:' + node.y + 'px;width:' + node.width + 'px;height:' + node.height + 'px">'
+          + '<button type="button" class="awg-task" data-awv-task="' + esc(node.id) + '" data-awv-focus="task-' + esc(node.id) + '" aria-pressed="' + selected + '" title="' + esc(title(node.task)) + '"><span class="awg-node-kicker">' + esc(caption) + '<span class="awg-status" data-status="' + statusKey(node.task.status) + '">' + esc(status(node.task.status)) + '</span></span><span class="awg-title">' + (options.avatar ? '<span class="awg-avatar">' + options.avatar(node.task) + '</span>' : '') + '<strong>' + esc(title(node.task)) + '</strong></span><span class="awg-node-meta">' + esc([owner, currentIndex ? 'Attempt ' + currentIndex : ''].filter(Boolean).join(' · ') || 'Select to inspect this task') + '</span><span class="awv-sr-only">' + esc(relation) + '</span></button>'
+          + (attempts.length > 1 ? '<p class="awg-attempt-history" title="' + esc('Previous attempts: ' + prior) + '">' + esc(attempts.length + ' attempts · Previous: ' + prior) + '</p>' : '')
+          + (node.processes.length ? '<div class="awg-processes" aria-label="Recorded processes">' + node.processes.slice(0, 2).map(process => '<button type="button" data-awv-open-process="' + esc(process.id) + '" data-awv-focus="graph-process-' + esc(process.id) + '" title="' + esc(processName(process) + ' · ' + status(process.status)) + '"><span>' + esc(processName(process)) + '</span><small data-status="' + statusKey(process.status) + '">' + esc(status(process.status)) + '</small></button>').join('') + '</div>' : '')
+          + (node.processes.length > 2 ? '<button type="button" class="awg-more" data-awv-task="' + esc(node.id) + '" data-awv-focus="graph-more-' + esc(node.id) + '">View all ' + node.processes.length + ' processes</button>' : '') + '</article>';
+      }).join('') + '</div></div></div></div>'
+      + '<div class="awg-legend"><span><i class="awg-legend-dependency" aria-hidden="true"></i>Recorded dependency</span><span><i class="awg-legend-delegation" aria-hidden="true"></i>Delegation</span></div><p class="awg-note">Arrows show reported dependencies. Dotted links show delegation, not execution order. Select a task for its attempts, tools and results.</p></section>';
+  }
+  window.AthenaWorkflowGraph = Object.freeze({ project, render });
 })();
 
 ;
@@ -3417,6 +3709,40 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     let opener = null;
     let openerWasAgent = false;
     let sessionOnly = false;
+    let deviceStore, loadingDevice, writingDevice;
+    let deviceStatus = '';
+    const editedPreferences = new Map();
+    const preferenceKeys = ['theme', 'textSize', 'reducedMotion', 'defaultSideView', 'sendKey', ...(options.native ? ['sidebarCollapsed','dismissedMigrationFingerprints'] : [])];
+
+    async function flushDevicePreferences() {
+      if (!deviceStore) return;
+      if (writingDevice) return writingDevice;
+      writingDevice = (async () => {
+        if (!loadingDevice) {
+          const saved = await deviceStore.read();
+          if (saved) for (const key of preferenceKeys) {
+            if (!editedPreferences.has(key) && saved[key] !== undefined) preferences[key] = saved[key];
+          }
+          loadingDevice = true;
+          applyPreferences();
+          options.onChange?.(getState());
+        }
+        while (editedPreferences.size) {
+          const stored = Object.fromEntries(preferenceKeys.filter(key => preferences[key] !== undefined && (!['sidebarCollapsed','dismissedMigrationFingerprints'].includes(key) || editedPreferences.has(key))).map(key => [key, preferences[key]]));
+          await deviceStore.write(stored);
+          for (const [key, value] of editedPreferences) {
+            if (stored[key] === value) editedPreferences.delete(key);
+          }
+        }
+        deviceStatus = '';
+        sessionOnly = false;
+      })().catch(error => {
+        sessionOnly = true;
+        deviceStatus = 'Device preferences could not be saved or restored. Reopen Appearance to retry.';
+        throw error;
+      }).finally(() => { writingDevice = null; syncControls(); });
+      return writingDevice;
+    }
 
     try {
       const text = window.localStorage.getItem(STORAGE_KEY);
@@ -3623,11 +3949,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         : key === 'textSize' ? Object.hasOwn(TEXT_SIZES, value)
         : key === 'reducedMotion' ? typeof value === 'boolean'
         : key === 'defaultSideView' ? SIDE_VIEWS.includes(value)
+        : key === 'sidebarCollapsed' ? typeof value === 'boolean'
+        : key === 'dismissedMigrationFingerprints' ? Array.isArray(value) && value.every(hash => /^[a-f0-9]{64}$/.test(hash))
         : key === 'sendKey' ? ['enter', 'mod-enter'].includes(value) : false;
       if (!allowed) return;
       preferences[key] = value;
       applyPreferences();
-      try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences)); sessionOnly = false; } catch (_) { sessionOnly = true; }
+      if (options.native) editedPreferences.set(key, value);
+      if (deviceStore) {
+        deviceStatus = 'Saving preferences…';
+        void flushDevicePreferences().catch(() => {});
+      } else {
+        try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences)); sessionOnly = false; } catch (_) { sessionOnly = true; }
+      }
       syncControls();
       q('[data-ast-live]').textContent = 'Setting updated' + (sessionOnly ? ' for this session.' : '.');
       options.onChange?.(getState(), key);
@@ -3642,7 +3976,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         execution: options.native || window.AthenaHosted ? 'The host controls execution policy for this project.' : 'Role preferences require Save settings. Runtime controls apply to the current session.',
         tools: 'Package changes apply to new runs. Tool controls reflect the current runtime.',
         files: 'Files and history are stored only when the project host confirms the write.',
-        appearance: sessionOnly ? 'UI changes apply to this session. Device storage is unavailable.' : 'UI changes save automatically on this device.',
+        appearance: deviceStatus || (sessionOnly ? 'UI changes apply to this session. Device storage is unavailable.' : 'UI changes save automatically on this device.'),
         about: 'Connection status and diagnostics are reported by the attached host.'
       };
       q('[data-ast-save-status]').textContent = messages[section];
@@ -3664,6 +3998,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       for (const panel of qa('.ast-panel')) panel.hidden = panel.id !== 'ast-panel-' + section;
       q('.ast-content').scrollTop = 0;
       syncSaveScope();
+      if (section === 'appearance' && deviceStore && deviceStatus) void flushDevicePreferences().catch(() => {});
       options.onSectionChange?.(section);
       if (focus) {
         const activeTab = q('#ast-tab-' + section);
@@ -3800,6 +4135,17 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     const api = {
       open, close, getState, isOpen: () => opened,
+      setSidebarCollapsed(value) { changePreference('sidebarCollapsed',value); },
+      rememberDismissal(hash) {
+        const prior = preferences.dismissedMigrationFingerprints || [];
+        if (!prior.includes(hash)) changePreference('dismissedMigrationFingerprints',[...prior,hash].slice(-32));
+      },
+      connectDeviceStore(store) {
+        if (deviceStore) return;
+        deviceStore = store;
+        void flushDevicePreferences().catch(() => {});
+      },
+      flushDevicePreferences,
       routeRuntime(next) { runtimeSection = Object.hasOwn(RUNTIME_CATEGORY, next) ? next : 'session'; selectSection(RUNTIME_CATEGORY[runtimeSection], false, false); },
       refresh: syncControls,
       getSection: () => section,
@@ -4722,7 +5068,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       // Add live sessions if connected
       const sessions = Array.isArray(snap.sessions) ? snap.sessions : [];
-      for (const sess of (options.openSession ? sessions.slice(0, 8) : [])) {
+      for (const sess of (options.openSession ? sessions : [])) {
         if (!sess?.id) continue;
         available.push({
           id: 'session:' + sess.id,
@@ -8825,6 +9171,22 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return node;
   }
 
+  function python(source) {
+    const pre = element('pre');
+    pre.className = 'ac-cell-source';
+    const pattern = /#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:def|return|class|import|from|as|for|in|if|else|elif|while|with|try|except|True|False|None|and|or|not|print|range|len)\b|\b\d+(?:\.\d+)?\b/g;
+    let end = 0;
+    for (const match of source.matchAll(pattern)) {
+      pre.append(document.createTextNode(source.slice(end, match.index)));
+      const word = match[0], span = element('span',word);
+      span.className = 'ac-token-' + (word[0] === '#' ? 'comment' : /^["']/.test(word) ? 'string' : /^\d/.test(word) ? 'number' : 'keyword');
+      pre.append(span);
+      end = match.index + word.length;
+    }
+    pre.append(document.createTextNode(source.slice(end)));
+    return pre;
+  }
+
   function outputNode(o) {
     if (o.kind === 'image_png_base64') {
       check(digest(o.sha256) && typeof o.data === 'string' && o.data.startsWith('iVBORw0KGgo'),
@@ -8906,6 +9268,25 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       parent.append(b);
       return b;
     }
+    const extra = element('div'), add = element('div');
+    extra.className = 'ac-notebook-history';
+    controls.className = 'ac-cell-toolbar';
+    controls.setAttribute('role','toolbar');
+    controls.setAttribute('aria-label','Cell execution');
+    cells.className = 'ac-notebook-cells';
+    add.className = 'ac-add-cells';
+    let writing = null;
+    function icon(b, name, label, keep = false) {
+      const i = element('i');
+      i.dataset.lucide = name;
+      i.setAttribute('aria-hidden','true');
+      b.replaceChildren(i);
+      if (keep) b.append(document.createTextNode(label));
+      b.setAttribute('aria-label',label);
+      b.title = label;
+      window.lucide?.createIcons({root:b,attrs:{'aria-hidden':'true'}});
+      return b;
+    }
     const runCell = button('Run Cell', () => run([selected]));
     const runAll = button('Run All', () => run(edition.cells.filter(c => c.kind === 'code').map(c => c.cell_id)));
     const stop = button('Interrupt', async () => {
@@ -8926,7 +9307,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       ensure();
       showPatch(proposed);
     }));
-    controls.append(history);
+    icon(runCell,'play','Run Cell');
+    icon(runAll,'list-video','Run All',true);
+    icon(stop,'square','Interrupt');
+    icon(reset,'rotate-ccw','Restart');
+    extra.append(agent,history);
     const restore = bridge?.restore && button('Restore version', async () => {
       ensure();
       if (busy || edition === doc) return;
@@ -8938,7 +9323,21 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         render();
       } finally { busy = false; if (scoped()) buttons(); }
     });
-    host.replaceChildren(controls, status, cells, preview);
+    if (restore) extra.append(restore);
+    if (bridge?.addCell) {
+      for (const kind of ['code','markdown']) {
+        const label = kind === 'code' ? 'Code' : 'Markdown';
+        icon(button(label, () => operation(async () => {
+          await saveDraft();
+          accept(await bridge.addCell(request(), kind));
+          selected = doc.cells.at(-1).cell_id;
+          writing = {id:selected, source:''};
+          render();
+          cells.querySelector('textarea')?.focus();
+        }), add), 'plus', label, true);
+      }
+    }
+    host.replaceChildren(controls, status, cells, add, extra, preview);
 
     function request(c) {
       ensure();
@@ -8952,7 +9351,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       stop.disabled = !running || stopping || !bridge?.interrupt;
       reset.disabled = !live || !bridge?.restart;
       agent.disabled = !live || !bridge?.proposePatch || !bridge?.applyPatch || cell()?.kind !== 'code';
-      history.disabled = busy;
+      history.disabled = busy || Boolean(writing);
+      for (const control of add.children) control.disabled = !live;
+      for (const control of cells.querySelectorAll('textarea,.ac-cell-edit')) control.disabled = !live;
       if (restore) restore.disabled = !scoped() || busy || edition === doc;
     }
     function select(id) {
@@ -8983,20 +9384,64 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       for (const c of edition.cells) {
         const section = element('section');
         section.dataset.cellId = c.cell_id;
-        const title = c.kind === 'code' ? 'Code [' + (c.execution_count ?? ' ') + ']' : 'Markdown';
-        button(title, () => select(c.cell_id), section);
-        if (c.kind === 'markdown' && window.AthenaMarkdown) {
-          const body = element('div');
-          body.innerHTML = window.AthenaMarkdown.render(c.source);
-          section.append(body);
-        } else section.append(element('pre', c.source));
-        for (const [index, output] of c.outputs.entries()) {
-          section.append(outputNode(output));
-          if (bridge?.publishArtifact && edition === doc) {
-            button('Publish output ' + (index + 1), () => operation(() =>
-              bridge.publishArtifact(request(c), index, output)), section);
+        const count = c.execution_count ?? ' ';
+        const title = c.kind === 'code' ? 'Code [' + count + ']' : 'Markdown';
+        section.className = 'ac-science-cell';
+        const gutter = element('div'), content = element('div');
+        gutter.className = 'ac-cell-gutter'; content.className = 'ac-cell-content';
+        const pick = button(title, () => select(c.cell_id), gutter);
+        pick.textContent = c.kind === 'code' ? '[' + count + ']' : 'Md';
+        pick.setAttribute('aria-label',title); pick.title = title;
+        if (c.kind === 'code' && bridge?.executeCell && edition === doc) {
+          const play = button('Run cell', () => { select(c.cell_id); return run([c.cell_id]); }, gutter);
+          icon(play,'circle-play','Run this cell'); play.disabled = busy;
+        }
+        function edit() {
+          if (busy || edition !== doc || !bridge?.saveCell) return;
+          if (writing && writing.id !== c.cell_id) { status.textContent = 'Save or cancel the current cell edit first.'; return; }
+          select(c.cell_id); writing = {id:c.cell_id, source:c.source};
+          render(); cells.querySelector('textarea')?.focus();
+        }
+        if (writing?.id === c.cell_id) {
+          const editor = element('textarea');
+          editor.setAttribute('aria-label', 'Edit ' + c.kind + ' cell');
+          editor.spellcheck = false; editor.rows = Math.max(3, Math.min(24,writing.source.split('\n').length));
+          editor.value = writing.source;
+          editor.oninput = () => { writing.source = editor.value; };
+          editor.onkeydown = event => {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); save.click(); }
+            if (event.key === 'Escape') { event.preventDefault(); cancel.click(); }
+          };
+          content.append(editor);
+          const save = button('Save cell', () => operation(async () => { await saveDraft(); render(); }),content);
+          const cancel = button('Cancel edit', () => { writing = null; render(); },content);
+        } else {
+          const source = c.kind === 'code' ? python(c.source) : element('div',c.source);
+          if (c.kind === 'markdown' && window.AthenaMarkdown) source.innerHTML = window.AthenaMarkdown.render(c.source);
+          source.ondblclick = edit;
+          content.append(source);
+          if (bridge?.saveCell && edition === doc) {
+            const editButton = icon(button('Edit cell',edit,content),'pencil','Edit cell');
+            editButton.className = 'ac-cell-edit';
           }
         }
+        for (const [index, output] of c.outputs.entries()) {
+          const result = element('div'); result.className = 'ac-cell-output';
+          result.append(outputNode(output));
+          result.onclick = event => {
+            if (event.target.closest('button')) return;
+            select(c.cell_id);
+            context.setSelection?.({projectId, artifactId:pin.notebookId, artifactVersion:pin.version,
+              sha256:pin.sha256, sourceKind:'engineering_artifact', provenance:{projectId, sourceKind:'notebook_output',
+                sourceId:JSON.stringify([doc.notebook_id,edition.version,c.cell_id,c.cell_version,index]),digest:pin.sha256}});
+          };
+          if (bridge?.publishArtifact && edition === doc) {
+            const name = 'Publish output ' + (index + 1);
+            icon(button(name, () => operation(() => bridge.publishArtifact(request(c), index, output)), result),'upload',name);
+          }
+          content.append(result);
+        }
+        section.append(gutter, content);
         cells.append(section);
       }
       if (!cell()) selected = edition.cells[0]?.cell_id;
@@ -9019,8 +9464,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       try { await action(); }
       finally { busy = false; if (scoped()) buttons(); }
     }
+    async function saveDraft() {
+      if (!writing) return;
+      const target = doc.cells.find(c => c.cell_id === writing.id);
+      check(target, 'The edited cell is no longer available.');
+      if (target.source !== writing.source) accept(await bridge.saveCell(request(target),writing.source));
+      writing = null;
+    }
     function run(ids) {
       return operation(async () => {
+        await saveDraft();
         clearPatch();
         running = true;
         stopping = false;
@@ -9032,7 +9485,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             check(c?.kind === 'code', 'Select a code cell.');
             const section = Array.from(cells.children).find(node => node.dataset.cellId === id);
             const stream = element('pre');
-            section.append(stream);
+            section.querySelector('.ac-cell-content').append(stream);
             let listening = true;
             let next;
             try {
@@ -9185,7 +9638,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
   function freshLayout(projectId) {
     const group = () => ({ tabIds: [], activeTabId: null });
-    const panel = (slot, sizeRatio) => ({ panelId: panels[slot], slot, collapsed: slot === 'execution', sizeRatio, dockGroup: null });
+    const panel = (slot, sizeRatio) => ({ panelId: panels[slot], slot, collapsed: slot !== 'explorer', sizeRatio, dockGroup: null });
     return {
       workspace: { projectId, workspaceId: 'main', schemaVersion: 1 }, activity: 'Datasets', tabs: [],
       split: 'single', activeGroup: 'primary', groups: { primary: group(), secondary: group() }, dockedChatId: null,
@@ -9268,7 +9721,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const details = element('div', 'inspector-context');
     const dock = element('div', 'chat-dock');
     const dockControls = element('div', 'dock-controls');
-    inspector.append(details, dockControls, dock);
+    inspector.append(element('header','inspector-heading','Inspector'), details, dockControls, dock);
     const jobs = element('ul', 'job-list');
     execution.append(element('h2', 'panel-heading', 'Execution'), jobs);
     const summary = element('output', 'workspace-summary');
@@ -9276,8 +9729,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     status.append(summary, toggles);
 
     let layout, catalog, drag, destroyed = false;
+    const menuLife = new AbortController();
     const views = new Map(), groups = {}, resizeHandles = {};
     const project = () => layout.workspace.projectId;
+    const projectName = () => project() === options.projectId ? options.projectName || 'Project' : 'Project';
     const currentId = () => layout.groups[layout.activeGroup].activeTabId;
     const tab = id => layout.tabs.find(t => t.tabId === id);
     const groupOf = id => groupIds.find(group => layout.groups[group].tabIds.includes(id));
@@ -9288,7 +9743,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function restore(id) {
       try {
         const saved = JSON.parse(storage?.getItem(prefix + id) || 'null');
-        if (validLayout(saved, id)) return saved;
+        if (validLayout(saved, id)) {
+          if (!saved.groups.primary.tabIds.length || !saved.groups.secondary.tabIds.length) {
+            const populated = saved.groups.primary.tabIds.length ? 'primary' : 'secondary';
+            if (populated === 'secondary') [saved.groups.primary,saved.groups.secondary] = [saved.groups.secondary,saved.groups.primary];
+            saved.activeGroup = 'primary';
+            saved.split = 'single';
+          }
+          return saved;
+        }
       } catch { /* Use the project defaults for unavailable storage or invalid data. */ }
       return freshLayout(id);
     }
@@ -9513,8 +9976,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function moveTab(id, group) {
       ensureLive();
       requireThat(tab(id) && groupIds.includes(group), 'Invalid tab destination.');
+      const origin = groupOf(id);
       if (group === 'secondary' && layout.split === 'single') layout.split = 'horizontal';
       place(id, group);
+      if (origin === 'secondary' && group === 'primary' && !layout.groups.secondary.tabIds.length) return setSplit('single');
       commit();
     }
     function openTab(entry, { group } = {}) {
@@ -9555,6 +10020,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       layout.tabs.splice(layout.tabs.indexOf(t), 1);
       const view = views.get(id);
       if (view) retire(view);
+      if (layout.split !== 'single' && (!layout.groups.primary.tabIds.length || !layout.groups.secondary.tabIds.length)) { setSplit('single'); return true; }
       const other = layout.activeGroup === 'primary' ? 'secondary' : 'primary';
       if (!currentId() && layout.groups[other].activeTabId) layout.activeGroup = other;
       commit();
@@ -9576,21 +10042,39 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       ensureLive();
       requireThat(tab(id)?.kind === 'conversation', 'Only conversation tabs can dock in the Inspector.');
       if (layout.dockedChatId && layout.dockedChatId !== id) place(layout.dockedChatId, 'primary');
+      const origin = groupOf(id);
       removeFromGroup(id);
       layout.dockedChatId = id;
       layout.panels.inspector.dockGroup = 'chat';
       layout.panels.inspector.collapsed = false;
+      overlay.inspector = true;
+      if (layout.split !== 'single' && origin && !layout.groups[origin].tabIds.length) return setSplit('single');
       if (!currentId() && layout.groups.primary.activeTabId) layout.activeGroup = 'primary';
       commit();
     }
 
+    const compact = {
+      inspector:window.matchMedia?.('(max-width:1150px)'),
+      explorer:window.matchMedia?.('(max-width:760px)')
+    };
+    const overlay = {inspector:false, explorer:false};
+    function panelClosed(slot) {
+      return compact[slot]?.matches ? !overlay[slot] : layout.panels[slot].collapsed;
+    }
+    for (const media of Object.values(compact)) media?.addEventListener('change', () => {
+      overlay.inspector = overlay.explorer = false;
+      renderPanels();
+    }, {signal:menuLife.signal});
     function setPanel(slot, patch) {
       ensureLive();
       requireThat(Object.hasOwn(panels, slot) && fields(patch, ['sizeRatio', 'collapsed']) &&
         (patch.collapsed === undefined || typeof patch.collapsed === 'boolean') &&
         (patch.sizeRatio === undefined || Number.isFinite(patch.sizeRatio)), 'Invalid panel settings.');
       const p = layout.panels[slot];
-      if (patch.collapsed !== undefined) p.collapsed = patch.collapsed;
+      if (patch.collapsed !== undefined) {
+        if (compact[slot]?.matches) overlay[slot] = !patch.collapsed;
+        else p.collapsed = patch.collapsed;
+      }
       if (patch.sizeRatio !== undefined) p.sizeRatio = Math.min(0.9, Math.max(0.1, patch.sizeRatio));
       renderPanels();
       persist();
@@ -9600,6 +10084,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       requireThat(Object.hasOwn(activities, activity), 'Unknown explorer context.');
       layout.activity = activity;
       layout.panels.explorer.collapsed = false;
+      overlay.explorer = true;
       commit();
     }
     function setResources(id, entries) {
@@ -9616,7 +10101,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       ensureLive();
       requireThat(id === project() && Array.isArray(entries) && entries.every(j => j?.projectId === id &&
         text(j.jobId) && text(j.state)), 'Job status must identify a job in the active project.');
-      jobs.replaceChildren(...entries.map(j => element('li', 'job-status', j.jobId + ' · ' + j.state)));
+      jobs.replaceChildren(...entries.map(job => {
+        const row = element('li', 'job-status', (job.title || 'Engineering run') + ' · ' + job.state);
+        row.dataset.athenaJobId = job.jobId;
+        return row;
+      }));
     }
 
     for (const name of Object.keys(activities)) {
@@ -9624,12 +10113,56 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       control.dataset.athenaActivity = name;
       activityBar.append(control);
     }
-    for (const mode of modes) {
-      const label = { single: 'Single pane', horizontal: 'Split side by side', vertical: 'Split top and bottom' }[mode];
-      const control = button('split', label, () => setSplit(mode));
-      control.dataset.athenaSplit = mode;
-      toolbar.append(control);
+    // One native popover serves the toolbar and every tab's keyboard/context menu.
+    const menu = element('div', 'editor-menu');
+    menu.setAttribute('popover', 'manual');
+    document.addEventListener('pointerdown', event => {
+      if (!menu.contains(event.target) && menu.matches(':popover-open')) menu.hidePopover();
+    }, {capture:true, signal:menuLife.signal});
+    menu.setAttribute('aria-label', 'Editor actions');
+    root.append(menu);
+    function glyph(node, icon, label) {
+      const mark = document.createElement('i');
+      mark.dataset.lucide = icon;
+      mark.setAttribute('aria-hidden', 'true');
+      node.replaceChildren(mark);
+      node.setAttribute('aria-label', label);
+      node.title = label;
+      window.lucide?.createIcons({root: node, attrs: {'aria-hidden':'true'}});
+      return node;
     }
+    function showMenu(trigger, actions) {
+      if (menu.matches(':popover-open')) menu.hidePopover();
+      menu.replaceChildren(...actions);
+      menu.showPopover();
+      const rect = trigger.getBoundingClientRect();
+      menu.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 4)) + 'px';
+      menu.style.top = Math.max(4, Math.min(rect.bottom + 3, window.innerHeight - menu.offsetHeight - 4)) + 'px';
+      menu.querySelector('button:not(:disabled)')?.focus();
+      menu.onkeydown = event => {
+        const items = [...menu.querySelectorAll('button:not(:disabled)')];
+        if (event.key === 'Escape') { menu.hidePopover(); trigger.focus(); }
+        if (['ArrowDown','ArrowUp'].includes(event.key)) {
+          event.preventDefault();
+          items[(items.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+        }
+      };
+      menu.onclick = event => { if (event.target.closest('button')) { menu.hidePopover(); (trigger.isConnected ? trigger : toolbar.querySelector('button'))?.focus(); } };
+    }
+    const splitButton = glyph(button('split-menu', '', () => {
+      showMenu(splitButton, modes.map(mode => {
+        const label = { single: 'Single pane', horizontal: 'Split side by side', vertical: 'Split top and bottom' }[mode];
+        const control = button('split', label, () => setSplit(mode));
+        control.dataset.athenaSplit = mode;
+        control.setAttribute('aria-pressed', String(layout.split === mode));
+        control.disabled = mode !== 'single' && layout.tabs.filter(t => t.tabId !== layout.dockedChatId).length < 2;
+        if (control.disabled) control.title = 'Open a second resource to split the editor.';
+        return control;
+      }));
+    }), 'columns-2', 'Split view');
+    const more = glyph(button('tab-menu', '', () => showTabMenu(currentId(), more)), 'ellipsis', 'Tab actions');
+    for (const trigger of [splitButton,more]) trigger.setAttribute('aria-haspopup','true');
+    toolbar.append(splitButton, more);
 
     for (const group of groupIds) {
       const pane = element('section', 'split-pane'), tabs = element('div', 'tab-list'), body = element('div', 'pane-body');
@@ -9656,16 +10189,56 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       body.addEventListener('focusin', focusPane);
       body.addEventListener('pointerdown', focusPane);
-      const empty = element('p', 'empty-pane', 'Open a resource from the project explorer.');
+      const empty = element('section', 'empty-pane');
+      empty.append(element('h2', 'pane-heading', 'Project workspace'),
+        element('p', 'pane-hint', 'Open a dataset, notebook or result from the project explorer.'));
+      if (options.onImportData) empty.append(button('import-data', 'Import scientific data', options.onImportData));
       body.append(empty);
       pane.append(tabs, body);
       panes.append(pane);
       groups[group] = { pane, tabs, body, empty };
     }
 
+    const divider = element('div','editor-divider');
+    divider.tabIndex = 0;
+    divider.setAttribute('role','separator');
+    divider.setAttribute('aria-label','Resize split editors');
+    divider.setAttribute('aria-valuemin','20');
+    divider.setAttribute('aria-valuemax','80');
+    panes.insertBefore(divider, groups.secondary.pane);
+    function splitRatio(value) {
+      const ratio = Math.round(Math.max(20, Math.min(80, value)));
+      panes.style.setProperty('--editor-first', ratio + 'fr');
+      panes.style.setProperty('--editor-second', (100 - ratio) + 'fr');
+      divider.setAttribute('aria-valuenow', String(ratio));
+    }
+    splitRatio(50);
+    divider.onkeydown = event => {
+      const vertical = layout.split === 'vertical';
+      const delta = vertical ? {ArrowUp:-5, ArrowDown:5} : {ArrowLeft:-5, ArrowRight:5};
+      if (event.key === 'Escape') splitRatio(50);
+      else if (delta[event.key]) splitRatio(Number(divider.getAttribute('aria-valuenow')) + delta[event.key]);
+      else return;
+      event.preventDefault();
+    };
+    divider.onpointerdown = event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      divider.setPointerCapture(event.pointerId);
+    };
+    divider.onpointermove = event => {
+      if (!divider.hasPointerCapture(event.pointerId)) return;
+      const rect = panes.getBoundingClientRect();
+      const value = layout.split === 'vertical' ? (event.clientY - rect.top)/rect.height : (event.clientX - rect.left)/rect.width;
+      splitRatio(100 * value);
+    };
+    divider.ondblclick = () => splitRatio(50);
+
     function renderPanels() {
-      const fraction = slot => layout.panels[slot].collapsed ? 0 : layout.panels[slot].sizeRatio;
+      const fraction = slot => panelClosed(slot) ? 0 : layout.panels[slot].sizeRatio;
       const left = fraction('explorer'), right = fraction('inspector'), bottom = fraction('execution');
+      root.style.setProperty('--explorer-width', left ? 'clamp(180px, ' + Math.round(left * 1200) + 'px, 440px)' : '0px');
+      root.style.setProperty('--inspector-width', right ? 'clamp(260px, ' + Math.round(right * 1333) + 'px, 460px)' : '0px');
       const scale = Math.min(1, 0.9 / (left + right));
       for (const [name, value] of Object.entries({ explorer: left * scale, inspector: right * scale,
         center: 1 - (left + right) * scale, execution: bottom, main: 1 - bottom })) {
@@ -9673,19 +10246,20 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       for (const [slot, panelId] of Object.entries(panels)) {
         const p = layout.panels[slot], node = regions[panelId];
-        node.hidden = p.collapsed;
-        node.dataset.athenaCollapsed = String(p.collapsed);
+        node.hidden = panelClosed(slot);
+        node.dataset.athenaCollapsed = String(node.hidden);
         node.dataset.athenaSizeRatio = String(p.sizeRatio);
         resizeHandles[slot].setAttribute('aria-valuenow', String(Math.round(p.sizeRatio * 100)));
-        toggles.querySelector('[data-athena-panel="' + slot + '"]').setAttribute('aria-expanded', String(!p.collapsed));
+        toggles.querySelector('[data-athena-panel="' + slot + '"]').setAttribute('aria-expanded', String(!node.hidden));
       }
     }
 
     for (const [slot, regionId] of Object.entries(panels)) {
       const toggle = button('toggle-panel', slot[0].toUpperCase() + slot.slice(1), () => {
-        setPanel(slot, { collapsed: !layout.panels[slot].collapsed });
+        setPanel(slot, { collapsed: !panelClosed(slot) });
       });
       toggle.dataset.athenaPanel = slot;
+      glyph(toggle, {explorer:'panel-left',inspector:'panel-right',execution:'panel-bottom'}[slot], toggle.textContent);
       toggles.append(toggle);
       const handle = element('div', 'resize-handle'), vertical = slot === 'execution';
       handle.dataset.athenaPanel = slot;
@@ -9738,36 +10312,66 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (s) {
         const coords = [s.range?.join('–'), s.channels?.join(', '), s.slice, s.passage, s.graphNodeId, s.manuscriptSection]
           .filter(value => value != null && value !== '').join(' · ');
-        label = [s.sourceKind.replaceAll('_', ' '), s.artifactId + ' v' + s.artifactVersion, coords].filter(Boolean).join(' · ');
+        const resourceLabel = v?.resource?.notebookRef?.notebookId === s.artifactId ? active.title : s.artifactId;
+        label = [s.sourceKind.replaceAll('_', ' '), resourceLabel + ' v' + s.artifactVersion, coords].filter(Boolean).join(' · ');
       }
       activeTitle.textContent = active?.title || 'Inspector';
       selectionLabel.textContent = label;
+      const breadcrumb = root.closest('#athena-codex')?.querySelector('.ac-workspace-breadcrumb');
+      if (breadcrumb) breadcrumb.textContent = [projectName(),active?.title].filter(Boolean).join('  /  ');
       details.dataset.athenaKind = active?.kind || '';
       const available = v?.hasSlice ? v.hasSlice() : Boolean(s);
       agent.disabled = !available || !options.onSendToAgent;
       tool.disabled = !available || !options.onSendToTool;
+      agent.title = agent.disabled ? (available ? 'No agent is connected here.' : 'Select data in a resource first.') : '';
+      tool.title = tool.disabled ? (available ? 'No compatible tool is connected here.' : 'Select data in a resource first.') : '';
       root.dataset.athenaActiveGroup = layout.activeGroup;
       for (const group of groupIds) groups[group].pane.dataset.athenaActive = String(group === layout.activeGroup);
-      summary.textContent = [project(), layout.tabs.length + (layout.tabs.length === 1 ? ' tab' : ' tabs'),
+      summary.textContent = [projectName(), layout.tabs.length + (layout.tabs.length === 1 ? ' tab' : ' tabs'),
         layout.split === 'single' ? 'Single pane' : layout.split + ' split', label].join(' · ');
     }
     function renderTree() {
       explorer.dataset.athenaActivity = layout.activity;
       tree.dataset.athenaProjectId = project();
+      const all = explorer.dataset.context === 'projects';
+      const oldBranch = tree.querySelector('details');
+      const expanded = new Map([...tree.querySelectorAll('[data-resource-folder]')].map(n => [n.dataset.resourceFolder,n.open]));
       const branch = element('details', 'explorer-branch');
-      branch.open = true;
-      branch.append(element('summary', 'explorer-heading', project() + ' / ' + layout.activity));
+      branch.open = oldBranch?.open ?? true;
+      branch.append(element('summary', 'explorer-heading', all ? projectName() : layout.activity));
       const list = element('ul', 'resource-list');
+      const folders = new Map();
+      function folder(label) {
+        if (!all) return list;
+        if (folders.has(label)) return folders.get(label);
+        const item = element('li','tree-folder'), group = element('details','folder'), children = element('ul','resource-list');
+        group.dataset.resourceFolder = label;
+        group.open = expanded.get(label) ?? ['Notebooks','Datasets'].includes(label);
+        group.append(element('summary','folder-name',label),children);
+        item.append(group); list.append(item); folders.set(label,children);
+        return children;
+      }
       for (const resource of catalog.values()) {
-        if (!activities[layout.activity].includes(resource.kind)) continue;
+        if (!all && !activities[layout.activity].includes(resource.kind)) continue;
         const row = element('li', 'resource-item'), open = button('open-resource', resource.title, () => openTab(resource));
+        const active = tab(currentId());
+        if (active && identity(active) === identity(resource)) open.setAttribute('aria-current','page');
         open.dataset.athenaKind = resource.kind;
         open.dataset.athenaResourceRef = resource.resourceRef;
+        const mark = resource.resourceRef.startsWith('notebook/') ? 'notebook-pen' :
+          ({conversation:'message-square',large_csv:'table-2',dataset:'database',research_flow:'git-branch'})[resource.kind] || 'file-text';
+        const text = resource.viewer ? resource.title + ' properties' : resource.title;
+        glyph(open, mark, text).append(element('span','tree-label',text));
         row.append(open);
-        list.append(row);
+        const type = resource.notebookRef ? 'Notebooks' :
+          ({conversation:'Conversations',mission:'Missions',large_csv:'Datasets',dataset:'Datasets',biomedical_signal:'Datasets',nifti:'Datasets',pdf:'Literature',literature:'Literature',experiment_result:'Experiments',research_flow:'Research flow'})[resource.kind] || 'Artifacts';
+        folder(type).append(row);
       }
+      if (!list.children.length) list.append(element('li', 'empty-explorer', 'No resources in this section.'));
       branch.append(list);
       tree.replaceChildren(branch);
+      if (['Plugins','Engineering','Literature'].includes(explorer.dataset.context) && ![...catalog.values()].some(r => activities[layout.activity].includes(r.kind))) tree.hidden = true;
+      else tree.hidden = false;
     }
     function tabButton(t, action, label, handler) {
       const b = button(action, label, handler);
@@ -9785,6 +10389,25 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       pin.setAttribute('aria-pressed', String(t.pinned));
       return pin;
     }
+    function showTabMenu(id, trigger) {
+      const t = tab(id), group = groupOf(id);
+      if (!t || !group) return;
+      const ids = layout.groups[group].tabIds;
+      const actions = [-1, 1].map(delta => {
+        const index = ids.indexOf(id) + delta;
+        const control = button(delta < 0 ? 'tab-earlier' : 'tab-later', delta < 0 ? 'Move tab earlier' : 'Move tab later', () => {
+          ids.splice(ids.indexOf(id), 1); ids.splice(index, 0, id); commit();
+        });
+        control.disabled = index < 0 || index >= ids.length;
+        return control;
+      });
+      const other = group === 'primary' ? 'secondary' : 'primary';
+      const move = tabButton(t, 'move-tab', 'Move to ' + other, () => moveTab(id, other));
+      move.disabled = ids.length < 2 && !layout.groups[other].tabIds.length;
+      actions.push(move, pinControl(t), closeControl(t));
+      if (t.kind === 'conversation') actions.push(tabButton(t, 'dock-chat', 'Dock', () => dockChat(id)));
+      showMenu(trigger, actions);
+    }
     function renderTabs(group) {
       const g = layout.groups[group], { pane, tabs, empty } = groups[group];
       pane.hidden = layout.split === 'single' && group === 'secondary';
@@ -9799,10 +10422,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         select.setAttribute('role', 'tab');
         select.setAttribute('aria-selected', String(id === g.activeTabId));
         select.tabIndex = id === g.activeTabId ? 0 : -1;
-        row.append(select, pinControl(t), closeControl(t));
-        const other = group === 'primary' ? 'secondary' : 'primary';
-        row.append(tabButton(t, 'move-tab', 'Move to ' + other, () => moveTab(id, other)));
-        if (t.kind === 'conversation') row.append(tabButton(t, 'dock-chat', 'Dock', () => dockChat(id)));
+        const textNode = element('span', 'tab-title', t.title);
+        const kindIcon = t.resourceRef.startsWith('notebook/') ? 'notebook-pen' :
+          ({conversation:'message-square',pdf:'file-text',large_csv:'table-2',dataset:'database',research_flow:'git-branch'})[t.kind] || 'file';
+        glyph(select, kindIcon, t.title).append(textNode);
+        const close = closeControl(t);
+        glyph(close, t.pinned ? 'pin' : 'x', close.getAttribute('aria-label'));
+        row.append(select, close);
+        row.oncontextmenu = event => { event.preventDefault(); showTabMenu(id, select); };
+        select.onkeydown = event => {
+          if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+            event.preventDefault(); showTabMenu(id, select);
+          }
+        };
         return row;
       }));
     }
@@ -9810,9 +10442,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function render() {
       root.dataset.athenaProjectId = project();
       root.dataset.athenaSplit = layout.split;
+      divider.hidden = layout.split === 'single';
+      divider.setAttribute('aria-orientation', layout.split === 'vertical' ? 'horizontal' : 'vertical');
       root.dataset.athenaChatDocked = String(layout.dockedChatId !== null);
-      for (const b of activityBar.children) b.setAttribute('aria-pressed', String(b.dataset.athenaActivity === layout.activity));
-      for (const b of toolbar.children) b.setAttribute('aria-pressed', String(b.dataset.athenaSplit === layout.split));
+      for (const b of activityBar.querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.athenaActivity || b.dataset.athenaAction) === (explorer.dataset.context || layout.activity)));
+      more.disabled = !currentId();
       renderTree();
       renderPanels();
       for (const group of groupIds) renderTabs(group);
@@ -9845,6 +10479,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const next = catalogFor(id, entries);
       if (layout) persist();
       drag = null;
+      overlay.inspector = overlay.explorer = false;
       for (const v of [...views.values()]) retire(v);
       layout = restore(id);
       catalog = next;
@@ -9854,7 +10489,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     host.replaceChildren(root);
     switchProject(options.projectId);
     return Object.freeze({
-      switchProject, setResources, setJobs, setActivity, openTab, activateTab: activate, closeTab, pinTab, moveTab,
+      switchProject, setResources, setJobs, setActivity, refreshTree: renderTree, openTab, activateTab: activate, closeTab, pinTab, moveTab,
       dockChat, setSplit, setPanel, setSelection,
       sendToAgent: (selection = views.get(currentId())?.selection) => send(options.onSendToAgent, selection),
       sendToTool: (selection = views.get(currentId())?.selection) => send(options.onSendToTool, selection),
@@ -9864,6 +10499,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        menuLife.abort();
         persist();
         for (const v of [...views.values()]) retire(v);
         root.remove();
@@ -12728,11 +13364,37 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const id = resource.notebookRef.notebookId;
       const edition = await open(id, tabSignal);
       const kernel = { executeCell, publishArtifact, interrupt: req => interrupt(id, req.signal),
-        restart: req => restart(id, req.signal), restore: (req, version) => history(id, { pin: req.pin, version }, req.signal) };
+        restart: req => restart(id, req.signal), restore: (req, version) => history(id, { pin: req.pin, version }, req.signal),
+        async saveCell(req, source) {
+          if (req.projectId !== projectId || req.notebookId !== id) throw new Error('Foreign notebook edit.');
+          checkPin(req.pin, id);
+          const { pin, cellId, cellVersion, signal } = req;
+          return checkEdition(await call('save_cell', { notebookId: id, cell: { pin, cellId, cellVersion, source } }, signal), id);
+        },
+        async addCell(req, kind) {
+          if (req.projectId !== projectId || req.notebookId !== id) throw new Error('Foreign notebook edit.');
+          checkPin(req.pin, id);
+          return checkEdition(await call('add_cell', { notebookId: id, pin: req.pin, kind }, req.signal), id);
+        }
+      };
       const bar = document.createElement('div'), body = document.createElement('div');
-      const status = document.createElement('pre');
+      host.classList.add('ac-notebook');
+      const kernelMenu = document.createElement('details'), more = document.createElement('details');
+      function disclosure(details, label) {
+        const title = document.createElement('summary');
+        title.textContent = label;
+        title.title = label;
+        details.className = 'ac-notebook-menu';
+        details.append(title);
+        return title;
+      }
+      const kernelTitle = disclosure(kernelMenu, 'Select kernel');
+      const toolsTitle = disclosure(more, 'Notebook tools');
+      const pop = document.createElement('div'), tools = document.createElement('div');
+      kernelMenu.append(pop); more.append(tools);
+      const status = document.createElement('output');
       status.setAttribute('role', 'status');
-      function action(label, fn) {
+      function action(label, fn, parent = tools) {
         const b = document.createElement('button');
         b.type = 'button';
         b.textContent = label;
@@ -12743,34 +13405,41 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           catch (err) { if (active(tabSignal)) status.textContent = err?.message || String(err); }
           finally { b.disabled = false; }
         };
-        bar.append(b);
+        parent.append(b);
       }
       const choices = document.createElement('select');
       choices.setAttribute('aria-label', 'Local Python interpreter');
-      action('Find kernels', async () => {
+      async function discover() {
         const found = await kernels(tabSignal);
         choices.replaceChildren();
         for (const k of found.filter(k => k.trustBoundary === 'local_host_python')) {
           const opt = document.createElement('option');
           opt.value = k.kernelId;
           opt.textContent = k.executablePath;
+          opt.title = k.executablePath;
           choices.append(opt);
         }
         status.textContent = choices.children.length ? '' : 'No local Python interpreter available.';
-      });
-      bar.append(choices);
+      }
+      action('Find kernels', discover, pop);
+      pop.append(choices);
       action('Start local Python', async () => {
         if (!choices.value) throw new Error('Find and select a local Python interpreter.');
         const env = await start(id, { kernelId: choices.value, trustBoundary: 'local_host_python',
           approveLocalHost: true, seed: 1729 }, tabSignal);
+        kernelTitle.textContent = 'Python ' + env.python_version;
+        kernelTitle.dataset.ready = 'true';
+        kernelMenu.open = false;
         status.textContent = 'Python ' + env.python_version + ' started.';
-      });
+      }, pop);
       action('Variables', async () => {
         const items = await variables(id, tabSignal);
         status.textContent = items.map(v => v.name + ' · ' + v.type_name + ' · ' + v.summary).join('\n') || 'No variables.';
       });
       action('Shut down kernel', async () => {
         await shutdown(id, tabSignal);
+        kernelTitle.textContent = 'Select kernel';
+        delete kernelTitle.dataset.ready;
         status.textContent = 'Kernel shut down.';
       });
       const datasetChoices = document.createElement('select');
@@ -12792,7 +13461,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }
         status.textContent = datasets.length ? '' : 'No registered datasets in this project.';
       });
-      bar.append(datasetChoices);
+      tools.append(datasetChoices);
       action('Attach dataset', async () => {
         const entry = datasets[datasetChoices.value];
         if (!entry) throw new Error('Find and select a registered dataset edition.');
@@ -12817,7 +13486,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         try { openTab(await importIpynb(file, undefined, tabSignal)); }
         catch (err) { if (active(tabSignal)) status.textContent = err?.message || String(err); }
       };
-      bar.append(picker);
+      tools.append(picker);
       action('Import .ipynb', () => picker.click());
       action('Export .ipynb', async () => {
         const file = await exportIpynb(id, tabSignal);
@@ -12827,8 +13496,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         link.href = url;
         try { link.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 0); }
       });
-      host.replaceChildren(bar, status, body);
+      bar.className = 'ac-kernel-tools';
+      bar.append(kernelMenu, more);
+      status.className = 'ac-kernel-status';
+      const heading = document.createElement('h1');
+      heading.className = 'ac-notebook-heading';
+      heading.textContent = context.tab?.title || resource.title || 'Notebook';
+      host.replaceChildren(bar, status, heading, body);
       const surface = window.AthenaNotebookSurface.mount(body, { ...context, getProjectId, resource: { ...edition, kernel } });
+      const toolbar = body.querySelector('.ac-cell-toolbar');
+      if (toolbar) bar.prepend(toolbar);
+      const historyTools = body.querySelector('.ac-notebook-history');
+      if (historyTools) tools.append(historyTools);
+      toolsTitle.setAttribute('aria-label', 'Notebook tools');
       return { ...surface, destroy() { surface.destroy(); host.replaceChildren(); } };
     }
     return Object.freeze({ create, open, list, importIpynb, exportIpynb, openTab, mount,
@@ -13815,7 +14495,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return metrics;
   }
 
-  function mount(host, { projectId, signal, invoke, openImportedProject }) {
+  function mount(host, { projectId, projectName, signal, invoke, openImportedProject }) {
     const panel = element('details');
     panel.append(element('summary', 'Research bundle'));
     const controls = element('fieldset');
@@ -13874,7 +14554,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (rows.some(([, e]) => e.artifact.projectId !== p.targetProjectId || !digest(e.artifact.sha256))) {
         throw new Error('Invalid project or digest in bundle preview.');
       }
-      view.replaceChildren(element('p', p.targetProjectId + ' · ' + p.artifactCount + ' artifacts · ' +
+      view.replaceChildren(element('p', (importing ? 'Incoming project' : projectName || 'Current project') + ' · ' + p.artifactCount + ' artifacts · ' +
         p.notebookCount + ' notebooks · ' + p.receiptCount + ' receipts · ' + p.totalBytes + ' embedded bytes'));
       if (importing) view.append(element('p', 'Bundle SHA-256 ' + p.bundleSha256));
       for (const [name, value] of Object.entries(p.expectedMetrics)) {
@@ -14282,9 +14962,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     for (const r of data.papers) add(publication(r, projectId));
     for (const d of data.datasets) dataset(d, projectId).forEach(add);
     for (const r of data.resources) add(extra(r, projectId));
+    const notebookNames = new Map();
     function nativeBook(ref) {
       check(ref?.projectId === projectId && named(ref.notebookId) && positive(ref.version) && hash(ref.sha256), 'Invalid notebook edition.');
-      return { projectId, kind: 'dataset', title: ref.notebookId, resourceRef: 'notebook/' + ref.notebookId, notebookRef: ref };
+      if (!notebookNames.has(ref.notebookId)) {
+        const generated = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(ref.notebookId);
+        notebookNames.set(ref.notebookId, generated ? 'Notebook ' + (notebookNames.size + 1) : ref.notebookId);
+      }
+      return { projectId, kind: 'dataset', title: notebookNames.get(ref.notebookId), resourceRef: 'notebook/' + ref.notebookId, notebookRef: ref };
     }
     for (const ref of data.notebooks) add(nativeBook(ref));
     let jobs = executionJobs(data.executions, projectId);
@@ -14453,20 +15138,6 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }
         return ctx.setSelection(s);
       } });
-      // The native cell renderer places output nodes after its cell button and source.
-      node.addEventListener('click', event => {
-        const cell = event.target.closest('[data-cell-id]');
-        if (!cell) return;
-        const outputs = [...cell.children].slice(2);
-        const index = outputs.findIndex(child => child.contains(event.target));
-        if (index < 0) return;
-        const history = node.querySelector('select');
-        const version = Number(history.value) || r.document.version;
-        const edition = [r.document, ...r.document.history].find(v => v.version === version);
-        const item = edition?.cells.find(c => c.cell_id === cell.dataset.cellId);
-        if (item?.outputs[index]) ctx.setSelection(selection(r.artifactRef, 'engineering_artifact', {}, 'notebook_output',
-          JSON.stringify([r.notebookRef.notebookId, version, item.cell_id, item.cell_version, index])));
-      }, { signal: ctx.signal });
       return handle;
     }
 
@@ -14531,7 +15202,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           return open(publication(entry.receipt, projectId));
         } } });
     }
-    shell = window.AthenaWorkspaceShell.mount(host, { projectId, resources: [...resources.values()],
+    shell = window.AthenaWorkspaceShell.mount(host, { projectId, projectName: snapshot.projects.find(p => p.id === projectId)?.name, resources: [...resources.values()],
       storage: { getItem: () => validSave ? JSON.stringify(saved.layout) : null,
         setItem(_, json) {
           if (dirty.size) {
@@ -14540,7 +15211,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           }
           if (!signal.aborted) changed();
         } },
-      surfaceRegistry: registry, usePyramid: services.usePyramid ?? true,
+      onImportData: services.manageDatasets, surfaceRegistry: registry, usePyramid: services.usePyramid ?? true,
       invoke: async (cmd, args, ctx) => {
         ensure();
         check(!ctx.signal.aborted && args.projectId === projectId, 'Foreign scientific read.');
@@ -14550,6 +15221,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function open(r, options) {
       ensure();
       add(r);
+      services.selectWorkspace?.();
       return shell.openTab(r, options);
     }
     function setDirty(id, value) {
@@ -14575,6 +15247,98 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     const root = host.firstElementChild;
     const find = component => root.querySelector('[data-athena-component="' + component + '"]');
+    const rail = find('activity-bar');
+    if (services.openSettings) {
+      const overview = element('section');
+      overview.className = 'ac-project-overview';
+      overview.hidden = true;
+      const projectInfo = snapshot.projects.find(item => item.id === projectId);
+      const title = element('h2', projectInfo.name);
+      title.tabIndex = -1;
+      const back = button('back-to-workspace', 'Return to workspace', () => {
+        overview.hidden = true;
+        find('split-panes').hidden = false;
+        rail.querySelector('[data-athena-action="home"]').focus();
+      });
+      overview.append(title);
+      if (projectInfo.description) overview.append(element('p', projectInfo.description));
+      overview.append(element('p', 'Storage location · ' + (snapshot.managedStoragePath || 'Athena local project library')), back);
+      find('workspace-center').append(overview);
+      const explorer = find('project-explorer');
+      const caption = element('header', 'Explorer');
+      caption.className = 'ac-context-title';
+      explorer.prepend(caption);
+      function context(name, label) {
+        services.selectWorkspace?.();
+        overview.hidden = true;
+        find('split-panes').hidden = false;
+        explorer.dataset.context = name;
+        shell.refreshTree();
+        caption.textContent = label;
+        shell.setPanel('explorer', {collapsed:false});
+        for (const b of rail.querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.athenaActivity || b.dataset.athenaAction) === name));
+      }
+      const routes = [
+        ['home', 'Home', 'house', () => { context('home', 'Project'); find('split-panes').hidden = true; overview.hidden = false; title.focus(); }],
+        ['projects', 'Projects', 'folder', () => {
+          context('projects','Explorer');
+          root.querySelector('[aria-label="Switch project"]')?.focus();
+        }],
+        ['search', 'Search', 'search', services.openSearch],
+        ['agents', 'Research agents', 'users', () => { context('agents','Research team'); if (!services.mountTeam) services.openAgents(); }],
+        ['devices', 'Devices', 'monitor', () => { context('devices','Compute devices'); reveal('devices'); }],
+        ['settings', 'Settings', 'settings', services.openSettings]
+      ];
+      for (const [key, title, icon, run] of routes) {
+        const control = button(key, title, run);
+        control.dataset.railIcon = icon;
+        if (key === 'devices' && !nativeNotebooks) {
+          control.disabled = true;
+          control.title = 'Native compute services are unavailable in this workspace.';
+        }
+        if (key === 'devices' || key === 'settings') rail.append(control);
+        else rail.insertBefore(control, rail.querySelector('[data-athena-activity]'));
+      }
+      function reveal(name) {
+        shell.setPanel('explorer', { collapsed: false });
+        const section = root.querySelector('[data-workspace-tools="' + name + '"]');
+        if (section) {
+          section.open = true;
+          section.querySelector('summary').focus();
+        }
+      }
+      const glyphs = { Conversations: 'message-square', Missions: 'target', Datasets: 'database', Literature: 'book-open',
+        Manuscripts: 'file-text', Engineering: 'wrench', Flow: 'git-branch', Plugins: 'blocks' };
+      for (const control of rail.querySelectorAll('button')) {
+        const activity = control.dataset.athenaActivity;
+        const label = activity === 'Flow' ? 'Research flow' : control.textContent;
+        control.setAttribute('aria-label', label);
+        control.title ||= label;
+        const icon = element('i');
+        icon.dataset.lucide = control.dataset.railIcon || glyphs[activity];
+        icon.setAttribute('aria-hidden', 'true');
+        control.replaceChildren(icon);
+        if (activity) control.addEventListener('click', () => {
+          context(activity, label);
+          overview.hidden = true;
+          find('split-panes').hidden = false;
+          shell.setPanel('explorer', { collapsed: false });
+          if (activity === 'Plugins') reveal('plugins');
+          if (activity === 'Engineering') reveal('engineering');
+          if (activity === 'Literature') reveal('literature');
+        });
+      }
+      if (services.mountTeam) {
+        const team = element('div'); team.className = 'ac-context-team';
+        explorer.append(team);
+        services.mountTeam(team, signal);
+      }
+      explorer.dataset.context = 'projects';
+      shell.refreshTree();
+      for (const b of rail.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.athenaAction === 'projects'));
+      explorer.prepend(caption);
+      services.refreshIcons?.();
+    }
     const meta = element('output');
     meta.dataset.athenaComponent = 'artifact-metadata';
     find('inspector-context').append(meta);
@@ -14608,19 +15372,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }));
       });
     }
-    const order = element('div');
-    order.setAttribute('aria-label', 'Tab order');
-    for (const [delta, label] of [[-1, 'Move tab earlier'], [1, 'Move tab later']]) {
-      order.append(button(delta < 0 ? 'tab-earlier' : 'tab-later', label, () => {
-        ensure();
-        const l = layout(), g = l.groups[l.activeGroup];
-        const to = g.tabIds.indexOf(g.activeTabId) + delta;
-        if (to >= 0 && to < g.tabIds.length) reorder(g.activeTabId, to);
-      }));
-    }
-    find('workspace-toolbar').after(order);
     paintJobs();
     navigate(find('project-explorer'));
+    const explorerTitle = root.querySelector('.ac-context-title');
+    if (explorerTitle) explorerTitle.parentNode.prepend(explorerTitle);
     const api = {
       projectId, signal, getLayout: layout, whenReady: shell.whenReady, getSelection: shell.getSelection,
       listResources: () => [...resources.values()].map(r => ({ projectId, kind: r.product || r.kind,
@@ -14693,10 +15448,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         try { nativeNotebooks.openTab(await nativeNotebooks.importIpynb(input.files[0])); }
         catch (err) { if (!signal.aborted) status.textContent = err.message || String(err); }
       };
-      explorer.append(source, create, input, status);
+      const books = section(explorer, 'Add notebook…');
+      books.append(source, create, input);
+      explorer.append(status);
       function section(parent, label) {
         const details = element('details');
         const body = element('div');
+        details.dataset.workspaceTools = ({'Add notebook…': 'notebooks', 'Compute settings':'devices', 'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins', 'Literature evidence': 'literature'})[label] || '';
         details.append(element('summary', label), body);
         parent.append(details);
         return body;
@@ -14712,6 +15470,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           openSurfaceTab: ({ref}, {receipt}) => api.onOpenSurfaceTab(ref, {receipt})
         });
         signal.addEventListener('abort', engineering.destroy, {once: true});
+      }
+      if (!scope.sessionId) {
+        section(explorer, 'Engineering tools').append(element('p', 'Start a conversation in this project to authorize an engineering run.'));
+      }
+      if (services.openLiterature && snapshot.capabilities?.paperDiscovery) {
+        section(explorer, 'Literature evidence').append(button('literature', 'Search papers and evidence', services.openLiterature));
+      }
+      if (services.openFlow) {
+        section(find('execution-panel'), 'Research flow').append(button('run-history', 'Open run history', services.openFlow));
       }
       if (nativePlugins) {
         const plugins = window.AthenaNativePluginSdk.mount(section(explorer, 'Plugins'), {
@@ -14736,6 +15503,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           }
         });
         signal.addEventListener('abort', plugins.dispose, { once: true });
+      } else {
+        section(explorer, 'Plugins').append(element('p', 'Plugin execution is unavailable in this desktop runtime.'));
       }
     }
     return {
@@ -14744,6 +15513,30 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       state: () => ({ version: 1, projectId, layout: layout(), drafts: [...drafts] }),
       destroy() { observer.disconnect(); shell.destroy(); }
     };
+  }
+
+  function projectOptions(snapshot) {
+    const options = element('details');
+    const description = element('textarea');
+    description.maxLength = 2000;
+    const descriptionLabel = element('label', 'Research description (optional)');
+    descriptionLabel.append(description);
+    const template = element('select');
+    for (const [value, title] of [['', 'Blank project'], ['research', 'Research notes']]) {
+      const option = element('option', title);
+      option.value = value;
+      template.append(option);
+    }
+    const templateLabel = element('label', 'Project template');
+    templateLabel.append(template);
+    const location = element('p', 'Storage location · ' + (snapshot.managedStoragePath || 'Athena local project library'));
+    options.append(element('summary', 'Project options'), descriptionLabel, templateLabel, location);
+    return { node: options, values() {
+      const data = {};
+      if (description.value?.trim()) data.description = description.value.trim();
+      if (template.value) data.template = template.value;
+      return data;
+    } };
   }
 
   function mount(host, services) {
@@ -14782,38 +15575,100 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       host.replaceChildren();
     }
     function navigation(parent) {
-      const form = element('form'), picker = element('select'), name = element('input'), status = element('output');
+      const home = !snapshot.selectedProjectId;
       const token = lifetime.signal;
-      picker.setAttribute('aria-label', 'Switch project');
+      const area = element(home ? 'section' : 'div');
+      area.className = home ? 'ac-workspace-home' : 'ac-explorer-projects';
+      const status = element('output');
+      status.dataset.athenaComponent = 'project-status';
+      status.setAttribute('role', 'status');
+      const form = element('form');
+      form.className = 'ac-create-project';
+      const heading = element(home ? 'h1' : 'h3', home ? 'Start a research project' : 'Create a project');
+      const nameLabel = element('label', 'Project name');
+      const name = element('input');
       name.setAttribute('aria-label', 'New project name');
+      name.placeholder = 'e.g. Signal analysis';
       name.required = true;
       name.maxLength = 120;
+      nameLabel.append(name);
+      const create = element('button', 'Create project');
+      create.type = 'submit';
+      create.dataset.athenaAction = 'create-project';
+      const line = element('div');
+      line.className = 'ac-create-line';
+      line.append(nameLabel, create);
+      const options = projectOptions(snapshot);
+      form.append(line, options.node);
+      let nextAction = null;
+      function report(error) {
+        const target = host.querySelector('[data-athena-component="project-status"]') || status;
+        target.textContent = error?.message || 'Could not open the project. Try again.';
+      }
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (token.aborted || create.disabled) return;
+        create.disabled = true;
+        status.textContent = 'Creating project…';
+        try {
+          await createProject(name.value, options.values());
+          if (nextAction) await services.continueImport?.(nextAction);
+        } catch (error) { report(error); }
+        finally { if (!token.aborted) create.disabled = false; }
+      };
+      const picker = element('select');
+      picker.setAttribute('aria-label', 'Switch project');
       for (const p of snapshot.projects) {
         const opt = element('option', p.name);
         opt.value = p.id;
         opt.selected = p.id === snapshot.selectedProjectId;
         picker.append(opt);
       }
-      const create = element('button', 'Create project');
-      create.type = 'submit';
-      create.dataset.athenaAction = 'create-project';
       picker.onchange = () => {
         if (!token.aborted) switchProject(picker.value).catch(report);
       };
-      form.onsubmit = event => {
-        event.preventDefault();
-        if (!token.aborted) createProject(name.value).catch(report);
-      };
-      function report(error) {
-        const target = host.querySelector('[data-athena-component="project-status"]') || status;
-        target.textContent = error.message;
+      if (home) {
+        area.append(heading, element('p', 'Keep datasets, notebooks and research results together on this computer.'), form);
+        const actions = element('div');
+        actions.className = 'ac-home-actions';
+        function row(key, caption, hint, run) {
+          const control = button(key, '', run);
+          control.append(element('strong', caption), element('span', hint));
+          actions.append(control);
+        }
+        row('open-existing', 'Open existing project', 'Browse the local library and previous workspaces', () => {
+          if (picker.options.length) picker.focus();
+          else services.openLibrary?.();
+        });
+        for (const [key, caption, hint] of [
+          ['bundle', 'Import research bundle', 'Preview an Athena bundle before importing'],
+          ['dataset', 'Import scientific data', 'Register a dataset in a local project']
+        ]) row('home-' + key, caption, hint, () => {
+          nextAction = key;
+          create.textContent = key === 'bundle' ? 'Create and open bundle tools' : 'Create and open datasets';
+          status.textContent = 'Name the local project to use for this import.';
+          name.focus();
+        });
+        row('configure-model', 'Configure AI model', 'Manage providers and model connections', () => services.openModels?.());
+        const guide = element('details');
+        guide.className = 'ac-home-guide';
+        guide.append(element('summary', 'Getting-started guide'));
+        const steps = element('ol');
+        for (const step of ['Create or open a local project. A model connection is optional.',
+          'Use Datasets to register a file. Open it in the explorer to inspect the data.',
+          'Open a notebook to work locally, or configure a model and start a conversation.']) steps.append(element('li', step));
+        guide.append(steps);
+        area.append(status, actions, guide);
+      } else {
+        const more = element('details');
+        more.append(element('summary', 'New project'), form);
+        area.append(picker, more, status);
       }
-      status.dataset.athenaComponent = 'project-status';
-      form.append(name, create);
-      parent.prepend(picker, form, status);
-      if (snapshot.selectedProjectId) {
+      if (home && snapshot.projects.length) area.append(picker);
+      parent.prepend(area);
+      if (!home) {
         window.AthenaNativeResearchBundle?.mount(parent, {
-          projectId: snapshot.selectedProjectId, signal: token,
+          projectId: snapshot.selectedProjectId, projectName: snapshot.projects.find(p => p.id === snapshot.selectedProjectId)?.name, signal: token,
           invoke: services.invokeBundle || services.invokeNative || services.invoke,
           openImportedProject: projectId => services.navigate ? services.navigate('select_project', {projectId}) : change('select_project', { projectId }, projectId)
         });
@@ -14856,10 +15711,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         throw error;
       } finally { changing = false; }
     }
-    async function createProject(value) {
+    async function createProject(value, options = {}) {
       check(named(value) && value.trim().length <= 120, 'Expected a project name.');
-      if (services.navigate) return services.navigate('create_project', { name: value.trim() });
-      return change('create_project', { name: value.trim() });
+      const args = { name: value.trim() };
+      if (options.description) args.description = options.description;
+      if (options.template) args.template = options.template;
+      if (services.navigate) return services.navigate('create_project', args);
+      return change('create_project', args);
     }
     async function switchProject(projectId) {
       check(named(projectId) && snapshot?.projects.some(p => p.id === projectId), 'Unknown project.');
@@ -14881,7 +15739,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
     });
   }
-  window.AthenaNativeWorkspaceBridge = Object.freeze({ mount });
+  window.AthenaNativeWorkspaceBridge = Object.freeze({ mount, projectOptions });
 })();
 
 ;
@@ -15603,7 +16461,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
   const counts = values => fields(Object.entries(inventory).map(([key, label]) => [label, values?.[key]]), 'ast-about-details anp-grid');
 
-  function mount(slot, { noticeAnchor, invoke, mutate, failure, openFiles, openModels, onDismiss }) {
+  function mount(slot, { noticeAnchor, invoke, mutate, failure, openFiles, openModels, onDismiss, getDismissals, onSaveDismissal }) {
     let detection = null, detectError = '', detecting = false, dismissed = false, open = false;
     let plan = null, approved = false, rollbackId = null, busy = false, issue = '';
     let runs = [], selectedId = null, archive = null;
@@ -15624,11 +16482,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     notice.setAttribute('aria-label', 'Workspace migration available');
     const noticeText = node('div', 'Previous workspace found');
     noticeText.setAttribute('role', 'status');
-    const reviewButton = button('Review migration', openFiles, 'review', false);
+    const reviewButton = button('Review', openFiles, 'review', false);
+    reviewButton.setAttribute('aria-label','Review migration');
     reviewButton.setAttribute('aria-haspopup', 'dialog');
     notice.append(noticeText, actions(reviewButton, button('Dismiss', () => {
       dismissed = true;
       if (validHash(detection?.source_fingerprint)) {
+        onSaveDismissal?.(detection.source_fingerprint);
         try { localStorage.setItem(dismissalKey(detection.source_fingerprint), '1'); }
         catch (_) { /* Dismiss for this session when storage is unavailable. */ }
       }
@@ -15877,6 +16737,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (result.detected && validHash(result.source_fingerprint)) {
           try { dismissed = localStorage.getItem(dismissalKey(result.source_fingerprint)) === '1'; }
           catch (_) { /* Continue detection without a saved dismissal. */ }
+          dismissed ||= getDismissals?.().includes(result.source_fingerprint) === true;
           if (!dismissed) {
             const history = await invoke('migration_status', { offset: 0, limit: 1 }).catch(() => null);
             dismissed = Array.isArray(history?.runs) && history.runs.some(run =>
@@ -15935,6 +16796,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     render();
     return {
       detect,
+      restoreDismissal(hashes) { if (detection && hashes.includes(detection.source_fingerprint)) { dismissed = true; renderNotice(); } },
       show(next) {
         if (open === next) return;
         open = next;
@@ -15947,6 +16809,143 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
 
   window.AthenaNativeMigration = Object.freeze({ mount });
+})();
+
+;
+/* Native menus operate on the same composer and provider selection as the session. */
+window.AthenaNativeChatControls = (() => {
+  function menu(root, trigger, label) {
+    const panel = document.createElement('section');
+    panel.className = 'ac-chat-menu';
+    panel.setAttribute('popover','auto');
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-label',label);
+    panel.id = trigger.id + '-menu';
+    trigger.setAttribute('aria-controls',panel.id);
+    trigger.setAttribute('aria-haspopup','dialog');
+    trigger.setAttribute('aria-expanded','false');
+    root.append(panel);
+    function place() {
+      if (trigger.getAttribute('aria-expanded') !== 'true') return;
+      const rect = trigger.getBoundingClientRect();
+      panel.style.left = Math.max(8,Math.min(rect.left,window.innerWidth - panel.offsetWidth - 8)) + 'px';
+      panel.style.top = Math.max(8, rect.top - panel.offsetHeight - 6) + 'px';
+    }
+    trigger.onclick = () => panel.togglePopover();
+    panel.addEventListener('toggle', e => {
+      trigger.setAttribute('aria-expanded',String(e.newState === 'open'));
+      if (e.newState !== 'open') return;
+      place(); (panel.querySelector('input') || panel.querySelector('button:not(:disabled)'))?.focus();
+    });
+    window.addEventListener('resize',place);
+    return {panel,place,close:() => panel.hidePopover()};
+  }
+
+  function mount(root, {button, node, onChoose, onSettings, readCatalog, onRefresh, attach, removeAttachment, limits, tools, mcp}) {
+    const find = sel => root.querySelector(sel);
+    const bar = find('.acm-tools'), modelSlot = find('#ac-model-picker-slot'), engineSelect = find('#ac-native-model');
+    const send = find('.acm-send'), mode = find('#ac-mode-switcher');
+    const icon = (name, glyph) => {
+      const el = button('', 'ac-toolbar-button');
+      const i = node('i'); i.dataset.lucide = glyph;
+      el.append(i); el.setAttribute('aria-label',name); el.title = name;
+      return el;
+    };
+    const add = icon('Add attachment or tool','plus');
+    add.id = 'ac-chat-add';
+    const addMenu = menu(root,add,'Attachments and tools');
+    const mcpAction = button('Run an MCP tool','ac-menu-item');
+    const useTools = icon('Tools & plugins','sliders-horizontal');
+    useTools.onclick = tools;
+    mcpAction.onclick = mcp;
+    for (const action of [attach,removeAttachment,mcpAction,limits]) {
+      action.classList.add('ac-menu-item');
+      addMenu.panel.append(action);
+      action.addEventListener('click',() => addMenu.close(),{capture:true});
+    }
+    const model = button('Select model','ac-toolbar-button ac-model-trigger');
+    model.id = 'native-model-trigger'; model.setAttribute('aria-label','Select model'); model.title = 'Select model';
+    const modelName = node('span'); const chevron = node('i'); chevron.dataset.lucide = 'chevron-down';
+    model.replaceChildren(modelName,chevron);
+    const picker = menu(root,model,'Select model');
+    const query = node('input'); query.type = 'search'; query.placeholder = 'Search models'; query.setAttribute('aria-label','Search models');
+    const choices = node('div','','ac-model-choices'), info = node('p','','ac-model-info');
+    info.setAttribute('role','status');
+    const manage = button('Manage models','ac-menu-item'), refresh = button('Refresh models','ac-menu-item');
+    manage.onclick = () => { picker.close(); onSettings(); };
+    refresh.onclick = async () => { await onRefresh(); await fetchCatalog(); };
+    const footer = node('footer'); footer.append(manage,refresh);
+    picker.panel.classList.add('ac-model-menu'); picker.panel.append(query,info,choices,footer);
+    engineSelect.hidden = true;
+    modelSlot.querySelector('button').hidden = true;
+    modelSlot.append(model);
+    bar.prepend(add,useTools);
+    bar.append(mode,modelSlot,send);
+    find('.acm-input-row').classList.add('ac-text-row');
+    let state = {}, catalog = {}, revision = 0;
+    function display() {
+      const term = query.value.toLowerCase().trim();
+      const selected = state.selected;
+      const profile = catalog.profiles?.find(p => p.id === state.activeId);
+      const groupLabel = p => {
+        const mode = catalog.adapters?.find(a => a.adapterId === (p?.adapterId || state.provider))?.endpointMode;
+        if (mode === 'fixed' || mode === 'azure') return 'Cloud';
+        if (p?.endpoint) {
+          try { const host = new URL(p.endpoint).hostname;
+            const local = host === 'localhost' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
+            return local ? 'Local' : 'Remote';
+          } catch (_) { return 'Configured'; }
+        }
+        return mode === 'loopback' ? 'Local' : 'Provider';
+      };
+      const group = groupLabel(profile) + ' · ' + (profile?.displayName || state.provider || 'Provider');
+      const rows = [];
+      for (const id of state.models || []) {
+        if (!(group + ' ' + id).toLowerCase().includes(term)) continue;
+        const item = button('', 'ac-model-choice');
+        item.setAttribute('aria-label',id); item.setAttribute('aria-pressed',String(id === selected));
+        const desc = catalog.models?.find(m => m.id === id);
+        const features = desc ? ['Streaming', desc.supportsTools && 'Tools',desc.supportsReasoningLevel && 'Reasoning',desc.supportsStructuredOutput && 'Structured output',desc.supportsImageInput && 'Images'].filter(Boolean) : [];
+        item.append(node('strong',id),node('small',features.join(' · ')));
+        if (id === selected) item.append(node('span','✓','ac-model-check'));
+        item.disabled = !!state.locked;
+        item.onclick = () => { picker.close(); onChoose(id); model.focus(); };
+        rows.push(item);
+      }
+      choices.replaceChildren(node('h3',group),...rows);
+      if (!rows.length) choices.append(node('p',term ? 'No matching models.' : 'No models available.'));
+      for (const p of catalog.profiles || []) {
+        if (p.id === state.activeId || !(p.displayName + ' ' + p.adapterId).toLowerCase().includes(term)) continue;
+        choices.append(node('p',groupLabel(p) + ' · ' + p.displayName + ' · Inactive'));
+      }
+      info.textContent = state.error || (state.loading ? 'Checking provider…' : state.models?.length ? 'Catalog available' : 'Provider returned no available models');
+      picker.place();
+    }
+    async function fetchCatalog() {
+      const n = ++revision;
+      const next = await readCatalog();
+      if (n === revision) { catalog = next; display(); }
+    }
+    query.oninput = display;
+    picker.panel.addEventListener('toggle', e => {
+      if (e.newState === 'open') { query.value = ''; display(); void fetchCatalog(); }
+    });
+    picker.panel.onkeydown = event => {
+      if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+      const items = [...choices.querySelectorAll('button:not(:disabled)')];
+      if (!items.length) return;
+      event.preventDefault();
+      const from = items.indexOf(document.activeElement), step = event.key === 'ArrowDown' ? 1 : -1;
+      items[(from < 0 ? (step > 0 ? 0 : items.length-1) : (from + step + items.length) % items.length)].focus();
+    };
+    return {update(next) {
+      if (state.provider !== next.provider || state.activeId !== next.activeId) { catalog = {}; revision++; }
+      state = next; modelName.textContent = state.selected || 'Select model';
+      mcpAction.hidden = !state.canMcp;
+      if (model.getAttribute('aria-expanded') === 'true' && document.activeElement?.closest('.ac-model-choice') == null) display();
+    }};
+  }
+  return Object.freeze({mount});
 })();
 
 ;
@@ -16045,9 +17044,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return {lead:lead ? {botId:lead.id,revision:lead.revision} : null, members,
       allowDelegation:teamMode === 'team',maxTokens,timeoutSeconds,costLimit};
   }
+  let pendingModel = '', creatingFirstChat = false;
   const canSend = (prompt = q('#ac-prompt-input')?.value || '') => {
     if (teamMode === 'optimize') return false;
-    if (!capabilities().streaming || !binding || binding.loading || binding.archive || binding.error || changing) return false;
+    if (!capabilities().streaming || changing || connecting) return false;
+    if (!binding) return capabilities().sessions && (project || capabilities().projects) && models.includes(project?.model || pendingModel);
+    if (binding.loading || binding.archive || binding.error) return false;
     if (!actorSelectionValid()) return false;
     if (capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
     if (isManuscriptFollowup(prompt) && scopedRouting()) return true;
@@ -16098,7 +17100,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   browserButton.dataset.action = 'browser';
   browserButton.innerHTML = '<i data-lucide="globe" aria-hidden="true"></i>Browser';
   browserButton.hidden = true;
-  q('.ac-primary-nav').append(browserButton, remindersButton);
+  q('#ac-inspector-tools-slot').after(browserButton, remindersButton);
   q('#ac-workbench-slot').before(papersButton);
 
   const composer = window.AthenaComposer.mount(q('#ac-composer-slot'), {
@@ -16111,10 +17113,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   });
   const attachButton = button('Attach file', 'ac-text-button cursor-interaction');
   const removeAttachment = button('Remove attachment', 'ac-text-button cursor-interaction');
+  const attachedFile = node('span','','ac-draft-file');
+  attachedFile.setAttribute('role','status');
+  attachedFile.hidden = true;
+  q('.acm-input-row').after(attachedFile);
   const runLimits = button('Run limits', 'ac-text-button cursor-interaction');
   const controls = q('.ac-composer-caption');
   controls.append(attachButton,removeAttachment,runLimits);
-  attachButton.addEventListener('click',()=>void pickAttachment(binding));
+  attachButton.addEventListener('click', async () => { if (await ensureChat()) await pickAttachment(binding); });
   removeAttachment.addEventListener('click',()=>{attachments.delete(binding?.sessionId);scheduleRender();});
   runLimits.addEventListener('click',()=> {
     const tokens=node('input','','ac-select'), seconds=node('input','','ac-select');
@@ -16147,6 +17153,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     icons, localOnly: true,
     onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
     onResearchStep: openResearchStep,
+    onRecover(runId) {
+      const prompt = latest().messages.find(message => message.runId === runId && message.role === 'user');
+      if (prompt) draftSelection(prompt.text);
+    },
     onBeforeLayout() { scrollAnchor = { top: scroller.scrollTop, atEnd: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 90 }; },
     onAfterLayout() {
       if (scrollAnchor) scroller.scrollTop = scrollAnchor.atEnd ? scroller.scrollHeight : scrollAnchor.top;
@@ -16285,6 +17295,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
     },
     onOpenSurfaceTab(ref, payload = {}) {
+      if (workspaceBridge?.project && payload.receipt) { workspaceBridge.project.onOpenSurfaceTab(ref,payload); showWorkArea(true); return; }
       openPanel('results');
       surfaceWorkspace?.openTab({ ref, resultKind: payload.resultKind || ref.resultKind, data: payload.data ?? null, text: payload.text ?? null, execution: payload.execution || null }, { expand: true });
     },
@@ -16310,6 +17321,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
   }
   const dialog = q('#ac-dialog-backdrop');
+  const editorDialog = dialog.querySelector('dialog');
+  editorDialog?.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
   const scrim = q('#ac-overlay-scrim');
   const sidebar = q('#ac-sidebar');
   const panelToggle = q('#ac-panel-toggle');
@@ -16366,10 +17379,78 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   workArea.setAttribute('aria-label', 'Project workspace');
   workArea.hidden = true;
   chatLayout.before(workArea);
-  const workButton = button('Workspace');
-  const chatButton = button('Conversation');
+  const primaryNav = q('.ac-primary-nav');
+  const newChat = q('[data-action="new-research"]');
+  newChat.lastChild.textContent = 'New chat';
+  const navigationButton = (name, icon, activate) => {
+    const item = button('', 'ac-nav-button cursor-interaction');
+    const glyph = node('i');
+    glyph.dataset.lucide = icon;
+    glyph.setAttribute('aria-hidden','true');
+    item.append(glyph, document.createTextNode(name));
+    item.onclick = activate;
+    return item;
+  };
+  const searchButton = navigationButton('Search','search', () => palette?.open(searchButton));
+  const projectList = q('#ac-live-projects');
+  const projectLabel = q('.ac-sidebar-content > .ac-sidebar-label');
+  const projectButton = navigationButton('Research projects','folder', () => {
+    projectList.hidden = !projectList.hidden;
+
+    projectButton.setAttribute('aria-expanded',String(!projectList.hidden));
+  });
+  projectButton.setAttribute('aria-controls','ac-live-projects');
+  projectButton.setAttribute('aria-expanded','false');
+  projectList.hidden = true;
+  projectLabel.querySelector('span').replaceWith(projectButton);
+  const workButton = navigationButton('Workspace','panels-top-left', () => showWorkArea(true));
+  primaryNav.append(searchButton,workButton,navigationButton('Plugins & MCP','blocks', () => openPanel('skills')));
+  const recent = node('div','','ac-recent-chats');
+  projectList.after(node('h2','Recent conversations','ac-recent-label'),recent);
+  const chatButton = button('Back to conversation','ac-text-button');
+  const dockButton = button('Athena chat','ac-text-button');
+  const chatTitle = node('h1','What are we researching?', 'ac-chat-heading');
+  q('.ac-composer-dock').prepend(chatTitle);
+  const panelActions = node('div','','ac-chat-actions');
+  for (const [label,icon,tab] of [['Artifacts','files','results'],['Workflow','git-branch','flow'],['Research team','users','team']]) {
+    const item = navigationButton(label,icon,() => !panel.hidden && panelTab === tab ? closePanel() : openPanel(tab,item));
+    item.title = label;
+    item.setAttribute('aria-label',label);
+    item.dataset.chatTarget = tab;
+    panelActions.append(item);
+  }
+  const suggestions = node('div','','ac-chat-suggestions');
+  for (const [label,prompt] of [['Find papers','Find papers on '],['Analyze data','Analyze this dataset and summarize '],
+    ['Run simulation','Help me simulate '],['Write code','Write code to ']]) {
+    const item = button(label,'ac-suggestion');
+    item.onclick = () => { const draft = composer.getValue(); composer.setValue(draft ? draft + '\n' + prompt : prompt); composer.focus(); };
+    suggestions.append(item);
+  }
+  q('.ac-composer-dock').append(suggestions);
+  let dockVisible = true;
+  let teamExplorer = null;
+  const teamNode = q('#ac-sidebar-team');
+  const teamContext = node('div','','ac-chat-team-context');
+  q('#ac-inspector-team-slot').before(teamContext);
+  function placeTeam() {
+    const inChat = root.dataset.desktopView === 'conversation' && !panel.hidden && panelTab === 'team';
+    teamContext.hidden = !inChat;
+    const target = inChat ? teamContext : teamExplorer || q('.ac-sidebar-content');
+    if (teamNode.parentNode !== target) target.append(teamNode);
+  }
+  dockButton.onclick = () => {
+    const inspector = workArea.querySelector('[data-athena-slot="inspector"]');
+    dockVisible = !dockVisible || inspector?.hidden;
+    if (dockVisible) workspaceBridge?.project?.setPanel('inspector',{collapsed:false});
+    showWorkArea(true);
+  };
   workButton.hidden = chatButton.hidden = true;
-  q('.ac-header-title').after(workButton, chatButton);
+  q('.ac-header-title').after(chatButton,dockButton,panelActions);
+  const breadcrumb = node('span', 'Athena', 'ac-workspace-breadcrumb');
+  q('.ac-header-title').append(breadcrumb);
+  const brand = node('strong', 'Athena', 'ac-workspace-brand');
+  q('.ac-header-title').prepend(brand);
+  const stage = q('.ac-stage');
   let workspaceBridge, workspaceKey;
   const workspaceChats = new Set();
   const workspaceStateNotice = node('output');
@@ -16385,8 +17466,21 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     workArea.inert = changingWorkspace || Boolean(closingWorkspace);
   }
   function showWorkArea(show) {
+    const inspector = workArea.querySelector('[data-athena-slot="inspector"]');
+    const docked = Boolean(show && inspector && dockVisible);
+    const parent = docked ? inspector : stage;
+    if (chatLayout.parentNode !== parent) parent.append(chatLayout);
+    root.dataset.desktopView = show ? 'workspace' : 'conversation';
+    root.dataset.unified = String(show);
+    root.dataset.chatDock = String(docked);
     workArea.hidden = !show;
-    chatLayout.hidden = show;
+    chatLayout.hidden = show && !docked;
+    chatButton.hidden = !show;
+    dockButton.hidden = !show || !inspector;
+    dockButton.setAttribute('aria-pressed', String(docked && !inspector.hidden));
+    panelActions.hidden = show;
+    placeTeam();
+    syncOverlay();
     workButton.setAttribute('aria-pressed', String(show));
     chatButton.setAttribute('aria-pressed', String(!show));
   }
@@ -16404,12 +17498,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
   function refreshWorkspace(value) {
     const enabled = value.capabilities?.workspaceShell === true;
-    workButton.hidden = chatButton.hidden = !enabled;
+    workButton.hidden = !enabled;
     const key = enabled && JSON.stringify([value.selectedProjectId, value.selectedSessionId,
       value.projects.map(p => [p.id,p.name]), value.sessions.map(s => [s.id,s.name])]);
     if (workspaceKey === key) return;
     const first = !workspaceKey;
     workspaceKey = key;
+    if (workArea.contains(chatLayout)) stage.append(chatLayout);
     workspaceBridge?.destroy();
     workspaceBridge = null;
     workspaceStateNotice.hidden = true;
@@ -16417,9 +17512,38 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (!enabled) { showWorkArea(false); return; }
     const host = node('div');
     workArea.append(workspaceStateNotice, host);
+    host.setAttribute('aria-busy', 'true');
+    host.replaceChildren(node('p', 'Opening workspace…', 'ac-workspace-loading'));
     const bridge = window.AthenaNativeWorkspaceBridge.mount(host, {
       snapshot: value, invoke, invokeNative: tauri.core.invoke, invokeBlob: tauri.core.invoke,
       navigate: navigateWorkspace, workspaceState,
+      mountTeam(target, signal) {
+        teamExplorer = target;
+        placeTeam();
+        signal.addEventListener('abort', () => {
+          if (teamExplorer === target) teamExplorer = null;
+          placeTeam();
+        },{once:true});
+      },
+      selectWorkspace: () => showWorkArea(true),
+      openLibrary: () => openSettings('files'),
+      openModels: () => openSettings('models'),
+      openSearch: () => palette?.open(document.activeElement),
+      openAgents: () => { showWorkArea(false); openPanel('team'); },
+      openFlow: () => { showWorkArea(false); openPanel('flow'); },
+      openLiterature: openPaperDiscovery,
+      openSettings: () => openSettings('appearance'),
+      refreshIcons: icons,
+      async continueImport(kind) {
+        const current = workspaceBridge;
+        await current?.ready;
+        if (!current?.project || workspaceBridge !== current) return;
+        if (kind === 'dataset') { showWorkArea(false); openPanel('results'); return; }
+        const preview = workArea.querySelector('[data-bundle-action="import-preview"]');
+        if (!preview) throw new Error('Bundle tools are unavailable for this project.');
+        preview.closest('details').open = true;
+        preview.focus();
+      },
       onSendToAgent: selection => draftSelection(JSON.stringify(selection)),
       askBot: draftSelection,
       manageDatasets() { showWorkArea(false); openPanel('results'); },
@@ -16474,14 +17598,22 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
     });
     workspaceBridge = bridge;
-    bridge.ready.catch(err => {
+    bridge.ready.then(() => {
+      if (bridge !== workspaceBridge) return;
+      host.removeAttribute('aria-busy');
+      showWorkArea(root.dataset.desktopView === 'workspace');
+    }).catch(err => {
+      host.removeAttribute('aria-busy');
       if (bridge !== workspaceBridge) return;
       const message = node('output', failure(err));
       const retryLoad = button('Reload workspace');
       retryLoad.onclick = () => { workspaceKey = null; refreshWorkspace(snapshot); };
-      host.replaceChildren(message, retryLoad);
+      message.setAttribute('role', 'alert');
+      const recovery = node('section', '', 'ac-workspace-recovery');
+      recovery.append(node('h2', 'Could not open workspace'), message, retryLoad);
+      host.replaceChildren(recovery);
     });
-    if (first) showWorkArea(true);
+    if (first) showWorkArea(false);
   }
   function cancelWorkspaceClose(requestId) {
     if (closingWorkspace !== requestId) return;
@@ -16495,7 +17627,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     scheduleRender();
     let saved = false;
     try {
-      await flushWorkspace();
+      await Promise.all([flushWorkspace(), settings.flushDevicePreferences()]);
       saved = true;
     } catch (_) {
       showWorkArea(true);
@@ -16522,7 +17654,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const settings = window.AthenaSettings.mount(root, {
     icons,native:true,defaultTheme:'system', getSidebarOpen:()=>leftOpen,onSidebarChange:toggleSidebar,
     onResetLayout:()=>layout.reset(), isRuntimeConnected:()=>!!snapshot,
-    onChange(preferences){ composer.setSendKey?.(preferences.sendKey); },
+    onChange(preferences){
+      composer.setSendKey?.(preferences.sendKey);
+      if (typeof preferences.sidebarCollapsed === 'boolean' && leftOpen === preferences.sidebarCollapsed) toggleSidebar(!preferences.sidebarCollapsed,false);
+      if (preferences.dismissedMigrationFingerprints) migration?.restoreDismissal(preferences.dismissedMigrationFingerprints);
+    },
     onSectionChange(section){
       providerSettings.update(section === 'models' && settings.isOpen());
       localAi.update(section === 'models' && settings.isOpen());
@@ -16533,6 +17669,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const settingsButton=button('Settings','ac-nav-button cursor-interaction');
   settingsButton.dataset.action='settings';
   settingsButton.setAttribute('aria-haspopup','dialog');
+  const gear = node('i');
+  gear.dataset.lucide = 'settings';
+  settingsButton.prepend(gear);
   sidebar.append(settingsButton);
   const currentProvider=node('p');
   function settingsAction(container,label,action) {
@@ -16563,7 +17702,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const migration = window.AthenaNativeMigration.mount(q('#ast-native-migration-slot'), {
     noticeAnchor: scroller, invoke, failure, mutate: mutateMigration,
     openFiles: () => openSettings('files'), openModels: () => settings.open('models'),
-    onDismiss: () => q('#ac-command-palette-trigger').focus(),
+    onSaveDismissal: hash => settings.rememberDismissal(hash),
+    getDismissals: () => settings.getState().dismissedMigrationFingerprints || [],
+    onDismiss: () => composer.focus(),
   });
   const res=q('[data-action="pi-resources"]');
   if (res) res.addEventListener('click',()=>{settings.close(false);openPanel('skills');});
@@ -16581,8 +17722,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
 
   function syncOverlay() {
-    const drawer = leftOpen && root.clientWidth <= 600;
-    const inspectorOverlay = !panel.hidden && root.dataset.panelLayout === 'overlay';
+    const drawer = root.dataset.unified !== 'true' && leftOpen && root.clientWidth <= 600;
+    const inspectorOverlay = root.dataset.desktopView !== 'workspace' && !panel.hidden && root.dataset.panelLayout === 'overlay';
     root.dataset.leftDrawer = String(drawer);
     sidebar.inert = !dialog.hidden || inspectorOverlay && !drawer;
     panel.inert = !dialog.hidden || drawer;
@@ -16591,7 +17732,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     scrim.hidden = !drawer && !inspectorOverlay;
   }
 
-  function toggleSidebar(next = !leftOpen) {
+  function toggleSidebar(next = !leftOpen, persist = true) {
     leftOpen = next;
     root.dataset.leftOpen = String(next);
     sidebar.hidden = !next;
@@ -16599,11 +17740,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     leftToggle.setAttribute('aria-expanded', String(next));
     layout.refresh();
     syncOverlay();
+    if (persist) settings.setSidebarCollapsed(!next);
   }
 
   function openPanel(tab = panelTab, from = document.activeElement) {
     if (from && !panel.contains(from) && root.clientWidth <= 600) toggleSidebar(false);
+    if (workArea.querySelector('[data-athena-slot="workspace-center"]')) showWorkArea(false);
     panelTab = tab;
+    root.dataset.chatPanel = ({results:'artifacts',flow:'workflow',team:'agents'})[tab] || tab;
     panel.hidden = false;
     root.dataset.panelOpen = 'true';
     panelToggle.setAttribute('aria-expanded', 'true');
@@ -16617,6 +17761,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     q('#ac-inspector-team-slot').hidden = tab !== 'team';
     q('#ac-inspector-tools-slot').hidden = tab !== 'tools';
     q('#ac-workbench-slot').hidden = !workbench;
+    placeTeam();
+    updateHeader(latest());
+    renderNavigation();
     team.syncInspectorTabs(workbench ? 'workbench' : tab === 'browser' ? 'surface' : tab === 'skills' ? 'tools' : tab, tab === 'results' ? 'artifacts' : 'workflow');
     renderWorkbench(latest());
     layout.refresh();
@@ -16632,11 +17779,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     papersButton.hidden = true;
     if (panelTab === 'browser') { browser.hide(); panelTab = browserReturnTab; }
     panel.hidden = true;
+    root.dataset.chatPanel = 'none';
     root.dataset.panelOpen = 'false';
     panelToggle.setAttribute('aria-expanded', 'false');
     panelToggle.setAttribute('aria-pressed', 'false');
     panelToggle.setAttribute('aria-label', 'Open side view');
     panelToggle.dataset.morphTooltip = 'Open side view';
+    placeTeam();
+    updateHeader(latest());
+    renderNavigation();
     team.setExpanded(false);
     syncExtensions();
     layout.refresh();
@@ -16665,10 +17816,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     input.maxLength = 120;
     const label = node('label', creatingProject ? 'Project name' : 'Conversation name', 'ac-field-label');
     label.htmlFor = input.id;
-    openEditor(creatingProject ? 'New project' : 'New conversation', [label, input], 'Create', async () => {
+    const projectOptions = creatingProject ? window.AthenaNativeWorkspaceBridge?.projectOptions?.(snapshot) : null;
+    const fields = projectOptions ? [label, input, projectOptions.node] : [label, input];
+    openEditor(creatingProject ? 'New project' : 'New conversation', fields, 'Create', async () => {
       const name = input.value.trim();
       if (!name) return false;
-      return changeSelection(command, creatingProject ? { name } : { projectId: project.id, name });
+      return changeSelection(command, creatingProject ? { name, ...projectOptions?.values() } : { projectId: project.id, name });
     });
   }
 
@@ -16700,8 +17853,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     primary.onclick = submit;
     input?.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && !primary.disabled) { event.preventDefault(); void submit(event); } });
     dialog.hidden = false;
+    if (editorDialog && !editorDialog.open) editorDialog.showModal?.();
     syncOverlay();
-    input?.focus();
+    (input || editorDialog || primary).focus();
   }
 
   function openMeasurementSchedules(edition) {
@@ -16954,6 +18108,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   function closeDialog() {
     if (changing) return;
     disposeLiterature();
+    editorDialog?.close?.();
     dialog.hidden = true;
     syncOverlay();
     if (dialogOpener?.isConnected && dialogOpener.getClientRects().length) dialogOpener.focus();
@@ -16965,18 +18120,22 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const busy = isBlocked();
     const signature = JSON.stringify([snapshot?.projects, snapshot?.sessions, project?.id, binding?.sessionId, busy]);
     q('[data-action="new-project"]').disabled = busy || !capabilities().projects;
-    q('[data-action="new-research"]').disabled = busy || !project || !capabilities().sessions;
-    remindersButton.hidden = capabilities().reminderManagement !== true;
+    newChat.disabled = busy || !capabilities().sessions;
+    remindersButton.hidden = panel.hidden || panelTab !== 'tools' || capabilities().reminderManagement !== true;
     remindersButton.disabled = busy || !project;
     papersButton.hidden = capabilities().paperDiscovery !== true || panel.hidden || panelTab !== 'results';
     papersButton.disabled = busy || !project;
-    browserButton.hidden = capabilities().system_web_links !== true;
+    browserButton.hidden = panel.hidden || panelTab !== 'tools' || capabilities().system_web_links !== true;
     browserButton.disabled = busy || !project;
+    for (const control of [q('[data-action="new-research"]'), browserButton, remindersButton]) {
+      control.title = control.disabled ? (busy ? 'Wait for the current operation to finish.' : !project ? 'Create or open a project first.' : 'Unavailable in this workspace.') : '';
+    }
     if (signature === navSignature) return;
     navSignature = signature;
     const focused = document.activeElement?.dataset;
     list.replaceChildren();
-    if (!snapshot?.projects.length) list.append(node('p', snapshot ? 'No projects yet.' : 'Loading projects…', 'ac-project-empty'));
+    recent.replaceChildren();
+    if (!snapshot?.projects.length) list.append(node('p', snapshot ? 'No projects yet. Create one to use conversations, browser and reminders.' : 'Loading projects…', 'ac-project-empty'));
     for (const item of snapshot?.projects || []) {
       const group = node('div', '', 'ac-live-project');
       const current = item.id === project?.id;
@@ -16997,20 +18156,91 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           select.title = session.name;
           if (selected) select.setAttribute('aria-current', 'page');
           select.disabled = busy || !capabilities().sessions;
-          threads.append(select);
+          const row = node('div','','ac-recent-row');
+          row.append(select);
+          if (selected && !binding?.archive) {
+            const rename = navigationButton('Rename conversation','pencil', () => {
+              if (binding?.sessionId !== session.id) return;
+              const input = node('input','','ac-select'); input.value=session.name; input.maxLength=120;
+              input.setAttribute('aria-label','Conversation name');
+              openEditor('Rename conversation',[input],'Save', () => changeSelection('rename_session',{projectId:project.id,sessionId:session.id,name:input.value.trim()}));
+              input.select();
+            });
+            rename.title='Rename conversation'; rename.setAttribute('aria-label',rename.title);
+            rename.disabled = busy;
+            row.append(rename);
+          }
+          threads.append(row);
         }
-        group.append(threads);
+        recent.append(threads);
       }
       list.append(group);
     }
     if (!busy && focused?.selectProject) list.querySelector('[data-select-project="' + CSS.escape(focused.selectProject) + '"]')?.focus({ preventScroll: true });
-    if (!busy && focused?.selectSession) list.querySelector('[data-select-session="' + CSS.escape(focused.selectSession) + '"]')?.focus({ preventScroll: true });
+    if (!snapshot?.sessions?.length) recent.append(node('p','No conversations yet','ac-project-empty'));
+    if (!busy && focused?.selectSession) recent.querySelector('[data-select-session="' + CSS.escape(focused.selectSession) + '"]')?.focus({ preventScroll: true });
   }
 
+  function updateHeader(state) {
+    const tabs = {results:state.artifacts.length,flow:state.runs?.length,team:state.tasks.some(t => t.delegated) || teamMode === 'team'};
+    for (const btn of panelActions.children) {
+      const tab = btn.dataset.chatTarget, selected = !panel.hidden && panelTab === tab;
+      btn.hidden = !selected && !tabs[tab];
+      btn.setAttribute('aria-pressed',String(selected));
+      btn.dataset.morphTooltip = btn.title;
+    }
+  }
+
+  async function openMcp() {
+    if (!await ensureChat()) return;
+    const scope = binding;
+    let list;
+    try { list = await invoke('chat_mcp_tools',{projectId:scope.projectId,sessionId:scope.sessionId}); }
+    catch (err) { scope.operationError = failure(err); scheduleRender(); return; }
+    if (scope !== binding || !dialog.hidden) return;
+    if (!list.length) {
+      openEditor('MCP tools',[node('p','This project has no approved local MCP tools. Registrations are managed in the Athena CLI.')],'Done',async()=>true);
+      return;
+    }
+    const picker = node('select','','ac-select'), args = node('textarea','','ac-select');
+    picker.setAttribute('aria-label','Approved MCP tool'); args.setAttribute('aria-label','Tool arguments (JSON)');
+    list.forEach((entry,i) => picker.append(new Option(entry.serverId + ' / ' + entry.tool,String(i))));
+    const schema = node('details'); schema.append(node('summary','Accepted arguments'),node('pre'));
+    const description = node('p');
+    const select = () => { const entry = list[Number(picker.value)]; description.textContent = entry.endpoint;
+      schema.lastChild.textContent = JSON.stringify(entry.inputSchema,null,2); args.value = '{}'; };
+    picker.onchange = select; select();
+    openEditor('Run an MCP tool',[picker,description,schema,args],'Review call', async () => {
+      if (scope !== binding) return false;
+      try {
+        const entry = list[Number(picker.value)], parameters = JSON.parse(args.value);
+        await invoke('chat_mcp_call',{projectId:scope.projectId,sessionId:scope.sessionId,
+          request:{serverId:entry.serverId,registrationSha256:entry.registrationSha256,tool:entry.tool,arguments:parameters}});
+        if (binding === scope) await replay(scope);
+        return true;
+      } catch (err) { workspaceError = failure(err); return false; }
+    },true,true);
+  }
+
+  const chatControls = window.AthenaNativeChatControls.mount(root,{
+    button,node,attach:attachButton,removeAttachment,limits:runLimits,
+    tools:()=>openPanel('tools'),mcp:openMcp,onSettings:()=>openSettings('models'),onRefresh:loadModels,
+    onChoose(value) { modelSelect.value=value; modelSelect.dispatchEvent(new Event('change')); },
+    async readCatalog() {
+      if (!capabilities().nativeProviderSettings) return {};
+      const [profiles, adapters] = await Promise.all([
+        invoke('list_provider_profiles').catch(()=>[]),
+        invoke('provider_catalog').catch(()=>[]),
+      ]);
+      const active = profiles.find(p=>p.id === snapshot?.activeProviderProfileId);
+      const models = await invoke('discover_provider_models',{profileId:active?.id || null,revision:active?.revision || null}).catch(()=>[]);
+      return {profiles,models,adapters};
+    }
+  });
   function renderModels(state) {
     const busy = runActive(state) || isBlocked();
     const options = models.map(model => new Option(model, model));
-    const selected = project?.model || '';
+    const selected = project?.model || pendingModel;
     if (selected && !models.includes(selected)) options.unshift(new Option(selected + ' (unavailable)', selected, false, true));
     const provider = snapshot?.providerId || 'ollama';
     const local = provider === 'ollama';
@@ -17028,8 +18258,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       modelSelect.dataset.signature = signature;
     }
     modelSelect.value = selected;
-    modelSelect.disabled = busy || !project || !models.length || !capabilities().modelSelection;
+    modelSelect.disabled = busy || !models.length || !capabilities().modelSelection;
     refreshModels.disabled = listing || !capabilities().modelSelection;
+    chatControls.update({selected,models,provider,activeId:snapshot?.activeProviderProfileId,locked:busy || !capabilities().modelSelection,
+      loading:listing,error:modelsError,canMcp:capabilities().chatMcp === true});
   }
 
   const researchLabels = {
@@ -17160,7 +18392,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     syncExtensions();
     if (binding?.sessionId && surfaceWorkspace) {
       surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
-      if (surfaceWorkspace.isOpen() && panel.hidden) openPanel('results');
+
     }
     if (panel.hidden || panelTab !== 'results') results.hide();
     if (panel.hidden) return;
@@ -17205,6 +18437,36 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           renderWorkbench(latest());
         });
         area.append(select);
+      }
+      const tasks = state.tasks.filter(task => task.runId === run.id);
+      if (tasks.length && window.AthenaWorkflowGraph) {
+        const graph = window.AthenaWorkflowGraph.project({run,tasks:tasks.map(task => ({...task,parentTaskId:task.delegated ? task.parentTaskId : null}))});
+        const graphView = node('div','','ac-chat-graph');
+        const actor = task => botProfile(task.botId)?.name || (task.botId === 'chief' ? 'Chief' : 'Research bot');
+        graphView.innerHTML = window.AthenaWorkflowGraph.render(graph,{taskTitle:task => task.delegated ? actor(task) : task.title});
+        const zoom = graphView.querySelector('[aria-label="Graph zoom"]');
+        zoom?.remove();
+        const detail = node('div','','ac-task-detail');
+        const inspect = task => {
+          const items = [['Agent',actor(task)],['Model',task.model || 'Not recorded'],['Status',statusLabel[task.status] || task.status],['Elapsed','Not recorded'],
+            ['Input',task.inputSummary],['Output',task.outputSummary],['Error',task.errorCode]].filter(([,value]) => value);
+          const fields = node('dl');
+          for (const [label,value] of items) fields.append(node('dt',label),node('dd',value));
+          detail.replaceChildren(node('h3',task.title),fields);
+          for (const r of task.editions || []) {
+            const open = button(r.name,'ac-text-button');
+            open.onclick = () => { openPanel('results'); results.openEdition(r); };
+            detail.append(open);
+          }
+        };
+        graphView.addEventListener('click', event => {
+          const selected = event.target.closest('[data-awv-task]');
+          const task = tasks.find(t => t.id === selected?.dataset.awvTask);
+          if (!task) return;
+          for (const b of graphView.querySelectorAll('[data-awv-task]')) b.setAttribute('aria-pressed',String(b === selected));
+          inspect(task);
+        });
+        area.append(graphView,detail);
       }
       const rounds = node('ol', '', 'ac-native-rounds');
       for (const round of run.rounds) {
@@ -17256,7 +18518,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
 
   function scheduleRender() {
-    if (!renderFrame) renderFrame = requestAnimationFrame(() => { renderFrame = 0; render(); });
+    if (!renderFrame) renderFrame = setTimeout(() => { renderFrame = 0; render(); }, 16);
   }
 
   function render() {
@@ -17266,7 +18528,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const target = routeBot();
     const error = workspaceError || binding?.error || binding?.operationError || modelsError || botsError;
     const base = !snapshot ? (connecting ? 'Connecting to the desktop engine…' : 'Desktop engine unavailable')
-      : !project ? 'Create a project to get started.'
+      : !project ? pendingModel ? '' : 'Choose a model to begin.'
         : !session ? 'Start a conversation in this project.'
           : binding.loading ? 'Restoring conversation…'
             : binding.archive ? 'Read-only Pi archive'
@@ -17283,11 +18545,17 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
                       : !models.includes(project.model) ? 'The project model is unavailable.'
                         : 'Local desktop engine';
     const set = (element, content) => { if (element.textContent !== content) element.textContent = content; };
-    set(q('#ac-thread-title'), session?.name || 'Research workspace');
-    set(q('.ac-header-title > span'), project?.name || 'Research workspace');
+    root.dataset.chatEmpty = String(!state.messages.length && !binding?.archive && !active && !binding?.loading);
+    set(q('#ac-thread-title'), session?.name || 'New conversation');
+    set(q('.ac-header-title > span'), project?.name || '');
     set(projectCaption, project?.name || 'No project selected');
-    set(sessionStatus, base);
+    const quiet = !active && !binding?.error && !binding?.archive && ['Local desktop engine','','Start a conversation in this project.'].includes(base);
+    set(sessionStatus, quiet ? '' : base);
+    sessionStatus.hidden = quiet;
+    projectCaption.parentElement.hidden = !project;
+    updateHeader(state);
     emptyMessage.hidden = !!(state.messages.length || binding?.archive?.entries.length || active || binding?.loading);
+    emptyMessage.hidden ||= root.dataset.chatEmpty === 'true' && !binding?.error;
     set(emptyMessage, session ? binding.error ? 'Conversation history unavailable.' : binding.archive ? 'This archive branch has no public messages.' : 'No messages yet.' : !snapshot ? base : project ? 'Start a conversation to begin.' : 'Create your first project.');
     set(issueText, error || '');
     retry.hidden = !!snapshot && !binding?.error && !modelsError && !botsError;
@@ -17346,9 +18614,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       binding.directRestored = true;
       team.selectBot(binding.directBot);
     }
-    attachButton.hidden = capabilities().attachmentImport !== true || !binding || !!binding.archive;
+    attachButton.hidden = capabilities().attachmentImport !== true || !!binding?.archive;
     attachButton.disabled = changing || active;
     const attachment = attachments.get(binding?.sessionId);
+    attachedFile.hidden = !attachment;
+    if (attachment && attachedFile.textContent !== attachment.name) {
+      attachedFile.textContent = attachment.name;
+      attachedFile.title = 'Attached file · ' + attachment.name;
+    }
     attachButton.textContent = attachment ? 'Replace ' + attachment.name : 'Attach file';
     removeAttachment.hidden = !attachment || attachButton.hidden;
     runLimits.hidden = !scopedRouting() || !binding || !!binding.archive;
@@ -17390,6 +18663,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (nextProject?.id !== project?.id || nextSession?.id !== previous?.sessionId) {
       if (literaturePanel) {
         disposeLiterature();
+        editorDialog?.close?.();
         dialog.hidden = true;
         syncOverlay();
       }
@@ -17405,7 +18679,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       team.setMode('single');
       teamMode = 'single';
       teamMembers = [];
-      composer.restoreDraft(nextSession ? drafts.get(nextSession.id) : undefined);
+      if (!creatingFirstChat || previous) composer.restoreDraft(nextSession ? drafts.get(nextSession.id) : undefined);
     }
     snapshot = {
       ...value,
@@ -17414,6 +18688,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     };
     const firstToolModel = !project?.modelTools && !!nextProject?.modelTools;
     project = nextProject;
+    if (snapshot.capabilities?.appearancePreferences) settings.connectDeviceStore({
+      read: () => invoke('load_appearance_preferences'),
+      write: preferences => invoke('save_appearance_preferences', { preferences })
+    });
     refreshWorkspace(snapshot);
     initializeRoster();
     if (firstToolModel && scopedRouting() && binding?.rosterInitialized && !binding.scopeChosen && teamMembers.length) teamMode='team';
@@ -17548,6 +18826,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (request !== modelRequest) return;
       if (!Array.isArray(values) || !values.every(id)) throw new Error('The desktop engine returned an invalid model list.');
       models = [...new Set(values)];
+      if (!project && !models.includes(pendingModel)) pendingModel = snapshot?.providerId === 'ollama' && models.length === 1 ? models[0] : '';
     } catch (error) {
       if (request !== modelRequest) return;
       models = [];
@@ -17703,7 +18982,23 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
   }
 
+  async function ensureChat(name = 'New conversation', create = false) {
+    if (isBlocked() || creatingFirstChat) return false;
+    if (binding && !create) return true;
+    const model = pendingModel;
+    creatingFirstChat = !binding;
+    try {
+      if (!project && !await changeSelection('create_project', {name:'Personal research'})) return false;
+      if ((!binding || create) && !await changeSelection('create_session',{projectId:project.id,name})) return false;
+      if (!project.model && model && models.includes(model) &&
+          !await changeSelection('select_model',{projectId:project.id,model})) return false;
+      if (binding?.loading) await replay(binding);
+      return Boolean(binding && !binding.error);
+    } finally { creatingFirstChat = false; }
+  }
+
   async function send(value, {workspaceTab = false} = {}) {
+    if (!binding && (!value.trim() || !canSend(value) || !await ensureChat(Array.from(value.replace(/[\s\p{Cc}]+/gu,' ').trim()).slice(0,60).join('') || 'New conversation'))) return;
     const scope = binding;
     if (!scope || !canSend(value) || isBlocked() || runActive(latest()) || !value.trim()) return;
     if (capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
@@ -17869,6 +19164,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
 
   modelSelect.addEventListener('change', () => {
+    if (!project && models.includes(modelSelect.value)) { pendingModel = modelSelect.value; scheduleRender(); return; }
     if (project && models.includes(modelSelect.value) && !runActive(latest()))
       void changeSelection('select_model', { projectId: project.id, model: modelSelect.value });
   });
@@ -17896,8 +19192,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       q(leftOpen ? '#ac-sidebar-collapse' : '#ac-left-toggle').focus();
     } else if (action === 'toggle-panel') {
       if (panel.hidden) openPanel(panelTab, control); else closePanel();
-    } else if (action === 'new-project' || action === 'new-research') {
-      showDialog(action === 'new-project' ? 'project' : 'session');
+    } else if (action === 'new-research') {
+      const previous = binding;
+      if (await ensureChat('New conversation',true) || binding && previous !== binding) { showWorkArea(false); composer.focus(); }
+    } else if (action === 'new-project') {
+      showDialog('project');
     } else if (action === 'reminders') {
       openReminders();
     } else if (action === 'paper-discovery') {
@@ -17931,7 +19230,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   });
   window.addEventListener('resize', syncOverlay);
   window.addEventListener('focus', () => { if (binding) void replay(binding); });
-  toggleSidebar(leftOpen);
+  root.dataset.chatPanel = 'none';
+  showWorkArea(false);
+  toggleSidebar(leftOpen,false);
   icons();
   render();
   window.AthenaApp = Object.freeze({

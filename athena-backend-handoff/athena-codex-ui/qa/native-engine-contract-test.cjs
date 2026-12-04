@@ -95,6 +95,9 @@ test('Native Engine M1 projector streams single-agent text deltas and keeps miss
   assert.equal(state.messages[1].speakerBotId, 'chief');
   assert.equal(state.messages[1].partial, true);
   assert.equal(state.messages[1].text, 'Cutoff frequency ');
+  assert.equal(state.timeline[1].kind, 'message');
+  assert.equal(state.timeline[1].status, 'streaming');
+  assert.equal(state.timeline[1].timestamp, null);
   assert.equal(state.run.usage.inputTokens, null);
   assert.equal(state.run.usage.outputTokens, null);
 
@@ -115,6 +118,10 @@ test('Native Engine M1 projector streams single-agent text deltas and keeps miss
   assert.equal(state.tasks[0].id, 'run-m1-001');
   assert.equal(state.tasks[0].botId, 'chief');
   assert.equal(state.artifacts.length, 0);
+  assert.equal(state.tasks[0].model, 'gpt-5-mini');
+  assert.deepEqual(Array.from(state.timeline, entry => [entry.seq, entry.kind, entry.status]), [
+    [1, 'message', 'complete'], [3, 'message', 'complete'], [6, 'task-completion', 'succeeded']
+  ]);
 });
 
 test('Native Engine M1 projector correlates tool receipts by (run_id, round, id) without fabricating artifacts', () => {
@@ -184,6 +191,9 @@ test('Native Engine M1 projector preserves partial text and tool traces on faile
     assert.equal(state.run.botStatus, terminal.expectedBot);
     assert.equal(state.messages[1].text, 'Partial output before stop.');
     assert.equal(state.messages[1].partial, true);
+    assert.equal(state.timeline.find(entry => entry.message?.role === 'assistant').status, 'partial');
+    assert.equal(state.timeline.at(-1).kind, terminal.expectedStatus === 'failed' ? 'error' : 'task-completion');
+    assert.equal(state.timeline.at(-1).status, terminal.expectedStatus);
     assert.equal(state.tools[0].status, 'failed');
     assert.equal(state.tools[0].errorCode, 'invalid_input');
   }
@@ -331,6 +341,25 @@ test('Native Team attributes exact child receipts and keeps missing outcomes unk
   assert.equal(state.tools[0].members[1].state, 'unreported');
   assert.equal(state.tools[0].members[1].text, null);
   assert.equal(state.artifacts.length, 0);
+  assert.deepEqual(Array.from(state.tasks.slice(1), task => [task.id, task.parentTaskId, task.workerRunId, task.status, task.dependencies.length]), [
+    ['child-task-0', 'run-m1-001', 'child-run-0', 'succeeded', 0],
+    ['child-task-1', 'run-m1-001', 'child-run-1', 'unreported', 0]
+  ]);
+  assert.deepEqual(Array.from(state.timeline, entry => [entry.seq, entry.kind, entry.status]), [
+    [1, 'message', 'complete'],
+    [3, 'tool-invocation', 'running'],
+    [3, 'agent-delegation', 'delegated'],
+    [3, 'agent-delegation', 'delegated'],
+    [4, 'tool-result', 'succeeded'],
+    [4, 'agent-status', 'succeeded'],
+    [4, 'message', 'complete'],
+    [5, 'agent-status', 'unreported'],
+    [5, 'task-completion', 'interrupted']
+  ]);
+  const result = state.timeline.find(entry => entry.message?.role === 'assistant');
+  assert.equal(result.botId, 'worker-a');
+  assert.equal(result.workerRunId, 'child-run-0');
+  assert.equal(result.message.text, 'Public result.');
 });
 
 test('Native streamed Markdown renders unfinished math and excludes external media', () => {
@@ -825,9 +854,14 @@ test('research task lifecycle binds producer identities, revisions and project p
   assert.equal(state.messages.length,1);
   assert.equal(state.teamResults.length,0);
   assert.equal(state.artifacts.length,1);
+  const published = state.timeline.filter(entry => entry.kind === 'artifact');
+  assert.deepEqual(Array.from(published, entry => [entry.seq, entry.runId, entry.taskId, entry.botId, entry.workerRunId]), [
+    [5, 'run-m1-001', 'analysis-task', 'analyst', 'analysis-run']
+  ]);
   const replayed = projector();
   journal.forEach(event => replayed.apply(event));
   assert.deepEqual(JSON.parse(JSON.stringify(replayed.getState().tasks)),JSON.parse(JSON.stringify(state.tasks)));
+  assert.deepEqual(JSON.parse(JSON.stringify(replayed.getState().timeline)),JSON.parse(JSON.stringify(state.timeline)));
 
   const bad = projector();
   let seq = 0;
@@ -931,4 +965,18 @@ test('reopened native manuscript journal projects each actual producer, dependen
   assert.ok(revision.dependencies.includes(review.id));
   assert.equal(tasks.at(-1).editorialStatus,'rejected');
   assert.equal(review.editorialStatus,'rejected');
+});
+
+test('failed MCP calls expose the audit pinned to the same project, session and run', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const start = makeEvent(1,'run.started',{message:'Run a local MCP tool'});
+  const projector = win.AthenaEngineAdapter.createNativeV1Projector({projectId:'project',sessionId:start.session_id});
+  projector.apply(start);
+  const audit = {project:'project',session:start.session_id,run:start.run_id,name:'mcp-call-' + start.run_id + '.json',
+    version:1,sha256:'a'.repeat(64),size:128,media_type:'application/json'};
+  projector.apply(makeEvent(2,'run.failed',{code:'outcome_unknown',workflowReceipt:{editions:[audit,
+    {...audit,session:'another-session'},{...audit,name:'record.json'}]}}));
+  assert.equal(projector.getState().artifacts.length,1);
+  assert.equal(projector.getState().artifacts[0].receipt.name,audit.name);
 });

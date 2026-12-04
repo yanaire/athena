@@ -13,12 +13,12 @@ NATIVE_SCRIPTS = [
     "vendor/lucide.min.js", "ui/activity-labels.js", "ui/markdown.js",
     "ui/engine-adapter.js", "ui/pi-activity.js", "motion/composer.js",
     "motion/controls.js", "ui/pi-session-view.js", "ui/conversation-stream.js",
-    "ui/resize.js", "ui/settings.js", "ui/research-team.js", "ui/command-palette.js", "ui/surfaces.js",
+    "ui/workflow-graph.js", "ui/resize.js", "ui/settings.js", "ui/research-team.js", "ui/command-palette.js", "ui/surfaces.js",
     "ui/surfaces-contract.js", "ui/mcp-app-host.js", "ui/surface-renderer.js", "ui/engineering-renderers.js", "ui/surface-csv-viewer.js", "ui/surface-signal-viewer.js", "ui/surface-nifti-viewer.js", "ui/surface-workspace.js", "ui/surface-sdk.js", "ui/surface-notebook.js", "ui/workspace-shell.js",
     "ui/native-optimize.js", "ui/native-analysis.js", "ui/native-engineering.js", "ui/native-knowledge.js", "ui/native-research-actions.js", "ui/native-results.js", "ui/native-browser.js", "ui/native-measurements.js",
     "ui/native-literature-evidence.js", "ui/native-notebook.js", "ui/native-plugin-sdk.js", "ui/native-compute.js",
     "ui/native-local-ai.js", "ui/native-engineering-v2.js", "ui/native-research-bundle.js", "ui/native-workspace-state.js", "ui/native-workspace-bridge.js",
-    "ui/extensions.js", "ui/native-extensions.js", "ui/native-provider-settings.js", "ui/native-migration.js", "integrations/native-desktop.js",
+    "ui/extensions.js", "ui/native-extensions.js", "ui/native-provider-settings.js", "ui/native-migration.js", "ui/native-chat-controls.js", "integrations/native-desktop.js",
 ]
 
 
@@ -114,6 +114,9 @@ def native_plugin_surfaces():
 def build_native(check=False):
     output = ROOT.parents[1] / "src-tauri" / "frontend"
     shared_shell = re.sub(r"<!-- legacy-only -->.*?<!-- /legacy-only -->", "", source("app.html"), flags=re.DOTALL)
+    # Use the WebView's modal focus and accessibility semantics for native editors.
+    shared_shell = re.sub(r'<section class="ac-dialog" role="dialog"([^>]*)>(.*?)</section>',
+                          r'<dialog class="ac-dialog" tabindex="-1"\1>\2</dialog>', shared_shell, flags=re.DOTALL)
     shared_shell = shared_shell.replace("RC filter validation", "Research workspace")
     shared_shell = shared_shell.replace("Biosignal circuits", "").replace("UI preview · sample data", "")
     body = embed_assets(versioned_shell(shared_shell)).replace(

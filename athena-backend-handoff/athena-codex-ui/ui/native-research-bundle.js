@@ -33,7 +33,7 @@
     return metrics;
   }
 
-  function mount(host, { projectId, signal, invoke, openImportedProject }) {
+  function mount(host, { projectId, projectName, signal, invoke, openImportedProject }) {
     const panel = element('details');
     panel.append(element('summary', 'Research bundle'));
     const controls = element('fieldset');
@@ -92,7 +92,7 @@
       if (rows.some(([, e]) => e.artifact.projectId !== p.targetProjectId || !digest(e.artifact.sha256))) {
         throw new Error('Invalid project or digest in bundle preview.');
       }
-      view.replaceChildren(element('p', p.targetProjectId + ' · ' + p.artifactCount + ' artifacts · ' +
+      view.replaceChildren(element('p', (importing ? 'Incoming project' : projectName || 'Current project') + ' · ' + p.artifactCount + ' artifacts · ' +
         p.notebookCount + ' notebooks · ' + p.receiptCount + ' receipts · ' + p.totalBytes + ' embedded bytes'));
       if (importing) view.append(element('p', 'Bundle SHA-256 ' + p.bundleSha256));
       for (const [name, value] of Object.entries(p.expectedMetrics)) {

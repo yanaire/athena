@@ -1,5 +1,6 @@
 use athena_core::desktop::{
-    EngineKind, LiveEvent, NativeCapabilities, ReplayPage, Snapshot, Started,
+    AppearancePreferences, EngineKind, LiveEvent, NativeCapabilities, ProjectTemplate, ReplayPage,
+    Snapshot, Started,
 };
 use athena_core::{EngineError, Event};
 use athena_providers::ConfiguredProvider;
@@ -30,6 +31,7 @@ pub(crate) mod autonomous;
 pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
+pub(crate) mod chat_mcp;
 pub(crate) mod compute;
 pub(crate) mod engineering;
 pub(crate) mod engineering_v2;
@@ -81,6 +83,7 @@ pub struct NativeHost {
     launcher: Result<ConfiguredProvider>,
     launcher_id: String,
     provider_edit: Mutex<()>,
+    chat_mcp_approval: tokio::sync::Mutex<()>,
     notebook_kernels: notebook::ProjectKernels,
     activity: Mutex<Activity>,
     drained: Notify,
@@ -163,6 +166,7 @@ fn native_snapshot(
     provider_id: String,
     active_provider_profile_id: Option<String>,
     provider_ready: bool,
+    managed_storage_path: String,
 ) -> Snapshot {
     let research_ready =
         provider_ready && research_api::workflow::supports_research_receipts(&provider_id);
@@ -176,9 +180,11 @@ fn native_snapshot(
         engine_kind: EngineKind::Native,
         provider_id,
         active_provider_profile_id,
+        managed_storage_path,
         selection,
         capabilities: NativeCapabilities {
             workspace_shell: true,
+            appearance_preferences: true,
             plugin_execution: cfg!(target_os = "linux"),
             scoped_routing: true,
             engineering_runs: true,
@@ -199,6 +205,7 @@ fn native_snapshot(
             streaming: true,
             replay: true,
             cancellation: true,
+            chat_mcp: true,
             descriptive_stats: tool_model_ready,
             scheduled_reminders: true,
             reminder_management: true,
@@ -255,6 +262,7 @@ impl NativeHost {
             launcher,
             launcher_id,
             provider_edit: Mutex::default(),
+            chat_mcp_approval: tokio::sync::Mutex::default(),
             notebook_kernels: notebook::ProjectKernels::default(),
             windows_storage_helper: helper.clone(),
             store: DesktopStore::open(path, helper)?,
@@ -278,7 +286,16 @@ impl NativeHost {
                 project.reasoning_level = None;
             }
         }
-        Ok(native_snapshot(selection, provider_id, profile_id, ready))
+        Ok(native_snapshot(
+            selection,
+            provider_id,
+            profile_id,
+            ready,
+            self.store
+                .storage_directory()
+                .to_string_lossy()
+                .into_owned(),
+        ))
     }
 
     fn change_selection(
@@ -797,8 +814,36 @@ pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
 }
 
 #[tauri::command]
-pub async fn native_create_project(app: AppHandle, name: String) -> Result<Snapshot> {
-    host(&app)?.change_selection(|store| store.create_project(&Uuid::new_v4().to_string(), &name))
+pub async fn native_create_project(
+    app: AppHandle,
+    name: String,
+    description: Option<String>,
+    template: Option<ProjectTemplate>,
+) -> Result<Snapshot> {
+    let starter_session = template.map(|ProjectTemplate::Research| Uuid::new_v4().to_string());
+    host(&app)?.change_selection(|store| {
+        store.create_project_with_setup(
+            &Uuid::new_v4().to_string(),
+            &name,
+            description.as_deref(),
+            starter_session.as_deref().map(|id| (id, "Research notes")),
+        )
+    })
+}
+
+#[tauri::command]
+pub async fn native_load_appearance_preferences(
+    app: AppHandle,
+) -> Result<Option<AppearancePreferences>> {
+    host(&app)?.store.appearance_preferences()
+}
+
+#[tauri::command]
+pub async fn native_save_appearance_preferences(
+    app: AppHandle,
+    preferences: AppearancePreferences,
+) -> Result<()> {
+    host(&app)?.store.save_appearance_preferences(&preferences)
 }
 
 #[tauri::command]
@@ -824,6 +869,17 @@ pub async fn native_select_session(
     session_id: String,
 ) -> Result<Snapshot> {
     host(&app)?.change_selection(|store| store.select_session(&project_id, &session_id))
+}
+
+#[tauri::command]
+pub async fn native_rename_session(
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    name: String,
+) -> Result<Snapshot> {
+    let owner = host(&app)?;
+    owner.snapshot(owner.store.rename_session(&project_id, &session_id, &name)?)
 }
 
 #[tauri::command]

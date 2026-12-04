@@ -118,11 +118,37 @@
       const id = resource.notebookRef.notebookId;
       const edition = await open(id, tabSignal);
       const kernel = { executeCell, publishArtifact, interrupt: req => interrupt(id, req.signal),
-        restart: req => restart(id, req.signal), restore: (req, version) => history(id, { pin: req.pin, version }, req.signal) };
+        restart: req => restart(id, req.signal), restore: (req, version) => history(id, { pin: req.pin, version }, req.signal),
+        async saveCell(req, source) {
+          if (req.projectId !== projectId || req.notebookId !== id) throw new Error('Foreign notebook edit.');
+          checkPin(req.pin, id);
+          const { pin, cellId, cellVersion, signal } = req;
+          return checkEdition(await call('save_cell', { notebookId: id, cell: { pin, cellId, cellVersion, source } }, signal), id);
+        },
+        async addCell(req, kind) {
+          if (req.projectId !== projectId || req.notebookId !== id) throw new Error('Foreign notebook edit.');
+          checkPin(req.pin, id);
+          return checkEdition(await call('add_cell', { notebookId: id, pin: req.pin, kind }, req.signal), id);
+        }
+      };
       const bar = document.createElement('div'), body = document.createElement('div');
-      const status = document.createElement('pre');
+      host.classList.add('ac-notebook');
+      const kernelMenu = document.createElement('details'), more = document.createElement('details');
+      function disclosure(details, label) {
+        const title = document.createElement('summary');
+        title.textContent = label;
+        title.title = label;
+        details.className = 'ac-notebook-menu';
+        details.append(title);
+        return title;
+      }
+      const kernelTitle = disclosure(kernelMenu, 'Select kernel');
+      const toolsTitle = disclosure(more, 'Notebook tools');
+      const pop = document.createElement('div'), tools = document.createElement('div');
+      kernelMenu.append(pop); more.append(tools);
+      const status = document.createElement('output');
       status.setAttribute('role', 'status');
-      function action(label, fn) {
+      function action(label, fn, parent = tools) {
         const b = document.createElement('button');
         b.type = 'button';
         b.textContent = label;
@@ -133,34 +159,41 @@
           catch (err) { if (active(tabSignal)) status.textContent = err?.message || String(err); }
           finally { b.disabled = false; }
         };
-        bar.append(b);
+        parent.append(b);
       }
       const choices = document.createElement('select');
       choices.setAttribute('aria-label', 'Local Python interpreter');
-      action('Find kernels', async () => {
+      async function discover() {
         const found = await kernels(tabSignal);
         choices.replaceChildren();
         for (const k of found.filter(k => k.trustBoundary === 'local_host_python')) {
           const opt = document.createElement('option');
           opt.value = k.kernelId;
           opt.textContent = k.executablePath;
+          opt.title = k.executablePath;
           choices.append(opt);
         }
         status.textContent = choices.children.length ? '' : 'No local Python interpreter available.';
-      });
-      bar.append(choices);
+      }
+      action('Find kernels', discover, pop);
+      pop.append(choices);
       action('Start local Python', async () => {
         if (!choices.value) throw new Error('Find and select a local Python interpreter.');
         const env = await start(id, { kernelId: choices.value, trustBoundary: 'local_host_python',
           approveLocalHost: true, seed: 1729 }, tabSignal);
+        kernelTitle.textContent = 'Python ' + env.python_version;
+        kernelTitle.dataset.ready = 'true';
+        kernelMenu.open = false;
         status.textContent = 'Python ' + env.python_version + ' started.';
-      });
+      }, pop);
       action('Variables', async () => {
         const items = await variables(id, tabSignal);
         status.textContent = items.map(v => v.name + ' · ' + v.type_name + ' · ' + v.summary).join('\n') || 'No variables.';
       });
       action('Shut down kernel', async () => {
         await shutdown(id, tabSignal);
+        kernelTitle.textContent = 'Select kernel';
+        delete kernelTitle.dataset.ready;
         status.textContent = 'Kernel shut down.';
       });
       const datasetChoices = document.createElement('select');
@@ -182,7 +215,7 @@
         }
         status.textContent = datasets.length ? '' : 'No registered datasets in this project.';
       });
-      bar.append(datasetChoices);
+      tools.append(datasetChoices);
       action('Attach dataset', async () => {
         const entry = datasets[datasetChoices.value];
         if (!entry) throw new Error('Find and select a registered dataset edition.');
@@ -207,7 +240,7 @@
         try { openTab(await importIpynb(file, undefined, tabSignal)); }
         catch (err) { if (active(tabSignal)) status.textContent = err?.message || String(err); }
       };
-      bar.append(picker);
+      tools.append(picker);
       action('Import .ipynb', () => picker.click());
       action('Export .ipynb', async () => {
         const file = await exportIpynb(id, tabSignal);
@@ -217,8 +250,19 @@
         link.href = url;
         try { link.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 0); }
       });
-      host.replaceChildren(bar, status, body);
+      bar.className = 'ac-kernel-tools';
+      bar.append(kernelMenu, more);
+      status.className = 'ac-kernel-status';
+      const heading = document.createElement('h1');
+      heading.className = 'ac-notebook-heading';
+      heading.textContent = context.tab?.title || resource.title || 'Notebook';
+      host.replaceChildren(bar, status, heading, body);
       const surface = window.AthenaNotebookSurface.mount(body, { ...context, getProjectId, resource: { ...edition, kernel } });
+      const toolbar = body.querySelector('.ac-cell-toolbar');
+      if (toolbar) bar.prepend(toolbar);
+      const historyTools = body.querySelector('.ac-notebook-history');
+      if (historyTools) tools.append(historyTools);
+      toolsTitle.setAttribute('aria-label', 'Notebook tools');
       return { ...surface, destroy() { surface.destroy(); host.replaceChildren(); } };
     }
     return Object.freeze({ create, open, list, importIpynb, exportIpynb, openTab, mount,

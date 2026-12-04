@@ -95,7 +95,7 @@
 
   function freshLayout(projectId) {
     const group = () => ({ tabIds: [], activeTabId: null });
-    const panel = (slot, sizeRatio) => ({ panelId: panels[slot], slot, collapsed: slot === 'execution', sizeRatio, dockGroup: null });
+    const panel = (slot, sizeRatio) => ({ panelId: panels[slot], slot, collapsed: slot !== 'explorer', sizeRatio, dockGroup: null });
     return {
       workspace: { projectId, workspaceId: 'main', schemaVersion: 1 }, activity: 'Datasets', tabs: [],
       split: 'single', activeGroup: 'primary', groups: { primary: group(), secondary: group() }, dockedChatId: null,
@@ -178,7 +178,7 @@
     const details = element('div', 'inspector-context');
     const dock = element('div', 'chat-dock');
     const dockControls = element('div', 'dock-controls');
-    inspector.append(details, dockControls, dock);
+    inspector.append(element('header','inspector-heading','Inspector'), details, dockControls, dock);
     const jobs = element('ul', 'job-list');
     execution.append(element('h2', 'panel-heading', 'Execution'), jobs);
     const summary = element('output', 'workspace-summary');
@@ -186,8 +186,10 @@
     status.append(summary, toggles);
 
     let layout, catalog, drag, destroyed = false;
+    const menuLife = new AbortController();
     const views = new Map(), groups = {}, resizeHandles = {};
     const project = () => layout.workspace.projectId;
+    const projectName = () => project() === options.projectId ? options.projectName || 'Project' : 'Project';
     const currentId = () => layout.groups[layout.activeGroup].activeTabId;
     const tab = id => layout.tabs.find(t => t.tabId === id);
     const groupOf = id => groupIds.find(group => layout.groups[group].tabIds.includes(id));
@@ -198,7 +200,15 @@
     function restore(id) {
       try {
         const saved = JSON.parse(storage?.getItem(prefix + id) || 'null');
-        if (validLayout(saved, id)) return saved;
+        if (validLayout(saved, id)) {
+          if (!saved.groups.primary.tabIds.length || !saved.groups.secondary.tabIds.length) {
+            const populated = saved.groups.primary.tabIds.length ? 'primary' : 'secondary';
+            if (populated === 'secondary') [saved.groups.primary,saved.groups.secondary] = [saved.groups.secondary,saved.groups.primary];
+            saved.activeGroup = 'primary';
+            saved.split = 'single';
+          }
+          return saved;
+        }
       } catch { /* Use the project defaults for unavailable storage or invalid data. */ }
       return freshLayout(id);
     }
@@ -423,8 +433,10 @@
     function moveTab(id, group) {
       ensureLive();
       requireThat(tab(id) && groupIds.includes(group), 'Invalid tab destination.');
+      const origin = groupOf(id);
       if (group === 'secondary' && layout.split === 'single') layout.split = 'horizontal';
       place(id, group);
+      if (origin === 'secondary' && group === 'primary' && !layout.groups.secondary.tabIds.length) return setSplit('single');
       commit();
     }
     function openTab(entry, { group } = {}) {
@@ -465,6 +477,7 @@
       layout.tabs.splice(layout.tabs.indexOf(t), 1);
       const view = views.get(id);
       if (view) retire(view);
+      if (layout.split !== 'single' && (!layout.groups.primary.tabIds.length || !layout.groups.secondary.tabIds.length)) { setSplit('single'); return true; }
       const other = layout.activeGroup === 'primary' ? 'secondary' : 'primary';
       if (!currentId() && layout.groups[other].activeTabId) layout.activeGroup = other;
       commit();
@@ -486,21 +499,39 @@
       ensureLive();
       requireThat(tab(id)?.kind === 'conversation', 'Only conversation tabs can dock in the Inspector.');
       if (layout.dockedChatId && layout.dockedChatId !== id) place(layout.dockedChatId, 'primary');
+      const origin = groupOf(id);
       removeFromGroup(id);
       layout.dockedChatId = id;
       layout.panels.inspector.dockGroup = 'chat';
       layout.panels.inspector.collapsed = false;
+      overlay.inspector = true;
+      if (layout.split !== 'single' && origin && !layout.groups[origin].tabIds.length) return setSplit('single');
       if (!currentId() && layout.groups.primary.activeTabId) layout.activeGroup = 'primary';
       commit();
     }
 
+    const compact = {
+      inspector:window.matchMedia?.('(max-width:1150px)'),
+      explorer:window.matchMedia?.('(max-width:760px)')
+    };
+    const overlay = {inspector:false, explorer:false};
+    function panelClosed(slot) {
+      return compact[slot]?.matches ? !overlay[slot] : layout.panels[slot].collapsed;
+    }
+    for (const media of Object.values(compact)) media?.addEventListener('change', () => {
+      overlay.inspector = overlay.explorer = false;
+      renderPanels();
+    }, {signal:menuLife.signal});
     function setPanel(slot, patch) {
       ensureLive();
       requireThat(Object.hasOwn(panels, slot) && fields(patch, ['sizeRatio', 'collapsed']) &&
         (patch.collapsed === undefined || typeof patch.collapsed === 'boolean') &&
         (patch.sizeRatio === undefined || Number.isFinite(patch.sizeRatio)), 'Invalid panel settings.');
       const p = layout.panels[slot];
-      if (patch.collapsed !== undefined) p.collapsed = patch.collapsed;
+      if (patch.collapsed !== undefined) {
+        if (compact[slot]?.matches) overlay[slot] = !patch.collapsed;
+        else p.collapsed = patch.collapsed;
+      }
       if (patch.sizeRatio !== undefined) p.sizeRatio = Math.min(0.9, Math.max(0.1, patch.sizeRatio));
       renderPanels();
       persist();
@@ -510,6 +541,7 @@
       requireThat(Object.hasOwn(activities, activity), 'Unknown explorer context.');
       layout.activity = activity;
       layout.panels.explorer.collapsed = false;
+      overlay.explorer = true;
       commit();
     }
     function setResources(id, entries) {
@@ -526,7 +558,11 @@
       ensureLive();
       requireThat(id === project() && Array.isArray(entries) && entries.every(j => j?.projectId === id &&
         text(j.jobId) && text(j.state)), 'Job status must identify a job in the active project.');
-      jobs.replaceChildren(...entries.map(j => element('li', 'job-status', j.jobId + ' · ' + j.state)));
+      jobs.replaceChildren(...entries.map(job => {
+        const row = element('li', 'job-status', (job.title || 'Engineering run') + ' · ' + job.state);
+        row.dataset.athenaJobId = job.jobId;
+        return row;
+      }));
     }
 
     for (const name of Object.keys(activities)) {
@@ -534,12 +570,56 @@
       control.dataset.athenaActivity = name;
       activityBar.append(control);
     }
-    for (const mode of modes) {
-      const label = { single: 'Single pane', horizontal: 'Split side by side', vertical: 'Split top and bottom' }[mode];
-      const control = button('split', label, () => setSplit(mode));
-      control.dataset.athenaSplit = mode;
-      toolbar.append(control);
+    // One native popover serves the toolbar and every tab's keyboard/context menu.
+    const menu = element('div', 'editor-menu');
+    menu.setAttribute('popover', 'manual');
+    document.addEventListener('pointerdown', event => {
+      if (!menu.contains(event.target) && menu.matches(':popover-open')) menu.hidePopover();
+    }, {capture:true, signal:menuLife.signal});
+    menu.setAttribute('aria-label', 'Editor actions');
+    root.append(menu);
+    function glyph(node, icon, label) {
+      const mark = document.createElement('i');
+      mark.dataset.lucide = icon;
+      mark.setAttribute('aria-hidden', 'true');
+      node.replaceChildren(mark);
+      node.setAttribute('aria-label', label);
+      node.title = label;
+      window.lucide?.createIcons({root: node, attrs: {'aria-hidden':'true'}});
+      return node;
     }
+    function showMenu(trigger, actions) {
+      if (menu.matches(':popover-open')) menu.hidePopover();
+      menu.replaceChildren(...actions);
+      menu.showPopover();
+      const rect = trigger.getBoundingClientRect();
+      menu.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 4)) + 'px';
+      menu.style.top = Math.max(4, Math.min(rect.bottom + 3, window.innerHeight - menu.offsetHeight - 4)) + 'px';
+      menu.querySelector('button:not(:disabled)')?.focus();
+      menu.onkeydown = event => {
+        const items = [...menu.querySelectorAll('button:not(:disabled)')];
+        if (event.key === 'Escape') { menu.hidePopover(); trigger.focus(); }
+        if (['ArrowDown','ArrowUp'].includes(event.key)) {
+          event.preventDefault();
+          items[(items.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+        }
+      };
+      menu.onclick = event => { if (event.target.closest('button')) { menu.hidePopover(); (trigger.isConnected ? trigger : toolbar.querySelector('button'))?.focus(); } };
+    }
+    const splitButton = glyph(button('split-menu', '', () => {
+      showMenu(splitButton, modes.map(mode => {
+        const label = { single: 'Single pane', horizontal: 'Split side by side', vertical: 'Split top and bottom' }[mode];
+        const control = button('split', label, () => setSplit(mode));
+        control.dataset.athenaSplit = mode;
+        control.setAttribute('aria-pressed', String(layout.split === mode));
+        control.disabled = mode !== 'single' && layout.tabs.filter(t => t.tabId !== layout.dockedChatId).length < 2;
+        if (control.disabled) control.title = 'Open a second resource to split the editor.';
+        return control;
+      }));
+    }), 'columns-2', 'Split view');
+    const more = glyph(button('tab-menu', '', () => showTabMenu(currentId(), more)), 'ellipsis', 'Tab actions');
+    for (const trigger of [splitButton,more]) trigger.setAttribute('aria-haspopup','true');
+    toolbar.append(splitButton, more);
 
     for (const group of groupIds) {
       const pane = element('section', 'split-pane'), tabs = element('div', 'tab-list'), body = element('div', 'pane-body');
@@ -566,16 +646,56 @@
       }
       body.addEventListener('focusin', focusPane);
       body.addEventListener('pointerdown', focusPane);
-      const empty = element('p', 'empty-pane', 'Open a resource from the project explorer.');
+      const empty = element('section', 'empty-pane');
+      empty.append(element('h2', 'pane-heading', 'Project workspace'),
+        element('p', 'pane-hint', 'Open a dataset, notebook or result from the project explorer.'));
+      if (options.onImportData) empty.append(button('import-data', 'Import scientific data', options.onImportData));
       body.append(empty);
       pane.append(tabs, body);
       panes.append(pane);
       groups[group] = { pane, tabs, body, empty };
     }
 
+    const divider = element('div','editor-divider');
+    divider.tabIndex = 0;
+    divider.setAttribute('role','separator');
+    divider.setAttribute('aria-label','Resize split editors');
+    divider.setAttribute('aria-valuemin','20');
+    divider.setAttribute('aria-valuemax','80');
+    panes.insertBefore(divider, groups.secondary.pane);
+    function splitRatio(value) {
+      const ratio = Math.round(Math.max(20, Math.min(80, value)));
+      panes.style.setProperty('--editor-first', ratio + 'fr');
+      panes.style.setProperty('--editor-second', (100 - ratio) + 'fr');
+      divider.setAttribute('aria-valuenow', String(ratio));
+    }
+    splitRatio(50);
+    divider.onkeydown = event => {
+      const vertical = layout.split === 'vertical';
+      const delta = vertical ? {ArrowUp:-5, ArrowDown:5} : {ArrowLeft:-5, ArrowRight:5};
+      if (event.key === 'Escape') splitRatio(50);
+      else if (delta[event.key]) splitRatio(Number(divider.getAttribute('aria-valuenow')) + delta[event.key]);
+      else return;
+      event.preventDefault();
+    };
+    divider.onpointerdown = event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      divider.setPointerCapture(event.pointerId);
+    };
+    divider.onpointermove = event => {
+      if (!divider.hasPointerCapture(event.pointerId)) return;
+      const rect = panes.getBoundingClientRect();
+      const value = layout.split === 'vertical' ? (event.clientY - rect.top)/rect.height : (event.clientX - rect.left)/rect.width;
+      splitRatio(100 * value);
+    };
+    divider.ondblclick = () => splitRatio(50);
+
     function renderPanels() {
-      const fraction = slot => layout.panels[slot].collapsed ? 0 : layout.panels[slot].sizeRatio;
+      const fraction = slot => panelClosed(slot) ? 0 : layout.panels[slot].sizeRatio;
       const left = fraction('explorer'), right = fraction('inspector'), bottom = fraction('execution');
+      root.style.setProperty('--explorer-width', left ? 'clamp(180px, ' + Math.round(left * 1200) + 'px, 440px)' : '0px');
+      root.style.setProperty('--inspector-width', right ? 'clamp(260px, ' + Math.round(right * 1333) + 'px, 460px)' : '0px');
       const scale = Math.min(1, 0.9 / (left + right));
       for (const [name, value] of Object.entries({ explorer: left * scale, inspector: right * scale,
         center: 1 - (left + right) * scale, execution: bottom, main: 1 - bottom })) {
@@ -583,19 +703,20 @@
       }
       for (const [slot, panelId] of Object.entries(panels)) {
         const p = layout.panels[slot], node = regions[panelId];
-        node.hidden = p.collapsed;
-        node.dataset.athenaCollapsed = String(p.collapsed);
+        node.hidden = panelClosed(slot);
+        node.dataset.athenaCollapsed = String(node.hidden);
         node.dataset.athenaSizeRatio = String(p.sizeRatio);
         resizeHandles[slot].setAttribute('aria-valuenow', String(Math.round(p.sizeRatio * 100)));
-        toggles.querySelector('[data-athena-panel="' + slot + '"]').setAttribute('aria-expanded', String(!p.collapsed));
+        toggles.querySelector('[data-athena-panel="' + slot + '"]').setAttribute('aria-expanded', String(!node.hidden));
       }
     }
 
     for (const [slot, regionId] of Object.entries(panels)) {
       const toggle = button('toggle-panel', slot[0].toUpperCase() + slot.slice(1), () => {
-        setPanel(slot, { collapsed: !layout.panels[slot].collapsed });
+        setPanel(slot, { collapsed: !panelClosed(slot) });
       });
       toggle.dataset.athenaPanel = slot;
+      glyph(toggle, {explorer:'panel-left',inspector:'panel-right',execution:'panel-bottom'}[slot], toggle.textContent);
       toggles.append(toggle);
       const handle = element('div', 'resize-handle'), vertical = slot === 'execution';
       handle.dataset.athenaPanel = slot;
@@ -648,36 +769,66 @@
       if (s) {
         const coords = [s.range?.join('–'), s.channels?.join(', '), s.slice, s.passage, s.graphNodeId, s.manuscriptSection]
           .filter(value => value != null && value !== '').join(' · ');
-        label = [s.sourceKind.replaceAll('_', ' '), s.artifactId + ' v' + s.artifactVersion, coords].filter(Boolean).join(' · ');
+        const resourceLabel = v?.resource?.notebookRef?.notebookId === s.artifactId ? active.title : s.artifactId;
+        label = [s.sourceKind.replaceAll('_', ' '), resourceLabel + ' v' + s.artifactVersion, coords].filter(Boolean).join(' · ');
       }
       activeTitle.textContent = active?.title || 'Inspector';
       selectionLabel.textContent = label;
+      const breadcrumb = root.closest('#athena-codex')?.querySelector('.ac-workspace-breadcrumb');
+      if (breadcrumb) breadcrumb.textContent = [projectName(),active?.title].filter(Boolean).join('  /  ');
       details.dataset.athenaKind = active?.kind || '';
       const available = v?.hasSlice ? v.hasSlice() : Boolean(s);
       agent.disabled = !available || !options.onSendToAgent;
       tool.disabled = !available || !options.onSendToTool;
+      agent.title = agent.disabled ? (available ? 'No agent is connected here.' : 'Select data in a resource first.') : '';
+      tool.title = tool.disabled ? (available ? 'No compatible tool is connected here.' : 'Select data in a resource first.') : '';
       root.dataset.athenaActiveGroup = layout.activeGroup;
       for (const group of groupIds) groups[group].pane.dataset.athenaActive = String(group === layout.activeGroup);
-      summary.textContent = [project(), layout.tabs.length + (layout.tabs.length === 1 ? ' tab' : ' tabs'),
+      summary.textContent = [projectName(), layout.tabs.length + (layout.tabs.length === 1 ? ' tab' : ' tabs'),
         layout.split === 'single' ? 'Single pane' : layout.split + ' split', label].join(' · ');
     }
     function renderTree() {
       explorer.dataset.athenaActivity = layout.activity;
       tree.dataset.athenaProjectId = project();
+      const all = explorer.dataset.context === 'projects';
+      const oldBranch = tree.querySelector('details');
+      const expanded = new Map([...tree.querySelectorAll('[data-resource-folder]')].map(n => [n.dataset.resourceFolder,n.open]));
       const branch = element('details', 'explorer-branch');
-      branch.open = true;
-      branch.append(element('summary', 'explorer-heading', project() + ' / ' + layout.activity));
+      branch.open = oldBranch?.open ?? true;
+      branch.append(element('summary', 'explorer-heading', all ? projectName() : layout.activity));
       const list = element('ul', 'resource-list');
+      const folders = new Map();
+      function folder(label) {
+        if (!all) return list;
+        if (folders.has(label)) return folders.get(label);
+        const item = element('li','tree-folder'), group = element('details','folder'), children = element('ul','resource-list');
+        group.dataset.resourceFolder = label;
+        group.open = expanded.get(label) ?? ['Notebooks','Datasets'].includes(label);
+        group.append(element('summary','folder-name',label),children);
+        item.append(group); list.append(item); folders.set(label,children);
+        return children;
+      }
       for (const resource of catalog.values()) {
-        if (!activities[layout.activity].includes(resource.kind)) continue;
+        if (!all && !activities[layout.activity].includes(resource.kind)) continue;
         const row = element('li', 'resource-item'), open = button('open-resource', resource.title, () => openTab(resource));
+        const active = tab(currentId());
+        if (active && identity(active) === identity(resource)) open.setAttribute('aria-current','page');
         open.dataset.athenaKind = resource.kind;
         open.dataset.athenaResourceRef = resource.resourceRef;
+        const mark = resource.resourceRef.startsWith('notebook/') ? 'notebook-pen' :
+          ({conversation:'message-square',large_csv:'table-2',dataset:'database',research_flow:'git-branch'})[resource.kind] || 'file-text';
+        const text = resource.viewer ? resource.title + ' properties' : resource.title;
+        glyph(open, mark, text).append(element('span','tree-label',text));
         row.append(open);
-        list.append(row);
+        const type = resource.notebookRef ? 'Notebooks' :
+          ({conversation:'Conversations',mission:'Missions',large_csv:'Datasets',dataset:'Datasets',biomedical_signal:'Datasets',nifti:'Datasets',pdf:'Literature',literature:'Literature',experiment_result:'Experiments',research_flow:'Research flow'})[resource.kind] || 'Artifacts';
+        folder(type).append(row);
       }
+      if (!list.children.length) list.append(element('li', 'empty-explorer', 'No resources in this section.'));
       branch.append(list);
       tree.replaceChildren(branch);
+      if (['Plugins','Engineering','Literature'].includes(explorer.dataset.context) && ![...catalog.values()].some(r => activities[layout.activity].includes(r.kind))) tree.hidden = true;
+      else tree.hidden = false;
     }
     function tabButton(t, action, label, handler) {
       const b = button(action, label, handler);
@@ -695,6 +846,25 @@
       pin.setAttribute('aria-pressed', String(t.pinned));
       return pin;
     }
+    function showTabMenu(id, trigger) {
+      const t = tab(id), group = groupOf(id);
+      if (!t || !group) return;
+      const ids = layout.groups[group].tabIds;
+      const actions = [-1, 1].map(delta => {
+        const index = ids.indexOf(id) + delta;
+        const control = button(delta < 0 ? 'tab-earlier' : 'tab-later', delta < 0 ? 'Move tab earlier' : 'Move tab later', () => {
+          ids.splice(ids.indexOf(id), 1); ids.splice(index, 0, id); commit();
+        });
+        control.disabled = index < 0 || index >= ids.length;
+        return control;
+      });
+      const other = group === 'primary' ? 'secondary' : 'primary';
+      const move = tabButton(t, 'move-tab', 'Move to ' + other, () => moveTab(id, other));
+      move.disabled = ids.length < 2 && !layout.groups[other].tabIds.length;
+      actions.push(move, pinControl(t), closeControl(t));
+      if (t.kind === 'conversation') actions.push(tabButton(t, 'dock-chat', 'Dock', () => dockChat(id)));
+      showMenu(trigger, actions);
+    }
     function renderTabs(group) {
       const g = layout.groups[group], { pane, tabs, empty } = groups[group];
       pane.hidden = layout.split === 'single' && group === 'secondary';
@@ -709,10 +879,19 @@
         select.setAttribute('role', 'tab');
         select.setAttribute('aria-selected', String(id === g.activeTabId));
         select.tabIndex = id === g.activeTabId ? 0 : -1;
-        row.append(select, pinControl(t), closeControl(t));
-        const other = group === 'primary' ? 'secondary' : 'primary';
-        row.append(tabButton(t, 'move-tab', 'Move to ' + other, () => moveTab(id, other)));
-        if (t.kind === 'conversation') row.append(tabButton(t, 'dock-chat', 'Dock', () => dockChat(id)));
+        const textNode = element('span', 'tab-title', t.title);
+        const kindIcon = t.resourceRef.startsWith('notebook/') ? 'notebook-pen' :
+          ({conversation:'message-square',pdf:'file-text',large_csv:'table-2',dataset:'database',research_flow:'git-branch'})[t.kind] || 'file';
+        glyph(select, kindIcon, t.title).append(textNode);
+        const close = closeControl(t);
+        glyph(close, t.pinned ? 'pin' : 'x', close.getAttribute('aria-label'));
+        row.append(select, close);
+        row.oncontextmenu = event => { event.preventDefault(); showTabMenu(id, select); };
+        select.onkeydown = event => {
+          if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+            event.preventDefault(); showTabMenu(id, select);
+          }
+        };
         return row;
       }));
     }
@@ -720,9 +899,11 @@
     function render() {
       root.dataset.athenaProjectId = project();
       root.dataset.athenaSplit = layout.split;
+      divider.hidden = layout.split === 'single';
+      divider.setAttribute('aria-orientation', layout.split === 'vertical' ? 'horizontal' : 'vertical');
       root.dataset.athenaChatDocked = String(layout.dockedChatId !== null);
-      for (const b of activityBar.children) b.setAttribute('aria-pressed', String(b.dataset.athenaActivity === layout.activity));
-      for (const b of toolbar.children) b.setAttribute('aria-pressed', String(b.dataset.athenaSplit === layout.split));
+      for (const b of activityBar.querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.athenaActivity || b.dataset.athenaAction) === (explorer.dataset.context || layout.activity)));
+      more.disabled = !currentId();
       renderTree();
       renderPanels();
       for (const group of groupIds) renderTabs(group);
@@ -755,6 +936,7 @@
       const next = catalogFor(id, entries);
       if (layout) persist();
       drag = null;
+      overlay.inspector = overlay.explorer = false;
       for (const v of [...views.values()]) retire(v);
       layout = restore(id);
       catalog = next;
@@ -764,7 +946,7 @@
     host.replaceChildren(root);
     switchProject(options.projectId);
     return Object.freeze({
-      switchProject, setResources, setJobs, setActivity, openTab, activateTab: activate, closeTab, pinTab, moveTab,
+      switchProject, setResources, setJobs, setActivity, refreshTree: renderTree, openTab, activateTab: activate, closeTab, pinTab, moveTab,
       dockChat, setSplit, setPanel, setSelection,
       sendToAgent: (selection = views.get(currentId())?.selection) => send(options.onSendToAgent, selection),
       sendToTool: (selection = views.get(currentId())?.selection) => send(options.onSendToTool, selection),
@@ -774,6 +956,7 @@
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        menuLife.abort();
         persist();
         for (const v of [...views.values()]) retire(v);
         root.remove();

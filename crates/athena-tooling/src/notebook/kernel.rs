@@ -54,45 +54,170 @@ pub struct PythonEnvironment {
     pub environment: Environment,
 }
 
-/// Probe both the system installation and the first executable python3 on PATH.
+/// Probe the system installation, first executable python3 on PATH, and known Mac installs.
 pub fn discover_python_environments() -> Vec<PythonEnvironment> {
     discover_python_environments_with_cancel(&CancellationToken::new())
 }
 
+fn executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_package_pythons() -> impl Iterator<Item = PathBuf> {
+    [
+        "/opt/homebrew/bin/python3",
+        "/opt/homebrew/bin/python3.12",
+        "/usr/local/bin/python3",
+        "/usr/local/bin/python3.12",
+        "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
+    ]
+    .into_iter()
+    .filter_map(|path| {
+        let path = Path::new(path).canonicalize().ok()?;
+        [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/Cellar",
+            "/usr/local/bin",
+            "/usr/local/Cellar",
+            "/Library/Frameworks/Python.framework",
+        ]
+        .iter()
+        .any(|root| path.starts_with(root))
+        .then_some(path)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn macos_uv_pythons(home: &Path) -> Vec<PathBuf> {
+    if !home.is_absolute() {
+        return Vec::new();
+    }
+    let Ok(home) = home.canonicalize() else {
+        return Vec::new();
+    };
+    let root = home.join(".local/share/uv/python");
+    // Keep the default data tree local to the account even if a directory was redirected.
+    if root.canonicalize().ok().as_ref() != Some(&root) {
+        return Vec::new();
+    }
+    let Ok(entries) = root.read_dir() else {
+        return Vec::new();
+    };
+    let suffix = format!("-macos-{}-none", env::consts::ARCH);
+    let mut installs = entries
+        .take(64)
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let filename = entry.file_name();
+            let name = filename.to_str()?;
+            let version = name.strip_prefix("cpython-3.")?.strip_suffix(&suffix)?;
+            let (minor, patch) = version.split_once('.')?;
+            let minor: u16 = minor.parse().ok()?;
+            let patch: u16 = patch.parse().ok()?;
+            if name != format!("cpython-3.{minor}.{patch}{suffix}")
+                || minor < 11
+                || !entry.file_type().ok()?.is_dir()
+            {
+                return None;
+            }
+            let install = entry.path();
+            let python = install
+                .join(format!("bin/python3.{minor}"))
+                .canonicalize()
+                .ok()?;
+            (python.starts_with(&install) && executable(&python))
+                .then_some(((minor, patch), python))
+        })
+        .collect::<Vec<_>>();
+    installs.sort_unstable_by_key(|(version, _)| std::cmp::Reverse(*version));
+    installs.into_iter().take(8).map(|(_, path)| path).collect()
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn macos_uv_discovery_accepts_only_contained_native_installs() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let root = home.join(".local/share/uv/python");
+    let arch = env::consts::ARCH;
+    let other_arch = if arch == "aarch64" {
+        "x86_64"
+    } else {
+        "aarch64"
+    };
+    let create_install = |name: &str, minor: u16| {
+        let bin = root.join(name).join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let path = bin.join(format!("python3.{minor}"));
+        fs::write(&path, "").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    };
+    let older = create_install(&format!("cpython-3.12.8-macos-{arch}-none"), 12);
+    let newer = create_install(&format!("cpython-3.12.14-macos-{arch}-none"), 12);
+    create_install(&format!("cpython-3.13.1-macos-{other_arch}-none"), 13);
+    create_install(&format!("cpython-3.10.1-macos-{arch}-none"), 10);
+    let escaped = create_install(&format!("cpython-3.15.1-macos-{arch}-none"), 15);
+    fs::remove_file(&escaped).unwrap();
+    symlink("/usr/bin/python3", &escaped).unwrap();
+    symlink(
+        older.parent().unwrap().parent().unwrap(),
+        root.join(format!("cpython-3.16.1-macos-{arch}-none")),
+    )
+    .unwrap();
+    assert_eq!(macos_uv_pythons(&home), [newer, older]);
+
+    let redirected = home.join("redirected");
+    fs::rename(&root, &redirected).unwrap();
+    symlink(&redirected, &root).unwrap();
+    assert!(macos_uv_pythons(&home).is_empty());
+}
+
 fn discover_python_environments_with_cancel(cancel: &CancellationToken) -> Vec<PythonEnvironment> {
+    let deadline = Instant::now() + START_TIMEOUT * 2;
     let mut paths = vec![PathBuf::from("/usr/bin/python3")];
     if let Some(path) = env::var_os("PATH") {
         if let Some(p) = env::split_paths(&path)
             .map(|p| p.join("python3"))
-            .find(|p| {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    p.metadata()
-                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-                }
-                #[cfg(not(unix))]
-                {
-                    p.is_file()
-                }
-            })
+            .find(|p| executable(p))
         {
             paths.push(p);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        paths.extend(macos_package_pythons());
+        if let Some(home) = env::home_dir() {
+            paths.extend(macos_uv_pythons(&home));
         }
     }
     let mut seen = HashSet::new();
     paths
         .into_iter()
-        .take_while(|_| !cancel.is_cancelled())
+        .take_while(|_| !cancel.is_cancelled() && Instant::now() < deadline)
         .filter_map(|p| {
             // Keep virtual-environment symlinks; their parent determines sys.prefix.
             let p = p.parent()?.canonicalize().ok()?.join(p.file_name()?);
-            if !seen.insert(p.clone()) {
+            if !seen.insert(p.clone()) || !executable(&p) {
                 return None;
             }
             let workspace = tempfile::tempdir().ok()?;
             let mut worker = Process::spawn(&p, workspace.path(), "probe").ok()?;
-            let env = worker.ready(Instant::now() + START_TIMEOUT, cancel).ok()?;
+            let env = worker
+                .ready(deadline.min(Instant::now() + START_TIMEOUT), cancel)
+                .ok()?;
             let path = p.to_str()?.to_owned();
             Some(PythonEnvironment {
                 kernel: KernelRef {

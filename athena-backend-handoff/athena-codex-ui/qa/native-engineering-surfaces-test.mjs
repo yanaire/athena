@@ -281,6 +281,8 @@ try {
   assert.equal(missing?.status, 'unavailable');
 
   // Switch back to restored EMG tab and confirm channel/window selection survived restart!
+  await page.getByRole('button', {name:'Open side view', exact:true}).click();
+  await page.getByRole('navigation', {name:'Research inspector tabs'}).getByRole('button', {name:'Results', exact:true}).click();
   await page.locator('#ac-surface-workspace-slot .asw-tab', { hasText: boundEmg.surfaces[0].artifact.name }).click();
   await page.locator('#ac-surface-workspace-slot [data-asr-kind="scientific_signal"]').waitFor({ state: 'visible', timeout: 10000 });
   assert.match(await page.locator('#ac-surface-workspace-slot [data-asr-kind="scientific_signal"] [data-asr-selection-bar]').textContent(), /CH1_EMG/);

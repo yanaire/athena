@@ -73,6 +73,7 @@ async function capture(page, name, target = null) {
 }
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(6500);
   const failures = [];
   const commands = [];
   const projects = [];
@@ -186,6 +187,9 @@ try {
         selectedSessionId = item.id;
         return snapshot();
       }
+      case 'native_rename_session':
+        sessionFor(args.projectId, args.sessionId).name = args.name;
+        return snapshot();
       case 'native_select_session':
         assert.equal(args.projectId, selectedProjectId);
         sessionFor(args.projectId, args.sessionId);
@@ -449,7 +453,14 @@ try {
   const runStatus = value => waitFor(value => document.querySelector('#athena-codex').dataset.runStatus === value, value);
   const waitText = (locator, text) => locator.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 6500 });
   const create = async (kind, name) => {
-    await page.getByRole('button', { name: kind === 'Project' ? 'Add project' : 'New conversation' }).click();
+    await page.getByRole('button', { name: kind === 'Project' ? 'Add project' : 'New chat' }).click();
+    if (kind === 'Conversation') {
+      await page.getByRole('button', {name:'Rename conversation', exact:true}).click();
+      await page.getByRole('textbox', {name:'Conversation name'}).fill(name);
+      await page.getByRole('button', {name:'Save', exact:true}).click();
+      await page.getByRole('dialog').waitFor({state:'hidden'});
+      return;
+    }
     await page.getByRole('textbox', { name: kind + ' name' }).fill(name);
     await page.getByRole('button', { name: 'Create', exact: true }).click();
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
@@ -457,13 +468,17 @@ try {
   const doSend = async value => { await prompt.fill(value); await send.click(); };
 
   await page.goto(entry);
+  await page.getByRole('button', { name:'Research projects', exact:true }).click();
   await waitText(page.locator('#ac-live-projects'), 'No projects yet.');
   assert.equal(await page.locator('#ac-example-projects').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Mention a research bot' }).isVisible(), false);
   const paperSearch = page.getByRole('button', { name: 'Literature', exact: true });
   assert.equal(await paperSearch.isVisible(), false);
   await create('Project', 'Signal lab');
+  await openInspector();
+  await inspector.getByRole('button', {name:'Team', exact:true}).click();
   await page.getByRole('button', { name: 'Create or configure research bot' }).waitFor({ state: 'visible' });
+  await inspector.getByRole('button', {name:'Tools', exact:true}).click();
   await page.getByRole('button', { name: 'Reminders', exact: true }).click();
   const remindersDialog = page.getByRole('dialog', { name: 'Project reminders' });
   await waitText(remindersDialog, 'No reminders scheduled.');
@@ -477,10 +492,15 @@ try {
   await waitText(remindersDialog, 'Stopped');
   assert.equal(reminders[0].enabled, false);
   await remindersDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await page.getByRole('button', {name:'Close side view', exact:true}).click();
   await create('Conversation', 'Baseline');
-  const model = page.getByLabel('Project model');
-  await model.selectOption('Athena Stats');
-  await waitFor(() => document.querySelector('#ac-pi-session-status').textContent === 'Local desktop engine');
+  const model = page.getByRole('button', {name:'Select model', exact:true});
+  await model.click();
+  await page.waitForFunction(() => document.querySelector('#native-model-trigger').getAttribute('aria-expanded') === 'true');
+  await page.getByRole('searchbox', {name:'Search models'}).fill('Stats');
+  assert.equal(await page.getByRole('button', {name:'Athena Text', exact:true}).count(), 0);
+  await page.getByRole('button', {name:'Athena Stats', exact:true}).click();
+  await waitFor(() => document.querySelector('#ac-native-model').value === 'Athena Stats');
 
   await openInspector();
   assert.equal(await page.getByRole('navigation', { name: 'Research workspace views' }).count(), 0);
@@ -520,7 +540,7 @@ try {
   await lab.getByRole('button', { name: 'Remove', exact: true }).click();
   await lab.waitFor({ state: 'detached' });
   await inspector.getByRole('button', { name: 'Team', exact: true }).click();
-  await waitText(page.locator('#ac-inspector-team-slot'), 'Chief');
+  await waitText(page.locator('#ac-sidebar-team'), 'Chief');
   assert.equal(await page.locator('#ac-inspector-team-slot [data-art-bot="data-analyst"]').count(), 0);
 
   await doSend('Retain this unsent draft');
@@ -533,8 +553,10 @@ try {
     runId: active.runId, taskId: active.taskId ?? active.runId, skillId: 'athena-data-quality',
     skillVersion: '0.1.0', status: 'limited', missingCapabilities: ['read'], loadedAt: 1796027800000,
   });
+  await prompt.focus();
   await emit('model.text_delta', { round: 1, text: 'Public <ThI' });
   await waitText(transcript, 'Public');
+  assert.equal(await prompt.evaluate(node => node === document.activeElement), true, 'streaming does not steal composer focus');
   append('model.text_delta', { round: 1, text: 'nK style=">">hidden clue' });
   await emit('model.text_delta', { round: 1, text: '</think >**interim**.' });
   await waitText(transcript, 'interim');
@@ -605,17 +627,19 @@ try {
   assert.equal(await prompt.inputValue(), 'draft in follow-up');
 
   await create('Project', 'Control lab');
+  await inspector.getByRole('button', {name:'Tools', exact:true}).click();
   await page.getByRole('button', { name: 'Reminders', exact: true }).click();
   await waitText(remindersDialog, 'No reminders scheduled.');
   await remindersDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await create('Conversation', 'Controls');
-  await model.selectOption('Athena Text');
-  await waitFor(() => document.querySelector('#ac-pi-session-status').textContent === 'Local desktop engine');
+  await model.click();
+  await page.getByRole('button', {name:'Athena Text', exact:true}).click();
+  await waitFor(() => document.querySelector('#ac-native-model').value === 'Athena Text');
   await inspector.getByRole('button', { name: 'Tools', exact: true }).click();
   assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Descriptive statisticsUnavailable/);
   assert.doesNotMatch(await transcript.textContent(), /Partial answer|Final answer/);
   await publish('wrong-project', { version: 1, session_id: selectedSessionId, run_id: 'fake', task_id: 'fake', bot_id: 'chief', seq: 1, kind: 'run.started', payload: { message: 'Wrong scope' } });
-  await waitText(page.locator('.ac-native-empty'), 'No messages yet.');
+  await page.getByRole('heading', {name:'What are we researching?', exact:true}).waitFor();
   assert.doesNotMatch(await transcript.textContent(), /Wrong scope/);
   const plan = publishEdition(selectedProjectId, 'experiment-plan.json', 1,
     JSON.stringify({ input: { goal: 'Does the control mean match the registered target?', units: 'V', expected_mean: 5, tolerance: 0.1, synthetic: true } }),
@@ -799,7 +823,7 @@ try {
   assert.equal(await openSaved.count(), 0);
   assert.equal(await browserPanel.getByRole('button', { name: 'Open citation report' }).count(), 0);
   await page.getByRole('button', { name: 'Control lab', exact: true }).click();
-  await waitText(status, 'Local desktop engine');
+  await waitFor(() => document.querySelector('#ac-native-model').value === 'Athena Text');
   await browserPanel.getByRole('button', { name: 'Back to inspector' }).click();
 
   const bot = { projectId: selectedProjectId, sessionId: selectedSessionId, botId: 'native.reviewer',
@@ -812,6 +836,7 @@ try {
   await waitText(transcript, 'Research bot');
   assert.doesNotMatch(await transcript.textContent(), /native\.reviewer/);
 
+  await inspector.getByRole('button', {name:'Team', exact:true}).click();
   await page.getByRole('button', { name: 'Create or configure research bot' }).click();
   await page.getByRole('textbox', { name: 'Bot name' }).fill('Stats reviewer');
   await page.getByLabel('Bot role').selectOption('reviewer');
@@ -865,6 +890,8 @@ try {
   await page.reload();
   await waitText(transcript, 'Verified directed response.');
   await waitText(transcript, 'Measurement <reviewer> & readings');
+  await openInspector();
+  await inspector.getByRole('button', {name:'Team', exact:true}).click();
   await waitText(page.locator('#ac-sidebar-team'), 'Measurement <reviewer> & readings');
 
   const addMember = async (name, tag) => {
@@ -874,8 +901,9 @@ try {
     await page.getByRole('button', { name: 'Create bot', exact: true }).click();
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
   };
-  await model.selectOption('Athena Stats');
-  await waitFor(() => document.querySelector('#ac-pi-session-status').textContent === 'Local desktop engine');
+  await model.click();
+  await page.getByRole('button', {name:'Athena Stats', exact:true}).click();
+  await waitFor(() => document.querySelector('#ac-native-model').value === 'Athena Stats');
   await addMember('Methods teammate', 'Athena Stats');
   await addMember('Different model teammate', 'Athena Text');
   await page.getByLabel('Delegation scope').selectOption('team');
@@ -937,6 +965,7 @@ try {
   const finishAbandoned = await abandonedSearch;
   await waitText(paperDialog, 'Searching PubMed…');
   await paperDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await page.getByRole('button', {name:'Research projects', exact:true}).click();
   await page.getByRole('button', { name: 'Signal lab', exact: true }).click();
   await waitText(transcript, 'Partial answer remains visible.');
   await inspector.getByRole('button', { name: 'Results', exact: true }).click();
@@ -1005,6 +1034,8 @@ try {
     botProfiles.push({id,name,project:selectedProjectId,role:'worker',model:null,modelTools:false,enabled:true,revision:3});
   }
   await page.reload();
+  await openInspector();
+  await inspector.getByRole('button', {name:'Team', exact:true}).click();
   await waitText(page.locator('#ac-sidebar-team'), 'Data Analyst');
   const delegation = page.getByLabel('Delegation scope');
   assert.equal(await delegation.inputValue(),'team');
@@ -1012,6 +1043,7 @@ try {
   await page.getByRole('button',{name:'Configure role'}).click();
   await page.getByRole('button',{name:'Open direct conversation'}).click();
   await waitText(page.locator('#ac-thread-title'),'Chat with Data Analyst');
+  await page.getByRole('button',{name:'Add attachment or tool',exact:true}).click();
   await page.getByRole('button',{name:'Run limits',exact:true}).click();
   const limits = page.getByRole('dialog',{name:'Run limits'});
   await limits.getByLabel('Time limit (seconds)').fill('42');
@@ -1105,6 +1137,7 @@ try {
   journals.set(archivedSession,[]);
   publications.push(...archivedEditions.values());
   await page.reload();
+  await page.getByRole('button',{name:'Research projects',exact:true}).click();
   await page.getByRole('button',{name:'Synthetic EMG study',exact:true}).click();
   await waitText(page.locator('#ac-thread-title'),'Review recorded editions');
   await openInspector();
@@ -1154,9 +1187,10 @@ try {
   botProfiles.push(...publicJournal.bots);
   journals.set(publicJournal.session.id,publicJournal.events);
   await page.reload();
+  await page.getByRole('button',{name:'Research projects',exact:true}).click();
   await page.getByRole('button',{name:publicJournal.project.name,exact:true}).click();
   const child = realTeamRun.delegations[0].result.children[0];
-  const childRow = transcript.locator('[data-bot-id="'+child.bot_id+'"]');
+  const childRow = transcript.locator('[data-role="assistant"][data-bot-id="'+child.bot_id+'"]');
   await waitText(childRow,child.result.text.trim());
   await waitText(transcript,realTeamRun.output.answer.trim());
   await capture(page,'bot-collaboration',childRow);
@@ -1169,6 +1203,7 @@ try {
     botProfiles.push({id,name,role,project:taskProject.id,model:null,modelTools:false,enabled:true,revision:3});
   }
   await page.reload();
+  await page.getByRole('button',{name:'Research projects',exact:true}).click();
   await page.getByRole('button',{name:taskProject.name,exact:true}).click();
   await waitText(page.locator('#ac-thread-title'),taskSession.name);
   const study = {projectId:selectedProjectId,sessionId:selectedSessionId,runId:'emg-flow-contract'};
@@ -1191,7 +1226,7 @@ try {
   const pinned = results.locator('.ac-native-edition-preview').filter({hasText:'test-emg.json'});
   await waitText(pinned,'{"rms":0.25}');
   await emit('run.completed',{workflowReceipt:{editions:[measured]}},study);
-  await waitText(operationInChat,'Completed');
+  await waitText(operationInChat.filter({hasText:'Completed'}),'Completed');
   await waitText(pinned,'{"rms":0.25}');
   assert.equal(await transcript.getByRole('button',{name:'Open test-emg.json · v1'}).count(),1);
   assert.equal(await operationInChat.locator('[data-role="assistant"]').count(),0);
@@ -1227,7 +1262,9 @@ try {
   const candidate = { id: 'fixture-model', supportsTools: true, supportsReasoningLevel: true, supportsStructuredOutput: false,
     supportsImageInput: false, contextWindow: 8192, reasoningLevels: ['low', 'high'] };
   const providerProject = { id: 'settings-project', name: 'Provider settings test', model: null, modelTools: false, reasoningLevel: null };
-  let providerProfile = null, rejectKey = true;
+  let providerProfile = null, rejectKey = true, includeLocalProfile = false;
+  const localProfile = { id:'local-profile', revision:1, displayName:'Local fixture', adapterId:'ollama',
+    endpoint:'http://127.0.0.1:11434/', isActive:false, hasCredential:false, credentialStatus:'missing' };
   const providerSnapshot = () => ({ engineKind: 'native', capabilities: { modelSelection: true, nativeProviderSettings: true },
     providerId: providerProfile?.isActive ? providerProfile.adapterId : 'ollama',
     activeProviderProfileId: providerProfile?.isActive ? providerProfile.id : null,
@@ -1238,8 +1275,9 @@ try {
       case 'native_list_models': return providerProfile?.isActive ? [candidate.id] : ['launcher-model'];
       case 'native_provider_catalog': return [{ adapterId: 'openai-responses', displayName: 'OpenAI Responses', endpointMode: 'fixed',
         defaultEndpoint: 'https://api.openai.com/v1/', apiKey: 'required', apiKeyEnvDefault: 'OPENAI_API_KEY',
-        oauthNote: 'Use an OpenAI Platform API key. Native ChatGPT or Codex account sign-in is unavailable.' }];
-      case 'native_list_provider_profiles': return providerProfile ? [providerProfile] : [];
+        oauthNote: 'Use an OpenAI Platform API key. Native ChatGPT or Codex account sign-in is unavailable.' },
+        { adapterId:'ollama', displayName:'Ollama', endpointMode:'loopback', defaultEndpoint:'http://127.0.0.1:11434/', apiKey:'none' }];
+      case 'native_list_provider_profiles': return [...(providerProfile ? [providerProfile] : []), ...(includeLocalProfile ? [localProfile] : [])];
       case 'native_save_provider_profile': {
         const { profile } = args;
         assert.deepEqual(profile, { id: providerProfile?.id ?? null, revision: providerProfile?.revision ?? null,
@@ -1318,6 +1356,20 @@ try {
   await providerPage.getByLabel('Profile name').fill('Fixture provider');
   await providerButton('Save profile').click();
   await providerStatus('Provider profile saved.');
+  includeLocalProfile = true;
+  await providerPage.keyboard.press('Escape');
+  await providerButton('Select model').click();
+  const pickerMenu = providerPage.getByRole('dialog', {name:'Select model'});
+  await pickerMenu.getByText('Cloud · Fixture provider · Inactive', {exact:true}).waitFor();
+  await pickerMenu.getByText('Local · Local fixture · Inactive', {exact:true}).waitFor();
+  await pickerMenu.getByRole('heading', {name:'Local · ollama', exact:true}).waitFor();
+  await providerPage.keyboard.press('Escape');
+  await providerButton('Add attachment or tool').click();
+  assert.equal(await providerPage.getByRole('button', {name:'Tools & plugins', exact:true}).count(), 1);
+  await providerPage.keyboard.press('Escape');
+  includeLocalProfile = false;
+  await providerButton('Settings').click();
+  await providerTab.click();
   assert.equal(await providerButton('Test connection').isDisabled(), true);
   assert.equal(await keyInput.getAttribute('type'), 'password');
   await keyInput.fill(fakeKey);
@@ -1345,6 +1397,12 @@ try {
   assert.equal(await providerButton('Use for this project').isDisabled(), true);
   await providerButton('Activate profile').click();
   await providerStatus('Provider profile activated.');
+  await providerPage.keyboard.press('Escape');
+  await providerButton('Select model').click();
+  await pickerMenu.getByRole('heading', {name:'Cloud · Renamed provider', exact:true}).waitFor();
+  await providerPage.keyboard.press('Escape');
+  await providerButton('Settings').click();
+  await providerTab.click();
   await settingsPicker.selectOption('');
   assert.equal(await providerButton('Discover models').isDisabled(), true);
   await settingsPicker.selectOption('provider-profile');
@@ -1380,6 +1438,7 @@ try {
   await providerPage.close();
 
   const workspacePage = await browser.newPage();
+  workspacePage.setDefaultTimeout(6500);
   const workspaceErrors = [];
   const workspaceCalls = new Set();
   const closeReplies = [];
@@ -1397,7 +1456,7 @@ try {
   await workspacePage.exposeFunction('workspaceInvoke', (command, args) => {
     workspaceCalls.add(command);
     if (command === 'native_bootstrap') return { engineKind: 'native', providerId: 'ollama',
-      capabilities: { workspaceShell: true, pluginExecution: true, streaming: true, modelSelection: true, replay: true }, selectedProjectId: 'study', selectedSessionId: 'research',
+      capabilities: { workspaceShell: true, pluginExecution: true, streaming: true, modelSelection: true, replay: true, attachmentImport:true }, selectedProjectId: 'study', selectedSessionId: 'research',
       projects: [{ id: 'study', name: 'Study', model: 'Local fixture' }],
       sessions: [{ id: 'research', projectId: 'study', name: 'Working conversation' }] };
     if (command === 'native_send') {
@@ -1408,8 +1467,14 @@ try {
       return {runId:'r1'};
     }
     if (command === 'native_replay') return {highWater:chatEvents.length, events:chatEvents.slice(args.after)};
+    if (command === 'native_attachment_import') return {project:'study', name:'measurement.csv', version:1, sha256:'b'.repeat(64)};
     if (command === 'native_engineering_v2_capabilities') return [];
     if (command === 'native_engineering_v2_receipts') return [];
+    if (command === 'native_notebook_create') {
+      assert.equal(args.projectId, 'study');
+      assert.equal(args.cells[0].source, 'print(42)');
+      throw new Error('Notebook fixture is unavailable.');
+    }
     if (['native_notebook_list','native_compute_list_targets','native_blob_list'].includes(command)) {
       assert.equal(args.projectId, 'study');
       return [];
@@ -1456,13 +1521,106 @@ try {
     window.__TAURI__ = { core: {invoke}, event: {listen: async () => () => {}} };
   });
   await workspacePage.goto(entry);
-  await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
+  const chatRoot = workspacePage.locator('#athena-codex');
+  const primarySidebar = workspacePage.locator('#ac-sidebar');
+  await workspacePage.waitForFunction(() => document.querySelector('#athena-codex').dataset.desktopView === 'conversation');
+  assert.equal(await primarySidebar.isVisible(), true);
+  for (const name of ['New chat', 'Search', 'Research projects', 'Workspace', 'Plugins & MCP', 'Settings']) {
+    assert.equal(await primarySidebar.getByRole('button', {name, exact:true}).count(), 1, name);
+  }
+  const sidebarSearch = primarySidebar.getByRole('button', {name:'Search', exact:true});
+  await sidebarSearch.click();
+  const searchPalette = workspacePage.getByRole('dialog', {name:'Command palette'});
+  await searchPalette.getByRole('combobox').fill('Working conversation');
+  await searchPalette.getByText('Working conversation', {exact:false}).first().waitFor();
+  await workspacePage.keyboard.press('Escape');
+  assert.equal(await sidebarSearch.evaluate(node => node === document.activeElement), true);
+  const chatInput = workspacePage.locator('#ac-prompt-input');
+  await chatInput.fill('Unsent research draft');
+  await workspacePage.getByRole('button', {name:'Add attachment or tool', exact:true}).click();
+  await workspacePage.getByRole('button', {name:'Attach file', exact:true}).click();
+  await workspacePage.locator('button').filter({hasText:'Replace measurement.csv'}).waitFor({state:'attached'});
+  assert.ok(workspaceCalls.has('native_attachment_import'));
+  await workspacePage.getByRole('button', {name:'Open side view', exact:true}).click();
+  const chatTabs = workspacePage.getByRole('navigation', {name:'Research inspector tabs'});
+  for (const [width, height] of [[1024,684], [1280,800], [1440,900], [1536,989], [1920,1080]]) {
+    await workspacePage.setViewportSize({width, height});
+    for (const theme of ['light', 'dark']) {
+      await workspacePage.emulateMedia({colorScheme:theme});
+      await workspacePage.waitForFunction(value => document.querySelector('#athena-codex').dataset.theme === value, theme);
+      for (const [name, state] of [['Results', 'artifacts'], ['Flow', 'workflow']]) {
+        await chatInput.focus();
+        await chatTabs.getByRole('button', {name, exact:true}).click();
+        assert.equal(await chatRoot.getAttribute('data-chat-panel'), state, `${width} ${theme}: ${state}`);
+        assert.equal(await chatInput.inputValue(), 'Unsent research draft');
+        assert.ok(await workspacePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width} ${theme}: ${state} overflow`);
+      }
+    }
+  }
+  await workspacePage.setViewportSize({width:1280,height:900});
+  await primarySidebar.getByRole('button', {name:'Workspace', exact:true}).click();
+  assert.equal(await chatRoot.getAttribute('data-desktop-view'), 'workspace');
+  assert.equal(await chatInput.inputValue(), 'Unsent research draft');
+  await workspacePage.getByRole('button', {name:'Back to conversation', exact:true}).click();
+  assert.equal(await chatInput.inputValue(), 'Unsent research draft');
+  await workspacePage.getByRole('button', {name:'Add attachment or tool', exact:true}).click();
+  await workspacePage.getByRole('button', {name:'Replace measurement.csv', exact:true}).waitFor();
+  await workspacePage.keyboard.press('Escape');
+  await primarySidebar.getByRole('button', {name:'Workspace', exact:true}).click();
+  await workspacePage.locator('[data-athena-action="new-notebook"]').waitFor({state:'attached'});
+  const product = workspacePage.locator('.ac-product-workspace');
+  const shellInspector = product.locator('[data-athena-slot="inspector"]');
+  const inspectorToggle = product.locator('[data-athena-action="toggle-panel"][data-athena-panel="inspector"]');
+  assert.equal(await product.locator('[data-athena-component="split-pane"]:visible').count(), 1);
+  for (const [width, height] of [[1024,684], [1280,800], [1440,900], [1536,989], [1920,1080]]) {
+    await workspacePage.setViewportSize({width, height});
+    for (const theme of ['light', 'dark']) {
+      await workspacePage.emulateMedia({colorScheme: theme});
+      await workspacePage.waitForFunction(value => document.querySelector('#athena-codex').dataset.theme === value, theme);
+      assert.equal(await product.locator('[data-athena-slot="activity-bar"]:visible').count(), 1, `${width} ${theme}: activity rail`);
+      assert.equal(await workspacePage.locator('#ac-sidebar').isVisible(), false, `${width} ${theme}: legacy sidebar`);
+      assert.ok(await workspacePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width} ${theme}: page overflow`);
+      assert.ok(await product.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && node.firstElementChild.scrollWidth <= node.firstElementChild.clientWidth + 1), `${width} ${theme}: workspace overflow`);
+      const visible = await shellInspector.isVisible();
+      await inspectorToggle.click();
+      assert.equal(await shellInspector.isVisible(), !visible, `${width} ${theme}: inspector toggle`);
+      await inspectorToggle.click();
+      assert.equal(await shellInspector.isVisible(), visible, `${width} ${theme}: inspector restore`);
+    }
+  }
+  await workspacePage.setViewportSize({width: 1280, height: 900});
+  const wideInspectorVisible = await shellInspector.isVisible();
+  await workspacePage.setViewportSize({width: 1024, height: 684});
+  assert.equal(await shellInspector.isVisible(), false, 'narrow inspector starts closed');
+  await inspectorToggle.click();
+  assert.equal(await shellInspector.isVisible(), true, 'narrow inspector opens');
+  await workspacePage.setViewportSize({width: 1280, height: 900});
+  await workspacePage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await shellInspector.isVisible(), wideInspectorVisible, 'narrow overlay preserves wide inspector preference');
+  await product.getByText('Add notebook…', {exact: true}).click();
+  await product.getByLabel('First notebook cell (Python)').fill('print(42)');
+  await product.getByRole('button', {name: 'New notebook', exact: true}).click();
+  await product.getByText('Notebook fixture is unavailable.', {exact: true}).waitFor();
+  assert.ok(workspaceCalls.has('native_notebook_create'));
   await workspacePage.getByText('Compute jobs', {exact: true}).waitFor({state:'attached'});
-  assert.equal(await workspacePage.locator('.ac-workspace').isVisible(), false);
-  await workspacePage.getByRole('button', {name: 'Conversation', exact: true}).click();
-  assert.equal(await workspacePage.locator('.ac-workspace').isVisible(), true);
-  await workspacePage.getByRole('button', {name: 'Workspace', exact: true}).click();
-  await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
+  assert.equal(await workspacePage.locator('#athena-codex').getAttribute('data-desktop-view'), 'workspace');
+  await workspacePage.getByRole('button', {name: 'Back to conversation', exact: true}).click();
+  assert.equal(await workspacePage.locator('#athena-codex').getAttribute('data-desktop-view'), 'conversation');
+  for (const [width, height] of [[1024,684], [1280,800], [1440,900], [1536,989], [1920,1080]]) {
+    await workspacePage.setViewportSize({width, height});
+    for (const theme of ['light', 'dark']) {
+      await workspacePage.emulateMedia({colorScheme: theme});
+      await workspacePage.waitForFunction(value => document.querySelector('#athena-codex').dataset.theme === value, theme);
+      assert.equal(await primarySidebar.isVisible(), true, `${width} ${theme}: conversation sidebar`);
+      assert.equal(await product.locator('[data-athena-slot="activity-bar"]:visible').count(), 0, `${width} ${theme}: conversation rail`);
+      assert.ok(await workspacePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width} ${theme}: conversation overflow`);
+    }
+  }
+  await workspacePage.setViewportSize({width: 1280, height: 900});
+  await primarySidebar.getByRole('button', {name: 'Workspace', exact: true}).click();
+  assert.equal(await workspacePage.locator('#athena-codex').getAttribute('data-desktop-view'), 'workspace');
+  await workspacePage.locator('[data-athena-action="new-notebook"]').waitFor({state:'attached'});
+  await product.getByRole('button', {name: 'Datasets', exact: true}).click();
   await workspacePage.getByRole('button', {name:'Manage datasets'}).click();
   await workspacePage.getByRole('button', {name:'Import dataset…'}).waitFor();
   await workspacePage.locator('#ac-prompt-input').fill('Workspace test message');
@@ -1472,15 +1630,28 @@ try {
   const dockedChat = workspacePage.locator('.ac-product-workspace');
   await dockedChat.getByLabel('Conversation draft').fill('Workspace test message');
   await dockedChat.getByRole('button', {name:'Send',exact:true}).click();
-  await dockedChat.getByText('Workspace test message', {exact:true}).waitFor();
+  await dockedChat.getByLabel('primary pane').getByText('Workspace test message', {exact:true}).waitFor();
   assert.equal(await dockedChat.getByLabel('Conversation draft').inputValue(), '');
   assert.equal(await workspacePage.locator('#ac-prompt-input').inputValue(), 'Workspace test message');
   const pluginDetails = dockedChat.locator('details').filter({has:workspacePage.locator('summary').filter({hasText:/^Plugins$/})});
-  await pluginDetails.locator('summary').first().click();
+  await dockedChat.getByRole('button', {name:'Plugins', exact:true}).click();
   await pluginDetails.getByRole('button', {name:'Open results in workspace'}).click();
   const pluginFrame = dockedChat.locator('[role=tabpanel] iframe[title="rc-circuit-analyzer / results"]');
   await pluginFrame.waitFor({state:'attached'});
   assert.equal(await pluginFrame.getAttribute('sandbox'), 'allow-scripts');
+  const pluginTab = dockedChat.getByRole('tab', {name:'rc-circuit-analyzer · results', exact:true});
+  await pluginTab.click({button:'right'});
+  assert.deepEqual(workspaceErrors, []);
+  const popup = dockedChat.locator('[data-athena-component="editor-menu"]');
+  assert.equal(await dockedChat.locator('[data-athena-action="pin-tab"]').isVisible(), true,
+    JSON.stringify(await popup.evaluate(node => ({html:node.outerHTML, open:node.matches(':popover-open'), display:getComputedStyle(node).display}))));
+  await dockedChat.getByRole('button', {name:'Pin rc-circuit-analyzer · results',exact:true}).waitFor();
+  await workspacePage.keyboard.press('Escape');
+  await pluginTab.focus();
+  await workspacePage.keyboard.press('Shift+F10');
+  await dockedChat.getByRole('button', {name:'Pin rc-circuit-analyzer · results',exact:true}).waitFor();
+  await workspacePage.keyboard.press('Escape');
+  await dockedChat.getByRole('button', {name:'Tab actions',exact:true}).click();
   await dockedChat.getByRole('button', {name:'Pin rc-circuit-analyzer · results',exact:true}).click();
   const guest = pluginFrame.contentFrame();
   await guest.getByRole('button', {name:'Send selection to Agent'}).click();
@@ -1491,7 +1662,17 @@ try {
   assert.equal(selection.provenance.sourceId, 'rc-circuit-analyzer/results');
   assert.deepEqual(selection.range, [1,1]);
   await workspacePage.getByRole('button', {name:'Workspace',exact:true}).click();
+  await dockedChat.getByRole('button', {name: 'Split view', exact:true}).click();
+  await workspacePage.getByRole('button', {name: 'Split side by side'}).click();
+  const divider = dockedChat.getByRole('separator', {name: 'Resize split editors'});
+  assert.equal(await divider.getAttribute('aria-valuenow'), '50');
+  await divider.focus();
+  await divider.press('ArrowRight');
+  assert.equal(await divider.getAttribute('aria-valuenow'), '55');
+  await divider.press('Escape');
+  assert.equal(await divider.getAttribute('aria-valuenow'), '50');
   refuseWorkspaceSave = true;
+  await dockedChat.getByRole('button', {name: 'Split view', exact:true}).click();
   await workspacePage.getByRole('button', {name: 'Split top and bottom'}).click();
   const requestClose = requestId => workspacePage.evaluate(detail => {
     window.dispatchEvent(new CustomEvent('athena-workspace-flush', { detail }));
@@ -1507,8 +1688,9 @@ try {
   assert.deepEqual(closeReplies, [{ requestId: 'failed-save', saved: false }, { requestId: 'retry-save', saved: true }]);
   for (const cmd of ['native_notebook_list','native_compute_list_targets','native_blob_list']) assert.ok(workspaceCalls.has(cmd), cmd);
   await workspacePage.reload();
+  await primarySidebar.getByRole('button', {name:'Workspace', exact:true}).click();
   await pluginFrame.waitFor({state:'attached'});
-  await pluginDetails.locator('summary').first().click();
+  await dockedChat.getByRole('button', {name:'Plugins', exact:true}).click();
   await pluginDetails.getByRole('button', {name:'Disable'}).click();
   await pluginFrame.waitFor({state:'detached'});
   assert.equal(await dockedChat.getByRole('tab', {name:'rc-circuit-analyzer · results',exact:true}).count(), 0);
