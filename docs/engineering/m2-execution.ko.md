@@ -1,6 +1,6 @@
 # M2 Engineering 실행 검증
 
-2026년 12월 4일 macOS 27.2 arm64에서 Rust 1.99.1로 검증했다. 시나리오 A는 네이티브 연구 CLI에서 실제 로컬 모델을 사용했다. 시나리오 B는 이미 macOS를 지원하는 네이티브 ngspice 플러그인으로 실행했다. PR #80의 Engineering v2 실시간 Solver 승인을 충족하려면 Ubuntu에서 별도 실행이 필요하다.
+2026년 12월 4일 macOS 27.2 arm64에서 Rust 1.99.1로 검증했다. 시나리오 A는 네이티브 연구 CLI에서 실제 로컬 모델을 사용했다. 시나리오 B는 이미 macOS를 지원하는 네이티브 ngspice 플러그인으로 실행했다. 아래 Ubuntu 검증에서는 PR #80의 Engineering v2 경로를 직접 실행했다.
 
 ## 시나리오 A · 합성 EMG
 
@@ -55,4 +55,4 @@ ATHENA_REQUIRE_RUST_QA_TRANSPORT=1 node --test \
   athena-backend-handoff/athena-codex-ui/qa/engineering-agent-v2-test.cjs
 ```
 
-두 Cargo 검사에서는 의존성이 빠지면 실패한다. 마지막 명령은 DOM 상태와 Rust 데스크톱 서비스를 함께 확인하며, 테스트 전송 계층이 `ATHENA_ENGINEERING_RENDERER_TEST=1`을 자식 실행 파일에 설정한다. 네이티브 승인 창 자체는 통합 앱을 실행해 별도로 확인한다. 이 Ubuntu 실행은 이번 검증에서 수행하지 않았다.
+두 Cargo 검사에서는 의존성이 빠지면 실패한다. 마지막 명령은 DOM 상태와 Rust 데스크톱 서비스를 함께 확인하며, 테스트 전송 계층이 `ATHENA_ENGINEERING_RENDERER_TEST=1`을 자식 실행 파일에 설정한다. 네이티브 승인 창 자체는 통합 앱을 실행해 별도로 확인한다. 통합 커밋 `863084a`의 Ubuntu 26.04 실행에서 격리 확인, 네 워크플로, 결과 재발행과 Rust 전송 계층을 사용하는 DOM 검사가 모두 통과했다. ngspice 45.2가 만든 Bode PNG는 29,943바이트이며 SHA-256은 `d8b0ca389e0c18bde2ead17e51dd20132af16466394b3f1be7de6b98f31094ed`였다. FreeCAD 실행 파일은 발견되지 않았다. [실제 Ubuntu 실행 로그](https://github.com/yanaire/athena/actions/runs/47232788165/job/144704122158)
