@@ -139,7 +139,7 @@ fn macos_uv_pythons(home: &Path) -> Vec<PathBuf> {
                 .then_some(((minor, patch), python))
         })
         .collect::<Vec<_>>();
-    installs.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    installs.sort_unstable_by_key(|(version, _)| std::cmp::Reverse(*version));
     installs.into_iter().take(8).map(|(_, path)| path).collect()
 }
 
