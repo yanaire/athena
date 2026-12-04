@@ -77,7 +77,7 @@ async function launch(handle, bootstrap = snapshot) {
 
 async function openFiles(page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('tab', { name: 'Files & history', exact: true }).click();
+  await page.getByRole('tab', { name: 'Files & Storage', exact: true }).click();
 }
 
 try {
@@ -186,8 +186,8 @@ try {
   await page.keyboard.press('Space');
   assert.equal(await start.isEnabled(), true);
   await inventory.getByRole('button', { name: 'Open Models & connections' }).click();
-  assert.equal(await page.getByRole('tab', { name: 'Models & connections' }).getAttribute('aria-selected'), 'true');
-  await page.getByRole('tab', { name: 'Files & history' }).click();
+  assert.equal(await page.getByRole('tab', { name: 'Models & Providers' }).getAttribute('aria-selected'), 'true');
+  await page.getByRole('tab', { name: 'Files & Storage' }).click();
   await inventory.getByText(plan.plan_sha256, { exact: true }).waitFor();
   assert.equal(await consent.isChecked(), false);
   assert.equal(await start.isDisabled(), true);

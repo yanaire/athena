@@ -157,13 +157,14 @@ test('packaged Live research sends scoped desktop commands and fits desktop view
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(5_000);
   const frontend = resolve(__dirname, '../../../src-tauri/frontend');
+  const origin = 'http://localhost';
   const { app } = JSON.parse(readFileSync(resolve(frontend, '../tauri.conf.json'), 'utf8'));
   const assets = new Map([
     ['/native.html', 'text/html'], ['/native-assets/workspace.js', 'text/javascript'], ['/native-assets/workspace.css', 'text/css'],
   ].map(([path, contentType]) => [path, { path: frontend + path, contentType, headers: { 'Content-Security-Policy': app.security.csp } }]));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
-    const asset = url.origin === 'http://athena.fixture' && assets.get(url.pathname);
+    const asset = url.origin === origin && assets.get(url.pathname);
     return asset ? route.fulfill(asset) : route.abort();
   });
   const errors = [];
@@ -195,6 +196,7 @@ test('packaged Live research sends scoped desktop commands and fits desktop view
       case 'native_study_resume': return view = running();
       case 'native_study_cancel': return view = checkpoint('cancelled', { tasks: [discovery, failedBaseline] });
       case 'native_publication_read': return { receipt: metadataEdition, text: '{}' };
+      case 'native_blob_list': case 'native_notebook_list': case 'native_compute_list_targets': return [];
       case 'native_workspace_state_load': case 'native_workspace_state_save': return null;
       default: throw Error(`No fixture for ${command}`);
     }
@@ -202,7 +204,7 @@ test('packaged Live research sends scoped desktop commands and fits desktop view
   await page.addInitScript(() => {
     window.__TAURI__ = { core: { invoke: window.fixtureInvoke }, event: { listen: async () => () => {} } };
   });
-  await page.goto('http://athena.fixture/native.html');
+  await page.goto(origin + '/native.html');
   const shell = page.locator('#athena-codex');
   await page.waitForFunction(() => document.querySelector('#athena-codex').dataset.desktopView === 'conversation')
     .catch(error => assert.fail(errors.join('\n') || error.message));
@@ -263,6 +265,9 @@ test('packaged Live research sends scoped desktop commands and fits desktop view
 
   await page.locator('#ac-sidebar').getByRole('button', { name: 'Workspace', exact: true }).click();
   const workspace = page.locator('.ac-product-workspace');
+  const dock = page.getByRole('button', { name: 'Athena chat', exact: true });
+  await dock.click();
+  if (await dock.getAttribute('aria-pressed') === 'true') await dock.click();
   const follow = workspace.getByRole('button', { name: 'Follow AI' });
   await follow.waitFor();
   assert.equal(await follow.getAttribute('aria-pressed'), 'false');
@@ -270,6 +275,10 @@ test('packaged Live research sends scoped desktop commands and fits desktop view
   await follow.click();
   assert.equal(await follow.getAttribute('aria-pressed'), 'true');
   await workspace.getByText('Opened by Follow AI · Literature evidence', { exact: true }).waitFor();
+  await workspace.getByRole('tab', { name: `${metadataEdition.name} · v1`, exact: true }).waitFor();
+  assert.deepEqual(commands.find(([command]) => command === 'native_publication_read'), ['native_publication_read', {
+    projectId: scope.projectId, name: metadataEdition.name, version: metadataEdition.version, sha256: metadataEdition.sha256,
+  }]);
   assert.ok(await follow.evaluate(node => document.activeElement === node));
   await follow.click();
   assert.equal(await follow.getAttribute('aria-pressed'), 'false');

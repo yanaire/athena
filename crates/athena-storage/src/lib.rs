@@ -122,7 +122,12 @@ impl Store {
     }
 
     pub fn begin_run(&self, session: &str, run: &str, user: &str) -> Result<Event> {
-        self.begin_run_internal(session, run, user, None)
+        self.begin_run_internal(session, run, user, None, false)
+    }
+
+    /// A host action resumes a study without injecting another user message.
+    pub fn begin_study_resume(&self, session: &str, run: &str) -> Result<Event> {
+        self.begin_run_internal(session, run, "Resume autonomous research", None, true)
     }
 
     pub fn begin_bot_run(
@@ -133,7 +138,13 @@ impl Store {
         task: &str,
         user: &str,
     ) -> Result<Event> {
-        self.begin_run_internal(session, run, user, Some(bots::Admission { project, task }))
+        self.begin_run_internal(
+            session,
+            run,
+            user,
+            Some(bots::Admission { project, task }),
+            false,
+        )
     }
 
     fn begin_run_internal(
@@ -142,6 +153,7 @@ impl Store {
         run: &str,
         user: &str,
         admission: Option<bots::Admission<'_>>,
+        continuation: bool,
     ) -> Result<Event> {
         if [session, run]
             .iter()
@@ -196,9 +208,14 @@ impl Store {
         if let Some(admission) = admission {
             bots::admit(&tx, session, run, user, admission)?;
         }
-        let msg = Message::text(Role::User, user);
-        append_messages(&tx, run, std::slice::from_ref(&msg))?;
-        let event = append_event(&tx, session, run, "run.started", &json!({"message":msg}))?;
+        let payload = if continuation {
+            json!({"continuation":true,"label":user})
+        } else {
+            let msg = Message::text(Role::User, user);
+            append_messages(&tx, run, std::slice::from_ref(&msg))?;
+            json!({"message":msg})
+        };
+        let event = append_event(&tx, session, run, "run.started", &payload)?;
         tx.commit().map_err(sql_error)?;
         state
             .leases

@@ -137,5 +137,9 @@
     };
     return { render };
   }
-  window.AthenaNativeStudy = { mount, wantsStudy, fileLabel };
+  window.AthenaNativeStudy = {
+    mount, wantsStudy, fileLabel,
+    stageLabel: stage => stages[stage] || label(stage),
+    statusLabel: status => statuses[status] || label(status),
+  };
 })();

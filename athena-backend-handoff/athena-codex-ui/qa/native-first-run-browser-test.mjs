@@ -84,8 +84,8 @@ try {
     assert.ok(await cta.evaluate(node => { const r = node.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
   }
   await page.getByRole('button', { name: /Configure AI model/ }).click();
-  await page.getByRole('tab', { name: 'Models & connections', exact: true }).waitFor();
-  await page.getByRole('tab', { name: 'Appearance & notifications', exact: true }).click();
+  await page.getByRole('tab', { name: 'Models & Providers', exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
   await page.getByRole('radio', { name: 'Dark', exact: true }).click();
   await page.getByRole('radio', { name: 'Dark', exact: true }).press('ArrowLeft');
   assert.equal(await page.getByRole('radio', { name: 'Light', exact: true }).getAttribute('aria-checked'), 'true');
@@ -99,8 +99,8 @@ try {
   await page.getByText('Device preferences could not be saved or restored. Reopen Appearance to retry.').waitFor();
   assert.equal(await page.locator('[data-ast-storage]').textContent(), 'Current session only');
   initial.setFailPreferences(false);
-  await page.getByRole('tab', { name: 'Models & connections', exact: true }).click();
-  await page.getByRole('tab', { name: 'Appearance & notifications', exact: true }).click();
+  await page.getByRole('tab', { name: 'Models & Providers', exact: true }).click();
+  await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('[data-ast-storage]').textContent === 'Saved on this device');
   assert.equal(initial.calls.filter(([cmd]) => cmd === 'native_save_appearance_preferences').at(-1)[1].preferences.theme, 'light');
   await page.keyboard.press('Escape');
@@ -108,7 +108,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#athena-codex').dataset.themePreference === 'light');
   await page.locator('#ac-sidebar').getByRole('button', {name:'Workspace', exact:true}).click();
   await page.getByRole('button', { name: /Open existing project/ }).click();
-  await page.getByRole('tab', { name: 'Files & history', exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Files & Storage', exact: true }).waitFor();
   await page.keyboard.press('Escape');
   initial.setFail(true);
   await page.getByLabel('New project name').fill('Failed project');

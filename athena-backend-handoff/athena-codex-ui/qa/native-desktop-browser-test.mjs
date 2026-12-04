@@ -1044,7 +1044,7 @@ try {
   await page.getByRole('button',{name:'Open direct conversation'}).click();
   await waitText(page.locator('#ac-thread-title'),'Chat with Data Analyst');
   await page.getByRole('button',{name:'Add attachment or tool',exact:true}).click();
-  await page.getByRole('button',{name:'Run limits',exact:true}).click();
+  await page.getByRole('button',{name:'Chat run limits',exact:true}).click();
   const limits = page.getByRole('dialog',{name:'Run limits'});
   await limits.getByLabel('Time limit (seconds)').fill('42');
   await limits.getByLabel('Reported token budget').fill('2048');

@@ -141,6 +141,7 @@ fn launch(
     task: Reservation,
     mut study: Study,
     client: LiveClient,
+    continuation: bool,
 ) -> Result<StudyView> {
     let running = Arc::new(Running {
         cancel: task.cancel.clone(),
@@ -159,10 +160,12 @@ fn launch(
     let response = view(&study, Some(&running));
     let project = study.project().to_owned();
     let session = study.session().to_owned();
-    let event = owner
-        .store
-        .journal()
-        .begin_run(&session, &task.run, &study.goal)?;
+    let journal = owner.store.journal();
+    let event = if continuation {
+        journal.begin_study_resume(&session, &task.run)?
+    } else {
+        journal.begin_run(&session, &task.run, &study.goal)?
+    };
     emit_to_native(app.clone())(&project, &event);
 
     tauri::async_runtime::spawn(async move {
@@ -240,7 +243,7 @@ pub(crate) async fn native_study_start(
         &selected.model,
         Limits::default(),
     )?;
-    launch(app, owner, route, task, study, client)
+    launch(app, owner, route, task, study, client, false)
 }
 
 #[tauri::command]
@@ -266,7 +269,7 @@ pub(crate) async fn native_study_resume(
     if study.status != Status::Ready {
         study.resume(&owner.store)?;
     }
-    launch(app, owner, route, task, study, client)
+    launch(app, owner, route, task, study, client, true)
 }
 
 fn require_study(owner: &NativeHost, project: &str, session: &str) -> Result<Study> {

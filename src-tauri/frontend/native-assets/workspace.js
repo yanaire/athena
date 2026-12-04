@@ -777,7 +777,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const run = runs.get(runId);
       if (event.kind === 'run.started') {
         const message = payload.message;
-        const prompt = typeof message === 'string' ? message : message?.role === 'user' ? message.content : null;
+        const continuation = payload.continuation === true && message === undefined && payload.label === 'Resume autonomous research';
+        const prompt = continuation ? payload.label : typeof message === 'string' ? message : message?.role === 'user' ? message.content : null;
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
           runId, taskId, botId: event.bot_id, status: 'running', mode: 'single', firstSeq: event.seq,
@@ -785,7 +786,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           workflowTasks: new Map(), rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
-        messages.push({
+        if (!continuation) messages.push({
           id: 'native-user-' + runId + '-' + event.seq, role: 'user', speakerBotId: null,
           runId, taskId, botId: event.bot_id, seq: event.seq, text: prompt, partial: false
         });
@@ -11144,7 +11145,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     };
     return { render };
   }
-  window.AthenaNativeStudy = { mount, wantsStudy, fileLabel };
+  window.AthenaNativeStudy = {
+    mount, wantsStudy, fileLabel,
+    stageLabel: stage => stages[stage] || label(stage),
+    statusLabel: status => statuses[status] || label(status),
+  };
 })();
 
 ;
@@ -15551,8 +15556,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     find('inspector-context').append(meta);
     if (services.mountStudy && snapshot.capabilities?.autonomousStudy) {
       const study = element('section');
-      study.className = 'ac-live-study';
-      find('inspector-context').append(study);
+      study.className = 'ac-live-study ac-workspace-live-study';
+      find('inspector-context').after(study);
       services.mountStudy(study, signal);
     }
 
@@ -18793,7 +18798,7 @@ window.AthenaNativeChatControls = (() => {
           : binding.loading ? 'Restoring conversation…'
             : binding.archive ? 'Read-only Pi archive'
             : teamMode === 'optimize' ? 'Optimize · RC low-pass filter'
-            : active ? runActor(state.run) + ' is running'
+            : active ? binding?.studyView?.live ? 'Research is running' : runActor(state.run) + ' is running'
               : chosenMention && !target ? 'The selected mention changed or is unavailable. Remove it and choose the bot again.'
               : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
                 : state.run?.status === 'cancelled' ? 'Run cancelled'
@@ -18837,7 +18842,7 @@ window.AthenaNativeChatControls = (() => {
       composer.setBotMentions(mentionable.map(bot => ({ ...bot, caption: modelFor(bot) })), canMention);
     }
     const canStop = capabilities().cancellation === true && (state.run?.botId === 'chief' || capabilities().bot_direct) && state.run?.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
-    const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : runActor(state.run) + ' is working';
+    const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : binding?.studyView?.live ? 'Research is in progress' : runActor(state.run) + ' is working';
     const nextBusy = JSON.stringify([active, canStop, busyLabel, canSend(), binding?.retryStop]);
     if (nextBusy !== busySignature) {
       busySignature = nextBusy;
@@ -19282,7 +19287,7 @@ window.AthenaNativeChatControls = (() => {
   function updateStudyCard() {
     const view = binding?.studyView;
     const study = view?.study;
-    const status = study && (study.active.length && view.live ? study.active.join(', ').replaceAll('_', ' ') : study.status);
+    const status = study && (study.active.length && view.live ? study.active.map(window.AthenaNativeStudy.stageLabel).join(', ') : window.AthenaNativeStudy.statusLabel(study.status));
     const next = JSON.stringify([binding?.sessionId, status, view?.live]);
     if (studyCard.dataset.signature === next) return;
     studyCard.dataset.signature = next;

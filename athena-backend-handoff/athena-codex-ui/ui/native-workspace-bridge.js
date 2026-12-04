@@ -554,8 +554,8 @@
     find('inspector-context').append(meta);
     if (services.mountStudy && snapshot.capabilities?.autonomousStudy) {
       const study = element('section');
-      study.className = 'ac-live-study';
-      find('inspector-context').append(study);
+      study.className = 'ac-live-study ac-workspace-live-study';
+      find('inspector-context').after(study);
       services.mountStudy(study, signal);
     }
 
