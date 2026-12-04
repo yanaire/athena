@@ -72,6 +72,20 @@ function makeEvent(seq, kind, payload = {}, overrides = {}) {
   };
 }
 
+test('a resumed native study records a new run without another user message', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const projector = win.AthenaEngineAdapter.createNativeV1Projector({sessionId:'sess-m1-001'});
+  assert.equal(projector.apply(makeEvent(1, 'run.started', {message:'Study sensor drift.'})).applied, true);
+  assert.equal(projector.apply(makeEvent(2, 'run.completed', {summary:'Paused.'})).applied, true);
+  const continued = {run_id:'resumed-study', task_id:'resumed-study'};
+  assert.equal(projector.apply(makeEvent(3, 'run.started', {
+    continuation:true, label:'Resume autonomous research'
+  }, continued)).applied, true);
+  assert.equal(projector.getState().run.id, 'resumed-study');
+  assert.deepEqual(Array.from(projector.getState().messages.filter(message => message.role === 'user'), m => m.text), ['Study sensor drift.']);
+});
+
 test('Native Engine M1 projector streams single-agent text deltas and keeps missing usage null', () => {
   const win = createWindow();
   loadScript(win, 'ui/engine-adapter.js');
@@ -444,7 +458,7 @@ test('AthenaResearchTeam gates modes, tools, specialist attribution, and Direct 
   assert.equal(root.dataset.engineKind, 'native-m1');
   assert.equal(root.querySelector('#ac-mode-switcher').hidden, true);
   assert.equal(root.querySelectorAll('#ac-sidebar-team [data-art-bot]').length, 1);
-  assert.match(root.querySelector('#ac-inspector-tools-slot').textContent, /Descriptive statisticsAvailable/);
+  assert.match(root.querySelector('#ac-inspector-tools-slot').textContent, /Descriptive statisticsReady/);
   assert.equal(root.querySelectorAll('#ac-inspector-tools-slot button:not([disabled])').length, 0);
   api.destroy();
   assert.equal(root.dataset.engineKind, undefined);

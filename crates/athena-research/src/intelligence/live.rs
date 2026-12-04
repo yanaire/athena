@@ -178,6 +178,23 @@ impl LiveClient {
         Ok(url)
     }
 
+    pub(crate) async fn europe_pmc_full_text(&self, id: &str) -> Result<(String, Vec<u8>)> {
+        if super::pmcid(id).as_deref() != Some(id) {
+            return Err(invalid("Select a canonical PMC accession."));
+        }
+        let provider = Provider::EuropePmc;
+        let url = self
+            .endpoint(provider)?
+            .join(&format!("{id}/fullTextXML"))
+            .map_err(|_| malformed())?;
+        let request = self
+            .client
+            .get(url.clone())
+            .header(header::ACCEPT, "application/xml, text/xml");
+        let bytes = self.body(provider, request, &url, &mut Vec::new()).await?;
+        Ok((url.to_string(), bytes))
+    }
+
     pub async fn search(
         &self,
         store: &DesktopStore,

@@ -131,6 +131,7 @@ dependencies = [
  "athena-providers",
  "athena-runtime",
  "athena-storage",
+ "athena-tooling",
  "quick-xml",
  "reqwest",
  "serde",

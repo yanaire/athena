@@ -47,6 +47,7 @@ pub(crate) mod publications;
 pub(crate) mod research_api;
 pub(crate) mod research_bundle;
 pub(crate) mod scheduler;
+pub(crate) mod study;
 pub(crate) mod team;
 #[cfg(test)]
 mod test_http;
@@ -189,6 +190,7 @@ fn native_snapshot(
             scoped_routing: true,
             engineering_runs: true,
             attachment_import: true,
+            autonomous_study: cfg!(unix),
             emg_analysis: true,
             numeric_mission: research_ready,
             paper_writing: research_ready,

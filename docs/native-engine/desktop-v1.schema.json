@@ -198,6 +198,9 @@
         "attachmentImport": {
           "type": "boolean"
         },
+        "autonomousStudy": {
+          "type": "boolean"
+        },
         "bot_direct": {
           "type": "boolean"
         },
@@ -317,6 +320,7 @@
         "scopedRouting",
         "engineeringRuns",
         "attachmentImport",
+        "autonomousStudy",
         "emgAnalysis",
         "numericMission",
         "paperWriting",

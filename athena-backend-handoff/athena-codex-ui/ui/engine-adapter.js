@@ -443,7 +443,8 @@
       const run = runs.get(runId);
       if (event.kind === 'run.started') {
         const message = payload.message;
-        const prompt = typeof message === 'string' ? message : message?.role === 'user' ? message.content : null;
+        const continuation = payload.continuation === true && message === undefined && payload.label === 'Resume autonomous research';
+        const prompt = continuation ? payload.label : typeof message === 'string' ? message : message?.role === 'user' ? message.content : null;
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
           runId, taskId, botId: event.bot_id, status: 'running', mode: 'single', firstSeq: event.seq,
@@ -451,7 +452,7 @@
           workflowTasks: new Map(), rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
         });
-        messages.push({
+        if (!continuation) messages.push({
           id: 'native-user-' + runId + '-' + event.seq, role: 'user', speakerBotId: null,
           runId, taskId, botId: event.bot_id, seq: event.seq, text: prompt, partial: false
         });
