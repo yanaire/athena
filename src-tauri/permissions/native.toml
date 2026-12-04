@@ -154,3 +154,8 @@ commands.allow = [
   "native_attachment_import",
   "native_publication_save",
 ]
+
+[[permission]]
+identifier = "allow-browser-control"
+description = "Operate the isolated web tabs from Athena's local browser controls."
+commands.allow = ["native_browser_control"]

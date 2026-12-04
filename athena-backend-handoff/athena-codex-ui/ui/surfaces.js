@@ -78,13 +78,13 @@
 
     function browserHTML() {
       const native = runtimeMode && webAddressOpener;
-      const action = native ? 'Open in system browser' : 'Open in a new tab';
-      const scope = researchBrowser ? 'Open a public DOI, PubMed, PMC, or arXiv reference. Read and download articles in your system browser.' : native ? 'Opens HTTP and HTTPS links in your system browser.' : 'Opens HTTP and HTTPS links in a new tab when available. You can also copy the address.';
+      const action = researchBrowser ? 'Open in Athena Browser' : native ? 'Open in system browser' : 'Open in a new tab';
+      const scope = researchBrowser ? 'Open a web address or DOI in Athena Browser.' : native ? 'Opens HTTP and HTTPS links in your system browser.' : 'Opens HTTP and HTTPS links in a new tab when available. You can also copy the address.';
       const preview = researchBrowser ? '<p class="acs-browser-note" data-acs-browser-status role="status"></p><div data-acs-references></div>' : runtimeMode
         ? '<div class="acs-empty-state">' + icon('globe') + '<h3>Browser automation is not connected</h3><p>Athena cannot read pages, control tabs, or perform browser actions from this panel. Opening a link does not give it to an agent.</p></div>'
         : '<div class="acs-document-preview"><div class="acs-document-kicker">Project document · sample</div><h2>RC low-pass filter</h2><p>Review the circuit conditions and notes beside your conversation.</p><div class="acs-formula">f<sub>c</sub> = 1 / (2πRC)</div><dl class="acs-properties"><div><dt>Resistance R</dt><dd>1 kΩ</dd></div><div><dt>Capacitance C</dt><dd>100 nF</dd></div><div><dt>Theoretical cutoff</dt><dd>Approx. 1.5915 kHz</dd></div></dl><h3>What to check</h3><ul><li>Error between theory and calculated results</li><li>Response changes within component tolerances</li><li>Additional conditions for physical measurements</li></ul><button type="button" class="acs-text-button cursor-interaction" data-acs-research="results">View linked research results' + icon('arrow-up-right') + '</button></div>';
       const copyAddress = researchBrowser ? '' : '<button type="button" class="acs-icon-button cursor-interaction" data-acs-action="copy-address" aria-label="Copy web address" title="Copy web address"' + (!state.address.trim() ? ' disabled' : '') + '>' + icon('copy') + '</button>';
-      const inputText = researchBrowser ? 'DOI or public reference URL' : 'Web address to open or copy';
+      const inputText = researchBrowser ? 'Web address or DOI' : 'Web address to open or copy';
       return header('browser') + '<div class="acs-scroll"><form class="acs-address-bar" data-acs-address-form><label class="acs-address-label">' + icon('globe') + '<input type="text" inputmode="url" autocomplete="' + (researchBrowser ? 'off' : 'url') + '" data-acs-address aria-label="' + inputText + '" aria-describedby="acs-browser-scope" placeholder="' + (researchBrowser ? inputText : 'Enter a web address') + '" value="' + esc(state.address) + '"></label><button type="submit" class="acs-icon-button cursor-interaction" aria-label="' + action + '" title="' + action + '">' + icon('arrow-up-right') + '</button>' + copyAddress + '</form><p class="acs-browser-note" id="acs-browser-scope">' + scope + '</p>' + preview + '</div>';
     }
 

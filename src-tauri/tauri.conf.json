@@ -17,6 +17,11 @@
         "local": true,
         "windows": ["native"],
         "permissions": ["allow-native-workspace", "core:event:allow-listen", "core:event:allow-unlisten"]
+      }, {
+        "identifier": "browser-controls",
+        "local": true,
+        "webviews": ["athena-browser-controls"],
+        "permissions": ["allow-browser-control", "core:event:allow-listen", "core:event:allow-unlisten"]
       }]
     }
   },

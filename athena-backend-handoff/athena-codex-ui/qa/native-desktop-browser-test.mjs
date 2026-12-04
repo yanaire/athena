@@ -510,7 +510,7 @@ try {
   const toolNavigation = page.locator('#ac-inspector-tools-slot [data-art-tool-nav]:not([disabled])');
   assert.deepEqual(await toolNavigation.evaluateAll(items => items.map(item => item.dataset.artToolNav)), ['surface:browser','extensions']);
   await toolNavigation.filter({ hasText: 'Browser' }).click();
-  await page.getByRole('textbox', { name: 'DOI or public reference URL' }).waitFor();
+  await page.getByRole('textbox', { name: 'Web address or DOI' }).waitFor();
   await page.getByRole('button', { name: 'Back to inspector' }).click();
   assert.equal(await page.locator('#ac-mode-select option[value="team"]').isDisabled(), false);
   assert.deepEqual(await page.locator('#ac-mode-select option').allTextContents(), ['This bot only', 'Allow team delegation']);
@@ -776,7 +776,7 @@ try {
   await waitText(browserPanel, 'Opening cancelled.');
   consentToBrowser = true;
   await openSaved.click();
-  await waitText(browserPanel, 'Opened in system browser.');
+  await waitText(browserPanel, 'Opened in Athena Browser.');
   const { projectId: browserProject, ...savedPin } = paperPin;
   assert.deepEqual(commands.filter(([command]) => command === 'native_browser_open').at(-1),
     ['native_browser_open', { projectId: browserProject, target: { kind: 'saved', ...savedPin, index: 0 } }]);
@@ -809,9 +809,9 @@ try {
     ['native_publication_read', { projectId: selectedProjectId, name: reportReceipt.name, version: reportReceipt.version, sha256: reportReceipt.sha256 }]);
   await results.getByRole('button', { name: 'Next page' }).click();
   await results.getByRole('button', { name: 'Browse references from discovery-pubmed.json · v1' }).click();
-  const browserAddress = browserPanel.getByRole('textbox', { name: 'DOI or public reference URL' });
+  const browserAddress = browserPanel.getByRole('textbox', { name: 'Web address or DOI' });
   await browserAddress.fill('file:///private/record');
-  await browserPanel.getByRole('button', { name: 'Open in system browser' }).click();
+  await browserPanel.getByRole('button', { name: 'Open in Athena Browser' }).click();
   await waitText(browserPanel, 'Enter a public DOI');
   const abandonedCitation = nextCitation();
   await checkCitation.click();
