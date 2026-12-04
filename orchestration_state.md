@@ -255,3 +255,9 @@ macOS 27.2 ARM64, CPU 18코어, 메모리 64 GiB. 작업 시작 시 여유 공�
 - `src-tauri/src/native/research_bundle.rs`
 
 </details>
+
+## 최종 후보를 구성한 검증
+
+Windows 초기 통합 실행은 11개 중 10개가 통과했다. 실패한 데스크톱 번들 시험 8개는 모두 테스트용 ACL 도우미 경로에서 멈췄다. Windows 전체 빌드, 네이티브 엔진과 별도 MCP 회귀는 통과했다. 후속 후보는 동일한 도우미를 테스트와 복구 subprocess에 명시적으로 전달한다. [실패한 Windows 단계](https://github.com/yanaire/athena/actions/runs/47232788165/job/144704122061)
+
+macOS의 통합 소스에서 Rust workspace·desktop, 두 manifest의 fmt·Clippy, 선언·타입·생성 JS, SBOM 2종과 npm release contracts를 검사했다. 별도로 실제 Wasmtime 도우미와 Python·QuickJS 게스트, 등록 데이터셋을 첨부하는 합성 EMG, 로컬 Ollama 모델의 검색 및 스트리밍을 실행했다. DesktopStore 레이아웃 복원에는 기존 DB 스키마와 별도인 프로젝트별 비공개 JSON 파일을 사용한다. 공개 승인 판단은 최종 후보 SHA의 중앙 PR 검사와 남은 플랫폼 범위를 함께 따른다.
