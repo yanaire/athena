@@ -48,14 +48,14 @@ const receipt = { migration_id: 'migration-1', source_dir_label: sourceLabel, so
 const archive = Array.from({ length: 26 }, (_, index) => ({ seq: index + 1, category: 'workflow', source_id: `archive-${index + 1}`,
   reason: 'Preserved for reference', redacted_body: `Redacted record ${index + 1} <button>literal</button>`, source_sha256: 'd'.repeat(64) }));
 
-async function launch(handle) {
+async function launch(handle, bootstrap = snapshot) {
   const page = await browser.newPage({ viewport: { width: 1160, height: 850 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(6500);
   const commands = [], failures = [];
   page.on('pageerror', error => failures.push(error.message));
   await page.exposeFunction('testNativeCommand', (command, args) => {
     commands.push([command, args]);
-    if (command === 'native_bootstrap') return snapshot;
+    if (command === 'native_bootstrap') return bootstrap;
     if (command === 'native_list_models') return [];
     if (command === 'native_replay') {
       assert.equal(args.projectId, importedSelection.selectedProjectId);
@@ -81,22 +81,31 @@ async function openFiles(page) {
 }
 
 try {
+  let finishBootstrap;
+  const pendingBootstrap = new Promise(resolve => { finishBootstrap = resolve; });
   let finishDetection;
   const pendingDetection = new Promise(resolve => { finishDetection = resolve; });
+  let detectionResolved = false;
   const fresh = await launch((command, args) => {
     if (command === 'native_migration_detect') {
       assert.deepEqual(args, {});
-      return pendingDetection;
+      return pendingDetection.then(value => { detectionResolved = true; return value; });
     }
     assert.equal(command, 'native_migration_status');
     assert.deepEqual(args, { offset: 0, limit: 25 });
     return { runs: [], reauth_required: [], reapproval_required: [], legacy_archive_count: 0, legacy_archive: null };
-  });
+  }, pendingBootstrap);
   assert.equal(await fresh.page.locator('#anm-notice').isVisible(), false);
   assert.equal(await fresh.page.getByRole('dialog').count(), 0);
-  assert.equal(await fresh.page.getByRole('button', { name: 'Add project' }).isEnabled(), true);
+  const addProject = fresh.page.getByRole('button', { name: 'Add project' });
+  assert.equal(await addProject.isEnabled(), false);
+  finishBootstrap(snapshot);
+  await addProject.locator(':scope:enabled').waitFor({state:'visible'});
+  assert.equal(detectionResolved, false);
   await openFiles(fresh.page);
   await fresh.page.getByText('Checking for a previous workspace…', { exact: true }).waitFor();
+  assert.ok(fresh.commands.some(([command]) => command === 'native_migration_detect'));
+  assert.equal(detectionResolved, false);
   finishDetection({ detected: false, source_dir: sourceDir, source_dir_label: sourceLabel });
   await fresh.page.getByText('No legacy workspace detected.', { exact: true }).waitFor();
   await fresh.page.keyboard.press('Escape');
