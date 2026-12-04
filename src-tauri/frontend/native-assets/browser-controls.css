@@ -1,3 +1,110 @@
-:root{color-scheme:light dark;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:CanvasText;background:Canvas}
-*{box-sizing:border-box}body{margin:0}header,nav,form,.tab{display:flex;align-items:center;gap:4px;min-width:0}header,form{padding:3px 8px;height:42px}header{background:color-mix(in srgb,CanvasText 5%,Canvas);border-bottom:1px solid color-mix(in srgb,CanvasText 15%,Canvas)}
-nav{overflow-x:auto}.tab{max-width:210px}.tab[aria-current]{background:Canvas;border-radius:6px}.tab button:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}button,input{font:inherit;color:inherit}button{height:30px;flex-shrink:0;border:0;border-radius:5px;padding:0 8px;background:transparent;cursor:pointer}.tab button:first-child{flex-shrink:1}.tab button:last-child{padding:0 5px}button:hover{background:color-mix(in srgb,CanvasText 10%,Canvas)}button:focus-visible,input:focus-visible{outline:2px solid Highlight}button:disabled{opacity:.45;cursor:default}#chat{margin-left:auto}input{flex:1;min-width:0;border:1px solid color-mix(in srgb,CanvasText 22%,Canvas);border-radius:6px;height:30px;padding:0 10px;background:Canvas}#issue{position:absolute;top:43px;left:8px;right:8px;padding:7px;background:Canvas;color:CanvasText}
+:root {
+  color-scheme: light dark;
+  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: CanvasText;
+  background: Canvas;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+header, nav, form, .tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+header, form {
+  padding: 3px 8px;
+  height: 42px;
+}
+
+header {
+  background: color-mix(in srgb, CanvasText 5%, Canvas);
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 15%, Canvas);
+}
+
+nav {
+  overflow-x: auto;
+}
+
+.tab {
+  max-width: 210px;
+}
+
+.tab[aria-current] {
+  background: Canvas;
+  border-radius: 6px;
+}
+
+.tab button:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button, input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  height: 30px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 5px;
+  padding: 0 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.tab button:first-child {
+  flex-shrink: 1;
+}
+
+.tab button:last-child {
+  padding: 0 5px;
+}
+
+button:hover {
+  background: color-mix(in srgb, CanvasText 10%, Canvas);
+}
+
+button:focus-visible, input:focus-visible {
+  outline: 2px solid Highlight;
+}
+
+button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+#chat {
+  margin-left: auto;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas);
+  border-radius: 6px;
+  height: 30px;
+  padding: 0 10px;
+  background: Canvas;
+}
+
+#issue {
+  position: absolute;
+  top: 43px;
+  left: 8px;
+  right: 8px;
+  padding: 7px;
+  background: Canvas;
+  color: CanvasText;
+}

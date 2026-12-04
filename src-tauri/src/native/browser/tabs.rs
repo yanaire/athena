@@ -142,7 +142,11 @@ fn ensure_window(app: &AppHandle) -> Result<Window> {
     if let Some(window) = app.get_window(WINDOW) {
         return Ok(window);
     }
-    let window = WindowBuilder::new(app, WINDOW)
+    let builder = WindowBuilder::new(app, WINDOW);
+    // Wry's Visible style extends child webviews behind the macOS title bar.
+    #[cfg(target_os = "macos")]
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
+    let window = builder
         .title("Athena Browser")
         .inner_size(960., 700.)
         .min_inner_size(440., 300.)

@@ -15,3 +15,5 @@ These examples use synthetic inputs and a local offline Ollama model (`athena-m2
 [CSV input](csv/input.csv), [saved result](csv/attachment-v050-measurements-analysis.json) and [independent check](csv/check.json) show five rows, four numeric observations, one missing value and a mean of 7.5. The model's prose in this run incorrectly suggested that the missing observation was included in the four. The saved result and an independent calculation agree on the counts.
 
 [FCStd](cad/AthenaModel.FCStd), [STEP](cad/AthenaModel.step), [publication receipts](cad/publication-receipts.json) and [independent measurements](cad/independent-reopen.json) identify the geometry produced by the desktop chat. [Browser navigation](browser-navigation.json) records the actual native page titles and addresses. [Team retry](team-retry.json) records both run IDs and their publication outcomes.
+
+Desktop screenshots show the [restored CSV conversation](csv-restored.png), the [live browser window](browser.png) and [CAD editions in chat](cad-result.png).
