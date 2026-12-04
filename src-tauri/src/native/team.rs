@@ -179,14 +179,14 @@ pub(crate) struct Scope {
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum CostLimit {
+pub(crate) enum CostLimit {
     #[default]
     LocalOnly,
     Unlimited,
 }
 
 impl CostLimit {
-    fn authorize(&self, provider: &str) -> Result<()> {
+    pub(super) fn authorize(&self, provider: &str) -> Result<()> {
         if matches!(self, Self::LocalOnly) && provider != "ollama" {
             return Err(EngineError::new("cost_limit","This run permits local, unmetered Ollama inference only. Change the run cost limit to use this provider."));
         }

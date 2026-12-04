@@ -2749,6 +2749,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           retry.onclick = () => options.onRecover(entry.athena.runId);
           article.append(retry);
         }
+      } else if (entry.kind === 'signal-rms') {
+        window.AthenaNativeSignalRms.card(article, entry.result, options.onOpenSignalSource);
       } else if (entry.kind === 'edition') {
         const button = document.createElement('button');
         button.type = 'button';
@@ -2950,7 +2952,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           node.children[1].textContent = entry.title + ' · ' + entry.status;
           continue;
         }
-        if (entry.kind === 'edition') continue;
+        if (entry.kind === 'edition' || entry.kind === 'signal-rms') continue;
         if (entry.kind === 'tool') {
           const row = view.getToolElement(entry.toolId);
           if (row && row.parentElement !== node) node.appendChild(row);
@@ -3191,6 +3193,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           } else if (item.kind === 'tool-invocation' && tool) {
             tools.set(tool.key,{id:tool.key,toolName:tool.name,status:tool.status,active:tool.status === 'running',args:{},nativeReceipt:tool,athena:base.athena});
             entries.push({...base,kind:'tool',toolId:tool.key});
+          } else if (item.kind === 'tool-result' && tool?.name === 'signal_rms_compare' && tool.status === 'succeeded' &&
+              window.AthenaNativeSignalRms?.validResult(tool.result, snapshot, tool)) {
+            entries.push({...base,kind:'signal-rms',result:tool.result});
           } else if (item.kind === 'artifact') {
             const r = item.receipt;
             if (!options.onOpenEdition || !window.AthenaNativeResults?.validEdition(r,snapshot.projectId)) continue;
@@ -6092,7 +6097,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         throw new TypeError('Invalid interleaved Float32 recording metadata.');
       }
       recording = Object.freeze({ modality: signal.modality, encoding: signal.encoding,
-        samplingHz: signal.samplingHz, channels: Object.freeze([...names]), ...(signal.pyramid === true ? { pyramid: true } : {}) });
+        samplingHz: signal.samplingHz, channels: Object.freeze([...names]),
+        ...(typeof signal.unit === 'string' && signal.unit ? {unit:signal.unit} : {}),
+        ...(typeof signal.fileName === 'string' && signal.fileName ? {fileName:signal.fileName} : {}),
+        ...(signal.pyramid === true ? { pyramid: true } : {}) });
     }
     return Object.freeze({ kind: 'artifact_ref', artifactId: entry.dataset_id, name: entry.dataset_id,
       projectId, version: entry.version, sha256: blob.sha256, bytes: blob.size_bytes, mediaType: blob.media_type,
@@ -8103,14 +8111,28 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     let usePyramid = typeof invoke === 'function' && options.usePyramid !== false
       && (ref.signal.pyramid === true || options.usePyramid === true);
     const key = ref.dataVersionKey;
-    let start = 0, end = Math.min(frames, Math.max(1, Math.round(10 * samplingHz))), revision = 0, closed = false;
+    function firstFrame(time) {
+      let lo = 0, hi = frames;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (mid / samplingHz < time) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    }
+    const [initialStart, initialEnd] = options.initialRange?.map(firstFrame) ||
+      [0, Math.min(frames, Math.max(1, Math.round(10 * samplingHz)))];
+    let start = initialStart, end = initialEnd, revision = 0, closed = false;
     host.innerHTML = '<h3></h3><fieldset><legend>Channels</legend></fieldset><div class="asw-toolbar"></div>' +
       '<output></output><div class="signal-traces"></div><label>Interval start (s) <input type="number" step="any" min="0"></label>' +
-      '<label>Interval end (s) <input type="number" step="any" min="0"></label><button type="button" class="rerun">Re-analyze interval with Bot</button><p role="status"></p>';
+      '<label>Interval end (s) <input type="number" step="any" min="0"></label><button type="button" class="rerun">Use interval in chat</button><p role="status"></p>';
     const q = s => host.querySelector(s);
     const status = q('p'), plot = q('.signal-traces'), rerun = q('.rerun');
     const [from, to] = host.querySelectorAll('input');
-    q('h3').textContent = modality + ' · ' + samplingHz + ' Hz';
+    q('h3').textContent = modality + ' · ' + samplingHz + ' Hz' + (ref.signal.unit ? ' · ' + ref.signal.unit : '');
+    if (options.initialRange) {
+      q('fieldset').hidden = true;
+      from.parentElement.hidden = to.parentElement.hidden = rerun.hidden = true;
+    }
     const selection = () => store.getSelection(key) || {};
     const selected = () => selection().selectedChannels?.length ? selection().selectedChannels : channels;
     function set(patch) { store.setSelection(key, { ...selection(), ...patch }); }
@@ -12076,9 +12098,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
       // A raw recording has no channel order or clock in its bytes. Collect them
       // once for the edition. Older untyped entries can also be opened explicitly.
-      function configure(blob, existing) {
+      function configure(blob, existing, fileName, addUnit = false) {
         const fields = element('fieldset', null, 'ac-native-dataset-fields');
-        fields.append(element('legend', existing ? 'Open ' + existing.dataset_id : 'Register dataset'));
+        fields.append(element('legend', addUnit ? 'Add unit to a new edition' : existing ? 'Open ' + existing.dataset_id : 'Register dataset'));
         function field(label, input) {
           const wrapper = element('label', label);
           wrapper.append(input);
@@ -12096,19 +12118,27 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           const option = element('option', label);
           option.value = value;
           format.append(option);
-          if (value === (detectedFormat(blob) || '')) option.selected = true;
+          if (value === (existing?.format?.modality || detectedFormat(blob) || '')) option.selected = true;
         }
         field('File format', format);
-        const rate = element('input'), channels = element('input');
+        const rate = element('input'), channels = element('input'), unit = element('input');
+        unit.maxLength = 32;
+        unit.placeholder = 'µV';
+        if (addUnit) {
+          rate.value = existing.format.samplingHz;
+          channels.value = existing.format.channels.join(', ');
+          format.disabled = rate.disabled = channels.disabled = true;
+        }
         rate.type = 'number'; rate.min = '0'; rate.step = 'any';
         const rateLabel = field('Sampling rate (Hz)', rate);
         const channelsLabel = field('Channel names in file order (comma separated)', channels);
+        const unitLabel = field('Signal unit', unit);
         function showSignalFields() {
-          rateLabel.hidden = channelsLabel.hidden = !['EMG', 'ECG', 'EEG', 'EDA'].includes(format.value);
+          unitLabel.hidden = rateLabel.hidden = channelsLabel.hidden = !['EMG', 'ECG', 'EEG', 'EDA'].includes(format.value);
         }
         format.onchange = showSignalFields;
         showSignalFields();
-        const confirm = control(existing ? 'Open dataset' : 'Register and open', 'confirm-dataset', async () => {
+        const confirm = control(addUnit ? 'Register new edition' : existing ? 'Open dataset' : 'Register and open', 'confirm-dataset', async () => {
           if (!current() || !editor.contains(fields) || fields.disabled) return;
           fields.disabled = true;
           status.textContent = '';
@@ -12117,9 +12147,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             if (!/^[A-Za-z0-9_-]{1,128}$/.test(datasetId)) throw new Error('Enter a dataset ID using letters, digits, - or _.');
             if (!format.value) throw new Error('Choose the dataset format.');
             const descriptor = rateLabel.hidden ? { kind: format.value } : { kind: 'signal', modality: format.value,
-              samplingHz: Number(rate.value), channels: channels.value.split(',').map(c => c.trim()) };
+              samplingHz: Number(rate.value), channels: channels.value.split(',').map(c => c.trim()),
+              ...(unit.value.trim() && {unit:unit.value.trim()}), ...(fileName && {fileName}) };
+            if (addUnit && !descriptor.unit) throw new Error('Enter the unit recorded in the file.');
             let ref = artifact(existing || { dataset_id: datasetId, version: 1, blob }, descriptor);
-            if (!existing) {
+            if (!existing || addUnit) {
               const entry = await invokeBlob('native_blob_register_dataset', { projectId, datasetId, sha256: blob.sha256, format: descriptor });
               if (!current() || !editor.contains(fields)) return;
               ref = artifact(entry, entry.format);
@@ -12137,7 +12169,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         });
         fields.append(confirm, control('Cancel', 'cancel-dataset', () => { editor.replaceChildren(); status.textContent = ''; }));
         editor.replaceChildren(fields);
-        (existing ? format : name).focus();
+        (addUnit ? unit : existing ? format : name).focus();
       }
 
       async function refresh() {
@@ -12161,6 +12193,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
               status.textContent = '';
               if (ref) openDataset(ref); else configure(blob, entry);
             }), element('span', ' · ' + (format?.modality || format?.kind || blob.media_type) + ' · ' + blob.size_bytes + ' bytes', 'art-mini-meta'));
+            if (format?.kind === 'signal' && !format.unit) {
+              item.append(control('Add signal unit…', 'signal-unit:' + title, () => {
+                if (current()) configure(blob, entry, format.fileName, true);
+              }));
+            }
             return item;
           });
           rows.replaceChildren(...items);
@@ -12179,7 +12216,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           const blob = await invokeBlob('native_blob_import_stream', { projectId, operationId: crypto.randomUUID() });
           if (!current()) return;
           status.textContent = '';
-          if (blob != null) configure(C.createBlobRef(blob, projectId));
+          if (blob != null) configure(C.createBlobRef(blob, projectId), null, blob.fileName);
         } catch (error) {
           if (current()) status.textContent = failure(error);
         } finally {
@@ -16974,6 +17011,123 @@ window.AthenaNativeChatControls = (() => {
 })();
 
 ;
+/* Draft coordinates and render the host's compact RMS receipt. */
+(() => {
+  'use strict';
+  const rangeValid = range => Array.isArray(range) && range.length === 2 &&
+    range.every(Number.isFinite) && range[0] >= 0 && range[0] < range[1];
+  const requestsRms = prompt => /\bRMS\b|root[ -]mean[ -]square|실효값|제곱평균제곱근/i.test(prompt);
+  const sameRange = (a, b) => a[0] === b[0] && a[1] === b[1];
+
+  function comparisonFromPrompt(prompt, selected, channels, selectedChannels) {
+    // shortcut: ambiguous prose needs the two numeric fields until the operator has confirmed a range.
+    const number = String.raw`(-?\d+(?:\.\d+)?|-?\.\d+)`;
+    const interval = new RegExp(String.raw`\[\s*${number}\s*,\s*${number}\s*\)|(?<![\w.])${number}\s*(?:초|s)?\s*(?:부터|~|∼|–|—|\s+to\s+|-)\s*${number}\s*(?:초|s\b|seconds?\b)`, 'gi');
+    const orderedChannels = [...channels].sort((a, b) => b.length - a.length);
+    const candidates = [...prompt.matchAll(interval)].map(match => {
+      const prefix = prompt.slice(0, match.index).trimEnd().replace(/(?:의|[:,])$/, '').trimEnd();
+      const channel = orderedChannels.find(name => {
+        const start = prefix.length - name.length;
+        return start >= 0 && (start === 0 || /\s/.test(prefix[start - 1])) && prefix.slice(start) === name;
+      }) || prefix.match(/(?:^|\s)(CH[\w.-]+)$/i)?.[1];
+      return {range:[Number(match[1] ?? match[3]), Number(match[2] ?? match[4])], ...(channel && {channel})};
+    });
+    if (candidates.length > 2 || candidates.some(item => !rangeValid(item.range))) return null;
+    const usable = candidates.filter(item => !sameRange(item.range, selected) ||
+      item.channel && (selectedChannels.length !== 1 || item.channel !== selectedChannels[0]));
+    return usable.length === 1 ? usable[0] : null;
+  }
+
+  function validResult(result, snapshot, tool) {
+    const {source, rows, receipt} = result || {};
+    return window.AthenaNativeResults?.validEdition(receipt, snapshot.projectId) &&
+      receipt.session === snapshot.sessionId && receipt.run === tool.runId &&
+      source?.projectId === snapshot.projectId && /^[A-Za-z0-9_-]{1,128}$/.test(source.artifactId) &&
+      Number.isSafeInteger(source.artifactVersion) && source.artifactVersion > 0 &&
+      /^[a-f0-9]{64}$/.test(source.sha256) && Array.isArray(rows) && rows.length >= 2 && rows.length <= 128 &&
+      rows.every(row => row && ['comparison','selection'].includes(row.interval) &&
+        typeof row.channel === 'string' && rangeValid(row.range) && Number.isSafeInteger(row.samples) &&
+        row.samples > 0 && Number.isFinite(row.rms) && row.rms >= 0 && typeof row.unit === 'string' && row.unit);
+  }
+
+  function card(host, result, openSource) {
+    const {source, rows} = result;
+    const el = (tag, value) => {
+      const node = document.createElement(tag);
+      if (value != null) node.textContent = value;
+      return node;
+    };
+    const interval = row => '[' + row.range.join(', ') + ') s';
+    host.classList.add('ac-signal-rms-card');
+    const table = el('table');
+    table.append(el('caption','Signal RMS comparison'));
+    const head = table.createTHead().insertRow();
+    for (const label of ['Interval', 'Channel', 'Time', 'Samples', 'Unit', 'RMS']) {
+      const cell = el('th', label);
+      cell.scope = 'col';
+      head.append(cell);
+    }
+    const body = table.createTBody();
+    const formatRms = value => Number(value.toPrecision(12)).toString();
+    for (const row of rows) {
+      const tr = body.insertRow();
+      const label = el('th', row.interval === 'selection' ? 'Selected' : 'Comparison');
+      label.scope = 'row';
+      tr.append(label);
+      for (const value of [row.channel, interval(row), row.samples, row.unit, formatRms(row.rms)]) tr.append(el('td', value));
+    }
+    const scroll = el('div');
+    scroll.className = 'ac-signal-rms-table';
+    scroll.append(table);
+    const details = el('details');
+    details.append(el('summary', 'Source edition and intervals'),
+      el('p', 'Project ' + source.projectId),
+      el('p', (source.fileName || source.artifactId) + ' · v' + source.artifactVersion),
+      el('p', 'Artifact ' + source.artifactId),
+      el('p', 'SHA-256 ' + source.sha256));
+    const plot = el('div');
+    const status = el('p');
+    status.setAttribute('role', 'status');
+    let destroy, revision = 0;
+    details.ontoggle = () => {
+      if (details.open) return;
+      revision++;
+      destroy?.();
+      destroy = null;
+      status.textContent = '';
+      plot.replaceChildren();
+    };
+    if (openSource) for (const row of rows) {
+      const control = el('button', 'Open ' + row.channel + ' ' + interval(row));
+      control.type = 'button';
+      control.className = 'art-chip-btn cursor-interaction';
+      control.onclick = async () => {
+        const current = ++revision;
+        destroy?.();
+        destroy = null;
+        const target = el('section');
+        plot.replaceChildren(target);
+        status.textContent = 'Opening source interval…';
+        const live = () => target.isConnected && details.open && current === revision;
+        try {
+          const viewer = await openSource(source, row, target, live);
+          if (!live()) return viewer?.destroy();
+          destroy = () => viewer?.destroy();
+          status.textContent = '';
+        } catch (error) {
+          if (live()) status.textContent = error?.message || String(error);
+        }
+      };
+      details.append(control);
+    }
+    details.append(status, plot);
+    host.append(scroll, details);
+  }
+
+  window.AthenaNativeSignalRms = Object.freeze({rangeValid, requestsRms, comparisonFromPrompt, validResult, card});
+})();
+
+;
 /* Native desktop bindings for the shared Antigravity workspace. */
 (() => {
   'use strict';
@@ -16988,7 +17142,11 @@ window.AthenaNativeChatControls = (() => {
   const nativeEngine = { engineKind: 'native', capabilities: {} };
   const projector = (projectId, sessionId) => window.AthenaEngineAdapter.createNativeV1Projector({ projectId, sessionId });
   const empty = projector().getState();
-  const drafts = new Map();
+  const drafts = new Map(), signalDrafts = new Map();
+  const rms = window.AthenaNativeSignalRms;
+  const signalRequest = (scope, prompt) => signalDrafts.has(scope?.sessionId) &&
+    rms.requestsRms(prompt) && (!asksForExplanation(prompt) || /(?:비교|계산|측정|분석)(?:해|하)/.test(prompt) ||
+      /^\s*(?:please\s+|(?:can|could|would)\s+you\s+)?(?:compare|calculate|compute|measure|analy[sz]e)\b/i.test(prompt));
   let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
   let bots = [], botsError = '', botRequest = 0, focusedBotId = null, chosenMention = null, mentionSignature = '';
   let teamMode = 'single', teamMembers = [];
@@ -17070,12 +17228,13 @@ window.AthenaNativeChatControls = (() => {
       allowDelegation:teamMode === 'team',maxTokens,timeoutSeconds,costLimit};
   }
   let pendingModel = '', creatingFirstChat = false;
-  const canSend = (prompt = q('#ac-prompt-input')?.value || '') => {
+  const canSend = (prompt = q('#ac-prompt-input')?.value || '', workspaceTab = false) => {
     if (teamMode === 'optimize') return false;
     if (!capabilities().streaming || changing || connecting) return false;
     if (!binding) return capabilities().sessions && (project || capabilities().projects) && models.includes(project?.model || pendingModel);
     if (binding.loading || binding.archive || binding.error) return false;
     if (!actorSelectionValid()) return false;
+    if (!workspaceTab && signalRequest(binding, prompt)) return true;
     if (capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
     if (isManuscriptFollowup(prompt) && scopedRouting()) return true;
     if (teamMode === 'team' && (!scopedRouting() || delegates().length)) return !teamIssue();
@@ -17141,6 +17300,8 @@ window.AthenaNativeChatControls = (() => {
   const attachedFile = node('span','','ac-draft-file');
   attachedFile.setAttribute('role','status');
   attachedFile.hidden = true;
+  const signalDraftSlot = node('div', '', 'ac-signal-draft');
+  q('.acm-input-row').before(signalDraftSlot);
   q('.acm-input-row').after(attachedFile);
   const runLimits = button('Run limits', 'ac-text-button cursor-interaction');
   const controls = q('.ac-composer-caption');
@@ -17178,6 +17339,7 @@ window.AthenaNativeChatControls = (() => {
     icons, localOnly: true,
     onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
     onResearchStep: openResearchStep,
+    onOpenSignalSource: openSignalSource,
     onRecover(runId) {
       const prompt = latest().messages.find(message => message.runId === runId && message.role === 'user');
       if (prompt) draftSelection(prompt.text);
@@ -17307,6 +17469,12 @@ window.AthenaNativeChatControls = (() => {
     invokeBlob: (command, args) => tauri.core.invoke(command, args),
     sendToBot(ref, selection) {
       if (changing || !binding || binding.archive || binding.projectId !== ref.projectId || project?.id !== ref.projectId) return;
+      if (ref.viewer === 'biomedical_signal' && selection.timeRange) {
+        if (root.dataset.panelLayout === 'overlay') closePanel();
+        void attachSignalInterval({projectId:ref.projectId, artifactId:ref.artifactId, artifactVersion:ref.version,
+          sha256:ref.sha256, sourceKind:'signal_interval', channels:selection.selectedChannels, range:selection.timeRange});
+        return;
+      }
       const context = window.AthenaSurfaceContract.buildStructuredSelectionContext(ref, selection);
       composer.setValue('Analyze the selection from ' + ref.name + ' · v' + ref.version + '.\n' + JSON.stringify(context));
       if (root.dataset.panelLayout === 'overlay') closePanel();
@@ -17521,6 +17689,124 @@ window.AthenaNativeChatControls = (() => {
     composer.setValue(draft ? draft + '\n\n' + text : text);
     composer.focus?.();
   }
+  async function pinnedSignal(source, current) {
+    const entries = await invoke('blob_list', {projectId:source.projectId});
+    if (!current()) throw new Error('The conversation changed.');
+    const entry = entries.find(item => item.dataset_id === source.artifactId &&
+      item.version === source.artifactVersion && item.blob?.sha256 === source.sha256 && item.format?.kind === 'signal');
+    if (!entry) throw new Error('The recorded signal edition is unavailable.');
+    return window.AthenaSurfaceContract.createArtifactRef(entry, source.projectId, 'biomedical_signal',
+      {...entry.format, encoding:'float32le-interleaved'});
+  }
+
+  async function openSignalSource(source, row, target, live) {
+    const scope = binding;
+    const current = () => live() && scope === binding && binding?.projectId === source.projectId;
+    if (!current()) throw new Error('The conversation changed.');
+    const ref = await pinnedSignal(source, current);
+    if (!ref.signal.channels.includes(row.channel)) throw new Error('The recorded channel is unavailable.');
+    const store = window.AthenaSurfaceContract.createSurfaceStore();
+    store.setSelection(ref.dataVersionKey, {selectedChannels:[row.channel], timeRange:row.range});
+    const viewer = window.AthenaSignalViewer.mount(target, {artifactRef:ref, view:'inline_chat', store,
+      getProjectId:() => current() ? ref.projectId : null, initialRange:row.range, usePyramid:false,
+      invoke:(command, args) => tauri.core.invoke(command, args)});
+    await viewer.ready;
+    return viewer;
+  }
+
+  async function attachSignalInterval(selection) {
+    const scope = binding;
+    if (!scope || scope.archive || scope.projectId !== selection.projectId || isBlocked() ||
+        runActive(latest()) || !rms.rangeValid(selection.range)) return;
+    const request = Symbol();
+    scope.signalDraftRequest = request;
+    const current = () => binding === scope && scope.signalDraftRequest === request;
+    try {
+      const ref = await pinnedSignal(selection, current);
+      if (!current() || isBlocked() || runActive(latest())) return;
+      signalDrafts.set(scope.sessionId, {ref, selection, channels:[...selection.channels],
+        range:selection.range.map(String), comparison:['',''], comparisonChannel:''});
+      scope.operationError = '';
+      showWorkArea(false);
+      composer.focus();
+    } catch (error) {
+      if (current()) scope.operationError = failure(error);
+    } finally {
+      if (current()) scheduleRender();
+    }
+  }
+
+  let renderedSignalDraft;
+  function renderSignalDraft(active) {
+    const draft = signalDrafts.get(binding?.sessionId);
+    if (draft !== renderedSignalDraft) {
+      renderedSignalDraft = draft;
+      signalDraftSlot.replaceChildren();
+      if (draft) {
+        const details = node('details');
+        const summary = node('summary');
+        const remove = button('Remove signal interval', 'ac-text-button cursor-interaction');
+        const fields = node('fieldset');
+        const liveStatus = node('p');
+        liveStatus.setAttribute('role', 'status');
+        const updateTitle = () => {
+          const description = draft.channels.join(', ') + ' · [' + draft.range.join(', ') + ') s';
+          summary.textContent = (draft.ref.signal.fileName || draft.ref.name) + ' · v' + draft.ref.version + ' · ' + description;
+        };
+        const channels = node('fieldset');
+        channels.append(node('legend', 'Selected channels'));
+        for (const channel of draft.ref.signal.channels) {
+          const label = node('label');
+          const check = node('input');
+          check.type = 'checkbox'; check.checked = draft.channels.includes(channel);
+          check.onchange = () => {
+            draft.channels = draft.ref.signal.channels.filter(name => name === channel ? check.checked : draft.channels.includes(name));
+            updateTitle();
+          };
+          label.append(check, channel);
+          channels.append(label);
+        }
+        function ranges(values, name) {
+          return values.map((value, index) => {
+            const label = node('label', name + (index ? ' end (s)' : ' start (s)'));
+            const input = node('input', '', 'ac-select');
+            input.type = 'number'; input.min = '0'; input.step = 'any'; input.value = value;
+            input.oninput = () => { values[index] = input.value; updateTitle(); };
+            label.append(input);
+            fields.append(label);
+            return input;
+          });
+        }
+        fields.append(channels);
+        ranges(draft.range, 'Selection');
+        const comparisonInputs = ranges(draft.comparison, 'Comparison');
+        const label = node('label', 'Comparison channel');
+        const select = node('select', '', 'ac-select');
+        select.append(new Option('Same as selection', ''), ...draft.ref.signal.channels.map(name => new Option(name, name)));
+        select.onchange = () => { draft.comparisonChannel = select.value; };
+        label.append(select);
+        fields.append(label, remove);
+        updateTitle();
+        remove.onclick = () => {
+          signalDrafts.delete(binding.sessionId);
+          binding.operationError = '';
+          renderSignalDraft(false);
+          composer.focus();
+          scheduleRender();
+        };
+        draft.askComparison = message => {
+          details.open = true;
+          liveStatus.textContent = message;
+          comparisonInputs[0].focus();
+        };
+        details.append(summary, fields);
+        signalDraftSlot.append(details, liveStatus);
+      }
+    }
+    const fields = signalDraftSlot.querySelector('details > fieldset');
+    if (fields) fields.disabled = active || isBlocked();
+  }
+
   function refreshWorkspace(value) {
     const enabled = value.capabilities?.workspaceShell === true;
     workButton.hidden = !enabled;
@@ -17569,7 +17855,8 @@ window.AthenaNativeChatControls = (() => {
         preview.closest('details').open = true;
         preview.focus();
       },
-      onSendToAgent: selection => draftSelection(JSON.stringify(selection)),
+      onSendToAgent: selection => selection.sourceKind === 'signal_interval' ? attachSignalInterval(selection) :
+        draftSelection(JSON.stringify(selection)),
       askBot: draftSelection,
       manageDatasets() { showWorkArea(false); openPanel('results'); },
       mountChat(container, ctx) {
@@ -17577,11 +17864,11 @@ window.AthenaNativeChatControls = (() => {
         draft.setAttribute('aria-label', 'Conversation draft');
         draft.value = ctx.draft;
         const history = node('div');
-        const stream = window.AthenaConversationStream.mount(history, { icons, localOnly: true });
+        const stream = window.AthenaConversationStream.mount(history, { icons, localOnly: true, onOpenSignalSource:openSignalSource });
         const submit = button('Send');
         const activeSession = () => !ctx.signal.aborted && project?.id === ctx.projectId && binding?.sessionId === ctx.sessionId;
         function update() {
-          submit.disabled = !activeSession() || !draft.value.trim() || !canSend(draft.value) || isBlocked() || runActive(latest());
+          submit.disabled = !activeSession() || !draft.value.trim() || !canSend(draft.value, true) || isBlocked() || runActive(latest());
           if (activeSession()) status.textContent = binding.operationError || binding.error || '';
         }
         draft.oninput = () => { ctx.setDraft(draft.value); update(); };
@@ -18643,6 +18930,7 @@ window.AthenaNativeChatControls = (() => {
     attachButton.disabled = changing || active;
     const attachment = attachments.get(binding?.sessionId);
     attachedFile.hidden = !attachment;
+    renderSignalDraft(active || Boolean(binding?.archive));
     if (attachment && attachedFile.textContent !== attachment.name) {
       attachedFile.textContent = attachment.name;
       attachedFile.title = 'Attached file · ' + attachment.name;
@@ -19025,13 +19313,55 @@ window.AthenaNativeChatControls = (() => {
   async function send(value, {workspaceTab = false} = {}) {
     if (!binding && (!value.trim() || !canSend(value) || !await ensureChat(Array.from(value.replace(/[\s\p{Cc}]+/gu,' ').trim()).slice(0,60).join('') || 'New conversation'))) return;
     const scope = binding;
-    if (!scope || !canSend(value) || isBlocked() || runActive(latest()) || !value.trim()) return;
-    if (capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
+    if (!scope || !canSend(value, workspaceTab) || isBlocked() || runActive(latest()) || !value.trim()) return;
+    const signalDraft = workspaceTab ? null : signalDrafts.get(scope.sessionId);
+    const signalAnalysis = signalDraft && signalRequest(scope, value);
+    if (!signalAnalysis && capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
       await openEmg(value,scope); return;
     }
-    if (scopedRouting() && isManuscriptFollowup(value)) {
+    if (!signalAnalysis && scopedRouting() && isManuscriptFollowup(value)) {
       await openManuscriptFollowup(scope,value);
       return;
+    }
+    let signalArgs, signalContext;
+    if (signalDraft) {
+      const {ref, selection, range, channels} = signalDraft;
+      const editedRange = range.every(value => value !== '') ? range.map(Number) : null;
+      const duration = ref.bytes / (4 * ref.signal.channels.length) / ref.signal.samplingHz;
+      if (!rms.rangeValid(editedRange) || editedRange[1] > duration || !channels.length) {
+        scope.operationError = 'Choose at least one channel and a selection inside the recording.';
+        scheduleRender();
+        return;
+      }
+      signalContext = {...selection, channels, range:editedRange};
+    }
+    if (signalAnalysis) {
+      const {ref, comparison, comparisonChannel} = signalDraft;
+      const {range:editedRange, channels, artifactId, artifactVersion, sha256} = signalContext;
+      const readRange = values => values.every(value => value !== '') ? values.map(Number) : null;
+      const match = comparison.some(value => value !== '')
+        ? {range:readRange(comparison), channel:comparisonChannel || undefined}
+        : rms.comparisonFromPrompt(value, editedRange || [], ref.signal.channels, channels);
+      if (match && comparisonChannel) match.channel = comparisonChannel;
+      const duration = ref.bytes / (4 * ref.signal.channels.length) / ref.signal.samplingHz;
+      if (!rms.rangeValid(match?.range) || match.range[1] > duration ||
+          (match.channel && !ref.signal.channels.includes(match.channel))) {
+        signalDraft.askComparison(/[\uAC00-\uD7A3]/.test(value) ? '비교할 구간의 시작과 끝을 초 단위로 입력해 주세요.' :
+          'Enter the start and end of the comparison interval in seconds.');
+        return;
+      }
+      if (scope.directBot || routeBot()) {
+        scope.operationError = 'Select Chief in the main conversation for this signal analysis.';
+        scheduleRender();
+        return;
+      }
+      if (!ref.signal.unit) {
+        scope.operationError = 'This edition has no recorded unit. Register the signal with its unit and choose the new edition.';
+        scheduleRender();
+        return;
+      }
+      signalArgs = {selection:{artifactId,artifactVersion,sha256,channels,range:editedRange},
+        comparison:match,costLimit,maxTokens,timeoutSeconds};
     }
     scope.admitting = true;
     scope.operationError = '';
@@ -19041,13 +19371,16 @@ window.AthenaNativeChatControls = (() => {
     const members = teamMode === 'team' ? [...teamMembers] : null;
     scheduleRender();
     try {
-      const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
-      const reply = scopedRouting() ? await invoke('conversation_send',{...args,
+      const prompt = value.trim() + (signalContext && !signalArgs ? '\n\n' + JSON.stringify(signalContext) : '');
+      const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt };
+      const reply = signalArgs ? await invoke('signal_rms_send', {...args,...signalArgs})
+        : scopedRouting() ? await invoke('conversation_send',{...args,
         scope:{...executionScope(),attachment:attachments.get(scope.sessionId) || null}}) : members ? await invoke('team_send', { ...args, members })
         : target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision })
           : await invoke('send', args);
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
-      attachments.delete(scope.sessionId);
+      if (signalContext) signalDrafts.delete(scope.sessionId);
+      if (!signalArgs) attachments.delete(scope.sessionId);
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
       if (!workspaceTab && binding === scope && composer.getValue() === value && submittedMention === chosenMention) {

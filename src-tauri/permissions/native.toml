@@ -108,6 +108,7 @@ commands.allow = [
   "native_conversation_send",
   "native_chat_mcp_tools",
   "native_chat_mcp_call",
+  "native_signal_rms_send",
   "native_extension_snapshot",
   "native_extension_change",
   "native_engineering_run",

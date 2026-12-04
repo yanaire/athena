@@ -19,7 +19,18 @@ pub enum DatasetFormat {
         #[serde(rename = "samplingHz")]
         sampling_hz: f64,
         channels: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<String>,
+        #[serde(rename = "fileName", default, skip_serializing_if = "Option::is_none")]
+        file_name: Option<String>,
     },
+}
+
+pub fn valid_recording_file_name(name: &str) -> bool {
+    !matches!(name.trim(), "" | "." | "..")
+        && name.len() <= 255
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
 }
 
 impl DatasetFormat {
@@ -28,6 +39,8 @@ impl DatasetFormat {
             modality,
             sampling_hz,
             channels,
+            unit,
+            file_name,
         } = self
         {
             if !matches!(modality.as_str(), "EMG" | "ECG" | "EEG" | "EDA")
@@ -43,6 +56,15 @@ impl DatasetFormat {
                 || !blob.size_bytes.is_multiple_of(4 * channels.len() as u64)
                 || !(blob.size_bytes as f64 / (4. * channels.len() as f64 * sampling_hz))
                     .is_finite()
+                || unit.as_ref().is_some_and(|unit| {
+                    unit.is_empty()
+                        || unit.trim() != unit
+                        || unit.chars().count() > 32
+                        || unit.chars().any(char::is_control)
+                })
+                || file_name
+                    .as_deref()
+                    .is_some_and(|name| !valid_recording_file_name(name))
             {
                 return Err(EngineError::new(
                     "invalid_dataset_format",
