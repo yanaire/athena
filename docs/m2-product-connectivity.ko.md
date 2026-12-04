@@ -35,3 +35,9 @@
 - [기존 workspace/selection schema](workspace/variant-ui-contract.md)는 ArtifactRef, SelectionContext, 좌표, role, action, keyboard 계약을 정의한다.
 - [Variant handoff](m2-variant-contract.ko.md)는 화면, shell controller, CSS와 responsive 접근성 계약을 정리한다.
 - Source path, automated test, CI live solver job, 설치 앱 직접 검증은 표의 근거 분류와 같이 해석한다. 이 문서에서 실행하지 않은 테스트는 통과했다고 다시 주장하지 않는다.
+
+## 설치 앱과 서비스의 검증 범위
+
+macOS ARM64의 별도 QA 앱(`d90c134`)에서 파일 선택기로 2채널 32 Hz 신호를 등록했다. Signal Viewer의 채널 A에서 0.5–1.5초를 선택해 대화에 전달했을 때 작성창에 같은 채널·구간·원본 SHA-256이 나타났다. 제출된 대화 메시지와 모델 실행은 모두 0건이었다.
+
+후속 후보 `8829346`에서는 macOS ARM64 QA 앱을 다시 빌드하고 격리된 데이터로 실행했다. 실행 파일 SHA-256은 `c62244a1b428dbe299fd0b93126c0fca9d64e75aa386d8ff581056b6b41675cf`였다. macOS 접근성 도구가 창 상태를 반환하지 않아 CSV 등록부터 첨부·셀 실행까지의 설치 앱 조작 결과는 보류한다. 같은 후보의 Linux 네이티브 서비스에서는 등록본을 새 노트북에 첨부해 실제 Python으로 읽고, 복원 전후의 게시 산출물 SHA-256이 일치하는지 검증했다. [Linux 네이티브 실행 기록](https://github.com/yanaire/athena/actions/runs/47236586489/job/144717314651)
