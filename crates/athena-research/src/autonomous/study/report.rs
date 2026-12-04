@@ -1,6 +1,9 @@
-use super::state::{Stage, Study};
 use super::{
     cancelled, docs_prefix, error, Discovery, Experiment, Protocol, Result, Review, Verification,
+};
+use super::{
+    signal::{SignalResult, CLASSIFICATION_REASON, TOOL_VERSION},
+    state::{Stage, Study},
 };
 use athena_core::{
     surface::VerificationLevel,
@@ -9,16 +12,19 @@ use athena_core::{
 use athena_runtime::CancellationToken;
 use athena_storage::{
     publication::{Publication, Receipt, MAX_PUBLICATION_BYTES},
-    research_bundle::{export_bundle, BundleEntry, BundleManifest, EntryKind, ProvenanceEdge},
+    research_bundle::{
+        BundleEntry, BundleManifest, BundleSnapshot, DatasetInclusionPolicy, EntryKind,
+        ProvenanceEdge,
+    },
     DesktopStore,
 };
 use serde::Serialize;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
-    fs,
     time::{SystemTime, UNIX_EPOCH},
 };
+use tokio::time::Instant;
 
 fn failed() -> athena_core::EngineError {
     error(
@@ -79,9 +85,19 @@ pub(super) fn publish(
     discovery: &Discovery,
     review: &Review,
     cancel: &CancellationToken,
+    deadline: Instant,
 ) -> Result<Vec<Receipt>> {
+    let check = || {
+        if cancel.is_cancelled() {
+            Err(cancelled())
+        } else if Instant::now() >= deadline {
+            Err(error("timeout", "The research time limit was reached."))
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
     let path = tempfile::tempdir().map_err(|_| failed())?;
-    let staging = fs::canonicalize(path.path()).map_err(|_| failed())?;
     let prefix = docs_prefix(study);
     let created = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -93,11 +109,21 @@ pub(super) fn publish(
         .iter()
         .find(|item| item.id == review.selected)
         .ok_or_else(failed)?;
+    let signal = if let Some(selection) = study.selection() {
+        let signal: SignalResult = super::task_output(study, Stage::Baseline)?;
+        if !signal.matches_selection(selection) {
+            return Err(failed());
+        }
+        Some(signal)
+    } else {
+        None
+    };
     let (literature, gap, bib) = super::literature::review_docs(discovery, review);
     let mut files = vec![
         File::json(
             "research_plan.json",
-            &json!({"goal":study.goal,"model":study.model,"limits":study.limits,"topics":review,"literature_editions":discovery.receipts,"tokens_used":study.tokens_used,"experiments_used":study.experiments_used,"inference_cost_usd":0}),
+            &json!({"goal":study.goal,"model":study.model,"limits":study.limits,"topics":review,"literature_editions":discovery.receipts,"tokens_used":study.tokens_used,"experiments_used":study.experiments_used,"inference_cost_usd":0,
+                "experiment_data": if signal.is_some() {"attached_recording"} else {"synthetic"}}),
         )?,
         File::text("literature_review.md", "text/markdown", literature),
         File::text("research_gap.md", "text/markdown", gap),
@@ -111,7 +137,95 @@ pub(super) fn publish(
         ("research_gap.md".into(), "research_plan.json".into()),
         ("literature_review.md".into(), "manuscript.md".into()),
     ];
-    for design in study.tasks.iter().filter(|t| t.stage == Stage::Design) {
+    let (methods, scope, runtime) = if let Some(signal) = &signal {
+        let verification: serde_json::Value = super::task_output(study, Stage::Verify)?;
+        let reproduced = verification
+            .get("reproduced")
+            .and_then(|value| value.as_bool());
+        if reproduced == Some(true)
+            && !verification
+                .get("signal")
+                .and_then(|value| serde_json::from_value::<SignalResult>(value.clone()).ok())
+                .is_some_and(|replay| signal.matches_replay(&replay))
+        {
+            return Err(failed());
+        }
+        let [start, end] = signal.range_seconds;
+        summary.push_str(&format!(
+            "### Selected recording interval\n\nRecording **{}**, edition **{}**. Measured interval **[{start}, {end}) s** at **{} Hz**.\n\nRecording SHA-256 `{}`. Selected sample SHA-256 `{}`.\n\n",
+            sanitized(&signal.dataset.artifact_id),
+            signal.dataset.version,
+            signal.sampling_hz,
+            signal.dataset.sha256,
+            signal.selected_samples_sha256,
+        ));
+        if let Some(split) = signal.half_split_frame {
+            let [first, end] = signal.frame_range;
+            summary.push_str(&format!(
+                "The early segment contains recording frames [{first}, {split}) and the late segment contains frames [{split}, {end}).\n\n"
+            ));
+        } else {
+            summary
+                .push_str("An early-to-late contrast requires at least two selected frames.\n\n");
+        }
+        for (index, row) in signal.rows.iter().enumerate() {
+            summary.push_str(&format!(
+                "- **{}** RMS **{} {}** over {} samples.",
+                sanitized(&row.channel),
+                row.rms,
+                sanitized(&row.unit),
+                row.samples,
+            ));
+            if reproduced == Some(true) {
+                metrics.insert(format!("signal.channel_{index}.rms"), row.rms);
+            }
+            if let (Some(early), Some(late)) = (row.early_rms, row.late_rms) {
+                let unit = sanitized(&row.unit);
+                summary.push_str(&format!(
+                    " Early RMS {early} {unit}. Late RMS {late} {unit}. Late minus early {:+} {unit}.",
+                    late - early
+                ));
+                if reproduced == Some(true) {
+                    metrics.insert(format!("signal.channel_{index}.early_rms"), early);
+                    metrics.insert(format!("signal.channel_{index}.late_rms"), late);
+                }
+            }
+            summary.push('\n');
+        }
+        let verification_summary = match reproduced {
+            Some(true) => "Replay of the exact recording edition reproduced the selected sample digest and RMS.",
+            Some(false) => "Replay of the exact recording edition did not reproduce the result.",
+            None => "Replay verification is unavailable.",
+        };
+        summary.push_str(&format!(
+            "\n{verification_summary}\n\nClassification unavailable. {CLASSIFICATION_REASON}\n\n"
+        ));
+        files.extend([
+            File::json("signal_rms.json", signal)?,
+            File::json("verification_report.json", &verification)?,
+        ]);
+        edges.extend([
+            ("signal_rms.json".into(), "verification_report.json".into()),
+            ("signal_rms.json".into(), "manuscript.md".into()),
+            ("verification_report.json".into(), "manuscript.md".into()),
+        ]);
+        (
+            "RMS was calculated separately for each selected channel as the square root of the mean of squared samples. The calculation used authenticated samples from the pinned recording edition. For intervals with at least two frames, the calculation also measured two nonoverlapping segments, with the first floor(n/2) frames assigned to the early segment and the remainder to the late segment.",
+            "The early-to-late difference describes recorded signal amplitude in the selected channels. The recording has no annotations to associate that difference with a particular action or ground-truth muscle state. Classification and clinical performance remain unevaluated.",
+            "Athena local Rust signal RMS",
+        )
+    } else {
+        (
+            "A preregistered synthetic classification benchmark separated training and test groups. Protocol, seed and prediction-level results are provided with each completed experiment.",
+            "These results describe the implemented synthetic generator. Performance in real participants, sensors, environments or clinical deployments remains unmeasured.",
+            "Athena local Python notebook kernel",
+        )
+    };
+    for design in study
+        .tasks
+        .iter()
+        .filter(|t| signal.is_none() && t.stage == Stage::Design)
+    {
         let attempt = design.attempt;
         let protocol: Protocol =
             serde_json::from_value(design.output.clone()).map_err(|_| failed())?;
@@ -212,7 +326,7 @@ pub(super) fn publish(
         }
     }
     let mut manuscript = File::text("manuscript.md", "text/markdown", format!(
-        "# {}\n\n## Research question\n\n{}\n\n{}\n\n## Methods\n\nA preregistered synthetic classification benchmark separated training and test groups. Protocol, seed and prediction-level results are provided with each completed experiment.\n\n## Results\n\n{summary}## Scope\n\nThese results describe only the implemented synthetic generator. Performance in real participants, sensors, environments or clinical deployments remains unmeasured. The literature assessment is limited to the retrieved records and accessible text. See the literature review, research gap assessment and bibliography for source links and access levels.\n",
+        "# {}\n\n## Research question\n\n{}\n\n{}\n\n## Methods\n\n{methods}\n\n## Results\n\n{summary}## Scope\n\n{scope} The literature assessment is limited to the retrieved records and accessible text. See the literature review, research gap assessment and bibliography for source links and access levels.\n",
         sanitized(&selected.title), sanitized(&selected.question), sanitized(&study.goal)
     ));
     manuscript.kind = EntryKind::Manuscript;
@@ -231,21 +345,16 @@ pub(super) fn publish(
             bytes: &file.bytes,
         })
         .collect();
-    let check = || {
-        if cancel.is_cancelled() {
-            Err(cancelled())
-        } else {
-            Ok(())
-        }
-    };
-    let mut sources = BTreeMap::new();
+    let mut payloads = BTreeMap::new();
     for file in &files {
         check()?;
-        let local = staging.join(&file.path);
-        fs::write(&local, &file.bytes).map_err(|_| failed())?;
-        sources.insert(file.path.clone(), local);
+        payloads.insert(file.path.clone(), file.bytes.clone());
     }
-    let target = staging.join("project.athena");
+    let target = path
+        .path()
+        .canonicalize()
+        .map_err(|_| failed())?
+        .join("project.athena");
     let seal = |receipts: &[Receipt]| {
         check()?;
         let mut entries = BTreeMap::new();
@@ -279,7 +388,7 @@ pub(super) fn publish(
                 recorded_at: Some(created.clone()),
             })
         };
-        let provenance = edges
+        let mut provenance: Vec<_> = edges
             .iter()
             .filter_map(|(from, to)| {
                 Some(ProvenanceEdge {
@@ -288,32 +397,78 @@ pub(super) fn publish(
                 })
             })
             .collect();
+        let artifact_digests = entries.values().map(|e| e.artifact.clone()).collect();
+        let mut dataset_digests = vec![];
+        let mut parameters = BTreeMap::new();
+        if let Some(signal) = &signal {
+            let dataset = &signal.dataset;
+            let result = node("signal_rms.json").ok_or_else(failed)?;
+            provenance.push(ProvenanceEdge {
+                from: ProvenanceRef {
+                    source_kind: "dataset".into(),
+                    source_id: format!("{}@{}", dataset.artifact_id, dataset.version),
+                    project_id: dataset.project_id.clone(),
+                    digest: Some(dataset.sha256.clone()),
+                    tool_version: Some(TOOL_VERSION.into()),
+                    seed: None,
+                    recorded_at: None,
+                },
+                to: result,
+            });
+            dataset_digests.push(dataset.clone());
+            entries.insert(
+                "datasets/signal-source.f32".into(),
+                BundleEntry {
+                    artifact: dataset.clone(),
+                    recorded_at: created.clone(),
+                    kind: EntryKind::Dataset {
+                        license: "Rights unspecified for the locally supplied recording".into(),
+                        policy: DatasetInclusionPolicy::NonRedistributableDigestRef {
+                            acquisition: "Use the original local recording that matches the registered dataset ID, edition and SHA-256 in this bundle.".into(),
+                        },
+                    },
+                },
+            );
+            parameters.insert(
+                "signal_interval".into(),
+                json!({
+                    "range_seconds": signal.range_seconds,
+                    "frame_range": signal.frame_range,
+                    "half_split_frame": signal.half_split_frame,
+                    "sampling_hz": signal.sampling_hz,
+                    "modality": signal.modality,
+                    "selected_samples_sha256": signal.selected_samples_sha256,
+                    "channels": signal.rows.iter().map(|row| {
+                        json!({"channel":row.channel,"unit":row.unit,"samples":row.samples})
+                    }).collect::<Vec<_>>(),
+                }),
+            );
+        }
         let manifest = BundleManifest {
             reproduction: ReproductionManifest {
                 schema_version: 1,
                 bundle_id: prefix.clone(),
                 project_id: study.project().into(),
                 created_at: created,
-                dataset_digests: vec![],
-                artifact_digests: entries.values().map(|e| e.artifact.clone()).collect(),
+                dataset_digests,
+                artifact_digests,
                 execution_receipts: vec![],
-                environment_spec: BTreeMap::from([(
-                    "runtime".into(),
-                    "Athena local Python notebook kernel".into(),
-                )]),
+                environment_spec: BTreeMap::from([("runtime".into(), runtime.into())]),
                 includes_secrets: false,
             },
             project_metadata: BTreeMap::new(),
             kernels: vec![],
             packages: BTreeMap::new(),
             seeds,
-            parameters: BTreeMap::new(),
+            parameters,
             expected_metrics: metrics,
             receipts: vec![],
             provenance,
             entries,
         };
-        export_bundle(&target, &manifest, &sources).map_err(|_| failed())?;
+        BundleSnapshot { manifest, payloads }
+            .export(&target)
+            .map_err(|_| failed())?;
         athena_storage::research_bundle::read_bounded(&target, MAX_PUBLICATION_BYTES as u64)
             .map_err(|_| failed())
     };
@@ -334,6 +489,7 @@ mod tests {
         state::{Limits, Task},
     };
     use athena_storage::research_bundle::preview_bundle;
+    use std::{fs, time::Duration};
 
     #[test]
     fn failed_seal_rolls_back_and_retry_pins_exact_editions() {
@@ -396,8 +552,15 @@ mod tests {
             .unwrap();
         let original = store.publications_page("project", None).unwrap().editions;
         let cancel = CancellationToken::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
         assert_eq!(
-            publish(&store, &study, &discovery, &review, &cancel)
+            publish(&store, &study, &discovery, &review, &cancel, Instant::now())
+                .unwrap_err()
+                .code,
+            "timeout"
+        );
+        assert_eq!(
+            publish(&store, &study, &discovery, &review, &cancel, deadline)
                 .unwrap_err()
                 .code,
             "research_bundle"
@@ -408,7 +571,7 @@ mod tests {
         );
 
         review.candidates[0].title = "Synthetic signal comparison".into();
-        let mut receipts = publish(&store, &study, &discovery, &review, &cancel).unwrap();
+        let mut receipts = publish(&store, &study, &discovery, &review, &cancel, deadline).unwrap();
         let archive = receipts.pop().unwrap();
         let (_, bytes) = store
             .publication("project", &archive.name, archive.version)

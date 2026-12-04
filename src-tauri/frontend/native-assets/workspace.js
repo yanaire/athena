@@ -891,6 +891,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             if (event.kind === 'tool.completed') {
               if (payload.result == null) return reject(event, 'missing_tool_result');
               current.status = 'succeeded';
+              const editions = payload.source === 'study' && payload.workflowReceipt?.editions;
+              if (Array.isArray(editions) && editions.length <= 32) {
+                for (const receipt of editions) {
+                  if (publicationInProject(receipt, projectId) && receipt.run === runId && receipt.session === sessionId) {
+                    publications.push({receipt:{...receipt}, runId, taskId, seq:event.seq});
+                  }
+                }
+              }
               recordMcpAudit(current.name, payload.result);
               if (current.name !== 'delegate_team') current.result = payload.result;
               else if (current.members) {
@@ -11105,6 +11113,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const status = element('p', state + (view.pause_requested ? ' · Pausing after this task' : ''));
       status.setAttribute('role', 'status');
       container.append(status, element('p', study.goal));
+      if (study.selection) {
+        const selection = study.selection;
+        container.append(element('p', selection.artifactId + ' · edition ' + selection.artifactVersion +
+          ' · ' + selection.range.join('–') + ' s · ' + selection.channels.join(', ')));
+      } else {
+        container.append(element('p', 'Synthetic dataset'));
+      }
       container.append(element('p', study.model + ' · ' + study.tokens_used + '/' + study.limits.tokens +
         ' tokens · ' + study.experiments_used + '/' + study.limits.experiments + ' experiment runs · local inference'));
       if (Number.isFinite(study.remaining_seconds) && !['completed','cancelled'].includes(study.status)) {
@@ -11112,7 +11127,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       if (study.reason) container.append(element('p', study.reason));
       if (!view.live && study.active.length && study.status !== 'cancelled') {
-        container.append(element('p', 'The last dispatch has no confirmed outcome. Its effects require inspection before starting another study.'));
+        container.append(element('p', 'The last task has no confirmed outcome. Retrying preserves existing artifacts and prior budget charges.'));
       }
       const actions = element('div');
       actions.className = 'ac-native-edition-actions';
@@ -11129,7 +11144,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         actions.append(control);
       };
       if (view.live) add('pause', 'Pause after current task', view.pause_requested);
-      if (!view.live && !study.active.length && ['paused', 'blocked', 'ready'].includes(study.status)) add('resume', 'Resume research');
+      if (!view.live && ['paused', 'blocked', 'ready', 'running'].includes(study.status)) {
+        add('resume', study.active.length ? 'Retry interrupted task' : 'Resume research');
+      }
       if (!['completed', 'cancelled'].includes(study.status)) add('cancel', 'Stop research');
       if (options.following) {
         const follow = button('Follow AI', () => { options.setFollow(!options.following()); render(); });
@@ -11153,7 +11170,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const item = element('details');
         item.dataset.studyStage = task.stage + ':' + task.attempt;
         const data = task.output || {};
-        const title = (stages[task.stage] || label(task.stage)) + (task.attempt > 1 ? ' · experiment ' + task.attempt : '');
+        const signalStage = study.selection && {baseline: 'Selected-window RMS',
+          proposed: 'Movement classification', verify: 'Exact-edition verification'}[task.stage];
+        const title = (signalStage || stages[task.stage] || label(task.stage)) + (task.attempt > 1 ? ' · experiment ' + task.attempt : '');
         item.append(element('summary', title + (data.failure ? ' · Failed' : '')));
         if (data.failure) item.append(element('p', data.failure.message));
         if (Array.isArray(data.records)) {
@@ -11171,13 +11190,23 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           item.append(row);
         }
         if (data.hypothesis) item.append(element('p', data.hypothesis));
-        if (data.method) item.append(element('p', data.method + ' · Python ' + data.python_version));
+        if (data.method) item.append(element('p', data.method + (data.python_version ? ' · Python ' + data.python_version : '')));
+        if (data.reason && data.classification === 'unavailable') item.append(element('p', data.reason));
+        for (const row of data.range_seconds && Array.isArray(data.rows) ? data.rows : []) {
+          item.append(element('p', row.channel + ' · RMS ' + row.rms.toPrecision(5) +
+            ' ' + row.unit + ' · ' + row.samples + ' samples'));
+          if (Number.isFinite(row.early_rms) && Number.isFinite(row.late_rms)) {
+            item.append(element('p', 'Early → late RMS ' + row.early_rms.toPrecision(5) + ' → ' +
+              row.late_rms.toPrecision(5) + ' ' + row.unit));
+          }
+        }
         if (Number.isFinite(data.metrics?.balanced_accuracy)) {
           item.append(element('p', 'Balanced accuracy ' + data.metrics.balanced_accuracy.toFixed(4)));
         }
         if (typeof data.reproduced === 'boolean') {
-          item.append(element('p', data.reproduced ? 'Independent replay matched' : 'Independent replay differed'));
-          item.append(element('p', 'Balanced accuracy ' + data.baseline_balanced_accuracy.toFixed(4) + ' → ' +
+          const replay = study.selection ? 'Exact-edition replay' : 'Independent Python replay';
+          item.append(element('p', replay + (data.reproduced ? ' matched' : ' differed')));
+          if (Number.isFinite(data.baseline_balanced_accuracy) && Number.isFinite(data.proposed_balanced_accuracy)) item.append(element('p', 'Balanced accuracy ' + data.baseline_balanced_accuracy.toFixed(4) + ' → ' +
             data.proposed_balanced_accuracy.toFixed(4) + (data.reproduced ? (data.supported ? ' · Synthetic gain reached the threshold' : ' · Threshold not met') : '')));
         }
         for (const edition of task.artifacts || []) {

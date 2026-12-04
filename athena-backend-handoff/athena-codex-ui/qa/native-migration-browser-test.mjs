@@ -154,7 +154,7 @@ try {
   const assistant = page.getByRole('region', { name: 'Workspace migration', exact: true });
   await notice.waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
-  assert.equal(await page.getByRole('button', { name: 'Add project' }).isEnabled(), true);
+  await page.getByRole('button', { name: 'Add project' }).locator(':scope:enabled').waitFor({state:'visible'});
   const review = notice.getByRole('button', { name: 'Review migration' });
   await review.focus();
   await page.keyboard.press('Enter');

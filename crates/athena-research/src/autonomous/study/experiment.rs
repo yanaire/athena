@@ -305,6 +305,22 @@ pub async fn execute(
     outputs.pop().ok_or_else(invalid_output)
 }
 
+pub(super) async fn execute_pair(
+    protocol: &Protocol,
+    cancel: &CancellationToken,
+    timeout: Duration,
+) -> Result<[Experiment; 2]> {
+    run(
+        protocol,
+        vec![Method::Baseline, Method::Proposed],
+        cancel,
+        timeout,
+    )
+    .await?
+    .try_into()
+    .map_err(|_| invalid_output())
+}
+
 pub async fn verify(
     protocol: &Protocol,
     baseline: &Experiment,
@@ -312,15 +328,7 @@ pub async fn verify(
     cancel: &CancellationToken,
     timeout: Duration,
 ) -> Result<Verification> {
-    let replay = run(
-        protocol,
-        vec![Method::Baseline, Method::Proposed],
-        cancel,
-        timeout,
-    )
-    .await?;
-    let [fresh_baseline, fresh_proposed]: [Experiment; 2] =
-        replay.try_into().map_err(|_| invalid_output())?;
+    let [fresh_baseline, fresh_proposed] = execute_pair(protocol, cancel, timeout).await?;
     let reproduced = baseline.reproduces(&fresh_baseline) && proposed.reproduces(&fresh_proposed);
     let baseline_balanced_accuracy = fresh_baseline.metrics.balanced_accuracy;
     let proposed_balanced_accuracy = fresh_proposed.metrics.balanced_accuracy;

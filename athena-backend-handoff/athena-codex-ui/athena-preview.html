@@ -8798,6 +8798,14 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             if (event.kind === 'tool.completed') {
               if (payload.result == null) return reject(event, 'missing_tool_result');
               current.status = 'succeeded';
+              const editions = payload.source === 'study' && payload.workflowReceipt?.editions;
+              if (Array.isArray(editions) && editions.length <= 32) {
+                for (const receipt of editions) {
+                  if (publicationInProject(receipt, projectId) && receipt.run === runId && receipt.session === sessionId) {
+                    publications.push({receipt:{...receipt}, runId, taskId, seq:event.seq});
+                  }
+                }
+              }
               recordMcpAudit(current.name, payload.result);
               if (current.name !== 'delegate_team') current.result = payload.result;
               else if (current.members) {

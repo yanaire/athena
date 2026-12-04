@@ -1,12 +1,12 @@
 //! Chat-scoped admission and lifecycle for the native research scheduler.
 use super::{
-    emit_to_native, host, research_api::workflow, unavailable, NativeHost, ProviderRoute,
-    Reservation, Result, WINDOW,
+    blobs::scientific_store, chat_approval::DesktopApproval, emit_to_native, host,
+    research_api::workflow, unavailable, NativeHost, ProviderRoute, Reservation, Result, WINDOW,
 };
-use athena_core::{network::NetworkPolicy, EngineError};
+use athena_core::{network::NetworkPolicy, v040::SelectionContext, EngineError};
 use athena_research::{
     autonomous::study::{
-        can_advance,
+        can_advance, signal,
         state::{Limits, Status, Study},
         Runner,
     },
@@ -73,7 +73,7 @@ fn view(study: &Study, running: Option<&Running>) -> StudyView {
                     })).collect();
                     json!({"records":records,"searches":task.output["searches"]})
                 }
-                Stage::Baseline | Stage::Proposed => json!({
+                Stage::Baseline | Stage::Proposed if study.selection().is_none() => json!({
                     "method":task.output["method_label"],"metrics":task.output["metrics"],
                     "python_version":task.output["python_version"],"failure":task.output["failure"]
                 }),
@@ -84,7 +84,7 @@ fn view(study: &Study, running: Option<&Running>) -> StudyView {
         })
         .collect::<Vec<_>>();
     StudyView {
-        study: json!({"goal":study.goal,"model":study.model,"status":study.status,"active":study.active,
+        study: json!({"goal":study.goal,"selection":study.selection(),"model":study.model,"status":study.status,"active":study.active,
             "reason":study.reason,"tasks":tasks,"limits":study.limits,"tokens_used":study.tokens_used,
             "experiments_used":study.experiments_used,"remaining_seconds":study.remaining_seconds(),"attempt":study.attempt()}),
         live: running.is_some(),
@@ -143,6 +143,10 @@ fn launch(
     client: LiveClient,
     continuation: bool,
 ) -> Result<StudyView> {
+    let blobs = study
+        .selection()
+        .map(|_| scientific_store(&app, &owner))
+        .transpose()?;
     let running = Arc::new(Running {
         cancel: task.cancel.clone(),
         pause: AtomicBool::new(false),
@@ -157,7 +161,6 @@ fn launch(
         );
     }
     drop(registry);
-    let response = view(&study, Some(&running));
     let project = study.project().to_owned();
     let session = study.session().to_owned();
     let journal = owner.store.journal();
@@ -167,12 +170,29 @@ fn launch(
         journal.begin_run(&session, &task.run, &study.goal)?
     };
     emit_to_native(app.clone())(&project, &event);
+    if continuation && study.status != Status::Ready {
+        let resumed = if study.active.is_empty() {
+            study.resume(&owner.store)
+        } else {
+            study.resume_interrupted(&owner.store)
+        };
+        if let Err(error) = resumed {
+            return workflow::finish(&app, &project, &task, "Autonomous research", Err(error));
+        }
+    }
+    let response = view(&study, Some(&running));
 
     tauri::async_runtime::spawn(async move {
+        let observe_tool =
+            |event: &athena_core::Event| emit_to_native(app.clone())(&project, event);
         let runner = Runner {
             store: &owner.store,
             provider: route.provider().adapter(),
             literature: &client,
+            run_id: &task.run,
+            approval: Arc::new(DesktopApproval(app.clone())),
+            blobs: blobs.as_ref(),
+            observe_tool: &observe_tool,
         };
         let outcome = async {
             while can_advance(&study) {
@@ -220,6 +240,7 @@ pub(crate) async fn native_study_start(
     project_id: String,
     session_id: String,
     goal: String,
+    selection: Option<SelectionContext>,
 ) -> Result<StudyView> {
     let owner = host(&app)?;
     let (route, selected) = prepare(&owner, &project_id, &session_id).await?;
@@ -229,12 +250,18 @@ pub(crate) async fn native_study_start(
             "This conversation already has a study. Open its progress or start a new conversation.",
         ));
     }
-    workflow::confirm(&app, "Start a study using your local Ollama model and Athena's built-in Python experiment code? Athena will ask separately before sending generated search phrases to public providers.".into()).await?;
+    let policy = if let Some(selection) = &selection {
+        signal::resolve(&scientific_store(&app, &owner)?, &project_id, selection)?;
+        "Use the selected recording edition for local RMS analysis? This selection provides no movement labels for classification."
+    } else {
+        "Start with synthetic data? No recording was selected. Classification results will apply to the generated data only."
+    };
+    workflow::confirm(&app, format!("{policy} Athena uses a local Ollama model and will separately ask before sending search phrases to public providers.")).await?;
     workflow::require_selection(&owner.store, &project_id, &session_id)?;
     let client = LiveClient::new(&NetworkPolicy::from_env()?)?;
     let task =
         owner.reserve_for_provider(&route, &session_id, 2, Some((&project_id, &selected)))?;
-    let study = Study::create(
+    let study = Study::create_with_selection(
         &owner.store,
         &project_id,
         &session_id,
@@ -242,6 +269,7 @@ pub(crate) async fn native_study_start(
         route.binding(),
         &selected.model,
         Limits::default(),
+        selection,
     )?;
     launch(app, owner, route, task, study, client, false)
 }
@@ -254,20 +282,23 @@ pub(crate) async fn native_study_resume(
 ) -> Result<StudyView> {
     let owner = host(&app)?;
     let (route, selected) = prepare(&owner, &project_id, &session_id).await?;
-    workflow::confirm(&app, "Continue this checkpoint with the selected local model and Athena's built-in Python experiment code?".into()).await?;
+    let checkpoint = require_study(&owner, &project_id, &session_id)?;
+    let message = if checkpoint.active.is_empty() {
+        "Continue this checkpoint with the original data and the selected local model?"
+    } else {
+        "Retry the interrupted research task using the original data? The prior task may have run. Existing artifacts and budget charges are retained."
+    };
+    workflow::confirm(&app, message.into()).await?;
     workflow::require_selection(&owner.store, &project_id, &session_id)?;
     let client = LiveClient::new(&NetworkPolicy::from_env()?)?;
     let task =
         owner.reserve_for_provider(&route, &session_id, 2, Some((&project_id, &selected)))?;
-    let mut study = require_study(&owner, &project_id, &session_id)?;
+    let study = require_study(&owner, &project_id, &session_id)?;
     if study.provider != route.binding() || study.model != selected.model {
         return Err(EngineError::new(
             "model_binding_changed",
             "Select the original model profile to continue this study.",
         ));
-    }
-    if study.status != Status::Ready {
-        study.resume(&owner.store)?;
     }
     launch(app, owner, route, task, study, client, true)
 }

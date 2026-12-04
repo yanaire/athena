@@ -2,23 +2,29 @@
 pub mod experiment;
 pub mod literature;
 mod report;
+pub mod signal;
 pub mod state;
+mod tools;
 
 use athena_core::{EngineError, Message, ModelDelta, ModelRequest, Provider, Role};
-use athena_runtime::CancellationToken;
+use athena_runtime::{
+    chat_tools::{approval::ApprovalBroker, dispatch, Access},
+    CancellationToken,
+};
 use athena_storage::{
     publication::{Publication, Receipt},
-    DesktopStore,
+    DesktopStore, ScientificBlobStore,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::future::Future;
 use std::time::Duration;
+use std::{future::Future, sync::Arc};
 
-use experiment::{Experiment, Method, Protocol, Verification};
+use experiment::{Experiment, Protocol, Verification};
 use literature::{Discovery, QueryPlan, Review};
 use state::{Stage, Status, Study, Task};
+use tools::{Operation, StudyTool};
 
 type Result<T> = std::result::Result<T, EngineError>;
 
@@ -86,6 +92,10 @@ pub struct Runner<'a> {
     pub store: &'a DesktopStore,
     pub provider: &'a dyn Provider,
     pub literature: &'a crate::intelligence::live::LiveClient,
+    pub run_id: &'a str,
+    pub approval: Arc<dyn ApprovalBroker>,
+    pub blobs: Option<&'a ScientificBlobStore>,
+    pub observe_tool: &'a (dyn Fn(&athena_core::Event) + Sync),
 }
 
 struct Worker<'a, 'b> {
@@ -94,6 +104,7 @@ struct Worker<'a, 'b> {
     cancel: &'a CancellationToken,
     tokens: &'a mut Option<u64>,
     publication_started: &'a mut bool,
+    deadline: tokio::time::Instant,
 }
 
 impl Runner<'_> {
@@ -124,12 +135,20 @@ impl Runner<'_> {
                 cancel: &wave,
                 tokens: &mut tokens,
                 publication_started: &mut publication_started,
+                deadline,
             };
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => Err(cancelled()),
-                outcome = tokio::time::timeout_at(deadline, worker.run(&stages, authorize_queries)) => {
-                    outcome.map_err(|_| error("timeout", "The research time limit was reached.")).and_then(|r| r)
+            if stages
+                .iter()
+                .any(|stage| matches!(stage, Stage::Baseline | Stage::Proposed | Stage::Verify))
+            {
+                worker.run(&stages, authorize_queries).await
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err(cancelled()),
+                    outcome = tokio::time::timeout_at(deadline, worker.run(&stages, authorize_queries)) => {
+                        outcome.map_err(|_| error("timeout", "The research time limit was reached.")).and_then(|r| r)
+                    }
                 }
             }
         };
@@ -144,7 +163,13 @@ impl Runner<'_> {
                 return Err(reason);
             }
             Err(reason) => {
-                if let (Some(tokens), false) = (tokens, publication_started) {
+                if reason.code == "approval_declined" {
+                    study.block_declined(
+                        self.store,
+                        &reason.message,
+                        tokens.unwrap_or_default(),
+                    )?;
+                } else if let (Some(tokens), false) = (tokens, publication_started) {
                     study.block_idle(self.store, &reason.message, tokens)?;
                 } else {
                     study.block_uncertain(
@@ -236,6 +261,65 @@ impl Worker<'_, '_> {
         })
     }
 
+    async fn ask_validated<T: DeserializeOwned>(
+        &mut self,
+        role: &str,
+        prompt: String,
+        validate: impl Fn(&T) -> Result<()>,
+    ) -> Result<T> {
+        let validate_output = |value: T| {
+            validate(&value)?;
+            Ok(value)
+        };
+        let issue = match self.ask(role, prompt.clone()).await {
+            Ok(value) => match validate_output(value) {
+                Ok(valid) => return Ok(valid),
+                Err(issue) => issue,
+            },
+            Err(issue) if issue.code == "study_model_output" => issue,
+            Err(issue) => return Err(issue),
+        };
+        self.ask(role, format!(
+            "{prompt}\nThe previous response was rejected. Generate a new, shorter response. Validation feedback: {}",
+            issue.message
+        )).await.and_then(validate_output)
+    }
+
+    async fn tool(&mut self, operation: Operation) -> Result<dispatch::ExecutionReceipt> {
+        let name = operation.name();
+        let tool = StudyTool::new(self.study, operation, self.runner.approval.clone())?;
+        let arguments = tool.arguments();
+        let access = Access {
+            store: self.runner.store,
+            project: self.study.project(),
+            tools: &[Box::new(tool)],
+        };
+        let session = self.study.session();
+        if !dispatch::discover(access, session)?
+            .iter()
+            .any(|item| item.name == name)
+        {
+            return Err(error(
+                "tool_denied",
+                "The study tool is unavailable in this conversation.",
+            ));
+        }
+        *self.publication_started = true;
+        dispatch::execute_in_run_observed(
+            access,
+            dispatch::Invocation {
+                session,
+                run: self.runner.run_id,
+                name,
+                arguments: &arguments,
+            },
+            self.cancel,
+            self.deadline,
+            self.runner.observe_tool,
+        )
+        .await
+    }
+
     async fn run<F: Future<Output = Result<()>>>(
         &mut self,
         stages: &[Stage],
@@ -244,17 +328,16 @@ impl Worker<'_, '_> {
         let store = self.runner.store;
         let study = self.study;
         let cancel = self.cancel;
-        let timeout = study.remaining_time();
         let mut repeat = false;
         let mut tasks = match stages {
             [Stage::Discovery] => {
                 let plan: QueryPlan = self
-                    .ask(
+                    .ask_validated(
                         "literature search worker",
                         literature::query_prompt(&study.goal),
+                        QueryPlan::validate,
                     )
                     .await?;
-                plan.validate()?;
                 authorize_queries(plan.queries.clone()).await?;
                 check(cancel)?;
                 *self.publication_started = true;
@@ -276,13 +359,33 @@ impl Worker<'_, '_> {
             [Stage::Review] => {
                 let discovery: Discovery = task_output(study, Stage::Discovery)?;
                 let review: Review = self
-                    .ask(
+                    .ask_validated(
                         "research director and literature critic",
                         literature::review_prompt(&study.goal, &discovery)?,
+                        |review: &Review| review.validate(&discovery),
                     )
                     .await?;
-                review.validate(&discovery)?;
                 vec![task(study, Stage::Review, &review, vec![])?]
+            }
+            [Stage::Design] if study.selection().is_some() => {
+                let review: Review = task_output(study, Stage::Review)?;
+                let hypothesis = review
+                    .candidates
+                    .iter()
+                    .find(|candidate| candidate.id == review.selected)
+                    .ok_or_else(|| {
+                        error(
+                            "study_selection",
+                            "The selected topic has no reviewed evidence.",
+                        )
+                    })?;
+                let design = json!({
+                    "hypothesis": hypothesis.question,
+                    "dataset": study.selection(),
+                    "method": "Selected-window and nonoverlapping early-versus-late RMS with exact-edition replay",
+                    "classification": "Unavailable without movement labels and independent groups."
+                });
+                vec![task(study, Stage::Design, &design, vec![])?]
             }
             [Stage::Design] => {
                 let protocol = if study.attempt() > 1 {
@@ -303,78 +406,99 @@ impl Worker<'_, '_> {
                                 "The selected topic has no reviewed evidence.",
                             )
                         })?;
-                    self.ask("hypothesis and experiment designer", format!(
+                    self.ask_validated("hypothesis and experiment designer", format!(
                         "{}\nStudy goal and selected topic (JSON data): {}",
                         experiment::PROTOCOL_INSTRUCTIONS,
                         json!({"goal":study.goal,"title":selected.title,"question":selected.question,"gap":selected.gap}),
-                    )).await?
+                    ), Protocol::validate).await?
                 };
                 protocol.validate()?;
                 vec![task(study, Stage::Design, &protocol, vec![])?]
             }
             [Stage::Baseline, Stage::Proposed] | [Stage::Proposed, Stage::Baseline] => {
-                let protocol: Protocol = task_output(study, Stage::Design)?;
-                let (baseline, proposed) = tokio::join!(
-                    experiment::execute(&protocol, Method::Baseline, cancel, timeout),
-                    experiment::execute(&protocol, Method::Proposed, cancel, timeout)
-                );
-                let result_task = |stage, result: Result<Experiment>| match result {
-                    Ok(result) => task(study, stage, &result, vec![]),
-                    Err(reason) => task(
-                        study,
-                        stage,
-                        &json!({"failure":{"code":reason.code,"message":reason.message}}),
-                        vec![],
-                    ),
-                };
-                vec![
-                    result_task(Stage::Baseline, baseline)?,
-                    result_task(Stage::Proposed, proposed)?,
-                ]
+                if let Some(selection) = study.selection() {
+                    let blobs = self.runner.blobs.ok_or_else(|| {
+                        error(
+                            "signal_store_unavailable",
+                            "The original signal store is unavailable.",
+                        )
+                    })?;
+                    let run = self
+                        .tool(Operation::Measure(blobs.clone(), selection.clone()))
+                        .await?;
+                    vec![
+                        task(study, Stage::Baseline, &run.result, run.editions)?,
+                        task(
+                            study,
+                            Stage::Proposed,
+                            &json!({
+                                "classification": "unavailable",
+                                "reason": signal::CLASSIFICATION_REASON
+                            }),
+                            vec![],
+                        )?,
+                    ]
+                } else {
+                    let protocol: Protocol = task_output(study, Stage::Design)?;
+                    let run = self.tool(Operation::Classify(protocol)).await?;
+                    vec![
+                        task(
+                            study,
+                            Stage::Baseline,
+                            &run.result["baseline"],
+                            run.editions,
+                        )?,
+                        task(study, Stage::Proposed, &run.result["proposed"], vec![])?,
+                    ]
+                }
             }
             [Stage::Verify] => {
-                let protocol: Protocol = task_output(study, Stage::Design)?;
-                match (
-                    task_output(study, Stage::Baseline),
-                    task_output(study, Stage::Proposed),
-                ) {
-                    (Ok(baseline), Ok(proposed)) => {
-                        match experiment::verify(&protocol, &baseline, &proposed, cancel, timeout)
-                            .await
-                        {
-                            Ok(verification) => {
-                                repeat = verification.reproduced
-                                    && !verification.supported
-                                    && study.attempt() == 1
-                                    && study
-                                        .limits
-                                        .experiments
-                                        .saturating_sub(study.experiments_used)
-                                        >= 2
-                                    && study.remaining_time() > Duration::from_secs(15);
-                                vec![task(study, Stage::Verify, &verification, vec![])?]
-                            }
-                            Err(reason) => vec![task(
-                                study,
-                                Stage::Verify,
-                                &json!({"failure":{"code":reason.code,"message":reason.message}}),
-                                vec![],
-                            )?],
-                        }
-                    }
-                    _ => vec![task(
-                        study,
-                        Stage::Verify,
-                        &json!({"failure":{"code":"experiment_failed","message":"One or both experiment executions failed."}}),
-                        vec![],
-                    )?],
-                }
+                let run = if let Some(selection) = study.selection() {
+                    let blobs = self.runner.blobs.ok_or_else(|| {
+                        error(
+                            "signal_store_unavailable",
+                            "The original signal store is unavailable.",
+                        )
+                    })?;
+                    let baseline = Box::new(task_output(study, Stage::Baseline)?);
+                    self.tool(Operation::VerifySignal(
+                        blobs.clone(),
+                        selection.clone(),
+                        baseline,
+                    ))
+                    .await?
+                } else {
+                    let protocol = task_output(study, Stage::Design)?;
+                    let baseline = task_output(study, Stage::Baseline)?;
+                    let proposed = task_output(study, Stage::Proposed)?;
+                    let run = self
+                        .tool(Operation::VerifyClassification(Box::new((
+                            protocol, baseline, proposed,
+                        ))))
+                        .await?;
+                    let verification: Verification = serde_json::from_value(run.result.clone())
+                        .map_err(|_| {
+                            error("research_receipt", "Cannot read the verification receipt.")
+                        })?;
+                    repeat = verification.reproduced
+                        && !verification.supported
+                        && study.attempt() == 1
+                        && study
+                            .limits
+                            .experiments
+                            .saturating_sub(study.experiments_used)
+                            >= 2
+                        && study.remaining_time() > Duration::from_secs(15);
+                    run
+                };
+                vec![task(study, Stage::Verify, &run.result, run.editions)?]
             }
             [Stage::Report] => {
                 let discovery: Discovery = task_output(study, Stage::Discovery)?;
                 let review: Review = task_output(study, Stage::Review)?;
                 *self.publication_started = true;
-                let receipts = report::publish(store, study, &discovery, &review, cancel)?;
+                let receipts =
+                    report::publish(store, study, &discovery, &review, cancel, self.deadline)?;
                 vec![task(
                     study,
                     Stage::Report,
@@ -393,6 +517,7 @@ impl Worker<'_, '_> {
         for task in &mut tasks {
             let prefix = format!("{}-live-{}-", docs_prefix(study), task.attempt);
             let (name, notebook) = match task.stage {
+                Stage::Design if study.selection().is_some() => ("signal_protocol.json", None),
                 Stage::Design => (
                     "experiment_protocol.json",
                     Some(experiment::notebook(
@@ -431,8 +556,12 @@ impl Worker<'_, '_> {
                 });
             }
             *self.publication_started = true;
-            task.artifacts =
-                store.publish_bundle_checked(study.project(), None, &files, || check(cancel))?;
+            task.artifacts.extend(store.publish_bundle_checked(
+                study.project(),
+                None,
+                &files,
+                || check(cancel),
+            )?);
         }
         Ok((tasks, repeat))
     }

@@ -47,7 +47,7 @@ function renderer() {
 
 test('research intent distinguishes the Korean experiment request from an explanatory chat', () => {
   const { study } = renderer();
-  for (const prompt of [goal, '  /research subject  ', 'Please investigate transfer accuracy.']) {
+  for (const prompt of [goal, '이 EMG 데이터를 활용해서 근활성도 변화와 동작 분류 성능에 관한 연구를 진행해줘.', '  /research subject  ', 'Please investigate transfer accuracy.']) {
     assert.equal(study.wantsStudy(prompt), true, prompt);
   }
   for (const prompt of [chat, '표면 근전도 연구 계획을 요약해줘.', 'What did the research find?', '/researcher']) {
@@ -114,8 +114,8 @@ test('Live research shows checkpoint evidence and controls without manufacturing
   assert.equal(status(), 'Running');
   setView(checkpoint('running', { active: ['baseline'], tasks: [discovery] }));
   assert.equal(status(), 'Interrupted during dispatch');
-  assert.match(root.textContent, /last dispatch has no confirmed outcome/);
-  assert.equal(button('resume'), null);
+  assert.match(root.textContent, /last task has no confirmed outcome/);
+  assert.equal(button('resume').textContent, 'Retry interrupted task');
   await button('cancel').onclick();
   assert.equal(status(), 'Cancelled');
   assert.equal(button('cancel'), null);
@@ -137,7 +137,7 @@ test('Live research shows checkpoint evidence and controls without manufacturing
     },
   }, { stage: 'report', attempt: 1, artifacts: [bundle], output: {} }] }));
   assert.equal(status(), 'Completed');
-  assert.match(root.textContent, /Independent replay matched/);
+  assert.match(root.textContent, /Independent Python replay matched/);
   assert.match(root.textContent, /0\.5800 → 0\.6000 · Threshold not met/);
   assert.equal(button('cancel'), null);
   const save = root.querySelector('[data-study-stage="report:1"] button');

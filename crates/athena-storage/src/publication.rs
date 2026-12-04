@@ -602,6 +602,39 @@ impl DesktopStore {
 }
 
 impl crate::Store {
+    /// Verify the active chief lease and record a tool's start before invoking it.
+    pub fn record_run_tool_started(
+        &self,
+        project: &str,
+        (session, run): (&str, &str),
+        payload: &Value,
+    ) -> Result<Event> {
+        self.persist(session, run, &[], "tool.started", payload, |tx| {
+            require_chief_tool_run(tx, project, session, run)?;
+            Ok(None)
+        })
+    }
+
+    /// Commit editions and their tool receipt while leaving the chief run active.
+    pub fn publish_run_tool_completed(
+        &self,
+        project: &str,
+        producer: (&str, &str),
+        payload: &Value,
+        editions: &[Publication<'_>],
+        check_active: impl FnOnce() -> Result<()>,
+    ) -> Result<Event> {
+        self.persist_publications(
+            project,
+            producer,
+            &[],
+            "tool.completed",
+            payload,
+            editions,
+            check_active,
+        )
+    }
+
     /// Commit the result and all native tool artifacts in the run's terminal transaction.
     #[allow(clippy::too_many_arguments)]
     pub fn complete_with_publications(
@@ -614,25 +647,51 @@ impl crate::Store {
         editions: &[Publication<'_>],
         check_active: impl FnOnce() -> Result<()>,
     ) -> Result<athena_core::Event> {
+        self.persist_publications(
+            project,
+            (session, run),
+            messages,
+            "run.completed",
+            payload,
+            editions,
+            check_active,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn persist_publications(
+        &self,
+        project: &str,
+        (session, run): (&str, &str),
+        messages: &[athena_core::Message],
+        kind: &str,
+        payload: &Value,
+        editions: &[Publication<'_>],
+        check_active: impl FnOnce() -> Result<()>,
+    ) -> Result<Event> {
         if editions.len() > 32 {
             return Err(invalid());
         }
         for edition in editions {
             validate(edition)?;
         }
-        self.persist(session, run, messages, "run.completed", payload, |tx| {
-            let authorized: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM desktop_sessions WHERE project=?1 AND session=?2)",
-                    params![project, session],
-                    |r| r.get(0),
-                )
-                .map_err(sql_error)?;
-            if !authorized {
-                return Err(EngineError::new(
-                    "invalid_producer",
-                    "Expected a run in the publication project.",
-                ));
+        self.persist(session, run, messages, kind, payload, |tx| {
+            if kind == "tool.completed" {
+                require_chief_tool_run(tx, project, session, run)?;
+            } else {
+                let authorized: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM desktop_sessions WHERE project=?1 AND session=?2)",
+                        params![project, session],
+                        |r| r.get(0),
+                    )
+                    .map_err(sql_error)?;
+                if !authorized {
+                    return Err(EngineError::new(
+                        "invalid_producer",
+                        "Expected a run in the publication project.",
+                    ));
+                }
             }
             tx.execute_batch(SCHEMA).map_err(sql_error)?;
             let receipts = editions
@@ -654,4 +713,29 @@ impl crate::Store {
             Ok(Some(payload))
         })
     }
+}
+
+fn require_chief_tool_run(
+    tx: &rusqlite::Transaction<'_>,
+    project: &str,
+    session: &str,
+    run: &str,
+) -> Result<()> {
+    let authorized: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM events e JOIN desktop_sessions s ON s.session=e.session
+             LEFT JOIN run_actors a ON a.run=e.run
+             WHERE s.project=?1 AND e.session=?2 AND e.run=?3 AND e.kind='run.started'
+             AND a.run IS NULL AND json_extract(e.payload,'$.source') IS NOT 'direct')",
+            params![project, session, run],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    if !authorized {
+        return Err(EngineError::new(
+            "inactive_run",
+            "Expected an active chief conversation run in this project.",
+        ));
+    }
+    Ok(())
 }

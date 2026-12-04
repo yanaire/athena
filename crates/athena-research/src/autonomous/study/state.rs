@@ -1,10 +1,10 @@
 //! Each edition commits a complete study checkpoint. A dispatch whose intent
 //! survived a crash may have performed external work. Only the process that
 //! committed the intent can checkpoint its result. A reopened host can inspect
-//! or cancel that dispatch, and can resume a checkpoint between dispatches.
+//! or cancel the dispatch, or recover it after operator approval.
 
 use super::super::{unix_ms, Result};
-use athena_core::EngineError;
+use athena_core::{v040::SelectionContext, EngineError};
 use athena_storage::{
     publication::{Publication, Receipt},
     DesktopStore,
@@ -41,6 +41,13 @@ pub enum Status {
     Blocked,
     Cancelled,
     Completed,
+}
+
+#[derive(PartialEq, Eq)]
+enum BlockDisposition {
+    Uncertain,
+    Settled,
+    Declined,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +87,8 @@ pub struct Study {
     pub tokens_used: u64,
     pub experiments_used: u32,
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selection: Option<SelectionContext>,
     schema: u8,
     project: String,
     session: String,
@@ -104,7 +113,24 @@ impl Study {
         model: &str,
         limits: Limits,
     ) -> Result<Self> {
+        Self::create_with_selection(store, project, session, goal, provider, model, limits, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_with_selection(
+        store: &DesktopStore,
+        project: &str,
+        session: &str,
+        goal: &str,
+        provider: &str,
+        model: &str,
+        limits: Limits,
+        selection: Option<SelectionContext>,
+    ) -> Result<Self> {
         store.require_writable_session(project, session)?;
+        if let Some(selection) = &selection {
+            super::signal::validate_selection(project, selection)?;
+        }
         let goal = goal.trim();
         if goal.is_empty()
             || goal.len() > 16_384
@@ -139,6 +165,7 @@ impl Study {
             tokens_used: 0,
             experiments_used: 0,
             reason: None,
+            selection,
             schema: 1,
             project: project.into(),
             session: session.into(),
@@ -175,6 +202,10 @@ impl Study {
 
     pub fn project(&self) -> &str {
         &self.project
+    }
+
+    pub fn selection(&self) -> Option<&SelectionContext> {
+        self.selection.as_ref()
     }
 
     pub fn session(&self) -> &str {
@@ -292,12 +323,25 @@ impl Study {
 
     /// Retain the active intent whenever external effects are uncertain.
     pub fn block(&mut self, store: &DesktopStore, reason: &str) -> Result<()> {
-        self.record_block(store, reason, 0, false)
+        self.record_block(store, reason, 0, BlockDisposition::Uncertain)
     }
 
     /// Clear a claimed dispatch after proving its work is settled and retryable.
     pub fn block_idle(&mut self, store: &DesktopStore, reason: &str, tokens: u64) -> Result<()> {
-        self.record_block(store, reason, tokens, true)
+        self.record_block(store, reason, tokens, BlockDisposition::Settled)
+    }
+
+    /// Release the reserved experiment budget after an operator decline before effects.
+    pub(super) fn block_declined(
+        &mut self,
+        store: &DesktopStore,
+        reason: &str,
+        tokens: u64,
+    ) -> Result<()> {
+        if self.status != Status::Running || !self.dispatch_owned || self.active.is_empty() {
+            return Err(invalid("Only a claimed dispatch can be declined."));
+        }
+        self.record_block(store, reason, tokens, BlockDisposition::Declined)
     }
 
     /// Keep the intent when effects are uncertain, while recording observed usage.
@@ -307,7 +351,7 @@ impl Study {
         reason: &str,
         tokens: u64,
     ) -> Result<()> {
-        self.record_block(store, reason, tokens, false)
+        self.record_block(store, reason, tokens, BlockDisposition::Uncertain)
     }
 
     fn record_block(
@@ -315,8 +359,9 @@ impl Study {
         store: &DesktopStore,
         reason: &str,
         tokens: u64,
-        settled: bool,
+        disposition: BlockDisposition,
     ) -> Result<()> {
+        let settled = disposition != BlockDisposition::Uncertain;
         if !matches!(self.status, Status::Running | Status::Ready)
             || (settled || tokens > 0) && !self.active.is_empty() && !self.dispatch_owned
         {
@@ -328,6 +373,12 @@ impl Study {
         next.dispatch_owned = false;
         if settled {
             next.active.clear();
+        }
+        if disposition == BlockDisposition::Declined && self.next == Stage::Baseline {
+            next.experiments_used = next
+                .experiments_used
+                .checked_sub(2)
+                .ok_or_else(|| invalid("The claimed study has no experiment reservation."))?;
         }
         next.tokens_used = next.tokens_used.saturating_add(tokens);
         self.commit(store, next)
@@ -346,12 +397,30 @@ impl Study {
         if !matches!(self.status, Status::Paused | Status::Blocked) || !self.active.is_empty() {
             return Err(invalid("Only an idle paused or blocked study can resume."));
         }
+        self.resume_next(store)
+    }
+
+    /// The host must hold the recovery lease and have explicit operator approval.
+    pub fn resume_interrupted(&mut self, store: &DesktopStore) -> Result<()> {
+        if self.dispatch_owned
+            || self.active.is_empty()
+            || !matches!(self.status, Status::Running | Status::Blocked)
+        {
+            return Err(invalid(
+                "Only a reopened interrupted dispatch can be recovered.",
+            ));
+        }
+        self.resume_next(store)
+    }
+
+    fn resume_next(&mut self, store: &DesktopStore) -> Result<()> {
         if let Some(reason) = self.limit_reason(self.next) {
             return Err(EngineError::new("study_limit", reason));
         }
         let mut next = self.clone();
         next.status = Status::Ready;
         next.reason = None;
+        next.active.clear();
         self.commit(store, next)
     }
 
@@ -639,6 +708,66 @@ mod tests {
         assert_eq!(study.experiments_used, 0);
         assert!(study.active.is_empty());
         assert_eq!(study.resume(&store).unwrap_err().code, "study_limit");
+    }
+
+    #[test]
+    fn interrupted_recovery_retains_charges_and_checks_budget_and_edition() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = setup(&tmp.path().join("research/native.db"));
+        let mut owner = create(&store, Limits::default()).unwrap();
+        for stage in [Stage::Discovery, Stage::Review, Stage::Design] {
+            wave(&mut owner, &store, &[stage], 1, false);
+        }
+        let deadline = owner.deadline_unix_ms;
+        let stages = owner.start(&store).unwrap();
+        assert!(owner.resume_interrupted(&store).is_err());
+        owner.block_uncertain(&store, "Interrupted", 1).unwrap();
+        let mut recovered = load(&store);
+        let mut stale = load(&store);
+        assert!(recovered.resume(&store).is_err());
+        recovered.resume_interrupted(&store).unwrap();
+        assert_eq!(recovered.status, Status::Ready);
+        assert!(recovered.active.is_empty());
+        assert_eq!(recovered.deadline_unix_ms, deadline);
+        assert_eq!(recovered.tokens_used, 4);
+        assert_eq!(recovered.experiments_used, 2);
+        assert_eq!(
+            stale.resume_interrupted(&store).unwrap_err().code,
+            "study_changed"
+        );
+        assert_eq!(recovered.start(&store).unwrap(), stages);
+        let mut exhausted = load(&store);
+        assert_eq!(exhausted.experiments_used, 4);
+        assert_eq!(
+            exhausted.resume_interrupted(&store).unwrap_err().code,
+            "study_limit"
+        );
+        assert_eq!(exhausted.active, stages);
+    }
+
+    #[test]
+    fn declined_experiment_releases_only_its_reservation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = setup(&tmp.path().join("research/native.db"));
+        let mut study = create(&store, Limits::default()).unwrap();
+        for stage in [Stage::Discovery, Stage::Review, Stage::Design] {
+            wave(&mut study, &store, &[stage], 1, false);
+        }
+        study.start(&store).unwrap();
+        assert_eq!(study.experiments_used, 2);
+        assert!(load(&store).block_declined(&store, "Declined", 0).is_err());
+        study.block_declined(&store, "Declined", 0).unwrap();
+        let mut study = load(&store);
+        assert_eq!(study.status, Status::Blocked);
+        assert!(study.active.is_empty());
+        assert_eq!(study.experiments_used, 0);
+        assert_eq!(study.tokens_used, 3);
+        study.resume(&store).unwrap();
+        assert_eq!(
+            study.start(&store).unwrap(),
+            [Stage::Baseline, Stage::Proposed]
+        );
+        assert_eq!(study.experiments_used, 2);
     }
 
     #[test]

@@ -217,7 +217,9 @@ impl Store {
                 json!({"message":message})
             }
             RunStart::Tool(tool) => json!({"source":"direct","tool":tool}),
-            RunStart::StudyResume => json!({"continuation":true,"label":"Resume autonomous research"}),
+            RunStart::StudyResume => {
+                json!({"continuation":true,"label":"Resume autonomous research"})
+            }
         };
         let event = append_event(&tx, session, run, "run.started", &payload)?;
         tx.commit().map_err(sql_error)?;

@@ -3,7 +3,10 @@ use athena_runtime::{
     chat_tools::{
         approval::{ApprovalBroker, ApprovalFuture, ApprovalRequest, Decision},
         csv::{Csv, NAME},
-        dispatch::{discover, execute, ExecutionReceipt, Invocation},
+        dispatch::{
+            discover, execute, execute_in_run, execute_in_run_observed, ExecutionReceipt,
+            Invocation,
+        },
         registered, Access, Artifact, Call, Capabilities, Output, Scope, Tool,
     },
     CancellationToken,
@@ -74,6 +77,26 @@ async fn run(
     cancel: &CancellationToken,
 ) -> Result<ExecutionReceipt, EngineError> {
     execute(
+        access,
+        Invocation {
+            session: "work",
+            run: id,
+            name: NAME,
+            arguments,
+        },
+        cancel,
+        Instant::now() + Duration::from_secs(5),
+    )
+    .await
+}
+
+async fn run_in_lease(
+    access: Access<'_>,
+    id: &str,
+    arguments: &Value,
+    cancel: &CancellationToken,
+) -> Result<ExecutionReceipt, EngineError> {
+    execute_in_run(
         access,
         Invocation {
             session: "work",
@@ -463,4 +486,214 @@ async fn zero_editions_complete_and_invalid_editions_fail_as_a_bundle() {
         .code,
         "invalid_tool_registry"
     );
+}
+
+#[tokio::test]
+async fn shared_dispatch_reuses_the_chief_lease_and_commits_exact_tool_receipts() {
+    let fixture = Fixture::new();
+    let journal = fixture.store.journal();
+    journal
+        .begin_run("work", "chief-run", "Study this.")
+        .unwrap();
+    let broker = Approval::new(Some(Decision::Approve));
+    let tools: [Box<dyn Tool>; 1] = [Box::new(Csv {
+        source: fixture.attach(CSV),
+        approve: broker.clone(),
+    })];
+    let selected = access(&fixture.store, &tools);
+    let cancel = CancellationToken::new();
+    let arguments = json!({"column":"reading"});
+    let first = run_in_lease(selected, "chief-run", &arguments, &cancel)
+        .await
+        .unwrap();
+    let observer = DesktopStore::open(&fixture.db, None).unwrap();
+    let observed = Mutex::new(Vec::new());
+    let second = execute_in_run_observed(
+        selected,
+        Invocation {
+            session: "work",
+            run: "chief-run",
+            name: NAME,
+            arguments: &arguments,
+        },
+        &cancel,
+        Instant::now() + Duration::from_secs(5),
+        |event| {
+            let replay = observer.journal().replay("work", event.seq - 1).unwrap();
+            assert_eq!(replay.as_slice(), std::slice::from_ref(event));
+            observed.lock().unwrap().push(event.clone());
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(broker.requested.lock().unwrap().len(), 2);
+    assert_eq!(first.result["statistics"][0]["mean"], 10.0);
+    assert_eq!(second.result, first.result);
+
+    let events = observer.journal().replay("work", 0).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.kind.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "run.started",
+            "tool.started",
+            "tool.completed",
+            "tool.started",
+            "tool.completed"
+        ]
+    );
+    assert_eq!(observed.lock().unwrap().as_slice(), &events[3..5]);
+    assert_ne!(events[1].payload["id"], events[3].payload["id"]);
+    for (version, receipt, pair) in [(1, first, &events[1..3]), (2, second, &events[3..5])] {
+        let [started, completed] = pair else {
+            unreachable!()
+        };
+        assert!(started.payload["id"].is_string());
+        assert_eq!(completed.payload["id"], started.payload["id"]);
+        assert_eq!(completed.payload["source"], "study");
+        assert_eq!(completed.payload["round"], 1);
+        assert_eq!(completed.payload["result"], receipt.result);
+        assert_eq!(
+            completed.payload["argumentsSha256"],
+            receipt.arguments_sha256
+        );
+        assert_eq!(
+            completed.payload["workflowReceipt"]["editions"],
+            json!(receipt.editions)
+        );
+        assert_eq!(completed.seq, receipt.journal_sequence);
+        let (edition, bytes) = observer.publication("study", REPORT, version).unwrap();
+        assert_eq!(edition, receipt.editions[0]);
+        assert_eq!(edition.run.as_deref(), Some("chief-run"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["result"],
+            receipt.result
+        );
+    }
+    journal
+        .complete("work", "chief-run", &[], &json!({}))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn shared_dispatch_rejects_unowned_or_standalone_leases_before_approval() {
+    let fixture = Fixture::new();
+    let journal = fixture.store.journal();
+    let broker = Approval::new(Some(Decision::Approve));
+    let tools: [Box<dyn Tool>; 1] = [Box::new(Csv {
+        source: fixture.attach(CSV),
+        approve: broker.clone(),
+    })];
+    let selected = access(&fixture.store, &tools);
+    let observer = DesktopStore::open(&fixture.db, None).unwrap();
+    let cancel = CancellationToken::new();
+    let arguments = json!({});
+    assert_eq!(
+        run_in_lease(selected, "missing", &arguments, &cancel)
+            .await
+            .unwrap_err()
+            .code,
+        "inactive_run"
+    );
+    journal
+        .begin_run("work", "chief-run", "Study this.")
+        .unwrap();
+    for (selected, run) in [
+        (selected, "unrelated"),
+        (access(&observer, &tools), "chief-run"),
+    ] {
+        assert_eq!(
+            run_in_lease(selected, run, &arguments, &cancel)
+                .await
+                .unwrap_err()
+                .code,
+            "inactive_run"
+        );
+    }
+    assert_eq!(journal.replay("work", 0).unwrap().len(), 1);
+    journal
+        .complete("work", "chief-run", &[], &json!({}))
+        .unwrap();
+    journal.begin_tool_run("work", "direct-run", NAME).unwrap();
+    assert_eq!(
+        run_in_lease(selected, "direct-run", &arguments, &cancel)
+            .await
+            .unwrap_err()
+            .code,
+        "inactive_run"
+    );
+    assert_eq!(journal.replay("work", 0).unwrap().len(), 3);
+    assert!(broker.requested.lock().unwrap().is_empty());
+    journal
+        .complete("work", "direct-run", &[], &json!({}))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn shared_dispatch_cancellation_and_invalid_output_leave_the_chief_run_active() {
+    let fixture = Fixture::new();
+    let journal = fixture.store.journal();
+    journal
+        .begin_run("work", "chief-run", "Study this.")
+        .unwrap();
+    let broker = Approval::new(None);
+    let tools: [Box<dyn Tool>; 1] = [Box::new(Csv {
+        source: fixture.attach(CSV),
+        approve: broker.clone(),
+    })];
+    let cancel = CancellationToken::new();
+    let arguments = json!({});
+    let mut active = Box::pin(run_in_lease(
+        access(&fixture.store, &tools),
+        "chief-run",
+        &arguments,
+        &cancel,
+    ));
+    tokio::select! {
+        _ = broker.entered.notified() => {},
+        result = &mut active => panic!("Approval completed early: {result:?}"),
+    }
+    cancel.cancel();
+    assert_eq!(active.await.unwrap_err().code, "cancelled");
+
+    let broken: [Box<dyn Tool>; 1] = [Box::new(FixtureTool(vec!["valid.txt", "../invalid"]))];
+    let cancel = CancellationToken::new();
+    assert_eq!(
+        run_in_lease(
+            access(&fixture.store, &broken),
+            "chief-run",
+            &arguments,
+            &cancel
+        )
+        .await
+        .unwrap_err()
+        .code,
+        "invalid_publication"
+    );
+    for name in [REPORT, "valid.txt"] {
+        assert_eq!(
+            fixture
+                .store
+                .publication("study", name, 1)
+                .unwrap_err()
+                .code,
+            "publication_not_found"
+        );
+    }
+    let events = journal.replay("work", 0).unwrap();
+    assert_eq!(events.len(), 5);
+    for (pair, code) in events[1..]
+        .chunks_exact(2)
+        .zip(["cancelled", "invalid_publication"])
+    {
+        assert_eq!(pair[0].kind, "tool.started");
+        assert_eq!(pair[1].kind, "tool.failed");
+        assert_eq!(pair[0].payload["id"], pair[1].payload["id"]);
+        assert_eq!(pair[1].payload["code"], code);
+    }
+    journal
+        .complete("work", "chief-run", &[], &json!({}))
+        .unwrap();
 }

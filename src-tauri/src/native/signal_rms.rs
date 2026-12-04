@@ -10,10 +10,12 @@ use athena_core::{
     desktop::Started, public_text::PublicText, EngineError, Event, Message, ModelDelta,
     ModelRequest, Provider, Role, Usage,
 };
-use athena_research::budget::WorkflowLimits;
+use athena_research::{
+    autonomous::study::signal::{measure_window, sample_range},
+    budget::WorkflowLimits,
+};
 use athena_runtime::CancellationToken;
 use athena_storage::{
-    blob_store::CHUNK_BYTES,
     publication::{Publication, Receipt},
     BoundModel, DatasetFormat, DesktopStore, ScientificBlobStore,
 };
@@ -212,92 +214,35 @@ impl Plan {
         deadline: Instant,
     ) -> Result<Vec<Row<'a>>> {
         let mut rows = Vec::new();
-        let stride = 4 * self.channels.len();
-        let batch_frames = (CHUNK_BYTES / stride) as u64;
         for window in &self.windows {
             let samples = window.frames.end - window.frames.start;
-            let mut squares = vec![0_f64; window.channels.len()];
-            let mut frame = window.frames.start;
-            while frame < window.frames.end {
-                check_active(cancel, deadline)?;
-                let count = (window.frames.end - frame).min(batch_frames);
-                let bytes = blobs.read_range(
-                    &self.source.project_id,
-                    &self.source.sha256,
-                    frame * stride as u64,
-                    count as usize * stride,
-                )?;
-                for bytes in bytes.chunks_exact(stride) {
-                    for (&index, sum) in window.channels.iter().zip(&mut squares) {
-                        let start = index * 4;
-                        let sample = f32::from_le_bytes(
-                            bytes[start..start + 4].try_into().expect("frame stride"),
-                        ) as f64;
-                        if !sample.is_finite() {
-                            return Err(EngineError::new(
-                                "nonfinite_signal_sample",
-                                "A selected channel contains a non-finite sample in the requested interval.",
-                            ));
-                        }
-                        *sum += sample * sample;
-                    }
-                }
-                frame += count;
-            }
+            let measured = measure_window(
+                blobs,
+                &self.source.project_id,
+                &self.source.sha256,
+                self.channels.len(),
+                window.frames.clone(),
+                &window.channels,
+                || check_active(cancel, deadline),
+            )?;
             rows.extend(
                 window
                     .channels
                     .iter()
-                    .zip(squares)
-                    .map(|(&index, square_sum)| Row {
+                    .zip(measured.rms)
+                    .map(|(&index, rms)| Row {
                         interval: window.interval,
                         channel: &self.channels[index],
                         range: window.range,
                         samples,
                         unit: &self.unit,
-                        rms: (square_sum / samples as f64).sqrt(),
+                        rms,
                     }),
             );
         }
         check_active(cancel, deadline)?;
         Ok(rows)
     }
-}
-
-fn sample_range(frame_count: u64, sampling_hz: f64, range: [f64; 2]) -> Result<Range<u64>> {
-    let invalid = || {
-        EngineError::new(
-            "invalid_rms_range",
-            "Choose a time range within the recording that contains at least one sample.",
-        )
-    };
-    let [start, end] = range;
-    if !start.is_finite()
-        || !end.is_finite()
-        || start < 0.
-        || start >= end
-        || end > frame_count as f64 / sampling_hz
-    {
-        return Err(invalid());
-    }
-    // Compare time coordinates directly to avoid rounding a sample across an interval boundary.
-    let first_at_or_after = |time| {
-        let (mut lo, mut hi) = (0, frame_count);
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            if mid as f64 / sampling_hz < time {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
-    };
-    let frames = first_at_or_after(start)..first_at_or_after(end);
-    if frames.is_empty() {
-        return Err(invalid());
-    }
-    Ok(frames)
 }
 
 fn cancelled() -> EngineError {

@@ -9,7 +9,10 @@ use athena_research::{
     },
     intelligence::live::LiveClient,
 };
-use athena_runtime::CancellationToken;
+use athena_runtime::{
+    chat_tools::approval::{ApprovalBroker, ApprovalFuture, ApprovalRequest, Decision},
+    CancellationToken,
+};
 use athena_storage::DesktopStore;
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -18,6 +21,7 @@ use std::{
     io::{self, Write},
     num::NonZeroU32,
     path::PathBuf,
+    sync::Arc,
 };
 
 #[derive(Args)]
@@ -187,6 +191,27 @@ fn summary(study: &Study) -> Value {
     value
 }
 
+struct LocalPythonApproval;
+
+impl ApprovalBroker for LocalPythonApproval {
+    fn decide<'a>(&'a self, request: &'a ApprovalRequest) -> ApprovalFuture<'a> {
+        Box::pin(async move {
+            let decision = if matches!(
+                request.tool.as_str(),
+                "study_python_classification" | "study_python_verification"
+            ) {
+                print_progress(
+                    &json!({"approved_tool": request.tool, "arguments": request.arguments}),
+                )?;
+                Decision::Approve
+            } else {
+                Decision::Deny
+            };
+            Ok(decision)
+        })
+    }
+}
+
 async fn run(
     store: &DesktopStore,
     provider: &Ollama,
@@ -194,6 +219,10 @@ async fn run(
     mut study: Study,
     options: &RunOptions,
 ) -> Result<(), EngineError> {
+    options.authorize()?;
+    let session = study.session().to_owned();
+    let run_id = uuid::Uuid::new_v4().to_string();
+    store.journal().begin_study_resume(&session, &run_id)?;
     let cancel = CancellationToken::new();
     let ctrl_c = cancel.clone();
     let signal = tokio::spawn(async move {
@@ -205,8 +234,21 @@ async fn run(
         store,
         provider,
         literature,
+        run_id: &run_id,
+        approval: Arc::new(LocalPythonApproval),
+        blobs: None,
+        observe_tool: &|event| {
+            let _ = print_progress(event);
+        },
     };
     let outcome = async {
+        if study.status != Status::Ready {
+            if study.active.is_empty() {
+                study.resume(store)?;
+            } else {
+                study.resume_interrupted(store)?;
+            }
+        }
         let mut waves = 0;
         while can_advance(&study) {
             if cancel.is_cancelled() {
@@ -238,15 +280,35 @@ async fn run(
     }
     .await;
     signal.abort();
-    super::write_json(&summary(&study))?;
-    outcome?;
-    if study.status == Status::Blocked {
-        return Err(EngineError::new(
-            "study_blocked",
-            study.reason.unwrap_or_default(),
-        ));
+    let outcome = outcome.and_then(|()| {
+        if study.status == Status::Blocked {
+            Err(EngineError::new(
+                "study_blocked",
+                study.reason.clone().unwrap_or_default(),
+            ))
+        } else {
+            Ok(())
+        }
+    });
+    match &outcome {
+        Ok(()) => {
+            store
+                .journal()
+                .complete(&session, &run_id, &[], &json!({"status":study.status}))?;
+        }
+        Err(error) => {
+            let kind = if error.code == "cancelled" {
+                "run.cancelled"
+            } else {
+                "run.failed"
+            };
+            store
+                .journal()
+                .finish(&session, &run_id, kind, &json!({"code":error.code}))?;
+        }
     }
-    Ok(())
+    super::write_json(&summary(&study))?;
+    outcome
 }
 
 pub(super) async fn execute(
@@ -279,13 +341,13 @@ pub(super) async fn execute(
         StudyCommand::Resume { scope, options } => {
             options.authorize()?;
             let store = DesktopStore::open_existing(&scope.db)?;
-            let mut study = scope.load(&store)?;
+            let study = scope.load(&store)?;
             match study.status {
-                Status::Ready | Status::Paused | Status::Blocked if study.active.is_empty() => {}
+                Status::Ready | Status::Paused | Status::Blocked | Status::Running => {}
                 _ => {
                     return Err(EngineError::new(
                         "invalid_study",
-                        "An idle ready, paused, or blocked study can resume.",
+                        "A ready, paused, blocked, or interrupted study can resume.",
                     ))
                 }
             }
@@ -298,9 +360,6 @@ pub(super) async fn execute(
             }
             require_model(&provider, &study.model).await?;
             let literature = LiveClient::new(&NetworkPolicy::from_env()?)?;
-            if study.status != Status::Ready {
-                study.resume(&store)?;
-            }
             run(&store, &provider, &literature, study, &options).await
         }
         StudyCommand::Status { scope } => {
