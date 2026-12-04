@@ -198,6 +198,8 @@ fn main() -> Result<()> {
             native::native_select_project,
             native::native_create_session,
             native::native_select_session,
+            native::native_load_appearance_preferences,
+            native::native_save_appearance_preferences,
             native::workspace_state::native_workspace_state_load,
             native::workspace_state::native_workspace_state_save,
             native::workspace_state::native_workspace_state_flushed,

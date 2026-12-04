@@ -1,4 +1,5 @@
 use super::{files, interrupt, running, sql_error, OptionalExtension, Result, Store};
+use athena_core::desktop::AppearancePreferences;
 pub use athena_core::desktop::{Project, Selection, Session};
 use athena_core::EngineError;
 use rusqlite::{params, Transaction, TransactionBehavior};
@@ -72,6 +73,41 @@ impl DesktopStore {
         &self.0
     }
 
+    pub fn storage_directory(&self) -> &Path {
+        self.0.path.parent().expect("database paths have a parent")
+    }
+
+    pub fn appearance_preferences(&self) -> Result<Option<AppearancePreferences>> {
+        let saved: Option<String> = self
+            .0
+            .state()?
+            .db
+            .query_row(
+                "SELECT preferences FROM desktop_appearance_preferences WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql_error)?;
+        saved
+            .map(|json| serde_json::from_str(&json).map_err(super::decode_error))
+            .transpose()
+    }
+
+    pub fn save_appearance_preferences(&self, preferences: &AppearancePreferences) -> Result<()> {
+        let json = serde_json::to_string(preferences).map_err(super::decode_error)?;
+        self.0
+            .state()?
+            .db
+            .execute(
+                "INSERT INTO desktop_appearance_preferences(singleton, preferences) VALUES (1, ?1)
+                 ON CONFLICT(singleton) DO UPDATE SET preferences=excluded.preferences",
+                [json],
+            )
+            .map_err(sql_error)?;
+        Ok(())
+    }
+
     pub fn selection(&self) -> Result<Selection> {
         let mut state = self.0.state()?;
         let tx = state.db.transaction().map_err(sql_error)?;
@@ -94,13 +130,46 @@ impl DesktopStore {
     }
 
     pub fn create_project(&self, project: &str, name: &str) -> Result<Selection> {
+        self.create_project_with_setup(project, name, None, None)
+    }
+
+    pub fn create_project_with_setup(
+        &self,
+        project: &str,
+        name: &str,
+        description: Option<&str>,
+        starter_session: Option<(&str, &str)>,
+    ) -> Result<Selection> {
         let name = checked_name(name)?;
+        let description = description.map(str::trim).filter(|text| !text.is_empty());
+        if description.is_some_and(|text| {
+            text.len() > 4096
+                || text
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        }) {
+            return Err(EngineError::new(
+                "invalid_project_description",
+                "Enter a project description of at most 4096 bytes using plain text.",
+            ));
+        }
         self.change(|tx| {
             tx.execute(
                 "INSERT INTO desktop_projects(id,name) VALUES (?1,?2)",
                 params![project, name],
             )
             .map_err(sql_error)?;
+            if let Some(description) = description {
+                tx.execute(
+                    "INSERT INTO desktop_project_descriptions(project, description) VALUES (?1, ?2)",
+                    params![project, description],
+                )
+                .map_err(sql_error)?;
+            }
+            if let Some((session, title)) = starter_session {
+                insert_session(tx, project, session, checked_name(title)?)?;
+                select_session(tx, project, session)?;
+            }
             select_project(tx, project)
         })
     }
@@ -594,9 +663,10 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
         .map_err(sql_error)?;
     let mut projects = tx
         .prepare(
-            "SELECT p.id,p.name,p.model,p.model_tools,b.binding,r.reasoning_level FROM desktop_projects p
+            "SELECT p.id,p.name,p.model,p.model_tools,b.binding,r.reasoning_level,d.description FROM desktop_projects p
              LEFT JOIN desktop_model_bindings b ON b.project=p.id
-             LEFT JOIN desktop_project_reasoning r ON r.project=b.project ORDER BY p.seq",
+             LEFT JOIN desktop_project_reasoning r ON r.project=b.project
+             LEFT JOIN desktop_project_descriptions d ON d.project=p.id ORDER BY p.seq",
         )
         .map_err(sql_error)?;
     let projects = projects
@@ -608,6 +678,7 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
                 model_tools: row.get(3)?,
                 model_binding: row.get(4)?,
                 reasoning_level: row.get(5)?,
+                description: row.get(6)?,
             })
         })
         .map_err(sql_error)?

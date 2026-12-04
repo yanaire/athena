@@ -465,9 +465,29 @@
     if (!enabled) { showWorkArea(false); return; }
     const host = node('div');
     workArea.append(workspaceStateNotice, host);
+    host.setAttribute('aria-busy', 'true');
+    host.replaceChildren(node('p', 'Opening workspace…', 'ac-workspace-loading'));
     const bridge = window.AthenaNativeWorkspaceBridge.mount(host, {
       snapshot: value, invoke, invokeNative: tauri.core.invoke, invokeBlob: tauri.core.invoke,
       navigate: navigateWorkspace, workspaceState,
+      openLibrary: () => openSettings('files'),
+      openModels: () => openSettings('models'),
+      openSearch: () => palette?.open(document.activeElement),
+      openAgents: () => { showWorkArea(false); openPanel('team'); },
+      openFlow: () => { showWorkArea(false); openPanel('flow'); },
+      openLiterature: openPaperDiscovery,
+      openSettings: () => openSettings('appearance'),
+      refreshIcons: icons,
+      async continueImport(kind) {
+        const current = workspaceBridge;
+        await current?.ready;
+        if (!current?.project || workspaceBridge !== current) return;
+        if (kind === 'dataset') { showWorkArea(false); openPanel('results'); return; }
+        const preview = workArea.querySelector('[data-bundle-action="import-preview"]');
+        if (!preview) throw new Error('Bundle tools are unavailable for this project.');
+        preview.closest('details').open = true;
+        preview.focus();
+      },
       onSendToAgent: selection => draftSelection(JSON.stringify(selection)),
       askBot: draftSelection,
       manageDatasets() { showWorkArea(false); openPanel('results'); },
@@ -522,12 +542,16 @@
       }
     });
     workspaceBridge = bridge;
-    bridge.ready.catch(err => {
+    bridge.ready.then(() => host.removeAttribute('aria-busy')).catch(err => {
+      host.removeAttribute('aria-busy');
       if (bridge !== workspaceBridge) return;
       const message = node('output', failure(err));
       const retryLoad = button('Reload workspace');
       retryLoad.onclick = () => { workspaceKey = null; refreshWorkspace(snapshot); };
-      host.replaceChildren(message, retryLoad);
+      message.setAttribute('role', 'alert');
+      const recovery = node('section', '', 'ac-workspace-recovery');
+      recovery.append(node('h2', 'Could not open workspace'), message, retryLoad);
+      host.replaceChildren(recovery);
     });
     if (first) showWorkArea(true);
   }
@@ -543,7 +567,7 @@
     scheduleRender();
     let saved = false;
     try {
-      await flushWorkspace();
+      await Promise.all([flushWorkspace(), settings.flushDevicePreferences()]);
       saved = true;
     } catch (_) {
       showWorkArea(true);
@@ -1020,11 +1044,14 @@
     papersButton.disabled = busy || !project;
     browserButton.hidden = capabilities().system_web_links !== true;
     browserButton.disabled = busy || !project;
+    for (const control of [q('[data-action="new-research"]'), browserButton, remindersButton]) {
+      control.title = control.disabled ? (busy ? 'Wait for the current operation to finish.' : !project ? 'Create or open a project first.' : 'Unavailable in this workspace.') : '';
+    }
     if (signature === navSignature) return;
     navSignature = signature;
     const focused = document.activeElement?.dataset;
     list.replaceChildren();
-    if (!snapshot?.projects.length) list.append(node('p', snapshot ? 'No projects yet.' : 'Loading projects…', 'ac-project-empty'));
+    if (!snapshot?.projects.length) list.append(node('p', snapshot ? 'No projects yet. Create one to use conversations, browser and reminders.' : 'Loading projects…', 'ac-project-empty'));
     for (const item of snapshot?.projects || []) {
       const group = node('div', '', 'ac-live-project');
       const current = item.id === project?.id;
@@ -1332,7 +1359,7 @@
                         : 'Local desktop engine';
     const set = (element, content) => { if (element.textContent !== content) element.textContent = content; };
     set(q('#ac-thread-title'), session?.name || 'Research workspace');
-    set(q('.ac-header-title > span'), project?.name || 'Research workspace');
+    set(q('.ac-header-title > span'), project?.name || '');
     set(projectCaption, project?.name || 'No project selected');
     set(sessionStatus, base);
     emptyMessage.hidden = !!(state.messages.length || binding?.archive?.entries.length || active || binding?.loading);
@@ -1462,6 +1489,10 @@
     };
     const firstToolModel = !project?.modelTools && !!nextProject?.modelTools;
     project = nextProject;
+    if (snapshot.capabilities?.appearancePreferences) settings.connectDeviceStore({
+      read: () => invoke('load_appearance_preferences'),
+      write: preferences => invoke('save_appearance_preferences', { preferences })
+    });
     refreshWorkspace(snapshot);
     initializeRoster();
     if (firstToolModel && scopedRouting() && binding?.rosterInitialized && !binding.scopeChosen && teamMembers.length) teamMode='team';

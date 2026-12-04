@@ -2,6 +2,85 @@ use athena_storage::{DesktopStore, Store};
 use serde_json::json;
 
 #[test]
+fn project_setup_persists_and_rolls_back_with_its_starter_conversation() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("private/workspace.sqlite");
+    let store = DesktopStore::open(&path, None).unwrap();
+    let blank = store.create_project("blank", "Blank").unwrap();
+    assert!(blank.selected_session_id.is_none());
+    assert!(blank.projects[0].description.is_none());
+    let created = store
+        .create_project_with_setup(
+            "research",
+            "Study",
+            Some("  First line\nSecond line  "),
+            Some(("notes", "Research notes")),
+        )
+        .unwrap();
+    assert_eq!(created.selected_project_id.as_deref(), Some("research"));
+    assert_eq!(created.selected_session_id.as_deref(), Some("notes"));
+    assert_eq!(created.sessions[0].name, "Research notes");
+    assert!(store
+        .create_project_with_setup(
+            "duplicate",
+            "Duplicate starter",
+            Some("This must roll back"),
+            Some(("notes", "Another notes")),
+        )
+        .is_err());
+    assert_eq!(
+        store
+            .create_project_with_setup("invalid", "Invalid", Some("bad\0description"), None)
+            .unwrap_err()
+            .code,
+        "invalid_project_description"
+    );
+    drop(store);
+
+    let reopened = DesktopStore::open_existing(&path).unwrap();
+    let selection = reopened.selection().unwrap();
+    assert_eq!(selection.projects.len(), 2);
+    assert_eq!(
+        selection.projects[1].description.as_deref(),
+        Some("First line\nSecond line")
+    );
+    assert_eq!(selection.selected_project_id.as_deref(), Some("research"));
+    assert_eq!(selection.selected_session_id.as_deref(), Some("notes"));
+    assert_eq!(
+        reopened.storage_directory(),
+        path.parent().unwrap().canonicalize().unwrap()
+    );
+}
+
+#[test]
+fn appearance_preferences_persist_without_a_project_and_reject_unknown_fields() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("private/workspace.sqlite");
+    let store = DesktopStore::open(&path, None).unwrap();
+    assert!(store.appearance_preferences().unwrap().is_none());
+    let mut encoded = json!({
+        "theme": "dark",
+        "textSize": "large",
+        "reducedMotion": true,
+        "defaultSideView": "research",
+        "sendKey": "mod-enter"
+    });
+    let dark = serde_json::from_value(encoded.clone()).unwrap();
+    store.save_appearance_preferences(&dark).unwrap();
+    encoded["theme"] = json!("system");
+    let system = serde_json::from_value(encoded.clone()).unwrap();
+    store.save_appearance_preferences(&system).unwrap();
+    drop(store);
+
+    let reopened = DesktopStore::open_existing(&path).unwrap();
+    assert_eq!(reopened.appearance_preferences().unwrap(), Some(system));
+    encoded["filePath"] = json!("/tmp/file");
+    assert!(
+        serde_json::from_value::<athena_core::desktop::AppearancePreferences>(encoded).is_err()
+    );
+}
+
+#[test]
 fn project_switches_restore_only_their_scoped_session_and_model() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("private/workspace.sqlite");

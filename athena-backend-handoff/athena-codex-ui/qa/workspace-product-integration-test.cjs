@@ -353,7 +353,9 @@ test('Flow 7 · save, explicit restore and a new app instance recover layout and
   for (const tab of g.p.getLayout().tabs) await g.p.whenReady(tab.tabId);
   assert.deepEqual(json(g.p.getLayout()), expected.layout);
   assert.equal(component(g.host, 'chat-dock').querySelector('textarea').value, 'restart draft');
-  assert.match(g.host.textContent, /alpha-job-1/);
+  const completed = g.host.querySelector('[data-athena-job-id="alpha-job-1"]');
+  assert.ok(completed);
+  assert.equal(completed.textContent, 'Engineering run · completed');
   const saved = n.values.get('athena:workspace-product:v1:alpha');
   assert.equal(JSON.parse(saved).version, 1);
   assert.doesNotMatch(saved, /srcdoc|provenance|executionReceipt|size_bytes|channel statistics/i);
@@ -440,6 +442,8 @@ test('Flow 8 · cross-project resources, jobs, publication reads, selections and
   assert.throws(() => f.p.openTab(paper), /foreign/i);
   assert.equal(f.p.getLayout().tabs.length, 0);
   assert.doesNotMatch(f.host.textContent, /alpha-job|restart draft/);
+  assert.deepEqual([...f.host.querySelectorAll('[data-athena-job-id]')].map(row => row.dataset.athenaJobId),
+    ['beta-job-0', 'beta-job-1']);
   await f.bridge.switchProject('alpha');
   assert.ok(oldChat.signal.aborted);
   for (const fn of [() => oldChat.setDraft('late'), () => a.setJobs('alpha', []), () => job.click(), () => select.click(),

@@ -421,7 +421,7 @@
           return open(publication(entry.receipt, projectId));
         } } });
     }
-    shell = window.AthenaWorkspaceShell.mount(host, { projectId, resources: [...resources.values()],
+    shell = window.AthenaWorkspaceShell.mount(host, { projectId, projectName: snapshot.projects.find(p => p.id === projectId)?.name, resources: [...resources.values()],
       storage: { getItem: () => validSave ? JSON.stringify(saved.layout) : null,
         setItem(_, json) {
           if (dirty.size) {
@@ -430,7 +430,7 @@
           }
           if (!signal.aborted) changed();
         } },
-      surfaceRegistry: registry, usePyramid: services.usePyramid ?? true,
+      onImportData: services.manageDatasets, surfaceRegistry: registry, usePyramid: services.usePyramid ?? true,
       invoke: async (cmd, args, ctx) => {
         ensure();
         check(!ctx.signal.aborted && args.projectId === projectId, 'Foreign scientific read.');
@@ -465,6 +465,73 @@
 
     const root = host.firstElementChild;
     const find = component => root.querySelector('[data-athena-component="' + component + '"]');
+    const rail = find('activity-bar');
+    if (services.openSettings) {
+      const overview = element('section');
+      overview.className = 'ac-project-overview';
+      overview.hidden = true;
+      const projectInfo = snapshot.projects.find(item => item.id === projectId);
+      const title = element('h2', projectInfo.name);
+      title.tabIndex = -1;
+      const back = button('back-to-workspace', 'Return to workspace', () => {
+        overview.hidden = true;
+        find('split-panes').hidden = false;
+        rail.querySelector('[data-athena-action="home"]').focus();
+      });
+      overview.append(title);
+      if (projectInfo.description) overview.append(element('p', projectInfo.description));
+      overview.append(element('p', 'Storage location · ' + (snapshot.managedStoragePath || 'Athena local project library')), back);
+      find('workspace-center').append(overview);
+      const routes = [
+        ['home', 'Home', 'house', () => { find('split-panes').hidden = true; overview.hidden = false; title.focus(); }],
+        ['projects', 'Projects', 'folder', () => {
+          shell.setPanel('explorer', { collapsed: false });
+          root.querySelector('[aria-label="Switch project"]')?.focus();
+        }],
+        ['search', 'Search', 'search', services.openSearch],
+        ['agents', 'Research agents', 'users', services.openAgents],
+        ['devices', 'Devices', 'monitor', () => reveal('devices')],
+        ['settings', 'Settings', 'settings', services.openSettings]
+      ];
+      for (const [key, title, icon, run] of routes) {
+        const control = button(key, title, run);
+        control.dataset.railIcon = icon;
+        if (key === 'devices' && !nativeNotebooks) {
+          control.disabled = true;
+          control.title = 'Native compute services are unavailable in this workspace.';
+        }
+        if (key === 'devices' || key === 'settings') rail.append(control);
+        else rail.insertBefore(control, rail.querySelector('[data-athena-activity]'));
+      }
+      function reveal(name) {
+        shell.setPanel('explorer', { collapsed: false });
+        const section = root.querySelector('[data-workspace-tools="' + name + '"]');
+        if (section) {
+          section.open = true;
+          section.querySelector('summary').focus();
+        }
+      }
+      const glyphs = { Conversations: 'message-square', Missions: 'target', Datasets: 'database', Literature: 'book-open',
+        Manuscripts: 'file-text', Engineering: 'wrench', Flow: 'git-branch', Plugins: 'blocks' };
+      for (const control of rail.querySelectorAll('button')) {
+        const activity = control.dataset.athenaActivity;
+        const label = activity === 'Flow' ? 'Research flow' : control.textContent;
+        control.setAttribute('aria-label', label);
+        control.title ||= label;
+        const icon = element('i');
+        icon.dataset.lucide = control.dataset.railIcon || glyphs[activity];
+        icon.setAttribute('aria-hidden', 'true');
+        control.replaceChildren(icon, element('span', label));
+        if (activity) control.addEventListener('click', () => {
+          overview.hidden = true;
+          find('split-panes').hidden = false;
+          shell.setPanel('explorer', { collapsed: false });
+          if (activity === 'Plugins') reveal('plugins');
+          if (activity === 'Engineering') reveal('engineering');
+        });
+      }
+      services.refreshIcons?.();
+    }
     const meta = element('output');
     meta.dataset.athenaComponent = 'artifact-metadata';
     find('inspector-context').append(meta);
@@ -583,10 +650,13 @@
         try { nativeNotebooks.openTab(await nativeNotebooks.importIpynb(input.files[0])); }
         catch (err) { if (!signal.aborted) status.textContent = err.message || String(err); }
       };
-      explorer.append(source, create, input, status);
+      const books = section(explorer, 'Notebooks');
+      books.append(source, create, input);
+      explorer.append(status);
       function section(parent, label) {
         const details = element('details');
         const body = element('div');
+        details.dataset.workspaceTools = ({'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins'})[label] || '';
         details.append(element('summary', label), body);
         parent.append(details);
         return body;
@@ -602,6 +672,15 @@
           openSurfaceTab: ({ref}, {receipt}) => api.onOpenSurfaceTab(ref, {receipt})
         });
         signal.addEventListener('abort', engineering.destroy, {once: true});
+      }
+      if (!scope.sessionId) {
+        section(explorer, 'Engineering tools').append(element('p', 'Start a conversation in this project to authorize an engineering run.'));
+      }
+      if (services.openLiterature && snapshot.capabilities?.paperDiscovery) {
+        section(explorer, 'Literature evidence').append(button('literature', 'Search papers and evidence', services.openLiterature));
+      }
+      if (services.openFlow) {
+        section(find('execution-panel'), 'Research flow').append(button('run-history', 'Open run history', services.openFlow));
       }
       if (nativePlugins) {
         const plugins = window.AthenaNativePluginSdk.mount(section(explorer, 'Plugins'), {
@@ -672,36 +751,112 @@
       host.replaceChildren();
     }
     function navigation(parent) {
-      const form = element('form'), picker = element('select'), name = element('input'), status = element('output');
+      const home = !snapshot.selectedProjectId;
       const token = lifetime.signal;
-      picker.setAttribute('aria-label', 'Switch project');
+      const area = element(home ? 'section' : 'div');
+      area.className = home ? 'ac-workspace-home' : 'ac-explorer-projects';
+      const status = element('output');
+      status.dataset.athenaComponent = 'project-status';
+      status.setAttribute('role', 'status');
+      const form = element('form');
+      form.className = 'ac-create-project';
+      const heading = element(home ? 'h1' : 'h3', home ? 'Start a research project' : 'Create a project');
+      const nameLabel = element('label', 'Project name');
+      const name = element('input');
       name.setAttribute('aria-label', 'New project name');
+      name.placeholder = 'e.g. Signal analysis';
       name.required = true;
       name.maxLength = 120;
+      nameLabel.append(name);
+      const create = element('button', 'Create project');
+      create.type = 'submit';
+      create.dataset.athenaAction = 'create-project';
+      const line = element('div');
+      line.className = 'ac-create-line';
+      line.append(nameLabel, create);
+      const options = element('details');
+      const description = element('textarea');
+      description.maxLength = 2000;
+      const descriptionLabel = element('label', 'Research description (optional)');
+      descriptionLabel.append(description);
+      const template = element('select');
+      for (const [value, title] of [['', 'Blank project'], ['research', 'Research notes']]) {
+        const option = element('option', title);
+        option.value = value;
+        template.append(option);
+      }
+      const templateLabel = element('label', 'Project template');
+      templateLabel.append(template);
+      const location = element('p', 'Storage location · ' + (snapshot.managedStoragePath || 'Athena local project library'));
+      options.append(element('summary', 'Project options'), descriptionLabel, templateLabel, location);
+      form.append(line, options);
+      let nextAction = null;
+      function report(error) {
+        const target = host.querySelector('[data-athena-component="project-status"]') || status;
+        target.textContent = error?.message || 'Could not open the project. Try again.';
+      }
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (token.aborted || create.disabled) return;
+        create.disabled = true;
+        status.textContent = 'Creating project…';
+        try {
+          await createProject(name.value, description.value, template.value);
+          if (nextAction) await services.continueImport?.(nextAction);
+        } catch (error) { report(error); }
+        finally { if (!token.aborted) create.disabled = false; }
+      };
+      const picker = element('select');
+      picker.setAttribute('aria-label', 'Switch project');
       for (const p of snapshot.projects) {
         const opt = element('option', p.name);
         opt.value = p.id;
         opt.selected = p.id === snapshot.selectedProjectId;
         picker.append(opt);
       }
-      const create = element('button', 'Create project');
-      create.type = 'submit';
-      create.dataset.athenaAction = 'create-project';
       picker.onchange = () => {
         if (!token.aborted) switchProject(picker.value).catch(report);
       };
-      form.onsubmit = event => {
-        event.preventDefault();
-        if (!token.aborted) createProject(name.value).catch(report);
-      };
-      function report(error) {
-        const target = host.querySelector('[data-athena-component="project-status"]') || status;
-        target.textContent = error.message;
+      if (home) {
+        area.append(heading, element('p', 'Keep datasets, notebooks and research results together on this computer.'), form);
+        const actions = element('div');
+        actions.className = 'ac-home-actions';
+        function row(key, caption, hint, run) {
+          const control = button(key, '', run);
+          control.append(element('strong', caption), element('span', hint));
+          actions.append(control);
+        }
+        row('open-existing', 'Open existing project', 'Browse the local library and previous workspaces', () => {
+          if (picker.options.length) picker.focus();
+          else services.openLibrary?.();
+        });
+        for (const [key, caption, hint] of [
+          ['bundle', 'Import research bundle', 'Preview an Athena bundle before importing'],
+          ['dataset', 'Import scientific data', 'Register a dataset in a local project']
+        ]) row('home-' + key, caption, hint, () => {
+          nextAction = key;
+          create.textContent = key === 'bundle' ? 'Create and open bundle tools' : 'Create and open datasets';
+          status.textContent = 'Name the local project to use for this import.';
+          name.focus();
+        });
+        row('configure-model', 'Configure AI model', 'Manage providers and model connections', () => services.openModels?.());
+        const guide = element('details');
+        guide.className = 'ac-home-guide';
+        guide.append(element('summary', 'Getting-started guide'));
+        const steps = element('ol');
+        for (const step of ['Create or open a local project. A model connection is optional.',
+          'Use Datasets to register a file. Open it in the explorer to inspect the data.',
+          'Open a notebook to work locally, or configure a model and start a conversation.']) steps.append(element('li', step));
+        guide.append(steps);
+        area.append(status, actions, guide);
+      } else {
+        const more = element('details');
+        more.append(element('summary', 'New project'), form);
+        area.append(picker, more, status);
       }
-      status.dataset.athenaComponent = 'project-status';
-      form.append(name, create);
-      parent.prepend(picker, form, status);
-      if (snapshot.selectedProjectId) {
+      if (home && snapshot.projects.length) area.append(picker);
+      parent.prepend(area);
+      if (!home) {
         window.AthenaNativeResearchBundle?.mount(parent, {
           projectId: snapshot.selectedProjectId, signal: token,
           invoke: services.invokeBundle || services.invokeNative || services.invoke,
@@ -746,10 +901,13 @@
         throw error;
       } finally { changing = false; }
     }
-    async function createProject(value) {
+    async function createProject(value, description = '', template = '') {
       check(named(value) && value.trim().length <= 120, 'Expected a project name.');
-      if (services.navigate) return services.navigate('create_project', { name: value.trim() });
-      return change('create_project', { name: value.trim() });
+      const args = { name: value.trim() };
+      if (description?.trim()) args.description = description.trim();
+      if (template) args.template = template;
+      if (services.navigate) return services.navigate('create_project', args);
+      return change('create_project', args);
     }
     async function switchProject(projectId) {
       check(named(projectId) && snapshot?.projects.some(p => p.id === projectId), 'Unknown project.');

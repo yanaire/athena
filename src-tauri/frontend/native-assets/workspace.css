@@ -7801,3 +7801,102 @@ html[data-athena-theme="dark"] body {
 #athena-codex .ac-product-workspace { flex: 1; min-height: 0; overflow: auto; }
 #athena-codex .ac-product-workspace > div { height: 100%; }
 #athena-codex .ac-workspace[hidden], #athena-codex .ac-product-workspace[hidden] { display: none; }
+
+/* native.html owns the viewport. Only panes and the home page scroll. */
+html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native-desktop]) {
+  margin: 0; height: 100%; overflow: hidden;
+}
+#athena-codex[data-native-desktop] {
+  --ux-background: var(--ac-canvas); --ux-sidebar: var(--ac-sidebar); --ux-panel: var(--ac-surface);
+  --ux-text: var(--ac-text); --ux-secondary: var(--ac-text-secondary); --ux-muted: var(--ac-muted);
+  --ux-border: var(--ac-line); --ux-hover: var(--ac-button-hover); --ux-selection: var(--ac-user-bubble);
+  --ux-focus: var(--ac-focus-ring); --ux-accent: var(--ac-accent); --ux-success: var(--ac-status-ok);
+  --ux-warning: var(--ac-status-warn); --ux-error: var(--ac-status-err); --ux-disabled: var(--ac-muted);
+  --ux-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Apple SD Gothic Neo', sans-serif;
+  --ux-gap: 8px; --ux-radius: 7px; --ux-elevation: 0 4px 16px #0001;
+  height: 100%; min-height: 0; overflow: hidden; font-family: var(--ux-font);
+}
+#athena-codex[data-native-desktop] :is(.ac-sidebar,.ac-stage,.ac-workspace) { min-height: 0; max-height: 100%; }
+#athena-codex[data-native-desktop] .ac-stage { overflow: hidden; }
+#athena-codex .ac-header-title > span:empty { display: none; }
+#athena-codex .ac-header button[aria-pressed="true"]:not(.ac-icon-button) { background: var(--ux-selection); border-color: var(--ux-border); }
+#athena-codex .ac-product-workspace { overflow: hidden; container-type: inline-size; }
+#athena-codex .ac-product-workspace > div { overflow: auto; overscroll-behavior: contain; }
+#athena-codex .ac-workspace-home {
+  max-width: 680px; margin-inline: auto; padding: clamp(32px,8vh,96px) clamp(20px,6%,64px) 32px;
+  color: var(--ux-text); line-height: 1.5;
+}
+#athena-codex .ac-workspace-home h1 { font-size: clamp(25px,3vw,34px); line-height: 1.15; margin: 0 0 10px; font-weight: 650; letter-spacing: -.035em; }
+#athena-codex .ac-workspace-home > p { margin: 0 0 26px; color: var(--ux-secondary); }
+#athena-codex .ac-create-project { display: grid; gap: 10px; }
+#athena-codex .ac-create-line { display: flex; flex-wrap: wrap; align-items: end; gap: var(--ux-gap); }
+#athena-codex .ac-create-line label { flex: 1 1 15ch; }
+#athena-codex .ac-create-project label { display: grid; gap: 4px; font-size: 13px; font-weight: 560; }
+#athena-codex .ac-product-workspace :where(input:not([type=checkbox],[type=radio],[type=range]),textarea,select) {
+  box-sizing: border-box; min-width: 0; max-width: 100%; padding: 6px 9px; font: inherit;
+  background: var(--ac-input-bg); color: var(--ux-text); border: 1px solid var(--ac-input-border); border-radius: var(--ux-radius);
+}
+#athena-codex .ac-create-project input { width: 100%; height: 36px; }
+#athena-codex .ac-create-project button[type=submit] { background: var(--ac-button-primary-bg); color: var(--ac-button-primary-text); padding: 8px 14px; border: 0; border-radius: var(--ux-radius); min-height: 36px; font-weight: 600; cursor: pointer; }
+#athena-codex .ac-create-project details { color: var(--ux-secondary); }
+#athena-codex .ac-create-project details[open] > :not(summary) { margin: 10px 0; }
+#athena-codex .ac-create-project details p { font-size: 12px; overflow-wrap: anywhere; }
+#athena-codex .ac-product-workspace summary { cursor: pointer; font-weight: 550; }
+#athena-codex .ac-home-actions { display: grid; grid-template-columns: 1fr 1fr; margin-block: 24px 16px; border-top: 1px solid var(--ux-border); }
+#athena-codex .ac-home-actions button {
+  display: grid; align-content: start; justify-items: start; gap: 4px; text-align: left; padding: 14px 8px;
+  color: var(--ux-text); background: transparent; border: 0; border-bottom: 1px solid var(--ux-border); cursor: pointer;
+}
+#athena-codex .ac-home-actions button:hover { background: var(--ux-hover); }
+#athena-codex .ac-home-actions strong { font-size: 14px; font-weight: 620; }
+#athena-codex .ac-home-actions span, #athena-codex .ac-home-guide { font-size: 13px; color: var(--ux-secondary); }
+#athena-codex .ac-home-guide li + li { margin-top: 7px; }
+#athena-codex .ac-product-workspace :is(button,input,textarea,summary,select):focus-visible { outline: 2px solid var(--ux-focus); outline-offset: 2px; }
+#athena-codex [data-athena-component=project-status]:not(:empty) { display: block; margin-top: 10px; color: var(--ux-secondary); }
+#athena-codex .ac-workspace-loading, #athena-codex .ac-workspace-recovery { margin: 24px; }
+#athena-codex .ac-workspace-recovery { display: grid; justify-items: start; gap: 12px; }
+
+#athena-codex [data-athena-component=workspace-shell] { font: 13px/1.45 var(--ux-font); background: var(--ux-background); }
+#athena-codex [data-athena-component=workspace-shell] > :is(aside,nav,[data-athena-slot=execution-panel]) { padding: 10px; border-inline-end: 1px solid var(--ux-border); }
+#athena-codex [data-athena-component=workspace-shell] button:not([role=separator],.ac-create-project button) {
+  font: inherit; line-height: 1.35; color: var(--ux-text); background: var(--ux-panel); border: 1px solid var(--ux-border);
+  padding: 4px 7px; border-radius: 5px; max-width: 100%; overflow-wrap: anywhere; cursor: pointer;
+}
+#athena-codex [data-athena-component=workspace-shell] button:hover:not(:disabled) { background: var(--ux-hover); }
+#athena-codex [data-athena-component=workspace-shell] button:disabled { color: var(--ux-disabled); cursor: default; }
+#athena-codex [data-athena-slot=activity-bar] { gap: 3px; background: var(--ux-sidebar); }
+#athena-codex [data-athena-slot=activity-bar] button { text-align: start; }
+#athena-codex [data-athena-slot=activity-bar] button[aria-pressed=true], #athena-codex [data-athena-component=workspace-toolbar] button[aria-pressed=true] { background: var(--ux-selection); box-shadow: inset 2px 0 var(--ux-accent); }
+#athena-codex [data-athena-slot=project-explorer] { background: var(--ux-panel); overflow-wrap: anywhere; }
+#athena-codex [data-athena-slot=project-explorer] > :not([role=separator]) { margin-block-end: 10px; }
+#athena-codex .ac-explorer-projects { display: grid; gap: 8px; }
+#athena-codex .ac-explorer-projects form { margin-top: 8px; }
+#athena-codex [data-athena-slot=project-explorer] fieldset { min-width: 0; margin: 0; padding: 6px; border: 1px solid var(--ux-border); }
+#athena-codex [data-athena-slot=project-explorer] fieldset > label { display: grid; gap: 3px; }
+#athena-codex [data-athena-component=workspace-toolbar], #athena-codex [data-athena-slot=status-bar], #athena-codex [data-athena-component=tab-list] { gap: 4px; padding: 5px 8px; border-block-end: 1px solid var(--ux-border); }
+#athena-codex [data-athena-slot=status-bar] { justify-content: space-between; border-block-start: 1px solid var(--ux-border); background: var(--ux-panel); font-size: 12px; }
+#athena-codex [data-athena-component=tab-list]:empty { display: none; }
+#athena-codex [data-athena-component=tab-list] [aria-selected=true] { box-shadow: inset 0 -2px var(--ux-accent); }
+#athena-codex [data-athena-component=pane-body] { padding: 10px; }
+#athena-codex [data-athena-component=empty-pane] { margin: clamp(12px,5vh,50px) auto; max-width: 42ch; color: var(--ux-secondary); }
+#athena-codex [data-athena-component=empty-pane] h2 { margin: 0 0 8px; font-size: 20px; color: var(--ux-text); }
+#athena-codex [data-athena-slot=inspector] { border-inline-start: 1px solid var(--ux-border); overflow-wrap: anywhere; }
+#athena-codex [data-athena-component=resource-list] { list-style: none; padding: 0 0 0 8px; }
+#athena-codex [data-athena-component=resource-list] li { margin-block: 3px; }
+@container (max-width: 470px) {
+  #athena-codex .ac-home-actions { grid-template-columns: 1fr; }
+  #athena-codex [data-athena-slot=activity-bar] { padding: 3px; max-width: 80px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #athena-codex .ac-product-workspace * { scroll-behavior: auto; transition-duration: 0s; }
+}
+#athena-codex [data-athena-slot=activity-bar] { padding: 6px 4px; max-inline-size: 90px; }
+#athena-codex [data-athena-slot=activity-bar] button { display: flex; align-items: center; gap: 6px; padding: 6px; border: 0; background: transparent; }
+#athena-codex [data-athena-slot=activity-bar] svg { inline-size: 15px; block-size: 15px; flex: none; }
+#athena-codex .ac-project-overview { padding: 18px; overflow: auto; overflow-wrap: anywhere; }
+#athena-codex [data-athena-component=workspace-shell] [hidden] { display: none; }
+#athena-codex [data-athena-slot=workspace-center] > [aria-label="Tab order"] { padding: 2px 8px; }
+#athena-codex [data-athena-slot=workspace-center]:not(:has([role=tab])) > [aria-label="Tab order"] { display: none; }
+@container (max-width: 960px) {
+  #athena-codex [data-athena-slot=activity-bar] button:has(svg) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

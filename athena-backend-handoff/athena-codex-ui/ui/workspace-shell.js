@@ -188,6 +188,7 @@
     let layout, catalog, drag, destroyed = false;
     const views = new Map(), groups = {}, resizeHandles = {};
     const project = () => layout.workspace.projectId;
+    const projectName = () => project() === options.projectId ? options.projectName || 'Project' : 'Project';
     const currentId = () => layout.groups[layout.activeGroup].activeTabId;
     const tab = id => layout.tabs.find(t => t.tabId === id);
     const groupOf = id => groupIds.find(group => layout.groups[group].tabIds.includes(id));
@@ -526,7 +527,11 @@
       ensureLive();
       requireThat(id === project() && Array.isArray(entries) && entries.every(j => j?.projectId === id &&
         text(j.jobId) && text(j.state)), 'Job status must identify a job in the active project.');
-      jobs.replaceChildren(...entries.map(j => element('li', 'job-status', j.jobId + ' · ' + j.state)));
+      jobs.replaceChildren(...entries.map(job => {
+        const row = element('li', 'job-status', (job.title || 'Engineering run') + ' · ' + job.state);
+        row.dataset.athenaJobId = job.jobId;
+        return row;
+      }));
     }
 
     for (const name of Object.keys(activities)) {
@@ -566,7 +571,10 @@
       }
       body.addEventListener('focusin', focusPane);
       body.addEventListener('pointerdown', focusPane);
-      const empty = element('p', 'empty-pane', 'Open a resource from the project explorer.');
+      const empty = element('section', 'empty-pane');
+      empty.append(element('h2', 'pane-heading', 'Project workspace'),
+        element('p', 'pane-hint', 'Open a dataset, notebook or result from the project explorer.'));
+      if (options.onImportData) empty.append(button('import-data', 'Import scientific data', options.onImportData));
       body.append(empty);
       pane.append(tabs, body);
       panes.append(pane);
@@ -656,9 +664,11 @@
       const available = v?.hasSlice ? v.hasSlice() : Boolean(s);
       agent.disabled = !available || !options.onSendToAgent;
       tool.disabled = !available || !options.onSendToTool;
+      agent.title = agent.disabled ? (available ? 'No agent is connected here.' : 'Select data in a resource first.') : '';
+      tool.title = tool.disabled ? (available ? 'No compatible tool is connected here.' : 'Select data in a resource first.') : '';
       root.dataset.athenaActiveGroup = layout.activeGroup;
       for (const group of groupIds) groups[group].pane.dataset.athenaActive = String(group === layout.activeGroup);
-      summary.textContent = [project(), layout.tabs.length + (layout.tabs.length === 1 ? ' tab' : ' tabs'),
+      summary.textContent = [projectName(), layout.tabs.length + (layout.tabs.length === 1 ? ' tab' : ' tabs'),
         layout.split === 'single' ? 'Single pane' : layout.split + ' split', label].join(' · ');
     }
     function renderTree() {
@@ -666,7 +676,7 @@
       tree.dataset.athenaProjectId = project();
       const branch = element('details', 'explorer-branch');
       branch.open = true;
-      branch.append(element('summary', 'explorer-heading', project() + ' / ' + layout.activity));
+      branch.append(element('summary', 'explorer-heading', layout.activity));
       const list = element('ul', 'resource-list');
       for (const resource of catalog.values()) {
         if (!activities[layout.activity].includes(resource.kind)) continue;
@@ -676,6 +686,7 @@
         row.append(open);
         list.append(row);
       }
+      if (!list.children.length) list.append(element('li', 'empty-explorer', 'No resources in this section.'));
       branch.append(list);
       tree.replaceChildren(branch);
     }
@@ -721,7 +732,7 @@
       root.dataset.athenaProjectId = project();
       root.dataset.athenaSplit = layout.split;
       root.dataset.athenaChatDocked = String(layout.dockedChatId !== null);
-      for (const b of activityBar.children) b.setAttribute('aria-pressed', String(b.dataset.athenaActivity === layout.activity));
+      for (const b of activityBar.querySelectorAll('[data-athena-activity]')) b.setAttribute('aria-pressed', String(b.dataset.athenaActivity === layout.activity));
       for (const b of toolbar.children) b.setAttribute('aria-pressed', String(b.dataset.athenaSplit === layout.split));
       renderTree();
       renderPanels();

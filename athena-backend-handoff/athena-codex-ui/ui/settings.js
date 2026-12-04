@@ -38,6 +38,40 @@
     let opener = null;
     let openerWasAgent = false;
     let sessionOnly = false;
+    let deviceStore, loadingDevice, writingDevice;
+    let deviceStatus = '';
+    const editedPreferences = new Map();
+    const preferenceKeys = ['theme', 'textSize', 'reducedMotion', 'defaultSideView', 'sendKey'];
+
+    async function flushDevicePreferences() {
+      if (!deviceStore) return;
+      if (writingDevice) return writingDevice;
+      writingDevice = (async () => {
+        if (!loadingDevice) {
+          const saved = await deviceStore.read();
+          if (saved) for (const key of preferenceKeys) {
+            if (!editedPreferences.has(key)) preferences[key] = saved[key];
+          }
+          loadingDevice = true;
+          applyPreferences();
+          options.onChange?.(getState());
+        }
+        while (editedPreferences.size) {
+          const stored = Object.fromEntries(preferenceKeys.map(key => [key, preferences[key]]));
+          await deviceStore.write(stored);
+          for (const [key, value] of editedPreferences) {
+            if (stored[key] === value) editedPreferences.delete(key);
+          }
+        }
+        deviceStatus = '';
+        sessionOnly = false;
+      })().catch(error => {
+        sessionOnly = true;
+        deviceStatus = 'Device preferences could not be saved or restored. Reopen Appearance to retry.';
+        throw error;
+      }).finally(() => { writingDevice = null; syncControls(); });
+      return writingDevice;
+    }
 
     try {
       const text = window.localStorage.getItem(STORAGE_KEY);
@@ -248,7 +282,13 @@
       if (!allowed) return;
       preferences[key] = value;
       applyPreferences();
-      try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences)); sessionOnly = false; } catch (_) { sessionOnly = true; }
+      if (options.native) editedPreferences.set(key, value);
+      if (deviceStore) {
+        deviceStatus = 'Saving preferences…';
+        void flushDevicePreferences().catch(() => {});
+      } else {
+        try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences)); sessionOnly = false; } catch (_) { sessionOnly = true; }
+      }
       syncControls();
       q('[data-ast-live]').textContent = 'Setting updated' + (sessionOnly ? ' for this session.' : '.');
       options.onChange?.(getState(), key);
@@ -263,7 +303,7 @@
         execution: options.native || window.AthenaHosted ? 'The host controls execution policy for this project.' : 'Role preferences require Save settings. Runtime controls apply to the current session.',
         tools: 'Package changes apply to new runs. Tool controls reflect the current runtime.',
         files: 'Files and history are stored only when the project host confirms the write.',
-        appearance: sessionOnly ? 'UI changes apply to this session. Device storage is unavailable.' : 'UI changes save automatically on this device.',
+        appearance: deviceStatus || (sessionOnly ? 'UI changes apply to this session. Device storage is unavailable.' : 'UI changes save automatically on this device.'),
         about: 'Connection status and diagnostics are reported by the attached host.'
       };
       q('[data-ast-save-status]').textContent = messages[section];
@@ -285,6 +325,7 @@
       for (const panel of qa('.ast-panel')) panel.hidden = panel.id !== 'ast-panel-' + section;
       q('.ast-content').scrollTop = 0;
       syncSaveScope();
+      if (section === 'appearance' && deviceStore && deviceStatus) void flushDevicePreferences().catch(() => {});
       options.onSectionChange?.(section);
       if (focus) {
         const activeTab = q('#ast-tab-' + section);
@@ -421,6 +462,12 @@
 
     const api = {
       open, close, getState, isOpen: () => opened,
+      connectDeviceStore(store) {
+        if (deviceStore) return;
+        deviceStore = store;
+        void flushDevicePreferences().catch(() => {});
+      },
+      flushDevicePreferences,
       routeRuntime(next) { runtimeSection = Object.hasOwn(RUNTIME_CATEGORY, next) ? next : 'session'; selectSection(RUNTIME_CATEGORY[runtimeSection], false, false); },
       refresh: syncControls,
       getSection: () => section,

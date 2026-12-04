@@ -1,7 +1,7 @@
 //! Types serialized by the local desktop bridge and consumed by the renderer.
 use crate::{pi_archive::PiArchivePage, Event};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub mod providers;
 
@@ -10,12 +10,65 @@ pub mod providers;
 pub struct Project {
     pub id: String,
     pub name: String,
+    pub description: Option<String>,
     pub model: Option<String>,
     pub model_tools: bool,
     pub reasoning_level: Option<String>,
     /// Server-side routing state read in the same snapshot as the project model.
     #[serde(skip)]
     pub model_binding: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectTemplate {
+    Research,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppearancePreferences {
+    pub theme: AppearanceTheme,
+    pub text_size: AppearanceTextSize,
+    pub reduced_motion: bool,
+    pub default_side_view: AppearanceSideView,
+    pub send_key: AppearanceSendKey,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppearanceTheme {
+    Light,
+    Dark,
+    System,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppearanceTextSize {
+    Compact,
+    Default,
+    Large,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppearanceSideView {
+    Home,
+    Browser,
+    Files,
+    Workflow,
+    Artifacts,
+    Timeline,
+    Knowledge,
+    Research,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppearanceSendKey {
+    Enter,
+    ModEnter,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -41,6 +94,8 @@ pub struct Selection {
 pub struct NativeCapabilities {
     #[serde(rename = "workspaceShell")]
     pub workspace_shell: bool,
+    #[serde(rename = "appearancePreferences")]
+    pub appearance_preferences: bool,
     #[serde(rename = "pluginExecution")]
     pub plugin_execution: bool,
     #[serde(rename = "scopedRouting")]
@@ -113,6 +168,7 @@ pub struct Snapshot {
     pub provider_id: String,
     pub active_provider_profile_id: Option<String>,
     pub engine_kind: EngineKind,
+    pub managed_storage_path: String,
     pub capabilities: NativeCapabilities,
     #[serde(flatten)]
     pub selection: Selection,
@@ -162,6 +218,8 @@ pub fn schema() -> schemars::Schema {
         .for_serialize()
         .into_generator();
     generator.subschema_for::<providers::ProviderProfileInput>();
+    generator.subschema_for::<AppearancePreferences>();
+    generator.subschema_for::<ProjectTemplate>();
     generator.into_root_schema_for::<DesktopPayload>()
 }
 
