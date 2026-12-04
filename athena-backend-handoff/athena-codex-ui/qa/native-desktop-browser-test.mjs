@@ -506,9 +506,9 @@ try {
   assert.equal(await page.getByRole('navigation', { name: 'Research workspace views' }).count(), 0);
   assert.deepEqual(await inspector.getByRole('button').allTextContents(), ['Team','Flow','Results','Tools']);
   await inspector.getByRole('button', { name: 'Tools', exact: true }).click();
-  assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Descriptive statisticsAvailable/);
+  assert.match(await page.locator('#ac-inspector-tools-slot').textContent(), /Descriptive statisticsReady/);
   const toolNavigation = page.locator('#ac-inspector-tools-slot [data-art-tool-nav]:not([disabled])');
-  assert.deepEqual(await toolNavigation.evaluateAll(items => items.map(item => item.dataset.artToolNav)), ['surface:browser','extensions']);
+  assert.deepEqual(await toolNavigation.evaluateAll(items => items.map(item => item.dataset.artToolNav)), ['surface:browser','literature','extensions']);
   await toolNavigation.filter({ hasText: 'Browser' }).click();
   await page.getByRole('textbox', { name: 'DOI or public reference URL' }).waitFor();
   await page.getByRole('button', { name: 'Back to inspector' }).click();
@@ -1338,7 +1338,7 @@ try {
     window.__TAURI__ = { core: { invoke: window.testProviderCommand }, event: { listen: async () => () => {} } };
   });
   await providerPage.goto(entry);
-  const providerTab = providerPage.getByRole('tab', { name: 'Models & connections' });
+  const providerTab = providerPage.getByRole('tab', { name: 'Models & Providers', exact: true });
   const settingsPicker = providerPage.getByRole('combobox', { name: 'Provider profile' });
   const keyInput = providerPage.locator('[data-anp-key]');
   const providerButton = name => providerPage.getByRole('button', { name, exact: true });
@@ -1373,7 +1373,7 @@ try {
   assert.equal(await providerButton('Test connection').isDisabled(), true);
   assert.equal(await keyInput.getAttribute('type'), 'password');
   await keyInput.fill(fakeKey);
-  await providerPage.getByRole('tab', { name: 'Appearance & notifications' }).click();
+  await providerPage.getByRole('tab', { name: 'Appearance', exact: true }).click();
   await providerTab.click();
   assert.equal(await keyInput.inputValue(), '');
   await keyInput.fill(fakeKey);

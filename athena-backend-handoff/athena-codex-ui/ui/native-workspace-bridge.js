@@ -552,6 +552,13 @@
     const meta = element('output');
     meta.dataset.athenaComponent = 'artifact-metadata';
     find('inspector-context').append(meta);
+    if (services.mountStudy && snapshot.capabilities?.autonomousStudy) {
+      const study = element('section');
+      study.className = 'ac-live-study';
+      find('inspector-context').append(study);
+      services.mountStudy(study, signal);
+    }
+
     function decorate() {
       if (signal.aborted) return;
       const l = layout(), ids = new Set(l.tabs.map(t => t.tabId));

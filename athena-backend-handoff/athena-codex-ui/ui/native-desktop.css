@@ -408,3 +408,19 @@ html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native
 #athena-codex[data-chat-dock=true] .ac-model-trigger { max-width:95px; }
 #athena-codex .ac-draft-file { display:block; width:fit-content; max-width:100%; margin:4px 4px 0; padding:2px 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:4px; background:var(--ux-selection); color:var(--ux-text); font:12px/20px var(--ux-font); }
 #athena-codex[data-desktop-view=conversation][data-chat-panel=agents] #ac-inspector-team-slot :is(.art-team-cards,.art-inspector-section:first-child > header [data-art-action=create-bot]) { display:none; }
+
+.ac-live-study {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  min-width: 0;
+  border: 1px solid var(--ac-line, currentColor);
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.ac-live-study[hidden], .ac-live-study-card[hidden] { display: none; }
+.ac-live-study h3, .ac-live-study p { margin: 0; }
+.ac-live-study details { padding-block: 0.25rem; }
+.ac-live-study summary { cursor: pointer; }
+.ac-live-study details > :not(summary) { margin-block: 0.25rem; }
+.ac-live-study-card { margin-block: 0.5rem; }

@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 pub(crate) mod analysis;
 pub(crate) mod autonomous;
+pub(crate) mod study;
 pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
@@ -189,6 +190,7 @@ fn native_snapshot(
             scoped_routing: true,
             engineering_runs: true,
             attachment_import: true,
+            autonomous_study: cfg!(unix),
             emg_analysis: true,
             numeric_mission: research_ready,
             paper_writing: research_ready,

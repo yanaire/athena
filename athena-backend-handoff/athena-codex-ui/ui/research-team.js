@@ -381,7 +381,7 @@
           + '<div class="art-bot-detail-head">'
           + '<span class="art-bot-avatar">' + avatarHTML(bot, state.status, 28) + '</span>'
           + '<div><strong>' + esc(bot.name) + '</strong><small>' + esc(persistence) + ' · ' + esc(bot.role) + '</small></div>'
-          + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="' + (bot.builtIn || bot.nativeProfile ? 'bot-settings' : 'edit-bot') + '" data-art-bot-id="' + esc(bot.id) + '">' + icon('sliders-horizontal') + '<span>Configure</span></button>'
+          + '<button type="button" class="art-chip-btn cursor-interaction" data-art-action="' + (bot.builtIn || bot.nativeProfile ? 'bot-settings' : 'edit-bot') + '" data-art-bot-id="' + esc(bot.id) + '">' + icon('sliders-horizontal') + '<span>Advanced configuration</span></button>'
           + '</div>'
           + '<dl class="art-bot-meta">'
           + '<div><dt>Model</dt><dd>' + esc(modelText) + '</dd></div>'
@@ -436,6 +436,21 @@
       const inspector = teamSlot.firstElementChild;
       if (options.nativeDesktop && effectiveMode() === 'team') inspector.prepend(renderTeamMembers(snapshot));
       if (snapshot.run?.mode === 'team') inspector.append(renderTeamResults(snapshot.teamResults || [], bots));
+      if (snapshot.study?.study) {
+        const team = document.createElement('section');
+        team.className = 'art-inspector-section';
+        const heading = document.createElement('h3');
+        heading.textContent = 'Autonomous research';
+        const model = document.createElement('p');
+        model.textContent = snapshot.study.study.model + ' · Selected local model';
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'art-chip-btn cursor-interaction';
+        link.dataset.inspectorTab = 'flow';
+        link.textContent = 'Open research progress';
+        team.append(heading, model, link);
+        inspector.prepend(team);
+      }
       if (focusedMember) qa('[data-art-team-member]').find(input => input.dataset.artTeamMember === focusedMember)?.focus({ preventScroll: true });
       options.icons?.();
     }
@@ -510,7 +525,14 @@
           detail: 'Run engineering analyses with project inputs.', action: 'engineering'
         }] : []),
         ...(isNativeM1 ? [{ id: 'stats', label: 'Descriptive statistics', icon: 'calculator', available: caps.numericTool, detail: 'Count, range and mean from supplied measurements.' }] : []),
-        { id: 'browser', label: 'Browser', icon: 'globe', available: caps.browserLinks, detail: 'Open public references in the system browser.', action: 'surface:browser' },
+        { id: 'browser', label: 'Browser', icon: 'globe', available: caps.browserLinks,
+          detail: 'Open public references. Navigation requests require approval.', action: 'surface:browser' },
+        ...(isNativeM1 ? [
+          { id: 'literature', label: 'Literature Search', icon: 'search', available: lastSnapshot.capabilities?.paperDiscovery,
+            detail: 'Search public paper metadata and inspect source editions. Autonomous research uses this discovery service.', action:'literature' },
+          { id: 'reader', label: 'Paper Reader', icon: 'book-open', available: lastSnapshot.capabilities?.pdfPreview,
+            detail: 'Open a published PDF from Artifacts.', action:'results' },
+        ] : []),
         { id: 'files', label: 'Files', icon: 'files', available: caps.files, detail: 'Read files granted to this project.', action: 'surface:files' },
         { id: 'terminal', label: 'Terminal', icon: 'terminal', available: false, detail: 'Interactive command execution.' },
         { id: 'device', label: 'Device', icon: 'smartphone', available: caps.device, detail: 'Connect a workspace device.', action: 'surface:device' },
@@ -519,7 +541,12 @@
         { id: 'mcp', label: 'MCP Servers', icon: 'plug', available: caps.mcp, detail: 'Inspect server registrations and project grants.', action: 'settings:tools' },
         { id: 'plugins', label: 'Plugins', icon: 'package', available: caps.plugins, detail: 'Inspect installed packages and permissions.', action: 'settings:tools' },
         { id: 'skills', label: 'Skills', icon: 'sparkles', available: caps.skills || Boolean(lastSnapshot.capabilities?.extensions), detail: 'Inspect the skills enabled for this project.', action: options.openExtensions ? 'extensions' : 'settings:tools' }
-      ].map(tool => ({ ...tool, action: tool.available && tool.action || 'none', status: tool.available ? 'Available' : 'Unavailable', tone: tool.available ? 'ok' : 'idle' }));
+      ].map(tool => ({
+        ...tool,
+        action: tool.available && tool.action || 'none',
+        status: tool.available ? 'Ready' : tool.id === 'terminal' || tool.id === 'computer-use' ? 'Unsupported' : 'Unavailable',
+        tone: tool.available ? 'ok' : 'idle',
+      }));
       toolsSlot.innerHTML = '<div class="art-inspector-scroll">'
         + '<header class="art-inspector-head"><div><h2>Research tools</h2></div></header>'
         + '<div class="art-tools-grid">'
@@ -709,6 +736,8 @@
       const toolBtn = event.target.closest('[data-art-tool-nav]');
       if (toolBtn && !toolBtn.disabled && root.contains(toolBtn)) {
         const target = toolBtn.dataset.artToolNav;
+        if (target === 'literature') { options.openLiterature?.(); return; }
+        if (target === 'results') { options.onInspectorTab?.('results'); return; }
         if (target === 'knowledge') options.openKnowledge?.();
         else if (target === 'code-mode') options.openCodeMode?.();
         else if (target === 'engineering') options.openEngineering?.(toolBtn);

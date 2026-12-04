@@ -23,6 +23,18 @@
 
   function mount(root, options = {}) {
     if (!root) throw new TypeError('AthenaSettings.mount requires an application root.');
+    const sections = options.native ? [
+      ['general', 'General', 'settings'],
+      ['models', 'Models & Providers', 'cpu'],
+      ['execution', 'Agents & Research', 'users'],
+      ['tools', 'Tools & Plugins', 'plug'],
+      ['compute', 'Execution & Compute', 'workflow'],
+      ['browser', 'Browser & Computer Use', 'globe'],
+      ['files', 'Files & Storage', 'folder-clock'],
+      ['appearance', 'Appearance', 'sun'],
+      ['notifications', 'Notifications', 'bell'],
+      ['about', 'About & Diagnostics', 'info'],
+    ] : SECTIONS;
     instances.get(root)?.destroy();
     const controller = new AbortController();
     const { signal } = controller;
@@ -101,7 +113,7 @@
         </header>
         <div class="ast-body">
           <nav class="ast-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
-            ${SECTIONS.map(([id, label, glyph]) => `<button type="button" class="ast-nav-item" id="ast-tab-${id}" data-ast-section="${id}" role="tab" aria-controls="ast-panel-${id}" aria-selected="${id === 'models'}" tabindex="${id === 'models' ? 0 : -1}">${icon(glyph)}<span>${label}</span></button>`).join('')}
+            ${sections.map(([id, label, glyph]) => `<button type="button" class="ast-nav-item" id="ast-tab-${id}" data-ast-section="${id}" role="tab" aria-controls="ast-panel-${id}" aria-selected="${id === 'models'}" tabindex="${id === 'models' ? 0 : -1}">${icon(glyph)}<span>${label}</span></button>`).join('')}
           </nav>
           <div class="ast-content">
             <section class="ast-panel" tabindex="0" id="ast-panel-general" role="tabpanel" aria-labelledby="ast-tab-general">
@@ -189,7 +201,7 @@
       oldSections.set(key, panel); panel.remove();
     }
     const categoryPanels = new Map();
-    for (const [id] of SECTIONS) {
+    for (const [id] of sections) {
       const panel = document.createElement('section'); panel.className = 'ast-panel'; panel.id = 'ast-panel-' + id;
       panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', 'ast-tab-' + id); panel.tabIndex = 0; panel.hidden = id !== 'models';
       content.appendChild(panel); categoryPanels.set(id, panel);
@@ -200,10 +212,33 @@
     oldSections.get('connections').querySelector('h2').textContent = 'Tools & plugins';
     oldSections.get('connections').querySelector('.ast-connection-footnote').textContent = 'Installed packages, available skills and connection checks come from the connected host.';
     categoryPanels.get('files').innerHTML = '<div class="ast-section-heading"><h2>Files &amp; history</h2><p>Project sources, document versions and conversation history.</p></div><div class="ast-connection-notice">' + icon('database') + '<p>Durable file storage, extraction and version history require the project host. A PDF preview does not mean its content has been extracted or understood.</p></div><div id="ast-files-contract-slot"></div>' + (options.native ? '<div id="ast-native-migration-slot"></div>' : '');
-    for (const id of ['general', 'appearance', 'workspace']) categoryPanels.get('appearance').appendChild(oldSections.get(id));
+    for (const id of ['general', 'appearance', 'workspace']) {
+      categoryPanels.get(options.native && id === 'general' ? 'general' : 'appearance').appendChild(oldSections.get(id));
+    }
     oldSections.get('general').querySelector('h2').textContent = 'Conversation';
     oldSections.get('appearance').querySelector('h2').textContent = 'Appearance & notifications';
     const notificationNote = document.createElement('p'); notificationNote.className = 'ast-connection-footnote'; notificationNote.textContent = 'Extension notifications follow the connected session. Operating-system notification permissions are managed by the host.'; oldSections.get('appearance').appendChild(notificationNote);
+    if (options.native) {
+      oldSections.get('appearance').querySelector('h2').textContent = 'Appearance';
+      categoryPanels.get('execution').querySelector('h2').textContent = 'Agents & Research';
+      categoryPanels.get('execution').querySelector('.ast-connection-notice p').textContent = 'Open the research team to edit project roles and model settings.';
+      categoryPanels.get('files').querySelector('h2').textContent = 'Files & Storage';
+      for (const [id, title, text] of [
+        ['compute', 'Execution & Compute', 'Manage run limits and open the compute tools in your project workspace.'],
+        ['browser', 'Browser & Computer Use', 'Open public references or search the literature catalog from this workspace.'],
+        ['notifications', 'Notifications', 'Manage research reminders for the selected project.'],
+      ]) {
+        const group = document.createElement('div');
+        group.className = 'ast-section-heading';
+        const heading = document.createElement('h2');
+        heading.textContent = title;
+        const copy = document.createElement('p');
+        copy.textContent = text;
+        group.append(heading, copy);
+        categoryPanels.get(id).append(group);
+      }
+      categoryPanels.get('notifications').appendChild(notificationNote);
+    }
     categoryPanels.get('about').appendChild(oldSections.get('about'));
     oldSections.get('about').querySelector('[data-ast-version]').textContent = root.dataset.athenaVersion || 'Development';
     oldSections.get('about').querySelector('h2').textContent = 'About & diagnostics';
@@ -298,7 +333,7 @@
     }
 
     function syncSaveScope() {
-      const mode = section === 'appearance' ? (sessionOnly ? 'session' : 'automatic') : (!options.native && (section === 'models' || section === 'execution' && !window.AthenaHosted)) ? 'explicit' : 'host';
+      const mode = ['appearance', 'general'].includes(section) ? (sessionOnly ? 'session' : 'automatic') : (!options.native && (section === 'models' || section === 'execution' && !window.AthenaHosted)) ? 'explicit' : 'host';
       q('.ast-footer').dataset.saveMode = mode;
       const messages = {
         models: options.native ? 'Provider and model changes apply after the desktop host confirms them.' : window.AthenaHosted ? 'Worker assignments save when selected and apply to the next run.' : 'Model changes require Save settings. Connection checks are separate.',
@@ -308,11 +343,11 @@
         appearance: deviceStatus || (sessionOnly ? 'UI changes apply to this session. Device storage is unavailable.' : 'UI changes save automatically on this device.'),
         about: 'Connection status and diagnostics are reported by the attached host.'
       };
-      q('[data-ast-save-status]').textContent = messages[section];
+      q('[data-ast-save-status]').textContent = messages[section] || (section === 'general' ? messages.appearance : '');
     }
     function selectSection(next, focus = false, notify = true) {
-      next = ALIASES[next] || next;
-      if (!SECTIONS.some(([id]) => id === next)) next = 'models';
+      next = options.native && next === 'general' ? next : ALIASES[next] || next;
+      if (!sections.some(([id]) => id === next)) next = 'models';
       section = next;
       if (DEFAULT_RUNTIME[section]) {
         if (RUNTIME_CATEGORY[runtimeSection] !== section) runtimeSection = DEFAULT_RUNTIME[section];
@@ -430,10 +465,10 @@
       const tab = event.target.closest('[data-ast-section]');
       if (tab && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
         event.preventDefault();
-        const index = SECTIONS.findIndex(([id]) => id === section);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? SECTIONS.length - 1
-          : (index + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + SECTIONS.length) % SECTIONS.length;
-        selectSection(SECTIONS[next][0], true);
+        const index = sections.findIndex(([id]) => id === section);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? sections.length - 1
+          : (index + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + sections.length) % sections.length;
+        selectSection(sections[next][0], true);
         return;
       }
       const themeButton = event.target.closest('[data-ast-theme]');
