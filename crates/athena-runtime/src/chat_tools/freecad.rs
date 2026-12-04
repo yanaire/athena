@@ -1,27 +1,115 @@
 //! An approved FreeCAD operation usable by desktop and headless hosts.
 use super::{approval::ApprovalBroker, Artifact, Call, Output, Scope, Tool};
 use athena_core::{EngineError, ToolDefinition};
-use athena_tooling::freecad;
+use athena_tooling::freecad::{self, Model, Stock, ThroughHole};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 pub fn tool(approval: Arc<dyn ApprovalBroker>) -> Box<dyn Tool> {
-    Box::new(FreeCad(approval))
+    Box::new(FreeCad {
+        approval,
+        bracket: false,
+    })
 }
 
-struct FreeCad(Arc<dyn ApprovalBroker>);
+pub fn tools(approval: Arc<dyn ApprovalBroker>) -> [Box<dyn Tool>; 2] {
+    [
+        Box::new(FreeCad {
+            approval: approval.clone(),
+            bracket: true,
+        }),
+        tool(approval),
+    ]
+}
 
-const NAME: &str = "freecad_create_model";
+struct FreeCad {
+    approval: Arc<dyn ApprovalBroker>,
+    bracket: bool,
+}
+
+const MODEL: &str = "freecad_create_model";
+const BRACKET: &str = "freecad_create_bracket";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Bracket {
+    width_mm: f64,
+    base_depth_mm: f64,
+    wall_height_mm: f64,
+    thickness_mm: f64,
+    hole_diameter_mm: f64,
+    hole_spacing_mm: Option<f64>,
+    hole_offset_mm: Option<f64>,
+}
+
+impl Bracket {
+    fn model(&self) -> Result<Model, EngineError> {
+        let front_depth = self.base_depth_mm - self.thickness_mm;
+        let y = self.hole_offset_mm.unwrap_or(front_depth / 2.0);
+        let spacing = self.hole_spacing_mm.unwrap_or(self.width_mm / 2.0);
+        let left = (self.width_mm - spacing) / 2.0;
+        let clearance = self.hole_diameter_mm / 2.0 + 0.001;
+        if left <= clearance
+            || y <= clearance
+            || front_depth - y <= clearance
+            || spacing <= clearance * 2.0
+        {
+            return Err(EngineError::new(
+                "invalid_cad_model",
+                "Fit two separate holes within the flat base, clear of the upright.",
+            ));
+        }
+        Ok(Model {
+            stock: vec![
+                Stock {
+                    origin_mm: [0.0; 3],
+                    size_mm: [self.width_mm, self.base_depth_mm, self.thickness_mm],
+                },
+                Stock {
+                    origin_mm: [0.0, front_depth, self.thickness_mm],
+                    size_mm: [self.width_mm, self.thickness_mm, self.wall_height_mm],
+                },
+            ],
+            holes: [left, self.width_mm - left]
+                .into_iter()
+                .map(|x| ThroughHole {
+                    center_mm: [x, y],
+                    diameter_mm: self.hole_diameter_mm,
+                })
+                .collect(),
+        })
+    }
+}
 
 impl Tool for FreeCad {
     fn definition(&self) -> ToolDefinition {
+        if self.bracket {
+            let dimension = |description| json!({"type":"number","minimum":0.1,"maximum":1000,"description":description});
+            return ToolDefinition {
+                name: BRACKET.into(),
+                description: "Create and verify an editable FreeCAD L-bracket with exactly two symmetric Z-axis through-holes in the flat base. Use this tool for L-brackets. Values are millimetres. The operator must approve before FreeCAD runs.".into(),
+                parameters: json!({"type":"object","additionalProperties":false,
+                    "required":["widthMm","baseDepthMm","wallHeightMm","thicknessMm","holeDiameterMm"],
+                    "properties":{
+                        "widthMm":dimension("Width in X"),
+                        "baseDepthMm":dimension("Total base depth in Y"),
+                        "wallHeightMm":dimension("Upright height above the top of the base"),
+                        "thicknessMm":dimension("Thickness of the base and upright"),
+                        "holeDiameterMm":dimension("Diameter of each of the two holes"),
+                        "holeSpacingMm":dimension("Optional distance between hole centers. Defaults to half the width."),
+                        "holeOffsetMm":dimension("Optional distance from the front edge to the hole centerline. Defaults to halfway across the flat area.")
+                    }
+                }),
+            };
+        }
         let position = |count| {
             json!({"type":"array","minItems":count,"maxItems":count,
                 "items":{"type":"number","minimum":-1000,"maximum":1000}})
         };
         ToolDefinition {
-            name: NAME.into(),
-            description: "Create a new editable FreeCAD solid from connected rectangular stock boxes and round Z-axis through-holes. All sizes and positions are in millimetres. For an L-shaped bracket use a flat base box and an upright box sharing part of its top face. The operator must approve before FreeCAD runs. Verified FCStd, STEP and measurement JSON are saved in the current project.".into(),
+            name: MODEL.into(),
+            description: "Create a custom editable FreeCAD solid from connected rectangular stock boxes and round Z-axis through-holes. All sizes and positions are in millimetres. Use freecad_create_bracket for a standard L-bracket. The operator must approve before FreeCAD runs. Verified FCStd, STEP and measurement JSON are saved in the current project.".into(),
             parameters: json!({
                 "type":"object","required":["stock","holes"],"additionalProperties":false,
                 "properties":{
@@ -43,24 +131,34 @@ impl Tool for FreeCad {
             scope
                 .store
                 .require_writable_session(scope.project, scope.session)?;
-            let model: freecad::Model =
-                serde_json::from_value(arguments.clone()).map_err(|_| {
+            let (name, model) = if self.bracket {
+                let bracket: Bracket = serde_json::from_value(arguments.clone()).map_err(|_| {
+                    EngineError::new(
+                        "invalid_cad_model",
+                        "Provide the L-bracket dimensions in millimetres.",
+                    )
+                })?;
+                (BRACKET, bracket.model()?)
+            } else {
+                let model = serde_json::from_value(arguments.clone()).map_err(|_| {
                     EngineError::new(
                         "invalid_cad_model",
                         "Provide stock boxes and circular through-holes in millimetres.",
                     )
                 })?;
+                (MODEL, model)
+            };
             freecad::validate_model(&model)?;
             let policy = freecad::process_policy(std::env::consts::OS);
             freecad::require_installation()?;
             scope.approve(
-                self.0.as_ref(),
-                NAME,
+                self.approval.as_ref(),
+                name,
                 arguments,
-                json!({"processPolicy":policy}),
+                json!({"processPolicy":policy, "model":model}),
                 format!(
                     "Run the local FreeCAD process and publish the verified solid in project {}?\n\nParameters (mm)\n{}\n\n{}",
-                    scope.project, arguments, policy,
+                    scope.project, json!(model), policy,
                 ),
             ).await?;
             scope.check_active()?;
@@ -105,5 +203,29 @@ impl Tool for FreeCad {
                     .collect(),
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bracket_derives_symmetric_holes_with_configurable_spacing_and_offset() {
+        let mut bracket: Bracket = serde_json::from_value(json!({
+            "widthMm":40,"baseDepthMm":20,"wallHeightMm":13,"thicknessMm":3,"holeDiameterMm":4
+        }))
+        .unwrap();
+        let model = bracket.model().unwrap();
+        assert_eq!(model.stock[1].origin_mm, [0.0, 17.0, 3.0]);
+        assert_eq!(model.holes[0].center_mm, [10.0, 8.5]);
+        assert_eq!(model.holes[1].center_mm, [30.0, 8.5]);
+        bracket.hole_spacing_mm = Some(16.0);
+        bracket.hole_offset_mm = Some(7.0);
+        let model = bracket.model().unwrap();
+        assert_eq!(model.holes[0].center_mm, [12.0, 7.0]);
+        assert_eq!(model.holes[1].center_mm, [28.0, 7.0]);
+        bracket.hole_spacing_mm = Some(2.0);
+        assert_eq!(bracket.model().unwrap_err().code, "invalid_cad_model");
     }
 }
