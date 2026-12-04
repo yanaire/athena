@@ -13,6 +13,8 @@ const answer = 'The installed host received the deterministic test reply.';
 const pending = 'The cancellation test is streaming.';
 const completePrompt = 'Reply with the installed acceptance phrase.';
 const cancelPrompt = 'Start the installed cancellation check.';
+const projectName = 'Installed Windows research';
+const conversationName = 'Windows native acceptance';
 const qa = createRequire(new URL('../athena-backend-handoff/athena-codex-ui/qa/package.json',import.meta.url));
 const expectedRoster = ['chief','paper-explorer','data-analyst','engineering-bot','research-verifier'];
 const bytesDir = new URL('../docs/native-engine/evidence/synthetic-emg/',import.meta.url);
@@ -121,9 +123,11 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
       return candidates[0];
     },20000,'the installed Athena native.html page');
     page.setDefaultTimeout(20000);
-    await page.getByRole('textbox',{name:'Research question or task'}).waitFor();
     if (evidence) await mkdir(evidence,{recursive:true});
     const record = {launch,webview2:browser.version(),transport:'Installed WebView2, native Tauri IPC, Rust host, controlled loopback Ollama provider',debugger:'ephemeral loopback, process ownership verified'};
+    const workspace = page.getByRole('region',{name:'Project workspace'});
+    const sidebar = page.getByRole('complementary',{name:'Projects and conversations'});
+    const prompt = page.getByRole('textbox',{name:'Research question or task',exact:true});
     const inspector = page.getByRole('navigation',{name:'Research inspector tabs'});
     const results = page.locator('#ac-workbench-slot');
     const transcript = page.locator('#ac-pi-transcript');
@@ -133,27 +137,36 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
       return select && !select.disabled && [...select.options].some(option => option.value === tag) && select.value === tag;
     }, model);
     const screenshot = async key => evidence && page.screenshot({path:join(evidence,'windows-native-'+key+'.png'),animations:'disabled'});
-    async function create(kind,name) {
-      await page.getByRole('button',{name:kind==='Project'?'Add project':'New conversation',exact:true}).click();
-      await page.getByRole('textbox',{name:kind+' name',exact:true}).fill(name);
-      await page.getByRole('button',{name:'Create',exact:true}).click();
-      await page.getByRole('dialog').waitFor({state:'hidden'});
-    }
     async function openResults() {
       const toggle=page.getByRole('button',{name:'Open side view',exact:true});
       if (await toggle.isVisible()) await toggle.click();
       await inspector.getByRole('button',{name:'Results',exact:true}).click();
     }
+    await page.getByRole('button',{name:'Workspace',exact:true,pressed:true}).waitFor();
     if (launch===1) {
-      await create('Project','Installed Windows research');
-      for (const bot of expectedRoster) await page.locator('[data-art-bot="'+bot+'"]').first().waitFor();
-      await create('Conversation','Windows native acceptance');
-      const chooser=page.locator('#ac-native-model');
+      await workspace.getByRole('textbox',{name:'New project name',exact:true}).fill(projectName);
+      await workspace.getByRole('button',{name:'Create project',exact:true}).click();
+    }
+    await sidebar.getByRole('button',{name:projectName,exact:true}).and(page.locator('[aria-current="true"]')).waitFor();
+    await page.getByRole('button',{name:'Conversation',exact:true}).click();
+    await prompt.waitFor();
+    for (const bot of expectedRoster) await sidebar.locator('[data-art-bot="'+bot+'"]').waitFor();
+    if (launch===1) {
+      await sidebar.getByRole('button',{name:'New conversation',exact:true}).click();
+      const dialog = page.getByRole('dialog',{name:'New conversation',exact:true});
+      await dialog.getByRole('textbox',{name:'Conversation name',exact:true}).fill(conversationName);
+      await dialog.getByRole('button',{name:'Create',exact:true}).click();
+      await dialog.waitFor({state:'hidden'});
+    }
+    await sidebar.getByRole('button',{name:conversationName,exact:true}).and(page.locator('[aria-current="page"]')).waitFor();
+    const chooser=page.locator('#ac-native-model');
+    if (launch===1) {
       await chooser.selectOption(model);
       await waitForSelectedModel();
-      const mode=page.locator('#ac-mode-select');
-      if (await mode.isEnabled()) await mode.selectOption('single');
-      const prompt=page.getByRole('textbox',{name:'Research question or task'});
+      const mode = page.locator('#ac-mode-select');
+      if (await mode.isVisible() && await mode.isEnabled()) await mode.selectOption('single');
+      await page.waitForFunction(() => document.querySelector('#athena-codex')?.dataset.researchMode === 'single' &&
+        (document.querySelector('#ac-mode-select')?.value ?? 'single') === 'single');
       const send=page.getByRole('button',{name:'Send message'});
       await prompt.fill(completePrompt); await send.click();
       await runState('succeeded');
@@ -174,14 +187,13 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
       await runState('cancelled');
       await transcript.getByText(answer,{exact:false}).first().waitFor();
       await waitForSelectedModel();
-      assert.equal(await page.locator('#ac-native-model').inputValue(),model);
-      for (const bot of expectedRoster) await page.locator('[data-art-bot="'+bot+'"]').first().waitFor();
+      assert.equal(await chooser.inputValue(),model);
       await openResults();
-      await results.getByRole('button',{name:'Read manuscript.pdf · v1'}).click();
+      await results.getByRole('button',{name:'Read manuscript.pdf · v1',exact:true}).click();
       await results.getByText('PDF page 1 of 3',{exact:true}).waitFor();
       await results.getByRole('button',{name:'Next PDF page'}).click();
       await results.getByText('PDF page 2 of 3',{exact:true}).waitFor();
-      const ink=await results.locator('canvas').evaluate(node=>{
+      const ink=await results.locator('canvas[aria-label="Rendered manuscript page"]').evaluate(node=>{
         const data=node.getContext('2d').getImageData(0,0,node.width,node.height).data;
         let pixels=0; for(let i=0;i<data.length;i+=4) if(data[i+3] && data[i]<128 && data[i+1]<128 && data[i+2]<128) pixels++;
         return pixels;
@@ -215,7 +227,7 @@ export async function prepareRestartFixture(database) {
   const store=new DatabaseSync(join(database,'athena-core.sqlite'));
   try {
     const selected=store.prepare('SELECT project FROM desktop_selection WHERE singleton=1').get().project;
-    assert.equal(store.prepare('SELECT name FROM desktop_projects WHERE id=?').get(selected).name,'Installed Windows research');
+    assert.equal(store.prepare('SELECT name FROM desktop_projects WHERE id=?').get(selected).name,projectName);
     const profiles = store.prepare('SELECT id FROM bots WHERE project=? ORDER BY id').all(selected).map(row => row.id);
     assert.deepEqual(profiles, [...expectedRoster].sort());
     assert.equal(store.prepare("SELECT count(*) AS n FROM events WHERE kind='run.completed'").get().n,1);
