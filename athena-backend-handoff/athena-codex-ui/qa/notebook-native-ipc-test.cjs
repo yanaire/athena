@@ -117,7 +117,7 @@ async function fixture(t, listDatasets) {
     }
   };
 }
-const button = (panel, name) => [...panel.querySelectorAll('button')].find(b => b.textContent === name);
+const button = (panel, name) => [...panel.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === name);
 const code = (cellId, source) => ({ cellId, kind: 'code', source });
 const book = 'signals';
 
@@ -135,7 +135,7 @@ test('selects a registered dataset edition and attaches it through the native no
     assert.equal(select.options.length, 1);
     select.options[0].selected = true;
     await button(panel, 'Attach dataset').onclick();
-    const status = panel.querySelector('pre[role=status]');
+    const status = panel.querySelector('output[role=status]');
     assert.match(status.textContent, /inputs\/dataset-observations-v1\.csv/);
     assert.ok(f.commands.has('native_notebook_attach_dataset'));
     await button(panel, 'Attach dataset').onclick();
@@ -148,7 +148,7 @@ test('create, list and open notebooks, import a Jupyter file, download and reimp
   assert.deepEqual(await f.api.list(), [edition.notebookRef]);
   assert.deepEqual(await f.api.open(book), edition);
   const panel = await f.mount(edition);
-  assert.equal(panel.querySelector('h1').textContent, 'Signals');
+  assert.equal(panel.querySelector('.ac-notebook-cells h1').textContent, 'Signals');
   const ipynb = { nbformat: 4, nbformat_minor: 2, metadata: {}, cells: [
     { cell_type: 'code', metadata: {}, source: ['x = 1\n', 'x + 2'], execution_count: null, outputs: [] }
   ] };
@@ -177,6 +177,8 @@ test('live local Python streams into a cell, renders PNG and DataFrame, publishe
       'df = pd.DataFrame({"mean": [2.5]}, index=["trial A"])', 'plt.plot([0,1])', 'df'
     ].join('\n')), code('loop', "import os\nos.write(1,b'loop ready')\nwhile True: pass")], book);
     const panel = await f.mount(initial);
+    const kernelMenu = [...panel.querySelectorAll('details')].find(node => node.querySelector('summary')?.textContent === 'Select kernel');
+    kernelMenu.open = true;
     await button(panel, 'Find kernels').onclick();
     const choices = panel.querySelector('[aria-label="Local Python interpreter"]');
     let started;

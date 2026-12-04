@@ -324,15 +324,42 @@ impl NotebookDocument {
         expected_version: u64,
         source: String,
     ) -> Result<(), EngineError> {
+        self.replace_cell_source(id, expected_version, source, Some(CellKind::Code))
+    }
+
+    pub fn edit_cell_source(
+        &mut self,
+        id: &str,
+        expected_version: u64,
+        source: String,
+    ) -> Result<(), EngineError> {
+        self.replace_cell_source(id, expected_version, source, None)
+    }
+
+    fn replace_cell_source(
+        &mut self,
+        id: &str,
+        expected_version: u64,
+        source: String,
+        kind: Option<CellKind>,
+    ) -> Result<(), EngineError> {
         self.validate()?;
         let idx = self
             .current
             .cells
             .iter()
             .position(|c| {
-                c.cell_id == id && c.kind == CellKind::Code && c.cell_version == expected_version
+                c.cell_id == id
+                    && c.cell_version == expected_version
+                    && kind.is_none_or(|kind| c.kind == kind)
             })
-            .ok_or_else(|| invalid("Stale or invalid code patch."))?;
+            .ok_or_else(|| {
+                invalid(if kind.is_some() {
+                    "Stale or invalid code patch."
+                } else {
+                    "Stale or unknown notebook cell."
+                })
+            })?;
         let next = expected_version
             .checked_add(1)
             .ok_or_else(|| invalid("Cell version exhausted."))?;
@@ -340,9 +367,11 @@ impl NotebookDocument {
         let cell = &mut self.current.cells[idx];
         cell.source = source;
         cell.cell_version = next;
-        cell.execution_count = None;
-        cell.outputs.clear();
-        cell.artifact_refs.clear();
+        if cell.kind == CellKind::Code {
+            cell.execution_count = None;
+            cell.outputs.clear();
+            cell.artifact_refs.clear();
+        }
         Ok(())
     }
 

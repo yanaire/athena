@@ -90,9 +90,10 @@ fn startup_native(app: &tauri::App) -> Result<()> {
         &data.join("athena-core.sqlite"),
     ));
     app.manage(Arc::clone(&host));
+    let viewport = qa_viewport().unwrap_or((1340, 900));
     WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
         .title("Athena")
-        .inner_size(1340.0, 900.0)
+        .inner_size(f64::from(viewport.0), f64::from(viewport.1))
         .min_inner_size(680.0, 480.0)
         .incognito(true)
         .disable_drag_drop_handler()
@@ -187,7 +188,30 @@ fn finish_shutdown(app: &AppHandle) {
     app.exit(0);
 }
 
+fn qa_viewport() -> Option<(u16, u16)> {
+    let size = env::var("ATHENA_QA_VIEWPORT").ok()?;
+    let (w, h) = size.split_once('x')?;
+    let (w, h) = (w.parse::<u16>().ok()?, h.parse::<u16>().ok()?);
+    ((680..=3840).contains(&w) && (480..=2160).contains(&h)).then_some((w, h))
+}
+
 fn main() -> Result<()> {
+    let mut context = tauri::generate_context!();
+    if qa_viewport().is_some() {
+        use sha2::{Digest, Sha256};
+        // A temporary QA library must never activate the user's running app.
+        let path = PathBuf::from(env::var_os("ATHENA_NATIVE_DATA_DIR").unwrap_or_default())
+            .canonicalize()?;
+        ensure!(
+            path.starts_with(env::temp_dir().canonicalize()?) && path.is_dir(),
+            "QA window requires an isolated temporary library"
+        );
+        let suffix = format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()));
+        context
+            .config_mut()
+            .identifier
+            .push_str(&format!(".qa{}", &suffix[..16]));
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| focus(app)))
         .plugin(tauri_plugin_dialog::init())
@@ -238,6 +262,8 @@ fn main() -> Result<()> {
             native::notebook::native_notebook_kernels,
             native::notebook::native_notebook_kernel_start,
             native::notebook::native_notebook_execute_cell,
+            native::notebook::native_notebook_save_cell,
+            native::notebook::native_notebook_add_cell,
             native::notebook::native_notebook_interrupt,
             native::notebook::native_notebook_restart,
             native::notebook::native_notebook_shutdown,
@@ -349,7 +375,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())?;
+        .build(context)?;
 
     app.run(|app, event| match event {
         RunEvent::WindowEvent {

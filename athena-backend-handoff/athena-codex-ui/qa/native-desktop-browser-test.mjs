@@ -1410,6 +1410,11 @@ try {
     if (command === 'native_replay') return {highWater:chatEvents.length, events:chatEvents.slice(args.after)};
     if (command === 'native_engineering_v2_capabilities') return [];
     if (command === 'native_engineering_v2_receipts') return [];
+    if (command === 'native_notebook_create') {
+      assert.equal(args.projectId, 'study');
+      assert.equal(args.cells[0].source, 'print(42)');
+      throw new Error('Notebook fixture is unavailable.');
+    }
     if (['native_notebook_list','native_compute_list_targets','native_blob_list'].includes(command)) {
       assert.equal(args.projectId, 'study');
       return [];
@@ -1456,13 +1461,52 @@ try {
     window.__TAURI__ = { core: {invoke}, event: {listen: async () => () => {}} };
   });
   await workspacePage.goto(entry);
-  await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
+  await workspacePage.locator('[data-athena-action="new-notebook"]').waitFor({state:'attached'});
+  const product = workspacePage.locator('.ac-product-workspace');
+  const shellInspector = product.locator('[data-athena-slot="inspector"]');
+  const inspectorToggle = product.locator('[data-athena-action="toggle-panel"][data-athena-panel="inspector"]');
+  assert.equal(await product.locator('[data-athena-component="split-pane"]:visible').count(), 1);
+  for (const [width, height] of [[1024,684], [1280,800], [1440,900], [1536,989], [1920,1080]]) {
+    await workspacePage.setViewportSize({width, height});
+    for (const theme of ['light', 'dark']) {
+      await workspacePage.emulateMedia({colorScheme: theme});
+      await workspacePage.waitForFunction(value => document.querySelector('#athena-codex').dataset.theme === value, theme);
+      assert.equal(await product.locator('[data-athena-slot="activity-bar"]:visible').count(), 1, `${width} ${theme}: activity rail`);
+      assert.equal(await workspacePage.locator('#ac-sidebar').isVisible(), false, `${width} ${theme}: legacy sidebar`);
+      assert.ok(await workspacePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width} ${theme}: page overflow`);
+      assert.ok(await product.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && node.firstElementChild.scrollWidth <= node.firstElementChild.clientWidth + 1), `${width} ${theme}: workspace overflow`);
+      const visible = await shellInspector.isVisible();
+      await inspectorToggle.click();
+      assert.equal(await shellInspector.isVisible(), !visible, `${width} ${theme}: inspector toggle`);
+      await inspectorToggle.click();
+      assert.equal(await shellInspector.isVisible(), visible, `${width} ${theme}: inspector restore`);
+    }
+  }
+  await workspacePage.setViewportSize({width: 1280, height: 900});
+  await product.getByText('Notebooks', {exact: true}).click();
+  await product.getByLabel('First notebook cell (Python)').fill('print(42)');
+  await product.getByRole('button', {name: 'New notebook', exact: true}).click();
+  await product.getByText('Notebook fixture is unavailable.', {exact: true}).waitFor();
+  assert.ok(workspaceCalls.has('native_notebook_create'));
   await workspacePage.getByText('Compute jobs', {exact: true}).waitFor({state:'attached'});
-  assert.equal(await workspacePage.locator('.ac-workspace').isVisible(), false);
+  assert.equal(await workspacePage.locator('#athena-codex').getAttribute('data-desktop-view'), 'workspace');
   await workspacePage.getByRole('button', {name: 'Conversation', exact: true}).click();
-  assert.equal(await workspacePage.locator('.ac-workspace').isVisible(), true);
+  assert.equal(await workspacePage.locator('#athena-codex').getAttribute('data-desktop-view'), 'conversation');
+  for (const [width, height] of [[1024,684], [1280,800], [1440,900], [1536,989], [1920,1080]]) {
+    await workspacePage.setViewportSize({width, height});
+    for (const theme of ['light', 'dark']) {
+      await workspacePage.emulateMedia({colorScheme: theme});
+      await workspacePage.waitForFunction(value => document.querySelector('#athena-codex').dataset.theme === value, theme);
+      assert.equal(await product.locator('[data-athena-slot="activity-bar"]:visible').count(), 1, `${width} ${theme}: conversation rail`);
+      assert.equal(await workspacePage.locator('#ac-sidebar').isVisible(), false, `${width} ${theme}: conversation legacy sidebar`);
+      assert.ok(await product.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && node.firstElementChild.scrollWidth <= node.firstElementChild.clientWidth + 1), `${width} ${theme}: conversation overflow`);
+    }
+  }
+  await workspacePage.setViewportSize({width: 1280, height: 900});
   await workspacePage.getByRole('button', {name: 'Workspace', exact: true}).click();
-  await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
+  assert.equal(await workspacePage.locator('#athena-codex').getAttribute('data-desktop-view'), 'workspace');
+  await workspacePage.locator('[data-athena-action="new-notebook"]').waitFor({state:'attached'});
+  await product.getByRole('button', {name: 'Datasets', exact: true}).click();
   await workspacePage.getByRole('button', {name:'Manage datasets'}).click();
   await workspacePage.getByRole('button', {name:'Import dataset…'}).waitFor();
   await workspacePage.locator('#ac-prompt-input').fill('Workspace test message');
@@ -1472,15 +1516,28 @@ try {
   const dockedChat = workspacePage.locator('.ac-product-workspace');
   await dockedChat.getByLabel('Conversation draft').fill('Workspace test message');
   await dockedChat.getByRole('button', {name:'Send',exact:true}).click();
-  await dockedChat.getByText('Workspace test message', {exact:true}).waitFor();
+  await dockedChat.getByLabel('primary pane').getByText('Workspace test message', {exact:true}).waitFor();
   assert.equal(await dockedChat.getByLabel('Conversation draft').inputValue(), '');
   assert.equal(await workspacePage.locator('#ac-prompt-input').inputValue(), 'Workspace test message');
   const pluginDetails = dockedChat.locator('details').filter({has:workspacePage.locator('summary').filter({hasText:/^Plugins$/})});
-  await pluginDetails.locator('summary').first().click();
+  await dockedChat.getByRole('button', {name:'Plugins', exact:true}).click();
   await pluginDetails.getByRole('button', {name:'Open results in workspace'}).click();
   const pluginFrame = dockedChat.locator('[role=tabpanel] iframe[title="rc-circuit-analyzer / results"]');
   await pluginFrame.waitFor({state:'attached'});
   assert.equal(await pluginFrame.getAttribute('sandbox'), 'allow-scripts');
+  const pluginTab = dockedChat.getByRole('tab', {name:'rc-circuit-analyzer · results', exact:true});
+  await pluginTab.click({button:'right'});
+  assert.deepEqual(workspaceErrors, []);
+  const popup = dockedChat.locator('[data-athena-component="editor-menu"]');
+  assert.equal(await dockedChat.locator('[data-athena-action="pin-tab"]').isVisible(), true,
+    JSON.stringify(await popup.evaluate(node => ({html:node.outerHTML, open:node.matches(':popover-open'), display:getComputedStyle(node).display}))));
+  await dockedChat.getByRole('button', {name:'Pin rc-circuit-analyzer · results',exact:true}).waitFor();
+  await workspacePage.keyboard.press('Escape');
+  await pluginTab.focus();
+  await workspacePage.keyboard.press('Shift+F10');
+  await dockedChat.getByRole('button', {name:'Pin rc-circuit-analyzer · results',exact:true}).waitFor();
+  await workspacePage.keyboard.press('Escape');
+  await dockedChat.getByRole('button', {name:'Tab actions',exact:true}).click();
   await dockedChat.getByRole('button', {name:'Pin rc-circuit-analyzer · results',exact:true}).click();
   const guest = pluginFrame.contentFrame();
   await guest.getByRole('button', {name:'Send selection to Agent'}).click();
@@ -1492,6 +1549,7 @@ try {
   assert.deepEqual(selection.range, [1,1]);
   await workspacePage.getByRole('button', {name:'Workspace',exact:true}).click();
   refuseWorkspaceSave = true;
+  await dockedChat.getByRole('button', {name: 'Split view', exact:true}).click();
   await workspacePage.getByRole('button', {name: 'Split top and bottom'}).click();
   const requestClose = requestId => workspacePage.evaluate(detail => {
     window.dispatchEvent(new CustomEvent('athena-workspace-flush', { detail }));
@@ -1508,7 +1566,7 @@ try {
   for (const cmd of ['native_notebook_list','native_compute_list_targets','native_blob_list']) assert.ok(workspaceCalls.has(cmd), cmd);
   await workspacePage.reload();
   await pluginFrame.waitFor({state:'attached'});
-  await pluginDetails.locator('summary').first().click();
+  await dockedChat.getByRole('button', {name:'Plugins', exact:true}).click();
   await pluginDetails.getByRole('button', {name:'Disable'}).click();
   await pluginFrame.waitFor({state:'detached'});
   assert.equal(await dockedChat.getByRole('tab', {name:'rc-circuit-analyzer · results',exact:true}).count(), 0);

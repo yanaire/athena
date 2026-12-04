@@ -6,7 +6,7 @@
 
 | 영역 | 현재 코드에서 확인한 경로 | 남은 범위와 증거 구분 |
 |---|---|---|
-| Workspace와 activity | `ui/workspace-shell.js`의 `activities`, `setActivity`, `render`는 Conversations, Missions, Datasets, Literature, Manuscripts, Engineering, Flow, Plugins로 탐색기 리소스를 필터링한다. `ui/native-workspace-bridge.js`가 `setActivity`와 surface 렌더러를 노출한다. 탭 identity는 프로젝트와 resource 종류·참조를 포함하고 과학 데이터는 판본과 해시를 검사한다. | 이는 요청된 Home, Projects, Search, Research Agents, Research Flow, Datasets, Literature, Engineering, Plugins, Devices, Settings의 앱 전체 라우트와 동일하지 않다. 새 라우트는 실제 연결된 기존 화면만 열고 나머지는 이유를 밝혀야 한다. 저장된 `activity`는 `validLayout`의 허용 목록에 묶이므로 이름 변경 시 기존 레이아웃 호환성을 지켜야 한다. |
+| 앱 셸 | 48px 아이콘 레일, 프로젝트 폴더와 연구팀을 전환하는 Explorer, 중앙 편집기 및 선택형 Inspector를 같은 셸에 배치한다. 기존 대화도 같은 중앙 영역을 사용한다. | 기존 프로젝트별 탭, 분할, 데이터 판본과 세션 식별자를 그대로 복원한다. 빈 편집 그룹은 단일 창으로 복구한다. |
 | Agents와 시간순 활동 | `src-tauri/src/main.rs`에 bot CRUD/session/send, team 및 conversation send가 등록돼 있다. `integrations/native-desktop.js`에는 bot 역할 선택과 runtime 상태 처리가 있다. 이전 M2 문서는 대화·bot 저장, 미션 checkpoint 및 fixture 기반 채팅 검사를 기술한다. | 등록된 IPC나 bot selector는 실행 이벤트를 실제 시간순으로 통합하고 병렬 worker, 승인, 중간 산출물을 각각 보여준다는 증거가 아니다. 이벤트 출처와 순서를 검토하고 모델이 작성한 계획과 실행 영수증을 구별해야 한다. 숨겨진 추론이나 시스템 프롬프트는 표시하지 않는다. |
 | Scientific data | `native_blob_*` 등록에는 import, dataset 등록, range, signal viewport, NIfTI slice/MIP/overview/MPR, 취소와 무결성 검사가 있다. Workspace는 CSV·signal·NIfTI 선택의 프로젝트, 판본, 해시 및 좌표를 검증한다. | 이 코드만으로 모든 대용량 파일, UI zoom/pan, oblique 조작, 실제 장비 정확도 또는 임상 사용을 검증한 것은 아니다. 이전 후보의 macOS 합성 2채널 선택 전달과 Rust/UI 검사는 해당 조건의 이력이다. |
 | Notebook | `ui/surface-notebook.js`에는 Run All, interrupt, restart, output publication 제어가 있고 `main.rs`는 create/open, kernel, execute, variables, history, 첨부 및 publication IPC를 등록한다. | 이전 후보에서 실제 Python 실행과 중단·재시작 등을 확인했으나 recovery 앱의 GUI→IPC→실행→저장 검증은 별도다. 커널과 메모리 변수는 앱 재시작 후 복원되지 않으며 임의 Python은 OS 사용자 권한으로 실행된다. |
@@ -16,10 +16,8 @@
 | Devices와 compute | `native_compute_*`는 target 등록, host key 승인, discovery, submit, 상태·로그·취소·재연결·download를 등록한다. `native_local_ai_*`는 검색, probe, 모델 선택과 하드웨어 상태를 제공한다. | 기존 문서상 원격 제출은 승인 후에도 `compute_pending`이다. 실제 SSH/HPC/Slurm 제출 및 GPU 가속은 이력에서도 미확인이다. 등록된 target이나 local profile을 연결됨으로 표시하지 않는다. |
 | Settings | `ui/settings.js`와 native settings 경로가 존재하며 local AI IPC가 등록돼 있다. | 각 설정 항목의 실제 저장, 비밀값 처리, 재시작 복원과 모든 요청 카테고리 연결은 각각 검증해야 한다. 화면의 입력 필드만으로 저장 성공을 주장하지 않는다. |
 
-## 우선순위
+## 실제 수정과 근거
 
-1. 실제 설치 후보에서 첫 실행, 프로젝트 생성·열기, 전환, 저장 실패와 재시작 복원을 격리된 프로젝트로 확인한다. 각 오류는 원인과 복구 방법을 화면에 남긴다.
-2. 요청된 activity rail을 기존 앱 화면과 명시적으로 연결하고, 연결되지 않은 항목은 사유를 표시한다. `activities`와 기존 저장 레이아웃의 호환성을 보존한다. 중앙 리소스 탭과 탐색기 필터는 별개다.
-3. Agent 이벤트의 실제 발생 시각과 출처, worker별 진행과 permission broker 승인 결과를 확인한다. 현재 데이터로 표현할 수 없는 세부 상태는 미지원 또는 검증 대기로 표시한다.
-4. Notebook, scientific selection, literature, engineering, plugin, device 및 설정의 대표 경로를 각각 UI→IPC→결과→저장/복원까지 실행한다. 위험한 외부 실행이나 데이터 변경은 격리하고, 미지원과 단순 미검증을 구분한다.
-5. 이 빌드의 SHA와 OS별 결과를 이전 후보 증거와 분리한다. fixture, 실제 로컬 런타임, 설치 앱 실조작, 실제 외부 서비스 결과를 한 범주로 합치지 않는다.
+[Lucian의 고정 원본과 Athena 구현 위치](lucian-components.ko.md)에 컴포넌트별 채택 범위를 기록했다. 프로젝트 탐색과 대화에서 독립적으로 만들어지던 두 사이드바는 실제 연구팀 컨트롤을 한 Explorer로 옮겨 통합했다. 탭 작업을 문맥 메뉴로 옮기고 두 번째 자료가 있을 때 편집기를 나눌 수 있도록 했다.
+
+코드·Markdown 셀의 추가와 편집은 Rust의 버전 검증을 거쳐 저장된다. 이전 출력은 과거 판본에서 유지되고, 바뀐 코드의 오래된 출력은 현재 판본에서 제거된다. 커널 실행과 영구 저장은 각기 별도의 동작이다. 외부 유료 모델이나 원격 장치의 연결 상태는 이 UI 검사로 판정하지 않는다.

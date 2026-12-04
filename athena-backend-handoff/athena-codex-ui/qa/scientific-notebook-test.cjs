@@ -56,7 +56,7 @@ function fixture(t, cells, kernel = {}) {
   t.after(() => shell.destroy());
   const tab = shell.openTab(entry);
   const panel = host.querySelector('[role=tabpanel]');
-  const button = name => [...panel.querySelectorAll('button')].find(b => b.textContent === name);
+  const button = name => [...panel.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === name);
   return { doc, panel, button, shell, window, handle, ready: shell.whenReady(tab) };
 }
 

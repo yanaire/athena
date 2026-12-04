@@ -420,6 +420,11 @@
   const chatButton = button('Conversation');
   workButton.hidden = chatButton.hidden = true;
   q('.ac-header-title').after(workButton, chatButton);
+  const breadcrumb = node('span', 'Athena', 'ac-workspace-breadcrumb');
+  q('.ac-header-title').append(breadcrumb);
+  const brand = node('strong', 'Athena', 'ac-workspace-brand');
+  q('.ac-header-title').prepend(brand);
+  const stage = q('.ac-stage');
   let workspaceBridge, workspaceKey;
   const workspaceChats = new Set();
   const workspaceStateNotice = node('output');
@@ -435,7 +440,12 @@
     workArea.inert = changingWorkspace || Boolean(closingWorkspace);
   }
   function showWorkArea(show) {
-    workArea.hidden = !show;
+    const center = workArea.querySelector('[data-athena-slot="workspace-center"]');
+    const integrated = Boolean(center && snapshot?.selectedProjectId);
+    if (integrated && chatLayout.parentNode !== center) center.append(chatLayout);
+    root.dataset.desktopView = show ? 'workspace' : 'conversation';
+    root.dataset.unified = String(integrated || show);
+    workArea.hidden = !show && !integrated;
     chatLayout.hidden = show;
     workButton.setAttribute('aria-pressed', String(show));
     chatButton.setAttribute('aria-pressed', String(!show));
@@ -460,6 +470,7 @@
     if (workspaceKey === key) return;
     const first = !workspaceKey;
     workspaceKey = key;
+    if (workArea.contains(chatLayout)) stage.append(chatLayout);
     workspaceBridge?.destroy();
     workspaceBridge = null;
     workspaceStateNotice.hidden = true;
@@ -472,6 +483,16 @@
     const bridge = window.AthenaNativeWorkspaceBridge.mount(host, {
       snapshot: value, invoke, invokeNative: tauri.core.invoke, invokeBlob: tauri.core.invoke,
       navigate: navigateWorkspace, workspaceState,
+      mountTeam(target, signal) {
+        const teamNode = q('#ac-sidebar-team');
+        const messages = q('.ac-primary-nav');
+        const original = [[teamNode, teamNode.parentNode, teamNode.nextSibling], [messages,messages.parentNode,messages.nextSibling]];
+        target.append(teamNode, messages);
+        signal.addEventListener('abort', () => {
+          for (const [child,parent,next] of original) parent.insertBefore(child,next?.parentNode === parent ? next : null);
+        }, {once:true});
+      },
+      selectWorkspace: () => showWorkArea(true),
       openLibrary: () => openSettings('files'),
       openModels: () => openSettings('models'),
       openSearch: () => palette?.open(document.activeElement),
@@ -544,7 +565,11 @@
       }
     });
     workspaceBridge = bridge;
-    bridge.ready.then(() => host.removeAttribute('aria-busy')).catch(err => {
+    bridge.ready.then(() => {
+      if (bridge !== workspaceBridge) return;
+      host.removeAttribute('aria-busy');
+      showWorkArea(workButton.getAttribute('aria-pressed') !== 'false');
+    }).catch(err => {
       host.removeAttribute('aria-busy');
       if (bridge !== workspaceBridge) return;
       const message = node('output', failure(err));
@@ -655,7 +680,7 @@
   }
 
   function syncOverlay() {
-    const drawer = leftOpen && root.clientWidth <= 600;
+    const drawer = root.dataset.unified !== 'true' && leftOpen && root.clientWidth <= 600;
     const inspectorOverlay = !panel.hidden && root.dataset.panelLayout === 'overlay';
     root.dataset.leftDrawer = String(drawer);
     sidebar.inert = !dialog.hidden || inspectorOverlay && !drawer;
@@ -677,6 +702,7 @@
 
   function openPanel(tab = panelTab, from = document.activeElement) {
     if (from && !panel.contains(from) && root.clientWidth <= 600) toggleSidebar(false);
+    if (workArea.querySelector('[data-athena-slot="workspace-center"]')) showWorkArea(false);
     panelTab = tab;
     panel.hidden = false;
     root.dataset.panelOpen = 'true';

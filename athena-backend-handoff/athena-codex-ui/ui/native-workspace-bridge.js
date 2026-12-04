@@ -348,20 +348,6 @@
         }
         return ctx.setSelection(s);
       } });
-      // The native cell renderer places output nodes after its cell button and source.
-      node.addEventListener('click', event => {
-        const cell = event.target.closest('[data-cell-id]');
-        if (!cell) return;
-        const outputs = [...cell.children].slice(2);
-        const index = outputs.findIndex(child => child.contains(event.target));
-        if (index < 0) return;
-        const history = node.querySelector('select');
-        const version = Number(history.value) || r.document.version;
-        const edition = [r.document, ...r.document.history].find(v => v.version === version);
-        const item = edition?.cells.find(c => c.cell_id === cell.dataset.cellId);
-        if (item?.outputs[index]) ctx.setSelection(selection(r.artifactRef, 'engineering_artifact', {}, 'notebook_output',
-          JSON.stringify([r.notebookRef.notebookId, version, item.cell_id, item.cell_version, index])));
-      }, { signal: ctx.signal });
       return handle;
     }
 
@@ -445,6 +431,7 @@
     function open(r, options) {
       ensure();
       add(r);
+      services.selectWorkspace?.();
       return shell.openTab(r, options);
     }
     function setDirty(id, value) {
@@ -487,15 +474,29 @@
       if (projectInfo.description) overview.append(element('p', projectInfo.description));
       overview.append(element('p', 'Storage location · ' + (snapshot.managedStoragePath || 'Athena local project library')), back);
       find('workspace-center').append(overview);
+      const explorer = find('project-explorer');
+      const caption = element('header', 'Explorer');
+      caption.className = 'ac-context-title';
+      explorer.prepend(caption);
+      function context(name, label) {
+        services.selectWorkspace?.();
+        overview.hidden = true;
+        find('split-panes').hidden = false;
+        explorer.dataset.context = name;
+        shell.refreshTree();
+        caption.textContent = label;
+        shell.setPanel('explorer', {collapsed:false});
+        for (const b of rail.querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.athenaActivity || b.dataset.athenaAction) === name));
+      }
       const routes = [
-        ['home', 'Home', 'house', () => { find('split-panes').hidden = true; overview.hidden = false; title.focus(); }],
+        ['home', 'Home', 'house', () => { context('home', 'Project'); find('split-panes').hidden = true; overview.hidden = false; title.focus(); }],
         ['projects', 'Projects', 'folder', () => {
-          shell.setPanel('explorer', { collapsed: false });
+          context('projects','Explorer');
           root.querySelector('[aria-label="Switch project"]')?.focus();
         }],
         ['search', 'Search', 'search', services.openSearch],
-        ['agents', 'Research agents', 'users', services.openAgents],
-        ['devices', 'Devices', 'monitor', () => reveal('devices')],
+        ['agents', 'Research agents', 'users', () => { context('agents','Research team'); if (!services.mountTeam) services.openAgents(); }],
+        ['devices', 'Devices', 'monitor', () => { context('devices','Compute devices'); reveal('devices'); }],
         ['settings', 'Settings', 'settings', services.openSettings]
       ];
       for (const [key, title, icon, run] of routes) {
@@ -526,8 +527,9 @@
         const icon = element('i');
         icon.dataset.lucide = control.dataset.railIcon || glyphs[activity];
         icon.setAttribute('aria-hidden', 'true');
-        control.replaceChildren(icon, element('span', label));
+        control.replaceChildren(icon);
         if (activity) control.addEventListener('click', () => {
+          context(activity, label);
           overview.hidden = true;
           find('split-panes').hidden = false;
           shell.setPanel('explorer', { collapsed: false });
@@ -536,6 +538,15 @@
           if (activity === 'Literature') reveal('literature');
         });
       }
+      if (services.mountTeam) {
+        const team = element('div'); team.className = 'ac-context-team';
+        explorer.append(team);
+        services.mountTeam(team, signal);
+      }
+      explorer.dataset.context = 'projects';
+      shell.refreshTree();
+      for (const b of rail.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.athenaAction === 'projects'));
+      explorer.prepend(caption);
       services.refreshIcons?.();
     }
     const meta = element('output');
@@ -571,19 +582,10 @@
         }));
       });
     }
-    const order = element('div');
-    order.setAttribute('aria-label', 'Tab order');
-    for (const [delta, label] of [[-1, 'Move tab earlier'], [1, 'Move tab later']]) {
-      order.append(button(delta < 0 ? 'tab-earlier' : 'tab-later', label, () => {
-        ensure();
-        const l = layout(), g = l.groups[l.activeGroup];
-        const to = g.tabIds.indexOf(g.activeTabId) + delta;
-        if (to >= 0 && to < g.tabIds.length) reorder(g.activeTabId, to);
-      }));
-    }
-    find('workspace-toolbar').after(order);
     paintJobs();
     navigate(find('project-explorer'));
+    const explorerTitle = root.querySelector('.ac-context-title');
+    if (explorerTitle) explorerTitle.parentNode.prepend(explorerTitle);
     const api = {
       projectId, signal, getLayout: layout, whenReady: shell.whenReady, getSelection: shell.getSelection,
       listResources: () => [...resources.values()].map(r => ({ projectId, kind: r.product || r.kind,
@@ -662,7 +664,7 @@
       function section(parent, label) {
         const details = element('details');
         const body = element('div');
-        details.dataset.workspaceTools = ({'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins', 'Literature evidence': 'literature'})[label] || '';
+        details.dataset.workspaceTools = ({'Notebooks': 'notebooks', 'Compute settings':'devices', 'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins', 'Literature evidence': 'literature'})[label] || '';
         details.append(element('summary', label), body);
         parent.append(details);
         return body;

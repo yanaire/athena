@@ -155,6 +155,15 @@ pub(crate) struct ExecuteCell {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SaveCell {
+    pin: NotebookRef,
+    cell_id: String,
+    cell_version: u64,
+    source: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Restore {
     pin: NotebookRef,
     version: u64,
@@ -446,6 +455,54 @@ impl NotebookService {
         self.selected(project)?;
         Ok(edition)
     }
+
+    fn edit(
+        &self,
+        project: &str,
+        id: &str,
+        pin: &NotebookRef,
+        update: impl FnOnce(&mut NotebookDocument) -> Result<()>,
+    ) -> Result<Edition> {
+        let slot = self.slot(project, id)?;
+        // Serialize selection changes, kernel execution and notebook edits through publication.
+        let _selection = self
+            .host
+            .notebook_kernels
+            .0
+            .lock()
+            .map_err(|_| unavailable())?;
+        let _kernel = slot.available()?;
+        let mut doc = self.pinned(project, id, pin)?.document;
+        update(&mut doc)?;
+        self.save(doc, false)
+    }
+
+    pub(crate) fn save_cell(&self, project: &str, id: &str, cell: SaveCell) -> Result<Edition> {
+        segment(&cell.cell_id)?;
+        if cell.source.len() > DOCUMENT_BYTES {
+            return Err(invalid("Notebook cell source exceeds 32 MiB."));
+        }
+        self.edit(project, id, &cell.pin, |doc| {
+            doc.edit_cell_source(&cell.cell_id, cell.cell_version, cell.source)
+        })
+    }
+
+    pub(crate) fn add_cell(
+        &self,
+        project: &str,
+        id: &str,
+        pin: &NotebookRef,
+        kind: CellKind,
+    ) -> Result<Edition> {
+        self.edit(project, id, pin, |doc| {
+            doc.snapshot()?;
+            doc.current
+                .cells
+                .push(NotebookCell::new(&Uuid::new_v4().to_string(), kind, ""));
+            Ok(())
+        })
+    }
+
     pub(crate) fn list(&self, project: &str) -> Result<Vec<NotebookRef>> {
         let mut refs = vec![];
         for entry in fs::read_dir(self.project_dir(project)?).map_err(|_| storage())? {
@@ -906,6 +963,28 @@ pub(crate) async fn native_notebook_execute_cell(
     .await
 }
 #[tauri::command]
+pub(crate) async fn native_notebook_save_cell(
+    app: AppHandle,
+    project_id: String,
+    notebook_id: String,
+    cell: SaveCell,
+) -> Result<Edition> {
+    blocking(&app, move |s| s.save_cell(&project_id, &notebook_id, cell)).await
+}
+#[tauri::command]
+pub(crate) async fn native_notebook_add_cell(
+    app: AppHandle,
+    project_id: String,
+    notebook_id: String,
+    pin: NotebookRef,
+    kind: CellKind,
+) -> Result<Edition> {
+    blocking(&app, move |s| {
+        s.add_cell(&project_id, &notebook_id, &pin, kind)
+    })
+    .await
+}
+#[tauri::command]
 pub(crate) async fn native_notebook_interrupt(
     app: AppHandle,
     project_id: String,
@@ -1048,6 +1127,139 @@ pub(super) mod tests {
             timeout_ms: Some(25_000),
         }
     }
+
+    #[test]
+    fn editing_and_adding_cells_use_the_current_pin_and_preserve_history() {
+        use athena_tooling::notebook::CellExecution;
+
+        let f = Fixture::new();
+        let s = &f.service;
+        let mut doc = f.book(BOOK, &[("edit", "40+2"), ("keep", "42")]).document;
+        for (index, name) in ["edit", "keep"].into_iter().enumerate() {
+            doc.record_execution(
+                name,
+                CellExecution {
+                    execution_count: index as u64 + 1,
+                    outputs: vec![CellOutput::Text {
+                        stream: Stream::Result,
+                        text: "42".into(),
+                        sha256: "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049"
+                            .into(),
+                    }],
+                    environment: Environment {
+                        python_version: "3.12".into(),
+                        package_versions: Default::default(),
+                    },
+                    seed: 1729,
+                },
+            )
+            .unwrap();
+        }
+        let mut existing_note = NotebookCell::new("existing-note", CellKind::Markdown, "");
+        existing_note.artifact_refs = doc.current.cells[1].artifact_refs.clone();
+        doc.current.cells.push(existing_note.clone());
+        let executed = s.save(doc, false).unwrap();
+        let notes = s
+            .add_cell(PROJECT, BOOK, &executed.notebook_ref, CellKind::Markdown)
+            .unwrap();
+        let note = &notes.document.current.cells[3];
+        assert_eq!(note.kind, CellKind::Markdown);
+        assert_eq!(note.cell_version, 1);
+        assert!(note.source.is_empty());
+        assert_eq!(
+            notes.document.history.last(),
+            Some(&executed.document.current)
+        );
+        assert_eq!(
+            s.add_cell(PROJECT, BOOK, &executed.notebook_ref, CellKind::Code)
+                .unwrap_err()
+                .code,
+            "stale_notebook"
+        );
+        assert_eq!(
+            s.add_cell("other", BOOK, &notes.notebook_ref, CellKind::Code)
+                .unwrap_err()
+                .code,
+            "project_mismatch"
+        );
+
+        let change = || SaveCell {
+            pin: notes.notebook_ref.clone(),
+            cell_id: "edit".into(),
+            cell_version: 1,
+            source: "6*7".into(),
+        };
+        let slot = s.slot(PROJECT, BOOK).unwrap();
+        let busy = slot.available().unwrap();
+        assert_eq!(
+            s.save_cell(PROJECT, BOOK, change()).unwrap_err().code,
+            "notebook_busy"
+        );
+        drop(busy);
+        let edited = s.save_cell(PROJECT, BOOK, change()).unwrap();
+        let changed = &edited.document.current.cells[0];
+        assert_eq!(changed.source, "6*7");
+        assert_eq!(changed.cell_version, 2);
+        assert_eq!(changed.execution_count, None);
+        assert!(changed.outputs.is_empty() && changed.artifact_refs.is_empty());
+        assert_eq!(
+            edited.document.current.cells[1],
+            executed.document.current.cells[1]
+        );
+        assert_eq!(
+            edited.document.history.last(),
+            Some(&notes.document.current)
+        );
+        assert_eq!(
+            s.save_cell(PROJECT, BOOK, change()).unwrap_err().code,
+            "stale_notebook"
+        );
+        assert!(s
+            .save_cell(
+                PROJECT,
+                BOOK,
+                SaveCell {
+                    pin: edited.notebook_ref.clone(),
+                    ..change()
+                },
+            )
+            .is_err());
+
+        let edited_notes = s
+            .save_cell(
+                PROJECT,
+                BOOK,
+                SaveCell {
+                    pin: edited.notebook_ref,
+                    cell_id: existing_note.cell_id,
+                    cell_version: 1,
+                    source: "# Notes\n\nDetails".into(),
+                },
+            )
+            .unwrap();
+        let added_code = s
+            .add_cell(PROJECT, BOOK, &edited_notes.notebook_ref, CellKind::Code)
+            .unwrap();
+        assert_eq!(
+            added_code.document.current.cells[2].source,
+            "# Notes\n\nDetails"
+        );
+        assert_eq!(
+            added_code.document.current.cells[2].artifact_refs,
+            existing_note.artifact_refs
+        );
+        let code = added_code.document.current.cells.last().unwrap();
+        assert_eq!(
+            (code.kind, code.cell_version, code.source.as_str()),
+            (CellKind::Code, 1, "")
+        );
+        assert_eq!(s.open(PROJECT, BOOK).unwrap().document, added_code.document);
+        assert_eq!(
+            s.variables(PROJECT, BOOK).unwrap_err().code,
+            "kernel_not_started"
+        );
+    }
+
     #[cfg(unix)]
     fn dataset_fixture(s: &NotebookService, project: &str) -> Result<athena_storage::DatasetEntry> {
         use athena_storage::{DatasetFormat, ScientificBlobStore, StoreQuota};
@@ -1792,6 +2004,10 @@ df"#,
                     println!("NOTEBOOK {}", json!({"event":STREAM_EVENT,"payload":chunk}));
                 })?)
             }
+            "native_notebook_save_cell" => json!(s.save_cell(p, id, arg(&a["cell"])?)?),
+            "native_notebook_add_cell" => {
+                json!(s.add_cell(p, id, &arg(&a["pin"])?, arg(&a["kind"])?)?)
+            }
             "native_notebook_interrupt" => {
                 s.interrupt(p, id)?;
                 Value::Null
@@ -1821,6 +2037,19 @@ df"#,
             let value = renderer_request(&f.service, &create).unwrap();
             assert_eq!(value["document"]["schema_version"], 1);
             assert_eq!(value["notebookRef"]["projectId"], PROJECT);
+            let notebook = &value["notebookRef"]["notebookId"];
+            let added = renderer_request(&f.service, &json!({
+                "command":"native_notebook_add_cell",
+                "args":{"projectId":PROJECT,"notebookId":notebook,"pin":value["notebookRef"],"kind":"markdown"}
+            })).unwrap();
+            let saved = renderer_request(&f.service, &json!({
+                "command":"native_notebook_save_cell",
+                "args":{"projectId":PROJECT,"notebookId":notebook,"cell":{
+                    "pin":added["notebookRef"],"cellId":added["document"]["cells"][0]["cell_id"],"cellVersion":1,"source":"# Notes"
+                }}
+            })).unwrap();
+            assert_eq!(saved["notebookRef"]["version"], 3);
+            assert_eq!(saved["document"]["cells"][0]["source"], "# Notes");
             return;
         }
         println!("NOTEBOOK {}", json!({"ready":true}));

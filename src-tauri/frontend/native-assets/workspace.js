@@ -8872,6 +8872,22 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return node;
   }
 
+  function python(source) {
+    const pre = element('pre');
+    pre.className = 'ac-cell-source';
+    const pattern = /#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:def|return|class|import|from|as|for|in|if|else|elif|while|with|try|except|True|False|None|and|or|not|print|range|len)\b|\b\d+(?:\.\d+)?\b/g;
+    let end = 0;
+    for (const match of source.matchAll(pattern)) {
+      pre.append(document.createTextNode(source.slice(end, match.index)));
+      const word = match[0], span = element('span',word);
+      span.className = 'ac-token-' + (word[0] === '#' ? 'comment' : /^["']/.test(word) ? 'string' : /^\d/.test(word) ? 'number' : 'keyword');
+      pre.append(span);
+      end = match.index + word.length;
+    }
+    pre.append(document.createTextNode(source.slice(end)));
+    return pre;
+  }
+
   function outputNode(o) {
     if (o.kind === 'image_png_base64') {
       check(digest(o.sha256) && typeof o.data === 'string' && o.data.startsWith('iVBORw0KGgo'),
@@ -8953,6 +8969,25 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       parent.append(b);
       return b;
     }
+    const extra = element('div'), add = element('div');
+    extra.className = 'ac-notebook-history';
+    controls.className = 'ac-cell-toolbar';
+    controls.setAttribute('role','toolbar');
+    controls.setAttribute('aria-label','Cell execution');
+    cells.className = 'ac-notebook-cells';
+    add.className = 'ac-add-cells';
+    let writing = null;
+    function icon(b, name, label, keep = false) {
+      const i = element('i');
+      i.dataset.lucide = name;
+      i.setAttribute('aria-hidden','true');
+      b.replaceChildren(i);
+      if (keep) b.append(document.createTextNode(label));
+      b.setAttribute('aria-label',label);
+      b.title = label;
+      window.lucide?.createIcons({root:b,attrs:{'aria-hidden':'true'}});
+      return b;
+    }
     const runCell = button('Run Cell', () => run([selected]));
     const runAll = button('Run All', () => run(edition.cells.filter(c => c.kind === 'code').map(c => c.cell_id)));
     const stop = button('Interrupt', async () => {
@@ -8973,7 +9008,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       ensure();
       showPatch(proposed);
     }));
-    controls.append(history);
+    icon(runCell,'play','Run Cell');
+    icon(runAll,'list-video','Run All',true);
+    icon(stop,'square','Interrupt');
+    icon(reset,'rotate-ccw','Restart');
+    extra.append(agent,history);
     const restore = bridge?.restore && button('Restore version', async () => {
       ensure();
       if (busy || edition === doc) return;
@@ -8985,7 +9024,21 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         render();
       } finally { busy = false; if (scoped()) buttons(); }
     });
-    host.replaceChildren(controls, status, cells, preview);
+    if (restore) extra.append(restore);
+    if (bridge?.addCell) {
+      for (const kind of ['code','markdown']) {
+        const label = kind === 'code' ? 'Code' : 'Markdown';
+        icon(button(label, () => operation(async () => {
+          await saveDraft();
+          accept(await bridge.addCell(request(), kind));
+          selected = doc.cells.at(-1).cell_id;
+          writing = {id:selected, source:''};
+          render();
+          cells.querySelector('textarea')?.focus();
+        }), add), 'plus', label, true);
+      }
+    }
+    host.replaceChildren(controls, status, cells, add, extra, preview);
 
     function request(c) {
       ensure();
@@ -8999,7 +9052,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       stop.disabled = !running || stopping || !bridge?.interrupt;
       reset.disabled = !live || !bridge?.restart;
       agent.disabled = !live || !bridge?.proposePatch || !bridge?.applyPatch || cell()?.kind !== 'code';
-      history.disabled = busy;
+      history.disabled = busy || Boolean(writing);
+      for (const control of add.children) control.disabled = !live;
+      for (const control of cells.querySelectorAll('textarea,.ac-cell-edit')) control.disabled = !live;
       if (restore) restore.disabled = !scoped() || busy || edition === doc;
     }
     function select(id) {
@@ -9030,20 +9085,64 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       for (const c of edition.cells) {
         const section = element('section');
         section.dataset.cellId = c.cell_id;
-        const title = c.kind === 'code' ? 'Code [' + (c.execution_count ?? ' ') + ']' : 'Markdown';
-        button(title, () => select(c.cell_id), section);
-        if (c.kind === 'markdown' && window.AthenaMarkdown) {
-          const body = element('div');
-          body.innerHTML = window.AthenaMarkdown.render(c.source);
-          section.append(body);
-        } else section.append(element('pre', c.source));
-        for (const [index, output] of c.outputs.entries()) {
-          section.append(outputNode(output));
-          if (bridge?.publishArtifact && edition === doc) {
-            button('Publish output ' + (index + 1), () => operation(() =>
-              bridge.publishArtifact(request(c), index, output)), section);
+        const count = c.execution_count ?? ' ';
+        const title = c.kind === 'code' ? 'Code [' + count + ']' : 'Markdown';
+        section.className = 'ac-science-cell';
+        const gutter = element('div'), content = element('div');
+        gutter.className = 'ac-cell-gutter'; content.className = 'ac-cell-content';
+        const pick = button(title, () => select(c.cell_id), gutter);
+        pick.textContent = c.kind === 'code' ? '[' + count + ']' : 'Md';
+        pick.setAttribute('aria-label',title); pick.title = title;
+        if (c.kind === 'code' && bridge?.executeCell && edition === doc) {
+          const play = button('Run cell', () => { select(c.cell_id); return run([c.cell_id]); }, gutter);
+          icon(play,'circle-play','Run this cell'); play.disabled = busy;
+        }
+        function edit() {
+          if (busy || edition !== doc || !bridge?.saveCell) return;
+          if (writing && writing.id !== c.cell_id) { status.textContent = 'Save or cancel the current cell edit first.'; return; }
+          select(c.cell_id); writing = {id:c.cell_id, source:c.source};
+          render(); cells.querySelector('textarea')?.focus();
+        }
+        if (writing?.id === c.cell_id) {
+          const editor = element('textarea');
+          editor.setAttribute('aria-label', 'Edit ' + c.kind + ' cell');
+          editor.spellcheck = false; editor.rows = Math.max(3, Math.min(24,writing.source.split('\n').length));
+          editor.value = writing.source;
+          editor.oninput = () => { writing.source = editor.value; };
+          editor.onkeydown = event => {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); save.click(); }
+            if (event.key === 'Escape') { event.preventDefault(); cancel.click(); }
+          };
+          content.append(editor);
+          const save = button('Save cell', () => operation(async () => { await saveDraft(); render(); }),content);
+          const cancel = button('Cancel edit', () => { writing = null; render(); },content);
+        } else {
+          const source = c.kind === 'code' ? python(c.source) : element('div',c.source);
+          if (c.kind === 'markdown' && window.AthenaMarkdown) source.innerHTML = window.AthenaMarkdown.render(c.source);
+          source.ondblclick = edit;
+          content.append(source);
+          if (bridge?.saveCell && edition === doc) {
+            const editButton = icon(button('Edit cell',edit,content),'pencil','Edit cell');
+            editButton.className = 'ac-cell-edit';
           }
         }
+        for (const [index, output] of c.outputs.entries()) {
+          const result = element('div'); result.className = 'ac-cell-output';
+          result.append(outputNode(output));
+          result.onclick = event => {
+            if (event.target.closest('button')) return;
+            select(c.cell_id);
+            context.setSelection?.({projectId, artifactId:pin.notebookId, artifactVersion:pin.version,
+              sha256:pin.sha256, sourceKind:'engineering_artifact', provenance:{projectId, sourceKind:'notebook_output',
+                sourceId:JSON.stringify([doc.notebook_id,edition.version,c.cell_id,c.cell_version,index]),digest:pin.sha256}});
+          };
+          if (bridge?.publishArtifact && edition === doc) {
+            const name = 'Publish output ' + (index + 1);
+            icon(button(name, () => operation(() => bridge.publishArtifact(request(c), index, output)), result),'upload',name);
+          }
+          content.append(result);
+        }
+        section.append(gutter, content);
         cells.append(section);
       }
       if (!cell()) selected = edition.cells[0]?.cell_id;
@@ -9066,8 +9165,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       try { await action(); }
       finally { busy = false; if (scoped()) buttons(); }
     }
+    async function saveDraft() {
+      if (!writing) return;
+      const target = doc.cells.find(c => c.cell_id === writing.id);
+      check(target, 'The edited cell is no longer available.');
+      if (target.source !== writing.source) accept(await bridge.saveCell(request(target),writing.source));
+      writing = null;
+    }
     function run(ids) {
       return operation(async () => {
+        await saveDraft();
         clearPatch();
         running = true;
         stopping = false;
@@ -9079,7 +9186,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             check(c?.kind === 'code', 'Select a code cell.');
             const section = Array.from(cells.children).find(node => node.dataset.cellId === id);
             const stream = element('pre');
-            section.append(stream);
+            section.querySelector('.ac-cell-content').append(stream);
             let listening = true;
             let next;
             try {
@@ -9232,7 +9339,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
   function freshLayout(projectId) {
     const group = () => ({ tabIds: [], activeTabId: null });
-    const panel = (slot, sizeRatio) => ({ panelId: panels[slot], slot, collapsed: slot === 'execution', sizeRatio, dockGroup: null });
+    const panel = (slot, sizeRatio) => ({ panelId: panels[slot], slot, collapsed: slot !== 'explorer', sizeRatio, dockGroup: null });
     return {
       workspace: { projectId, workspaceId: 'main', schemaVersion: 1 }, activity: 'Datasets', tabs: [],
       split: 'single', activeGroup: 'primary', groups: { primary: group(), secondary: group() }, dockedChatId: null,
@@ -9315,7 +9422,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const details = element('div', 'inspector-context');
     const dock = element('div', 'chat-dock');
     const dockControls = element('div', 'dock-controls');
-    inspector.append(details, dockControls, dock);
+    inspector.append(element('header','inspector-heading','Inspector'), details, dockControls, dock);
     const jobs = element('ul', 'job-list');
     execution.append(element('h2', 'panel-heading', 'Execution'), jobs);
     const summary = element('output', 'workspace-summary');
@@ -9336,7 +9443,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function restore(id) {
       try {
         const saved = JSON.parse(storage?.getItem(prefix + id) || 'null');
-        if (validLayout(saved, id)) return saved;
+        if (validLayout(saved, id)) {
+          if (!saved.groups.primary.tabIds.length || !saved.groups.secondary.tabIds.length) {
+            const populated = saved.groups.primary.tabIds.length ? 'primary' : 'secondary';
+            if (populated === 'secondary') [saved.groups.primary,saved.groups.secondary] = [saved.groups.secondary,saved.groups.primary];
+            saved.activeGroup = 'primary';
+            saved.split = 'single';
+          }
+          return saved;
+        }
       } catch { /* Use the project defaults for unavailable storage or invalid data. */ }
       return freshLayout(id);
     }
@@ -9603,6 +9718,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       layout.tabs.splice(layout.tabs.indexOf(t), 1);
       const view = views.get(id);
       if (view) retire(view);
+      if (layout.split !== 'single' && (!layout.groups.primary.tabIds.length || !layout.groups.secondary.tabIds.length)) { setSplit('single'); return true; }
       const other = layout.activeGroup === 'primary' ? 'secondary' : 'primary';
       if (!currentId() && layout.groups[other].activeTabId) layout.activeGroup = other;
       commit();
@@ -9676,12 +9792,56 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       control.dataset.athenaActivity = name;
       activityBar.append(control);
     }
-    for (const mode of modes) {
-      const label = { single: 'Single pane', horizontal: 'Split side by side', vertical: 'Split top and bottom' }[mode];
-      const control = button('split', label, () => setSplit(mode));
-      control.dataset.athenaSplit = mode;
-      toolbar.append(control);
+    // One native popover serves the toolbar and every tab's keyboard/context menu.
+    const menu = element('div', 'editor-menu');
+    menu.setAttribute('popover', 'manual');
+    const menuLife = new AbortController();
+    document.addEventListener('pointerdown', event => {
+      if (!menu.contains(event.target) && menu.matches(':popover-open')) menu.hidePopover();
+    }, {capture:true, signal:menuLife.signal});
+    menu.setAttribute('aria-label', 'Editor actions');
+    root.append(menu);
+    function glyph(node, icon, label) {
+      const mark = document.createElement('i');
+      mark.dataset.lucide = icon;
+      mark.setAttribute('aria-hidden', 'true');
+      node.replaceChildren(mark);
+      node.setAttribute('aria-label', label);
+      node.title = label;
+      window.lucide?.createIcons({root: node, attrs: {'aria-hidden':'true'}});
+      return node;
     }
+    function showMenu(trigger, actions) {
+      if (menu.matches(':popover-open')) menu.hidePopover();
+      menu.replaceChildren(...actions);
+      menu.showPopover();
+      const rect = trigger.getBoundingClientRect();
+      menu.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 4)) + 'px';
+      menu.style.top = Math.max(4, Math.min(rect.bottom + 3, window.innerHeight - menu.offsetHeight - 4)) + 'px';
+      menu.querySelector('button:not(:disabled)')?.focus();
+      menu.onkeydown = event => {
+        const items = [...menu.querySelectorAll('button:not(:disabled)')];
+        if (event.key === 'Escape') { menu.hidePopover(); trigger.focus(); }
+        if (['ArrowDown','ArrowUp'].includes(event.key)) {
+          event.preventDefault();
+          items[(items.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+        }
+      };
+      menu.onclick = event => { if (event.target.closest('button')) { menu.hidePopover(); (trigger.isConnected ? trigger : toolbar.querySelector('button'))?.focus(); } };
+    }
+    const splitButton = glyph(button('split-menu', '', () => {
+      showMenu(splitButton, modes.map(mode => {
+        const label = { single: 'Single pane', horizontal: 'Split side by side', vertical: 'Split top and bottom' }[mode];
+        const control = button('split', label, () => setSplit(mode));
+        control.dataset.athenaSplit = mode;
+        control.setAttribute('aria-pressed', String(layout.split === mode));
+        control.disabled = mode !== 'single' && layout.tabs.filter(t => t.tabId !== layout.dockedChatId).length < 2;
+        if (control.disabled) control.title = 'Open a second resource to split the editor.';
+        return control;
+      }));
+    }), 'columns-2', 'Split view');
+    const more = glyph(button('tab-menu', '', () => showTabMenu(currentId(), more)), 'ellipsis', 'Tab actions');
+    toolbar.append(splitButton, more);
 
     for (const group of groupIds) {
       const pane = element('section', 'split-pane'), tabs = element('div', 'tab-list'), body = element('div', 'pane-body');
@@ -9721,6 +9881,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function renderPanels() {
       const fraction = slot => layout.panels[slot].collapsed ? 0 : layout.panels[slot].sizeRatio;
       const left = fraction('explorer'), right = fraction('inspector'), bottom = fraction('execution');
+      root.style.setProperty('--explorer-width', left ? 'clamp(180px, ' + Math.round(left * 1200) + 'px, 440px)' : '0px');
+      root.style.setProperty('--inspector-width', right ? 'clamp(260px, ' + Math.round(right * 1333) + 'px, 460px)' : '0px');
       const scale = Math.min(1, 0.9 / (left + right));
       for (const [name, value] of Object.entries({ explorer: left * scale, inspector: right * scale,
         center: 1 - (left + right) * scale, execution: bottom, main: 1 - bottom })) {
@@ -9741,6 +9903,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         setPanel(slot, { collapsed: !layout.panels[slot].collapsed });
       });
       toggle.dataset.athenaPanel = slot;
+      glyph(toggle, {explorer:'panel-left',inspector:'panel-right',execution:'panel-bottom'}[slot], toggle.textContent);
       toggles.append(toggle);
       const handle = element('div', 'resize-handle'), vertical = slot === 'execution';
       handle.dataset.athenaPanel = slot;
@@ -9798,6 +9961,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       activeTitle.textContent = active?.title || 'Inspector';
       selectionLabel.textContent = label;
+      const breadcrumb = root.closest('#athena-codex')?.querySelector('.ac-workspace-breadcrumb');
+      if (breadcrumb) breadcrumb.textContent = [projectName(),active?.title].filter(Boolean).join('  /  ');
       details.dataset.athenaKind = active?.kind || '';
       const available = v?.hasSlice ? v.hasSlice() : Boolean(s);
       agent.disabled = !available || !options.onSendToAgent;
@@ -9812,21 +9977,43 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function renderTree() {
       explorer.dataset.athenaActivity = layout.activity;
       tree.dataset.athenaProjectId = project();
+      const all = explorer.dataset.context === 'projects';
+      const oldBranch = tree.querySelector('details');
+      const expanded = new Map([...tree.querySelectorAll('[data-resource-folder]')].map(n => [n.dataset.resourceFolder,n.open]));
       const branch = element('details', 'explorer-branch');
-      branch.open = true;
-      branch.append(element('summary', 'explorer-heading', layout.activity));
+      branch.open = oldBranch?.open ?? true;
+      branch.append(element('summary', 'explorer-heading', all ? projectName() : layout.activity));
       const list = element('ul', 'resource-list');
+      const folders = new Map();
+      function folder(label) {
+        if (!all) return list;
+        if (folders.has(label)) return folders.get(label);
+        const item = element('li','tree-folder'), group = element('details','folder'), children = element('ul','resource-list');
+        group.dataset.resourceFolder = label;
+        group.open = expanded.get(label) ?? ['Notebooks','Datasets'].includes(label);
+        group.append(element('summary','folder-name',label),children);
+        item.append(group); list.append(item); folders.set(label,children);
+        return children;
+      }
       for (const resource of catalog.values()) {
-        if (!activities[layout.activity].includes(resource.kind)) continue;
+        if (!all && !activities[layout.activity].includes(resource.kind)) continue;
         const row = element('li', 'resource-item'), open = button('open-resource', resource.title, () => openTab(resource));
         open.dataset.athenaKind = resource.kind;
         open.dataset.athenaResourceRef = resource.resourceRef;
+        const mark = resource.resourceRef.startsWith('notebook/') ? 'notebook-pen' :
+          ({conversation:'message-square',large_csv:'table-2',dataset:'database',research_flow:'git-branch'})[resource.kind] || 'file-text';
+        const text = resource.viewer ? resource.title + ' properties' : resource.title;
+        glyph(open, mark, text).append(element('span','tree-label',text));
         row.append(open);
-        list.append(row);
+        const type = resource.notebookRef ? 'Notebooks' :
+          ({conversation:'Conversations',mission:'Missions',large_csv:'Datasets',dataset:'Datasets',biomedical_signal:'Datasets',nifti:'Datasets',pdf:'Literature',literature:'Literature',experiment_result:'Experiments',research_flow:'Research flow'})[resource.kind] || 'Artifacts';
+        folder(type).append(row);
       }
       if (!list.children.length) list.append(element('li', 'empty-explorer', 'No resources in this section.'));
       branch.append(list);
       tree.replaceChildren(branch);
+      if (['Plugins','Engineering','Literature'].includes(explorer.dataset.context) && ![...catalog.values()].some(r => activities[layout.activity].includes(r.kind))) tree.hidden = true;
+      else tree.hidden = false;
     }
     function tabButton(t, action, label, handler) {
       const b = button(action, label, handler);
@@ -9844,6 +10031,25 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       pin.setAttribute('aria-pressed', String(t.pinned));
       return pin;
     }
+    function showTabMenu(id, trigger) {
+      const t = tab(id), group = groupOf(id);
+      if (!t || !group) return;
+      const ids = layout.groups[group].tabIds;
+      const actions = [-1, 1].map(delta => {
+        const index = ids.indexOf(id) + delta;
+        const control = button(delta < 0 ? 'tab-earlier' : 'tab-later', delta < 0 ? 'Move tab earlier' : 'Move tab later', () => {
+          ids.splice(ids.indexOf(id), 1); ids.splice(index, 0, id); commit();
+        });
+        control.disabled = index < 0 || index >= ids.length;
+        return control;
+      });
+      const other = group === 'primary' ? 'secondary' : 'primary';
+      const move = tabButton(t, 'move-tab', 'Move to ' + other, () => moveTab(id, other));
+      move.disabled = ids.length < 2 && !layout.groups[other].tabIds.length;
+      actions.push(move, pinControl(t), closeControl(t));
+      if (t.kind === 'conversation') actions.push(tabButton(t, 'dock-chat', 'Dock', () => dockChat(id)));
+      showMenu(trigger, actions);
+    }
     function renderTabs(group) {
       const g = layout.groups[group], { pane, tabs, empty } = groups[group];
       pane.hidden = layout.split === 'single' && group === 'secondary';
@@ -9858,10 +10064,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         select.setAttribute('role', 'tab');
         select.setAttribute('aria-selected', String(id === g.activeTabId));
         select.tabIndex = id === g.activeTabId ? 0 : -1;
-        row.append(select, pinControl(t), closeControl(t));
-        const other = group === 'primary' ? 'secondary' : 'primary';
-        row.append(tabButton(t, 'move-tab', 'Move to ' + other, () => moveTab(id, other)));
-        if (t.kind === 'conversation') row.append(tabButton(t, 'dock-chat', 'Dock', () => dockChat(id)));
+        const textNode = element('span', 'tab-title', t.title);
+        const kindIcon = t.resourceRef.startsWith('notebook/') ? 'notebook-pen' :
+          ({conversation:'message-square',pdf:'file-text',large_csv:'table-2',dataset:'database',research_flow:'git-branch'})[t.kind] || 'file';
+        glyph(select, kindIcon, t.title).append(textNode);
+        const close = closeControl(t);
+        glyph(close, t.pinned ? 'pin' : 'x', close.getAttribute('aria-label'));
+        row.append(select, close);
+        row.oncontextmenu = event => { event.preventDefault(); showTabMenu(id, select); };
+        select.onkeydown = event => {
+          if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+            event.preventDefault(); showTabMenu(id, select);
+          }
+        };
         return row;
       }));
     }
@@ -9870,8 +10085,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       root.dataset.athenaProjectId = project();
       root.dataset.athenaSplit = layout.split;
       root.dataset.athenaChatDocked = String(layout.dockedChatId !== null);
-      for (const b of activityBar.querySelectorAll('[data-athena-activity]')) b.setAttribute('aria-pressed', String(b.dataset.athenaActivity === layout.activity));
-      for (const b of toolbar.children) b.setAttribute('aria-pressed', String(b.dataset.athenaSplit === layout.split));
+      for (const b of activityBar.querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.athenaActivity || b.dataset.athenaAction) === (explorer.dataset.context || layout.activity)));
+      more.disabled = !currentId();
       renderTree();
       renderPanels();
       for (const group of groupIds) renderTabs(group);
@@ -9913,7 +10128,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     host.replaceChildren(root);
     switchProject(options.projectId);
     return Object.freeze({
-      switchProject, setResources, setJobs, setActivity, openTab, activateTab: activate, closeTab, pinTab, moveTab,
+      switchProject, setResources, setJobs, setActivity, refreshTree: renderTree, openTab, activateTab: activate, closeTab, pinTab, moveTab,
       dockChat, setSplit, setPanel, setSelection,
       sendToAgent: (selection = views.get(currentId())?.selection) => send(options.onSendToAgent, selection),
       sendToTool: (selection = views.get(currentId())?.selection) => send(options.onSendToTool, selection),
@@ -9923,6 +10138,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        menuLife.abort();
         persist();
         for (const v of [...views.values()]) retire(v);
         root.remove();
@@ -12787,11 +13003,37 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const id = resource.notebookRef.notebookId;
       const edition = await open(id, tabSignal);
       const kernel = { executeCell, publishArtifact, interrupt: req => interrupt(id, req.signal),
-        restart: req => restart(id, req.signal), restore: (req, version) => history(id, { pin: req.pin, version }, req.signal) };
+        restart: req => restart(id, req.signal), restore: (req, version) => history(id, { pin: req.pin, version }, req.signal),
+        async saveCell(req, source) {
+          if (req.projectId !== projectId || req.notebookId !== id) throw new Error('Foreign notebook edit.');
+          checkPin(req.pin, id);
+          const { pin, cellId, cellVersion, signal } = req;
+          return checkEdition(await call('save_cell', { notebookId: id, cell: { pin, cellId, cellVersion, source } }, signal), id);
+        },
+        async addCell(req, kind) {
+          if (req.projectId !== projectId || req.notebookId !== id) throw new Error('Foreign notebook edit.');
+          checkPin(req.pin, id);
+          return checkEdition(await call('add_cell', { notebookId: id, pin: req.pin, kind }, req.signal), id);
+        }
+      };
       const bar = document.createElement('div'), body = document.createElement('div');
-      const status = document.createElement('pre');
+      host.classList.add('ac-notebook');
+      const kernelMenu = document.createElement('details'), more = document.createElement('details');
+      function disclosure(details, label) {
+        const title = document.createElement('summary');
+        title.textContent = label;
+        title.title = label;
+        details.className = 'ac-notebook-menu';
+        details.append(title);
+        return title;
+      }
+      const kernelTitle = disclosure(kernelMenu, 'Select kernel');
+      const toolsTitle = disclosure(more, 'Notebook tools');
+      const pop = document.createElement('div'), tools = document.createElement('div');
+      kernelMenu.append(pop); more.append(tools);
+      const status = document.createElement('output');
       status.setAttribute('role', 'status');
-      function action(label, fn) {
+      function action(label, fn, parent = tools) {
         const b = document.createElement('button');
         b.type = 'button';
         b.textContent = label;
@@ -12802,34 +13044,41 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           catch (err) { if (active(tabSignal)) status.textContent = err?.message || String(err); }
           finally { b.disabled = false; }
         };
-        bar.append(b);
+        parent.append(b);
       }
       const choices = document.createElement('select');
       choices.setAttribute('aria-label', 'Local Python interpreter');
-      action('Find kernels', async () => {
+      async function discover() {
         const found = await kernels(tabSignal);
         choices.replaceChildren();
         for (const k of found.filter(k => k.trustBoundary === 'local_host_python')) {
           const opt = document.createElement('option');
           opt.value = k.kernelId;
           opt.textContent = k.executablePath;
+          opt.title = k.executablePath;
           choices.append(opt);
         }
         status.textContent = choices.children.length ? '' : 'No local Python interpreter available.';
-      });
-      bar.append(choices);
+      }
+      action('Find kernels', discover, pop);
+      pop.append(choices);
       action('Start local Python', async () => {
         if (!choices.value) throw new Error('Find and select a local Python interpreter.');
         const env = await start(id, { kernelId: choices.value, trustBoundary: 'local_host_python',
           approveLocalHost: true, seed: 1729 }, tabSignal);
+        kernelTitle.textContent = 'Python ' + env.python_version;
+        kernelTitle.dataset.ready = 'true';
+        kernelMenu.open = false;
         status.textContent = 'Python ' + env.python_version + ' started.';
-      });
+      }, pop);
       action('Variables', async () => {
         const items = await variables(id, tabSignal);
         status.textContent = items.map(v => v.name + ' · ' + v.type_name + ' · ' + v.summary).join('\n') || 'No variables.';
       });
       action('Shut down kernel', async () => {
         await shutdown(id, tabSignal);
+        kernelTitle.textContent = 'Select kernel';
+        delete kernelTitle.dataset.ready;
         status.textContent = 'Kernel shut down.';
       });
       const datasetChoices = document.createElement('select');
@@ -12851,7 +13100,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }
         status.textContent = datasets.length ? '' : 'No registered datasets in this project.';
       });
-      bar.append(datasetChoices);
+      tools.append(datasetChoices);
       action('Attach dataset', async () => {
         const entry = datasets[datasetChoices.value];
         if (!entry) throw new Error('Find and select a registered dataset edition.');
@@ -12876,7 +13125,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         try { openTab(await importIpynb(file, undefined, tabSignal)); }
         catch (err) { if (active(tabSignal)) status.textContent = err?.message || String(err); }
       };
-      bar.append(picker);
+      tools.append(picker);
       action('Import .ipynb', () => picker.click());
       action('Export .ipynb', async () => {
         const file = await exportIpynb(id, tabSignal);
@@ -12886,8 +13135,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         link.href = url;
         try { link.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 0); }
       });
-      host.replaceChildren(bar, status, body);
+      bar.className = 'ac-kernel-tools';
+      bar.append(kernelMenu, more);
+      status.className = 'ac-kernel-status';
+      const heading = document.createElement('h1');
+      heading.className = 'ac-notebook-heading';
+      heading.textContent = context.tab?.title || resource.title || 'Notebook';
+      host.replaceChildren(bar, status, heading, body);
       const surface = window.AthenaNotebookSurface.mount(body, { ...context, getProjectId, resource: { ...edition, kernel } });
+      const toolbar = body.querySelector('.ac-cell-toolbar');
+      if (toolbar) bar.prepend(toolbar);
+      const historyTools = body.querySelector('.ac-notebook-history');
+      if (historyTools) tools.append(historyTools);
+      toolsTitle.setAttribute('aria-label', 'Notebook tools');
       return { ...surface, destroy() { surface.destroy(); host.replaceChildren(); } };
     }
     return Object.freeze({ create, open, list, importIpynb, exportIpynb, openTab, mount,
@@ -14517,20 +14777,6 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }
         return ctx.setSelection(s);
       } });
-      // The native cell renderer places output nodes after its cell button and source.
-      node.addEventListener('click', event => {
-        const cell = event.target.closest('[data-cell-id]');
-        if (!cell) return;
-        const outputs = [...cell.children].slice(2);
-        const index = outputs.findIndex(child => child.contains(event.target));
-        if (index < 0) return;
-        const history = node.querySelector('select');
-        const version = Number(history.value) || r.document.version;
-        const edition = [r.document, ...r.document.history].find(v => v.version === version);
-        const item = edition?.cells.find(c => c.cell_id === cell.dataset.cellId);
-        if (item?.outputs[index]) ctx.setSelection(selection(r.artifactRef, 'engineering_artifact', {}, 'notebook_output',
-          JSON.stringify([r.notebookRef.notebookId, version, item.cell_id, item.cell_version, index])));
-      }, { signal: ctx.signal });
       return handle;
     }
 
@@ -14614,6 +14860,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     function open(r, options) {
       ensure();
       add(r);
+      services.selectWorkspace?.();
       return shell.openTab(r, options);
     }
     function setDirty(id, value) {
@@ -14656,15 +14903,29 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (projectInfo.description) overview.append(element('p', projectInfo.description));
       overview.append(element('p', 'Storage location · ' + (snapshot.managedStoragePath || 'Athena local project library')), back);
       find('workspace-center').append(overview);
+      const explorer = find('project-explorer');
+      const caption = element('header', 'Explorer');
+      caption.className = 'ac-context-title';
+      explorer.prepend(caption);
+      function context(name, label) {
+        services.selectWorkspace?.();
+        overview.hidden = true;
+        find('split-panes').hidden = false;
+        explorer.dataset.context = name;
+        shell.refreshTree();
+        caption.textContent = label;
+        shell.setPanel('explorer', {collapsed:false});
+        for (const b of rail.querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.athenaActivity || b.dataset.athenaAction) === name));
+      }
       const routes = [
-        ['home', 'Home', 'house', () => { find('split-panes').hidden = true; overview.hidden = false; title.focus(); }],
+        ['home', 'Home', 'house', () => { context('home', 'Project'); find('split-panes').hidden = true; overview.hidden = false; title.focus(); }],
         ['projects', 'Projects', 'folder', () => {
-          shell.setPanel('explorer', { collapsed: false });
+          context('projects','Explorer');
           root.querySelector('[aria-label="Switch project"]')?.focus();
         }],
         ['search', 'Search', 'search', services.openSearch],
-        ['agents', 'Research agents', 'users', services.openAgents],
-        ['devices', 'Devices', 'monitor', () => reveal('devices')],
+        ['agents', 'Research agents', 'users', () => { context('agents','Research team'); if (!services.mountTeam) services.openAgents(); }],
+        ['devices', 'Devices', 'monitor', () => { context('devices','Compute devices'); reveal('devices'); }],
         ['settings', 'Settings', 'settings', services.openSettings]
       ];
       for (const [key, title, icon, run] of routes) {
@@ -14695,8 +14956,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         const icon = element('i');
         icon.dataset.lucide = control.dataset.railIcon || glyphs[activity];
         icon.setAttribute('aria-hidden', 'true');
-        control.replaceChildren(icon, element('span', label));
+        control.replaceChildren(icon);
         if (activity) control.addEventListener('click', () => {
+          context(activity, label);
           overview.hidden = true;
           find('split-panes').hidden = false;
           shell.setPanel('explorer', { collapsed: false });
@@ -14705,6 +14967,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           if (activity === 'Literature') reveal('literature');
         });
       }
+      if (services.mountTeam) {
+        const team = element('div'); team.className = 'ac-context-team';
+        explorer.append(team);
+        services.mountTeam(team, signal);
+      }
+      explorer.dataset.context = 'projects';
+      shell.refreshTree();
+      for (const b of rail.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.athenaAction === 'projects'));
+      explorer.prepend(caption);
       services.refreshIcons?.();
     }
     const meta = element('output');
@@ -14740,19 +15011,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }));
       });
     }
-    const order = element('div');
-    order.setAttribute('aria-label', 'Tab order');
-    for (const [delta, label] of [[-1, 'Move tab earlier'], [1, 'Move tab later']]) {
-      order.append(button(delta < 0 ? 'tab-earlier' : 'tab-later', label, () => {
-        ensure();
-        const l = layout(), g = l.groups[l.activeGroup];
-        const to = g.tabIds.indexOf(g.activeTabId) + delta;
-        if (to >= 0 && to < g.tabIds.length) reorder(g.activeTabId, to);
-      }));
-    }
-    find('workspace-toolbar').after(order);
     paintJobs();
     navigate(find('project-explorer'));
+    const explorerTitle = root.querySelector('.ac-context-title');
+    if (explorerTitle) explorerTitle.parentNode.prepend(explorerTitle);
     const api = {
       projectId, signal, getLayout: layout, whenReady: shell.whenReady, getSelection: shell.getSelection,
       listResources: () => [...resources.values()].map(r => ({ projectId, kind: r.product || r.kind,
@@ -14831,7 +15093,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       function section(parent, label) {
         const details = element('details');
         const body = element('div');
-        details.dataset.workspaceTools = ({'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins', 'Literature evidence': 'literature'})[label] || '';
+        details.dataset.workspaceTools = ({'Notebooks': 'notebooks', 'Compute settings':'devices', 'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins', 'Literature evidence': 'literature'})[label] || '';
         details.append(element('summary', label), body);
         parent.append(details);
         return body;
@@ -16607,6 +16869,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const chatButton = button('Conversation');
   workButton.hidden = chatButton.hidden = true;
   q('.ac-header-title').after(workButton, chatButton);
+  const breadcrumb = node('span', 'Athena', 'ac-workspace-breadcrumb');
+  q('.ac-header-title').append(breadcrumb);
+  const brand = node('strong', 'Athena', 'ac-workspace-brand');
+  q('.ac-header-title').prepend(brand);
+  const stage = q('.ac-stage');
   let workspaceBridge, workspaceKey;
   const workspaceChats = new Set();
   const workspaceStateNotice = node('output');
@@ -16622,7 +16889,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     workArea.inert = changingWorkspace || Boolean(closingWorkspace);
   }
   function showWorkArea(show) {
-    workArea.hidden = !show;
+    const center = workArea.querySelector('[data-athena-slot="workspace-center"]');
+    const integrated = Boolean(center && snapshot?.selectedProjectId);
+    if (integrated && chatLayout.parentNode !== center) center.append(chatLayout);
+    root.dataset.desktopView = show ? 'workspace' : 'conversation';
+    root.dataset.unified = String(integrated || show);
+    workArea.hidden = !show && !integrated;
     chatLayout.hidden = show;
     workButton.setAttribute('aria-pressed', String(show));
     chatButton.setAttribute('aria-pressed', String(!show));
@@ -16647,6 +16919,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (workspaceKey === key) return;
     const first = !workspaceKey;
     workspaceKey = key;
+    if (workArea.contains(chatLayout)) stage.append(chatLayout);
     workspaceBridge?.destroy();
     workspaceBridge = null;
     workspaceStateNotice.hidden = true;
@@ -16659,6 +16932,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const bridge = window.AthenaNativeWorkspaceBridge.mount(host, {
       snapshot: value, invoke, invokeNative: tauri.core.invoke, invokeBlob: tauri.core.invoke,
       navigate: navigateWorkspace, workspaceState,
+      mountTeam(target, signal) {
+        const teamNode = q('#ac-sidebar-team');
+        const messages = q('.ac-primary-nav');
+        const original = [[teamNode, teamNode.parentNode, teamNode.nextSibling], [messages,messages.parentNode,messages.nextSibling]];
+        target.append(teamNode, messages);
+        signal.addEventListener('abort', () => {
+          for (const [child,parent,next] of original) parent.insertBefore(child,next?.parentNode === parent ? next : null);
+        }, {once:true});
+      },
+      selectWorkspace: () => showWorkArea(true),
       openLibrary: () => openSettings('files'),
       openModels: () => openSettings('models'),
       openSearch: () => palette?.open(document.activeElement),
@@ -16731,7 +17014,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
     });
     workspaceBridge = bridge;
-    bridge.ready.then(() => host.removeAttribute('aria-busy')).catch(err => {
+    bridge.ready.then(() => {
+      if (bridge !== workspaceBridge) return;
+      host.removeAttribute('aria-busy');
+      showWorkArea(workButton.getAttribute('aria-pressed') !== 'false');
+    }).catch(err => {
       host.removeAttribute('aria-busy');
       if (bridge !== workspaceBridge) return;
       const message = node('output', failure(err));
@@ -16842,7 +17129,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
 
   function syncOverlay() {
-    const drawer = leftOpen && root.clientWidth <= 600;
+    const drawer = root.dataset.unified !== 'true' && leftOpen && root.clientWidth <= 600;
     const inspectorOverlay = !panel.hidden && root.dataset.panelLayout === 'overlay';
     root.dataset.leftDrawer = String(drawer);
     sidebar.inert = !dialog.hidden || inspectorOverlay && !drawer;
@@ -16864,6 +17151,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
   function openPanel(tab = panelTab, from = document.activeElement) {
     if (from && !panel.contains(from) && root.clientWidth <= 600) toggleSidebar(false);
+    if (workArea.querySelector('[data-athena-slot="workspace-center"]')) showWorkArea(false);
     panelTab = tab;
     panel.hidden = false;
     root.dataset.panelOpen = 'true';

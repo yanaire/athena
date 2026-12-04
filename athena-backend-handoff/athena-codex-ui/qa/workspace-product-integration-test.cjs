@@ -390,7 +390,7 @@ test('Native Workspace queues private references and restores them in a new brid
   assert.throws(() => draft.oninput(), /closed/i);
   f.bridge.destroy();
   const g = await fixture(t, n);
-  assert.equal(g.p.getLayout().split, 'vertical');
+  assert.equal(g.p.getLayout().split, 'single');
   assert.equal(component(g.host, 'chat-dock').querySelector('textarea').value, 'Remember this');
   assert.equal(g.p.getLayout().tabs.length, 2);
   const catalog = n.projects.get('alpha');
@@ -468,6 +468,10 @@ const features = {
   async 'Workspace Tabs'(f) {
     const a = await f.open('manuscript'), b = await f.open('pdf');
     f.p.activateTab(a.dataset.athenaTabId);
+    const menu = f.host.querySelector('[popover]');
+    menu.matches = () => false;
+    menu.showPopover = menu.hidePopover = () => {};
+    action(f.host, 'tab-menu').click();
     action(f.host, 'tab-later').click();
     assert.deepEqual(json(f.p.getLayout().groups.primary.tabIds), [b.dataset.athenaTabId, a.dataset.athenaTabId]);
     assert.equal(f.p.openTab(f.resource('manuscript')), a.dataset.athenaTabId);
