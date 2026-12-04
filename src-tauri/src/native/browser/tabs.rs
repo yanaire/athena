@@ -1,6 +1,6 @@
 //! Trusted browser controls and isolated HTTP(S) documents live in separate webviews.
 use super::{selected_project, EngineError, Result};
-use crate::native::{host, unavailable};
+use crate::native::{host, research_api::workflow, unavailable};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tauri::{
@@ -252,10 +252,41 @@ fn new_tab(app: &AppHandle, window: &Window, url: Option<Url>) -> Result<()> {
     select(app, &id)
 }
 
-pub(crate) async fn open(app: &AppHandle, project: &str, url: Url) -> Result<()> {
+pub(crate) struct Selection<'a> {
+    pub project: &'a str,
+    pub session: &'a str,
+    pub active: Option<&'a str>,
+}
+
+impl Selection<'_> {
+    fn matches(&self, tabs: &Tabs) -> bool {
+        let active = (self.project == tabs.project)
+            .then_some(tabs.active.as_deref())
+            .flatten();
+        self.active == active
+    }
+
+    fn check(&self, app: &AppHandle, tabs: &Tabs) -> Result<()> {
+        workflow::require_selection(&host(app)?.store, self.project, self.session)?;
+        if !self.matches(tabs) {
+            return Err(failure("The browser selection changed before dispatch."));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) async fn open(
+    app: &AppHandle,
+    project: &str,
+    url: Url,
+    expected: Option<Selection<'_>>,
+) -> Result<()> {
     let browser = app.state::<Browser>();
     let _command = browser.commands.lock().await;
     selected_project(&host(app)?.store, project)?;
+    if let Some(expected) = expected {
+        expected.check(app, &browser.tabs.lock().unwrap())?;
+    }
     let window = ensure_window(app)?;
     let previous = {
         let mut state = browser.tabs.lock().unwrap();
@@ -324,17 +355,14 @@ pub(crate) async fn native_browser_control(
 
 pub(crate) async fn control(
     app: &AppHandle,
-    expected: Option<(&str, Option<&str>)>,
+    expected: Option<Selection<'_>>,
     action: Action,
 ) -> Result<Tabs> {
     let browser = app.state::<Browser>();
     let _command = browser.commands.lock().await;
     let before = browser.tabs.lock().unwrap().clone();
-    if let Some((project, active)) = expected {
-        selected_project(&host(app)?.store, project)?;
-        if before.project != project || before.active.as_deref() != active {
-            return Err(failure("The browser selection changed before dispatch."));
-        }
+    if let Some(expected) = expected {
+        expected.check(app, &before)?;
     }
     let window = app.get_window(WINDOW).ok_or_else(unavailable)?;
     if !matches!(action, Action::Conversation | Action::Close { .. }) && !before.project.is_empty()
@@ -395,6 +423,30 @@ pub(crate) async fn control(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_open_approval_expires_when_the_active_tab_changes() {
+        let expected = Selection {
+            project: "study",
+            session: "work",
+            active: None,
+        };
+        let mut tabs = Tabs {
+            project: "older".into(),
+            active: Some("other-tab".into()),
+            ..Default::default()
+        };
+        assert!(expected.matches(&tabs));
+        tabs.project = "study".into();
+        assert!(!expected.matches(&tabs));
+        let pinned = Selection {
+            active: Some("other-tab"),
+            ..expected
+        };
+        assert!(pinned.matches(&tabs));
+        tabs.active = Some("new-tab".into());
+        assert!(!pinned.matches(&tabs));
+    }
+
     #[test]
     fn addresses_accept_normal_pages_and_exclude_native_origins() {
         assert_eq!(

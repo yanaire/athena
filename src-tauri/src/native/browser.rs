@@ -318,7 +318,7 @@ pub(crate) async fn native_browser_open(
         });
     let approved = receiver.await.map_err(|_| unavailable())?;
     if approved {
-        tabs::open(&app, &project_id, tabs::address(&address)?).await?;
+        tabs::open(&app, &project_id, tabs::address(&address)?, None).await?;
     }
     Ok(approved)
 }
