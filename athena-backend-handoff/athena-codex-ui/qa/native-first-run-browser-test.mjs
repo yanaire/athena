@@ -126,15 +126,12 @@ try {
     await fixture.page.close();
   }
   const sidebar = await launch({ notebooks: true });
-  await sidebar.page.getByRole('button', { name: 'Add project' }).click();
-  const projectDialog = sidebar.page.getByRole('dialog', { name: 'New project' });
-  assert.equal(await projectDialog.evaluate(node => node.matches(':modal')), true);
-  await projectDialog.getByLabel('Project name', { exact: true }).fill('Sidebar lab');
-  await projectDialog.getByText('Project options', { exact: true }).click();
-  await projectDialog.getByLabel('Research description (optional)').fill('Sidebar description');
-  await projectDialog.getByLabel('Project template').selectOption('research');
-  await projectDialog.getByRole('button', { name: 'Create', exact: true }).click();
-  await projectDialog.waitFor({ state: 'hidden' });
+  await sidebar.page.getByLabel('New project name').fill('Sidebar lab');
+  await sidebar.page.getByText('Project options', { exact: true }).click();
+  await sidebar.page.getByLabel('Research description (optional)').fill('Sidebar description');
+  await sidebar.page.getByLabel('Project template').selectOption('research');
+  await sidebar.page.getByRole('button', { name: 'Create project', exact: true }).click();
+  await sidebar.page.locator('#athena-codex[data-desktop-view="workspace"]').waitFor();
   assert.deepEqual(sidebar.calls.find(([cmd]) => cmd === 'native_create_project')[1],
     { name: 'Sidebar lab', description: 'Sidebar description', template: 'research' });
   await sidebar.page.getByRole('button', { name: 'Datasets', exact: true }).click();
@@ -142,6 +139,7 @@ try {
   assert.equal(await sidebar.page.getByText('123e4567-e89b-12d3-a456-426614174000', { exact: true }).count(), 0);
   await sidebar.page.getByRole('button', { name: 'Plugins', exact: true }).click();
   await sidebar.page.getByText('Plugin execution is unavailable in this desktop runtime.').waitFor({ state: 'attached' });
+  await sidebar.page.getByRole('button', { name: 'Research agents', exact: true }).click();
   await sidebar.page.getByRole('button', { name: 'New conversation', exact: true }).click();
   const conversation = sidebar.page.getByRole('dialog', { name: 'New conversation' });
   const conversationName = conversation.getByLabel('Conversation name');
@@ -158,6 +156,7 @@ try {
   await conversation.waitFor({ state: 'hidden' });
   assert.deepEqual(sidebar.calls.find(([cmd]) => cmd === 'native_create_session')[1],
     { projectId: 'created', name: 'Keyboard conversation' });
+  await sidebar.page.getByRole('button', { name: 'Research agents', exact: true }).click();
   const newConversation = sidebar.page.getByRole('button', { name: 'New conversation', exact: true });
   await newConversation.click();
   await conversation.waitFor();

@@ -231,6 +231,7 @@ html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native
 #athena-codex .ac-explorer-projects select { width:100%; }
 #athena-codex [data-athena-component=resource-list] { list-style:none; margin:0; padding-left:8px; border-left:1px solid var(--ux-border); }
 #athena-codex [data-athena-component=resource-item] button { width:100%; justify-content:start; overflow:hidden; }
+#athena-codex [data-athena-action=open-resource][aria-current=page] { background:var(--ux-selection); }
 #athena-codex [data-athena-component=tree-label] { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #athena-codex [data-athena-component=empty-explorer] { padding:5px 8px; color:var(--ux-muted); font-size:12px; }
 #athena-codex [data-athena-slot=workspace-center] { position:relative; overflow:hidden; }
@@ -302,3 +303,6 @@ html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native
   #athena-codex .ac-kernel-tools { flex-wrap:wrap; padding:2px 8px; }
 }
 @media(prefers-reduced-motion:reduce) { #athena-codex .ac-product-workspace * { scroll-behavior:auto; transition-duration:0s; } }
+#athena-codex [data-context=Conversations] .ac-context-team { display:block; }
+#athena-codex [data-context=Conversations] .ac-context-team #ac-sidebar-team,
+#athena-codex [data-context=Conversations] .ac-primary-nav button:not([data-action=new-research]) { display:none; }

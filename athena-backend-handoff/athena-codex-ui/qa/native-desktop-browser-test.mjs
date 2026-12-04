@@ -1483,7 +1483,15 @@ try {
     }
   }
   await workspacePage.setViewportSize({width: 1280, height: 900});
-  await product.getByText('Notebooks', {exact: true}).click();
+  const wideInspectorVisible = await shellInspector.isVisible();
+  await workspacePage.setViewportSize({width: 1024, height: 684});
+  assert.equal(await shellInspector.isVisible(), false, 'narrow inspector starts closed');
+  await inspectorToggle.click();
+  assert.equal(await shellInspector.isVisible(), true, 'narrow inspector opens');
+  await workspacePage.setViewportSize({width: 1280, height: 900});
+  await workspacePage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await shellInspector.isVisible(), wideInspectorVisible, 'narrow overlay preserves wide inspector preference');
+  await product.getByText('Add notebook…', {exact: true}).click();
   await product.getByLabel('First notebook cell (Python)').fill('print(42)');
   await product.getByRole('button', {name: 'New notebook', exact: true}).click();
   await product.getByText('Notebook fixture is unavailable.', {exact: true}).waitFor();
@@ -1548,6 +1556,15 @@ try {
   assert.equal(selection.provenance.sourceId, 'rc-circuit-analyzer/results');
   assert.deepEqual(selection.range, [1,1]);
   await workspacePage.getByRole('button', {name:'Workspace',exact:true}).click();
+  await dockedChat.getByRole('button', {name: 'Split view', exact:true}).click();
+  await workspacePage.getByRole('button', {name: 'Split side by side'}).click();
+  const divider = dockedChat.getByRole('separator', {name: 'Resize split editors'});
+  assert.equal(await divider.getAttribute('aria-valuenow'), '50');
+  await divider.focus();
+  await divider.press('ArrowRight');
+  assert.equal(await divider.getAttribute('aria-valuenow'), '55');
+  await divider.press('Escape');
+  assert.equal(await divider.getAttribute('aria-valuenow'), '50');
   refuseWorkspaceSave = true;
   await dockedChat.getByRole('button', {name: 'Split view', exact:true}).click();
   await workspacePage.getByRole('button', {name: 'Split top and bottom'}).click();

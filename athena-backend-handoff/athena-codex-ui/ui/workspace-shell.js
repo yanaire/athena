@@ -186,6 +186,7 @@
     status.append(summary, toggles);
 
     let layout, catalog, drag, destroyed = false;
+    const menuLife = new AbortController();
     const views = new Map(), groups = {}, resizeHandles = {};
     const project = () => layout.workspace.projectId;
     const projectName = () => project() === options.projectId ? options.projectName || 'Project' : 'Project';
@@ -500,17 +501,33 @@
       layout.dockedChatId = id;
       layout.panels.inspector.dockGroup = 'chat';
       layout.panels.inspector.collapsed = false;
+      overlay.inspector = true;
       if (!currentId() && layout.groups.primary.activeTabId) layout.activeGroup = 'primary';
       commit();
     }
 
+    const compact = {
+      inspector:window.matchMedia?.('(max-width:1150px)'),
+      explorer:window.matchMedia?.('(max-width:760px)')
+    };
+    const overlay = {inspector:false, explorer:false};
+    function panelClosed(slot) {
+      return compact[slot]?.matches ? !overlay[slot] : layout.panels[slot].collapsed;
+    }
+    for (const media of Object.values(compact)) media?.addEventListener('change', () => {
+      overlay.inspector = overlay.explorer = false;
+      renderPanels();
+    }, {signal:menuLife.signal});
     function setPanel(slot, patch) {
       ensureLive();
       requireThat(Object.hasOwn(panels, slot) && fields(patch, ['sizeRatio', 'collapsed']) &&
         (patch.collapsed === undefined || typeof patch.collapsed === 'boolean') &&
         (patch.sizeRatio === undefined || Number.isFinite(patch.sizeRatio)), 'Invalid panel settings.');
       const p = layout.panels[slot];
-      if (patch.collapsed !== undefined) p.collapsed = patch.collapsed;
+      if (patch.collapsed !== undefined) {
+        if (compact[slot]?.matches) overlay[slot] = !patch.collapsed;
+        else p.collapsed = patch.collapsed;
+      }
       if (patch.sizeRatio !== undefined) p.sizeRatio = Math.min(0.9, Math.max(0.1, patch.sizeRatio));
       renderPanels();
       persist();
@@ -520,6 +537,7 @@
       requireThat(Object.hasOwn(activities, activity), 'Unknown explorer context.');
       layout.activity = activity;
       layout.panels.explorer.collapsed = false;
+      overlay.explorer = true;
       commit();
     }
     function setResources(id, entries) {
@@ -551,7 +569,6 @@
     // One native popover serves the toolbar and every tab's keyboard/context menu.
     const menu = element('div', 'editor-menu');
     menu.setAttribute('popover', 'manual');
-    const menuLife = new AbortController();
     document.addEventListener('pointerdown', event => {
       if (!menu.contains(event.target) && menu.matches(':popover-open')) menu.hidePopover();
     }, {capture:true, signal:menuLife.signal});
@@ -597,6 +614,7 @@
       }));
     }), 'columns-2', 'Split view');
     const more = glyph(button('tab-menu', '', () => showTabMenu(currentId(), more)), 'ellipsis', 'Tab actions');
+    for (const trigger of [splitButton,more]) trigger.setAttribute('aria-haspopup','true');
     toolbar.append(splitButton, more);
 
     for (const group of groupIds) {
@@ -634,8 +652,43 @@
       groups[group] = { pane, tabs, body, empty };
     }
 
+    const divider = element('div','editor-divider');
+    divider.tabIndex = 0;
+    divider.setAttribute('role','separator');
+    divider.setAttribute('aria-label','Resize split editors');
+    divider.setAttribute('aria-valuemin','20');
+    divider.setAttribute('aria-valuemax','80');
+    panes.insertBefore(divider, groups.secondary.pane);
+    function splitRatio(value) {
+      const ratio = Math.round(Math.max(20, Math.min(80, value)));
+      panes.style.setProperty('--editor-first', ratio + 'fr');
+      panes.style.setProperty('--editor-second', (100 - ratio) + 'fr');
+      divider.setAttribute('aria-valuenow', String(ratio));
+    }
+    splitRatio(50);
+    divider.onkeydown = event => {
+      const vertical = layout.split === 'vertical';
+      const delta = vertical ? {ArrowUp:-5, ArrowDown:5} : {ArrowLeft:-5, ArrowRight:5};
+      if (event.key === 'Escape') splitRatio(50);
+      else if (delta[event.key]) splitRatio(Number(divider.getAttribute('aria-valuenow')) + delta[event.key]);
+      else return;
+      event.preventDefault();
+    };
+    divider.onpointerdown = event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      divider.setPointerCapture(event.pointerId);
+    };
+    divider.onpointermove = event => {
+      if (!divider.hasPointerCapture(event.pointerId)) return;
+      const rect = panes.getBoundingClientRect();
+      const value = layout.split === 'vertical' ? (event.clientY - rect.top)/rect.height : (event.clientX - rect.left)/rect.width;
+      splitRatio(100 * value);
+    };
+    divider.ondblclick = () => splitRatio(50);
+
     function renderPanels() {
-      const fraction = slot => layout.panels[slot].collapsed ? 0 : layout.panels[slot].sizeRatio;
+      const fraction = slot => panelClosed(slot) ? 0 : layout.panels[slot].sizeRatio;
       const left = fraction('explorer'), right = fraction('inspector'), bottom = fraction('execution');
       root.style.setProperty('--explorer-width', left ? 'clamp(180px, ' + Math.round(left * 1200) + 'px, 440px)' : '0px');
       root.style.setProperty('--inspector-width', right ? 'clamp(260px, ' + Math.round(right * 1333) + 'px, 460px)' : '0px');
@@ -646,17 +699,17 @@
       }
       for (const [slot, panelId] of Object.entries(panels)) {
         const p = layout.panels[slot], node = regions[panelId];
-        node.hidden = p.collapsed;
-        node.dataset.athenaCollapsed = String(p.collapsed);
+        node.hidden = panelClosed(slot);
+        node.dataset.athenaCollapsed = String(node.hidden);
         node.dataset.athenaSizeRatio = String(p.sizeRatio);
         resizeHandles[slot].setAttribute('aria-valuenow', String(Math.round(p.sizeRatio * 100)));
-        toggles.querySelector('[data-athena-panel="' + slot + '"]').setAttribute('aria-expanded', String(!p.collapsed));
+        toggles.querySelector('[data-athena-panel="' + slot + '"]').setAttribute('aria-expanded', String(!node.hidden));
       }
     }
 
     for (const [slot, regionId] of Object.entries(panels)) {
       const toggle = button('toggle-panel', slot[0].toUpperCase() + slot.slice(1), () => {
-        setPanel(slot, { collapsed: !layout.panels[slot].collapsed });
+        setPanel(slot, { collapsed: !panelClosed(slot) });
       });
       toggle.dataset.athenaPanel = slot;
       glyph(toggle, {explorer:'panel-left',inspector:'panel-right',execution:'panel-bottom'}[slot], toggle.textContent);
@@ -754,6 +807,8 @@
       for (const resource of catalog.values()) {
         if (!all && !activities[layout.activity].includes(resource.kind)) continue;
         const row = element('li', 'resource-item'), open = button('open-resource', resource.title, () => openTab(resource));
+        const active = tab(currentId());
+        if (active && identity(active) === identity(resource)) open.setAttribute('aria-current','page');
         open.dataset.athenaKind = resource.kind;
         open.dataset.athenaResourceRef = resource.resourceRef;
         const mark = resource.resourceRef.startsWith('notebook/') ? 'notebook-pen' :
@@ -840,6 +895,8 @@
     function render() {
       root.dataset.athenaProjectId = project();
       root.dataset.athenaSplit = layout.split;
+      divider.hidden = layout.split === 'single';
+      divider.setAttribute('aria-orientation', layout.split === 'vertical' ? 'horizontal' : 'vertical');
       root.dataset.athenaChatDocked = String(layout.dockedChatId !== null);
       for (const b of activityBar.querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.athenaActivity || b.dataset.athenaAction) === (explorer.dataset.context || layout.activity)));
       more.disabled = !currentId();
@@ -875,6 +932,7 @@
       const next = catalogFor(id, entries);
       if (layout) persist();
       drag = null;
+      overlay.inspector = overlay.explorer = false;
       for (const v of [...views.values()]) retire(v);
       layout = restore(id);
       catalog = next;

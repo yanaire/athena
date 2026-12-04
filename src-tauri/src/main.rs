@@ -2,7 +2,7 @@
 
 mod native;
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::{
     env,
     path::PathBuf,
@@ -91,17 +91,22 @@ fn startup_native(app: &tauri::App) -> Result<()> {
     ));
     app.manage(Arc::clone(&host));
     let viewport = qa_viewport().unwrap_or((1340, 900));
-    WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
-        .title("Athena")
-        .inner_size(f64::from(viewport.0), f64::from(viewport.1))
-        .min_inner_size(680.0, 480.0)
-        .incognito(true)
-        .disable_drag_drop_handler()
-        .devtools(false)
-        .center()
-        .on_navigation(|url| is_local_app_asset(url) && url.path() == "/native.html")
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()?;
+    let window =
+        WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
+            .title("Athena")
+            .inner_size(f64::from(viewport.0), f64::from(viewport.1))
+            .min_inner_size(680.0, 480.0)
+            .incognito(true)
+            .disable_drag_drop_handler()
+            .devtools(false)
+            .center()
+            .on_navigation(|url| is_local_app_asset(url) && url.path() == "/native.html")
+            .on_new_window(|_, _| NewWindowResponse::Deny)
+            .build()?;
+    if qa_viewport().is_some() {
+        // AppKit constrains the initial frame to the display, even for an isolated QA window.
+        window.set_size(tauri::LogicalSize::new(viewport.0, viewport.1))?;
+    }
     host.start_scheduler(app.handle().clone());
     Ok(())
 }
@@ -200,8 +205,10 @@ fn main() -> Result<()> {
     if qa_viewport().is_some() {
         use sha2::{Digest, Sha256};
         // A temporary QA library must never activate the user's running app.
-        let path = PathBuf::from(env::var_os("ATHENA_NATIVE_DATA_DIR").unwrap_or_default())
-            .canonicalize()?;
+        let path = PathBuf::from(
+            env::var_os("ATHENA_NATIVE_DATA_DIR").context("Missing temporary QA library")?,
+        )
+        .canonicalize()?;
         ensure!(
             path.starts_with(env::temp_dir().canonicalize()?) && path.is_dir(),
             "QA window requires an isolated temporary library"

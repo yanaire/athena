@@ -157,7 +157,7 @@ const home = await mkdtemp(join(await realpath(tmpdir()), 'athena-installed-smok
 try {
   await mkdir(join(home, 'Downloads'));
   const nativeData = join(home, 'native workspace');
-  await mkdir(nativeData);
+  if (macOS) await mkdir(nativeData, {mode:0o700});
   await runNativeRestartPair((launch, endpoint, witness) =>
     verifyNativeLaunch(home, nativeData, launch, endpoint, witness));
   console.log(`Installed native WebView negotiated its Rust host, queried a loopback catalog, reopened its private SQLite database and quit cleanly twice (${platform} ${arch}).`);

@@ -658,13 +658,13 @@
         try { nativeNotebooks.openTab(await nativeNotebooks.importIpynb(input.files[0])); }
         catch (err) { if (!signal.aborted) status.textContent = err.message || String(err); }
       };
-      const books = section(explorer, 'Notebooks');
+      const books = section(explorer, 'Add notebook…');
       books.append(source, create, input);
       explorer.append(status);
       function section(parent, label) {
         const details = element('details');
         const body = element('div');
-        details.dataset.workspaceTools = ({'Notebooks': 'notebooks', 'Compute settings':'devices', 'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins', 'Literature evidence': 'literature'})[label] || '';
+        details.dataset.workspaceTools = ({'Add notebook…': 'notebooks', 'Compute settings':'devices', 'Compute devices': 'devices', 'Engineering tools': 'engineering', 'Plugins': 'plugins', 'Literature evidence': 'literature'})[label] || '';
         details.append(element('summary', label), body);
         parent.append(details);
         return body;

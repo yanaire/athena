@@ -7687,6 +7687,12 @@ html[data-athena-theme="dark"] body {
 [data-athena-component="resize-handle"]:focus-visible { outline: 2px solid var(--ac-accent); outline-offset: -2px; }
 [data-athena-component="workspace-shell"] [data-athena-component][hidden] { display: none; }
 
+[data-athena-split="horizontal"] [data-athena-component="split-panes"] { grid-template-columns:minmax(0,var(--editor-first)) 5px minmax(0,var(--editor-second)); }
+[data-athena-component="workspace-shell"][data-athena-split="vertical"] [data-athena-component="split-panes"] { grid-template-rows:minmax(0,var(--editor-first)) 5px minmax(0,var(--editor-second)); }
+[data-athena-component="editor-divider"] { background:var(--ac-line); touch-action:none; cursor:col-resize; }
+[data-athena-component="editor-divider"][aria-orientation="horizontal"] { cursor:row-resize; }
+[data-athena-component="editor-divider"]:is(:focus-visible,:hover) { background:var(--ac-accent); }
+
 /* Native mode mounts only the live research workspace. */
 #athena-codex[data-native-desktop] .ac-research-panel { grid-template-rows: auto minmax(0, 1fr); }
 #athena-codex[data-native-desktop] .ac-panel-heading { flex-wrap: wrap; }
@@ -7920,6 +7926,7 @@ html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native
 #athena-codex .ac-explorer-projects select { width:100%; }
 #athena-codex [data-athena-component=resource-list] { list-style:none; margin:0; padding-left:8px; border-left:1px solid var(--ux-border); }
 #athena-codex [data-athena-component=resource-item] button { width:100%; justify-content:start; overflow:hidden; }
+#athena-codex [data-athena-action=open-resource][aria-current=page] { background:var(--ux-selection); }
 #athena-codex [data-athena-component=tree-label] { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #athena-codex [data-athena-component=empty-explorer] { padding:5px 8px; color:var(--ux-muted); font-size:12px; }
 #athena-codex [data-athena-slot=workspace-center] { position:relative; overflow:hidden; }
@@ -7991,3 +7998,6 @@ html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native
   #athena-codex .ac-kernel-tools { flex-wrap:wrap; padding:2px 8px; }
 }
 @media(prefers-reduced-motion:reduce) { #athena-codex .ac-product-workspace * { scroll-behavior:auto; transition-duration:0s; } }
+#athena-codex [data-context=Conversations] .ac-context-team { display:block; }
+#athena-codex [data-context=Conversations] .ac-context-team #ac-sidebar-team,
+#athena-codex [data-context=Conversations] .ac-primary-nav button:not([data-action=new-research]) { display:none; }
