@@ -2216,7 +2216,7 @@
       const duration = ref.bytes / (4 * ref.signal.channels.length) / ref.signal.samplingHz;
       if (!rms.rangeValid(match?.range) || match.range[1] > duration ||
           (match.channel && !ref.signal.channels.includes(match.channel))) {
-        signalDraft.askComparison(/[가-힣]/.test(value) ? '비교할 구간의 시작과 끝을 초 단위로 입력해 주세요.' :
+        signalDraft.askComparison(/[\uAC00-\uD7A3]/.test(value) ? '비교할 구간의 시작과 끝을 초 단위로 입력해 주세요.' :
           'Enter the start and end of the comparison interval in seconds.');
         return;
       }
