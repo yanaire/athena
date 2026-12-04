@@ -194,7 +194,11 @@ impl Tool for RegisteredTool {
                     scope.store.prepare_model_http_mcp_call(
                         scope.project,
                         &call_id,
-                        (scope.session, scope.run),
+                        (
+                            scope.session,
+                            scope.run,
+                            self.approve.requires_foreground_selection(),
+                        ),
                         &registration,
                         &self.name,
                         arguments.clone(),

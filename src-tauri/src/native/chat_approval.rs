@@ -7,6 +7,10 @@ use tauri::AppHandle;
 
 pub(super) struct DesktopApproval(pub AppHandle);
 impl ApprovalBroker for DesktopApproval {
+    fn requires_foreground_selection(&self) -> bool {
+        true
+    }
+
     fn decide<'a>(&'a self, request: &'a ApprovalRequest) -> ApprovalFuture<'a> {
         Box::pin(async move {
             let owner = host(&self.0)?;

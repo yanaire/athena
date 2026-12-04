@@ -263,7 +263,7 @@ async fn run_team_plan(
         provider,
         input,
         &Limits {
-            max_rounds: 2 + tools.len(),
+            max_rounds: 2 + chat_tools::max_tool_rounds(tools),
             max_output_bytes: 64 * 1024,
             max_context_bytes: athena_core::TEAM_CHIEF_CONTEXT_BYTES,
             timeout: limits.timeout,

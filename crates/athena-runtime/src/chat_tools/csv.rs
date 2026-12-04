@@ -67,7 +67,7 @@ impl Tool for Csv {
                 "Analyze the attached CSV in this conversation?\n\nFile: {} (edition {}, {} bytes)\nSHA-256: {}\nColumn: {}\n\nAthena will calculate the statistics locally and save a JSON result in this project.",
                 source.name, source.version, source.size, source.sha256, column,
             )).await?;
-            scope.check_active()?;
+            scope.check_approval_scope(self.approve.as_ref())?;
             let (verified, bytes) =
                 scope
                     .store

@@ -16,6 +16,18 @@ use tokio::time::Instant;
 pub trait Tool: Send + Sync {
     fn definition(&self) -> ToolDefinition;
     fn call<'a>(&'a self, arguments: &'a Value, scope: Scope<'a>) -> Call<'a>;
+
+    /// Side-effecting tools are single-use by default. Repeatable tools still run at most once per turn.
+    fn max_calls_per_run(&self) -> usize {
+        1
+    }
+}
+
+pub fn max_tool_rounds(tools: &[Box<dyn Tool>]) -> usize {
+    tools
+        .iter()
+        .map(|tool| tool.max_calls_per_run().clamp(1, 4))
+        .sum()
 }
 
 pub type Call<'a> = Pin<Box<dyn Future<Output = Result<Output, EngineError>> + Send + 'a>>;

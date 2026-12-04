@@ -28,9 +28,32 @@ pub type ApprovalFuture<'a> =
 
 pub trait ApprovalBroker: Send + Sync {
     fn decide<'a>(&'a self, request: &'a ApprovalRequest) -> ApprovalFuture<'a>;
+
+    /// Desktop grants cover the selected foreground conversation at dispatch time.
+    fn requires_foreground_selection(&self) -> bool {
+        false
+    }
 }
 
 impl Scope<'_> {
+    pub fn check_approval_scope(&self, broker: &dyn ApprovalBroker) -> Result<(), EngineError> {
+        self.check_active()?;
+        self.store
+            .require_writable_session(self.project, self.session)?;
+        if broker.requires_foreground_selection() {
+            let selection = self.store.selection()?;
+            if selection.selected_project_id.as_deref() != Some(self.project)
+                || selection.selected_session_id.as_deref() != Some(self.session)
+            {
+                return Err(EngineError::new(
+                    "research_selection_changed",
+                    "Select the research project and conversation first.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub async fn approve(
         &self,
         broker: &dyn ApprovalBroker,

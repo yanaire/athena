@@ -614,16 +614,20 @@ async fn execute(
         .filter(|_| limits.tools_enabled || team.is_some())
         .into_iter()
         .flat_map(|access| {
-            access
-                .tools
-                .iter()
-                .map(move |tool| (tool.definition(), tool.as_ref(), access))
+            access.tools.iter().map(move |tool| {
+                (
+                    tool.definition(),
+                    tool.as_ref(),
+                    access,
+                    tool.max_calls_per_run().clamp(1, 4),
+                )
+            })
         })
         .collect();
     let mut tool_names: HashSet<_> = tools.iter().map(|tool| tool.name.as_str()).collect();
     if available_chat_tools
         .iter()
-        .any(|(definition, _, _)| !tool_names.insert(&definition.name))
+        .any(|(definition, _, _, _)| !tool_names.insert(&definition.name))
     {
         return Err(EngineError::new(
             "invalid_tool_registration",
@@ -633,7 +637,7 @@ async fn execute(
     tools.extend(
         available_chat_tools
             .iter()
-            .map(|(definition, _, _)| definition.clone()),
+            .map(|(definition, _, _, _)| definition.clone()),
     );
     let mut artifacts = Vec::new();
     let mut request = ModelRequest {
@@ -709,7 +713,7 @@ async fn execute(
             limits.max_output_bytes,
             &request.tools,
         )?;
-        for (definition, _, _) in &available_chat_tools {
+        for (definition, _, _, _) in &available_chat_tools {
             if turn
                 .tool_calls
                 .iter()
@@ -719,7 +723,7 @@ async fn execute(
             {
                 return Err(EngineError::new(
                     "tool_limit",
-                    "A native chat tool can be called only once per run.",
+                    "A native chat tool can be called only once per turn.",
                 ));
             }
         }
@@ -756,7 +760,7 @@ async fn execute(
                 .transpose()?;
             let chat_index = available_chat_tools
                 .iter()
-                .position(|(definition, _, _)| definition.name == call.name);
+                .position(|(definition, _, _, _)| definition.name == call.name);
             let arguments = (jobs.is_none() && tool_access.is_none() && chat_index.is_none())
                 .then(|| stats::parse(call));
             let mut started = json!({"round":round,"id":call.id,"name":call.name});
@@ -783,10 +787,15 @@ async fn execute(
                 )
                 .await
             } else if let Some(index) = chat_index {
-                let (_, tool, access) = available_chat_tools.remove(index);
-                request
-                    .tools
-                    .retain(|definition| definition.name != call.name);
+                let (_, tool, access, remaining) = &mut available_chat_tools[index];
+                let (tool, access) = (*tool, *access);
+                *remaining -= 1;
+                if *remaining == 0 {
+                    available_chat_tools.remove(index);
+                    request
+                        .tools
+                        .retain(|definition| definition.name != call.name);
+                }
                 tool.call(
                     &call.arguments,
                     chat_tools::Scope {

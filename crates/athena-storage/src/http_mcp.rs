@@ -268,24 +268,18 @@ impl DesktopStore {
         )
     }
 
-    /// Persist a model-selected dispatch before the transport sends the request.
+    /// Persist the dispatch before the transport sends it. The producer identifies the
+    /// session, active run and whether it must remain selected in the desktop.
     pub fn prepare_model_http_mcp_call(
         &self,
         project: &str,
         id: &str,
-        producer: (&str, &str),
+        producer: (&str, &str, bool),
         registration: &McpRegistration,
         tool: &str,
         args: Value,
     ) -> Result<()> {
-        self.prepare_http_mcp_call_inner(
-            project,
-            id,
-            registration,
-            tool,
-            args,
-            Some((producer.0, producer.1, false)),
-        )
+        self.prepare_http_mcp_call_inner(project, id, registration, tool, args, Some(producer))
     }
 
     fn prepare_http_mcp_call_inner(

@@ -161,10 +161,7 @@ impl Tool for FreeCad {
                     scope.project, json!(model), policy,
                 ),
             ).await?;
-            scope.check_active()?;
-            scope
-                .store
-                .require_writable_session(scope.project, scope.session)?;
+            scope.check_approval_scope(self.approval.as_ref())?;
             let mut part = tokio::select! {
                 biased;
                 _ = tokio::time::sleep_until(scope.deadline) => return Err(EngineError::new("tool_timeout", "FreeCAD reached the run deadline.")),

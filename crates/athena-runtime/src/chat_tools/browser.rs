@@ -17,12 +17,13 @@ pub enum BrowserAction {
 
 pub trait BrowserPort: Send + Sync {
     /// Only opaque tab IDs and bounded, untrusted page titles may be returned.
-    fn tabs(&self, project: &str) -> Result<BrowserTabs, EngineError>;
+    fn tabs(&self, project: &str, session: &str) -> Result<BrowserTabs, EngineError>;
     fn validate_address(&self, address: &str) -> Result<(), EngineError>;
     /// Recheck project and the expected active tab when applying the approved action.
     fn apply<'a>(
         &'a self,
         project: &'a str,
+        session: &'a str,
         active: Option<&'a str>,
         action: BrowserAction,
     ) -> Pin<Box<dyn Future<Output = Result<(), EngineError>> + Send + 'a>>;
@@ -55,6 +56,10 @@ fn invalid() -> EngineError {
 }
 
 impl Tool for ReadPage {
+    fn max_calls_per_run(&self) -> usize {
+        4
+    }
+
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "current_browser_page".into(),
@@ -76,7 +81,7 @@ impl Tool for ReadPage {
             scope
                 .store
                 .require_writable_session(scope.project, scope.session)?;
-            let state = self.0.tabs(scope.project)?;
+            let state = self.0.tabs(scope.project, scope.session)?;
             let result = if args.list_tabs {
                 json!(state)
             } else {
@@ -101,6 +106,10 @@ impl Tool for ReadPage {
 }
 
 impl Tool for Navigate {
+    fn max_calls_per_run(&self) -> usize {
+        4
+    }
+
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "browser_navigate".into(),
@@ -117,7 +126,7 @@ impl Tool for Navigate {
             scope
                 .store
                 .require_writable_session(scope.project, scope.session)?;
-            let before = self.0.tabs(scope.project)?;
+            let before = self.0.tabs(scope.project, scope.session)?;
             match &action {
                 BrowserAction::Open { address } => self.0.validate_address(address)?,
                 BrowserAction::Select { id } | BrowserAction::Close { id }
@@ -142,11 +151,14 @@ impl Tool for Navigate {
                     format!("Allow this browser action in the selected project?\n\n{arguments}"),
                 )
                 .await?;
-            scope
-                .store
-                .require_writable_session(scope.project, scope.session)?;
+            scope.check_approval_scope(self.1.as_ref())?;
             self.0
-                .apply(scope.project, before.active.as_deref(), action)
+                .apply(
+                    scope.project,
+                    scope.session,
+                    before.active.as_deref(),
+                    action,
+                )
                 .await?;
             Ok(Output {
                 result: json!({"dispatched":true}),
@@ -164,13 +176,14 @@ mod tests {
         CancellationToken,
     };
     use athena_storage::DesktopStore;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::time::{Duration, Instant};
 
-    struct Host(AtomicBool);
+    struct Host(AtomicUsize);
     impl BrowserPort for Host {
-        fn tabs(&self, project: &str) -> Result<BrowserTabs, EngineError> {
+        fn tabs(&self, project: &str, session: &str) -> Result<BrowserTabs, EngineError> {
             assert_eq!(project, "study");
+            assert_eq!(session, "work");
             Ok(BrowserTabs {
                 active: Some("tab".into()),
                 tabs: vec![BrowserTab {
@@ -185,12 +198,14 @@ mod tests {
         fn apply<'a>(
             &'a self,
             _: &'a str,
+            session: &'a str,
             active: Option<&'a str>,
             action: BrowserAction,
         ) -> Pin<Box<dyn Future<Output = Result<(), EngineError>> + Send + 'a>> {
             assert_eq!(active, Some("tab"));
+            assert_eq!(session, "work");
             assert!(matches!(action, BrowserAction::Reload {}));
-            self.0.store(true, Ordering::SeqCst);
+            self.0.fetch_add(1, Ordering::SeqCst);
             Box::pin(std::future::ready(Ok(())))
         }
     }
@@ -210,7 +225,7 @@ mod tests {
         let store = DesktopStore::open(&dir.path().join("private/test.db"), None).unwrap();
         store.create_project("study", "Study").unwrap();
         store.create_session("study", "work", "Work").unwrap();
-        let port = Arc::new(Host(AtomicBool::new(false)));
+        let port = Arc::new(Host(AtomicUsize::new(0)));
         let cancel = CancellationToken::new();
         let scope = || Scope {
             store: &store,
@@ -246,12 +261,87 @@ mod tests {
                 .code,
             "approval_declined"
         );
-        assert!(!port.0.load(Ordering::SeqCst));
+        assert_eq!(port.0.load(Ordering::SeqCst), 0);
         let allowed = tools(port.clone(), Arc::new(Operator(Decision::Approve)));
         assert_eq!(
             allowed[1].call(&action, scope()).await.unwrap().result,
             json!({"dispatched":true})
         );
-        assert!(port.0.load(Ordering::SeqCst));
+        assert_eq!(port.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_model_can_navigate_and_read_repeatedly_until_each_browser_budget_is_used() {
+        use crate::{chat_tools::Access, run_project_with_tools, Limits, RunInput};
+        use athena_core::{ModelDelta, ModelRequest, Provider, ToolCall, TurnEnd, Usage};
+
+        struct Model(AtomicUsize);
+        #[async_trait::async_trait]
+        impl Provider for Model {
+            fn id(&self) -> &str {
+                "fixture"
+            }
+
+            async fn stream(
+                &self,
+                request: &ModelRequest,
+                emit: &mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+            ) -> Result<TurnEnd, EngineError> {
+                let round = self.0.fetch_add(1, Ordering::Relaxed);
+                let available = |tool: &str| request.tools.iter().any(|def| def.name == tool);
+                assert_eq!(available("browser_navigate"), round < 7);
+                assert_eq!(available("current_browser_page"), round < 8);
+                let tool_calls = if round < 8 {
+                    let (name, arguments) = if round.is_multiple_of(2) {
+                        ("browser_navigate", json!({"kind":"reload"}))
+                    } else {
+                        ("current_browser_page", json!({}))
+                    };
+                    vec![ToolCall {
+                        id: format!("call-{round}"),
+                        name: name.into(),
+                        arguments,
+                    }]
+                } else {
+                    emit(ModelDelta::Text("Browsed.".into()))?;
+                    Vec::new()
+                };
+                Ok(TurnEnd {
+                    tool_calls,
+                    usage: Usage::default(),
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = DesktopStore::open(&dir.path().join("private/test.db"), None).unwrap();
+        store.create_project("study", "Study").unwrap();
+        store.create_session("study", "work", "Work").unwrap();
+        let port = Arc::new(Host(AtomicUsize::new(0)));
+        let tools = tools(port.clone(), Arc::new(Operator(Decision::Approve)));
+        let model = Model(AtomicUsize::new(0));
+        run_project_with_tools(
+            Access {
+                store: &store,
+                project: "study",
+                tools: &tools,
+            },
+            &model,
+            RunInput {
+                session: "work",
+                run: "run",
+                model: "fixture",
+                prompt: "Navigate and inspect the page in multiple steps",
+            },
+            &Limits {
+                max_rounds: 9,
+                ..Limits::default()
+            },
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(model.0.load(Ordering::Relaxed), 9);
+        assert_eq!(port.0.load(Ordering::Relaxed), 4);
     }
 }

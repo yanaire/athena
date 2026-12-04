@@ -395,7 +395,7 @@ impl NativeHost {
             RunTarget::Chief { prompt }
         };
         let limits = Limits {
-            max_rounds: 4.max(chat_tools.len() + 1),
+            max_rounds: 4.max(chat_tools::max_tool_rounds(&chat_tools) + 1),
             max_context_bytes: 256 * 1024,
             max_output_bytes: 128 * 1024,
             timeout: Duration::from_secs(scope.timeout_seconds),

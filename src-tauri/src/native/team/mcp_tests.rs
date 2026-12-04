@@ -8,27 +8,46 @@ use athena_tooling::http_mcp::{self, HttpMcpConfig};
 use serde_json::{json, Value};
 use std::{io::Write, net::TcpListener, thread};
 
-struct Review(String);
+struct Review {
+    pin: String,
+    foreground: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scenario {
+    Completion,
+    CancelAfterDispatch,
+    SwitchDuringPreflight,
+}
 
 impl ApprovalBroker for Review {
+    fn requires_foreground_selection(&self) -> bool {
+        self.foreground
+    }
+
     fn decide<'a>(&'a self, request: &'a ApprovalRequest) -> ApprovalFuture<'a> {
         assert_eq!(request.project, "p");
         assert_eq!(request.session, "s");
         assert_eq!(request.arguments, json!({"value":19}));
         assert_eq!(request.subject["tool"], "double");
-        assert_eq!(request.subject["registrationSha256"], self.0);
+        assert_eq!(request.subject["registrationSha256"], self.pin);
         Box::pin(std::future::ready(Ok(Decision::Approve)))
     }
 }
 
 #[test]
 fn scoped_model_invokes_only_the_registered_mcp_tool() {
-    exercise_registered_tool(None, false);
+    exercise_registered_tool(None, Scenario::Completion);
 }
 
 #[test]
 fn cancellation_after_mcp_dispatch_persists_an_unknown_outcome() {
-    exercise_registered_tool(None, true);
+    exercise_registered_tool(None, Scenario::CancelAfterDispatch);
+}
+
+#[test]
+fn desktop_selection_switch_during_mcp_preflight_prevents_dispatch() {
+    exercise_registered_tool(None, Scenario::SwitchDuringPreflight);
 }
 
 #[test]
@@ -39,19 +58,23 @@ fn real_ollama_registered_mcp_chat() {
             std::env::var("ATHENA_LIVE_CSV_ENDPOINT").unwrap(),
             std::env::var("ATHENA_LIVE_CSV_MODEL").unwrap(),
         )),
-        false,
+        Scenario::Completion,
     );
 }
 
-fn exercise_registered_tool(real: Option<(String, String)>, cancel_after_dispatch: bool) {
+fn exercise_registered_tool(real: Option<(String, String)>, scenario: Scenario) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let fixture = real.is_none();
+    let switch = scenario == Scenario::SwitchDuringPreflight;
+    let cancel_after_dispatch = scenario == Scenario::CancelAfterDispatch;
     let (dispatched, received) = tokio::sync::oneshot::channel();
+    let mut dispatched = Some(dispatched);
     let (release, hold) = std::sync::mpsc::channel();
     let server = thread::spawn(move || {
         let mut calls = 0;
         let mut chats = 0;
+        let mut lists = 0;
         while calls < 1 || (fixture && chats < 2) {
             let (mut stream, route, bytes) = test_http::request_any(&listener);
             let body: Value = if bytes.is_empty() {
@@ -99,6 +122,11 @@ fn exercise_registered_tool(real: Option<(String, String)>, cancel_after_dispatc
                             continue;
                         }
                         "tools/list" => {
+                            lists += 1;
+                            if switch && lists == 2 {
+                                dispatched.take().unwrap().send(()).unwrap();
+                                hold.recv_timeout(Duration::from_secs(10)).unwrap();
+                            }
                             json!({"tools":[{"name":"double","inputSchema":{"type":"object","properties":{"value":{"type":"integer"}},"required":["value"],"additionalProperties":false}}]})
                         }
                         "tools/call" => {
@@ -108,7 +136,7 @@ fn exercise_registered_tool(real: Option<(String, String)>, cancel_after_dispatc
                                 json!({"name":"double","arguments":{"value":19}})
                             );
                             if cancel_after_dispatch {
-                                let _ = dispatched.send(());
+                                let _ = dispatched.take().unwrap().send(());
                                 hold.recv_timeout(Duration::from_secs(10)).unwrap();
                                 return;
                             }
@@ -118,6 +146,9 @@ fn exercise_registered_tool(real: Option<(String, String)>, cancel_after_dispatc
                     };
                     let data = json!({"jsonrpc":"2.0","id":body["id"],"result":result}).to_string();
                     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}", data.len()).unwrap();
+                    if switch && lists == 2 {
+                        return;
+                    }
                 }
                 _ => panic!("Unexpected path {route}"),
             }
@@ -129,6 +160,7 @@ fn exercise_registered_tool(real: Option<(String, String)>, cancel_after_dispatc
     tauri::async_runtime::block_on(async {
         let host = NativeHost::open(&database, None, &provider).unwrap();
         host.store.create_project("p", "Project").unwrap();
+        host.store.create_session("p", "other", "Other").unwrap();
         host.store.create_session("p", "s", "Conversation").unwrap();
         host.select_model("p", &model).await.unwrap();
         let pin = http_mcp::discover(
@@ -153,13 +185,35 @@ fn exercise_registered_tool(real: Option<(String, String)>, cancel_after_dispatc
             "Please call the registered MCP tool double with the value 19 and report its output.".into(),
             Scope { attachment:None, cost_limit:CostLimit::LocalOnly, lead:None, members:Vec::new(),
                 allow_delegation:false, max_tokens:16_384, timeout_seconds:60 },
-            ScopedTools { app:None, approver:Some(Arc::new(Review(registration.sha256))) },
+            ScopedTools { app:None, approver:Some(Arc::new(Review { pin:registration.sha256, foreground:switch })) },
             move |_, event| { let _ = tx.send(event.clone()); }).await.unwrap();
-        if cancel_after_dispatch {
+        if switch || cancel_after_dispatch {
             tokio::time::timeout(Duration::from_secs(8), received)
                 .await
                 .unwrap()
                 .unwrap();
+            if switch {
+                host.store.select_session("p", "other").unwrap();
+                release.send(()).unwrap();
+                while let Some(event) = tokio::time::timeout(Duration::from_secs(8), events.recv())
+                    .await
+                    .unwrap()
+                {
+                    assert_eq!(event.run_id, started.run_id);
+                    assert_ne!(event.kind, "tool.completed");
+                    if event.kind == "run.failed" {
+                        assert_eq!(event.payload["code"], "research_selection_changed");
+                        assert!(host
+                            .store
+                            .publications_page("p", None)
+                            .unwrap()
+                            .editions
+                            .is_empty());
+                        return;
+                    }
+                }
+                panic!("MCP selection changed without a failed run");
+            }
             assert!(host.cancel("p", "s", &started.run_id).unwrap());
             while let Some(event) = tokio::time::timeout(Duration::from_secs(8), events.recv())
                 .await
