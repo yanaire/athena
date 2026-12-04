@@ -11,7 +11,7 @@ const { parseHTML, EventTarget, Event, CustomEvent } = require('linkedom');
 const ui = path.join(__dirname, '../ui');
 const packages = path.resolve(__dirname, '../../../examples/plugins');
 const scripts = ['surfaces-contract.js', 'mcp-app-host.js', 'engineering-renderers.js',
-  'surface-csv-viewer.js', 'surface-signal-viewer.js', 'surface-nifti-viewer.js', 'surface-sdk.js'];
+  'surface-csv-viewer.js', 'surface-signal-viewer.js', 'surface-nifti-viewer.js', 'plugin-surface-guest.js', 'surface-sdk.js'];
 
 function host(extraScripts = []) {
   const { document } = parseHTML('<html><body><main></main></body></html>');

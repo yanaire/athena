@@ -8582,6 +8582,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const maxBytes = 64 * 1024;
   const maxRead = 8 * 1024;
   const encode = new TextEncoder();
+  const packaged = {"rc-circuit-analyzer": {"html": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>RC low-pass response</title>\n<style>\n  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }\n  body { margin: 1.2rem; } h1 { font-size: 1.25rem; }\n  .table-wrap { overflow: auto; } table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }\n  th, td { text-align: start; padding: .45rem .65rem; border-bottom: 1px solid #8887; }\n  label, button { font: inherit; } select, button { margin: .7rem .5rem .1rem 0; padding: .4rem; }\n</style></head><body><h1>RC low-pass response</h1><p id=\"summary\" aria-live=\"polite\">Waiting for tool output\u2026</p>\n<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">Frequency (Hz)</th><th scope=\"col\">Gain (dB)</th><th scope=\"col\">Phase (\u00b0)</th></tr></thead><tbody></tbody></table></div>\n<label>Selection <select disabled></select></label><button type=\"button\" disabled>Send selection to Agent</button>\n<script>\n(() => {\n  'use strict';\n  const summary = document.querySelector('#summary'), body = document.querySelector('tbody');\n  const choose = document.querySelector('select'), send = document.querySelector('button');\n  const fmt = n => Number(n.toPrecision(6)).toString();\n  let rows = [];\n  function describe(result) {\n    const points = result.points;\n    summary.textContent = 'Cutoff ' + fmt(result.cutoff_hz) + ' Hz \u00b7 Time constant ' + fmt(result.time_constant_s) +\n      ' s \u00b7 Half-power error ' + fmt(result.verification.half_power_error);\n    return points.map(p => ({ label: fmt(p.frequency_hz) + ' Hz', cells: [fmt(p.frequency_hz), fmt(p.gain_db), fmt(p.phase_deg)],\n      selection: { range: [p.frequency_hz, p.frequency_hz], passage: 'Bode response at ' + p.frequency_hz + ' Hz' } }));\n  }\n  window.addEventListener('athena:update', event => {\n    body.replaceChildren();\n    choose.replaceChildren();\n    send.disabled = choose.disabled = true;\n    try { rows = describe(event.detail); }\n    catch (_) { rows = []; summary.textContent = 'Waiting for tool output\u2026'; }\n    rows.forEach(({ label, cells }, i) => {\n      const row = document.createElement('tr');\n      for (const value of cells) {\n        const td = document.createElement('td');\n        td.textContent = String(value);\n        row.append(td);\n      }\n      body.append(row);\n      const option = document.createElement('option');\n      option.value = String(i);\n      option.textContent = label;\n      choose.append(option);\n    });\n    send.disabled = choose.disabled = !rows.length;\n  });\n  send.onclick = () => {\n    const row = rows[Number(choose.value)];\n    if (row) window.athenaSurface.select(row.selection);\n  };\n})();\n</script></body></html>\n", "version": "1.0.0", "surfaceId": "results", "placement": "workspace"}, "biosignal-stats": {"html": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Channel statistics</title>\n<style>\n  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }\n  body { margin: 1.2rem; } h1 { font-size: 1.25rem; }\n  .table-wrap { overflow: auto; } table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }\n  th, td { text-align: start; padding: .45rem .65rem; border-bottom: 1px solid #8887; }\n  label, button { font: inherit; } select, button { margin: .7rem .5rem .1rem 0; padding: .4rem; }\n</style></head><body><h1>Channel statistics</h1><p id=\"summary\" aria-live=\"polite\">Waiting for tool output\u2026</p>\n<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">Channel</th><th scope=\"col\">Samples</th><th scope=\"col\">RMS</th><th scope=\"col\">Peak-to-peak</th><th scope=\"col\">Mean</th><th scope=\"col\">Population SD</th><th scope=\"col\">SNR (dB)</th></tr></thead><tbody></tbody></table></div>\n<label>Selection <select disabled></select></label><button type=\"button\" disabled>Send selection to Agent</button>\n<script>\n(() => {\n  'use strict';\n  const summary = document.querySelector('#summary'), body = document.querySelector('tbody');\n  const choose = document.querySelector('select'), send = document.querySelector('button');\n  const fmt = n => Number(n.toPrecision(6)).toString();\n  let rows = [];\n  function describe(result) {\n    summary.textContent = 'Noise reference \u00b7 ' + result.noise_method.replaceAll('_', ' ');\n    return result.channels.map(c => ({ label: c.name, cells: [c.name, c.samples, fmt(c.rms), fmt(c.peak_to_peak),\n      fmt(c.mean), fmt(c.std), c.snr_status === 'finite' ? fmt(c.snr_db) : c.snr_status.replaceAll('_', ' ')],\n      selection: { channels: [c.name], passage: 'Statistics for ' + c.samples + ' samples' } }));\n  }\n  window.addEventListener('athena:update', event => {\n    body.replaceChildren();\n    choose.replaceChildren();\n    send.disabled = choose.disabled = true;\n    try { rows = describe(event.detail); }\n    catch (_) { rows = []; summary.textContent = 'Waiting for tool output\u2026'; }\n    rows.forEach(({ label, cells }, i) => {\n      const row = document.createElement('tr');\n      for (const value of cells) {\n        const td = document.createElement('td');\n        td.textContent = String(value);\n        row.append(td);\n      }\n      body.append(row);\n      const option = document.createElement('option');\n      option.value = String(i);\n      option.textContent = label;\n      choose.append(option);\n    });\n    send.disabled = choose.disabled = !rows.length;\n  });\n  send.onclick = () => {\n    const row = rows[Number(choose.value)];\n    if (row) window.athenaSurface.select(row.selection);\n  };\n})();\n</script></body></html>\n", "version": "1.0.0", "surfaceId": "results", "placement": "workspace"}, "csv-experiment-compare": {"html": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Experiment comparison</title>\n<style>\n  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }\n  body { margin: 1.2rem; } h1 { font-size: 1.25rem; }\n  .table-wrap { overflow: auto; } table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }\n  th, td { text-align: start; padding: .45rem .65rem; border-bottom: 1px solid #8887; }\n  label, button { font: inherit; } select, button { margin: .7rem .5rem .1rem 0; padding: .4rem; }\n</style></head><body><h1>Experiment comparison</h1><p id=\"summary\" aria-live=\"polite\">Waiting for tool output\u2026</p>\n<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">Metric</th><th scope=\"col\">Baseline mean</th><th scope=\"col\">Candidate mean</th><th scope=\"col\">Delta</th><th scope=\"col\">Change (%)</th><th scope=\"col\">Result</th></tr></thead><tbody></tbody></table></div>\n<label>Selection <select disabled></select></label><button type=\"button\" disabled>Send selection to Agent</button>\n<script>\n(() => {\n  'use strict';\n  const summary = document.querySelector('#summary'), body = document.querySelector('tbody');\n  const choose = document.querySelector('select'), send = document.querySelector('button');\n  const fmt = n => Number(n.toPrecision(6)).toString();\n  let rows = [];\n  function describe(result) {\n    summary.textContent = result.regressions + ' of ' + result.metrics.length + ' metrics regressed';\n    return result.metrics.map(m => ({ label: m.name, cells: [m.name, fmt(m.baseline), fmt(m.candidate), fmt(m.delta),\n      m.percent_change === undefined ? 'Undefined (zero baseline)' : fmt(m.percent_change), m.classification],\n      selection: { channels: [m.name], passage: m.name + ': delta ' + m.delta + ' (' + m.classification + ')' } }));\n  }\n  window.addEventListener('athena:update', event => {\n    body.replaceChildren();\n    choose.replaceChildren();\n    send.disabled = choose.disabled = true;\n    try { rows = describe(event.detail); }\n    catch (_) { rows = []; summary.textContent = 'Waiting for tool output\u2026'; }\n    rows.forEach(({ label, cells }, i) => {\n      const row = document.createElement('tr');\n      for (const value of cells) {\n        const td = document.createElement('td');\n        td.textContent = String(value);\n        row.append(td);\n      }\n      body.append(row);\n      const option = document.createElement('option');\n      option.value = String(i);\n      option.textContent = label;\n      choose.append(option);\n    });\n    send.disabled = choose.disabled = !rows.length;\n  });\n  send.onclick = () => {\n    const row = rows[Number(choose.value)];\n    if (row) window.athenaSurface.select(row.selection);\n  };\n})();\n</script></body></html>\n", "version": "1.0.0", "surfaceId": "results", "placement": "workspace"}};
   const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
   const keys = (v, allowed) => plain(v) && Object.keys(v).every(k => allowed.includes(k));
   const id = v => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(v) && !v.includes('..');
@@ -8607,28 +8608,6 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return { range: range && [...range], channels: [...channels], slice, passage };
   }
 
-  // This function runs in the opaque-origin child. Only the port and public package
-  // data enter its realm. Browser navigation discards the document's end of the port.
-  function guestBootstrap(config, html) {
-    if (window.__TAURI__ || window.__TAURI_INTERNALS__ || window.ipc ||
-        window.chrome?.webview || window.webkit?.messageHandlers?.ipc) return;
-    const channel = new MessageChannel();
-    const send = (type, payload) => channel.port1.postMessage(JSON.stringify({
-      version: 1, projectId: config.projectId, type, payload
-    }));
-    Object.defineProperty(window, 'athenaSurface', { value: Object.freeze({
-      select: fields => send('selection', fields),
-      readArtifact: (requestId, offset, length) => send('artifact.read', { requestId, offset, length })
-    }) });
-    channel.port1.onmessage = event => {
-      const msg = JSON.parse(event.data);
-      if (msg.version === 1 && msg.projectId === config.projectId)
-        window.dispatchEvent(new CustomEvent('athena:' + msg.type, { detail: msg.payload }));
-    };
-    window.parent.postMessage(JSON.stringify({ version: 1, projectId: config.projectId, type: 'connect', nonce: config.nonce }), '*', [channel.port2]);
-    document.write(html);
-  }
-
   function mount(container, options) {
     const { placement, surfaceId, getProjectId, plugin } = options;
     requireValue(container && Object.hasOwn(views, placement) && id(surfaceId) && typeof getProjectId === 'function', 'Invalid surface binding.');
@@ -8646,12 +8625,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       requireValue(manifest.schema_version === 1 && id(pluginId) && surface?.placement === placement && surface.media_type === 'text/html' &&
         typeof plugin.html === 'string' && encode.encode(plugin.html).length <= 256 * 1024 &&
         typeof options.getGrants === 'function', 'Invalid external surface binding.');
+      if (packaged) {
+        const pin = Object.hasOwn(packaged, pluginId) && packaged[pluginId];
+        requireValue(pin && pin.version === manifest.version && pin.surfaceId === surfaceId && pin.placement === placement &&
+          pin.html === plugin.html.replace(/\r\n/g, '\n') && !manifest.network_requirements?.length &&
+          !surface.csp.connect_domains.length && !surface.csp.resource_domains.length, 'This offline plugin surface does not match the shipped package.');
+      }
     } else {
       requireValue(Object.hasOwn(C.scientificSurfaces, surfaceId) && ref.viewer === surfaceId, 'Unknown scientific viewer.');
       C.scientificView(ref, views[placement], projectId);
     }
     const store = options.store || C.createSurfaceStore();
-    let disposed = false, frame, renderer, port, connected, latestSelection = null, dimensions = null;
+    let disposed = false, frame, renderer, port, connected, fallback, fallbackData, latestSelection = null, dimensions = null;
     let state = JSON.parse(wire(options.data ?? {}));
     const shell = document.createElement('section');
     shell.dataset.placement = placement;
@@ -8677,6 +8662,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const next = JSON.parse(wire(data));
       send('update', next);
       state = next;
+      if (fallbackData) fallbackData.textContent = JSON.stringify(next, null, 2);
       if (!plugin) shell.dispatchEvent(new CustomEvent('athena:update', { detail: next }));
     }
     function resize(width, height) {
@@ -8750,15 +8736,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (plugin) {
       const mcp = window.AthenaMcpAppHost;
       const nonce = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');
-      const allowedCspDomains = (plugin.manifest.network_requirements || []).filter(s => permits('network.connect', s, false));
-      const hostPolicy = { allowedCspDomains };
-      const csp = { connectDomains: surface.csp.connect_domains, resourceDomains: surface.csp.resource_domains };
-      const policy = mcp.buildContentSecurityPolicy(csp, hostPolicy);
       frame = document.createElement('iframe');
       frame.setAttribute('sandbox', 'allow-scripts');
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.setAttribute('title', pluginId + ' / ' + surfaceId);
-      frame.setAttribute('csp', policy);
       // Only the initial srcdoc load owns this binding.
       let loaded = false;
       frame.addEventListener('load', () => {
@@ -8766,11 +8747,38 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         loaded = true;
       });
       frame.style.width = frame.style.height = '100%';
-      // Always put the host CSP before any untrusted bytes, even for malformed input HTML.
-      const literal = JSON.stringify(plugin.html).replace(/</g, '\\u003c');
-      const bootstrap = '<html><head><script>(' + guestBootstrap.toString() + ')(' +
-        JSON.stringify({ projectId, nonce }) + ',' + literal + ');</script></head></html>';
-      frame.srcdoc = mcp.wrapSandboxedHtml(bootstrap, csp, hostPolicy);
+      if (packaged) {
+        const script = document.createElement('script');
+        script.src = new URL('/native-assets/plugin-surface-guest.js', window.location.href).href;
+        script.setAttribute('defer', '');
+        Object.assign(script.dataset, { pluginId, projectId, nonce });
+        const meta = document.createElement('meta');
+        meta.httpEquiv = 'Content-Security-Policy';
+        meta.content = mcp.buildContentSecurityPolicy().replace("script-src 'unsafe-inline'", 'script-src ' + script.src);
+        frame.setAttribute('csp', meta.content);
+        frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8">' + meta.outerHTML + script.outerHTML + '</head><body></body></html>';
+        frame.hidden = true;
+        fallback = document.createElement('section');
+        const status = document.createElement('p');
+        status.setAttribute('role', 'status');
+        status.textContent = 'Interactive view unavailable until a guest without desktop APIs connects.';
+        fallbackData = document.createElement('pre');
+        fallbackData.setAttribute('aria-label', 'Verified plugin output');
+        fallbackData.style.whiteSpace = 'pre-wrap';
+        fallbackData.style.overflowWrap = 'anywhere';
+        fallbackData.textContent = options.data == null ? 'No verified result is available to preview.' : JSON.stringify(state, null, 2);
+        fallback.append(status, fallbackData);
+        shell.append(fallback);
+      } else {
+        const allowedCspDomains = (plugin.manifest.network_requirements || []).filter(s => permits('network.connect', s, false));
+        const hostPolicy = { allowedCspDomains };
+        const csp = { connectDomains: surface.csp.connect_domains, resourceDomains: surface.csp.resource_domains };
+        frame.setAttribute('csp', mcp.buildContentSecurityPolicy(csp, hostPolicy));
+        const literal = JSON.stringify(plugin.html).replace(/</g, '\\u003c');
+        const bootstrap = '<html><head><script>(' + window.AthenaPluginSurfaceGuest.toString() + ')(' +
+          JSON.stringify({ projectId, nonce }) + ',' + literal + ');</script></head></html>';
+        frame.srcdoc = mcp.wrapSandboxedHtml(bootstrap, csp, hostPolicy);
+      }
       connected = event => {
         if (disposed || port || event.source !== frame.contentWindow || event.origin !== 'null' || event.ports?.length !== 1) return;
         try {
@@ -8783,6 +8791,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           window.removeEventListener('message', connected);
           send('update', state);
           if (dimensions) send('resize', dimensions);
+          if (fallback) {
+            fallback.hidden = true;
+            frame.hidden = false;
+          }
         } catch (_) { /* Invalid or stale handshake. */ }
       };
       window.addEventListener('message', connected);

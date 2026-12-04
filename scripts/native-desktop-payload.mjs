@@ -8,6 +8,7 @@ export const nativeFrontend = [
   'native.html',
   'native-assets/workspace.css',
   'native-assets/workspace.js',
+  'native-assets/plugin-surface-guest.js',
   'native-assets/pdf-viewer.mjs',
   'native-assets/pdfjs/LICENSE',
   'native-assets/pdfjs/NOTICE.txt',

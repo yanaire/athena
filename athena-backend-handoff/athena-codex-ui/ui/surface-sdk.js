@@ -7,6 +7,7 @@
   const maxBytes = 64 * 1024;
   const maxRead = 8 * 1024;
   const encode = new TextEncoder();
+  const packaged = /* packaged surface pins */ null;
   const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
   const keys = (v, allowed) => plain(v) && Object.keys(v).every(k => allowed.includes(k));
   const id = v => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(v) && !v.includes('..');
@@ -32,28 +33,6 @@
     return { range: range && [...range], channels: [...channels], slice, passage };
   }
 
-  // This function runs in the opaque-origin child. Only the port and public package
-  // data enter its realm. Browser navigation discards the document's end of the port.
-  function guestBootstrap(config, html) {
-    if (window.__TAURI__ || window.__TAURI_INTERNALS__ || window.ipc ||
-        window.chrome?.webview || window.webkit?.messageHandlers?.ipc) return;
-    const channel = new MessageChannel();
-    const send = (type, payload) => channel.port1.postMessage(JSON.stringify({
-      version: 1, projectId: config.projectId, type, payload
-    }));
-    Object.defineProperty(window, 'athenaSurface', { value: Object.freeze({
-      select: fields => send('selection', fields),
-      readArtifact: (requestId, offset, length) => send('artifact.read', { requestId, offset, length })
-    }) });
-    channel.port1.onmessage = event => {
-      const msg = JSON.parse(event.data);
-      if (msg.version === 1 && msg.projectId === config.projectId)
-        window.dispatchEvent(new CustomEvent('athena:' + msg.type, { detail: msg.payload }));
-    };
-    window.parent.postMessage(JSON.stringify({ version: 1, projectId: config.projectId, type: 'connect', nonce: config.nonce }), '*', [channel.port2]);
-    document.write(html);
-  }
-
   function mount(container, options) {
     const { placement, surfaceId, getProjectId, plugin } = options;
     requireValue(container && Object.hasOwn(views, placement) && id(surfaceId) && typeof getProjectId === 'function', 'Invalid surface binding.');
@@ -71,12 +50,18 @@
       requireValue(manifest.schema_version === 1 && id(pluginId) && surface?.placement === placement && surface.media_type === 'text/html' &&
         typeof plugin.html === 'string' && encode.encode(plugin.html).length <= 256 * 1024 &&
         typeof options.getGrants === 'function', 'Invalid external surface binding.');
+      if (packaged) {
+        const pin = Object.hasOwn(packaged, pluginId) && packaged[pluginId];
+        requireValue(pin && pin.version === manifest.version && pin.surfaceId === surfaceId && pin.placement === placement &&
+          pin.html === plugin.html.replace(/\r\n/g, '\n') && !manifest.network_requirements?.length &&
+          !surface.csp.connect_domains.length && !surface.csp.resource_domains.length, 'This offline plugin surface does not match the shipped package.');
+      }
     } else {
       requireValue(Object.hasOwn(C.scientificSurfaces, surfaceId) && ref.viewer === surfaceId, 'Unknown scientific viewer.');
       C.scientificView(ref, views[placement], projectId);
     }
     const store = options.store || C.createSurfaceStore();
-    let disposed = false, frame, renderer, port, connected, latestSelection = null, dimensions = null;
+    let disposed = false, frame, renderer, port, connected, fallback, fallbackData, latestSelection = null, dimensions = null;
     let state = JSON.parse(wire(options.data ?? {}));
     const shell = document.createElement('section');
     shell.dataset.placement = placement;
@@ -102,6 +87,7 @@
       const next = JSON.parse(wire(data));
       send('update', next);
       state = next;
+      if (fallbackData) fallbackData.textContent = JSON.stringify(next, null, 2);
       if (!plugin) shell.dispatchEvent(new CustomEvent('athena:update', { detail: next }));
     }
     function resize(width, height) {
@@ -175,15 +161,10 @@
     if (plugin) {
       const mcp = window.AthenaMcpAppHost;
       const nonce = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');
-      const allowedCspDomains = (plugin.manifest.network_requirements || []).filter(s => permits('network.connect', s, false));
-      const hostPolicy = { allowedCspDomains };
-      const csp = { connectDomains: surface.csp.connect_domains, resourceDomains: surface.csp.resource_domains };
-      const policy = mcp.buildContentSecurityPolicy(csp, hostPolicy);
       frame = document.createElement('iframe');
       frame.setAttribute('sandbox', 'allow-scripts');
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.setAttribute('title', pluginId + ' / ' + surfaceId);
-      frame.setAttribute('csp', policy);
       // Only the initial srcdoc load owns this binding.
       let loaded = false;
       frame.addEventListener('load', () => {
@@ -191,11 +172,38 @@
         loaded = true;
       });
       frame.style.width = frame.style.height = '100%';
-      // Always put the host CSP before any untrusted bytes, even for malformed input HTML.
-      const literal = JSON.stringify(plugin.html).replace(/</g, '\\u003c');
-      const bootstrap = '<html><head><script>(' + guestBootstrap.toString() + ')(' +
-        JSON.stringify({ projectId, nonce }) + ',' + literal + ');</script></head></html>';
-      frame.srcdoc = mcp.wrapSandboxedHtml(bootstrap, csp, hostPolicy);
+      if (packaged) {
+        const script = document.createElement('script');
+        script.src = new URL('/native-assets/plugin-surface-guest.js', window.location.href).href;
+        script.setAttribute('defer', '');
+        Object.assign(script.dataset, { pluginId, projectId, nonce });
+        const meta = document.createElement('meta');
+        meta.httpEquiv = 'Content-Security-Policy';
+        meta.content = mcp.buildContentSecurityPolicy().replace("script-src 'unsafe-inline'", 'script-src ' + script.src);
+        frame.setAttribute('csp', meta.content);
+        frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8">' + meta.outerHTML + script.outerHTML + '</head><body></body></html>';
+        frame.hidden = true;
+        fallback = document.createElement('section');
+        const status = document.createElement('p');
+        status.setAttribute('role', 'status');
+        status.textContent = 'Interactive view unavailable until a guest without desktop APIs connects.';
+        fallbackData = document.createElement('pre');
+        fallbackData.setAttribute('aria-label', 'Verified plugin output');
+        fallbackData.style.whiteSpace = 'pre-wrap';
+        fallbackData.style.overflowWrap = 'anywhere';
+        fallbackData.textContent = options.data == null ? 'No verified result is available to preview.' : JSON.stringify(state, null, 2);
+        fallback.append(status, fallbackData);
+        shell.append(fallback);
+      } else {
+        const allowedCspDomains = (plugin.manifest.network_requirements || []).filter(s => permits('network.connect', s, false));
+        const hostPolicy = { allowedCspDomains };
+        const csp = { connectDomains: surface.csp.connect_domains, resourceDomains: surface.csp.resource_domains };
+        frame.setAttribute('csp', mcp.buildContentSecurityPolicy(csp, hostPolicy));
+        const literal = JSON.stringify(plugin.html).replace(/</g, '\\u003c');
+        const bootstrap = '<html><head><script>(' + window.AthenaPluginSurfaceGuest.toString() + ')(' +
+          JSON.stringify({ projectId, nonce }) + ',' + literal + ');</script></head></html>';
+        frame.srcdoc = mcp.wrapSandboxedHtml(bootstrap, csp, hostPolicy);
+      }
       connected = event => {
         if (disposed || port || event.source !== frame.contentWindow || event.origin !== 'null' || event.ports?.length !== 1) return;
         try {
@@ -208,6 +216,10 @@
           window.removeEventListener('message', connected);
           send('update', state);
           if (dimensions) send('resize', dimensions);
+          if (fallback) {
+            fallback.hidden = true;
+            frame.hidden = false;
+          }
         } catch (_) { /* Invalid or stale handshake. */ }
       };
       window.addEventListener('message', connected);

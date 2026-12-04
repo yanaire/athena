@@ -8,7 +8,7 @@ import re
 
 ROOT = Path(__file__).resolve().parent
 CSS_FILES = ["app.css", "motion/composer.css", "motion/controls.css", "ui/pi-activity.css", "motion/agent-steps.css", "motion/reply.css", "motion/task-list.css", "ui/agent-avatars.css", "ui/workspace-chrome.css", "ui/pi-session-view.css", "ui/workflow-graph.css", "ui/workspace-views.css", "ui/model-settings.css", "ui/provider-profiles.css", "ui/knowledge.css", "ui/surfaces.css", "ui/layout.css", "ui/resize.css", "ui/settings.css", "ui/pi-workbench.css", "ui/pi-shell.css", "ui/chat-model-picker.css", "ui/research-records.css", "ui/conversation-stream.css", "ui/extensions.css", "ui/research-board.css", "ui/project-graph.css", "ui/polish.css", "ui/research-team.css", "ui/command-palette.css", "ui/hyra-workspace.css", "ui/paper-studio.css", "ui/workspace-hub.css", "ui/redesign.css", "ui/surface-workspace.css", "ui/workspace-shell.css"]
-JS_FILES = ["ui/activity-labels.js", "ui/markdown.js", "ui/engine-adapter.js", "ui/pi-activity.js", "ui/pi-runtime.js", "motion/composer.js", "motion/controls.js", "motion/agent-steps.js", "motion/reply.js", "motion/task-list.js", "ui/agent-avatars.js", "ui/workspace-store.js", "ui/workspace-session.js", "ui/research-records.js", "ui/research-board.js", "ui/manuscripts.js", "ui/project-graph.js", "ui/research-flow.js", "ui/result-files.js", "ui/workflow-graph.js", "ui/surfaces-contract.js", "ui/mcp-app-host.js", "ui/surface-renderer.js", "ui/engineering-renderers.js", "ui/surface-csv-viewer.js", "ui/surface-signal-viewer.js", "ui/surface-nifti-viewer.js", "ui/surface-workspace.js", "ui/surface-sdk.js", "ui/surface-notebook.js", "ui/workspace-shell.js", "ui/workspace-views.js", "ui/connection-manager.js", "ui/model-settings.js", "ui/provider-profiles.js", "ui/extensions.js", "ui/knowledge.js", "ui/workspace-chrome.js", "ui/pi-session-view.js", "ui/conversation-stream.js", "ui/surfaces.js", "ui/resize.js", "ui/settings.js", "ui/pi-workbench.js", "ui/chat-model-picker.js", "ui/research-team.js", "ui/command-palette.js", "ui/hyra-workspace.js", "ui/paper-studio.js", "ui/workspace-hub.js", "app.js"]
+JS_FILES = ["ui/activity-labels.js", "ui/markdown.js", "ui/engine-adapter.js", "ui/pi-activity.js", "ui/pi-runtime.js", "motion/composer.js", "motion/controls.js", "motion/agent-steps.js", "motion/reply.js", "motion/task-list.js", "ui/agent-avatars.js", "ui/workspace-store.js", "ui/workspace-session.js", "ui/research-records.js", "ui/research-board.js", "ui/manuscripts.js", "ui/project-graph.js", "ui/research-flow.js", "ui/result-files.js", "ui/workflow-graph.js", "ui/surfaces-contract.js", "ui/mcp-app-host.js", "ui/surface-renderer.js", "ui/engineering-renderers.js", "ui/surface-csv-viewer.js", "ui/surface-signal-viewer.js", "ui/surface-nifti-viewer.js", "ui/surface-workspace.js", "ui/plugin-surface-guest.js", "ui/surface-sdk.js", "ui/surface-notebook.js", "ui/workspace-shell.js", "ui/workspace-views.js", "ui/connection-manager.js", "ui/model-settings.js", "ui/provider-profiles.js", "ui/extensions.js", "ui/knowledge.js", "ui/workspace-chrome.js", "ui/pi-session-view.js", "ui/conversation-stream.js", "ui/surfaces.js", "ui/resize.js", "ui/settings.js", "ui/pi-workbench.js", "ui/chat-model-picker.js", "ui/research-team.js", "ui/command-palette.js", "ui/hyra-workspace.js", "ui/paper-studio.js", "ui/workspace-hub.js", "app.js"]
 NATIVE_SCRIPTS = [
     "vendor/lucide.min.js", "ui/activity-labels.js", "ui/markdown.js",
     "ui/engine-adapter.js", "ui/pi-activity.js", "motion/composer.js",
@@ -86,6 +86,31 @@ def build(inline_path=None, show_settings=False, show_agents=False):
         print(f"Built inline preview ({path.stat().st_size:,} bytes)")
 
 
+def native_plugin_surfaces():
+    pins, guests = {}, []
+    catalog = ROOT.parents[1] / "examples" / "plugins"
+    for plugin_id in ("rc-circuit-analyzer", "biosignal-stats", "csv-experiment-compare"):
+        directory = catalog / plugin_id
+        manifest = json.loads((directory / "plugin.json").read_text(encoding="utf-8"))
+        surface, = manifest["surfaces"]
+        if (manifest["plugin_id"] != plugin_id or surface["entry"] != "surface.html"
+                or manifest["network_requirements"] or any(surface["csp"].values())):
+            raise ValueError(f"Expected a bundled offline surface for {plugin_id}")
+        html = (directory / "surface.html").read_text(encoding="utf-8")
+        markup, first, tail = html.partition("<script>")
+        javascript, last, end = tail.partition("</script>")
+        if not first or not last or re.search(r"<\s*/?\s*script\b", markup + end, re.I):
+            raise ValueError(f"Expected one inline script in {plugin_id}/surface.html")
+        pins[plugin_id] = dict(html=html, version=manifest["version"], surfaceId=surface["id"],
+                               placement=surface["placement"])
+        guests.append(f"{json.dumps(plugin_id)}: {{ html: {json.dumps(markup + end)}, run() {{\n{javascript}\n}} }}")
+    sdk = source("ui/surface-sdk.js").replace("/* packaged surface pins */ null", json.dumps(pins))
+    guest = source("ui/plugin-surface-guest.js").replace(
+        "/* packaged guest entries */ null", "{\n" + ",\n".join(guests) + "\n}"
+    )
+    return sdk, guest
+
+
 def build_native(check=False):
     output = ROOT.parents[1] / "src-tauri" / "frontend"
     shared_shell = re.sub(r"<!-- legacy-only -->.*?<!-- /legacy-only -->", "", source("app.html"), flags=re.DOTALL)
@@ -94,6 +119,7 @@ def build_native(check=False):
     body = embed_assets(versioned_shell(shared_shell)).replace(
         'id="athena-codex"', 'id="athena-codex" data-native-desktop="true"', 1
     )
+    sdk, guest = native_plugin_surfaces()
     files = {
         "native.html": (
             '<!doctype html>\n<html lang="en">\n<head>\n'
@@ -104,7 +130,10 @@ def build_native(check=False):
             '</head>\n<body>\n' + body + '\n</body>\n</html>\n'
         ),
         "native-assets/workspace.css": "\n".join(source(name) for name in [*CSS_FILES, "ui/native-desktop.css"]),
-        "native-assets/workspace.js": "\n;\n".join(embed_assets(source(name)) for name in NATIVE_SCRIPTS),
+        "native-assets/workspace.js": "\n;\n".join(
+            embed_assets(sdk if name == "ui/surface-sdk.js" else source(name)) for name in NATIVE_SCRIPTS
+        ),
+        "native-assets/plugin-surface-guest.js": guest,
     }
     for name, content in files.items():
         path = output / name
