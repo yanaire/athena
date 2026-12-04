@@ -28,7 +28,6 @@ use uuid::Uuid;
 
 pub(crate) mod analysis;
 pub(crate) mod autonomous;
-pub(crate) mod study;
 pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
@@ -48,6 +47,7 @@ pub(crate) mod publications;
 pub(crate) mod research_api;
 pub(crate) mod research_bundle;
 pub(crate) mod scheduler;
+pub(crate) mod study;
 pub(crate) mod team;
 #[cfg(test)]
 mod test_http;

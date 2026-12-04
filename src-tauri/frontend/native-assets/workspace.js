@@ -17158,10 +17158,14 @@ window.AthenaNativeChatControls = (() => {
       items[(from < 0 ? (step > 0 ? 0 : items.length-1) : (from + step + items.length) % items.length)].focus();
     };
     return {update(next) {
-      if (state.provider !== next.provider || state.activeId !== next.activeId) { catalog = {}; revision++; }
+      const changed = state.provider !== next.provider || state.activeId !== next.activeId;
+      if (changed) { catalog = {}; revision++; }
       state = next; modelName.textContent = state.selected || 'Select model';
       mcpAction.hidden = !state.canMcp;
-      if (model.getAttribute('aria-expanded') === 'true' && document.activeElement?.closest('.ac-model-choice') == null) display();
+      if (model.getAttribute('aria-expanded') === 'true') {
+        if (changed) void fetchCatalog();
+        if (document.activeElement?.closest('.ac-model-choice') == null) display();
+      }
     }};
   }
   return Object.freeze({mount});

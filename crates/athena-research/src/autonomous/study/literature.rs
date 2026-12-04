@@ -990,7 +990,7 @@ mod tests {
             }
         });
         let dir = tempfile::tempdir().unwrap();
-        let store = DesktopStore::open(&dir.path().join("study.db"), None).unwrap();
+        let store = DesktopStore::open(&dir.path().join("private/study.db"), None).unwrap();
         store.create_project("study", "Literature fixture").unwrap();
         let discovery = discover(
             &LiveClient::loopback(address).unwrap(),
