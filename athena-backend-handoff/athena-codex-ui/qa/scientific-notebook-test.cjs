@@ -13,10 +13,11 @@ const { parseHTML } = require('linkedom');
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const worker = path.resolve(__dirname, '../../../crates/athena-tooling/src/notebook/python_worker.py');
-async function until(predicate) {
+const cellTimeoutMs = 30000; // Native notebook default when the cell has no timeout override.
+async function until(predicate, stage = 'notebook UI') {
   const end = Date.now() + 15000;
   while (!predicate()) {
-    assert.ok(Date.now() < end, 'Timed out waiting for notebook UI');
+    assert.ok(Date.now() < end, 'Timed out waiting for ' + stage);
     await delay(10);
   }
 }
@@ -60,38 +61,66 @@ function fixture(t, cells, kernel = {}) {
 }
 
 function findPython(root, env) {
-  const candidates = new Set([process.env.PYTHON3, '/usr/bin/python3', 'python3'].filter(Boolean));
+  const configured = process.env.PYTHON3;
+  const candidates = configured ? [configured] : ['/usr/bin/python3', 'python3'];
   for (const candidate of candidates) {
-    // Resolve PATH in the caller's environment, including an activated virtualenv.
-    const probe = spawnSync(candidate, ['-s', '-P', '-B', '-c',
-      'import matplotlib, pandas, sys; print(sys.executable)'], {
+    const probe = spawnSync(candidate, ['-I', '-B', '-c',
+      'import importlib.util, sys\n' +
+      'if sys.version_info < (3, 11) or any(importlib.util.find_spec(name) is None for name in ("matplotlib", "pandas")): sys.exit(3)\n' +
+      'import matplotlib, pandas\nprint(sys.executable)'], {
       cwd: root, env, encoding: 'utf8', timeout: 15000,
     });
-    if (probe.status === 0) return probe.stdout.trim();
+    if (!configured && (probe.error?.code === 'ENOENT' || probe.status === 3)) continue;
+    const detail = probe.error?.message || probe.stderr?.trim() || probe.signal || 'requires Python 3.11 or newer with matplotlib and pandas';
+    assert.equal(probe.status, 0, `Python probe failed for ${candidate}: ${detail}`);
+    assert.ok(probe.stdout.trim(), `Python probe returned no executable for ${candidate}`);
+    return probe.stdout.trim();
   }
+}
+
+function workerDeadline(stage, milliseconds) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Python worker timed out after ${milliseconds}ms while ${stage}`)), milliseconds);
+  });
+  return { wait: pending => Promise.race([pending, deadline]), clear: () => clearTimeout(timer) };
 }
 
 async function liveFrames(t, python, root, env) {
   const child = spawn(python, ['-s', '-P', '-B', '-u', worker, String(1024**3), '1729'], {
     cwd: root, env, stdio: ['pipe', 'pipe', 'inherit']
   });
-  const closed = new Promise(resolve => child.once('close', resolve));
+  const closed = new Promise(resolve => child.once('close', (code, signal) => resolve(signal || 'exit ' + code)));
+  let writeError;
+  child.stdin.on('error', error => { writeError = error; });
   t.after(async () => { child.kill(); await closed; });
-  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+  const spawned = new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  async function frame() {
+  async function frame(stage) {
     const line = await lines.next();
-    assert.equal(line.done, false, 'Python worker exited before sending a frame');
-    return JSON.parse(line.value);
+    if (line.done) throw new Error(`Python worker exited while ${stage} (${await closed})`, { cause: writeError });
+    let next;
+    try { next = JSON.parse(line.value); }
+    catch (error) { throw new Error(`Invalid Python worker frame while ${stage}`, { cause: error }); }
+    if (next.event === 'error') throw new Error(`Python worker failed while ${stage}: ${next.name}: ${next.message}`);
+    return next;
   }
-  assert.equal((await frame()).event, 'ready');
+  const startup = workerDeadline('starting', 15000);
+  try {
+    await startup.wait(spawned);
+    assert.equal((await startup.wait(frame('starting'))).event, 'ready');
+  } finally { startup.clear(); }
   return async function* (cell) {
-    child.stdin.write(JSON.stringify({ op: 'execute', source: cell.source }) + '\n');
-    for (;;) {
-      const next = await frame();
-      yield next;
-      if (next.event === 'done') return;
-    }
+    const stage = 'executing notebook cell ' + cell.cell_id;
+    const deadline = workerDeadline(stage, cellTimeoutMs);
+    try {
+      child.stdin.write(JSON.stringify({ op: 'execute', source: cell.source }) + '\n');
+      for (;;) {
+        const next = await deadline.wait(frame(stage));
+        yield next;
+        if (next.event === 'done') return;
+      }
+    } finally { deadline.clear(); }
   };
 }
 
@@ -121,11 +150,29 @@ test('workspace mounts Markdown and Code, streams output, renders Agg PNG and Da
   const python = findPython(root, env);
   let streamObserved;
   const observed = new Promise(resolve => { streamObserved = resolve; });
+  const firstStdout = Promise.withResolvers();
   const frames = python ? await liveFrames(t, python, root, env) : fixtureFrames(observed);
   t.diagnostic(python ? 'Live Python worker: ' + python : 'Deterministic notebook fixture');
-  let doc, runs = [], restarts = 0;
+  let doc, runs = [], restarts = 0, executionError;
+  const executions = [];
+  const waitForUi = (predicate, stage) => until(() => {
+    if (executionError) throw executionError;
+    return predicate();
+  }, stage);
+  async function waitForExecution(index, name) {
+    await waitForUi(() => executions[index], 'execution to start for ' + name);
+    await executions[index];
+  }
+  function observeExecution(executeCell) {
+    return (req, onText) => {
+      const execution = executeCell(req, onText);
+      executions.push(execution);
+      void execution.catch(error => { executionError = error; });
+      return execution;
+    };
+  }
   const kernel = {
-    async executeCell(req, onText) {
+    executeCell: observeExecution(async (req, onText) => {
       assert.equal(req.projectId, 'lab');
       assert.equal(req.version, doc.version);
       const c = doc.cells.find(c => c.cell_id === req.cellId);
@@ -135,6 +182,7 @@ test('workspace mounts Markdown and Code, streams output, renders Agg PNG and Da
         switch (f.event) {
           case 'stream':
             onText(f.stream, f.text);
+            if (f.stream === 'stdout') firstStdout.resolve();
             outputs.push({ kind: 'text', stream: f.stream, text: f.text, sha256: sha(f.text) });
             break;
           case 'table':
@@ -150,7 +198,7 @@ test('workspace mounts Markdown and Code, streams output, renders Agg PNG and Da
         }
       }
       assert.fail('Missing execution count');
-    },
+    }),
     restart(req) { assert.equal(req.projectId, 'lab'); restarts++; }
   };
   const f = fixture(t, [
@@ -164,16 +212,21 @@ test('workspace mounts Markdown and Code, streams output, renders Agg PNG and Da
   assert.equal(f.button('Run Cell').disabled, true);
   f.handle.select('plot');
   f.button('Run Cell').click();
-  await until(() => f.panel.querySelector('[data-stream=stdout]')?.textContent.includes('drawing now'));
+  await waitForUi(() => executions[0], 'plot execution to start');
+  await Promise.race([firstStdout.promise, executions[0]]);
+  await waitForUi(() => f.panel.querySelector('[data-stream=stdout]')?.textContent.includes('drawing now'), 'notebook stdout');
   assert.equal(f.button('Run All').disabled, true);
   streamObserved();
-  await until(() => f.panel.querySelector('img'));
+  await executions[0];
+  await until(() => f.panel.querySelector('img'), 'PNG in the notebook UI');
   const image = f.panel.querySelector('img');
   const bytes = Buffer.from(image.src.split(',')[1], 'base64');
   assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.equal(image.dataset.sha256, sha(bytes));
   f.button('Run All').click();
-  await until(() => f.panel.querySelector('table'));
+  await waitForExecution(1, 'plot');
+  await waitForExecution(2, 'group');
+  await until(() => f.panel.querySelector('table'), 'DataFrame in the notebook UI');
   assert.deepEqual(runs, ['plot', 'plot', 'group']);
   assert.equal(f.panel.querySelector('tbody th').textContent, 'trial A');
   assert.equal(f.panel.querySelector('td').textContent, '2.5');
