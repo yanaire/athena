@@ -92,11 +92,10 @@
     return {lead:lead ? {botId:lead.id,revision:lead.revision} : null, members,
       allowDelegation:teamMode === 'team',maxTokens,timeoutSeconds,costLimit};
   }
-  const canSend = () => {
+  const canSend = (prompt = q('#ac-prompt-input')?.value || '') => {
     if (teamMode === 'optimize') return false;
     if (!capabilities().streaming || !binding || binding.loading || binding.archive || binding.error || changing) return false;
     if (!actorSelectionValid()) return false;
-    const prompt = q('#ac-prompt-input')?.value || '';
     if (capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
     if (isManuscriptFollowup(prompt) && scopedRouting()) return true;
     if (teamMode === 'team' && (!scopedRouting() || delegates().length)) return !teamIssue();
@@ -326,6 +325,7 @@
       composer.focus();
     },
     getContext, onCommitted: refreshWorkflow, surfaceStore,
+    onDatasetRegistered(entry) { workspaceBridge?.project?.addDataset(entry); },
     onEntriesLoaded() {
       if (binding?.sessionId && surfaceWorkspace) {
         surfaceWorkspace.syncWithSnapshot({ sessionId: binding.sessionId, projectId: project?.id || null }, resolveNativeSurfaceRef);
@@ -418,6 +418,7 @@
   workButton.hidden = chatButton.hidden = true;
   q('.ac-header-title').after(workButton, chatButton);
   let workspaceBridge, workspaceKey;
+  const workspaceChats = new Set();
   const workspaceStateNotice = node('output');
   workspaceStateNotice.hidden = true;
   const workspaceState = window.AthenaNativeWorkspaceState.connect(invoke, (projectId, error) => {
@@ -464,11 +465,34 @@
       navigate: navigateWorkspace, workspaceState,
       onSendToAgent: selection => draftSelection(JSON.stringify(selection)),
       askBot: draftSelection,
+      manageDatasets() { showWorkArea(false); openPanel('results'); },
       mountChat(container, ctx) {
         const draft = node('textarea');
         draft.setAttribute('aria-label', 'Conversation draft');
         draft.value = ctx.draft;
-        draft.oninput = () => ctx.setDraft(draft.value);
+        const history = node('div');
+        const stream = window.AthenaConversationStream.mount(history, { icons, localOnly: true });
+        const submit = button('Send');
+        const activeSession = () => !ctx.signal.aborted && project?.id === ctx.projectId && binding?.sessionId === ctx.sessionId;
+        function update() {
+          submit.disabled = !activeSession() || !draft.value.trim() || !canSend(draft.value) || isBlocked() || runActive(latest());
+          if (activeSession()) status.textContent = binding.operationError || binding.error || '';
+        }
+        draft.oninput = () => { ctx.setDraft(draft.value); update(); };
+        submit.onclick = async () => {
+          if (!activeSession() || submit.disabled) return;
+          const value = draft.value;
+          if (isEmgRequest(value) || isManuscriptFollowup(value)) {
+            full.click();
+            return;
+          }
+          submit.disabled = true;
+          if (await send(value) && activeSession() && draft.value === value) {
+            draft.value = '';
+            ctx.setDraft('');
+          }
+          if (!ctx.signal.aborted) update();
+        };
         const full = button('Open full conversation');
         const status = node('output');
         full.onclick = async () => {
@@ -484,7 +508,12 @@
           } catch (err) { if (!ctx.signal.aborted) status.textContent = failure(err); }
           finally { if (!ctx.signal.aborted) full.disabled = false; }
         };
-        container.append(draft, full, status);
+        const chat = {activeSession, stream, update};
+        workspaceChats.add(chat);
+        container.append(history, draft, submit, full, status);
+        update();
+        scheduleRender();
+        return {destroy() { workspaceChats.delete(chat); stream.destroy(); }};
       }
     });
     workspaceBridge = bridge;
@@ -1338,14 +1367,20 @@
     runLimits.hidden = !scopedRouting() || !binding || !!binding.archive;
     q('#ac-composer-slot').hidden = !!binding?.archive || teamMode === 'optimize';
     if (teamMode === 'optimize') emptyMessage.hidden = true;
-    if (binding?.archive) transcript.archive(binding.archive.entries);
+    const streams = [transcript];
+    for (const chat of workspaceChats) {
+      chat.update();
+      if (chat.activeSession()) streams.push(chat.stream);
+    }
+    if (binding?.archive) for (const stream of streams) stream.archive(binding.archive.entries);
     else {
       const steps = researchSteps(state);
       const artifacts = state.artifacts.map(item => {
         const step = steps.get(researchKey(item.receipt));
         return {...item,actionLabel:step?.runId === item.runId ? step.label : null};
       });
-      transcript.native({ ...state,bots,artifacts, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) });
+      const conversation = { ...state,bots,artifacts, messages: state.messages.map(message => ({ ...message, speakerBotName: botProfile(message.speakerBotId)?.name })) };
+      for (const stream of streams) stream.native(conversation);
     }
     renderWorkbench(state);
     icons();
@@ -1679,7 +1714,7 @@
 
   async function send(value) {
     const scope = binding;
-    if (!scope || !canSend() || runActive(latest()) || !value.trim()) return;
+    if (!scope || !canSend(value) || isBlocked() || runActive(latest()) || !value.trim()) return;
     if (capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
       await openEmg(value,scope); return;
     }
@@ -1708,6 +1743,7 @@
         composer.setValue('');
         composer.clearBotMention();
       }
+      return true;
     } catch (error) {
       if (binding === scope) scope.operationError = failure(error);
       if ((target || members) && error?.code === 'bot_revision_changed') void loadBots(scope.projectId);

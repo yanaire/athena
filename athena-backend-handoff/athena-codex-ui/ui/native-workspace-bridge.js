@@ -520,15 +520,18 @@
         shell.setResources(id, [...resources.values()]);
         paintJobs();
       },
+      addDataset(entry) {
+        const items = dataset(entry, projectId);
+        items.forEach(add);
+        shell.setResources(projectId, [...resources.values()]);
+        return items.at(-1);
+      },
       async registerDataset(datasetId, blob, format) {
         C().createBlobRef(blob, projectId);
         const entry = await services.invokeBlob('native_blob_register_dataset', { projectId, datasetId, sha256: blob.sha256, format }, { signal });
         ensure();
         check(entry.dataset_id === datasetId && entry.blob.sha256 === blob.sha256, 'Registered a different dataset.');
-        const items = dataset(entry, projectId);
-        items.forEach(add);
-        shell.setResources(projectId, [...resources.values()]);
-        return open(items.at(-1));
+        return open(api.addDataset(entry));
       },
       setDirty, reorderTab: reorder, activateTab: shell.activateTab, closeTab: shell.closeTab, pinTab: shell.pinTab,
       moveTab: shell.moveTab, setSplit: shell.setSplit, setActivity: shell.setActivity, setPanel: shell.setPanel,
@@ -537,11 +540,17 @@
     if (nativeNotebooks) {
       const explorer = find('project-explorer');
       const status = element('output');
+      if (services.manageDatasets) explorer.append(button('manage-datasets', 'Manage datasets', services.manageDatasets));
+      const source = element('textarea');
+      source.setAttribute('aria-label', 'First notebook cell (Python)');
+      source.placeholder = 'First notebook cell (Python)';
       const create = button('new-notebook', 'New notebook', async () => {
         create.disabled = true;
         try {
-          const edition = await nativeNotebooks.create([{ cellId: 'cell-1', kind: 'code', source: '' }]);
+          const code = source.value;
+          const edition = await nativeNotebooks.create([{ cellId: 'cell-1', kind: 'code', source: code }]);
           nativeNotebooks.openTab(edition);
+          if (source.value === code) source.value = '';
         } catch (err) { if (!signal.aborted) status.textContent = err.message || String(err); }
         finally { if (!signal.aborted) create.disabled = false; }
       });
@@ -554,7 +563,7 @@
         try { nativeNotebooks.openTab(await nativeNotebooks.importIpynb(input.files[0])); }
         catch (err) { if (!signal.aborted) status.textContent = err.message || String(err); }
       };
-      explorer.append(create, input, status);
+      explorer.append(source, create, input, status);
       function section(parent, label) {
         const details = element('details');
         details.append(element('summary', label));
