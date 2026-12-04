@@ -3,7 +3,7 @@ use athena_core::EngineError;
 use athena_storage::{DesktopStore, Selection};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use tauri::{AppHandle, Manager as _};
+use tauri::AppHandle;
 
 const MAX_ITEMS: usize = 256;
 const MAX_REFERENCE: usize = 8192;
@@ -265,8 +265,12 @@ pub(crate) async fn native_workspace_state_save(
 }
 
 #[tauri::command]
-pub(crate) fn native_workspace_state_flushed(app: AppHandle) {
-    app.state::<crate::Desktop>().workspace_flushed.notify_one();
+pub(crate) fn native_workspace_state_flushed(
+    app: AppHandle,
+    request_id: String,
+    saved: bool,
+) -> bool {
+    crate::complete_workspace_close(&app, &request_id, saved)
 }
 
 #[cfg(test)]

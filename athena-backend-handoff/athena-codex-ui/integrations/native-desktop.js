@@ -20,6 +20,7 @@
   let maxTokens = 16384, timeoutSeconds = 120, costLimit = 'local_only';
   const attachments = new Map();
   let connecting = false, changing = false, listing = false, listening = false, modelRequest = 0;
+  let closingWorkspace = null;
   let panelTab = 'team', dialogOpener = null, leftOpen = root.clientWidth > 600;
   let literaturePanel = null;
   let browserReturnTab = 'tools';
@@ -103,7 +104,7 @@
     const model = modelFor(target);
     return !!((!chosenMention || target) && (!target || target.enabled) && model && models.includes(model));
   };
-  const isBlocked = () => connecting || changing || Boolean(binding?.admitting);
+  const isBlocked = () => connecting || changing || Boolean(binding?.admitting || closingWorkspace);
   const button = (label, cls = 'ac-button cursor-interaction') => {
     const element = document.createElement('button');
     element.type = 'button';
@@ -426,7 +427,11 @@
     workspaceStateNotice.textContent = error ? failure(error) : '';
     workspaceStateNotice.hidden = !error;
   });
-  const flushWorkspace = () => workspaceState.flush(project?.id).catch(() => {});
+  const flushWorkspace = () => workspaceState.flush(project?.id);
+  let changingWorkspace = false;
+  function syncWorkspaceInput() {
+    workArea.inert = changingWorkspace || Boolean(closingWorkspace);
+  }
   function showWorkArea(show) {
     workArea.hidden = !show;
     chatLayout.hidden = show;
@@ -526,10 +531,40 @@
     });
     if (first) showWorkArea(true);
   }
-  window.addEventListener('athena-workspace-flush', async () => {
-    workArea.inert = true;
-    await flushWorkspace();
-    await invoke('workspace_state_flushed');
+  function cancelWorkspaceClose(requestId) {
+    if (closingWorkspace !== requestId) return;
+    closingWorkspace = null;
+    syncWorkspaceInput();
+    scheduleRender();
+  }
+  window.addEventListener('athena-workspace-flush', async ({ detail: requestId }) => {
+    closingWorkspace = requestId;
+    syncWorkspaceInput();
+    scheduleRender();
+    let saved = false;
+    try {
+      await flushWorkspace();
+      saved = true;
+    } catch (_) {
+      showWorkArea(true);
+    }
+    if (closingWorkspace !== requestId) return;
+    const accepted = await invoke('workspace_state_flushed', { requestId, saved }).catch(() => false);
+    if (!saved || !accepted) cancelWorkspaceClose(requestId);
+  });
+  window.addEventListener('athena-workspace-flush-cancelled', ({ detail: requestId }) => {
+    if (closingWorkspace !== requestId) return;
+    cancelWorkspaceClose(requestId);
+    workspaceStateNotice.textContent = 'Workspace is still saving. Try closing Athena again after it finishes.';
+    workspaceStateNotice.hidden = false;
+    showWorkArea(true);
+  });
+  window.addEventListener('keydown', async event => {
+    if (event.key !== 'Escape' || !closingWorkspace) return;
+    const requestId = closingWorkspace;
+    if (await invoke('workspace_state_flushed', { requestId, saved: false }).catch(() => false)) {
+      cancelWorkspaceClose(requestId);
+    }
   });
 
   const settings = window.AthenaSettings.mount(root, {
@@ -1643,7 +1678,8 @@
   async function changeSelection(command, args) {
     if (isBlocked()) return false;
     changing = true;
-    workArea.inert = true;
+    changingWorkspace = true;
+    syncWorkspaceInput();
     workspaceError = '';
     scheduleRender();
     try {
@@ -1654,7 +1690,8 @@
       workspaceError = failure(error);
       return false;
     } finally {
-      workArea.inert = false;
+      changingWorkspace = false;
+      syncWorkspaceInput();
       changing = false;
       scheduleRender();
     }
@@ -1663,7 +1700,8 @@
   async function mutateMigration(command, args) {
     if (!snapshot || isBlocked() || runActive(latest())) throw new Error('Wait for the current workspace operation to finish.');
     changing = true;
-    workArea.inert = true;
+    changingWorkspace = true;
+    syncWorkspaceInput();
     workspaceError = '';
     scheduleRender();
     try {
@@ -1675,7 +1713,8 @@
       }
       return receipt;
     } finally {
-      workArea.inert = false;
+      changingWorkspace = false;
+      syncWorkspaceInput();
       changing = false;
       scheduleRender();
     }

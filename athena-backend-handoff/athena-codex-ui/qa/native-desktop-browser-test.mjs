@@ -1382,6 +1382,8 @@ try {
   const workspacePage = await browser.newPage();
   const workspaceErrors = [];
   const workspaceCalls = new Set();
+  const closeReplies = [];
+  let refuseWorkspaceSave = true;
   workspacePage.on('pageerror', err => workspaceErrors.push(err.message));
   await workspacePage.exposeFunction('workspaceInvoke', (command, args) => {
     workspaceCalls.add(command);
@@ -1396,11 +1398,27 @@ try {
       assert.equal(args.projectId, 'study');
       return [];
     }
+    if (command === 'native_workspace_state_load') return null;
+    if (command === 'native_workspace_state_save') {
+      assert.equal(args.projectId, 'study');
+      assert.equal(args.state.layout.split, 'vertical');
+      if (refuseWorkspaceSave) throw new Error('Workspace storage is unavailable.');
+      return null;
+    }
+    if (command === 'native_workspace_state_flushed') {
+      closeReplies.push(args);
+      return true;
+    }
     if (command === 'native_list_models') return [];
     throw new Error('Unexpected workspace invocation: ' + command);
   });
   await workspacePage.addInitScript(() => {
-    window.__TAURI__ = { core: {invoke: window.workspaceInvoke}, event: {listen: async () => () => {}} };
+    const invoke = async (command, args) => {
+      const value = await window.workspaceInvoke(command, args);
+      if (command === 'native_workspace_state_flushed') window.lastCloseReply = args.requestId;
+      return value;
+    };
+    window.__TAURI__ = { core: {invoke}, event: {listen: async () => () => {}} };
   });
   await workspacePage.goto(entry);
   await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
@@ -1410,6 +1428,19 @@ try {
   assert.equal(await workspacePage.locator('.ac-workspace').isVisible(), true);
   await workspacePage.getByRole('button', {name: 'Workspace', exact: true}).click();
   await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
+  await workspacePage.getByRole('button', {name: 'Split top and bottom'}).click();
+  const requestClose = requestId => workspacePage.evaluate(detail => {
+    window.dispatchEvent(new CustomEvent('athena-workspace-flush', { detail }));
+  }, requestId);
+  await requestClose('failed-save');
+  await workspacePage.getByText('Workspace storage is unavailable.', {exact: true}).waitFor();
+  await workspacePage.waitForFunction(() => !document.querySelector('.ac-product-workspace').inert);
+  assert.deepEqual(closeReplies, [{ requestId: 'failed-save', saved: false }]);
+  refuseWorkspaceSave = false;
+  await requestClose('retry-save');
+  await workspacePage.getByText('Workspace storage is unavailable.', {exact: true}).waitFor({state: 'hidden'});
+  await workspacePage.waitForFunction(() => window.lastCloseReply === 'retry-save');
+  assert.deepEqual(closeReplies, [{ requestId: 'failed-save', saved: false }, { requestId: 'retry-save', saved: true }]);
   for (const cmd of ['native_notebook_list','native_compute_list_targets','native_blob_list']) assert.ok(workspaceCalls.has(cmd), cmd);
   assert.deepEqual(workspaceErrors, []);
   await workspacePage.close();

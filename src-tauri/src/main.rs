@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::Duration,
 };
@@ -22,7 +22,7 @@ use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
 struct Desktop {
     stopping: AtomicBool,
     stopped: AtomicBool,
-    workspace_flushed: tokio::sync::Notify,
+    workspace_close: Mutex<Option<String>>,
 }
 
 fn is_local_app_asset(url: &Url) -> bool {
@@ -106,31 +106,69 @@ fn startup(app: &tauri::App) -> Result<()> {
     startup_native(app)
 }
 
+fn request_shutdown(app: &AppHandle, state: &State<'_, Desktop>) {
+    if state.stopping.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(window) = workspace_window(app) else {
+        wait_for_shutdown(app, state);
+        return;
+    };
+    let request_id = uuid::Uuid::new_v4().to_string();
+    {
+        let mut pending = state.workspace_close.lock().expect("workspace close lock");
+        if pending.is_some() {
+            return;
+        }
+        *pending = Some(request_id.clone());
+    }
+
+    let flush_event = format!(
+        "window.dispatchEvent(new CustomEvent('athena-workspace-flush', {{detail:'{request_id}'}}))"
+    );
+    if window.eval(flush_event).is_err() {
+        complete_workspace_close(app, &request_id, false);
+        app.dialog()
+            .message("Athena could not check Workspace recovery. Try closing it again.")
+            .title("Athena is still open")
+            .kind(MessageDialogKind::Error)
+            .show(|_| {});
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        if complete_workspace_close(&app, &request_id, false) {
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new CustomEvent('athena-workspace-flush-cancelled', {{detail:'{request_id}'}}))"
+            ));
+        }
+    });
+}
+
+fn complete_workspace_close(app: &AppHandle, request_id: &str, saved: bool) -> bool {
+    let state = app.state::<Desktop>();
+    {
+        let mut pending = state.workspace_close.lock().expect("workspace close lock");
+        if pending.as_deref() != Some(request_id) {
+            return false;
+        }
+        *pending = None;
+    }
+    if saved {
+        wait_for_shutdown(app, &state);
+    }
+    true
+}
+
 fn wait_for_shutdown(app: &AppHandle, state: &State<'_, Desktop>) {
     if !state.stopping.swap(true, Ordering::AcqRel) {
         let exit = app.clone();
         if let Some(host) = app.try_state::<Arc<native::NativeHost>>() {
             let host = Arc::clone(host.inner());
-            let flush_requested = workspace_window(app).is_some_and(|window| {
-                window
-                    .eval("window.dispatchEvent(new Event('athena-workspace-flush'))")
-                    .is_ok()
-            });
             host.stop();
             tauri::async_runtime::spawn(async move {
-                let flush = async {
-                    if flush_requested {
-                        let state = exit.state::<Desktop>();
-                        let _ = tokio::time::timeout(
-                            Duration::from_secs(2),
-                            state.workspace_flushed.notified(),
-                        )
-                        .await;
-                    }
-                };
-                tokio::join!(flush, async {
-                    let _ = tokio::time::timeout(Duration::from_secs(12), host.drain()).await;
-                });
+                let _ = tokio::time::timeout(Duration::from_secs(12), host.drain()).await;
                 finish_shutdown(&exit);
             });
             return;
@@ -319,7 +357,7 @@ fn main() -> Result<()> {
             let state = app.state::<Desktop>();
             if !state.stopped.load(Ordering::Acquire) {
                 api.prevent_exit();
-                wait_for_shutdown(app, &state);
+                request_shutdown(app, &state);
             }
         }
         #[cfg(target_os = "macos")]

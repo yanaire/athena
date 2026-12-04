@@ -690,16 +690,18 @@
     async function change(command, args, expected, save = true) {
       check(!destroyed && !changing, 'Workspace closed or project switch in progress.');
       changing = true;
+      let retired = false;
       try {
-        if (project && save && workspaceState) await workspaceState.flush(project.api.projectId).catch(() => {});
+        if (project && save && workspaceState) await workspaceState.flush(project.api.projectId);
         retire(save);
+        retired = true;
         const value = command ? await services.invoke(command, args) : snapshot;
         await bind(value, expected);
         return project?.api;
       } catch (error) {
         // Selection IPC may have succeeded before catalog loading failed. Recover
         // against the authoritative snapshot, including the empty first-run case.
-        if (!destroyed && command !== 'bootstrap') {
+        if (retired && !destroyed && command !== 'bootstrap') {
           retire(false);
           await bind(await services.invoke('bootstrap', {}));
         }

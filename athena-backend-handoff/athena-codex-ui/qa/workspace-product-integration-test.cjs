@@ -150,7 +150,7 @@ async function fixture(t, n = native()) {
     vm.runInContext(readFileSync(path.join(ui, name + '.js'), 'utf8'), context, { filename: name + '.js' });
   }
   if (n.workspaceInvoke) n.services.workspaceState = window.AthenaNativeWorkspaceState.connect(n.workspaceInvoke,
-    (_, error) => assert.ifError(error));
+    n.workspaceStatus || ((_, error) => assert.ifError(error)));
   const host = document.querySelector('main');
   const bridge = window.AthenaNativeWorkspaceBridge.mount(host, n.services);
   t.after(() => bridge.destroy());
@@ -396,6 +396,31 @@ test('Native Workspace queues private references and restores them in a new brid
   await g.bridge.restoreState();
   assert.equal(g.p.getLayout().tabs.length, 1);
   assert.equal(g.p.getLayout().groups.secondary.activeTabId, null);
+});
+
+test('A failed Workspace write keeps the current project and retries its draft on the next switch', async t => {
+  const n = native(), errors = [];
+  let rejectSave = true;
+  n.workspaceStatus = (projectId, error) => { if (error) errors.push([projectId, error.message]); };
+  n.workspaceInvoke = async (command, { projectId, state }) => {
+    if (command === 'workspace_state_load') return null;
+    assert.equal(command, 'workspace_state_save');
+    assert.equal(projectId, 'alpha');
+    assert.deepEqual(json(state.drafts), [['session', 'Keep editing']]);
+    if (rejectSave) throw Error('Disk write failed');
+  };
+  const f = await fixture(t, n);
+  const chat = await f.open('conversation');
+  const draft = chat.querySelector('textarea');
+  draft.value = 'Keep editing'; event(draft, 'input');
+  await assert.rejects(f.bridge.switchProject('beta'), /Disk write failed/);
+  assert.equal(f.p.projectId, 'alpha');
+  assert.equal(chat.querySelector('textarea').value, 'Keep editing');
+  assert.ok(!f.calls.some(call => call.command === 'select_project'));
+  assert.deepEqual(errors, [['alpha', 'Disk write failed']]);
+  rejectSave = false;
+  await f.bridge.switchProject('beta');
+  assert.equal(f.p.projectId, 'beta');
 });
 
 test('Flow 8 · cross-project resources, jobs, publication reads, selections and retired callbacks are rejected', async t => {
