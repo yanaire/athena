@@ -1,0 +1,37 @@
+{
+  "format": "athena-csv-analysis",
+  "operatorApproval": true,
+  "projectId": "23fb6673-cac1-43e3-b306-228ae643cbde",
+  "result": {
+    "columns": [
+      "reading"
+    ],
+    "rowCount": 5,
+    "schemaVersion": 1,
+    "statistics": [
+      {
+        "column": "reading",
+        "count": 4,
+        "max": 14.0,
+        "mean": 7.5,
+        "min": -2.5,
+        "missing": 1,
+        "nonNumeric": 0
+      }
+    ]
+  },
+  "runId": "62447a76-d9ae-4216-99b5-cb5e785cab0d",
+  "selection": {},
+  "sessionId": "1a7d2a4a-fd25-4245-945c-23d517ec7f04",
+  "source": {
+    "media_type": "text/csv",
+    "name": "attachment-v050-measurements.csv",
+    "project": "23fb6673-cac1-43e3-b306-228ae643cbde",
+    "run": null,
+    "session": null,
+    "sha256": "121a1d5c2040ca4c08fe721c604d2d400dff6f06975f0e9b789a1a4457e6af40",
+    "size": 26,
+    "version": 1
+  },
+  "tool": "analyze_attached_csv"
+}

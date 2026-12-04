@@ -1,0 +1,15 @@
+{
+  "mean": 7.5,
+  "totalRows": 5,
+  "numericRows": 4,
+  "missing": 1,
+  "artifact": {
+    "project": "23fb6673-cac1-43e3-b306-228ae643cbde",
+    "session": "1a7d2a4a-fd25-4245-945c-23d517ec7f04",
+    "run": "62447a76-d9ae-4216-99b5-cb5e785cab0d",
+    "name": "attachment-v050-measurements-analysis.json",
+    "version": 1,
+    "digest": "adda25126f73d39dd6561e9bfd0784b1ff56b3a6d2e46104716773a1a661f4f0"
+  },
+  "arguments": {}
+}

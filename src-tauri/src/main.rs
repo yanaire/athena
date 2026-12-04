@@ -223,6 +223,7 @@ fn main() -> Result<()> {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| focus(app)))
         .plugin(tauri_plugin_dialog::init())
         .manage(Desktop::default())
+        .manage(native::browser::tabs::Browser::default())
         .invoke_handler(tauri::generate_handler![
             native::native_bootstrap,
             native::native_create_project,
@@ -252,6 +253,11 @@ fn main() -> Result<()> {
             native::migration::native_migration_execute,
             native::migration::native_migration_status,
             native::migration::native_migration_rollback,
+            native::study::native_study_start,
+            native::study::native_study_status,
+            native::study::native_study_resume,
+            native::study::native_study_pause,
+            native::study::native_study_cancel,
             native::autonomous::native_mission_create,
             native::autonomous::native_mission_start,
             native::autonomous::native_mission_status,
@@ -330,6 +336,7 @@ fn main() -> Result<()> {
             native::team::native_conversation_send,
             native::chat_mcp::native_chat_mcp_tools,
             native::chat_mcp::native_chat_mcp_call,
+            native::signal_rms::native_signal_rms_send,
             native::extensions::native_extension_snapshot,
             native::extensions::native_extension_change,
             native::engineering::native_engineering_run,
@@ -354,6 +361,7 @@ fn main() -> Result<()> {
             native::research_api::native_verify_citation,
             native::browser::native_browser_references,
             native::browser::native_browser_open,
+            native::browser::tabs::native_browser_control,
             native::browser::native_browser_acquire_pdf,
             native::blobs::native_blob_import_stream,
             native::blobs::native_blob_register_dataset,
@@ -390,8 +398,9 @@ fn main() -> Result<()> {
     app.run(|app, event| match event {
         RunEvent::WindowEvent {
             event: WindowEvent::CloseRequested { api, .. },
+            label,
             ..
-        } => {
+        } if label == native::WINDOW => {
             api.prevent_close();
             app.exit(0);
         }

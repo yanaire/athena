@@ -12,7 +12,11 @@
   const nativeEngine = { engineKind: 'native', capabilities: {} };
   const projector = (projectId, sessionId) => window.AthenaEngineAdapter.createNativeV1Projector({ projectId, sessionId });
   const empty = projector().getState();
-  const drafts = new Map();
+  const drafts = new Map(), signalDrafts = new Map();
+  const rms = window.AthenaNativeSignalRms;
+  const signalRequest = (scope, prompt) => signalDrafts.has(scope?.sessionId) &&
+    rms.requestsRms(prompt) && (!asksForExplanation(prompt) || /(?:비교|계산|측정|분석)(?:해|하)/.test(prompt) ||
+      /^\s*(?:please\s+|(?:can|could|would)\s+you\s+)?(?:compare|calculate|compute|measure|analy[sz]e)\b/i.test(prompt));
   let snapshot = null, models = [], modelsError = '', workspaceError = '', project = null, binding = null;
   let bots = [], botsError = '', botRequest = 0, focusedBotId = null, chosenMention = null, mentionSignature = '';
   let teamMode = 'single', teamMembers = [];
@@ -94,14 +98,18 @@
       allowDelegation:teamMode === 'team',maxTokens,timeoutSeconds,costLimit};
   }
   let pendingModel = '', creatingFirstChat = false;
-  const canSend = (prompt = q('#ac-prompt-input')?.value || '') => {
+  const wantsStudy = prompt => capabilities().autonomousStudy === true
+    && (executionMode.value === 'research' || executionMode.value === 'auto' && window.AthenaNativeStudy.wantsStudy(prompt));
+  const canSend = (prompt = q('#ac-prompt-input')?.value || '', workspaceTab = false) => {
     if (teamMode === 'optimize') return false;
     if (!capabilities().streaming || changing || connecting) return false;
     if (!binding) return capabilities().sessions && (project || capabilities().projects) && models.includes(project?.model || pendingModel);
     if (binding.loading || binding.archive || binding.error) return false;
+    if (wantsStudy(prompt)) return true;
     if (!actorSelectionValid()) return false;
-    if (capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
-    if (isManuscriptFollowup(prompt) && scopedRouting()) return true;
+    if (!workspaceTab && signalRequest(binding, prompt)) return true;
+    if (executionMode.value !== 'chat' && capabilities().emgAnalysis && isEmgRequest(prompt)) return true;
+    if (executionMode.value !== 'chat' && isManuscriptFollowup(prompt) && scopedRouting()) return true;
     if (teamMode === 'team' && (!scopedRouting() || delegates().length)) return !teamIssue();
     const target = routeBot();
     const model = modelFor(target);
@@ -165,10 +173,17 @@
   const attachedFile = node('span','','ac-draft-file');
   attachedFile.setAttribute('role','status');
   attachedFile.hidden = true;
+  const signalDraftSlot = node('div', '', 'ac-signal-draft');
+  q('.acm-input-row').before(signalDraftSlot);
   q('.acm-input-row').after(attachedFile);
-  const runLimits = button('Run limits', 'ac-text-button cursor-interaction');
+  const runLimits = button('Chat run limits', 'ac-text-button cursor-interaction');
   const controls = q('.ac-composer-caption');
-  controls.append(attachButton,removeAttachment,runLimits);
+  const executionMode = node('select', '', 'ac-select');
+  executionMode.setAttribute('aria-label', 'Execution mode');
+  executionMode.append(new Option('Auto', 'auto'), new Option('Chat', 'chat'), new Option('Research', 'research'));
+  executionMode.hidden = true;
+  executionMode.onchange = scheduleRender;
+  controls.append(executionMode,attachButton,removeAttachment,runLimits);
   attachButton.addEventListener('click', async () => { if (await ensureChat()) await pickAttachment(binding); });
   removeAttachment.addEventListener('click',()=>{attachments.delete(binding?.sessionId);scheduleRender();});
   runLimits.addEventListener('click',()=> {
@@ -202,6 +217,7 @@
     icons, localOnly: true,
     onOpenEdition(edition) { if (project && window.AthenaNativeResults.validEdition(edition,project.id)) {openPanel('results'); results.openEdition(edition);} },
     onResearchStep: openResearchStep,
+    onOpenSignalSource: openSignalSource,
     onRecover(runId) {
       const prompt = latest().messages.find(message => message.runId === runId && message.role === 'user');
       if (prompt) draftSelection(prompt.text);
@@ -331,6 +347,12 @@
     invokeBlob: (command, args) => tauri.core.invoke(command, args),
     sendToBot(ref, selection) {
       if (changing || !binding || binding.archive || binding.projectId !== ref.projectId || project?.id !== ref.projectId) return;
+      if (ref.viewer === 'biomedical_signal' && selection.timeRange) {
+        if (root.dataset.panelLayout === 'overlay') closePanel();
+        void attachSignalInterval({projectId:ref.projectId, artifactId:ref.artifactId, artifactVersion:ref.version,
+          sha256:ref.sha256, sourceKind:'signal_interval', channels:selection.selectedChannels, range:selection.timeRange});
+        return;
+      }
       const context = window.AthenaSurfaceContract.buildStructuredSelectionContext(ref, selection);
       composer.setValue('Analyze the selection from ' + ref.name + ' · v' + ref.version + '.\n' + JSON.stringify(context));
       if (root.dataset.panelLayout === 'overlay') closePanel();
@@ -382,7 +404,7 @@
     configure: () => { team.setMode('optimize'); closePanel(); },
   });
   const team = window.AthenaResearchTeam.mount(root, {
-    icons, nativeDesktop: true, getSnapshot: () => nativeEngine, onInspectorTab: openPanel, openExtensions:()=>openPanel('skills'), openEngineering, openCodeMode, openKnowledge,
+    icons, nativeDesktop: true, getSnapshot: () => nativeEngine, onInspectorTab: openPanel, openExtensions:()=>openPanel('skills'), openEngineering, openCodeMode, openKnowledge, openLiterature:openPaperDiscovery,
     openSurface: (surface, from) => { if (surface === 'browser') openBrowser(from); },
     canChangeMode: () => !runActive(latest()) && !changing,
     onModeChange(mode, from) {
@@ -469,6 +491,10 @@
     panelActions.append(item);
   }
   const suggestions = node('div','','ac-chat-suggestions');
+  const startResearch = button('Start research', 'ac-suggestion');
+  startResearch.hidden = true;
+  startResearch.onclick = focusResearch;
+  suggestions.append(startResearch);
   for (const [label,prompt] of [['Find papers','Find papers on '],['Analyze data','Analyze this dataset and summarize '],
     ['Run simulation','Help me simulate '],['Write code','Write code to ']]) {
     const item = button(label,'ac-suggestion');
@@ -533,7 +559,7 @@
     workButton.setAttribute('aria-pressed', String(show));
     chatButton.setAttribute('aria-pressed', String(!show));
   }
-  workButton.onclick = () => showWorkArea(true);
+  workButton.onclick = () => { showWorkArea(true); workspaceStudy?.render(); syncStudySurface(); };
   chatButton.onclick = () => showWorkArea(false);
 
   async function navigateWorkspace(command, args) {
@@ -545,6 +571,124 @@
     composer.setValue(draft ? draft + '\n\n' + text : text);
     composer.focus?.();
   }
+  async function pinnedSignal(source, current) {
+    const entries = await invoke('blob_list', {projectId:source.projectId});
+    if (!current()) throw new Error('The conversation changed.');
+    const entry = entries.find(item => item.dataset_id === source.artifactId &&
+      item.version === source.artifactVersion && item.blob?.sha256 === source.sha256 && item.format?.kind === 'signal');
+    if (!entry) throw new Error('The recorded signal edition is unavailable.');
+    return window.AthenaSurfaceContract.createArtifactRef(entry, source.projectId, 'biomedical_signal',
+      {...entry.format, encoding:'float32le-interleaved'});
+  }
+
+  async function openSignalSource(source, row, target, live) {
+    const scope = binding;
+    const current = () => live() && scope === binding && binding?.projectId === source.projectId;
+    if (!current()) throw new Error('The conversation changed.');
+    const ref = await pinnedSignal(source, current);
+    if (!ref.signal.channels.includes(row.channel)) throw new Error('The recorded channel is unavailable.');
+    const store = window.AthenaSurfaceContract.createSurfaceStore();
+    store.setSelection(ref.dataVersionKey, {selectedChannels:[row.channel], timeRange:row.range});
+    const viewer = window.AthenaSignalViewer.mount(target, {artifactRef:ref, view:'inline_chat', store,
+      getProjectId:() => current() ? ref.projectId : null, initialRange:row.range, usePyramid:false,
+      invoke:(command, args) => tauri.core.invoke(command, args)});
+    await viewer.ready;
+    return viewer;
+  }
+
+  async function attachSignalInterval(selection) {
+    const scope = binding;
+    if (!scope || scope.archive || scope.projectId !== selection.projectId || isBlocked() ||
+        runActive(latest()) || !rms.rangeValid(selection.range)) return;
+    const request = Symbol();
+    scope.signalDraftRequest = request;
+    const current = () => binding === scope && scope.signalDraftRequest === request;
+    try {
+      const ref = await pinnedSignal(selection, current);
+      if (!current() || isBlocked() || runActive(latest())) return;
+      signalDrafts.set(scope.sessionId, {ref, selection, channels:[...selection.channels],
+        range:selection.range.map(String), comparison:['',''], comparisonChannel:''});
+      scope.operationError = '';
+      showWorkArea(false);
+      composer.focus();
+    } catch (error) {
+      if (current()) scope.operationError = failure(error);
+    } finally {
+      if (current()) scheduleRender();
+    }
+  }
+
+  let renderedSignalDraft;
+  function renderSignalDraft(active) {
+    const draft = signalDrafts.get(binding?.sessionId);
+    if (draft !== renderedSignalDraft) {
+      renderedSignalDraft = draft;
+      signalDraftSlot.replaceChildren();
+      if (draft) {
+        const details = node('details');
+        const summary = node('summary');
+        const remove = button('Remove signal interval', 'ac-text-button cursor-interaction');
+        const fields = node('fieldset');
+        const liveStatus = node('p');
+        liveStatus.setAttribute('role', 'status');
+        const updateTitle = () => {
+          const description = draft.channels.join(', ') + ' · [' + draft.range.join(', ') + ') s';
+          summary.textContent = (draft.ref.signal.fileName || draft.ref.name) + ' · v' + draft.ref.version + ' · ' + description;
+        };
+        const channels = node('fieldset');
+        channels.append(node('legend', 'Selected channels'));
+        for (const channel of draft.ref.signal.channels) {
+          const label = node('label');
+          const check = node('input');
+          check.type = 'checkbox'; check.checked = draft.channels.includes(channel);
+          check.onchange = () => {
+            draft.channels = draft.ref.signal.channels.filter(name => name === channel ? check.checked : draft.channels.includes(name));
+            updateTitle();
+          };
+          label.append(check, channel);
+          channels.append(label);
+        }
+        function ranges(values, name) {
+          return values.map((value, index) => {
+            const label = node('label', name + (index ? ' end (s)' : ' start (s)'));
+            const input = node('input', '', 'ac-select');
+            input.type = 'number'; input.min = '0'; input.step = 'any'; input.value = value;
+            input.oninput = () => { values[index] = input.value; updateTitle(); };
+            label.append(input);
+            fields.append(label);
+            return input;
+          });
+        }
+        fields.append(channels);
+        ranges(draft.range, 'Selection');
+        const comparisonInputs = ranges(draft.comparison, 'Comparison');
+        const label = node('label', 'Comparison channel');
+        const select = node('select', '', 'ac-select');
+        select.append(new Option('Same as selection', ''), ...draft.ref.signal.channels.map(name => new Option(name, name)));
+        select.onchange = () => { draft.comparisonChannel = select.value; };
+        label.append(select);
+        fields.append(label, remove);
+        updateTitle();
+        remove.onclick = () => {
+          signalDrafts.delete(binding.sessionId);
+          binding.operationError = '';
+          renderSignalDraft(false);
+          composer.focus();
+          scheduleRender();
+        };
+        draft.askComparison = message => {
+          details.open = true;
+          liveStatus.textContent = message;
+          comparisonInputs[0].focus();
+        };
+        details.append(summary, fields);
+        signalDraftSlot.append(details, liveStatus);
+      }
+    }
+    const fields = signalDraftSlot.querySelector('details > fieldset');
+    if (fields) fields.disabled = active || isBlocked();
+  }
+
   function refreshWorkspace(value) {
     const enabled = value.capabilities?.workspaceShell === true;
     workButton.hidden = !enabled;
@@ -580,6 +724,28 @@
       openSearch: () => palette?.open(document.activeElement),
       openAgents: () => { showWorkArea(false); openPanel('team'); },
       openFlow: () => { showWorkArea(false); openPanel('flow'); },
+      mountStudy(target, signal) {
+        const panel = window.AthenaNativeStudy.mount(target, {
+          ...studyOptions, always:true, start:focusResearch,
+          artifacts: () => { showWorkArea(false); openPanel('results'); },
+          following: () => binding?.followStudy === true,
+          setFollow(value) {
+            if (!binding) return;
+            binding.followStudy = value;
+            binding.studySurface = null;
+            syncStudySurface();
+          },
+          followNote: () => binding?.studySurface ? 'Opened by Follow AI · ' + binding.studySurface.title
+            : binding?.followStudy ? 'Following recorded study outputs' : 'Manual workspace selection',
+          open: edition => {
+            if (binding) { binding.followStudy = false; binding.studySurface = null; }
+            return openStudyEdition(edition, true);
+          },
+        });
+        workspaceStudy = panel;
+        signal.addEventListener('abort', () => { if (workspaceStudy === panel) workspaceStudy = null; }, {once:true});
+        panel.render();
+      },
       openLiterature: openPaperDiscovery,
       openSettings: () => openSettings('appearance'),
       refreshIcons: icons,
@@ -593,7 +759,8 @@
         preview.closest('details').open = true;
         preview.focus();
       },
-      onSendToAgent: selection => draftSelection(JSON.stringify(selection)),
+      onSendToAgent: selection => selection.sourceKind === 'signal_interval' ? attachSignalInterval(selection) :
+        draftSelection(JSON.stringify(selection)),
       askBot: draftSelection,
       manageDatasets() { showWorkArea(false); openPanel('results'); },
       mountChat(container, ctx) {
@@ -601,18 +768,18 @@
         draft.setAttribute('aria-label', 'Conversation draft');
         draft.value = ctx.draft;
         const history = node('div');
-        const stream = window.AthenaConversationStream.mount(history, { icons, localOnly: true });
+        const stream = window.AthenaConversationStream.mount(history, { icons, localOnly: true, onOpenSignalSource:openSignalSource });
         const submit = button('Send');
         const activeSession = () => !ctx.signal.aborted && project?.id === ctx.projectId && binding?.sessionId === ctx.sessionId;
         function update() {
-          submit.disabled = !activeSession() || !draft.value.trim() || !canSend(draft.value) || isBlocked() || runActive(latest());
+          submit.disabled = !activeSession() || !draft.value.trim() || !canSend(draft.value, true) || isBlocked() || runActive(latest());
           if (activeSession()) status.textContent = binding.operationError || binding.error || '';
         }
         draft.oninput = () => { ctx.setDraft(draft.value); update(); };
         submit.onclick = async () => {
           if (!activeSession() || submit.disabled) return;
           const value = draft.value;
-          if (isEmgRequest(value) || isManuscriptFollowup(value)) {
+          if (!wantsStudy(value) && executionMode.value !== 'chat' && (isEmgRequest(value) || isManuscriptFollowup(value))) {
             full.click();
             return;
           }
@@ -651,6 +818,7 @@
       if (bridge !== workspaceBridge) return;
       host.removeAttribute('aria-busy');
       showWorkArea(root.dataset.desktopView === 'workspace');
+      syncStudySurface();
     }).catch(err => {
       host.removeAttribute('aria-busy');
       if (bridge !== workspaceBridge) return;
@@ -746,7 +914,12 @@
       activeStream: binding && latest().run?.status === 'running'
         ? { projectId: project?.id, sessionId: binding.sessionId, runId: latest().run.id } : null })
   });
-  settingsAction('#ast-agent-model-settings-slot','Run limits',()=>runLimits.click());
+  settingsAction('#ast-agent-model-settings-slot','Open research team',()=>openPanel('team'));
+  settingsAction('#ast-panel-compute','Chat run limits',()=>runLimits.click());
+  settingsAction('#ast-panel-compute','Open project workspace',()=>showWorkArea(true));
+  settingsAction('#ast-panel-browser','Open browser',()=>openBrowser('tools'));
+  settingsAction('#ast-panel-browser','Search papers',openPaperDiscovery);
+  settingsAction('#ast-panel-notifications','Open research reminders',openReminders);
   settingsAction('#ast-files-contract-slot','Research publications',()=>openPanel('results'));
   const migration = window.AthenaNativeMigration.mount(q('#ast-native-migration-slot'), {
     noticeAnchor: scroller, invoke, failure, mutate: mutateMigration,
@@ -1461,12 +1634,13 @@
     const graphTools = state.tools.filter(tool => tool.runId === run?.id);
     const outputs = state.artifacts.filter(item => item.runId === run?.id);
     const operations = state.tasks.filter(task => task.runId === run?.id && task.operation);
-    const signature = JSON.stringify([panelTab, run, runActor(run), state.tasks, outputs, operations.map(task =>
+    const signature = JSON.stringify([panelTab, binding?.sessionId, Boolean(binding?.studyView), run, runActor(run), state.tasks, outputs, operations.map(task =>
       window.AthenaEngineAdapter.describeWorkflowTask(task,bots)),
       graphTools.map(tool => [tool.key, tool.status, tool.members?.map(child => [child.botId, child.state, botProfile(child.botId)?.name])])]);
-    if (host.dataset.signature === signature) return;
+    if (host.dataset.signature === signature) { chatStudy.render(); return; }
     host.dataset.signature = signature;
     const area = node('div', '', 'art-inspector-scroll');
+    if (binding?.studyView) { area.append(chatStudyHost); chatStudy.render(); }
     area.append(node('h2', 'Run history'));
     if (!run) {
       area.append(node('p', 'No runs recorded in this conversation.', 'art-empty-note'));
@@ -1573,6 +1747,11 @@
   function render() {
     const state = latest();
     const active = runActive(state);
+    executionMode.hidden = capabilities().autonomousStudy !== true;
+    executionMode.disabled = active || isBlocked();
+    startResearch.hidden = executionMode.hidden;
+    updateStudyCard();
+    workspaceStudy?.render();
     const session = snapshot?.sessions.find(item => item.id === binding?.sessionId);
     const target = routeBot();
     const error = workspaceError || binding?.error || binding?.operationError || modelsError || botsError;
@@ -1582,7 +1761,7 @@
           : binding.loading ? 'Restoring conversation…'
             : binding.archive ? 'Read-only Pi archive'
             : teamMode === 'optimize' ? 'Optimize · RC low-pass filter'
-            : active ? runActor(state.run) + ' is running'
+            : active ? binding?.studyView?.live ? 'Research is running' : runActor(state.run) + ' is running'
               : chosenMention && !target ? 'The selected mention changed or is unavailable. Remove it and choose the bot again.'
               : state.run?.status === 'failed' ? 'Run failed' + (state.run.errorCode ? ' · ' + state.run.errorCode : '')
                 : state.run?.status === 'cancelled' ? 'Run cancelled'
@@ -1626,7 +1805,7 @@
       composer.setBotMentions(mentionable.map(bot => ({ ...bot, caption: modelFor(bot) })), canMention);
     }
     const canStop = capabilities().cancellation === true && (state.run?.botId === 'chief' || capabilities().bot_direct) && state.run?.status === 'running' && !binding?.cancelling && !binding?.stopAccepted;
-    const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : runActor(state.run) + ' is working';
+    const busyLabel = binding?.cancelling || binding?.stopAccepted ? 'Stopping response…' : binding?.admitting ? 'Sending message…' : binding?.studyView?.live ? 'Research is in progress' : runActor(state.run) + ' is working';
     const nextBusy = JSON.stringify([active, canStop, busyLabel, canSend(), binding?.retryStop]);
     if (nextBusy !== busySignature) {
       busySignature = nextBusy;
@@ -1654,10 +1833,10 @@
       selected: teamMode === 'optimize', models, model: project?.model, locked: active || isBlocked() });
     if (!optimizeAvailable && panelTab === 'optimize' && !panel.hidden) openPanel('team');
     const view = { optimizeAvailable, ...nativeEngine, ...snapshot, ...state, projectId: project?.id || null,
-      bots, teamMode, teamOptions, teamResults, teamLocked, activeModel: modelScope?.model,
+      bots, teamMode, teamOptions, teamResults, teamLocked, study:binding?.studyView, activeModel: modelScope?.model,
       modelTools: teamMode !== 'team' && modelScope?.modelTools && (!target || target.enabled) };
     const signature = JSON.stringify([view.capabilities, optimizeAvailable, view.projectId, view.activeModel, view.modelTools,
-      view.run?.id, view.run?.status, view.tasks, bots, teamMode, teamOptions, teamResults, teamLocked]);
+      view.run?.id, view.run?.status, view.tasks, bots, teamMode, teamOptions, teamResults, teamLocked, view.study?.study?.status]);
     if (signature !== teamSignature) { teamSignature = signature; team.update(view); }
     if (binding?.directBot && !binding.directRestored && botProfile(binding.directBot)) {
       binding.directRestored = true;
@@ -1667,6 +1846,7 @@
     attachButton.disabled = changing || active;
     const attachment = attachments.get(binding?.sessionId);
     attachedFile.hidden = !attachment;
+    renderSignalDraft(active || Boolean(binding?.archive));
     if (attachment && attachedFile.textContent !== attachment.name) {
       attachedFile.textContent = attachment.name;
       attachedFile.title = 'Attached file · ' + attachment.name;
@@ -1753,7 +1933,10 @@
       }
     }
     if (changedProject && project && capabilities().bot_registry) void loadBots(project.id);
-    if (binding?.loading && binding !== previous) void replay(binding);
+    if (binding?.loading && binding !== previous) {
+      void replay(binding);
+      if (!binding.directBot && capabilities().autonomousStudy) void readStudy(binding);
+    }
     scheduleRender();
   }
 
@@ -1945,7 +2128,13 @@
         await tauri.event.listen('athena-native-event', onLive, { target: { kind: 'WebviewWindow', label: 'native' } });
         listening = true;
       }
-      applySnapshot(await invoke('bootstrap'));
+      const boot = await invoke('bootstrap');
+      if (boot?.capabilities?.autonomousStudy && !studyListener) {
+        studyListener = await tauri.event.listen('athena-native-study', ({payload}) => {
+          if (binding?.projectId === payload?.projectId && binding?.sessionId === payload?.sessionId) void readStudy(binding);
+        }, { target: { kind: 'WebviewWindow', label: 'native' } });
+      }
+      applySnapshot(boot);
       void loadModels();
     } catch (error) {
       workspaceError = failure(error);
@@ -2046,16 +2235,195 @@
     } finally { creatingFirstChat = false; }
   }
 
+  let workspaceStudy = null, studyListener = null;
+  const chatStudyHost = node('section', '', 'ac-live-study');
+  const studyCard = node('section', '', 'ac-native-edition-actions ac-live-study-card');
+  studyCard.hidden = true;
+  q('#ac-pi-transcript').after(studyCard);
+
+  function focusResearch() {
+    showWorkArea(false);
+    executionMode.value = 'research';
+    if (!models.includes(project?.model || pendingModel)) openSettings('models');
+    else composer.focus();
+  }
+
+  function updateStudyCard() {
+    const view = binding?.studyView;
+    const study = view?.study;
+    const status = study && (study.active.length && view.live ? study.active.map(window.AthenaNativeStudy.stageLabel).join(', ') : window.AthenaNativeStudy.statusLabel(study.status));
+    const next = JSON.stringify([binding?.sessionId, status, view?.live]);
+    if (studyCard.dataset.signature === next) return;
+    studyCard.dataset.signature = next;
+    studyCard.hidden = !study;
+    studyCard.replaceChildren();
+    if (study) {
+      const show = button('Research progress', 'ac-text-button cursor-interaction');
+      show.onclick = () => openPanel('flow', show);
+      const state = node('span', status, 'art-mini-meta');
+      state.setAttribute('role', 'status');
+      studyCard.append(show, state);
+    }
+  }
+
+  function studyArgs(scope) {
+    return {projectId:scope.projectId, sessionId:scope.sessionId};
+  }
+
+  async function readStudy(scope) {
+    if (!scope || scope !== binding) return;
+    const request = scope.studyRequest = (scope.studyRequest || 0) + 1;
+    try {
+      const view = await invoke('study_status', studyArgs(scope));
+      if (scope !== binding || request !== scope.studyRequest) return;
+      scope.studyView = view;
+      scheduleRender();
+      syncStudySurface();
+    } catch (error) {
+      if (scope === binding && request === scope.studyRequest) {
+        scope.operationError = failure(error);
+        scheduleRender();
+      }
+    }
+  }
+
+  async function openStudyEdition(edition, workspace = false) {
+    const scope = binding;
+    if (!scope || !window.AthenaNativeResults.validEdition(edition, scope.projectId)) return;
+    try {
+      if (edition.media_type === 'application/x-athena-bundle') {
+        await invoke('publication_save', {projectId:scope.projectId, name:edition.name, version:edition.version, sha256:edition.sha256});
+      } else if (workspace && workspaceBridge?.project?.projectId === scope.projectId) {
+        return await workspaceBridge.project.onOpenSurfaceTab({
+          projectId:scope.projectId, name:edition.name, version:edition.version, sha256:edition.sha256
+        }, {receipt:edition});
+      } else {
+        openPanel('results');
+        await results.openEdition(edition);
+      }
+    } catch (error) {
+      if (scope === binding) { scope.operationError = failure(error); scheduleRender(); }
+    }
+  }
+
+  function syncStudySurface() {
+    const scope = binding, study = scope?.studyView?.study;
+    if (!study || !scope.followStudy || root.dataset.desktopView !== 'workspace'
+        || workspaceBridge?.project?.projectId !== scope.projectId) return;
+    const result = study.tasks.at(-1);
+    const matchingFile = {
+      report:'-manuscript.md', verify:'-verification_report.json',
+      design:'-research_notebook.ipynb', baseline:'-baseline.json', proposed:'-proposed.json',
+    }[result?.stage];
+    const edition = matchingFile && result.artifacts.find(file => file.name.endsWith(matchingFile))
+      || study.tasks.find(task => task.stage === 'discovery')?.output?.records?.find(paper => paper.edition)?.edition;
+    if (!edition || scope.studySurface?.sha256 === edition.sha256) return;
+    scope.studySurface = {sha256:edition.sha256, title:matchingFile && edition.name.endsWith(matchingFile)
+      ? window.AthenaNativeStudy.fileLabel(edition) : 'Literature evidence'};
+    void openStudyEdition(edition, true);
+    workspaceStudy?.render();
+  }
+
+  const studyOptions = {
+    context: () => binding ? {session:binding.sessionId, view:binding.studyView} : null,
+    failure,
+    open: edition => openStudyEdition(edition),
+    async action(action) {
+      const scope = binding;
+      if (!scope) return;
+      const response = await invoke('study_' + action, studyArgs(scope));
+      if (scope === binding) { scope.studyView = response; scheduleRender(); void readStudy(scope); }
+    }
+  };
+  const chatStudy = window.AthenaNativeStudy.mount(chatStudyHost, studyOptions);
+
+  async function startStudy(scope, value, workspaceTab, selection) {
+    if ((!selection && attachments.has(scope.sessionId)) || chosenMention || scope.directBot || routeBot()) {
+      scope.operationError = 'Start research as Chief. For a recording, choose and attach a signal selection from the workspace.';
+      scheduleRender();
+      return false;
+    }
+    const goal = value.trim().replace(/^\/research(?:\s+|$)/i, '');
+    if (!goal) { scope.operationError = 'Enter a research goal.'; scheduleRender(); return false; }
+    scope.admitting = true;
+    scope.operationError = '';
+    scheduleRender();
+    try {
+      const response = await invoke('study_start', {...studyArgs(scope), goal, ...(selection ? {selection} : {})});
+      if (scope === binding) {
+        scope.studyView = response;
+        if (selection) signalDrafts.delete(scope.sessionId);
+        if (!workspaceTab && composer.getValue() === value) composer.setValue('');
+        if (!workspaceTab) openPanel('flow');
+        void readStudy(scope);
+      }
+      return true;
+    } catch (error) {
+      if (scope === binding) {
+        scope.operationError = failure(error);
+        if (error?.code === 'study_exists') openPanel('flow');
+      }
+      return false;
+    } finally {
+      scope.admitting = false;
+      if (scope === binding) { scheduleRender(); void replay(scope); }
+    }
+  }
+
   async function send(value, {workspaceTab = false} = {}) {
     if (!binding && (!value.trim() || !canSend(value) || !await ensureChat(Array.from(value.replace(/[\s\p{Cc}]+/gu,' ').trim()).slice(0,60).join('') || 'New conversation'))) return;
     const scope = binding;
-    if (!scope || !canSend(value) || isBlocked() || runActive(latest()) || !value.trim()) return;
-    if (capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
+    if (!scope || !canSend(value, workspaceTab) || isBlocked() || runActive(latest()) || !value.trim()) return;
+    const signalDraft = workspaceTab ? null : signalDrafts.get(scope.sessionId);
+    const studyRequest = wantsStudy(value);
+    const signalAnalysis = signalDraft && signalRequest(scope, value);
+    if (!studyRequest && !signalAnalysis && executionMode.value !== 'chat' && capabilities().emgAnalysis === true && isEmgRequest(value) && !isManuscriptFollowup(value)) {
       await openEmg(value,scope); return;
     }
-    if (scopedRouting() && isManuscriptFollowup(value)) {
+    if (!studyRequest && !signalAnalysis && executionMode.value !== 'chat' && scopedRouting() && isManuscriptFollowup(value)) {
       await openManuscriptFollowup(scope,value);
       return;
+    }
+    let signalArgs, signalContext;
+    if (signalDraft) {
+      const {ref, selection, range, channels} = signalDraft;
+      const editedRange = range.every(value => value !== '') ? range.map(Number) : null;
+      const duration = ref.bytes / (4 * ref.signal.channels.length) / ref.signal.samplingHz;
+      if (!rms.rangeValid(editedRange) || editedRange[1] > duration || !channels.length) {
+        scope.operationError = 'Choose at least one channel and a selection inside the recording.';
+        scheduleRender();
+        return;
+      }
+      signalContext = {...selection, channels, range:editedRange};
+    }
+    if (studyRequest) return startStudy(scope, value, workspaceTab, signalContext);
+    if (signalAnalysis) {
+      const {ref, comparison, comparisonChannel} = signalDraft;
+      const {range:editedRange, channels, artifactId, artifactVersion, sha256} = signalContext;
+      const readRange = values => values.every(value => value !== '') ? values.map(Number) : null;
+      const match = comparison.some(value => value !== '')
+        ? {range:readRange(comparison), channel:comparisonChannel || undefined}
+        : rms.comparisonFromPrompt(value, editedRange || [], ref.signal.channels, channels);
+      if (match && comparisonChannel) match.channel = comparisonChannel;
+      const duration = ref.bytes / (4 * ref.signal.channels.length) / ref.signal.samplingHz;
+      if (!rms.rangeValid(match?.range) || match.range[1] > duration ||
+          (match.channel && !ref.signal.channels.includes(match.channel))) {
+        signalDraft.askComparison(/[\uAC00-\uD7A3]/.test(value) ? '비교할 구간의 시작과 끝을 초 단위로 입력해 주세요.' :
+          'Enter the start and end of the comparison interval in seconds.');
+        return;
+      }
+      if (scope.directBot || routeBot()) {
+        scope.operationError = 'Select Chief in the main conversation for this signal analysis.';
+        scheduleRender();
+        return;
+      }
+      if (!ref.signal.unit) {
+        scope.operationError = 'This edition has no recorded unit. Register the signal with its unit and choose the new edition.';
+        scheduleRender();
+        return;
+      }
+      signalArgs = {selection:{artifactId,artifactVersion,sha256,channels,range:editedRange},
+        comparison:match,costLimit,maxTokens,timeoutSeconds};
     }
     scope.admitting = true;
     scope.operationError = '';
@@ -2065,13 +2433,16 @@
     const members = teamMode === 'team' ? [...teamMembers] : null;
     scheduleRender();
     try {
-      const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt: value.trim() };
-      const reply = scopedRouting() ? await invoke('conversation_send',{...args,
+      const prompt = value.trim() + (signalContext && !signalArgs ? '\n\n' + JSON.stringify(signalContext) : '');
+      const args = { projectId: scope.projectId, sessionId: scope.sessionId, prompt };
+      const reply = signalArgs ? await invoke('signal_rms_send', {...args,...signalArgs})
+        : scopedRouting() ? await invoke('conversation_send',{...args,
         scope:{...executionScope(),attachment:attachments.get(scope.sessionId) || null}}) : members ? await invoke('team_send', { ...args, members })
         : target ? await invoke('bot_send', { ...args, botId: target.id, revision: target.revision })
           : await invoke('send', args);
       if (!id(reply?.runId)) throw new Error('The desktop engine did not confirm the submitted run.');
-      attachments.delete(scope.sessionId);
+      if (signalContext) signalDrafts.delete(scope.sessionId);
+      if (!signalArgs) attachments.delete(scope.sessionId);
       scope.pendingRunId = reply.runId;
       reconcilePending(scope);
       if (!workspaceTab && binding === scope && composer.getValue() === value && submittedMention === chosenMention) {

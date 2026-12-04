@@ -15,10 +15,10 @@ NATIVE_SCRIPTS = [
     "motion/controls.js", "ui/pi-session-view.js", "ui/conversation-stream.js",
     "ui/workflow-graph.js", "ui/resize.js", "ui/settings.js", "ui/research-team.js", "ui/command-palette.js", "ui/surfaces.js",
     "ui/surfaces-contract.js", "ui/mcp-app-host.js", "ui/surface-renderer.js", "ui/engineering-renderers.js", "ui/surface-csv-viewer.js", "ui/surface-signal-viewer.js", "ui/surface-nifti-viewer.js", "ui/surface-workspace.js", "ui/surface-sdk.js", "ui/surface-notebook.js", "ui/workspace-shell.js",
-    "ui/native-optimize.js", "ui/native-analysis.js", "ui/native-engineering.js", "ui/native-knowledge.js", "ui/native-research-actions.js", "ui/native-results.js", "ui/native-browser.js", "ui/native-measurements.js",
+    "ui/native-optimize.js", "ui/native-study.js", "ui/native-analysis.js", "ui/native-engineering.js", "ui/native-knowledge.js", "ui/native-research-actions.js", "ui/native-results.js", "ui/native-browser.js", "ui/native-measurements.js",
     "ui/native-literature-evidence.js", "ui/native-notebook.js", "ui/native-plugin-sdk.js", "ui/native-compute.js",
     "ui/native-local-ai.js", "ui/native-engineering-v2.js", "ui/native-research-bundle.js", "ui/native-workspace-state.js", "ui/native-workspace-bridge.js",
-    "ui/extensions.js", "ui/native-extensions.js", "ui/native-provider-settings.js", "ui/native-migration.js", "ui/native-chat-controls.js", "integrations/native-desktop.js",
+    "ui/extensions.js", "ui/native-extensions.js", "ui/native-provider-settings.js", "ui/native-migration.js", "ui/native-chat-controls.js", "ui/native-signal-rms.js", "integrations/native-desktop.js",
 ]
 
 

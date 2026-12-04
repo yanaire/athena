@@ -8,6 +8,7 @@ mod live;
 mod measurement;
 mod rc;
 mod routing;
+pub mod study;
 
 pub use dag::*;
 pub use journal::*;

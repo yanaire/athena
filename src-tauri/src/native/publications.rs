@@ -3,7 +3,7 @@ use super::{host, Result};
 use super::{unavailable, WINDOW};
 use athena_core::EngineError;
 use athena_storage::{
-    publication::{PublicationCursor, PublicationPage, Receipt},
+    publication::{Publication, PublicationCursor, PublicationPage, Receipt},
     DesktopStore,
 };
 use serde::Serialize;
@@ -196,7 +196,12 @@ pub(crate) async fn native_publication_save(
 
 const MAX_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
 
-fn import_text(store: &DesktopStore, project: &str, path: &Path) -> Result<Receipt> {
+pub(super) fn import_text(
+    store: &DesktopStore,
+    project: &str,
+    session: &str,
+    path: &Path,
+) -> Result<Receipt> {
     use std::io::Read;
     let invalid = || {
         EngineError::new(
@@ -263,12 +268,14 @@ fn import_text(store: &DesktopStore, project: &str, path: &Path) -> Result<Recei
             }
         })
         .collect();
-    store.publish(
+    store.publish_chat_attachment(
         project,
-        &format!("attachment-{stem}.{suffix}"),
-        media,
-        None,
-        &bytes,
+        session,
+        Publication {
+            name: &format!("attachment-{stem}.{suffix}"),
+            media_type: media,
+            bytes: &bytes,
+        },
     )
 }
 
@@ -298,10 +305,11 @@ pub(crate) async fn native_attachment_import(
     };
     super::research_api::workflow::require_selection(&host.store, &project_id, &session_id)?;
     let path = selection.into_path().map_err(|_| export_error())?;
-    let receipt =
-        tauri::async_runtime::spawn_blocking(move || import_text(&host.store, &project_id, &path))
-            .await
-            .map_err(|_| export_error())??;
+    let receipt = tauri::async_runtime::spawn_blocking(move || {
+        import_text(&host.store, &project_id, &session_id, &path)
+    })
+    .await
+    .map_err(|_| export_error())??;
     Ok(Some(receipt))
 }
 #[cfg(test)]
@@ -314,11 +322,13 @@ mod tests {
         let store = super::super::open_test_store(temp.path());
         store.create_project("study", "Study").unwrap();
         store.create_project("other", "Other").unwrap();
-        store.select_project("study").unwrap();
+        store
+            .create_session("study", "session", "Conversation")
+            .unwrap();
         let csv = temp.path().join("emg.csv");
         let bytes = b"condition,time_s,amplitude_mv\na,0,1\n";
         std::fs::write(&csv, bytes).unwrap();
-        let receipt = import_text(&store, "study", &csv).unwrap();
+        let receipt = import_text(&store, "study", "session", &csv).unwrap();
         assert_eq!(receipt.media_type, "text/csv");
         assert_eq!(
             verified_edition(
@@ -354,12 +364,12 @@ mod tests {
             "publication_project_changed"
         );
         std::fs::write(&csv, [0, 1]).unwrap();
-        assert!(import_text(&store, "study", &csv).is_err());
+        assert!(import_text(&store, "study", "session", &csv).is_err());
         #[cfg(unix)]
         {
             let link = temp.path().join("link.csv");
             std::os::unix::fs::symlink(&csv, &link).unwrap();
-            assert!(import_text(&store, "study", &link).is_err());
+            assert!(import_text(&store, "study", "session", &link).is_err());
         }
     }
 

@@ -30,6 +30,11 @@ commands.allow = [
   "native_migration_execute",
   "native_migration_status",
   "native_migration_rollback",
+  "native_study_start",
+  "native_study_status",
+  "native_study_resume",
+  "native_study_pause",
+  "native_study_cancel",
   "native_mission_create",
   "native_mission_start",
   "native_mission_status",
@@ -108,6 +113,7 @@ commands.allow = [
   "native_conversation_send",
   "native_chat_mcp_tools",
   "native_chat_mcp_call",
+  "native_signal_rms_send",
   "native_extension_snapshot",
   "native_extension_change",
   "native_engineering_run",
@@ -154,3 +160,8 @@ commands.allow = [
   "native_attachment_import",
   "native_publication_save",
 ]
+
+[[permission]]
+identifier = "allow-browser-control"
+description = "Operate the isolated web tabs from Athena's local browser controls."
+commands.allow = ["native_browser_control"]
