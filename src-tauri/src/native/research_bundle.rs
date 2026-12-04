@@ -1097,6 +1097,7 @@ mod emg_acceptance;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::test_storage_helper;
     use tempfile::TempDir;
 
     const PROJECT: &str = "sampling";
@@ -1108,26 +1109,40 @@ mod tests {
         store: DesktopStore,
         db: PathBuf,
         root: TempDir,
+        helper: Option<PathBuf>,
     }
 
     impl Workspace {
         fn new(id: &str, title: &str) -> Self {
             let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
             let db = root.path().join("private/desktop.sqlite");
-            let store = DesktopStore::open(&db, None).unwrap();
+            let helper = test_storage_helper();
+            let store = DesktopStore::open(&db, helper.clone()).unwrap();
             store.create_project(id, title).unwrap();
-            Self { store, db, root }
+            Self {
+                store,
+                db,
+                root,
+                helper,
+            }
         }
         fn service(&self) -> ResearchBundleService<'_> {
             ResearchBundleService {
                 store: &self.store,
                 blob_root: self.root.path().join("blobs"),
-                helper: None,
+                helper: self.helper.as_deref(),
             }
         }
+        fn blobs(&self) -> ScientificBlobStore {
+            ScientificBlobStore::open_with_helper(
+                &self.service().blob_root,
+                StoreQuota::default(),
+                self.helper.as_deref(),
+            )
+            .unwrap()
+        }
         fn dataset(&self, name: &str, media: &str, bytes: &[u8], format: Option<DatasetFormat>) {
-            let blobs = ScientificBlobStore::open(&self.service().blob_root, StoreQuota::default())
-                .unwrap();
+            let blobs = self.blobs();
             let blob = blobs
                 .import(PROJECT, media, bytes, &AtomicBool::new(false))
                 .unwrap();
@@ -1216,7 +1231,7 @@ mod tests {
         assert_eq!(selection.selected_project_id.as_deref(), Some(ACTIVE));
 
         b.store.select_project(PROJECT).unwrap();
-        b.store = DesktopStore::open_existing(&b.db).unwrap();
+        b.store = DesktopStore::open(&b.db, b.helper.clone()).unwrap();
         assert_eq!(
             b.store.selection().unwrap().selected_project_id.as_deref(),
             Some(PROJECT)
@@ -1249,8 +1264,7 @@ mod tests {
             b.service().restore_dataset(PROJECT, embedded.0).unwrap(),
             dataset
         );
-        let blobs =
-            ScientificBlobStore::open(&b.service().blob_root, StoreQuota::default()).unwrap();
+        let blobs = b.blobs();
         let registered = blobs.registry().get(PROJECT, "observations", 1).unwrap();
         assert_eq!(registered, dataset);
         assert_eq!(registered.format, Some(DatasetFormat::Csv));
@@ -1577,7 +1591,7 @@ mod tests {
         const CHILD_DB: &str = "ATHENA_DESKTOP_BUNDLE_CRASH_DB";
         const CHILD_BUNDLE: &str = "ATHENA_DESKTOP_BUNDLE_CRASH_FILE";
         if let Some(db) = std::env::var_os(CHILD_DB) {
-            let store = DesktopStore::open_existing(Path::new(&db)).unwrap();
+            let store = DesktopStore::open(Path::new(&db), test_storage_helper()).unwrap();
             let path = PathBuf::from(std::env::var_os(CHILD_BUNDLE).unwrap());
             let preview = bundle::preview_bundle(&path).unwrap();
             let approved = ImportApproval {
