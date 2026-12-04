@@ -684,10 +684,9 @@ async fn shared_dispatch_cancellation_and_invalid_output_leave_the_chief_run_act
     }
     let events = journal.replay("work", 0).unwrap();
     assert_eq!(events.len(), 5);
-    for (pair, code) in events[1..]
-        .chunks_exact(2)
-        .zip(["cancelled", "invalid_publication"])
-    {
+    let (pairs, trailing) = events[1..].as_chunks::<2>();
+    assert!(trailing.is_empty());
+    for (pair, code) in pairs.iter().zip(["cancelled", "invalid_publication"]) {
         assert_eq!(pair[0].kind, "tool.started");
         assert_eq!(pair[1].kind, "tool.failed");
         assert_eq!(pair[0].payload["id"], pair[1].payload["id"]);
