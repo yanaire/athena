@@ -18,7 +18,6 @@ const TEST: [&str; 3] = ["S06", "S07", "S08"];
 
 struct Workspace {
     _root: tempfile::TempDir,
-    db: PathBuf,
     host: Arc<NativeHost>,
     notebook: NotebookService,
 }
@@ -32,7 +31,6 @@ impl Workspace {
         let notebook = NotebookService::new(Arc::clone(&host), &db);
         Self {
             _root: root,
-            db,
             host,
             notebook,
         }
@@ -77,6 +75,23 @@ impl Workspace {
             (cell.cell_id.as_str(), cell.source.as_str()),
             (CELL, SOURCE)
         );
+        let blobs = self.blobs();
+        let pin = blobs.registry().get(STUDY, DATASET, version).unwrap();
+        assert_eq!(pin.format, Some(DatasetFormat::Csv));
+        assert_eq!(pin.blob.project_id, STUDY);
+        let attached = self.invoke(
+            "native_notebook_attach_dataset",
+            json!({
+                "projectId": STUDY, "notebookId": BOOK,
+                "input": {"pin": edition["notebookRef"], "datasetId": DATASET,
+                          "version": version, "sha256": pin.blob.sha256}
+            }),
+        );
+        assert_eq!(attached["sha256"], pin.blob.sha256);
+        assert_eq!(
+            attached["relativePath"],
+            format!("inputs/dataset-{DATASET}-v{version}.csv")
+        );
         let environment = self.invoke(
             "native_notebook_kernel_start",
             json!({
@@ -91,23 +106,6 @@ impl Workspace {
                 "{environment}"
             );
         }
-
-        let blobs = self.blobs();
-        let pin = blobs.registry().get(STUDY, DATASET, version).unwrap();
-        assert_eq!(pin.format, Some(DatasetFormat::Csv));
-        assert_eq!(pin.blob.project_id, STUDY);
-        // The fixture stages verified registry bytes in the notebook worker's own directory.
-        let work = self
-            .db
-            .with_extension("v040")
-            .join(STUDY)
-            .join("notebooks")
-            .join(format!("work-{BOOK}"));
-        let input = fs::File::create(work.join("input.csv")).unwrap();
-        let verified = blobs
-            .backup(STUDY, &pin.blob.sha256, input, &AtomicBool::new(false))
-            .unwrap();
-        assert_eq!(verified, pin.blob);
 
         let executed = self
             .notebook

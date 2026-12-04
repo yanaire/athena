@@ -232,6 +232,7 @@ fn main() -> Result<()> {
             native::notebook::native_notebook_list,
             native::notebook::native_notebook_import_ipynb,
             native::notebook::native_notebook_export_ipynb,
+            native::notebook::native_notebook_attach_dataset,
             native::notebook::native_notebook_kernels,
             native::notebook::native_notebook_kernel_start,
             native::notebook::native_notebook_execute_cell,

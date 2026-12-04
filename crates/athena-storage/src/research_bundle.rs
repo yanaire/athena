@@ -406,7 +406,7 @@ fn directory_flags() -> rustix::fs::OFlags {
 // Walk one component per syscall. NOFOLLOW on an absolute multi-component
 // pathname would protect only the last component.
 #[cfg(unix)]
-fn directory_handle(path: &Path) -> io::Result<File> {
+pub(crate) fn directory_handle(path: &Path) -> io::Result<File> {
     use rustix::fs::{open, openat, Mode};
     use std::path::Component;
     let flags = directory_flags();

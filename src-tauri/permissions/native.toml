@@ -41,6 +41,7 @@ commands.allow = [
   "native_notebook_list",
   "native_notebook_import_ipynb",
   "native_notebook_export_ipynb",
+  "native_notebook_attach_dataset",
   "native_notebook_kernels",
   "native_notebook_kernel_start",
   "native_notebook_execute_cell",

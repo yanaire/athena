@@ -11,7 +11,11 @@ from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_m
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-raw = Path("input.csv").read_bytes()
+edition = max(
+    Path("inputs").glob("dataset-synthetic-emg-v*.csv"),
+    key=lambda path: int(path.stem.rsplit("-v", 1)[1]),
+)
+raw = edition.read_bytes()
 rows = np.genfromtxt(
     io.BytesIO(raw), delimiter=",", names=True, encoding="ascii",
     dtype=[("subject", "U3"), ("trial", "i4"), ("label", "i4"),

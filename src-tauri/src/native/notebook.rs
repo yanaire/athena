@@ -169,6 +169,26 @@ pub(crate) struct OutputPin {
     sha256: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DatasetInput {
+    pin: NotebookRef,
+    dataset_id: String,
+    version: i64,
+    sha256: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AttachedDataset {
+    project_id: String,
+    notebook_id: String,
+    dataset_id: String,
+    version: i64,
+    sha256: String,
+    relative_path: String,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Chunk<'a> {
@@ -473,6 +493,85 @@ impl NotebookService {
     pub(crate) fn export_ipynb(&self, project: &str, id: &str) -> Result<Value> {
         self.open(project, id)?.document.to_ipynb()
     }
+
+    pub(crate) fn attach_dataset(
+        &self,
+        project: &str,
+        id: &str,
+        input: &DatasetInput,
+    ) -> Result<AttachedDataset> {
+        #[cfg(not(unix))]
+        {
+            let _ = (project, id, input);
+            Err(EngineError::new(
+                "notebook_input_unsupported",
+                "Dataset attachment requires a supported local Python notebook.",
+            ))
+        }
+        #[cfg(unix)]
+        {
+            use athena_storage::{
+                notebook_input::MAX_INPUT_BYTES, DatasetFormat, ScientificBlobStore, StoreQuota,
+            };
+            use std::sync::atomic::AtomicBool;
+
+            let slot = self.slot(project, id)?;
+            self.pinned(project, id, &input.pin)?;
+            let blobs = ScientificBlobStore::open_with_helper(
+                &self
+                    .host
+                    .migration_backups
+                    .with_file_name("scientific-blobs"),
+                StoreQuota::default(),
+                self.host.windows_storage_helper.as_deref(),
+            )?;
+            let entry = blobs
+                .registry()
+                .get(project, &input.dataset_id, input.version)?;
+            if entry.blob.project_id != project || entry.blob.sha256 != input.sha256 {
+                return Err(invalid("Dataset edition or digest changed."));
+            }
+            if entry.blob.size_bytes > MAX_INPUT_BYTES {
+                return Err(EngineError::new(
+                    "notebook_input_quota",
+                    "Each notebook input can contain up to 16 MiB.",
+                ));
+            }
+            let extension = match entry.format {
+                Some(DatasetFormat::Csv) => "csv",
+                Some(DatasetFormat::Nifti) => "nii",
+                _ => "bin",
+            };
+            let name = format!(
+                "dataset-{}-v{}.{extension}",
+                entry.dataset_id, entry.version
+            );
+            let mut bytes = Vec::with_capacity(entry.blob.size_bytes as usize);
+            blobs.backup(project, &input.sha256, &mut bytes, &AtomicBool::new(false))?;
+
+            // Match the project-switch lock order and keep the edition pinned through publication.
+            let _selection = self
+                .host
+                .notebook_kernels
+                .0
+                .lock()
+                .map_err(|_| unavailable())?;
+            let _kernel = slot.available()?;
+            self.pinned(project, id, &input.pin)?;
+            self.host
+                .store
+                .write_notebook_input(project, id, &name, &bytes)?;
+            Ok(AttachedDataset {
+                project_id: project.into(),
+                notebook_id: id.into(),
+                dataset_id: entry.dataset_id,
+                version: entry.version,
+                sha256: input.sha256.clone(),
+                relative_path: format!("inputs/{name}"),
+            })
+        }
+    }
+
     pub(crate) fn kernels(&self, project: &str) -> Result<Vec<KernelChoice>> {
         self.discover_kernels(project, &CancellationToken::new())
     }
@@ -749,6 +848,18 @@ pub(crate) async fn native_notebook_export_ipynb(
     blocking(&app, move |s| s.export_ipynb(&project_id, &notebook_id)).await
 }
 #[tauri::command]
+pub(crate) async fn native_notebook_attach_dataset(
+    app: AppHandle,
+    project_id: String,
+    notebook_id: String,
+    input: DatasetInput,
+) -> Result<AttachedDataset> {
+    blocking(&app, move |s| {
+        s.attach_dataset(&project_id, &notebook_id, &input)
+    })
+    .await
+}
+#[tauri::command]
 pub(crate) async fn native_notebook_kernels(
     app: AppHandle,
     project_id: String,
@@ -937,6 +1048,122 @@ pub(super) mod tests {
             timeout_ms: Some(25_000),
         }
     }
+    #[cfg(unix)]
+    fn dataset_fixture(s: &NotebookService, project: &str) -> Result<athena_storage::DatasetEntry> {
+        use athena_storage::{DatasetFormat, ScientificBlobStore, StoreQuota};
+        let blobs = ScientificBlobStore::open(
+            &s.host.migration_backups.with_file_name("scientific-blobs"),
+            StoreQuota::default(),
+        )?;
+        let blob = blobs.import(
+            project,
+            "text/csv",
+            &b"sample\n9\n"[..],
+            &std::sync::atomic::AtomicBool::new(false),
+        )?;
+        blobs.registry().register_with_format(
+            project,
+            "observations",
+            &blob.sha256,
+            Some(DatasetFormat::Csv),
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dataset_attachment_requires_current_pins_and_publishes_noclobber() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let f = Fixture::new();
+        let edition = f.book(BOOK, &[]);
+        let registered = dataset_fixture(&f.service, PROJECT).unwrap();
+        let mut pin = DatasetInput {
+            pin: edition.notebook_ref,
+            dataset_id: registered.dataset_id,
+            version: registered.version,
+            sha256: registered.blob.sha256.clone(),
+        };
+        let dir =
+            f.db.with_extension("v040")
+                .join(PROJECT)
+                .join("notebooks")
+                .join(format!("work-{BOOK}"));
+        let outside = tempfile::tempdir().unwrap();
+        symlink(outside.path(), &dir).unwrap();
+        assert!(f.service.attach_dataset(PROJECT, BOOK, &pin).is_err());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+        fs::remove_file(&dir).unwrap();
+
+        pin.pin.version += 1;
+        assert_eq!(
+            f.service
+                .attach_dataset(PROJECT, BOOK, &pin)
+                .err()
+                .unwrap()
+                .code,
+            "stale_notebook"
+        );
+        pin.pin.version -= 1;
+        pin.sha256 = "0".repeat(64);
+        assert!(f.service.attach_dataset(PROJECT, BOOK, &pin).is_err());
+        pin.sha256 = registered.blob.sha256;
+        f.service
+            .host
+            .change_selection(|store| store.select_project("other"))
+            .unwrap();
+        assert!(f.service.attach_dataset(PROJECT, BOOK, &pin).is_err());
+        f.service
+            .host
+            .change_selection(|store| store.select_project(PROJECT))
+            .unwrap();
+        assert!(!dir.exists());
+
+        let input = f.service.attach_dataset(PROJECT, BOOK, &pin).unwrap();
+        let path = dir.join(input.relative_path);
+        assert_eq!(fs::read(&path).unwrap(), b"sample\n9\n");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o400
+        );
+        assert_eq!(
+            f.service
+                .attach_dataset(PROJECT, BOOK, &pin)
+                .err()
+                .unwrap()
+                .code,
+            "notebook_input_exists"
+        );
+
+        fs::remove_file(&path).unwrap();
+        let sentinel = outside.path().join("sentinel");
+        fs::write(&sentinel, b"unchanged").unwrap();
+        symlink(&sentinel, &path).unwrap();
+        assert!(f.service.attach_dataset(PROJECT, BOOK, &pin).is_err());
+        assert_eq!(fs::read(sentinel).unwrap(), b"unchanged");
+        assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+        fs::remove_file(&path).unwrap();
+
+        let quota_fixture = path.with_file_name("dataset-quota-v1.bin");
+        File::create(&quota_fixture)
+            .unwrap()
+            .set_len(32 * 1024 * 1024)
+            .unwrap();
+        assert_eq!(
+            f.service
+                .attach_dataset(PROJECT, BOOK, &pin)
+                .err()
+                .unwrap()
+                .code,
+            "notebook_input_quota"
+        );
+        assert!(!path.exists());
+        fs::remove_file(quota_fixture).unwrap();
+        let stage = path.with_file_name(".dataset-stage.tmp");
+        fs::write(&stage, b"interrupted staging").unwrap();
+        f.service.attach_dataset(PROJECT, BOOK, &pin).unwrap();
+        assert!(!stage.exists());
+        assert_eq!(fs::read(path).unwrap(), b"sample\n9\n");
+    }
+
     #[cfg(unix)]
     fn live(packages: &[&str]) -> Option<KernelGrant> {
         use athena_tooling::notebook::{discover_python_environments, PythonEnvironment};
@@ -1550,6 +1777,11 @@ df"#,
                     .ok_or_else(|| invalid("Expected JSON text."))?
             )?),
             "native_notebook_export_ipynb" => s.export_ipynb(p, id)?,
+            "native_notebook_attach_dataset" => {
+                json!(s.attach_dataset(p, id, &arg(&a["input"])?)?)
+            }
+            #[cfg(unix)]
+            "register_test_notebook_dataset" => json!(dataset_fixture(s, p)?),
             "native_notebook_kernels" => json!(s.kernels(p)?),
             "native_notebook_kernel_start" => {
                 let slot = s.slot(p, id)?;

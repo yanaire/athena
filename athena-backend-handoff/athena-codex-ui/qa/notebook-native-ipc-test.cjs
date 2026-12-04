@@ -30,7 +30,7 @@ async function until(predicate, label) {
   }
 }
 
-async function fixture(t) {
+async function fixture(t, listDatasets) {
   const child = spawn(executable, ['--exact', contract, '--nocapture'], {
     cwd: root, env: { ...process.env, ATHENA_NOTEBOOK_RENDERER_TEST: '1' }, stdio: ['pipe', 'pipe', 'inherit']
   });
@@ -62,6 +62,7 @@ async function fixture(t) {
   });
   async function invoke(command, args) {
     commands.add(command);
+    if (command === 'native_blob_list' && listDatasets) return listDatasets(args);
     const id = ++next, task = Promise.withResolvers();
     pending.set(id, task);
     child.stdin.write(JSON.stringify({ id, command, args }) + '\n');
@@ -119,6 +120,27 @@ async function fixture(t) {
 const button = (panel, name) => [...panel.querySelectorAll('button')].find(b => b.textContent === name);
 const code = (cellId, source) => ({ cellId, kind: 'code', source });
 const book = 'signals';
+
+test('selects a registered dataset edition and attaches it through the native notebook service',
+  { skip: process.platform === 'win32' }, async t => {
+    let entry;
+    const f = await fixture(t, args => {
+      assert.equal(args.projectId, 'study');
+      return [entry, { ...entry, blob: { ...entry.blob, project_id: 'other' } }];
+    });
+    entry = await f.invoke('register_test_notebook_dataset', { projectId: 'study' });
+    const panel = await f.mount(await f.api.create([], book));
+    await button(panel, 'Find datasets').onclick();
+    const select = panel.querySelector('[aria-label="Registered dataset edition"]');
+    assert.equal(select.options.length, 1);
+    select.options[0].selected = true;
+    await button(panel, 'Attach dataset').onclick();
+    const status = panel.querySelector('pre[role=status]');
+    assert.match(status.textContent, /inputs\/dataset-observations-v1\.csv/);
+    assert.ok(f.commands.has('native_notebook_attach_dataset'));
+    await button(panel, 'Attach dataset').onclick();
+    assert.match(status.textContent, /already present/);
+  });
 
 test('create, list and open notebooks, import a Jupyter file, download and reimport its edition', async t => {
   const f = await fixture(t);

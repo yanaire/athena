@@ -163,6 +163,39 @@
         await shutdown(id, tabSignal);
         status.textContent = 'Kernel shut down.';
       });
+      const datasetChoices = document.createElement('select');
+      datasetChoices.setAttribute('aria-label', 'Registered dataset edition');
+      let datasets = [];
+      action('Find datasets', async () => {
+        check(tabSignal);
+        const entries = await invoke('native_blob_list', { projectId });
+        check(tabSignal);
+        datasets = entries.filter(entry => entry.blob?.project_id === projectId &&
+          /^[A-Za-z0-9_-]{1,128}$/.test(entry.dataset_id) &&
+          Number.isSafeInteger(entry.version) && entry.version > 0 && /^[a-f0-9]{64}$/.test(entry.blob.sha256));
+        datasetChoices.replaceChildren();
+        for (const [index, entry] of datasets.entries()) {
+          const option = document.createElement('option');
+          option.value = String(index);
+          option.textContent = entry.dataset_id + ' · v' + entry.version + ' · ' + entry.blob.sha256.slice(0, 12);
+          datasetChoices.append(option);
+        }
+        status.textContent = datasets.length ? '' : 'No registered datasets in this project.';
+      });
+      bar.append(datasetChoices);
+      action('Attach dataset', async () => {
+        const entry = datasets[datasetChoices.value];
+        if (!entry) throw new Error('Find and select a registered dataset edition.');
+        const { notebookRef: pin } = await open(id, tabSignal);
+        const input = { pin, datasetId: entry.dataset_id, version: entry.version, sha256: entry.blob.sha256 };
+        const attached = await call('attach_dataset', { notebookId: id, input }, tabSignal);
+        if (attached?.projectId !== projectId || attached.notebookId !== id ||
+            attached.datasetId !== input.datasetId || attached.version !== input.version ||
+            attached.sha256 !== input.sha256 || !/^inputs\/dataset-[A-Za-z0-9_-]+-v[1-9]\d*\.(csv|nii|bin)$/.test(attached.relativePath)) {
+          throw new Error('Invalid notebook dataset attachment.');
+        }
+        status.textContent = 'Read-only input available at ' + attached.relativePath;
+      });
       const picker = document.createElement('input');
       picker.type = 'file';
       picker.accept = '.ipynb';
