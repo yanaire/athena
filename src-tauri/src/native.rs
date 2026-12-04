@@ -7,11 +7,12 @@ use athena_providers::ConfiguredProvider;
 #[cfg(test)]
 use athena_providers::Ollama;
 use athena_runtime::team::{
-    run_routed_actor_team, RoutedTeam, TeamLimits, TeamMember, TeamRoute, TeamWorkerRoute,
+    run_routed_actor_team_with_tools, RoutedTeam, TeamLimits, TeamMember, TeamRoute,
+    TeamWorkerRoute,
 };
 use athena_runtime::{
-    engineering::bot::Access, run_bot, run_engineering_project, run_project, BotRunInput,
-    CancellationToken, Limits, RunInput,
+    chat_tools, engineering::bot::Access, run_bot_with_tools, run_engineering_project,
+    run_project_with_tools, BotRunInput, CancellationToken, Limits, RunInput,
 };
 use athena_storage::{BoundModel, DesktopStore, Selection};
 use provider_settings::ProviderRoute;
@@ -31,6 +32,8 @@ pub(crate) mod autonomous;
 pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
+mod chat_approval;
+mod chat_browser;
 pub(crate) mod chat_mcp;
 pub(crate) mod compute;
 pub(crate) mod engineering;
@@ -136,6 +139,7 @@ struct RunSpec {
     model: String,
     limits: Limits,
     target: RunTarget,
+    chat_tools: Vec<Box<dyn chat_tools::Tool>>,
 }
 
 impl Reservation {
@@ -481,6 +485,7 @@ impl NativeHost {
                 model: selected.model,
                 limits,
                 target,
+                chat_tools: Vec::new(),
             },
             emit,
         )
@@ -547,15 +552,19 @@ impl NativeHost {
                 }
                 emit(&project, event);
             };
+            let tool_access = chat_tools::Access {
+                store: &host.store,
+                project: &project,
+                tools: &spec.chat_tools,
+            };
             let result = match &spec.target {
                 RunTarget::Chief { prompt } | RunTarget::ChiefWithImages { prompt, .. } => {
                     let provider = spec.route.provider().adapter();
                     let attached = images.map(|images| {
                         athena_providers::WithRunImages::new(provider, &images.parts)
                     });
-                    run_project(
-                        &host.store,
-                        &project,
+                    run_project_with_tools(
+                        tool_access,
                         attached.as_ref().map_or(provider, |provider| provider),
                         RunInput {
                             session,
@@ -590,8 +599,8 @@ impl NativeHost {
                     .await
                 }
                 RunTarget::Bot { task } => {
-                    run_bot(
-                        &host.store,
+                    run_bot_with_tools(
+                        tool_access,
                         spec.route.provider().adapter(),
                         BotRunInput {
                             project: &project,
@@ -627,8 +636,8 @@ impl NativeHost {
                             revision: Some(member.revision),
                         })
                         .collect();
-                    run_routed_actor_team(
-                        &host.store,
+                    run_routed_actor_team_with_tools(
+                        tool_access,
                         TeamRoute {
                             project: &project,
                             lead_task: lead_task.as_deref(),

@@ -100,7 +100,7 @@ fn finish_call(
     id: &str,
     status: &str,
     bytes: &[u8],
-    session: Option<&str>,
+    producer: Option<(&str, &str)>,
 ) -> Result<publication::Receipt> {
     if !matches!(status, "completed" | "remote_failure" | "outcome_unknown")
         || bytes.len() > publication::MAX_PUBLICATION_BYTES
@@ -116,7 +116,7 @@ fn finish_call(
         project,
         &name,
         "application/json",
-        (session, session.map(|_| id)),
+        producer.unzip(),
         bytes,
     )?;
     let receipt_body = serde_json::to_string(&receipt).map_err(decode_error)?;
@@ -258,7 +258,34 @@ impl DesktopStore {
         tool: &str,
         args: Value,
     ) -> Result<()> {
-        self.prepare_http_mcp_call_inner(project, run, registration, tool, args, Some(session))
+        self.prepare_http_mcp_call_inner(
+            project,
+            run,
+            registration,
+            tool,
+            args,
+            Some((session, run, true)),
+        )
+    }
+
+    /// Persist a model-selected dispatch before the transport sends the request.
+    pub fn prepare_model_http_mcp_call(
+        &self,
+        project: &str,
+        id: &str,
+        producer: (&str, &str),
+        registration: &McpRegistration,
+        tool: &str,
+        args: Value,
+    ) -> Result<()> {
+        self.prepare_http_mcp_call_inner(
+            project,
+            id,
+            registration,
+            tool,
+            args,
+            Some((producer.0, producer.1, false)),
+        )
     }
 
     fn prepare_http_mcp_call_inner(
@@ -268,7 +295,7 @@ impl DesktopStore {
         registration: &McpRegistration,
         tool: &str,
         mut args: Value,
-        session: Option<&str>,
+        producer: Option<(&str, &str, bool)>,
     ) -> Result<()> {
         self.require_project(project)?;
         let (_, body) = pin_body(registration.pin.clone())?;
@@ -278,8 +305,12 @@ impl DesktopStore {
         args.sort_all_objects();
         let args_digest = hash(args.to_string().as_bytes());
         let mut state = self.journal().state()?;
-        if let Some(session) = session {
-            if state.leases.get(session).is_none_or(|(run, _)| run != id) {
+        if let Some((session, run, _)) = producer {
+            if state
+                .leases
+                .get(session)
+                .is_none_or(|(owner, _)| owner != run)
+            {
                 return Err(inactive_run());
             }
         }
@@ -287,8 +318,19 @@ impl DesktopStore {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
-        if let Some(session) = session {
-            let selected: bool = tx.query_row(
+        if let Some((session, run, require_selected)) = producer {
+            let active: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM desktop_sessions s JOIN runs r USING(session)
+                 WHERE s.project=?1 AND s.session=?2 AND r.run=?3 AND r.state='running')",
+                    params![project, session, run],
+                    |row| row.get(0),
+                )
+                .map_err(sql_error)?;
+            if !active {
+                return Err(inactive_run());
+            }
+            let selected: bool = !require_selected || tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM desktop_selection s JOIN desktop_projects p ON s.project=p.id
                  WHERE s.singleton=1 AND p.id=?1 AND p.active_session=?2)",
                 params![project, session], |row| row.get(0),
@@ -314,12 +356,23 @@ impl DesktopStore {
         status: &str,
         bytes: &[u8],
     ) -> Result<publication::Receipt> {
+        self.finish_mcp_audit(project, id, status, bytes, None)
+    }
+
+    pub fn finish_mcp_audit(
+        &self,
+        project: &str,
+        id: &str,
+        status: &str,
+        bytes: &[u8],
+        producer: Option<(&str, &str)>,
+    ) -> Result<publication::Receipt> {
         let mut state = self.journal().state()?;
         let tx = state
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
-        let receipt = finish_call(&tx, project, id, status, bytes, None)?;
+        let receipt = finish_call(&tx, project, id, status, bytes, producer)?;
         tx.commit().map_err(sql_error)?;
         Ok(receipt)
     }
@@ -360,7 +413,7 @@ impl DesktopStore {
         if !active {
             return Err(inactive_run());
         }
-        let receipt = finish_call(&tx, project, run, status, bytes, Some(session))?;
+        let receipt = finish_call(&tx, project, run, status, bytes, Some((session, run)))?;
         let (kind, mut payload) = match outcome {
             Ok(summary) => ("run.completed", json!({"summary":summary})),
             Err(error) => (

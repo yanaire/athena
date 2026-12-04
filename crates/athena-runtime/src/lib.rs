@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod chat_tools;
 pub mod engineering;
 pub mod engineering_v2_harness;
 mod skills;
@@ -79,6 +80,7 @@ enum Actor<'a> {
 struct ActorScope<'a> {
     actor: Actor<'a>,
     engineering: Option<engineering_bot::Access<'a>>,
+    chat: Option<chat_tools::Access<'a>>,
 }
 
 impl<'a> From<Actor<'a>> for ActorScope<'a> {
@@ -86,6 +88,7 @@ impl<'a> From<Actor<'a>> for ActorScope<'a> {
         Self {
             actor,
             engineering: None,
+            chat: None,
         }
     }
 }
@@ -98,6 +101,7 @@ struct ActiveRun<'a> {
     actor: Actor<'a>,
     skill_selection: Vec<LoadedSkill>,
     engineering: Option<engineering_bot::Access<'a>>,
+    chat: Option<chat_tools::Access<'a>>,
 }
 
 impl Drop for ActiveRun<'_> {
@@ -150,15 +154,42 @@ pub async fn run_project(
     cancel: CancellationToken,
     on_event: impl FnMut(&Event) + Send,
 ) -> Result<(), EngineError> {
-    store.require_session(project, input.session)?;
-    run_internal(
-        store.journal(),
+    run_project_with_tools(
+        chat_tools::Access {
+            store,
+            project,
+            tools: &[],
+        },
         provider,
         input,
         limits,
         cancel,
         on_event,
-        Actor::Chief(Some(project)),
+    )
+    .await
+}
+
+pub async fn run_project_with_tools(
+    chat: chat_tools::Access<'_>,
+    provider: &dyn Provider,
+    input: RunInput<'_>,
+    limits: &Limits,
+    cancel: CancellationToken,
+    on_event: impl FnMut(&Event) + Send,
+) -> Result<(), EngineError> {
+    chat.store.require_session(chat.project, input.session)?;
+    run_internal(
+        chat.store.journal(),
+        provider,
+        input,
+        limits,
+        cancel,
+        on_event,
+        ActorScope {
+            actor: Actor::Chief(Some(chat.project)),
+            engineering: None,
+            chat: Some(chat),
+        },
     )
     .await
 }
@@ -171,7 +202,38 @@ pub async fn run_bot(
     cancel: CancellationToken,
     on_event: impl FnMut(&Event) + Send,
 ) -> Result<(), EngineError> {
-    run_directed(store, provider, input, limits, cancel, on_event, None).await
+    run_bot_with_tools(
+        chat_tools::Access {
+            store,
+            project: input.project,
+            tools: &[],
+        },
+        provider,
+        input,
+        limits,
+        cancel,
+        on_event,
+    )
+    .await
+}
+
+pub async fn run_bot_with_tools(
+    chat: chat_tools::Access<'_>,
+    provider: &dyn Provider,
+    input: BotRunInput<'_>,
+    limits: &Limits,
+    cancel: CancellationToken,
+    on_event: impl FnMut(&Event) + Send,
+) -> Result<(), EngineError> {
+    run_directed(
+        DirectedTools::Chat(chat),
+        provider,
+        input,
+        limits,
+        cancel,
+        on_event,
+    )
+    .await
 }
 
 pub async fn run_engineering_project(
@@ -195,6 +257,7 @@ pub async fn run_engineering_project(
         ActorScope {
             actor: Actor::Chief(Some(access.project)),
             engineering: Some(access),
+            chat: None,
         },
     )
     .await
@@ -208,30 +271,37 @@ pub async fn run_engineering_bot(
     cancel: CancellationToken,
     on_event: impl FnMut(&Event) + Send,
 ) -> Result<(), EngineError> {
-    if access.project != input.project {
-        return Err(denied());
-    }
     run_directed(
-        access.store,
+        DirectedTools::Engineering(access),
         provider,
         input,
         limits,
         cancel,
         on_event,
-        Some(access),
     )
     .await
 }
 
+enum DirectedTools<'a> {
+    Chat(chat_tools::Access<'a>),
+    Engineering(engineering_bot::Access<'a>),
+}
+
 async fn run_directed(
-    store: &DesktopStore,
+    tools: DirectedTools<'_>,
     provider: &dyn Provider,
     input: BotRunInput<'_>,
     limits: &Limits,
     cancel: CancellationToken,
     on_event: impl FnMut(&Event) + Send,
-    engineering: Option<engineering_bot::Access<'_>>,
 ) -> Result<(), EngineError> {
+    let (store, project, engineering, chat) = match tools {
+        DirectedTools::Chat(access) => (access.store, access.project, None, Some(access)),
+        DirectedTools::Engineering(access) => (access.store, access.project, Some(access), None),
+    };
+    if project != input.project {
+        return Err(denied());
+    }
     let task = store.bot_task(input.project, input.session, input.task)?;
     let requested = RunInput {
         session: input.session,
@@ -249,6 +319,7 @@ async fn run_directed(
         ActorScope {
             actor: Actor::Directed(&task),
             engineering,
+            chat,
         },
     )
     .await
@@ -292,7 +363,11 @@ async fn run_internal<'a>(
     mut on_event: impl FnMut(&Event) + Send,
     scope: impl Into<ActorScope<'a>> + Send,
 ) -> Result<(), EngineError> {
-    let ActorScope { actor, engineering } = scope.into();
+    let ActorScope {
+        actor,
+        engineering,
+        chat,
+    } = scope.into();
     if input.model.trim().is_empty()
         || input.model.len() > 256
         || input.model.chars().any(char::is_control)
@@ -371,6 +446,7 @@ async fn run_internal<'a>(
         actor,
         skill_selection: selection,
         engineering,
+        chat,
     };
     on_event(&started);
     let outcome = tokio::select! {
@@ -388,11 +464,32 @@ async fn run_internal<'a>(
             execute(&lease, provider, &input, limits, &cancel, deadline, &mut on_event).await
         } => result,
     };
-    let (event, outcome) = match outcome {
-        Ok((message, payload)) => (
-            store.complete(input.session, input.run, &[message], &payload)?,
-            Ok(()),
-        ),
+    let completed = outcome.and_then(|(message, payload, artifacts)| {
+        check_active(&cancel, deadline)?;
+        if let Some(chat) = chat.filter(|_| !artifacts.is_empty()) {
+            let editions: Vec<_> = artifacts
+                .iter()
+                .map(|artifact| athena_storage::publication::Publication {
+                    name: &artifact.name,
+                    media_type: artifact.media_type,
+                    bytes: &artifact.bytes,
+                })
+                .collect();
+            store.complete_with_publications(
+                chat.project,
+                input.session,
+                input.run,
+                std::slice::from_ref(&message),
+                &payload,
+                &editions,
+                || check_active(&cancel, deadline),
+            )
+        } else {
+            store.complete(input.session, input.run, &[message], &payload)
+        }
+    });
+    let (event, outcome) = match completed {
+        Ok(event) => (event, Ok(())),
         Err(error) => {
             let kind = if error.code == "cancelled" {
                 "run.cancelled"
@@ -417,7 +514,7 @@ async fn execute(
     cancel: &CancellationToken,
     deadline: Instant,
     on_event: &mut (dyn FnMut(&Event) + Send),
-) -> Result<(Message, Value), EngineError> {
+) -> Result<(Message, Value, Vec<chat_tools::Artifact>), EngineError> {
     let team = match lease.actor {
         Actor::Team(plan) => Some(plan),
         _ => None,
@@ -512,6 +609,33 @@ async fn execute(
     if engineering.is_some() {
         tools.extend(engineering_bot::definitions());
     }
+    let mut available_chat_tools: Vec<_> = lease
+        .chat
+        .filter(|_| limits.tools_enabled || team.is_some())
+        .into_iter()
+        .flat_map(|access| {
+            access
+                .tools
+                .iter()
+                .map(move |tool| (tool.definition(), tool.as_ref(), access))
+        })
+        .collect();
+    let mut tool_names: HashSet<_> = tools.iter().map(|tool| tool.name.as_str()).collect();
+    if available_chat_tools
+        .iter()
+        .any(|(definition, _, _)| !tool_names.insert(&definition.name))
+    {
+        return Err(EngineError::new(
+            "invalid_tool_registration",
+            "Tool names must be distinct within a conversation run.",
+        ));
+    }
+    tools.extend(
+        available_chat_tools
+            .iter()
+            .map(|(definition, _, _)| definition.clone()),
+    );
+    let mut artifacts = Vec::new();
     let mut request = ModelRequest {
         model: input.model.into(),
         messages,
@@ -585,6 +709,20 @@ async fn execute(
             limits.max_output_bytes,
             &request.tools,
         )?;
+        for (definition, _, _) in &available_chat_tools {
+            if turn
+                .tool_calls
+                .iter()
+                .filter(|call| call.name == definition.name)
+                .count()
+                > 1
+            {
+                return Err(EngineError::new(
+                    "tool_limit",
+                    "A native chat tool can be called only once per run.",
+                ));
+            }
+        }
         let done = turn.tool_calls.is_empty();
         if done && text.trim().is_empty() {
             return Err(EngineError::new(
@@ -601,7 +739,7 @@ async fn execute(
             tool_call_id: None,
         };
         if done {
-            return Ok((assistant, payload));
+            return Ok((assistant, payload, artifacts));
         }
         let mut results = Vec::with_capacity(assistant.tool_calls.len());
         for call in &assistant.tool_calls {
@@ -613,9 +751,14 @@ async fn execute(
                 )
             });
             let jobs = team
+                .filter(|_| call.name == team::TOOL)
                 .map(|plan| plan.jobs(lease.id, &call.arguments))
                 .transpose()?;
-            let arguments = (jobs.is_none() && tool_access.is_none()).then(|| stats::parse(call));
+            let chat_index = available_chat_tools
+                .iter()
+                .position(|(definition, _, _)| definition.name == call.name);
+            let arguments = (jobs.is_none() && tool_access.is_none() && chat_index.is_none())
+                .then(|| stats::parse(call));
             let mut started = json!({"round":round,"id":call.id,"name":call.name});
             if matches!(arguments, Some(Ok(_))) {
                 started["arguments"] = call.arguments.clone();
@@ -639,6 +782,27 @@ async fn execute(
                     &jobs,
                 )
                 .await
+            } else if let Some(index) = chat_index {
+                let (_, tool, access) = available_chat_tools.remove(index);
+                request
+                    .tools
+                    .retain(|definition| definition.name != call.name);
+                tool.call(
+                    &call.arguments,
+                    chat_tools::Scope {
+                        store: access.store,
+                        project: access.project,
+                        session: lease.session,
+                        run: lease.id,
+                        cancel,
+                        deadline,
+                    },
+                )
+                .await
+                .map(|output| {
+                    artifacts.extend(output.artifacts);
+                    output.result
+                })
             } else if let Some(access) = tool_access {
                 let bot = match lease.actor {
                     Actor::Directed(task) => task.profile.id.as_str(),
@@ -673,6 +837,11 @@ async fn execute(
                     }
                 };
             let mut payload = json!({"round":round,"id":call.id,"name":call.name,"result":result});
+            if call.name == team::TOOL {
+                request
+                    .tools
+                    .retain(|definition| definition.name != team::TOOL);
+            }
             let kind = if call.name == engineering_bot::EXECUTE && result["status"] != "completed" {
                 payload["code"] = result["errorCode"].clone();
                 "tool.failed"
@@ -702,9 +871,6 @@ async fn execute(
         )?;
         on_event(&event);
         request.messages.extend(checkpoint);
-        if team.is_some() {
-            request.tools.clear();
-        }
         if limits.max_tokens == Some(tokens) {
             return Err(token_limit());
         }

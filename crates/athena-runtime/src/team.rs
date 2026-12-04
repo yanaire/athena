@@ -1,7 +1,7 @@
 //! A finite delegation wave in the native chief run.
 use super::{
-    check_active, run_bot_isolated, run_internal, Actor, BotRunInput, CancellationToken, Limits,
-    RunInput,
+    chat_tools, check_active, run_bot_isolated, run_internal, Actor, ActorScope, BotRunInput,
+    CancellationToken, Limits, RunInput,
 };
 use athena_core::{EngineError, Event, Provider, Role, ToolDefinition};
 use athena_storage::{BotDispatch, BotProfile, BotTask, DesktopStore};
@@ -94,7 +94,11 @@ pub async fn run_actor_team(
     on_event: impl FnMut(&Event) + Send,
 ) -> Result<(), EngineError> {
     run_team_plan(
-        store,
+        chat_tools::Access {
+            store,
+            project: route.project,
+            tools: &[],
+        },
         route,
         (provider, None),
         input,
@@ -114,8 +118,33 @@ pub async fn run_routed_actor_team(
     cancel: CancellationToken,
     on_event: impl FnMut(&Event) + Send,
 ) -> Result<(), EngineError> {
+    run_routed_actor_team_with_tools(
+        chat_tools::Access {
+            store,
+            project: route.project,
+            tools: &[],
+        },
+        route,
+        providers,
+        input,
+        limits,
+        cancel,
+        on_event,
+    )
+    .await
+}
+
+pub async fn run_routed_actor_team_with_tools(
+    access: chat_tools::Access<'_>,
+    route: TeamRoute<'_>,
+    providers: RoutedTeam<'_>,
+    input: RunInput<'_>,
+    limits: &TeamLimits<'_>,
+    cancel: CancellationToken,
+    on_event: impl FnMut(&Event) + Send,
+) -> Result<(), EngineError> {
     run_team_plan(
-        store,
+        access,
         route,
         (providers.lead, Some(providers.workers)),
         input,
@@ -127,7 +156,7 @@ pub async fn run_routed_actor_team(
 }
 
 async fn run_team_plan(
-    store: &DesktopStore,
+    access: chat_tools::Access<'_>,
     route: TeamRoute<'_>,
     providers: (&dyn Provider, Option<&[TeamWorkerRoute<'_>]>),
     input: RunInput<'_>,
@@ -135,7 +164,16 @@ async fn run_team_plan(
     cancel: CancellationToken,
     on_event: impl FnMut(&Event) + Send,
 ) -> Result<(), EngineError> {
-    let project = route.project;
+    let chat_tools::Access {
+        store,
+        project,
+        tools,
+    } = access;
+    if project != route.project {
+        return Err(invalid(
+            "Use the tools registered in the Team project's scope.",
+        ));
+    }
     store.require_writable_session(project, input.session)?;
     let lead = route
         .lead_task
@@ -225,7 +263,7 @@ async fn run_team_plan(
         provider,
         input,
         &Limits {
-            max_rounds: 2,
+            max_rounds: 2 + tools.len(),
             max_output_bytes: 64 * 1024,
             max_context_bytes: athena_core::TEAM_CHIEF_CONTEXT_BYTES,
             timeout: limits.timeout,
@@ -234,7 +272,11 @@ async fn run_team_plan(
         },
         cancel,
         on_event,
-        Actor::Team(&plan),
+        ActorScope {
+            actor: Actor::Team(&plan),
+            engineering: None,
+            chat: Some(access),
+        },
     )
     .await
 }
