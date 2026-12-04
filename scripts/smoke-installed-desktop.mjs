@@ -108,7 +108,7 @@ async function verifyNativeLaunch(home, database, launch, endpoint, witness) {
     child = spawn(application, [], {
       cwd: home, stdio: ['ignore', 'ignore', 'inherit'],
       env: { ...isolatedRuntimeEnvironment(home), ...(!macOS && webViewTestEnvironment(profile)),
-        ...(macOS && { ATHENA_QA_VIEWPORT: '1340x900' }), ATHENA_NATIVE_DATA_DIR: database, ATHENA_OLLAMA_ENDPOINT: endpoint },
+        ...(macOS && { TMPDIR: home, ATHENA_QA_VIEWPORT: '1340x900' }), ATHENA_NATIVE_DATA_DIR: database, ATHENA_OLLAMA_ENDPOINT: endpoint },
     });
     child.once('error', error => { launchError = error; });
     child.once('exit', (code, signal) => { stopped = { code, signal }; });
