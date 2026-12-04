@@ -98,6 +98,11 @@ pub(super) fn tool_schema_sha256(input: &Value, output: Option<&Value>) -> Strin
 }
 
 impl HttpMcpConfig {
+    pub fn is_unauthenticated_loopback_http(&self) -> bool {
+        self.bearer_origin.is_none()
+            && Url::parse(&self.endpoint).is_ok_and(|url| url.scheme() == "http" && loopback(&url))
+    }
+
     pub fn normalized(mut self) -> Result<Self, EngineError> {
         let invalid = || {
             error("mcp_invalid_endpoint", "Use an explicit loopback HTTP or HTTPS endpoint without embedded credentials, a query, or a fragment.")
@@ -149,6 +154,32 @@ impl HttpMcpConfig {
         }
         self.endpoint = url.into();
         Ok(self)
+    }
+}
+
+impl HttpMcpPin {
+    /// Validate the stored pin and the exact arguments without contacting the server.
+    pub fn validate_arguments(&self, tool: &str, arguments: &Value) -> Result<(), EngineError> {
+        check_pin(self, &self.config.clone().normalized()?)?;
+        self.checked_tool(tool, arguments).map(|_| ())
+    }
+
+    fn checked_tool(&self, tool: &str, arguments: &Value) -> Result<&HttpMcpTool, EngineError> {
+        let expected = self.tools.get(tool).ok_or_else(|| {
+            error(
+                "mcp_tool_selection",
+                "The tool is absent from the approved registration.",
+            )
+        })?;
+        if arguments.to_string().len() > REQUEST_LIMIT - 2048
+            || !schema::matches(&expected.input_schema, arguments)?
+        {
+            return Err(error(
+                "mcp_invalid_arguments",
+                "Tool arguments do not match the approved schema.",
+            ));
+        }
+        Ok(expected)
     }
 }
 
@@ -791,22 +822,8 @@ async fn invoke_tool(
         cancel,
         async |session| {
             check_pin(pin, &session.config)?;
-            let expected = pin.tools.get(tool).ok_or_else(|| {
-                error(
-                    "mcp_tool_selection",
-                    "The tool is absent from the approved registration.",
-                )
-            })?;
-            let encoded = arguments.to_string();
-            if encoded.len() > REQUEST_LIMIT - 2048
-                || !schema::matches(&expected.input_schema, arguments)?
-            {
-                return Err(error(
-                    "mcp_invalid_arguments",
-                    "Tool arguments do not match the approved schema.",
-                ));
-            }
-            if token.is_some_and(|token| encoded.contains(token)) {
+            let expected = pin.checked_tool(tool, arguments)?;
+            if token.is_some_and(|token| arguments.to_string().contains(token)) {
                 return Err(error(
                     "mcp_credentials",
                     "The MCP arguments contain the bearer token.",

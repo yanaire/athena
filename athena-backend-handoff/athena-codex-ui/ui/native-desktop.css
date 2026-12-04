@@ -306,3 +306,103 @@ html:has(#athena-codex[data-native-desktop]), body:has(#athena-codex[data-native
 #athena-codex [data-context=Conversations] .ac-context-team { display:block; }
 #athena-codex [data-context=Conversations] .ac-context-team #ac-sidebar-team,
 #athena-codex [data-context=Conversations] .ac-primary-nav button:not([data-action=new-research]) { display:none; }
+
+/* The conversation and the engineering dock share one mounted session. */
+#athena-codex[data-native-desktop] [hidden] { display:none !important; }
+#athena-codex[data-desktop-view=conversation] > .ac-sidebar { background:var(--ux-sidebar); padding:16px 12px 12px; }
+#athena-codex[data-desktop-view=conversation] .ac-brand { padding:4px 6px 20px; }
+#athena-codex[data-desktop-view=conversation] .ac-brand-caption,
+#athena-codex > .ac-sidebar #ac-sidebar-team { display:none; }
+#athena-codex[data-desktop-view=conversation] .ac-primary-nav { display:grid; gap:3px; margin:0 0 24px; }
+#athena-codex[data-desktop-view=conversation] .ac-nav-button { display:flex; align-items:center; gap:12px; justify-content:flex-start; min-height:36px; color:var(--ux-text); font:13px var(--ux-font); border:0; border-radius:6px; padding:0 10px; background:transparent; }
+#athena-codex[data-desktop-view=conversation] .ac-nav-button:is(:hover,[aria-expanded=true]) { background:var(--ux-selection); }
+#athena-codex .ac-recent-label { margin:0 10px 8px; font:600 12px var(--ux-font); color:var(--ux-muted); }
+#athena-codex .ac-recent-chats .ac-threads { margin:0; border:0; padding:0; }
+#athena-codex .ac-recent-chats .ac-thread-item { display:block; text-align:start; min-height:34px; padding:7px 10px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#athena-codex .ac-recent-chats .ac-project-empty { margin:4px 10px; font-size:12px; }
+#athena-codex[data-native-desktop] .ac-chat-actions { display:flex; gap:4px; align-items:center; }
+#athena-codex[data-native-desktop] .ac-chat-actions button { justify-content:center; padding:0; width:32px; min-height:32px; overflow:hidden; font-size:0; gap:0; }
+#athena-codex[data-native-desktop] .ac-chat-actions button > svg { width:17px; height:17px; }
+#athena-codex[data-desktop-view=conversation] .ac-header { height:48px; flex:none; gap:8px; padding-inline:18px; background:var(--ux-background); border-bottom:1px solid var(--ux-border); }
+#athena-codex[data-desktop-view=conversation] .ac-header-title { flex:1; font-size:13px; }
+#athena-codex[data-desktop-view=conversation] #ac-panel-toggle { margin:0; }
+#athena-codex .ac-chat-heading { display:none; margin:0 0 24px; font:600 clamp(24px,2.5vw,36px)/1.15 var(--ux-font); letter-spacing:-.035em; color:var(--ux-text); text-align:center; }
+#athena-codex[data-chat-empty=true][data-desktop-view=conversation] .ac-chat-heading { display:block; }
+#athena-codex[data-chat-empty=true][data-desktop-view=conversation] .ac-conversation-inner { flex:1 1 0; padding-block:8px; }
+#athena-codex[data-chat-empty=true][data-desktop-view=conversation] #ac-conversation::after { content:''; flex:1.15 1 0; pointer-events:none; }
+#athena-codex[data-native-desktop] .ac-composer-dock { max-width:720px; }
+#athena-codex[data-native-desktop] .acm-box { border:1px solid var(--ux-border); background:var(--ux-panel); border-radius:14px; box-shadow:none; }
+#athena-codex[data-native-desktop] .acm-box:focus-within { border-color:var(--ux-focus); }
+#athena-codex[data-native-desktop] .ac-composer-caption { flex-wrap:wrap; gap:4px 12px; font-size:11px; }
+#athena-codex[data-native-desktop] :is(.ac-composer-caption,.ac-stream-message,.ac-stream-workflow-task,.ac-task-detail) { overflow-wrap:anywhere; }
+#athena-codex[data-native-desktop] .acm-tools { flex-wrap:wrap; }
+#athena-codex[data-native-desktop] .acm-tools .acm-hint { display:none; }
+#athena-codex[data-native-desktop] .acm-tools .ac-native-model { min-width:0; max-width:100%; margin-inline-start:auto; }
+#athena-codex[data-native-desktop] .ac-task-detail dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 12px; }
+#athena-codex[data-native-desktop] .ac-task-detail dt { color:var(--ux-muted); }
+#athena-codex[data-native-desktop] .ac-task-detail dd { margin:0; }
+#athena-codex .ac-chat-graph { min-width:0; overflow:hidden; }
+#athena-codex .ac-chat-graph .awg-viewport { max-height:290px; }
+#athena-codex[data-chat-dock=true] [data-athena-slot=inspector] { display:flex; flex-flow:column; padding:0; overflow:hidden; }
+#athena-codex[data-chat-dock=true] [data-athena-slot=inspector] > :not(.ac-workspace,[role=separator]) { display:none; }
+#athena-codex[data-chat-dock=true] [data-athena-slot=inspector] > .ac-workspace { flex:1; display:grid; grid-template-columns:minmax(0,1fr)!important; }
+#athena-codex[data-chat-dock=true] #ac-research-panel { display:none!important; }
+#athena-codex[data-chat-dock=true] .ac-conversation-inner { padding:16px 10px; }
+#athena-codex[data-chat-dock=true] .ac-composer-dock { width:calc(100% - 16px); padding-bottom:8px; }
+#athena-codex[data-chat-dock=true] .ac-composer-caption > span:first-child { display:none; }
+#athena-codex[data-chat-dock=true] .ac-composer-caption { gap:4px 8px; }
+#athena-codex[data-native-desktop] .ac-stream-workflow-task { margin:8px 0; padding:4px 12px; border-inline-start:2px solid var(--ux-border); color:var(--ux-secondary); font-size:12px; }
+#athena-codex[data-native-desktop] .ac-stream-workflow-task :is(details,button) { margin-top:4px; }
+
+#athena-codex[data-native-desktop] .acm-tools { flex-wrap:nowrap; justify-content:flex-start; gap:4px; margin-top:8px; }
+#athena-codex[data-native-desktop] .acm-box { padding:12px; }
+#athena-codex[data-native-desktop] .acm-input { padding:4px 6px; font:15px/1.55 var(--ux-font); }
+#athena-codex[data-native-desktop] .acm-tools > .ac-native-model { margin-inline-start:0; }
+#athena-codex[data-native-desktop] .acm-tools > #ac-mode-switcher { margin-inline-start:auto; }
+#athena-codex[data-native-desktop] .acm-tools > #ac-mode-switcher:not([hidden]) { display:flex; }
+#athena-codex[data-native-desktop] .acm-tools > #ac-mode-switcher[hidden] + .ac-native-model { margin-inline-start:auto; }
+#athena-codex[data-native-desktop] .acm-tools .acm-send { flex:none; position:relative; margin:0 0 0 4px; width:32px; height:32px; }
+#athena-codex .ac-toolbar-button,#athena-codex .acm-tools #ac-mode-select {
+  min-width:0; height:32px; display:inline-flex; align-items:center; gap:4px; justify-content:center;
+  padding:0 8px; font:500 12px var(--ux-font); color:var(--ux-secondary); background:transparent;
+  border:0; border-radius:6px; cursor:pointer;
+}
+#athena-codex .ac-toolbar-button:hover,#athena-codex .ac-toolbar-button[aria-expanded=true],#athena-codex .ac-menu-item:hover { background:var(--ux-hover); color:var(--ux-text); }
+#athena-codex .ac-toolbar-button svg { width:16px; height:16px; }
+#athena-codex .ac-model-trigger { max-width:min(27vw,220px); }
+#athena-codex .ac-model-trigger span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#athena-codex .ac-chat-menu { position:fixed; inset:auto; margin:0; width:min(220px,calc(100vw - 16px)); box-sizing:border-box; padding:6px; max-height:min(50vh,420px); overflow:auto; border:1px solid var(--ux-border); border-radius:10px; color:var(--ux-text); background:var(--ux-panel); font:13px var(--ux-font); box-shadow:0 6px 18px #0002; }
+#athena-codex .ac-chat-menu.ac-model-menu { width:min(320px,calc(100vw - 16px)); padding:10px; }
+#athena-codex .ac-chat-menu .ac-menu-item,#athena-codex .ac-model-choice { display:flex; align-items:center; gap:8px; text-align:start; min-height:32px; width:100%; padding:4px 8px; border:0; border-radius:5px; font:inherit; color:var(--ux-text); background:transparent; cursor:pointer; }
+#athena-codex .ac-chat-menu input { width:100%; box-sizing:border-box; height:34px; padding:0 10px; font:inherit; border-radius:5px; border:1px solid var(--ux-border); background:var(--ux-background); color:var(--ux-text); }
+#athena-codex .ac-model-choices { overflow-y:auto; max-height:220px; }
+#athena-codex .ac-model-choices h3,#athena-codex .ac-model-info,#athena-codex .ac-model-choices p { font:12px var(--ux-font); color:var(--ux-secondary); margin:8px; }
+#athena-codex .ac-model-choice { flex-wrap:wrap; }
+#athena-codex .ac-model-choice:hover,#athena-codex .ac-model-choice[aria-pressed=true] { background:var(--ux-selection); }
+#athena-codex .ac-model-choice small { color:var(--ux-secondary); }
+#athena-codex .ac-model-check { margin-inline-start:auto; }
+#athena-codex .ac-model-menu footer { display:flex; border-top:1px solid var(--ux-border); margin-top:8px; padding-top:4px; }
+#athena-codex .ac-chat-suggestions { display:none; justify-content:center; flex-wrap:wrap; gap:4px 8px; margin-top:12px; }
+#athena-codex[data-chat-empty=true][data-desktop-view=conversation] .ac-chat-suggestions { display:flex; }
+#athena-codex .ac-suggestion { font:12px var(--ux-font); color:var(--ux-secondary); background:transparent; border:1px solid var(--ux-border); padding:6px 10px; border-radius:14px; cursor:pointer; }
+#athena-codex .ac-suggestion:hover,#athena-codex .ac-chat-actions [aria-pressed=true] { background:var(--ux-selection); color:var(--ux-text); }
+#athena-codex[data-native-desktop] #anm-notice { display:flex; flex:none; align-items:center; gap:8px; width:auto; margin:8px 16px 0; padding:4px 10px; min-height:28px; border:0; border-inline-start:2px solid var(--ux-border); background:var(--ux-sidebar); font:12px var(--ux-font); color:var(--ux-secondary); }
+#athena-codex[data-native-desktop] #anm-notice > * { margin:0; padding:0; }
+#athena-codex #anm-notice > div:last-child { display:flex; align-items:center; gap:4px; margin-inline-start:auto; }
+#athena-codex #anm-notice button { min-height:24px; height:24px; padding:0 6px; font:500 12px var(--ux-font); background:transparent; color:var(--ux-secondary); border:0; }
+#athena-codex #anm-notice button:hover { background:var(--ux-hover); }
+#athena-codex .ac-sidebar-content > .ac-sidebar-label { display:flex; align-items:center; margin:0; padding:0 0 6px; letter-spacing:0; }
+#athena-codex[data-native-desktop] .ac-sidebar-content > .ac-sidebar-label .ac-nav-button { font:600 12px var(--ux-font); gap:6px; color:var(--ux-secondary); padding:0 8px; }
+#athena-codex .ac-sidebar-content > .ac-sidebar-label .ac-nav-button svg { width:14px; }
+#athena-codex .ac-sidebar-content > .ac-recent-label { margin-top:16px; }
+#athena-codex .ac-recent-row { display:flex; align-items:center; }
+#athena-codex .ac-recent-row .ac-thread-item { flex:1; min-width:0; }
+#athena-codex[data-native-desktop] .ac-recent-row button[aria-label="Rename conversation"] { flex:none; font-size:0; width:28px; padding:0; gap:0; justify-content:center; opacity:0; }
+#athena-codex .ac-recent-row:is(:hover,:focus-within) button[aria-label="Rename conversation"] { opacity:1; }
+#athena-codex .ac-chat-team-context { max-height:32vh; overflow:auto; }
+#athena-codex .ac-chat-team-context .ac-sidebar-team { margin:0; padding:8px; }
+#athena-codex[data-native-desktop] :is(.ac-toolbar-button,.ac-model-choice,.ac-menu-item,.ac-suggestion,.ac-nav-button):focus-visible { outline:2px solid var(--ux-focus); outline-offset:-2px; }
+#athena-codex[data-native-desktop] .ac-chat-actions:has(> :not([hidden])) { padding-inline-end:4px; border-inline-end:1px solid var(--ux-border); }
+#athena-codex[data-chat-dock=true] .acm-tools { gap:1px; }
+#athena-codex[data-chat-dock=true] .acm-tools :is(.ac-toolbar-button,#ac-mode-select) { padding-inline:4px; }
+#athena-codex[data-chat-dock=true] .ac-model-trigger { max-width:95px; }

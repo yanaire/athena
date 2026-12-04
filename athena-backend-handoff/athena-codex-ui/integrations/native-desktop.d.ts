@@ -2,8 +2,10 @@
 
 export type AppearancePreferences = {
   readonly "defaultSideView": AppearanceSideView;
+  readonly "dismissedMigrationFingerprints"?: ReadonlyArray<string>;
   readonly "reducedMotion": boolean;
   readonly "sendKey": AppearanceSendKey;
+  readonly "sidebarCollapsed"?: boolean | null;
   readonly "textSize": AppearanceTextSize;
   readonly "theme": AppearanceTheme;
 };
@@ -40,6 +42,7 @@ export type NativeCapabilities = {
   readonly "bot_direct": boolean;
   readonly "bot_registry": boolean;
   readonly "cancellation": boolean;
+  readonly "chatMcp": boolean;
   readonly "citationVerification": boolean;
   readonly "code_mode": boolean;
   readonly "descriptiveStats": boolean;

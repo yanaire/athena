@@ -41,7 +41,7 @@
     let deviceStore, loadingDevice, writingDevice;
     let deviceStatus = '';
     const editedPreferences = new Map();
-    const preferenceKeys = ['theme', 'textSize', 'reducedMotion', 'defaultSideView', 'sendKey'];
+    const preferenceKeys = ['theme', 'textSize', 'reducedMotion', 'defaultSideView', 'sendKey', ...(options.native ? ['sidebarCollapsed','dismissedMigrationFingerprints'] : [])];
 
     async function flushDevicePreferences() {
       if (!deviceStore) return;
@@ -50,14 +50,14 @@
         if (!loadingDevice) {
           const saved = await deviceStore.read();
           if (saved) for (const key of preferenceKeys) {
-            if (!editedPreferences.has(key)) preferences[key] = saved[key];
+            if (!editedPreferences.has(key) && saved[key] !== undefined) preferences[key] = saved[key];
           }
           loadingDevice = true;
           applyPreferences();
           options.onChange?.(getState());
         }
         while (editedPreferences.size) {
-          const stored = Object.fromEntries(preferenceKeys.map(key => [key, preferences[key]]));
+          const stored = Object.fromEntries(preferenceKeys.filter(key => preferences[key] !== undefined).map(key => [key, preferences[key]]));
           await deviceStore.write(stored);
           for (const [key, value] of editedPreferences) {
             if (stored[key] === value) editedPreferences.delete(key);
@@ -278,6 +278,8 @@
         : key === 'textSize' ? Object.hasOwn(TEXT_SIZES, value)
         : key === 'reducedMotion' ? typeof value === 'boolean'
         : key === 'defaultSideView' ? SIDE_VIEWS.includes(value)
+        : key === 'sidebarCollapsed' ? typeof value === 'boolean'
+        : key === 'dismissedMigrationFingerprints' ? Array.isArray(value) && value.every(hash => /^[a-f0-9]{64}$/.test(hash))
         : key === 'sendKey' ? ['enter', 'mod-enter'].includes(value) : false;
       if (!allowed) return;
       preferences[key] = value;
@@ -462,6 +464,11 @@
 
     const api = {
       open, close, getState, isOpen: () => opened,
+      setSidebarCollapsed(value) { changePreference('sidebarCollapsed',value); },
+      rememberDismissal(hash) {
+        const prior = preferences.dismissedMigrationFingerprints || [];
+        if (!prior.includes(hash)) changePreference('dismissedMigrationFingerprints',[...prior,hash].slice(-32));
+      },
       connectDeviceStore(store) {
         if (deviceStore) return;
         deviceStore = store;

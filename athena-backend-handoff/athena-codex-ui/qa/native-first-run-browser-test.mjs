@@ -19,13 +19,13 @@ const server = createServer((req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const browser = await chromium.launch(process.env.ATHENA_TEST_CHROMIUM ? { executablePath: process.env.ATHENA_TEST_CHROMIUM } : {});
 const entry = `http://127.0.0.1:${server.address().port}/native.html`;
-async function launch({ notebooks = false } = {}) {
+async function launch({ notebooks = false, replay = true } = {}) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(6500);
   const calls = [], errors = [];
   let project = null, session = null, failCreate = false, failPreferences = false;
   let preferences = { theme: 'system', textSize: 'default', reducedMotion: false, defaultSideView: 'home', sendKey: 'enter' };
-  const snapshot = () => ({ engineKind: 'native', capabilities: { projects: true, sessions: true, workspaceShell: true, appearancePreferences: true },
+  const snapshot = () => ({ engineKind: 'native', capabilities: { projects: true, sessions: true, replay, workspaceShell: true, appearancePreferences: true },
     projects: project ? [project] : [], sessions: session ? [session] : [], selectedProjectId: project?.id ?? null, selectedSessionId: session?.id ?? null });
   page.on('pageerror', error => errors.push(error.message));
   await page.exposeFunction('testInvoke', (command, args) => {
@@ -58,6 +58,9 @@ async function launch({ notebooks = false } = {}) {
   });
   await page.addInitScript(() => { window.__TAURI__ = { core: { invoke: (cmd, args) => window.testInvoke(cmd, args) }, event: { listen: async () => () => {} } }; });
   await page.goto(entry);
+  await page.locator('#athena-codex[data-desktop-view="conversation"]').waitFor();
+  await page.getByRole('heading', {name:'What are we researching?', exact:true}).waitFor();
+  await page.locator('#ac-sidebar').getByRole('button', {name:'Workspace', exact:true}).click();
   await page.getByRole('heading', { name: 'Start a research project' }).waitFor();
   return { page, calls, errors, setFail: value => { failCreate = value; }, setFailPreferences: value => { failPreferences = value; } };
 }
@@ -99,6 +102,7 @@ try {
   await page.keyboard.press('Escape');
   await page.reload();
   await page.waitForFunction(() => document.querySelector('#athena-codex').dataset.themePreference === 'light');
+  await page.locator('#ac-sidebar').getByRole('button', {name:'Workspace', exact:true}).click();
   await page.getByRole('button', { name: /Open existing project/ }).click();
   await page.getByRole('tab', { name: 'Files & history', exact: true }).waitFor();
   await page.keyboard.press('Escape');
@@ -139,32 +143,43 @@ try {
   assert.equal(await sidebar.page.getByText('123e4567-e89b-12d3-a456-426614174000', { exact: true }).count(), 0);
   await sidebar.page.getByRole('button', { name: 'Plugins', exact: true }).click();
   await sidebar.page.getByText('Plugin execution is unavailable in this desktop runtime.').waitFor({ state: 'attached' });
-  await sidebar.page.getByRole('button', { name: 'Research agents', exact: true }).click();
-  await sidebar.page.getByRole('button', { name: 'New conversation', exact: true }).click();
-  const conversation = sidebar.page.getByRole('dialog', { name: 'New conversation' });
-  const conversationName = conversation.getByLabel('Conversation name');
-  await conversationName.waitFor();
-  assert.equal(await conversation.evaluate(node => node.matches(':modal')), true);
-  assert.equal(await conversationName.evaluate(node => node === document.activeElement), true);
-  assert.equal(await conversation.evaluate(node => Boolean(node.closest('[inert], [aria-hidden="true"]'))), false);
+  await sidebar.page.getByRole('button', { name: 'Back to conversation', exact: true }).click();
+  await sidebar.page.getByRole('button', {name:'Research projects', exact:true}).click();
+  const addProject = sidebar.page.getByRole('button', {name:'Add project', exact:true});
+  await addProject.click();
+  const dialog = sidebar.page.getByRole('dialog', {name:'New project'});
+  const projectName = dialog.getByLabel('Project name');
+  await projectName.waitFor();
+  assert.equal(await dialog.evaluate(node => node.matches(':modal')), true);
+  assert.equal(await projectName.evaluate(node => node === document.activeElement), true);
+  assert.equal(await dialog.evaluate(node => Boolean(node.closest('[inert], [aria-hidden="true"]'))), false);
   const cdp = await sidebar.page.context().newCDPSession(sidebar.page);
   const ax = (await cdp.send('Accessibility.getFullAXTree')).nodes.filter(node => !node.ignored);
-  assert.ok(ax.some(node => node.role?.value === 'dialog' && node.name?.value === 'New conversation'));
-  assert.ok(ax.some(node => node.role?.value === 'textbox' && node.name?.value === 'Conversation name'));
-  await conversationName.fill('Keyboard conversation');
-  await conversationName.press('Enter');
-  await conversation.waitFor({ state: 'hidden' });
-  assert.deepEqual(sidebar.calls.find(([cmd]) => cmd === 'native_create_session')[1],
-    { projectId: 'created', name: 'Keyboard conversation' });
-  await sidebar.page.getByRole('button', { name: 'Research agents', exact: true }).click();
-  const newConversation = sidebar.page.getByRole('button', { name: 'New conversation', exact: true });
-  await newConversation.click();
-  await conversation.waitFor();
+  assert.ok(ax.some(node => node.role?.value === 'dialog' && node.name?.value === 'New project'));
+  assert.ok(ax.some(node => node.role?.value === 'textbox' && node.name?.value === 'Project name'));
   await sidebar.page.keyboard.press('Escape');
-  await conversation.waitFor({ state: 'hidden' });
-  assert.equal(await newConversation.evaluate(node => node === document.activeElement), true);
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await addProject.evaluate(node => node === document.activeElement), true);
+  const newConversation = sidebar.page.getByRole('button', { name: 'New chat', exact: true });
+  await newConversation.click();
+  await sidebar.page.waitForFunction(() => document.querySelector('#ac-prompt-input') === document.activeElement).catch(async error => {
+    throw new Error(`${error.message}; calls=${JSON.stringify(sidebar.calls.slice(-8))}; errors=${JSON.stringify(sidebar.errors)}; active=${await sidebar.page.evaluate(() => document.activeElement?.outerHTML)}`);
+  });
+  assert.deepEqual(sidebar.calls.find(([cmd]) => cmd === 'native_create_session')[1],
+    { projectId: 'created', name: 'New conversation' });
   assert.deepEqual(sidebar.errors, []);
   await sidebar.page.close();
+  const unsupported = await launch({replay:false});
+  await unsupported.page.getByLabel('New project name').fill('Offline lab');
+  await unsupported.page.getByRole('button', {name:'Create project', exact:true}).click();
+  await unsupported.page.getByRole('button', {name:'Back to conversation', exact:true}).click();
+  await unsupported.page.getByRole('button', {name:'New chat', exact:true}).click();
+  await unsupported.page.getByText('Conversation history is unavailable.', {exact:false}).first().waitFor();
+  assert.equal(await unsupported.page.locator('#ac-prompt-input').evaluate(node => node === document.activeElement), true);
+  assert.ok(unsupported.calls.some(([command]) => command === 'native_create_session'));
+  assert.ok(!unsupported.calls.some(([command]) => command === 'native_replay'));
+  assert.deepEqual(unsupported.errors, []);
+  await unsupported.page.close();
   console.log('Native first-run browser flows verified with controlled IPC.');
 } finally {
   await browser.close();

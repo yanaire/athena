@@ -1,9 +1,9 @@
 //! Project-scoped MCP approvals and durable operator dispatch records.
-use super::{decode_error, publication, sql_error, DesktopStore, Result};
-use athena_core::EngineError;
+use super::{append_event, decode_error, publication, sql_error, DesktopStore, Result};
+use athena_core::{EngineError, Event};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const SCHEMA: &str = "
@@ -92,6 +92,50 @@ fn current_digest(db: &Connection, project: &str, id: &str) -> Result<Option<Str
     )
     .optional()
     .map_err(sql_error)
+}
+
+fn finish_call(
+    tx: &rusqlite::Transaction<'_>,
+    project: &str,
+    id: &str,
+    status: &str,
+    bytes: &[u8],
+    session: Option<&str>,
+) -> Result<publication::Receipt> {
+    if !matches!(status, "completed" | "remote_failure" | "outcome_unknown")
+        || bytes.len() > publication::MAX_PUBLICATION_BYTES
+        || id.len() != 36
+        || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+    {
+        return Err(invalid());
+    }
+    tx.execute_batch(publication::SCHEMA).map_err(sql_error)?;
+    let name = format!("mcp-call-{id}.json");
+    let receipt = publication::insert_publication(
+        tx,
+        project,
+        &name,
+        "application/json",
+        (session, session.map(|_| id)),
+        bytes,
+    )?;
+    let receipt_body = serde_json::to_string(&receipt).map_err(decode_error)?;
+    if tx.execute("UPDATE http_mcp_calls SET status=?3, terminal_receipt=?4 WHERE project=?1 AND id=?2 AND status='dispatch_possible'",
+        params![project,id,status,receipt_body]).map_err(sql_error)? != 1 {
+        return Err(invalid());
+    }
+    Ok(receipt)
+}
+
+fn selection_changed() -> EngineError {
+    EngineError::new(
+        "research_selection_changed",
+        "Select the research project and conversation first.",
+    )
+}
+
+fn inactive_run() -> EngineError {
+    EngineError::new("inactive_run", "The conversation run has closed.")
 }
 
 impl DesktopStore {
@@ -199,7 +243,32 @@ impl DesktopStore {
         id: &str,
         registration: &McpRegistration,
         tool: &str,
+        args: Value,
+    ) -> Result<()> {
+        self.prepare_http_mcp_call_inner(project, id, registration, tool, args, None)
+    }
+
+    /// A desktop action requires the conversation still selected when dispatch becomes possible.
+    pub fn prepare_chat_http_mcp_call(
+        &self,
+        project: &str,
+        session: &str,
+        run: &str,
+        registration: &McpRegistration,
+        tool: &str,
+        args: Value,
+    ) -> Result<()> {
+        self.prepare_http_mcp_call_inner(project, run, registration, tool, args, Some(session))
+    }
+
+    fn prepare_http_mcp_call_inner(
+        &self,
+        project: &str,
+        id: &str,
+        registration: &McpRegistration,
+        tool: &str,
         mut args: Value,
+        session: Option<&str>,
     ) -> Result<()> {
         self.require_project(project)?;
         let (_, body) = pin_body(registration.pin.clone())?;
@@ -209,10 +278,25 @@ impl DesktopStore {
         args.sort_all_objects();
         let args_digest = hash(args.to_string().as_bytes());
         let mut state = self.journal().state()?;
+        if let Some(session) = session {
+            if state.leases.get(session).is_none_or(|(run, _)| run != id) {
+                return Err(inactive_run());
+            }
+        }
         let tx = state
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
+        if let Some(session) = session {
+            let selected: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM desktop_selection s JOIN desktop_projects p ON s.project=p.id
+                 WHERE s.singleton=1 AND p.id=?1 AND p.active_session=?2)",
+                params![project, session], |row| row.get(0),
+            ).map_err(sql_error)?;
+            if !selected {
+                return Err(selection_changed());
+            }
+        }
         tx.execute_batch(SCHEMA).map_err(sql_error)?;
         if current_digest(&tx, project, &registration.id)?.as_deref() != Some(&registration.sha256)
         {
@@ -230,35 +314,71 @@ impl DesktopStore {
         status: &str,
         bytes: &[u8],
     ) -> Result<publication::Receipt> {
-        if !matches!(status, "completed" | "remote_failure" | "outcome_unknown")
-            || bytes.len() > publication::MAX_PUBLICATION_BYTES
-            || id.len() != 36
-            || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-        {
-            return Err(invalid());
-        }
         let mut state = self.journal().state()?;
         let tx = state
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
-        tx.execute_batch(publication::SCHEMA).map_err(sql_error)?;
-        let name = format!("mcp-call-{id}.json");
-        let receipt = publication::insert_publication(
-            &tx,
-            project,
-            &name,
-            "application/json",
-            (None, None),
-            bytes,
-        )?;
-        let receipt_body = serde_json::to_string(&receipt).map_err(decode_error)?;
-        if tx.execute("UPDATE http_mcp_calls SET status=?3, terminal_receipt=?4 WHERE project=?1 AND id=?2 AND status='dispatch_possible'",
-            params![project,id,status,receipt_body]).map_err(sql_error)? != 1 {
-            return Err(invalid());
-        }
+        let receipt = finish_call(&tx, project, id, status, bytes, None)?;
         tx.commit().map_err(sql_error)?;
         Ok(receipt)
+    }
+
+    /// Commit the audit, its attributed publication and the conversation event together.
+    pub fn finish_chat_http_mcp_call(
+        &self,
+        project: &str,
+        session: &str,
+        run: &str,
+        status: &str,
+        bytes: &[u8],
+        outcome: std::result::Result<&str, &EngineError>,
+    ) -> Result<(publication::Receipt, Event)> {
+        if (status == "completed") != outcome.is_ok() {
+            return Err(invalid());
+        }
+        let mut state = self.journal().state()?;
+        if state
+            .leases
+            .get(session)
+            .is_none_or(|(owner, _)| owner != run)
+        {
+            return Err(inactive_run());
+        }
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        let active: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs r JOIN desktop_sessions s ON s.session=r.session
+             WHERE s.project=?1 AND r.session=?2 AND r.run=?3 AND r.state='running')",
+                params![project, session, run],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !active {
+            return Err(inactive_run());
+        }
+        let receipt = finish_call(&tx, project, run, status, bytes, Some(session))?;
+        let (kind, mut payload) = match outcome {
+            Ok(summary) => ("run.completed", json!({"summary":summary})),
+            Err(error) => (
+                if error.code == "cancelled" {
+                    "run.cancelled"
+                } else {
+                    "run.failed"
+                },
+                json!({"code":error.code,"summary":error.message}),
+            ),
+        };
+        payload["workflowReceipt"] = json!({"editions":[receipt]});
+        let event = append_event(&tx, session, run, kind, &payload)?;
+        tx.execute("UPDATE runs SET state=?2 WHERE run=?1", params![run, kind])
+            .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+        state.leases.remove(session);
+        Ok((receipt, event))
     }
 
     pub fn http_mcp_audit(&self, project: &str, id: &str) -> Result<McpCallAudit> {

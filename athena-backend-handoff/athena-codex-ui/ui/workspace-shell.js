@@ -433,8 +433,10 @@
     function moveTab(id, group) {
       ensureLive();
       requireThat(tab(id) && groupIds.includes(group), 'Invalid tab destination.');
+      const origin = groupOf(id);
       if (group === 'secondary' && layout.split === 'single') layout.split = 'horizontal';
       place(id, group);
+      if (origin === 'secondary' && group === 'primary' && !layout.groups.secondary.tabIds.length) return setSplit('single');
       commit();
     }
     function openTab(entry, { group } = {}) {
@@ -497,11 +499,13 @@
       ensureLive();
       requireThat(tab(id)?.kind === 'conversation', 'Only conversation tabs can dock in the Inspector.');
       if (layout.dockedChatId && layout.dockedChatId !== id) place(layout.dockedChatId, 'primary');
+      const origin = groupOf(id);
       removeFromGroup(id);
       layout.dockedChatId = id;
       layout.panels.inspector.dockGroup = 'chat';
       layout.panels.inspector.collapsed = false;
       overlay.inspector = true;
+      if (layout.split !== 'single' && origin && !layout.groups[origin].tabIds.length) return setSplit('single');
       if (!currentId() && layout.groups.primary.activeTabId) layout.activeGroup = 'primary';
       commit();
     }

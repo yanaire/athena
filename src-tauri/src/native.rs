@@ -31,6 +31,7 @@ pub(crate) mod autonomous;
 pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
+pub(crate) mod chat_mcp;
 pub(crate) mod compute;
 pub(crate) mod engineering;
 pub(crate) mod engineering_v2;
@@ -82,6 +83,7 @@ pub struct NativeHost {
     launcher: Result<ConfiguredProvider>,
     launcher_id: String,
     provider_edit: Mutex<()>,
+    chat_mcp_approval: tokio::sync::Mutex<()>,
     notebook_kernels: notebook::ProjectKernels,
     activity: Mutex<Activity>,
     drained: Notify,
@@ -203,6 +205,7 @@ fn native_snapshot(
             streaming: true,
             replay: true,
             cancellation: true,
+            chat_mcp: true,
             descriptive_stats: tool_model_ready,
             scheduled_reminders: true,
             reminder_management: true,
@@ -259,6 +262,7 @@ impl NativeHost {
             launcher,
             launcher_id,
             provider_edit: Mutex::default(),
+            chat_mcp_approval: tokio::sync::Mutex::default(),
             notebook_kernels: notebook::ProjectKernels::default(),
             windows_storage_helper: helper.clone(),
             store: DesktopStore::open(path, helper)?,
@@ -865,6 +869,17 @@ pub async fn native_select_session(
     session_id: String,
 ) -> Result<Snapshot> {
     host(&app)?.change_selection(|store| store.select_session(&project_id, &session_id))
+}
+
+#[tauri::command]
+pub async fn native_rename_session(
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    name: String,
+) -> Result<Snapshot> {
+    let owner = host(&app)?;
+    owner.snapshot(owner.store.rename_session(&project_id, &session_id, &name)?)
 }
 
 #[tauri::command]

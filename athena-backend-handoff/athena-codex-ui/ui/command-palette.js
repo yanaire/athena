@@ -82,7 +82,7 @@
       }
       // Add live sessions if connected
       const sessions = Array.isArray(snap.sessions) ? snap.sessions : [];
-      for (const sess of (options.openSession ? sessions.slice(0, 8) : [])) {
+      for (const sess of (options.openSession ? sessions : [])) {
         if (!sess?.id) continue;
         available.push({
           id: 'session:' + sess.id,

@@ -152,6 +152,18 @@ test('split panes keep independent active tabs and all three panels resize and c
   assert.deepEqual(json(shell.getLayout().groups.secondary.tabIds), []);
 });
 
+test('moving the last secondary tab back collapses the empty split', async t => {
+  const { shell, open, csv, signal, component } = fixture(t);
+  await open(csv);
+  await open(signal);
+  shell.setSplit('horizontal');
+  assert.deepEqual(json(shell.getLayout().groups.secondary.tabIds), [signal.tabId]);
+  shell.moveTab(signal.tabId, 'primary');
+  assert.equal(shell.getLayout().split, 'single');
+  assert.deepEqual(json(shell.getLayout().groups.primary.tabIds), [csv.tabId, signal.tabId]);
+  assert.equal(component('workspace-shell').dataset.athenaSplit, 'single');
+});
+
 test('Chat can close, dock and return with its draft while data stays in the center', async t => {
   const { shell, open, component, csv, chat, act } = fixture(t);
   const dataset = await open(csv);

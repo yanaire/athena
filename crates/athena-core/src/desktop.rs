@@ -25,7 +25,7 @@ pub enum ProjectTemplate {
     Research,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppearancePreferences {
     pub theme: AppearanceTheme,
@@ -33,9 +33,14 @@ pub struct AppearancePreferences {
     pub reduced_motion: bool,
     pub default_side_view: AppearanceSideView,
     pub send_key: AppearanceSendKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_collapsed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 32))]
+    pub dismissed_migration_fingerprints: Vec<String>,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppearanceTheme {
     Light,
@@ -43,7 +48,7 @@ pub enum AppearanceTheme {
     System,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppearanceTextSize {
     Compact,
@@ -51,7 +56,7 @@ pub enum AppearanceTextSize {
     Large,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppearanceSideView {
     Home,
@@ -64,7 +69,7 @@ pub enum AppearanceSideView {
     Research,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppearanceSendKey {
     Enter,
@@ -130,6 +135,8 @@ pub struct NativeCapabilities {
     pub streaming: bool,
     pub replay: bool,
     pub cancellation: bool,
+    #[serde(rename = "chatMcp")]
+    pub chat_mcp: bool,
     #[serde(rename = "descriptiveStats")]
     pub descriptive_stats: bool,
     #[serde(rename = "scheduledReminders")]

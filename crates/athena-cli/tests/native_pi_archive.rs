@@ -237,6 +237,13 @@ fn opt_in_projection_replays_two_read_only_branches_and_keeps_private_backup_int
     assert_eq!(scope.selected_session_id.as_deref(), Some(archive));
     assert_eq!(scope.sessions.len(), 2);
     assert_eq!(
+        store
+            .rename_session("p", archive, "Changed archive")
+            .unwrap_err()
+            .code,
+        "pi_archive_read_only"
+    );
+    assert_eq!(
         store.journal().replay(archive, 0).unwrap_err().code,
         "pi_archive_scope_required"
     );

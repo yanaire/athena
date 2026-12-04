@@ -50,11 +50,24 @@
         "defaultSideView": {
           "$ref": "#/$defs/AppearanceSideView"
         },
+        "dismissedMigrationFingerprints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32
+        },
         "reducedMotion": {
           "type": "boolean"
         },
         "sendKey": {
           "$ref": "#/$defs/AppearanceSendKey"
+        },
+        "sidebarCollapsed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "textSize": {
           "$ref": "#/$defs/AppearanceTextSize"
@@ -194,6 +207,9 @@
         "cancellation": {
           "type": "boolean"
         },
+        "chatMcp": {
+          "type": "boolean"
+        },
         "citationVerification": {
           "type": "boolean"
         },
@@ -317,6 +333,7 @@
         "streaming",
         "replay",
         "cancellation",
+        "chatMcp",
         "descriptiveStats",
         "scheduledReminders",
         "reminderManagement",

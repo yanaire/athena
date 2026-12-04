@@ -128,6 +128,7 @@
 
   const hasId = value => typeof value === 'string' && value.trim().length > 0;
   const botIdPattern = /^[a-zA-Z0-9._-]{1,128}$/;
+  const isPublicCode = value => typeof value === 'string' && /^[a-z0-9_]{1,80}$/.test(value);
   const isRound = value => Number.isSafeInteger(value) && value > 0;
   const terminalStates = {
     'run.completed': 'succeeded', 'run.failed': 'failed',
@@ -282,7 +283,7 @@
       task.editions = editions.map(({project,name,version,sha256,size,media_type,run,session}) =>
         ({project,name,version,sha256,size,media_type,run,session}));
     } else {
-      if (typeof p.code !== 'string' || !/^[a-z0-9_]{1,80}$/.test(p.code)) return 'invalid_workflow_task_error';
+      if (!isPublicCode(p.code)) return 'invalid_workflow_task_error';
       task.errorCode = p.code;
     }
     task.status = workflowTerminal.get(event.kind);
@@ -290,14 +291,15 @@
     return null;
   }
 
-  function teamMembers(receipt) {
+  function teamMembers(receipt, event) {
     const children = receipt?.children;
     if (receipt?.depth !== 1 || ![1, 2].includes(receipt?.max_parallel) || !Array.isArray(children) ||
       !children.length || children.length > 4) return null;
     const members = [];
     for (const child of children) {
-      if (!hasId(child?.bot_id) || child.bot_id === 'chief' || !botIdPattern.test(child.bot_id) ||
+      if (!hasId(child?.bot_id) || child.bot_id === 'chief' || child.bot_id === event.bot_id || !botIdPattern.test(child.bot_id) ||
         !isRound(child.bot_revision) || !hasId(child.session_id) || !hasId(child.task_id) || !hasId(child.run_id) ||
+        child.session_id === event.session_id || child.task_id === event.task_id || child.run_id === event.run_id ||
         members.some(member => member.botId === child.bot_id || member.sessionId === child.session_id ||
           member.taskId === child.task_id || member.runId === child.run_id)) return null;
       members.push({
@@ -308,7 +310,7 @@
     return members;
   }
 
-  function settleTeam(members, result) {
+  function settleTeam(members, result, seq) {
     const children = result?.children;
     if (!Array.isArray(children) || children.length > members.length) return;
     for (const member of members) {
@@ -319,13 +321,76 @@
       if (child.state === 'run.completed' && typeof child.result?.text === 'string') {
         const draft = { message: { text: '' }, pending: '', hidden: [], tail: null };
         appendPublicText(draft, child.result.text);
-        if (!draft.message.text.trim()) continue;
-        member.text = redactCredentials(draft.message.text);
+        if (draft.message.text.trim()) member.text = redactCredentials(draft.message.text);
       } else if (['run.failed', 'run.cancelled', 'run.interrupted', 'not_started', 'result_unavailable'].includes(child.state)) {
-        if (typeof child.result?.code === 'string' && /^[a-z0-9_]{1,80}$/.test(child.result.code)) member.code = child.result.code;
+        if (isPublicCode(child.result?.code)) member.code = child.result.code;
       } else continue;
       member.state = child.state;
+      member.statusSeq = seq;
     }
+  }
+
+  const memberStatus = {
+    'run.completed': 'succeeded', 'run.failed': 'failed', 'run.cancelled': 'cancelled', 'run.interrupted': 'interrupted'
+  };
+
+  function projectTimeline({messages, tools, tasks, teamResults, artifacts, runs}) {
+    const entries = [];
+    const byRun = new Map(runs.map(run => [run.id, run]));
+    const add = (kind, key, seq, {runId, taskId, botId, workerRunId}, details) => {
+      entries.push({kind, key, seq, timestamp: null, runId, taskId, botId, workerRunId, ...details});
+    };
+    for (const message of messages) {
+      // Native run outcome summaries belong to the corresponding terminal event.
+      if (message.role === 'status') continue;
+      const status = message.partial ? (byRun.get(message.runId)?.status === 'running' ? 'streaming' : 'partial') : 'complete';
+      add('message', message.id, message.seq, message, {message, status});
+    }
+    for (const tool of tools) {
+      const toolKey = tool.key;
+      add('tool-invocation', 'tool-start:' + toolKey, tool.seq, tool, {toolKey, status: 'running'});
+      if (tool.terminalSeq) {
+        add('tool-result', 'tool-result:' + toolKey, tool.terminalSeq, tool, {toolKey, status: tool.status, errorCode: tool.errorCode});
+      }
+    }
+    const editionKeys = new Set();
+    function addArtifact(receipt, seq, owner) {
+      const key = 'edition:' + JSON.stringify([owner.runId, receipt.name, receipt.version, receipt.sha256]);
+      if (editionKeys.has(key)) return;
+      editionKeys.add(key);
+      add('artifact', key, seq, owner, {receipt, status: 'published'});
+    }
+    for (const task of tasks) {
+      if (!task.parentTaskId) continue;
+      const key = JSON.stringify([task.runId, task.id]);
+      const owner = {...task, taskId: task.id};
+      add(task.delegated ? 'agent-delegation' : 'agent-status', 'task-start:' + key, task.seq, owner,
+        {status: task.teamToolKey ? 'delegated' : 'running', parentTaskId: task.parentTaskId});
+      const statusSeq = task.terminalSeq || task.statusSeq;
+      if (statusSeq) {
+        add('agent-status', 'task-status:' + key, statusSeq, owner,
+          {status: task.status, parentTaskId: task.parentTaskId, errorCode: task.errorCode});
+      }
+      for (const receipt of task.editions) addArtifact(receipt, task.terminalSeq, owner);
+    }
+    for (const result of teamResults) {
+      const id = 'team-message:' + JSON.stringify([result.runId, result.taskId]);
+      const message = {...result, id, role: 'assistant', speakerBotId: result.botId, partial: false};
+      add('message', id, result.seq, {...result, workerRunId: result.childRunId}, {message, status: 'complete'});
+    }
+    for (const artifact of artifacts) {
+      const run = byRun.get(artifact.runId);
+      addArtifact(artifact.receipt, artifact.seq, {...artifact, botId: run?.botId});
+    }
+    for (const run of runs) {
+      if (!run.terminalSeq) continue;
+      const kind = run.status === 'failed' ? 'error' : 'task-completion';
+      add(kind, 'run-outcome:' + run.id, run.terminalSeq, {...run, runId: run.id}, {
+        status: run.status, errorCode: run.errorCode || run.interruptedReason,
+        summary: run.summary
+      });
+    }
+    return entries.sort((a, b) => a.seq - b.seq);
   }
 
   function createNativeV1Projector(options = {}) {
@@ -381,7 +446,7 @@
         const prompt = typeof message === 'string' ? message : message?.role === 'user' ? message.content : null;
         if (run || typeof prompt !== 'string') return reject(event, 'invalid_run_start');
         runs.set(runId, {
-          runId, taskId, botId: event.bot_id, status: 'running', mode: 'single',
+          runId, taskId, botId: event.bot_id, status: 'running', mode: 'single', firstSeq: event.seq,
           goal: sanitizePublicText(prompt).slice(0, 180),
           workflowTasks: new Map(), rounds: new Map(), drafts: new Map(), tools: new Set(), usageByRound: new Map(),
           errorCode: null, interruptedReason: null
@@ -447,7 +512,7 @@
           if (!draft) {
             const message = {
               id: 'native-assistant-' + runId + '-r' + round, role: 'assistant', speakerBotId: run.botId,
-              runId, taskId, round, seq: event.seq, text: '', partial: true
+              runId, taskId, botId: run.botId, round, seq: event.seq, text: '', partial: true
             };
             draft = { message, pending: '', hidden: [], tail: null };
             run.drafts.set(round, draft);
@@ -463,9 +528,9 @@
           const current = tools.get(key);
           if (event.kind === 'tool.started') {
             if (current) return reject(event, 'duplicate_tool_start');
-            const members = run.mode === 'team' && payload.name === 'delegate_team' ? teamMembers(payload.team) : null;
+            const members = run.mode === 'team' && payload.name === 'delegate_team' ? teamMembers(payload.team, event) : null;
             tools.set(key, {
-              key, id: payload.id, runId, taskId, round, seq: event.seq, name: payload.name,
+              key, id: payload.id, runId, taskId, botId: run.botId, round, seq: event.seq, name: payload.name,
               status: 'running', result: null, errorCode: null, artifactHandle: null, members
             });
             run.tools.add(key);
@@ -476,13 +541,14 @@
               current.status = 'succeeded';
               if (current.name !== 'delegate_team') current.result = payload.result;
               else if (current.members) {
-                settleTeam(current.members, payload.result);
+                settleTeam(current.members, payload.result, event.seq);
                 current.completedSeq = event.seq;
               }
             } else {
               current.status = 'failed';
-              current.errorCode = hasId(payload.code) ? payload.code : 'tool_failed';
+              current.errorCode = isPublicCode(payload.code) ? payload.code : 'tool_failed';
             }
+            current.terminalSeq = event.seq;
           }
           break;
         }
@@ -494,6 +560,7 @@
         case 'run.cancelled':
         case 'run.interrupted': {
           run.status = terminalStates[event.kind];
+          run.terminalSeq = event.seq;
           const editions = payload.workflowReceipt?.editions;
           if (run.status === 'succeeded' && Array.isArray(editions) && editions.length <= 32) {
             for (const receipt of editions) {
@@ -504,18 +571,24 @@
           }
           if (typeof payload.summary === 'string' && (editions || run.status !== 'succeeded')) {
             const text = sanitizePublicText(payload.summary);
-            if (text.trim()) messages.push({ id: 'native-outcome-' + runId, role: 'status', speakerBotId: null,
-              runId, taskId, seq: event.seq, text, partial: false });
+            if (text.trim()) {
+              run.summary = text;
+              messages.push({ id: 'native-outcome-' + runId, role: 'status', speakerBotId: null,
+                runId, taskId, seq: event.seq, text, partial: false });
+            }
           }
           if (run.status === 'succeeded') {
             finishRound(isRound(round) ? round : Math.max(1, ...run.rounds.keys(), ...run.drafts.keys(), ...run.usageByRound.keys()));
             for (const draft of run.drafts.values()) draft.message.partial = false;
           } else {
-            if (run.status === 'interrupted') run.interruptedReason = hasId(payload.reason) ? payload.reason : 'writer_lost';
-            else run.errorCode = hasId(payload.code) ? payload.code : run.status;
+            if (run.status === 'interrupted') run.interruptedReason = isPublicCode(payload.reason) ? payload.reason : 'writer_lost';
+            else run.errorCode = isPublicCode(payload.code) ? payload.code : run.status;
           }
           for (const task of run.workflowTasks.values()) {
-            if (task.status === 'running') task.status = 'unreported';
+            if (task.status === 'running') {
+              task.status = 'unreported';
+              task.statusSeq = event.seq;
+            }
           }
           for (const key of run.tools) {
             const tool = tools.get(key);
@@ -523,7 +596,11 @@
               tool.status = run.status === 'succeeded' ? 'stopped' : run.status;
               tool.errorCode = run.errorCode || run.interruptedReason;
             }
-            for (const member of tool.members || []) if (member.state === 'delegated') member.state = 'unreported';
+            for (const member of tool.members || []) {
+              if (member.state !== 'delegated') continue;
+              member.state = 'unreported';
+              member.statusSeq = event.seq;
+            }
           }
           break;
         }
@@ -538,27 +615,40 @@
           if (counts[field] != null) usage[field] = (usage[field] ?? 0) + counts[field];
         }
       }
+      const rounds = [...run.rounds.values()].map(round => ({ ...round }));
       return {
         id: run.runId, botId: run.botId, taskId: run.taskId, mode: run.mode, goal: run.goal,
         status: run.status, botStatus: run.status === 'succeeded' ? 'completed' : run.status,
-        errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage,
-        rounds: [...run.rounds.values()].map(round => ({ ...round }))
+        errorCode: run.errorCode, interruptedReason: run.interruptedReason, usage, rounds,
+        firstSeq: run.firstSeq, terminalSeq: run.terminalSeq, model: rounds.at(-1)?.model ?? null, summary: run.summary
       };
     }
 
     function getState() {
       const runList = [...runs.values()];
-      return {
+      const state = {
         engineKind: 'native-m1', dbId, projectId, sessionId, lastAppliedSeq, needsReplayFrom,
         run: runList.length ? summarizeRun(runList.at(-1)) : null,
         runs: runList.map(summarizeRun),
         tasks: runList.flatMap(run => [{
           id: run.taskId, runId: run.runId, parentTaskId: null, botId: run.botId,
           title: [...run.tools].some(key => tools.get(key)?.members?.length) ? 'Research team run' : run.botId === 'chief' ? 'Chief run' : 'Research bot run',
-          status: run.status, mode: run.mode, dependencies: []
+          status: run.status, mode: run.mode, dependencies: [], seq: run.firstSeq, terminalSeq: run.terminalSeq,
+          model: [...run.rounds.values()].at(-1)?.model ?? null, inputSummary: run.goal,
+          outputSummary: redactCredentials(run.summary || [...run.drafts.values()].at(-1)?.message.text || '').trim().slice(0, 180),
+          errorCode: run.errorCode || run.interruptedReason
         }, ...[...run.workflowTasks.values()].map(task => ({
           ...task, dependencies: [...task.dependencies], editions:task.editions.map(receipt => ({...receipt}))
-        }))]),
+        })), ...[...run.tools].flatMap(key => {
+          const tool = tools.get(key);
+          return (tool.members || []).map(member => ({
+            id: member.taskId, runId: run.runId, parentTaskId: run.taskId, leadBotId: run.botId,
+            botId: member.botId, botRevision: member.revision, workerRunId: member.runId, workerSessionId: member.sessionId,
+            title: 'Delegated research task', delegated: true, teamToolKey: tool.key, seq: tool.seq,
+            status: memberStatus[member.state] ?? member.state, statusSeq: member.statusSeq,
+            model: null, errorCode: member.code, outputSummary: member.text, dependencies: [], editions: []
+          }));
+        })]),
         messages: messages.filter(message => message.text.trim()).map(message => ({ ...message, text: redactCredentials(message.text) })),
         tools: [...tools.values()].map(tool => ({ ...tool, members: tool.members?.map(member => ({ ...member })) || null })),
         teamResults: [...tools.values()].filter(tool => tool.completedSeq).flatMap(tool => (tool.members || [])
@@ -570,6 +660,7 @@
         approvals: [],
         diagnostics: diagnostics.map(diagnostic => ({ ...diagnostic }))
       };
+      return { ...state, timeline: projectTimeline(state) };
     }
 
     function applyReplayBatch(batch) {
