@@ -16854,11 +16854,11 @@ window.AthenaNativeChatControls = (() => {
     const add = icon('Add attachment or tool','plus');
     add.id = 'ac-chat-add';
     const addMenu = menu(root,add,'Attachments and tools');
-    const toolsAction = button('Tools & plugins','ac-menu-item'), mcpAction = button('Run an MCP tool','ac-menu-item');
+    const mcpAction = button('Run an MCP tool','ac-menu-item');
     const useTools = icon('Tools & plugins','sliders-horizontal');
     useTools.onclick = tools;
-    toolsAction.onclick = tools; mcpAction.onclick = mcp;
-    for (const action of [attach,removeAttachment,toolsAction,mcpAction,limits]) {
+    mcpAction.onclick = mcp;
+    for (const action of [attach,removeAttachment,mcpAction,limits]) {
       action.classList.add('ac-menu-item');
       addMenu.panel.append(action);
       action.addEventListener('click',() => addMenu.close(),{capture:true});
@@ -16888,12 +16888,15 @@ window.AthenaNativeChatControls = (() => {
       const selected = state.selected;
       const profile = catalog.profiles?.find(p => p.id === state.activeId);
       const groupLabel = p => {
+        const mode = catalog.adapters?.find(a => a.adapterId === (p?.adapterId || state.provider))?.endpointMode;
+        if (mode === 'fixed' || mode === 'azure') return 'Cloud';
         if (p?.endpoint) {
           try { const host = new URL(p.endpoint).hostname;
-            return ['localhost','127.0.0.1','[::1]'].includes(host) ? 'Local' : 'Remote';
+            const local = host === 'localhost' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
+            return local ? 'Local' : 'Remote';
           } catch (_) { return 'Configured'; }
         }
-        return state.provider === 'ollama' ? 'Local' : 'Provider';
+        return mode === 'loopback' ? 'Local' : 'Provider';
       };
       const group = groupLabel(profile) + ' · ' + (profile?.displayName || state.provider || 'Provider');
       const rows = [];
@@ -18225,10 +18228,13 @@ window.AthenaNativeChatControls = (() => {
     onChoose(value) { modelSelect.value=value; modelSelect.dispatchEvent(new Event('change')); },
     async readCatalog() {
       if (!capabilities().nativeProviderSettings) return {};
-      const profiles = await invoke('list_provider_profiles').catch(()=>[]);
+      const [profiles, adapters] = await Promise.all([
+        invoke('list_provider_profiles').catch(()=>[]),
+        invoke('provider_catalog').catch(()=>[]),
+      ]);
       const active = profiles.find(p=>p.id === snapshot?.activeProviderProfileId);
       const models = await invoke('discover_provider_models',{profileId:active?.id || null,revision:active?.revision || null}).catch(()=>[]);
-      return {profiles,models};
+      return {profiles,models,adapters};
     }
   });
   function renderModels(state) {

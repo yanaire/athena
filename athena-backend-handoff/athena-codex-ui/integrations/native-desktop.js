@@ -1277,10 +1277,13 @@
     onChoose(value) { modelSelect.value=value; modelSelect.dispatchEvent(new Event('change')); },
     async readCatalog() {
       if (!capabilities().nativeProviderSettings) return {};
-      const profiles = await invoke('list_provider_profiles').catch(()=>[]);
+      const [profiles, adapters] = await Promise.all([
+        invoke('list_provider_profiles').catch(()=>[]),
+        invoke('provider_catalog').catch(()=>[]),
+      ]);
       const active = profiles.find(p=>p.id === snapshot?.activeProviderProfileId);
       const models = await invoke('discover_provider_models',{profileId:active?.id || null,revision:active?.revision || null}).catch(()=>[]);
-      return {profiles,models};
+      return {profiles,models,adapters};
     }
   });
   function renderModels(state) {

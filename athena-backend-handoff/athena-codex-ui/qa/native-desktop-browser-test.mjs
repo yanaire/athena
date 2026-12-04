@@ -1262,7 +1262,9 @@ try {
   const candidate = { id: 'fixture-model', supportsTools: true, supportsReasoningLevel: true, supportsStructuredOutput: false,
     supportsImageInput: false, contextWindow: 8192, reasoningLevels: ['low', 'high'] };
   const providerProject = { id: 'settings-project', name: 'Provider settings test', model: null, modelTools: false, reasoningLevel: null };
-  let providerProfile = null, rejectKey = true;
+  let providerProfile = null, rejectKey = true, includeLocalProfile = false;
+  const localProfile = { id:'local-profile', revision:1, displayName:'Local fixture', adapterId:'ollama',
+    endpoint:'http://127.0.0.1:11434/', isActive:false, hasCredential:false, credentialStatus:'missing' };
   const providerSnapshot = () => ({ engineKind: 'native', capabilities: { modelSelection: true, nativeProviderSettings: true },
     providerId: providerProfile?.isActive ? providerProfile.adapterId : 'ollama',
     activeProviderProfileId: providerProfile?.isActive ? providerProfile.id : null,
@@ -1273,8 +1275,9 @@ try {
       case 'native_list_models': return providerProfile?.isActive ? [candidate.id] : ['launcher-model'];
       case 'native_provider_catalog': return [{ adapterId: 'openai-responses', displayName: 'OpenAI Responses', endpointMode: 'fixed',
         defaultEndpoint: 'https://api.openai.com/v1/', apiKey: 'required', apiKeyEnvDefault: 'OPENAI_API_KEY',
-        oauthNote: 'Use an OpenAI Platform API key. Native ChatGPT or Codex account sign-in is unavailable.' }];
-      case 'native_list_provider_profiles': return providerProfile ? [providerProfile] : [];
+        oauthNote: 'Use an OpenAI Platform API key. Native ChatGPT or Codex account sign-in is unavailable.' },
+        { adapterId:'ollama', displayName:'Ollama', endpointMode:'loopback', defaultEndpoint:'http://127.0.0.1:11434/', apiKey:'none' }];
+      case 'native_list_provider_profiles': return [...(providerProfile ? [providerProfile] : []), ...(includeLocalProfile ? [localProfile] : [])];
       case 'native_save_provider_profile': {
         const { profile } = args;
         assert.deepEqual(profile, { id: providerProfile?.id ?? null, revision: providerProfile?.revision ?? null,
@@ -1353,6 +1356,20 @@ try {
   await providerPage.getByLabel('Profile name').fill('Fixture provider');
   await providerButton('Save profile').click();
   await providerStatus('Provider profile saved.');
+  includeLocalProfile = true;
+  await providerPage.keyboard.press('Escape');
+  await providerButton('Select model').click();
+  const pickerMenu = providerPage.getByRole('dialog', {name:'Select model'});
+  await pickerMenu.getByText('Cloud · Fixture provider · Inactive', {exact:true}).waitFor();
+  await pickerMenu.getByText('Local · Local fixture · Inactive', {exact:true}).waitFor();
+  await pickerMenu.getByRole('heading', {name:'Local · ollama', exact:true}).waitFor();
+  await providerPage.keyboard.press('Escape');
+  await providerButton('Add attachment or tool').click();
+  assert.equal(await providerPage.getByRole('button', {name:'Tools & plugins', exact:true}).count(), 1);
+  await providerPage.keyboard.press('Escape');
+  includeLocalProfile = false;
+  await providerButton('Settings').click();
+  await providerTab.click();
   assert.equal(await providerButton('Test connection').isDisabled(), true);
   assert.equal(await keyInput.getAttribute('type'), 'password');
   await keyInput.fill(fakeKey);
@@ -1380,6 +1397,12 @@ try {
   assert.equal(await providerButton('Use for this project').isDisabled(), true);
   await providerButton('Activate profile').click();
   await providerStatus('Provider profile activated.');
+  await providerPage.keyboard.press('Escape');
+  await providerButton('Select model').click();
+  await pickerMenu.getByRole('heading', {name:'Cloud · Renamed provider', exact:true}).waitFor();
+  await providerPage.keyboard.press('Escape');
+  await providerButton('Settings').click();
+  await providerTab.click();
   await settingsPicker.selectOption('');
   assert.equal(await providerButton('Discover models').isDisabled(), true);
   await settingsPicker.selectOption('provider-profile');
