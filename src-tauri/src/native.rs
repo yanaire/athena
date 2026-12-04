@@ -888,7 +888,11 @@ pub async fn native_rename_session(
     name: String,
 ) -> Result<Snapshot> {
     let owner = host(&app)?;
-    owner.snapshot(owner.store.rename_session(&project_id, &session_id, &name)?)
+    owner.snapshot(
+        owner
+            .store
+            .rename_session(&project_id, &session_id, &name)?,
+    )
 }
 
 #[tauri::command]

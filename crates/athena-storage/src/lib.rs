@@ -144,15 +144,14 @@ impl Store {
         task: &str,
         user: &str,
     ) -> Result<Event> {
-        self.begin_run_internal(session, run, RunStart::Bot(user, bots::Admission { project, task }))
+        self.begin_run_internal(
+            session,
+            run,
+            RunStart::Bot(user, bots::Admission { project, task }),
+        )
     }
 
-    fn begin_run_internal(
-        &self,
-        session: &str,
-        run: &str,
-        start: RunStart<'_>,
-    ) -> Result<Event> {
+    fn begin_run_internal(&self, session: &str, run: &str, start: RunStart<'_>) -> Result<Event> {
         if [session, run]
             .iter()
             .any(|id| id.is_empty() || id.len() > 256 || id.chars().any(char::is_control))

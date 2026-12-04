@@ -4,7 +4,7 @@ The desktop and the Autonomous Research Engine can use the same Rust tool catalo
 
 ## Discover and execute
 
-Build a fresh catalogue for the conversation with `athena_runtime::chat_tools::registered(&store, project, session, capabilities)`. Supply the current attachment edition, a trusted `Arc<dyn ApprovalBroker>`, an optional live `BrowserPort` and the host's decision to offer locally installed FreeCAD. The registry checks the attachment against the conversation and discovers the project's existing pinned MCP registrations. Pass the same catalogue snapshot to discovery and execution. In particular, generated MCP aliases belong to that snapshot.
+Build a fresh catalogue for the conversation with `athena_runtime::chat_tools::registered(&store, project, session, capabilities)`. Supply the current attachment edition, a trusted `Arc<dyn ApprovalBroker>`, an optional live `BrowserPort` and the host's decision to offer locally installed FreeCAD. The registry checks the attachment against the conversation and discovers the project's existing pinned MCP registrations. Direct discovery and dispatch require a writable project conversation owned by the Chief. Pass the same catalogue snapshot to discovery and execution. In particular, generated MCP aliases belong to that snapshot.
 
 ```rust
 use athena_runtime::chat_tools::{dispatch, registered, Access};
@@ -17,7 +17,7 @@ let invocation = dispatch::Invocation { session, run, name, arguments: &argument
 let receipt = dispatch::execute(access, invocation, &cancel, deadline).await?;
 ```
 
-Each discovery record is an `athena_core::ToolDefinition` with `name`, `description` and `parameters` (JSON Schema). Registration and validation apply to the actual host. A missing tool is unavailable in this scope. Rebuild the catalogue on a project, attachment or registration change. A host without the desktop browser can omit the browser port and continue using CSV, FreeCAD or pinned MCP. For existing chat, the local tool-capable model receives the definitions through the project or Team lead runner. Delegated workers do not inherit the lead's tool privileges. Direct execution performs no model inference.
+Each discovery record is an `athena_core::ToolDefinition` with `name`, `description` and `parameters` (JSON Schema). Registration and validation apply to the actual host. A missing tool is unavailable in this scope. Rebuild the catalogue on a project, attachment or registration change. A host without the desktop browser can omit the browser port and continue using CSV, FreeCAD or pinned MCP. For existing chat, the local tool-capable model receives the definitions through the project or Team lead runner. Delegated workers do not inherit the lead's tool privileges. In a chat run the browser can be called repeatedly within the run limits. Artifact-producing tools and registered MCP tools are offered once per run. Direct execution performs no model inference.
 
 ## Approval and cancellation
 
