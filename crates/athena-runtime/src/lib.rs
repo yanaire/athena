@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod engineering;
+pub mod engineering_v2_harness;
 mod skills;
 mod stats;
 pub use stats::execute as descriptive_stats;

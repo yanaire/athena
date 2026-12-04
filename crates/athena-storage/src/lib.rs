@@ -17,9 +17,11 @@ pub mod migration;
 pub mod nifti_brick;
 pub mod nifti_mip;
 pub mod nifti_mpr;
+pub mod notebook_input;
 pub mod providers;
 pub mod publication;
 pub mod reminder;
+pub mod research_bundle;
 pub mod signal_tile;
 
 pub use blob_store::{BlobRef, ScientificBlobStore, StoreQuota};

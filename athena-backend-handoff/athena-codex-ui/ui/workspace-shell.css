@@ -1,0 +1,67 @@
+/* Structural layout. The host supplies a bounded block size and the existing theme. */
+[data-athena-component="workspace-shell"] {
+  display: grid;
+  grid-template-areas:
+    "activity explorer center inspector"
+    "activity explorer execution inspector"
+    "status status status status";
+  grid-template-columns: auto minmax(0, var(--athena-explorer-track)) minmax(0, var(--athena-center-track)) minmax(0, var(--athena-inspector-track));
+  grid-template-rows: minmax(0, var(--athena-main-track)) minmax(0, var(--athena-execution-track)) auto;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  background: var(--ac-canvas);
+  color: var(--ac-text);
+}
+[data-athena-component="workspace-shell"] > [data-athena-slot] {
+  min-block-size: 0;
+  min-inline-size: 0;
+  position: relative;
+  overflow: auto;
+}
+[data-athena-slot="activity-bar"] { grid-area: activity; display: flex; flex-direction: column; }
+[data-athena-slot="project-explorer"] { grid-area: explorer; }
+[data-athena-slot="workspace-center"] { grid-area: center; display: flex; flex-direction: column; }
+[data-athena-slot="inspector"] { grid-area: inspector; }
+[data-athena-slot="execution-panel"] { grid-area: execution; }
+[data-athena-slot="status-bar"] { grid-area: status; }
+[data-athena-slot="status-bar"], [data-athena-component="workspace-toolbar"],
+[data-athena-component="tab-list"], [data-athena-component="panel-toggles"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+[data-athena-component="tab-item"] { display: inline-flex; align-items: center; }
+[data-athena-component="tab"][aria-selected="true"],
+[data-athena-component="action"][aria-pressed="true"] { font-weight: bold; }
+[data-athena-component="split-panes"] {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-block-size: 0;
+}
+[data-athena-component="workspace-shell"][data-athena-split="vertical"] [data-athena-component="split-panes"] {
+  grid-auto-flow: row;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
+}
+[data-athena-component="split-pane"] { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; }
+[data-athena-component="pane-body"] { flex: 1; min-block-size: 0; overflow: auto; }
+[data-athena-component="resize-handle"] { position: absolute; touch-action: none; }
+[data-athena-component="resize-handle"][aria-orientation="vertical"] {
+  inset-block: 0;
+  inline-size: 6px;
+  cursor: col-resize;
+}
+[data-athena-component="resize-handle"][data-athena-panel="explorer"] { right: 0; }
+[data-athena-component="resize-handle"][data-athena-panel="inspector"] { left: 0; }
+[data-athena-component="resize-handle"][data-athena-panel="execution"] {
+  inset-inline: 0;
+  top: 0;
+  block-size: 6px;
+  cursor: row-resize;
+}
+[data-athena-component="resize-handle"]:focus-visible { outline: 2px solid var(--ac-accent); outline-offset: -2px; }
+[data-athena-component="workspace-shell"] [data-athena-component][hidden] { display: none; }

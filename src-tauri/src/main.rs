@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::Duration,
 };
@@ -22,6 +22,7 @@ use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
 struct Desktop {
     stopping: AtomicBool,
     stopped: AtomicBool,
+    workspace_close: Mutex<Option<String>>,
 }
 
 fn is_local_app_asset(url: &Url) -> bool {
@@ -84,6 +85,10 @@ fn startup_native(app: &tauri::App) -> Result<()> {
         helper,
         athena_providers::desktop_provider(),
     )?;
+    app.manage(native::compute::ComputeService::new(
+        Arc::clone(&host),
+        &data.join("athena-core.sqlite"),
+    ));
     app.manage(Arc::clone(&host));
     WebviewWindowBuilder::new(app, native::WINDOW, WebviewUrl::App("native.html".into()))
         .title("Athena")
@@ -102,6 +107,61 @@ fn startup_native(app: &tauri::App) -> Result<()> {
 
 fn startup(app: &tauri::App) -> Result<()> {
     startup_native(app)
+}
+
+fn request_shutdown(app: &AppHandle, state: &State<'_, Desktop>) {
+    if state.stopping.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(window) = workspace_window(app) else {
+        wait_for_shutdown(app, state);
+        return;
+    };
+    let request_id = uuid::Uuid::new_v4().to_string();
+    {
+        let mut pending = state.workspace_close.lock().expect("workspace close lock");
+        if pending.is_some() {
+            return;
+        }
+        *pending = Some(request_id.clone());
+    }
+
+    let flush_event = format!(
+        "window.dispatchEvent(new CustomEvent('athena-workspace-flush', {{detail:'{request_id}'}}))"
+    );
+    if window.eval(flush_event).is_err() {
+        complete_workspace_close(app, &request_id, false);
+        app.dialog()
+            .message("Athena could not check Workspace recovery. Try closing it again.")
+            .title("Athena is still open")
+            .kind(MessageDialogKind::Error)
+            .show(|_| {});
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        if complete_workspace_close(&app, &request_id, false) {
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new CustomEvent('athena-workspace-flush-cancelled', {{detail:'{request_id}'}}))"
+            ));
+        }
+    });
+}
+
+fn complete_workspace_close(app: &AppHandle, request_id: &str, saved: bool) -> bool {
+    let state = app.state::<Desktop>();
+    {
+        let mut pending = state.workspace_close.lock().expect("workspace close lock");
+        if pending.as_deref() != Some(request_id) {
+            return false;
+        }
+        *pending = None;
+    }
+    if saved {
+        wait_for_shutdown(app, &state);
+    }
+    true
 }
 
 fn wait_for_shutdown(app: &AppHandle, state: &State<'_, Desktop>) {
@@ -138,6 +198,9 @@ fn main() -> Result<()> {
             native::native_select_project,
             native::native_create_session,
             native::native_select_session,
+            native::workspace_state::native_workspace_state_load,
+            native::workspace_state::native_workspace_state_save,
+            native::workspace_state::native_workspace_state_flushed,
             native::native_list_models,
             native::native_select_model,
             native::provider_settings::native_provider_catalog,
@@ -164,7 +227,54 @@ fn main() -> Result<()> {
             native::autonomous::native_mission_steer,
             native::autonomous::native_mission_resume,
             native::autonomous::native_mission_cancel,
+            native::notebook::native_notebook_create,
+            native::notebook::native_notebook_open,
+            native::notebook::native_notebook_list,
+            native::notebook::native_notebook_import_ipynb,
+            native::notebook::native_notebook_export_ipynb,
+            native::notebook::native_notebook_attach_dataset,
+            native::notebook::native_notebook_kernels,
+            native::notebook::native_notebook_kernel_start,
+            native::notebook::native_notebook_execute_cell,
+            native::notebook::native_notebook_interrupt,
+            native::notebook::native_notebook_restart,
+            native::notebook::native_notebook_shutdown,
+            native::notebook::native_notebook_variables,
+            native::notebook::native_notebook_history,
+            native::notebook::native_notebook_publish_artifact,
+            native::local_ai::native_local_ai_discover,
+            native::local_ai::native_local_ai_test_connection,
+            native::local_ai::native_local_ai_probe_capabilities,
+            native::local_ai::native_local_ai_select_model,
+            native::local_ai::native_local_ai_benchmark,
+            native::local_ai::native_local_ai_cancel,
+            native::local_ai::native_local_ai_hardware_status,
+            native::compute::native_compute_register_target,
+            native::compute::native_compute_list_targets,
+            native::compute::native_compute_approve_host_key,
+            native::compute::native_compute_discover_environment,
+            native::compute::native_compute_submit_job,
+            native::compute::native_compute_job_status,
+            native::compute::native_compute_job_logs,
+            native::compute::native_compute_cancel_job,
+            native::compute::native_compute_reconnect,
+            native::compute::native_compute_download_result,
+            native::plugin_sdk::native_plugin_sdk_discover,
+            native::plugin_sdk::native_plugin_sdk_request_permission,
+            native::plugin_sdk::native_plugin_sdk_validate,
+            native::plugin_sdk::native_plugin_sdk_install,
+            native::plugin_sdk::native_plugin_sdk_set_enabled,
+            native::plugin_sdk::native_plugin_sdk_invoke,
+            native::plugin_sdk::native_plugin_sdk_surface_html,
+            native::plugin_sdk::native_plugin_sdk_read_artifact,
+            native::plugin_sdk::native_plugin_sdk_uninstall,
             native::native_send,
+            native::research_bundle::native_bundle_export_preview,
+            native::research_bundle::native_bundle_export,
+            native::research_bundle::native_bundle_import_preview,
+            native::research_bundle::native_bundle_import_atomic,
+            native::research_bundle::native_bundle_restore_dataset,
+            native::research_bundle::native_bundle_verify_reproduction,
             native::native_cancel,
             native::native_replay,
             native::scheduler::native_list_reminders,
@@ -187,6 +297,10 @@ fn main() -> Result<()> {
             native::engineering::native_engineering_run,
             native::engineering::native_engineering_catalog,
             native::engineering::native_engineering_configure,
+            native::engineering_v2::native_engineering_v2_capabilities,
+            native::engineering_v2::native_engineering_v2_plan,
+            native::engineering_v2::native_engineering_v2_execute,
+            native::engineering_v2::native_engineering_v2_receipts,
             native::engineering::native_engineering_status,
             native::engineering::native_engineering_submit,
             native::engineering::native_engineering_chat,
@@ -247,7 +361,7 @@ fn main() -> Result<()> {
             let state = app.state::<Desktop>();
             if !state.stopped.load(Ordering::Acquire) {
                 api.prevent_exit();
-                wait_for_shutdown(app, &state);
+                request_shutdown(app, &state);
             }
         }
         #[cfg(target_os = "macos")]

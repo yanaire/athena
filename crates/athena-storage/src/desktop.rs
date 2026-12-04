@@ -2,7 +2,21 @@ use super::{files, interrupt, running, sql_error, OptionalExtension, Result, Sto
 pub use athena_core::desktop::{Project, Selection, Session};
 use athena_core::EngineError;
 use rusqlite::{params, Transaction, TransactionBehavior};
-use std::path::{Path, PathBuf};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{ErrorKind, Read, Write},
+    path::{Path, PathBuf},
+};
+
+const MAX_WORKSPACE_STATE_BYTES: usize = 1024 * 1024;
+
+fn workspace_state_error() -> EngineError {
+    EngineError::new(
+        "workspace_state_storage",
+        "Workspace recovery storage is unavailable.",
+    )
+}
 
 pub struct DesktopStore(Store);
 
@@ -200,6 +214,88 @@ impl DesktopStore {
         if !exists {
             return Err(missing_project());
         }
+        Ok(())
+    }
+
+    /// Return a validated, project-scoped private directory for v0.4.0 feature state
+    /// without altering the SQLite schema (`PRAGMA user_version = 1`).
+    pub fn v040_project_dir(&self, project: &str, namespace: &str) -> Result<PathBuf> {
+        let valid_segment = |segment: &str| {
+            !segment.is_empty()
+                && segment.len() <= 64
+                && segment
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        };
+        if !valid_segment(project) || !valid_segment(namespace) {
+            return Err(EngineError::new(
+                "invalid_v040_scope",
+                "Project and feature namespace identifiers must be safe ASCII segments.",
+            ));
+        }
+        self.require_project(project)?;
+        let root = self.0.path.with_extension("v040");
+        let project_dir = root.join(project);
+        let target = project_dir.join(namespace);
+        let helper = self.0.windows_acl_helper.as_deref();
+        files::private_directory(&root, true, helper)?;
+        files::private_directory(&project_dir, true, helper)?;
+        files::private_directory(&target, true, helper)?;
+        Ok(target)
+    }
+
+    fn workspace_state_path(&self, project: &str) -> Result<PathBuf> {
+        // Keep case-sensitive project IDs distinct on case-insensitive filesystems.
+        let project_hash = Sha256::digest(project.as_bytes());
+        Ok(self
+            .v040_project_dir(project, "workspace")?
+            .join(format!("{project_hash:x}.json")))
+    }
+
+    pub fn load_workspace_state(&self, project: &str) -> Result<Option<Vec<u8>>> {
+        let path = self.workspace_state_path(project)?;
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(workspace_state_error()),
+        };
+        files::validate_file(&path, self.0.windows_acl_helper.as_deref())
+            .map_err(|_| workspace_state_error())?;
+        if metadata.len() > MAX_WORKSPACE_STATE_BYTES as u64 {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(&path)
+            .and_then(|file| {
+                file.take((MAX_WORKSPACE_STATE_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|_| workspace_state_error())?;
+        Ok((bytes.len() <= MAX_WORKSPACE_STATE_BYTES).then_some(bytes))
+    }
+
+    pub fn save_workspace_state(&self, project: &str, bytes: &[u8]) -> Result<()> {
+        if bytes.len() > MAX_WORKSPACE_STATE_BYTES {
+            return Err(EngineError::new(
+                "workspace_state_limit",
+                "Workspace recovery is full.",
+            ));
+        }
+        let path = self.workspace_state_path(project)?;
+        let dir = path.parent().ok_or_else(workspace_state_error)?;
+        let mut staged =
+            tempfile::NamedTempFile::new_in(dir).map_err(|_| workspace_state_error())?;
+        files::protect_temporary(staged.path(), self.0.windows_acl_helper.as_deref())
+            .map_err(|_| workspace_state_error())?;
+        staged
+            .write_all(bytes)
+            .and_then(|()| staged.as_file().sync_all())
+            .map_err(|_| workspace_state_error())?;
+        staged.persist(&path).map_err(|_| workspace_state_error())?;
+        #[cfg(unix)]
+        fs::File::open(dir)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| workspace_state_error())?;
         Ok(())
     }
 

@@ -41,6 +41,7 @@ export type NativeCapabilities = {
   readonly "paperExport": boolean;
   readonly "paperWriting": boolean;
   readonly "pdfPreview": boolean;
+  readonly "pluginExecution": boolean;
   readonly "projects": boolean;
   readonly "publicPdfAcquisition": boolean;
   readonly "publications": boolean;
@@ -54,6 +55,7 @@ export type NativeCapabilities = {
   readonly "streaming": boolean;
   readonly "system_web_links": boolean;
   readonly "team_mode": boolean;
+  readonly "workspaceShell": boolean;
 };
 
 export type PiArchiveBranch = {

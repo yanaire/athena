@@ -43,7 +43,11 @@ mod unix {
                 .arg(&work)
                 .args(["--", "/bin/true"])
                 .output();
-            if !probe.is_ok_and(|out| out.status.success()) {
+            if !probe.as_ref().is_ok_and(|out| out.status.success()) {
+                assert!(
+                    std::env::var_os("ATHENA_REQUIRE_LIVE_SCIENCE").is_none(),
+                    "The required Bubblewrap user and PID namespaces are unavailable: {probe:?}"
+                );
                 let out = execute(
                     "probe",
                     Path::new("/bin/true"),
@@ -76,6 +80,10 @@ mod unix {
         assert_eq!(fs::read(work.join("allowed")).unwrap(), b"ok\n");
         assert_eq!(fs::read(root.path().join("guard")).unwrap(), b"original");
         assert!(!root.path().join("new").exists());
+        println!(
+            "ENGINEERING_ISOLATION {}",
+            serde_json::to_string(&output.receipt).unwrap()
+        );
     }
 
     #[tokio::test]

@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 const frontend = new URL('../../../src-tauri/frontend/', import.meta.url);
 const { app } = JSON.parse(await readFile(new URL('../tauri.conf.json', frontend), 'utf8'));
 const assets = new Map(await Promise.all([
-  ['native.html', 'text/html'], ['native-assets/workspace.js', 'text/javascript'], ['native-assets/workspace.css', 'text/css'],
+  ['native.html', 'text/html'], ['native-assets/plugin-surface-guest.js', 'text/javascript'], ['native-assets/workspace.js', 'text/javascript'], ['native-assets/workspace.css', 'text/css'],
   ...['pdf-viewer.mjs','pdfjs/pdf.min.mjs','pdfjs/pdf.worker.min.mjs'].map(name=>['native-assets/'+name,'text/javascript'])
 ].map(async ([name, type]) => ['/' + name, { type, bytes: await readFile(new URL(name, frontend)) }])));
 const server = createServer((req,res)=>{
@@ -1328,7 +1328,7 @@ try {
   await providerButton('Save key').click();
   await providerPage.getByRole('alert').getByText(/could not save the key/).waitFor();
   assert.equal(await keyInput.inputValue(), '');
-  assert.doesNotMatch(await providerPage.locator('.anp').textContent(), new RegExp(fakeKey));
+  assert.doesNotMatch(await providerPage.locator('#ast-provider-profiles-slot .anp').textContent(), new RegExp(fakeKey));
   await keyInput.fill(fakeKey);
   await providerButton('Save key').click();
   await providerStatus('API key saved.');
@@ -1362,7 +1362,7 @@ try {
   await providerButton('Discover models').click();
   await providerStatus('1 model discovered.');
   assert.equal(await reasoning.inputValue(), 'high');
-  await capture(providerPage, 'provider-settings', providerPage.locator('.anp'));
+  await capture(providerPage, 'provider-settings', providerPage.locator('#ast-provider-profiles-slot .anp'));
   await providerPage.setViewportSize({ width: 500, height: 800 });
   await providerPage.emulateMedia({ colorScheme: 'dark' });
   assert.ok(await providerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
@@ -1378,6 +1378,143 @@ try {
   await providerPage.getByText('ollama · Active · No saved profiles', { exact: true }).waitFor();
   assert.deepEqual(providerErrors, []);
   await providerPage.close();
+
+  const workspacePage = await browser.newPage();
+  const workspaceErrors = [];
+  const workspaceCalls = new Set();
+  const closeReplies = [];
+  let refuseWorkspaceSave = false;
+  const chatEvents = [];
+  const pkg = new URL('../../../examples/plugins/rc-circuit-analyzer/', import.meta.url);
+  const manifest = JSON.parse(await readFile(new URL('plugin.json', pkg), 'utf8'));
+  const guestHtml = await readFile(new URL('surface.html', pkg), 'utf8');
+  const pin = {pluginId: manifest.plugin_id, packageSha256:'7'.repeat(64)};
+  const grants = manifest.required_permissions.map(capability => ({projectId:'study', grantId:capability.capabilityId,
+    scopeDigest:'8'.repeat(64), capability}));
+  const surfaceRequest = {pin, surfaceId:'results', placement:'workspace', invocationId:'checked-run'};
+  let workspaceSaved, pluginEnabled = true;
+  workspacePage.on('pageerror', err => workspaceErrors.push(err.message));
+  await workspacePage.exposeFunction('workspaceInvoke', (command, args) => {
+    workspaceCalls.add(command);
+    if (command === 'native_bootstrap') return { engineKind: 'native', providerId: 'ollama',
+      capabilities: { workspaceShell: true, pluginExecution: true, streaming: true, modelSelection: true, replay: true }, selectedProjectId: 'study', selectedSessionId: 'research',
+      projects: [{ id: 'study', name: 'Study', model: 'Local fixture' }],
+      sessions: [{ id: 'research', projectId: 'study', name: 'Working conversation' }] };
+    if (command === 'native_send') {
+      assert.deepEqual(args, {projectId:'study', sessionId:'research', prompt:'Workspace test message'});
+      for (const [kind, payload] of [['run.started', {message:{role:'user',content:args.prompt}}], ['run.completed', {}]]) {
+        chatEvents.push({version:1, session_id:'research', run_id:'r1', task_id:'r1', bot_id:'chief', seq:chatEvents.length+1, kind, payload});
+      }
+      return {runId:'r1'};
+    }
+    if (command === 'native_replay') return {highWater:chatEvents.length, events:chatEvents.slice(args.after)};
+    if (command === 'native_engineering_v2_capabilities') return [];
+    if (command === 'native_engineering_v2_receipts') return [];
+    if (['native_notebook_list','native_compute_list_targets','native_blob_list'].includes(command)) {
+      assert.equal(args.projectId, 'study');
+      return [];
+    }
+    if (command === 'native_plugin_sdk_discover') return [{manifest, packageSha256:pin.packageSha256,
+      installed:{enabled:pluginEnabled, grants, latestInvocation:'checked-run'}}];
+    if (command === 'native_plugin_sdk_surface_html') {
+      assert.equal(args.projectId, 'study');
+      assert.deepEqual(args.request, surfaceRequest);
+      assert.ok(pluginEnabled);
+      return {manifest, grants, html:guestHtml, packageSha256:pin.packageSha256,
+        artifact:{project:'study', name:'plugin-result.json', version:1, sha256:'a'.repeat(64), size:16},
+        data:{points:[{frequency_hz:1,gain_db:-3,phase_deg:-45}], cutoff_hz:1, time_constant_s:1, verification:{half_power_error:0}}};
+    }
+    if (command === 'native_plugin_sdk_set_enabled') {
+      assert.deepEqual(args.request, {pin, enabled:false});
+      pluginEnabled = false;
+      return null;
+    }
+    if (command === 'native_workspace_state_load') return workspaceSaved || null;
+    if (command === 'native_workspace_state_save') {
+      assert.equal(args.projectId, 'study');
+      if (refuseWorkspaceSave) {
+        assert.equal(args.state.layout.split, 'vertical');
+        throw new Error('Workspace storage is unavailable.');
+      }
+      workspaceSaved = args.state;
+      return null;
+    }
+    if (command === 'native_workspace_state_flushed') {
+      closeReplies.push(args);
+      return true;
+    }
+    if (command === 'native_list_models') return ['Local fixture'];
+    throw new Error('Unexpected workspace invocation: ' + command);
+  });
+  await workspacePage.addInitScript(() => {
+    if (window !== window.top) return;
+    const invoke = async (command, args) => {
+      const value = await window.workspaceInvoke(command, args);
+      if (command === 'native_workspace_state_flushed') window.lastCloseReply = args.requestId;
+      return value;
+    };
+    window.__TAURI__ = { core: {invoke}, event: {listen: async () => () => {}} };
+  });
+  await workspacePage.goto(entry);
+  await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
+  await workspacePage.getByText('Compute jobs', {exact: true}).waitFor({state:'attached'});
+  assert.equal(await workspacePage.locator('.ac-workspace').isVisible(), false);
+  await workspacePage.getByRole('button', {name: 'Conversation', exact: true}).click();
+  assert.equal(await workspacePage.locator('.ac-workspace').isVisible(), true);
+  await workspacePage.getByRole('button', {name: 'Workspace', exact: true}).click();
+  await workspacePage.getByRole('button', {name: 'New notebook', exact: true}).waitFor();
+  await workspacePage.getByRole('button', {name:'Manage datasets'}).click();
+  await workspacePage.getByRole('button', {name:'Import dataset…'}).waitFor();
+  await workspacePage.locator('#ac-prompt-input').fill('Workspace test message');
+  await workspacePage.getByRole('button', {name:'Workspace',exact:true}).click();
+  await workspacePage.locator('.ac-product-workspace').getByRole('button', {name:'Conversations', exact:true}).click();
+  await workspacePage.locator('.ac-product-workspace').getByRole('button', {name:'Working conversation', exact:true}).click();
+  const dockedChat = workspacePage.locator('.ac-product-workspace');
+  await dockedChat.getByLabel('Conversation draft').fill('Workspace test message');
+  await dockedChat.getByRole('button', {name:'Send',exact:true}).click();
+  await dockedChat.getByText('Workspace test message', {exact:true}).waitFor();
+  assert.equal(await dockedChat.getByLabel('Conversation draft').inputValue(), '');
+  assert.equal(await workspacePage.locator('#ac-prompt-input').inputValue(), 'Workspace test message');
+  const pluginDetails = dockedChat.locator('details').filter({has:workspacePage.locator('summary').filter({hasText:/^Plugins$/})});
+  await pluginDetails.locator('summary').first().click();
+  await pluginDetails.getByRole('button', {name:'Open results in workspace'}).click();
+  const pluginFrame = dockedChat.locator('[role=tabpanel] iframe[title="rc-circuit-analyzer / results"]');
+  await pluginFrame.waitFor({state:'attached'});
+  assert.equal(await pluginFrame.getAttribute('sandbox'), 'allow-scripts');
+  await dockedChat.getByRole('button', {name:'Pin rc-circuit-analyzer · results',exact:true}).click();
+  const guest = pluginFrame.contentFrame();
+  await guest.getByRole('button', {name:'Send selection to Agent'}).click();
+  await workspacePage.waitForFunction(() => document.querySelector('#ac-prompt-input').value.includes('Bode response at 1 Hz'));
+  const selection = JSON.parse((await workspacePage.locator('#ac-prompt-input').inputValue()).split('\n\n').at(-1));
+  assert.equal(selection.projectId, 'study');
+  assert.equal(selection.sha256, 'a'.repeat(64));
+  assert.equal(selection.provenance.sourceId, 'rc-circuit-analyzer/results');
+  assert.deepEqual(selection.range, [1,1]);
+  await workspacePage.getByRole('button', {name:'Workspace',exact:true}).click();
+  refuseWorkspaceSave = true;
+  await workspacePage.getByRole('button', {name: 'Split top and bottom'}).click();
+  const requestClose = requestId => workspacePage.evaluate(detail => {
+    window.dispatchEvent(new CustomEvent('athena-workspace-flush', { detail }));
+  }, requestId);
+  await requestClose('failed-save');
+  await workspacePage.getByText('Workspace storage is unavailable.', {exact: true}).waitFor();
+  await workspacePage.waitForFunction(() => !document.querySelector('.ac-product-workspace').inert);
+  assert.deepEqual(closeReplies, [{ requestId: 'failed-save', saved: false }]);
+  refuseWorkspaceSave = false;
+  await requestClose('retry-save');
+  await workspacePage.getByText('Workspace storage is unavailable.', {exact: true}).waitFor({state: 'hidden'});
+  await workspacePage.waitForFunction(() => window.lastCloseReply === 'retry-save');
+  assert.deepEqual(closeReplies, [{ requestId: 'failed-save', saved: false }, { requestId: 'retry-save', saved: true }]);
+  for (const cmd of ['native_notebook_list','native_compute_list_targets','native_blob_list']) assert.ok(workspaceCalls.has(cmd), cmd);
+  await workspacePage.reload();
+  await pluginFrame.waitFor({state:'attached'});
+  await pluginDetails.locator('summary').first().click();
+  await pluginDetails.getByRole('button', {name:'Disable'}).click();
+  await pluginFrame.waitFor({state:'detached'});
+  assert.equal(await dockedChat.getByRole('tab', {name:'rc-circuit-analyzer · results',exact:true}).count(), 0);
+  assert.ok(workspaceCalls.has('native_plugin_sdk_surface_html'));
+  assert.deepEqual(workspaceErrors, []);
+  await workspacePage.close();
 
   if (evidence) {
     await writeFile(join(evidence, 'report.json'), JSON.stringify({

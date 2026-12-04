@@ -30,20 +30,27 @@ pub(crate) mod autonomous;
 pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
+pub(crate) mod compute;
 pub(crate) mod engineering;
+pub(crate) mod engineering_v2;
 pub(crate) mod extensions;
 pub(crate) mod knowledge;
+pub(crate) mod local_ai;
 pub(crate) mod migration;
 mod multimodal;
+pub(crate) mod notebook;
+pub(crate) mod plugin_sdk;
 pub(crate) mod provider_settings;
 pub(crate) mod publications;
 pub(crate) mod research_api;
+pub(crate) mod research_bundle;
 pub(crate) mod scheduler;
 pub(crate) mod team;
 #[cfg(test)]
 mod test_http;
 #[cfg(all(test, unix))]
 mod tests;
+pub(crate) mod workspace_state;
 
 pub const WINDOW: &str = "native";
 const EVENT: &str = "athena-native-event";
@@ -74,6 +81,7 @@ pub struct NativeHost {
     launcher: Result<ConfiguredProvider>,
     launcher_id: String,
     provider_edit: Mutex<()>,
+    notebook_kernels: notebook::ProjectKernels,
     activity: Mutex<Activity>,
     drained: Notify,
 }
@@ -170,6 +178,8 @@ fn native_snapshot(
         active_provider_profile_id,
         selection,
         capabilities: NativeCapabilities {
+            workspace_shell: true,
+            plugin_execution: cfg!(target_os = "linux"),
             scoped_routing: true,
             engineering_runs: true,
             attachment_import: true,
@@ -245,6 +255,7 @@ impl NativeHost {
             launcher,
             launcher_id,
             provider_edit: Mutex::default(),
+            notebook_kernels: notebook::ProjectKernels::default(),
             windows_storage_helper: helper.clone(),
             store: DesktopStore::open(path, helper)?,
             migration_backups: path.with_file_name("migration-backups"),
@@ -268,6 +279,16 @@ impl NativeHost {
             }
         }
         Ok(native_snapshot(selection, provider_id, profile_id, ready))
+    }
+
+    fn change_selection(
+        &self,
+        change: impl FnOnce(&DesktopStore) -> Result<Selection>,
+    ) -> Result<Snapshot> {
+        let ((), selection) = self
+            .notebook_kernels
+            .change_selection(|| Ok(((), change(&self.store)?)))?;
+        self.snapshot(selection)
     }
 
     fn session_model(
@@ -757,6 +778,18 @@ fn host(app: &AppHandle) -> Result<Arc<NativeHost>> {
         .ok_or_else(unavailable)
 }
 
+#[allow(dead_code)]
+pub(crate) fn require_selected_project(store: &DesktopStore, project_id: &str) -> Result<()> {
+    store.require_project(project_id)?;
+    if store.selection()?.selected_project_id.as_deref() != Some(project_id) {
+        return Err(EngineError::new(
+            "project_mismatch",
+            "Active project does not match the requested project scope.",
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
     let owner = host(&app)?;
@@ -765,20 +798,12 @@ pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
 
 #[tauri::command]
 pub async fn native_create_project(app: AppHandle, name: String) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .create_project(&Uuid::new_v4().to_string(), &name)
-        .and_then(|selection| owner.snapshot(selection))
+    host(&app)?.change_selection(|store| store.create_project(&Uuid::new_v4().to_string(), &name))
 }
 
 #[tauri::command]
 pub async fn native_select_project(app: AppHandle, project_id: String) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .select_project(&project_id)
-        .and_then(|selection| owner.snapshot(selection))
+    host(&app)?.change_selection(|store| store.select_project(&project_id))
 }
 
 #[tauri::command]
@@ -787,11 +812,9 @@ pub async fn native_create_session(
     project_id: String,
     name: String,
 ) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .create_session(&project_id, &Uuid::new_v4().to_string(), &name)
-        .and_then(|selection| owner.snapshot(selection))
+    host(&app)?.change_selection(|store| {
+        store.create_session(&project_id, &Uuid::new_v4().to_string(), &name)
+    })
 }
 
 #[tauri::command]
@@ -800,11 +823,7 @@ pub async fn native_select_session(
     project_id: String,
     session_id: String,
 ) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .select_session(&project_id, &session_id)
-        .and_then(|selection| owner.snapshot(selection))
+    host(&app)?.change_selection(|store| store.select_session(&project_id, &session_id))
 }
 
 #[tauri::command]

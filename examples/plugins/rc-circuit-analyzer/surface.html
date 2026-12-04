@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RC low-pass response</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+  body { margin: 1.2rem; } h1 { font-size: 1.25rem; }
+  .table-wrap { overflow: auto; } table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: start; padding: .45rem .65rem; border-bottom: 1px solid #8887; }
+  label, button { font: inherit; } select, button { margin: .7rem .5rem .1rem 0; padding: .4rem; }
+</style></head><body><h1>RC low-pass response</h1><p id="summary" aria-live="polite">Waiting for tool output…</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Frequency (Hz)</th><th scope="col">Gain (dB)</th><th scope="col">Phase (°)</th></tr></thead><tbody></tbody></table></div>
+<label>Selection <select disabled></select></label><button type="button" disabled>Send selection to Agent</button>
+<script>
+(() => {
+  'use strict';
+  const summary = document.querySelector('#summary'), body = document.querySelector('tbody');
+  const choose = document.querySelector('select'), send = document.querySelector('button');
+  const fmt = n => Number(n.toPrecision(6)).toString();
+  let rows = [];
+  function describe(result) {
+    const points = result.points;
+    summary.textContent = 'Cutoff ' + fmt(result.cutoff_hz) + ' Hz · Time constant ' + fmt(result.time_constant_s) +
+      ' s · Half-power error ' + fmt(result.verification.half_power_error);
+    return points.map(p => ({ label: fmt(p.frequency_hz) + ' Hz', cells: [fmt(p.frequency_hz), fmt(p.gain_db), fmt(p.phase_deg)],
+      selection: { range: [p.frequency_hz, p.frequency_hz], passage: 'Bode response at ' + p.frequency_hz + ' Hz' } }));
+  }
+  window.addEventListener('athena:update', event => {
+    body.replaceChildren();
+    choose.replaceChildren();
+    send.disabled = choose.disabled = true;
+    try { rows = describe(event.detail); }
+    catch (_) { rows = []; summary.textContent = 'Waiting for tool output…'; }
+    rows.forEach(({ label, cells }, i) => {
+      const row = document.createElement('tr');
+      for (const value of cells) {
+        const td = document.createElement('td');
+        td.textContent = String(value);
+        row.append(td);
+      }
+      body.append(row);
+      const option = document.createElement('option');
+      option.value = String(i);
+      option.textContent = label;
+      choose.append(option);
+    });
+    send.disabled = choose.disabled = !rows.length;
+  });
+  send.onclick = () => {
+    const row = rows[Number(choose.value)];
+    if (row) window.athenaSurface.select(row.selection);
+  };
+})();
+</script></body></html>

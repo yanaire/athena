@@ -87,16 +87,19 @@ pub(crate) async fn native_migration_execute(
     let source = source_directory(&app, source_dir)?;
     let owner = host(&app)?;
     run_migration(move || {
-        let receipt = execute_workspace_migration(
-            &owner.store,
-            &source,
-            &owner.migration_backups,
-            &plan_sha256,
-            approve,
-        )?;
+        let (receipt, selection) = owner.notebook_kernels.change_selection(|| {
+            let receipt = execute_workspace_migration(
+                &owner.store,
+                &source,
+                &owner.migration_backups,
+                &plan_sha256,
+                approve,
+            )?;
+            Ok((receipt, owner.store.selection()?))
+        })?;
         Ok(MigrationChange {
             receipt,
-            selection: owner.snapshot(owner.store.selection()?)?.selection,
+            selection: owner.snapshot(selection)?.selection,
         })
     })
     .await
@@ -141,10 +144,13 @@ pub(crate) async fn native_migration_rollback(
 ) -> Result<MigrationChange> {
     let owner = host(&app)?;
     run_migration(move || {
-        let receipt = rollback_workspace_migration(&owner.store, &migration_id, approve)?;
+        let (receipt, selection) = owner.notebook_kernels.change_selection(|| {
+            let receipt = rollback_workspace_migration(&owner.store, &migration_id, approve)?;
+            Ok((receipt, owner.store.selection()?))
+        })?;
         Ok(MigrationChange {
             receipt,
-            selection: owner.snapshot(owner.store.selection()?)?.selection,
+            selection: owner.snapshot(selection)?.selection,
         })
     })
     .await

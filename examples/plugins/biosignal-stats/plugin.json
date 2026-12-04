@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "plugin_id": "biosignal-stats",
+  "version": "1.0.0",
+  "author": "Athena",
+  "license": "Apache-2.0",
+  "runtime_compatibility": "0.4.0",
+  "supported_platforms": [
+    "linux"
+  ],
+  "tools": [
+    {
+      "name": "summarize",
+      "description": "Summarize numeric EMG or ECG channels from a CSV string or sample arrays.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "csv": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 245760
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "samples": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -1e+100,
+                    "maximum": 1e+100
+                  },
+                  "minItems": 1,
+                  "maxItems": 32000
+                }
+              },
+              "required": [
+                "name",
+                "samples"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 64
+          },
+          "noise_rms": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1e+100
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "samples": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "mean": {
+                  "type": "number"
+                },
+                "std": {
+                  "type": "number"
+                },
+                "rms": {
+                  "type": "number"
+                },
+                "peak_to_peak": {
+                  "type": "number"
+                },
+                "noise_rms": {
+                  "type": "number"
+                },
+                "snr_db": {
+                  "type": "number"
+                },
+                "snr_status": {
+                  "type": "string",
+                  "enum": [
+                    "finite",
+                    "zero_signal",
+                    "zero_noise"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "samples",
+                "mean",
+                "std",
+                "rms",
+                "peak_to_peak",
+                "noise_rms",
+                "snr_status"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 64
+          },
+          "noise_method": {
+            "type": "string",
+            "enum": [
+              "reference_rms",
+              "first_difference_estimate"
+            ]
+          }
+        },
+        "required": [
+          "channels",
+          "noise_method"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "required_permissions": [
+    {
+      "capabilityId": "tool.run",
+      "scope": "summarize",
+      "version": "1",
+      "readOnly": false
+    },
+    {
+      "capabilityId": "selection.send",
+      "scope": "results",
+      "version": "1",
+      "readOnly": true
+    }
+  ],
+  "network_requirements": null,
+  "surfaces": [
+    {
+      "id": "results",
+      "placement": "workspace",
+      "media_type": "text/html",
+      "entry": "surface.html",
+      "csp": {
+        "connect_domains": [],
+        "resource_domains": []
+      }
+    }
+  ],
+  "artifact_types": [
+    "application/json"
+  ],
+  "installation_requirements": {
+    "runtime": "python3",
+    "entry": "tool.py"
+  }
+}

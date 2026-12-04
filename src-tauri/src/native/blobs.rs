@@ -192,7 +192,11 @@ fn open_picked_file(path: &Path) -> Result<File> {
 }
 
 fn picked_media_type(path: &Path) -> &'static str {
-    let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
     if name.ends_with(".nii") || name.ends_with(".nii.gz") {
         "application/x-nifti"
     } else if name.ends_with(".csv") {
@@ -260,8 +264,14 @@ pub(crate) async fn native_blob_register_dataset(
 }
 
 #[tauri::command]
-pub(crate) async fn native_blob_list(app: AppHandle, project_id: String) -> Result<Vec<DatasetEntry>> {
-    scoped(app, project_id, |scope| scope.store.registry().list(scope.project)).await
+pub(crate) async fn native_blob_list(
+    app: AppHandle,
+    project_id: String,
+) -> Result<Vec<DatasetEntry>> {
+    scoped(app, project_id, |scope| {
+        scope.store.registry().list(scope.project)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -802,29 +812,55 @@ mod tests {
     fn list_registered_editions_and_recording_formats_only_in_the_selected_project() {
         let (_dir, native, state, sha) = fixture(&[0; 24]);
         let format = DatasetFormat::Signal {
-            modality: "EEG".into(), sampling_hz: 128.5, channels: vec!["F3".into(), "F4".into()],
+            modality: "EEG".into(),
+            sampling_hz: 128.5,
+            channels: vec!["F3".into(), "F4".into()],
         };
         let editions = in_project(&native, &state, "study", |scope| {
             let registry = scope.store.registry();
             assert!(registry.list(scope.project)?.is_empty()); // An unregistered import.
             let old = registry.register(scope.project, "recording", &sha)?;
             let invalid_format = DatasetFormat::Signal {
-                modality: "EEG".into(), sampling_hz: 128., channels: vec!["F3".into(); 2],
+                modality: "EEG".into(),
+                sampling_hz: 128.,
+                channels: vec!["F3".into(); 2],
             };
-            assert!(registry.register_with_format(scope.project, "recording", &sha, Some(invalid_format)).is_err());
-            let new = registry.register_with_format(scope.project, "recording", &sha, Some(format.clone()))?;
+            assert!(registry
+                .register_with_format(scope.project, "recording", &sha, Some(invalid_format))
+                .is_err());
+            let new = registry.register_with_format(
+                scope.project,
+                "recording",
+                &sha,
+                Some(format.clone()),
+            )?;
             assert_eq!(new.version, 2);
             assert_eq!(new.format, Some(format));
             assert_eq!(registry.get(scope.project, "recording", 2)?, new);
             Ok(vec![new, old])
-        }).unwrap();
+        })
+        .unwrap();
         let list = |scope: &ProjectBlobs<'_>| scope.store.registry().list(scope.project);
-        assert_eq!(in_project(&native, &BlobState::default(), "study", list).unwrap(), editions);
+        assert_eq!(
+            in_project(&native, &BlobState::default(), "study", list).unwrap(),
+            editions
+        );
         native.store.select_project("other").unwrap();
-        assert!(in_project(&native, &state, "other", list).unwrap().is_empty());
-        assert_eq!(in_project(&native, &state, "study", list).unwrap_err().code, "blob_project_changed");
-        assert_eq!(picked_media_type(Path::new("scan.NII.GZ")), "application/x-nifti");
-        assert_eq!(picked_media_type(Path::new("scan.nii")), "application/x-nifti");
+        assert!(in_project(&native, &state, "other", list)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            in_project(&native, &state, "study", list).unwrap_err().code,
+            "blob_project_changed"
+        );
+        assert_eq!(
+            picked_media_type(Path::new("scan.NII.GZ")),
+            "application/x-nifti"
+        );
+        assert_eq!(
+            picked_media_type(Path::new("scan.nii")),
+            "application/x-nifti"
+        );
         assert_eq!(picked_media_type(Path::new("values.CSV")), "text/csv");
     }
 
@@ -873,10 +909,7 @@ mod tests {
         );
     }
 
-    fn nifti_bytes(
-        [nx, ny, nz]: [i16; 3],
-        voxels: impl IntoIterator<Item = i16>,
-    ) -> Vec<u8> {
+    fn nifti_bytes([nx, ny, nz]: [i16; 3], voxels: impl IntoIterator<Item = i16>) -> Vec<u8> {
         let mut bytes = vec![0; 352];
         bytes[..4].copy_from_slice(&348i32.to_le_bytes());
         for (offset, v) in [(40, 3), (42, nx), (44, ny), (46, nz), (70, 4), (72, 16)] {
@@ -892,7 +925,8 @@ mod tests {
     }
 
     fn nifti_fixture(
-        dims: [i16; 3], voxels: impl IntoIterator<Item = i16>,
+        dims: [i16; 3],
+        voxels: impl IntoIterator<Item = i16>,
     ) -> (tempfile::TempDir, Arc<NativeHost>, BlobState, String) {
         fixture(&nifti_bytes(dims, voxels))
     }
@@ -902,23 +936,47 @@ mod tests {
         let mut bytes = nifti_bytes([6, 7, 5], 0..210);
         bytes[254..256].copy_from_slice(&1i16.to_le_bytes());
         // Storage axes increase toward S, L, A. In RAS order the spacings are 1, 2, 4.
-        for (at, value) in [(80, 4f32), (84, 1.), (88, 2.), (312, 4.), (284, -1.), (304, 2.)] {
+        for (at, value) in [
+            (80, 4f32),
+            (84, 1.),
+            (88, 2.),
+            (312, 4.),
+            (284, -1.),
+            (304, 2.),
+        ] {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
         let (_dir, native, state, sha) = fixture(&bytes);
         in_project(&native, &state, "study", |scope| {
-            for (axis, expected) in [("axial", [1., 2.]), ("coronal", [1., 4.]), ("sagittal", [2., 4.])] {
+            for (axis, expected) in [
+                ("axial", [1., 2.]),
+                ("coronal", [1., 4.]),
+                ("sagittal", [2., 4.]),
+            ] {
                 assert_eq!(nifti_slice(scope, &sha, axis.into(), 0)?.spacing, expected);
-                assert_eq!(nifti_mip_for_project(scope, &sha, axis.into(), 0, 2)?.spacing, expected);
-                assert_eq!(nifti_overview_for_project(scope, &sha, axis.into(), 0)?.spacing, expected.map(|s| 4. * s));
+                assert_eq!(
+                    nifti_mip_for_project(scope, &sha, axis.into(), 0, 2)?.spacing,
+                    expected
+                );
+                assert_eq!(
+                    nifti_overview_for_project(scope, &sha, axis.into(), 0)?.spacing,
+                    expected.map(|s| 4. * s)
+                );
             }
-            let plane = ObliquePlane { origin: [2.; 3], u_axis: [2., 0., 2.], v_axis: [0., -3., 0.],
-                width: 3, height: 3, step: 0.5 };
+            let plane = ObliquePlane {
+                origin: [2.; 3],
+                u_axis: [2., 0., 2.],
+                v_axis: [0., -3., 0.],
+                width: 3,
+                height: 3,
+                step: 0.5,
+            };
             let [col, row] = nifti_mpr_for_project(scope, &sha, plane)?.spacing;
             assert!((col - 0.5 * (17f32 / 2.).sqrt()).abs() < 1e-6);
             assert_eq!(row, 1.);
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     fn assert_nifti_project_scope(

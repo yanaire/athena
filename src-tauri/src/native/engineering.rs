@@ -18,7 +18,10 @@ use athena_storage::{
 };
 use athena_tooling::{
     freecad, measure_rc_low_pass,
-    plugins::{discovery::Availability, matrix::{support_matrix, SupportMatrix}},
+    plugins::{
+        discovery::Availability,
+        matrix::{support_matrix, SupportMatrix},
+    },
     RcInput,
 };
 use serde::{Deserialize, Serialize};
@@ -114,7 +117,10 @@ pub(crate) async fn native_engineering_run(
 
 #[tauri::command]
 pub(crate) fn native_engineering_catalog(
-    app: AppHandle, project_id: String, session_id: String, query: Option<String>,
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    query: Option<String>,
 ) -> Result<Vec<PluginInfo>> {
     let owner = host(&app)?;
     workflow::require_selection(&owner.store, &project_id, &session_id)?;
@@ -123,17 +129,31 @@ pub(crate) fn native_engineering_catalog(
 
 #[tauri::command]
 pub(crate) async fn native_engineering_configure(
-    app: AppHandle, project_id: String, session_id: String, plugin: PluginPin, revision: u64, enabled: bool,
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    plugin: PluginPin,
+    revision: u64,
+    enabled: bool,
 ) -> Result<Policy> {
     let owner = host(&app)?;
     workflow::require_selection(&owner.store, &project_id, &session_id)?;
     let current = engineering::inspect(&owner.store, &project_id, &plugin.id)?;
     if current.manifest.plugin != plugin {
-        return Err(EngineError::new("engineering_plugin_changed", "Review the current plugin before enabling it."));
+        return Err(EngineError::new(
+            "engineering_plugin_changed",
+            "Review the current plugin before enabling it.",
+        ));
     }
     if enabled {
-        workflow::confirm(&app, format!("Enable {} {} for this project? Each local process will require separate approval.",
-            current.manifest.name, plugin.version)).await?;
+        workflow::confirm(
+            &app,
+            format!(
+                "Enable {} {} for this project? Each local process will require separate approval.",
+                current.manifest.name, plugin.version
+            ),
+        )
+        .await?;
         workflow::require_selection(&owner.store, &project_id, &session_id)?;
     }
     engineering::configure(&owner.store, &project_id, &plugin, revision, enabled)
@@ -141,8 +161,15 @@ pub(crate) async fn native_engineering_configure(
 
 #[derive(Clone, Copy, Serialize)]
 enum ToolState {
-    Installed, NotInstalled, Unsupported, Verified, PermissionRequired,
-    Running, Completed, Failed, Cancelled,
+    Installed,
+    NotInstalled,
+    Unsupported,
+    Verified,
+    PermissionRequired,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
 }
 
 #[derive(Serialize)]
@@ -193,46 +220,82 @@ pub(crate) enum StatusResponse {
 
 #[tauri::command]
 pub(crate) async fn native_engineering_status(
-    app: AppHandle, project_id: String, session_id: String, platform_details: Option<bool>,
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    platform_details: Option<bool>,
 ) -> Result<StatusResponse> {
     let owner = host(&app)?;
     workflow::require_selection(&owner.store, &project_id, &session_id)?;
     if platform_details != Some(true) {
-        return owner.store.engineering_executions(&project_id, &session_id).map(StatusResponse::History);
+        return owner
+            .store
+            .engineering_executions(&project_id, &session_id)
+            .map(StatusResponse::History);
     }
 
-    let matrix = support_matrix(&owner.store.engineering_environment_root(), &Default::default()).await?;
+    let matrix = support_matrix(
+        &owner.store.engineering_environment_root(),
+        &Default::default(),
+    )
+    .await?;
     workflow::require_selection(&owner.store, &project_id, &session_id)?;
     let catalog = engineering::list(&owner.store, &project_id, None)?;
-    let tools = matrix.tools.iter().map(|(&name, tool)| {
-        let probe = &tool.host_discovery;
-        let mut states = match probe.availability {
-            Availability::Ready => vec![ToolState::Installed, ToolState::Verified],
-            Availability::NotInstalled => vec![ToolState::NotInstalled],
-            Availability::Unsupported => vec![ToolState::Unsupported],
-        };
-        if probe.availability == Availability::Ready && catalog.iter().any(|info|
-            Some(&info.manifest.plugin.id) == tool.plugin_id.as_ref()
-                && info.state == PluginState::PermissionRequired) {
-            states.push(ToolState::PermissionRequired);
-        }
-        ToolStatus { name, plugin_id: tool.plugin_id.clone(), states, diagnostic: probe.reason }
-    }).collect();
-    let executions = owner.store.engineering_executions(&project_id, &session_id)?
-        .into_iter().map(ExecutionView::from).collect();
-    Ok(StatusResponse::Platform(PlatformStatus { support_matrix: matrix, tools, executions }))
+    let tools = matrix
+        .tools
+        .iter()
+        .map(|(&name, tool)| {
+            let probe = &tool.host_discovery;
+            let mut states = match probe.availability {
+                Availability::Ready => vec![ToolState::Installed, ToolState::Verified],
+                Availability::NotInstalled => vec![ToolState::NotInstalled],
+                Availability::Unsupported => vec![ToolState::Unsupported],
+            };
+            if probe.availability == Availability::Ready
+                && catalog.iter().any(|info| {
+                    Some(&info.manifest.plugin.id) == tool.plugin_id.as_ref()
+                        && info.state == PluginState::PermissionRequired
+                })
+            {
+                states.push(ToolState::PermissionRequired);
+            }
+            ToolStatus {
+                name,
+                plugin_id: tool.plugin_id.clone(),
+                states,
+                diagnostic: probe.reason,
+            }
+        })
+        .collect();
+    let executions = owner
+        .store
+        .engineering_executions(&project_id, &session_id)?
+        .into_iter()
+        .map(ExecutionView::from)
+        .collect();
+    Ok(StatusResponse::Platform(PlatformStatus {
+        support_matrix: matrix,
+        tools,
+        executions,
+    }))
 }
 
 #[tauri::command]
 pub(crate) async fn native_engineering_submit(
-    app: AppHandle, project_id: String, session_id: String, invocation: Invocation,
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    invocation: Invocation,
 ) -> Result<ExecutionResult> {
     let owner = host(&app)?;
     workflow::require_selection(&owner.store, &project_id, &session_id)?;
     let task = owner.reserve(&session_id)?;
     let request = ExecutionRequest {
-        project_id: project_id.clone(), session_id: session_id.clone(), run_id:task.run.clone(),
-        bot_id:None, invocation,
+        project_id: project_id.clone(),
+        session_id: session_id.clone(),
+        run_id: task.run.clone(),
+        bot_id: None,
+        invocation,
     };
     let prepared = match engineering::prepare(&owner.store, request)? {
         Preparation::Recorded(result) => return Ok(*result),
@@ -244,12 +307,27 @@ pub(crate) async fn native_engineering_submit(
     let label = "Run the approved engineering tool";
     let journal = owner.store.journal();
     let mut emit = super::emit_to_native(app.clone());
-    emit(&project_id, &journal.begin_run(&session_id, &task.run, label)?);
+    emit(
+        &project_id,
+        &journal.begin_run(&session_id, &task.run, label)?,
+    );
     let result = engineering::execute(&owner.store, *prepared, approval, &task.cancel).await;
     match result {
         Ok(result) if result.status != ExecutionStatus::Completed => {
-            let kind = if result.status == ExecutionStatus::Cancelled { "run.cancelled" } else { "run.failed" };
-            emit(&project_id, &journal.finish(&session_id, &task.run, kind, &json!({"code":result.error_code}))?);
+            let kind = if result.status == ExecutionStatus::Cancelled {
+                "run.cancelled"
+            } else {
+                "run.failed"
+            };
+            emit(
+                &project_id,
+                &journal.finish(
+                    &session_id,
+                    &task.run,
+                    kind,
+                    &json!({"code":result.error_code}),
+                )?,
+            );
             Ok(result)
         }
         result => workflow::finish(&app, &project_id, &task, label, result),
@@ -259,13 +337,25 @@ pub(crate) async fn native_engineering_submit(
 pub(super) struct DesktopApprover(AppHandle);
 
 impl Approver for DesktopApprover {
-    fn confirm(&self, preview: ApprovalPreview<'_>) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
+    fn confirm(
+        &self,
+        preview: ApprovalPreview<'_>,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
         let request = preview.request;
         let project = request.project_id.clone();
         let session = request.session_id.clone();
         let invocation = &request.invocation;
-        let inputs = preview.inputs.iter().map(|receipt| format!("{} v{} SHA-256 {}", receipt.name, receipt.version, receipt.sha256))
-            .collect::<Vec<_>>().join("\n");
+        let inputs = preview
+            .inputs
+            .iter()
+            .map(|receipt| {
+                format!(
+                    "{} v{} SHA-256 {}",
+                    receipt.name, receipt.version, receipt.sha256
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         let message = format!("{} / {} v{}\nPlugin SHA-256 {}\nParameters: {}\nInputs: {}\nRuntime: {} ({})\nDeadline: {} ms\nRequest SHA-256 {}\n\nRun this local process and publish its verified outputs in the selected project?",
             invocation.tool_id, invocation.plugin.id, invocation.plugin.version, invocation.plugin.sha256,
             invocation.parameters, inputs, preview.environment.executable_version, preview.environment.process_policy,

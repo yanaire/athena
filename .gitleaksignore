@@ -33,3 +33,11 @@ ffc8643c8bcd87c49ed1bd2f325ebb53f4a2569a:athena-backend-handoff/athena-codex-ui/
 
 # Reviewed synthetic test-only TLS key for offline loopback CONNECT fixture (never used in production)
 e036283f17d56fcceb634f17bfd89eb5774d31bc:crates/athena-providers/tests/fixtures/network-origin-test-key.pem:private-key:1
+
+# Three adjacent synthetic PEM headers in the original bundle rejection test.
+baa106fab0f8b8e425f9fb52fc5f50036a9dee9f:crates/athena-storage/tests/reproducible_research_bundle.rs:private-key:557
+baa106fab0f8b8e425f9fb52fc5f50036a9dee9f:crates/athena-storage/tests/reproducible_research_bundle.rs:private-key:558
+baa106fab0f8b8e425f9fb52fc5f50036a9dee9f:crates/athena-storage/tests/reproducible_research_bundle.rs:private-key:559
+
+# Synthetic SSH public host key for the mocked Slurm approval flow.
+49e528dbd8a32151f9c13ec885e126c588faf2a7:athena-backend-handoff/athena-codex-ui/qa/remote-compute-product-test.cjs:generic-api-key:149
