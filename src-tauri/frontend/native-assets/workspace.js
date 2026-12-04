@@ -12761,6 +12761,39 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         await shutdown(id, tabSignal);
         status.textContent = 'Kernel shut down.';
       });
+      const datasetChoices = document.createElement('select');
+      datasetChoices.setAttribute('aria-label', 'Registered dataset edition');
+      let datasets = [];
+      action('Find datasets', async () => {
+        check(tabSignal);
+        const entries = await invoke('native_blob_list', { projectId });
+        check(tabSignal);
+        datasets = entries.filter(entry => entry.blob?.project_id === projectId &&
+          /^[A-Za-z0-9_-]{1,128}$/.test(entry.dataset_id) &&
+          Number.isSafeInteger(entry.version) && entry.version > 0 && /^[a-f0-9]{64}$/.test(entry.blob.sha256));
+        datasetChoices.replaceChildren();
+        for (const [index, entry] of datasets.entries()) {
+          const option = document.createElement('option');
+          option.value = String(index);
+          option.textContent = entry.dataset_id + ' · v' + entry.version + ' · ' + entry.blob.sha256.slice(0, 12);
+          datasetChoices.append(option);
+        }
+        status.textContent = datasets.length ? '' : 'No registered datasets in this project.';
+      });
+      bar.append(datasetChoices);
+      action('Attach dataset', async () => {
+        const entry = datasets[datasetChoices.value];
+        if (!entry) throw new Error('Find and select a registered dataset edition.');
+        const { notebookRef: pin } = await open(id, tabSignal);
+        const input = { pin, datasetId: entry.dataset_id, version: entry.version, sha256: entry.blob.sha256 };
+        const attached = await call('attach_dataset', { notebookId: id, input }, tabSignal);
+        if (attached?.projectId !== projectId || attached.notebookId !== id ||
+            attached.datasetId !== input.datasetId || attached.version !== input.version ||
+            attached.sha256 !== input.sha256 || !/^inputs\/dataset-[A-Za-z0-9_-]+-v[1-9]\d*\.(csv|nii|bin)$/.test(attached.relativePath)) {
+          throw new Error('Invalid notebook dataset attachment.');
+        }
+        status.textContent = 'Read-only input available at ' + attached.relativePath;
+      });
       const picker = document.createElement('input');
       picker.type = 'file';
       picker.accept = '.ipynb';
@@ -12902,9 +12935,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     });
   }
 
-  // Wave 8 supplies the Extensions slot, the active-project accessor and surface destinations.
   function mount(container, options) {
-    const sdk = create(options);
+    const sdk = options.sdk || create(options);
     const list = document.createElement('div');
     const status = document.createElement('p');
     status.setAttribute('role', 'status');
@@ -12939,7 +12971,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const state = item.installed;
       if (!state) button(section, 'Install', () => mutate(() => sdk.install(pin)));
       else {
-        button(section, state.enabled ? 'Disable' : 'Enable', () => mutate(() => sdk.setEnabled(pin, !state.enabled)));
+        button(section, state.enabled ? 'Disable' : 'Enable', () => mutate(async () => {
+          await sdk.setEnabled(pin, !state.enabled);
+          if (state.enabled) options.onUnavailable?.(pin);
+        }));
         if (state.enabled) {
           button(section, 'Review permissions', () => mutate(() => sdk.requestPermission(pin)));
           for (const tool of item.manifest.tools) {
@@ -12959,13 +12994,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           }
           if (state.latestInvocation && state.grants.length) {
             for (const s of item.manifest.surfaces) {
-              button(section, 'Open ' + s.id + ' in ' + s.placement, () => sdk.mountSurface(
-                options.surfaceContainer?.(s.placement) || fallback,
-                { pin, surfaceId: s.id, placement: s.placement, invocationId: state.latestInvocation }));
+              button(section, 'Open ' + s.id + ' in ' + s.placement, () => {
+                const request = { pin, surfaceId: s.id, placement: s.placement, invocationId: state.latestInvocation };
+                if (s.placement === 'workspace' && options.openWorkspaceSurface) return options.openWorkspaceSurface(request);
+                return sdk.mountSurface(options.surfaceContainer?.(s.placement) || fallback, request);
+              });
             }
           }
         }
-        button(section, 'Uninstall', () => mutate(() => sdk.uninstall(pin)));
+        button(section, 'Uninstall', () => mutate(async () => {
+          await sdk.uninstall(pin);
+          options.onUnavailable?.(pin);
+        }));
       }
       list.append(section);
     }
@@ -14207,6 +14247,18 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const { projectId, signal } = scope;
     const ensure = () => check(!signal.aborted, 'Workspace project closed.');
     let shell, nativeNotebooks;
+    const nativePlugins = snapshot.capabilities.pluginExecution && services.invokeNative
+      ? window.AthenaNativePluginSdk.create({invoke: services.invokeNative, getProjectId: () => signal.aborted ? null : projectId,
+          onSelection: s => handoff(services.onSendToAgent)?.({...s, sourceKind: 'experiment_result'}) })
+      : null;
+    function pluginResource(request) {
+      const {pin, surfaceId, invocationId, placement} = request;
+      const component = v => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(v);
+      check(placement === 'workspace' && component(pin?.pluginId) && hash(pin.packageSha256) &&
+        component(surfaceId) && component(invocationId), 'Invalid plugin surface reference.');
+      return {projectId, kind: 'plugin_surface', title: pin.pluginId + ' · ' + surfaceId,
+        resourceRef: 'plugin/' + JSON.stringify([pin.pluginId, pin.packageSha256, surfaceId, invocationId]), request};
+    }
     const resources = new Map(), dirty = new Map(), drafts = new Map(), receipts = new Map();
     const resourceKey = r => JSON.stringify([r.kind, r.resourceRef]);
     function add(r) {
@@ -14236,6 +14288,13 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       // Open only references that still resolve in the current project catalog.
       const l = copy(saved.layout);
       l.tabs = l.tabs.flatMap(tab => {
+        if (nativePlugins && tab.projectId === projectId && tab.kind === 'plugin_surface' && tab.resourceRef.startsWith('plugin/')) {
+          try {
+            const [pluginId, packageSha256, surfaceId, invocationId] = JSON.parse(tab.resourceRef.slice(7));
+            const r = pluginResource({pin: {pluginId, packageSha256}, surfaceId, invocationId, placement: 'workspace'});
+            if (r.resourceRef === tab.resourceRef) add(r);
+          } catch { /* The native broker rechecks valid saved references before rendering. */ }
+        }
         const resource = tab.projectId === projectId && resources.get(resourceKey(tab));
         return resource ? [{ ...tab, title: resource.title }] : [];
       });
@@ -14401,6 +14460,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
     function plugin(node, ctx) {
       const r = ctx.resource;
+      if (r.request && nativePlugins) return nativePlugins.mountSurface(node, r.request);
       return window.AthenaSurfaceSdk.mount(node, {
         placement: 'workspace', surfaceId: r.surfaceRef.surfaceId, artifactRef: r.artifactRef, plugin: r.plugin, data: r.data,
         getProjectId: () => ctx.signal.aborted || signal.aborted ? null : projectId,
@@ -14624,9 +14684,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       explorer.append(source, create, input, status);
       function section(parent, label) {
         const details = element('details');
-        details.append(element('summary', label));
+        const body = element('div');
+        details.append(element('summary', label), body);
         parent.append(details);
-        return details;
+        return body;
       }
       const compute = window.AthenaNativeCompute.mount({
         devices: section(explorer, 'Compute devices'), settings: section(explorer, 'Compute settings'),
@@ -14640,10 +14701,24 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         });
         signal.addEventListener('abort', engineering.destroy, {once: true});
       }
-      if (snapshot.capabilities.pluginExecution) {
+      if (nativePlugins) {
         const plugins = window.AthenaNativePluginSdk.mount(section(explorer, 'Plugins'), {
-          invoke: services.invokeNative, getProjectId: () => signal.aborted ? null : projectId,
-          onSelection: handoff(services.onSendToAgent)
+          sdk: nativePlugins, getProjectId: () => signal.aborted ? null : projectId,
+          openWorkspaceSurface(request) {
+            ensure();
+            const r = add(pluginResource(request));
+            shell.setResources(projectId, [...resources.values()]);
+            return open(r);
+          },
+          onUnavailable(pin) {
+            for (const r of resources.values()) {
+              if (r.request?.pin.pluginId !== pin.pluginId) continue;
+              const tab = layout().tabs.find(t => t.kind === r.kind && t.resourceRef === r.resourceRef);
+              if (tab) shell.closeTab(tab.tabId);
+              resources.delete(resourceKey(r));
+            }
+            shell.setResources(projectId, [...resources.values()]);
+          }
         });
         signal.addEventListener('abort', plugins.dispose, { once: true });
       }

@@ -106,9 +106,8 @@
     });
   }
 
-  // Wave 8 supplies the Extensions slot, the active-project accessor and surface destinations.
   function mount(container, options) {
-    const sdk = create(options);
+    const sdk = options.sdk || create(options);
     const list = document.createElement('div');
     const status = document.createElement('p');
     status.setAttribute('role', 'status');
@@ -143,7 +142,10 @@
       const state = item.installed;
       if (!state) button(section, 'Install', () => mutate(() => sdk.install(pin)));
       else {
-        button(section, state.enabled ? 'Disable' : 'Enable', () => mutate(() => sdk.setEnabled(pin, !state.enabled)));
+        button(section, state.enabled ? 'Disable' : 'Enable', () => mutate(async () => {
+          await sdk.setEnabled(pin, !state.enabled);
+          if (state.enabled) options.onUnavailable?.(pin);
+        }));
         if (state.enabled) {
           button(section, 'Review permissions', () => mutate(() => sdk.requestPermission(pin)));
           for (const tool of item.manifest.tools) {
@@ -163,13 +165,18 @@
           }
           if (state.latestInvocation && state.grants.length) {
             for (const s of item.manifest.surfaces) {
-              button(section, 'Open ' + s.id + ' in ' + s.placement, () => sdk.mountSurface(
-                options.surfaceContainer?.(s.placement) || fallback,
-                { pin, surfaceId: s.id, placement: s.placement, invocationId: state.latestInvocation }));
+              button(section, 'Open ' + s.id + ' in ' + s.placement, () => {
+                const request = { pin, surfaceId: s.id, placement: s.placement, invocationId: state.latestInvocation };
+                if (s.placement === 'workspace' && options.openWorkspaceSurface) return options.openWorkspaceSurface(request);
+                return sdk.mountSurface(options.surfaceContainer?.(s.placement) || fallback, request);
+              });
             }
           }
         }
-        button(section, 'Uninstall', () => mutate(() => sdk.uninstall(pin)));
+        button(section, 'Uninstall', () => mutate(async () => {
+          await sdk.uninstall(pin);
+          options.onUnavailable?.(pin);
+        }));
       }
       list.append(section);
     }

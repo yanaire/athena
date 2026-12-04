@@ -149,6 +149,18 @@
     const { projectId, signal } = scope;
     const ensure = () => check(!signal.aborted, 'Workspace project closed.');
     let shell, nativeNotebooks;
+    const nativePlugins = snapshot.capabilities.pluginExecution && services.invokeNative
+      ? window.AthenaNativePluginSdk.create({invoke: services.invokeNative, getProjectId: () => signal.aborted ? null : projectId,
+          onSelection: s => handoff(services.onSendToAgent)?.({...s, sourceKind: 'experiment_result'}) })
+      : null;
+    function pluginResource(request) {
+      const {pin, surfaceId, invocationId, placement} = request;
+      const component = v => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(v);
+      check(placement === 'workspace' && component(pin?.pluginId) && hash(pin.packageSha256) &&
+        component(surfaceId) && component(invocationId), 'Invalid plugin surface reference.');
+      return {projectId, kind: 'plugin_surface', title: pin.pluginId + ' · ' + surfaceId,
+        resourceRef: 'plugin/' + JSON.stringify([pin.pluginId, pin.packageSha256, surfaceId, invocationId]), request};
+    }
     const resources = new Map(), dirty = new Map(), drafts = new Map(), receipts = new Map();
     const resourceKey = r => JSON.stringify([r.kind, r.resourceRef]);
     function add(r) {
@@ -178,6 +190,13 @@
       // Open only references that still resolve in the current project catalog.
       const l = copy(saved.layout);
       l.tabs = l.tabs.flatMap(tab => {
+        if (nativePlugins && tab.projectId === projectId && tab.kind === 'plugin_surface' && tab.resourceRef.startsWith('plugin/')) {
+          try {
+            const [pluginId, packageSha256, surfaceId, invocationId] = JSON.parse(tab.resourceRef.slice(7));
+            const r = pluginResource({pin: {pluginId, packageSha256}, surfaceId, invocationId, placement: 'workspace'});
+            if (r.resourceRef === tab.resourceRef) add(r);
+          } catch { /* The native broker rechecks valid saved references before rendering. */ }
+        }
         const resource = tab.projectId === projectId && resources.get(resourceKey(tab));
         return resource ? [{ ...tab, title: resource.title }] : [];
       });
@@ -343,6 +362,7 @@
 
     function plugin(node, ctx) {
       const r = ctx.resource;
+      if (r.request && nativePlugins) return nativePlugins.mountSurface(node, r.request);
       return window.AthenaSurfaceSdk.mount(node, {
         placement: 'workspace', surfaceId: r.surfaceRef.surfaceId, artifactRef: r.artifactRef, plugin: r.plugin, data: r.data,
         getProjectId: () => ctx.signal.aborted || signal.aborted ? null : projectId,
@@ -566,9 +586,10 @@
       explorer.append(source, create, input, status);
       function section(parent, label) {
         const details = element('details');
-        details.append(element('summary', label));
+        const body = element('div');
+        details.append(element('summary', label), body);
         parent.append(details);
-        return details;
+        return body;
       }
       const compute = window.AthenaNativeCompute.mount({
         devices: section(explorer, 'Compute devices'), settings: section(explorer, 'Compute settings'),
@@ -582,10 +603,24 @@
         });
         signal.addEventListener('abort', engineering.destroy, {once: true});
       }
-      if (snapshot.capabilities.pluginExecution) {
+      if (nativePlugins) {
         const plugins = window.AthenaNativePluginSdk.mount(section(explorer, 'Plugins'), {
-          invoke: services.invokeNative, getProjectId: () => signal.aborted ? null : projectId,
-          onSelection: handoff(services.onSendToAgent)
+          sdk: nativePlugins, getProjectId: () => signal.aborted ? null : projectId,
+          openWorkspaceSurface(request) {
+            ensure();
+            const r = add(pluginResource(request));
+            shell.setResources(projectId, [...resources.values()]);
+            return open(r);
+          },
+          onUnavailable(pin) {
+            for (const r of resources.values()) {
+              if (r.request?.pin.pluginId !== pin.pluginId) continue;
+              const tab = layout().tabs.find(t => t.kind === r.kind && t.resourceRef === r.resourceRef);
+              if (tab) shell.closeTab(tab.tabId);
+              resources.delete(resourceKey(r));
+            }
+            shell.setResources(projectId, [...resources.values()]);
+          }
         });
         signal.addEventListener('abort', plugins.dispose, { once: true });
       }

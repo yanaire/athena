@@ -2,7 +2,7 @@
 
 The desktop plugin service installs an offline Python tool and its HTML surfaces for the selected project. Its embedded catalog contains `rc-circuit-analyzer`, `biosignal-stats`, and `csv-experiment-compare`. Each ships a `results` surface in Workspace. A package can declare Inline or Inspector in its manifest. The host checks that placement when opening the surface.
 
-The Rust module defines the nine commands below. The trusted renderer adapter exposes them through `AthenaNativePluginSdk.create({ invoke, getProjectId, onSelection })`. Desktop command registration, capability wiring, and inclusion of the adapter in the UI bundle are pending integration in this branch. The QA transport calls the same Rust operations in a desktop test executable. [Native service](../../src-tauri/src/native/plugin_sdk.rs) · [Renderer adapter](../../athena-backend-handoff/athena-codex-ui/ui/native-plugin-sdk.js)
+The Rust module defines the nine commands below. The trusted renderer adapter exposes them through `AthenaNativePluginSdk.create({ invoke, getProjectId, onSelection })`. The desktop command table and local-window permissions register the adapter. The Workspace exposes these controls on hosts advertising pluginExecution. The QA transport calls the same Rust operations in a desktop test executable. [Native service](../../src-tauri/src/native/plugin_sdk.rs) · [Renderer adapter](../../athena-backend-handoff/athena-codex-ui/ui/native-plugin-sdk.js)
 
 ## Native IPC contract
 

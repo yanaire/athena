@@ -2,7 +2,7 @@
 
 `AthenaNativeCompute.mount` adds target registration and SSH key approval to Settings, target selection and discovery to Devices, and sampling jobs to the Execution Panel. Mount it with the active Workspace project, its abort signal, and the native invoke function. Switching projects aborts pending UI updates, removes the old controls and stops polling. The last job ID is saved under a project-specific key.
 
-The native handlers and renderer are present on this branch. Packaged desktop activation still requires the command table, managed `ComputeService`, permissions, and UI bundle/mount wiring owned by Wave 8.
+The packaged Workspace binds these controls to the managed `ComputeService` through the desktop command table and local-window permissions.
 
 ## IPC commands
 

@@ -1385,11 +1385,19 @@ try {
   const closeReplies = [];
   let refuseWorkspaceSave = false;
   const chatEvents = [];
+  const pkg = new URL('../../../examples/plugins/rc-circuit-analyzer/', import.meta.url);
+  const manifest = JSON.parse(await readFile(new URL('plugin.json', pkg), 'utf8'));
+  const guestHtml = await readFile(new URL('surface.html', pkg), 'utf8');
+  const pin = {pluginId: manifest.plugin_id, packageSha256:'7'.repeat(64)};
+  const grants = manifest.required_permissions.map(capability => ({projectId:'study', grantId:capability.capabilityId,
+    scopeDigest:'8'.repeat(64), capability}));
+  const surfaceRequest = {pin, surfaceId:'results', placement:'workspace', invocationId:'checked-run'};
+  let workspaceSaved, pluginEnabled = true;
   workspacePage.on('pageerror', err => workspaceErrors.push(err.message));
   await workspacePage.exposeFunction('workspaceInvoke', (command, args) => {
     workspaceCalls.add(command);
     if (command === 'native_bootstrap') return { engineKind: 'native', providerId: 'ollama',
-      capabilities: { workspaceShell: true, streaming: true, modelSelection: true, replay: true }, selectedProjectId: 'study', selectedSessionId: 'research',
+      capabilities: { workspaceShell: true, pluginExecution: true, streaming: true, modelSelection: true, replay: true }, selectedProjectId: 'study', selectedSessionId: 'research',
       projects: [{ id: 'study', name: 'Study', model: 'Local fixture' }],
       sessions: [{ id: 'research', projectId: 'study', name: 'Working conversation' }] };
     if (command === 'native_send') {
@@ -1406,13 +1414,29 @@ try {
       assert.equal(args.projectId, 'study');
       return [];
     }
-    if (command === 'native_workspace_state_load') return null;
+    if (command === 'native_plugin_sdk_discover') return [{manifest, packageSha256:pin.packageSha256,
+      installed:{enabled:pluginEnabled, grants, latestInvocation:'checked-run'}}];
+    if (command === 'native_plugin_sdk_surface_html') {
+      assert.equal(args.projectId, 'study');
+      assert.deepEqual(args.request, surfaceRequest);
+      assert.ok(pluginEnabled);
+      return {manifest, grants, html:guestHtml, packageSha256:pin.packageSha256,
+        artifact:{project:'study', name:'plugin-result.json', version:1, sha256:'a'.repeat(64), size:16},
+        data:{points:[], cutoff_hz:1, time_constant_s:1, verification:{half_power_error:0}}};
+    }
+    if (command === 'native_plugin_sdk_set_enabled') {
+      assert.deepEqual(args.request, {pin, enabled:false});
+      pluginEnabled = false;
+      return null;
+    }
+    if (command === 'native_workspace_state_load') return workspaceSaved || null;
     if (command === 'native_workspace_state_save') {
       assert.equal(args.projectId, 'study');
       if (refuseWorkspaceSave) {
         assert.equal(args.state.layout.split, 'vertical');
         throw new Error('Workspace storage is unavailable.');
       }
+      workspaceSaved = args.state;
       return null;
     }
     if (command === 'native_workspace_state_flushed') {
@@ -1423,6 +1447,7 @@ try {
     throw new Error('Unexpected workspace invocation: ' + command);
   });
   await workspacePage.addInitScript(() => {
+    if (window !== window.top) return;
     const invoke = async (command, args) => {
       const value = await window.workspaceInvoke(command, args);
       if (command === 'native_workspace_state_flushed') window.lastCloseReply = args.requestId;
@@ -1450,6 +1475,12 @@ try {
   await dockedChat.getByText('Workspace test message', {exact:true}).waitFor();
   assert.equal(await dockedChat.getByLabel('Conversation draft').inputValue(), '');
   assert.equal(await workspacePage.locator('#ac-prompt-input').inputValue(), 'Workspace test message');
+  const pluginDetails = dockedChat.locator('details').filter({has:workspacePage.locator('summary').filter({hasText:/^Plugins$/})});
+  await pluginDetails.locator('summary').first().click();
+  await pluginDetails.getByRole('button', {name:'Open results in workspace'}).click();
+  const pluginFrame = dockedChat.locator('[role=tabpanel] iframe[title="rc-circuit-analyzer / results"]');
+  await pluginFrame.waitFor({state:'attached'});
+  assert.equal(await pluginFrame.getAttribute('sandbox'), 'allow-scripts');
   refuseWorkspaceSave = true;
   await workspacePage.getByRole('button', {name: 'Split top and bottom'}).click();
   const requestClose = requestId => workspacePage.evaluate(detail => {
@@ -1465,6 +1496,12 @@ try {
   await workspacePage.waitForFunction(() => window.lastCloseReply === 'retry-save');
   assert.deepEqual(closeReplies, [{ requestId: 'failed-save', saved: false }, { requestId: 'retry-save', saved: true }]);
   for (const cmd of ['native_notebook_list','native_compute_list_targets','native_blob_list']) assert.ok(workspaceCalls.has(cmd), cmd);
+  await workspacePage.reload();
+  await pluginFrame.waitFor({state:'attached'});
+  await pluginDetails.locator('summary').first().click();
+  await pluginDetails.getByRole('button', {name:'Disable'}).click();
+  await pluginFrame.waitFor({state:'detached'});
+  assert.ok(workspaceCalls.has('native_plugin_sdk_surface_html'));
   assert.deepEqual(workspaceErrors, []);
   await workspacePage.close();
 

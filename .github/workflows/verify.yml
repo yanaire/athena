@@ -330,6 +330,10 @@ jobs:
         run: cargo test --locked -p athena-tooling --test engineering_automation_v2 -- --nocapture
       - name: Verify published editions through the desktop Rust service
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --bin athena-desktop native::engineering_v2::tests -- --nocapture
+      - name: Reproduce synthetic EMG with a fresh notebook and imported project
+        env:
+          ATHENA_EMG_ACCEPTANCE: '1'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --bin athena-desktop synthetic_emg_subject_holdout_reproduces_after_bundle_restore -- --ignored --nocapture
       - name: Run the Engineering renderer against the live Rust transport
         env:
           ATHENA_REQUIRE_RUST_QA_TRANSPORT: '1'
