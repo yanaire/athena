@@ -29,7 +29,7 @@ function fixture(t, configure = () => ({})) {
   const context = vm.createContext({ window, document, AbortController, MutationObserver: window.MutationObserver,
     TextDecoder, TextEncoder, crypto: require('node:crypto').webcrypto, structuredClone });
   for (const name of ['surfaces-contract', 'engineering-renderers', 'surface-csv-viewer', 'surface-signal-viewer',
-    'surface-nifti-viewer', 'mcp-app-host', 'surface-sdk', 'workspace-shell']) {
+    'surface-nifti-viewer', 'mcp-app-host', 'plugin-surface-guest', 'surface-sdk', 'workspace-shell']) {
     const file = path.join(__dirname, '../ui', name + '.js');
     vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
   }

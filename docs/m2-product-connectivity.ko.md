@@ -19,6 +19,10 @@
 | **Literature Evidence** | Literature panel → native paper search, board, citation verify, project publication/PDF read; local evidence index는 passage/claim을 선택해 Inspector에 건넨다. | Local indexed evidence와 citation/reference는 project ID와 publication edition에 묶인다. PDF는 size/hash 검증 후 연다. Passage handoff는 source edition 및 section provenance를 유지한다. | **소스 + 자동 index/renderer 검사:** local FTS evidence/index, publication reader와 evidence flow 테스트가 있다. | Live external literature API별 credential·응답·검색 완전성은 해당 provider에서 별도 검증해야 한다. Citation match나 receipt는 인용 내용의 과학적 진실을 입증하지 않는다. |
 | **Existing Chat and Research Bots** | Chat은 `native_send/cancel/replay`; Bots는 `native_bot_*`, `native_team_send`, `native_conversation_send`; Research/Optimize task 경로는 native actor와 mission IPC를 사용한다. Workspace active chat tab은 `7c53dc0`에서 transcript를 독립 표시·전송하도록 연결됐다. | Conversation/session/event와 bot profiles는 native store에 기록되고 재시작 후 다시 연다. 실행 중 stream은 새 process로 살아나지 않는다. Workspace tab draft와 full composer는 독립 상태이며 transcript 전송이 composer 초안을 지우지 않는다. | **소스 + 자동 browser chat 검사:** run [47232788165, job 144704122205](https://github.com/yanaire/athena/actions/runs/47232788165/job/144704122205) `browser-chat` 성공. `7c53dc0` 테스트는 Workspace tab 전송 후 transcript와 full composer 초안을 따로 확인한다. | CI는 controlled local fixture를 사용한다. 외부 유료 계정, hosted provider 응답 품질, 모든 Bot의 live multi-agent 업무 성공을 뜻하지 않는다. |
 
+### 플러그인 결과 화면
+
+승인된 결과를 열면 패키지 지문과 호출 ID가 고정된 Workspace 탭이 만들어진다. 앱을 다시 열면 native broker가 권한과 산출물 판본을 다시 확인한다. 플러그인을 비활성화하거나 삭제하면 해당 탭이 닫힌다. Chromium에서는 설치용 CSP를 적용한 상태에서 동봉한 세 플러그인의 실제 게스트 화면과 선택 전달을 확인했다. 하위 프레임에 네이티브 IPC가 노출되는 WebKit 환경에서는 게스트 실행을 거부하고 검증된 결과를 읽기 전용으로 표시한다. macOS WebKit에서 이 IPC 노출을 확인했다. Linux용 설치 앱에서 활성 게스트 화면까지 작동한다는 판정은 보류한다.
+
 ## 저장 실패와 종료 안전성 보강
 
 `167ea87`에서 Workspace state flush 실패를 성공처럼 삼키지 않게 바뀌었다. Project navigation은 저장이 완료될 때까지 기존 Workspace를 retire하지 않는다. Window close 요청은 request ID와 저장 결과를 native host에 돌려주며, 저장 실패/응답 실패/timeout이면 close를 거부하고 사용자가 retry할 수 있게 화면을 유지한다. 저장 경로는 SQLite가 아니라 [private per-project workspace file](../crates/athena-storage/src/desktop.rs)의 atomic replace다.

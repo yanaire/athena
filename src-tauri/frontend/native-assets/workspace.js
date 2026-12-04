@@ -14259,7 +14259,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const { projectId, signal } = scope;
     const ensure = () => check(!signal.aborted, 'Workspace project closed.');
     let shell, nativeNotebooks;
-    const nativePlugins = snapshot.capabilities.pluginExecution && services.invokeNative
+    const nativePlugins = snapshot.capabilities?.pluginExecution && services.invokeNative
       ? window.AthenaNativePluginSdk.create({invoke: services.invokeNative, getProjectId: () => signal.aborted ? null : projectId,
           onSelection: s => handoff(services.onSendToAgent)?.({...s, sourceKind: 'experiment_result'}) })
       : null;
@@ -14726,7 +14726,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             for (const r of resources.values()) {
               if (r.request?.pin.pluginId !== pin.pluginId) continue;
               const tab = layout().tabs.find(t => t.kind === r.kind && t.resourceRef === r.resourceRef);
-              if (tab) shell.closeTab(tab.tabId);
+              if (tab) {
+                if (tab.pinned) shell.pinTab(tab.tabId, false);
+                shell.closeTab(tab.tabId);
+              }
               resources.delete(resourceKey(r));
             }
             shell.setResources(projectId, [...resources.values()]);

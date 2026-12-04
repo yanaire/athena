@@ -51,3 +51,7 @@ Variant가 보여주는 permission/confirmation UI는 실제 service outcome을 
 Shell stylesheet에는 breakpoint 수치가 정의돼 있지 않다. Slots는 `minmax(0, …)`, `min-inline-size: 0`, `overflow: auto`로 좁아지는 패널에서 content scroll을 허용한다. Activity/navigation, tab focus, split-pane 선택은 shell controller가 제공한다. Variant handoff는 새로운 자동 panel-collapse breakpoint나 모바일 nav pattern을 contract로 요구하지 않는다. 만약 디자인에서 추가한다면, native host의 narrow width에서 focus order와 resize/split controls가 계속 조작되는 viewport 캡처 및 실제 interaction proof를 함께 제공해야 한다.
 
 각 surface는 empty, loading, unavailable, permission denied, interrupted/error, successful artifact/receipt state를 사용자에게 구분해 보여야 한다. Receipt/hash/edition 정보를 확인할 수 있는 위치를 제공하되, 이를 과학적 정확성 badge로 표현하지 않는다. Variant 작업 완료 evidence는 native desktop 창 캡처와 좁은 viewport, mouse/keyboard 탭·dock·panel 조작, permission refusal 및 저장오류 상태를 포함한다. 현재 source의 narrow viewport 계약에는 고정 breakpoint 수치가 없다. 통합 commit의 기존 tests/fixture 숫자는 미실행 상태에서 이 디자인 acceptance를 대체하지 않는다.
+
+### 네이티브 플러그인 탭
+
+활성화한 플러그인이 승인된 호출 결과를 열면 그 호출 ID와 패키지 SHA-256을 기준으로 Workspace 탭을 연다. 저장한 탭을 복원할 때도 native broker가 현재 권한과 결과를 다시 조회한다. 서드파티 콘텐츠에 Tauri API를 넘기지 않는다. 불투명 출처의 게스트가 보안 확인을 통과하면 메시지 포트로 승인된 데이터와 선택을 교환한다. 하위 프레임에서 네이티브 IPC가 보이면 검증된 결과를 호스트의 읽기 전용 화면으로 표시한다.

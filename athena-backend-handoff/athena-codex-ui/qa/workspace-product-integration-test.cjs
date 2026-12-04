@@ -144,7 +144,7 @@ async function fixture(t, n = native()) {
   const context = vm.createContext({ window, document, AbortController, MutationObserver: dom.MutationObserver,
     crypto: webcrypto, structuredClone, CustomEvent, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer,
     setTimeout, clearTimeout });
-  for (const name of ['surfaces-contract', 'mcp-app-host', 'surface-renderer', 'engineering-renderers', 'surface-sdk',
+  for (const name of ['surfaces-contract', 'mcp-app-host', 'surface-renderer', 'engineering-renderers', 'plugin-surface-guest', 'surface-sdk',
     'surface-csv-viewer', 'surface-signal-viewer', 'surface-nifti-viewer', 'native-results', 'native-literature-evidence',
     'surface-notebook', 'workflow-graph', 'workspace-shell', 'native-workspace-state', 'native-workspace-bridge']) {
     vm.runInContext(readFileSync(path.join(ui, name + '.js'), 'utf8'), context, { filename: name + '.js' });

@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 const frontend = new URL('../../../src-tauri/frontend/', import.meta.url);
 const { app } = JSON.parse(await readFile(new URL('../tauri.conf.json', frontend), 'utf8'));
 const assets = new Map(await Promise.all([
-  ['native.html', 'text/html'], ['native-assets/workspace.js', 'text/javascript'], ['native-assets/workspace.css', 'text/css'],
+  ['native.html', 'text/html'], ['native-assets/plugin-surface-guest.js', 'text/javascript'], ['native-assets/workspace.js', 'text/javascript'], ['native-assets/workspace.css', 'text/css'],
   ...['pdf-viewer.mjs','pdfjs/pdf.min.mjs','pdfjs/pdf.worker.min.mjs'].map(name=>['native-assets/'+name,'text/javascript'])
 ].map(async ([name, type]) => ['/' + name, { type, bytes: await readFile(new URL(name, frontend)) }])));
 const server = createServer((req,res)=>{
@@ -1422,7 +1422,7 @@ try {
       assert.ok(pluginEnabled);
       return {manifest, grants, html:guestHtml, packageSha256:pin.packageSha256,
         artifact:{project:'study', name:'plugin-result.json', version:1, sha256:'a'.repeat(64), size:16},
-        data:{points:[], cutoff_hz:1, time_constant_s:1, verification:{half_power_error:0}}};
+        data:{points:[{frequency_hz:1,gain_db:-3,phase_deg:-45}], cutoff_hz:1, time_constant_s:1, verification:{half_power_error:0}}};
     }
     if (command === 'native_plugin_sdk_set_enabled') {
       assert.deepEqual(args.request, {pin, enabled:false});
@@ -1481,6 +1481,16 @@ try {
   const pluginFrame = dockedChat.locator('[role=tabpanel] iframe[title="rc-circuit-analyzer / results"]');
   await pluginFrame.waitFor({state:'attached'});
   assert.equal(await pluginFrame.getAttribute('sandbox'), 'allow-scripts');
+  await dockedChat.getByRole('button', {name:'Pin rc-circuit-analyzer · results',exact:true}).click();
+  const guest = pluginFrame.contentFrame();
+  await guest.getByRole('button', {name:'Send selection to Agent'}).click();
+  await workspacePage.waitForFunction(() => document.querySelector('#ac-prompt-input').value.includes('Bode response at 1 Hz'));
+  const selection = JSON.parse((await workspacePage.locator('#ac-prompt-input').inputValue()).split('\n\n').at(-1));
+  assert.equal(selection.projectId, 'study');
+  assert.equal(selection.sha256, 'a'.repeat(64));
+  assert.equal(selection.provenance.sourceId, 'rc-circuit-analyzer/results');
+  assert.deepEqual(selection.range, [1,1]);
+  await workspacePage.getByRole('button', {name:'Workspace',exact:true}).click();
   refuseWorkspaceSave = true;
   await workspacePage.getByRole('button', {name: 'Split top and bottom'}).click();
   const requestClose = requestId => workspacePage.evaluate(detail => {
@@ -1501,6 +1511,7 @@ try {
   await pluginDetails.locator('summary').first().click();
   await pluginDetails.getByRole('button', {name:'Disable'}).click();
   await pluginFrame.waitFor({state:'detached'});
+  assert.equal(await dockedChat.getByRole('tab', {name:'rc-circuit-analyzer · results',exact:true}).count(), 0);
   assert.ok(workspaceCalls.has('native_plugin_sdk_surface_html'));
   assert.deepEqual(workspaceErrors, []);
   await workspacePage.close();
