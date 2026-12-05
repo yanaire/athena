@@ -1,0 +1,99 @@
+name: Disposable Windows npm lifecycle validation
+
+on:
+  push:
+    branches: [validation/athena-windows-npm-lifecycle-20261205]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-npm-lifecycle:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+      - name: Download the already verified Windows installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $artifact = 'athena-0.3.0-windows-x64-cd1211fbcd1da8a6afec56e784842da6b91a8016'
+          gh run download 47486030771 --repo yanaire/athena --name $artifact --dir $env:RUNNER_TEMP/candidate-installer
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the earlier verified Windows installer.' }
+      - name: Exercise packed npm launcher and real NSIS installers
+        shell: pwsh
+        run: ./scripts/validate-windows-npm-lifecycle.ps1
+      - name: Preserve launcher outcomes and receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-npm-lifecycle-validation
+          path: ${{ runner.temp }}/athena-windows-npm-validation/evidence
+          retention-days: 14
+          if-no-files-found: ignore
+
+  javascript-codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1
+        with:
+          ref: cd1211fbcd1da8a6afec56e784842da6b91a8016
+          persist-credentials: false
+      - name: Record the exact finalized distribution source
+        run: |
+          test "$(git rev-parse HEAD)" = cd1211fbcd1da8a6afec56e784842da6b91a8016
+          test "$(git rev-parse 'HEAD^{tree}')" = cdeb3ee37dae84a07eb1cf6f88a96424b702d10f
+          mkdir codeql-provenance
+          git rev-parse HEAD 'HEAD^{tree}' | tee codeql-provenance/checkout.txt
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          languages: javascript-typescript
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          upload: never
+          output: codeql-results
+      - name: Summarize CodeQL findings
+        run: |
+          python3 - <<'PY'
+          import collections, json, pathlib
+          counts = collections.Counter()
+          high = collections.Counter()
+          sarif = list(pathlib.Path('codeql-results').glob('*.sarif'))
+          if not sarif:
+              raise SystemExit('Missing CodeQL SARIF')
+          for report in sarif:
+              for run in json.loads(report.read_text())['runs']:
+                  components = [run['tool']['driver'], *run['tool'].get('extensions', [])]
+                  rules = {rule['id']: rule for component in components for rule in component.get('rules', [])}
+                  for result in run.get('results', []):
+                      rule = result['ruleId']
+                      counts[rule] += 1
+                      if float(rules.get(rule, {}).get('properties', {}).get('security-severity', '0')) >= 7:
+                          high[rule] += 1
+          summary = {'reportedResults': sum(counts.values()), 'rules': dict(counts), 'highOrCritical': dict(high)}
+          print(json.dumps(summary))
+          pathlib.Path('codeql-provenance/results.json').write_text(json.dumps(summary) + '\n')
+          if high:
+              raise SystemExit('High or critical CodeQL findings')
+          PY
+      - name: Preserve the unpublished CodeQL scan
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-distribution-source-codeql
+          path: |
+            codeql-provenance/
+            codeql-results/*.sarif
+          retention-days: 14
+          if-no-files-found: error
