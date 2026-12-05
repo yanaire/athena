@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -73,12 +73,40 @@ test('release staging binds all installers to one accepted checkout and verifies
       assert.equal(installer.sha256, receipts[index].receipt.sha256);
       assert.deepEqual(await readFile(join(output, 'release', installer.filename)), receipts[index].payload);
     }
+    const release = join(output, 'release');
+    const names = (await readdir(release)).sort();
+    const sums = await readFile(join(release, 'SHA256SUMS.txt'), 'utf8');
+    for (const name of names.filter(name => name !== 'SHA256SUMS.txt')) {
+      const hash = createHash('sha256').update(await readFile(join(release, name))).digest('hex');
+      assert.ok(sums.split('\n').includes(`${hash}  ${name}`));
+    }
+    for (const [index, [platform, target]] of targets.entries()) {
+      const { receipt, sbom } = manifest.installers[platform];
+      assert.deepEqual(await readFile(join(release, receipt)), await readFile(join(receipts[index].path, 'installer.json')));
+      assert.equal(sbom, `athena-${version}-${target}.cdx.json`);
+      assert.deepEqual(await readFile(join(release, sbom)), await readFile(new URL('docs/release/sbom/' + sbom, root)));
+    }
+    for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+      assert.deepEqual(await readFile(join(release, name)), await readFile(new URL(name, root)));
+    }
+    assert.ok((await readFile(join(release, 'LICENSE-SUPPLEMENT.txt'), 'utf8'))
+      .includes(await readFile(new URL('athena-backend-handoff/athena-codex-ui/vendor/LICENSE-LUCIDE.txt', root), 'utf8')));
+    const verifyPublic = () => run('scripts/check-published-release.mjs', release, checkout, tree);
+    const publicResult = verifyPublic();
+    assert.equal(publicResult.status, 0, publicResult.stderr);
+    await writeFile(join(release, 'LICENSE-SUPPLEMENT.txt'), 'incorrect notice');
+    assert.match(verifyPublic().stderr, /Public asset mismatch: LICENSE-SUPPLEMENT.txt/);
+    await rm(join(release, 'installer-mac-arm64.json'));
+    assert.notEqual(verifyPublic().status, 0);
     const winget = await readFile(join(output, 'winget/manifests/y/Yanaire/Athena', version, 'Yanaire.Athena.installer.yaml'), 'utf8');
     assert.ok(winget.includes(manifest.installers['windows-x64'].sha256.toUpperCase()));
     const cask = await readFile(join(output, 'homebrew/Casks/athena.rb'), 'utf8');
     assert.ok(cask.includes(manifest.installers['mac-arm64'].sha256));
     assert.match(cask, /depends_on arch: :arm64/);
     assert.match(cask, /^  depends_on macos: :ventura$/m);
+    assert.match(cask, /Athena Developer Preview requires macOS 13\.5 or later/);
+    assert.match(cask, /^  app "Athena.app"$/m);
+    assert.doesNotMatch(cask, /^  (zap|uninstall) /m);
     assert.deepEqual(Object.keys(manifest.installers).sort(), ['mac-arm64', 'windows-x64']);
 
     const { path, receipt, payload } = receipts[0];
