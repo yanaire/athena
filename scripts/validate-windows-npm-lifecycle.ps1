@@ -58,6 +58,7 @@ function Invoke-DesktopWindow([string]$ExpectedVersion) {
 }
 
 New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+$watch = Start-Job -FilePath (Join-Path $PSScriptRoot 'observe-windows-nsis.ps1') -ArgumentList $managedRoot, $evidence
 Start-Transcript -Path (Join-Path $evidence 'windows-npm-lifecycle.log')
 try {
   if (Test-Path -LiteralPath $managedRoot) { throw "Expected fresh user launcher space at $managedRoot." }
@@ -136,5 +137,6 @@ try {
   Write-Host 'Actual Windows npm installation, native GUI launch, genuine version update, managed uninstall, npm removal, and test-workspace preservation passed.'
 } finally {
   if (Test-Path Env:NODE_OPTIONS) { Remove-Item Env:NODE_OPTIONS }
+  if ($watch) { Stop-Job $watch; Receive-Job $watch -ErrorAction Continue; Remove-Job $watch }
   Stop-Transcript
 }

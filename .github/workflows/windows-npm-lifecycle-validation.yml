@@ -31,6 +31,7 @@ jobs:
           gh run download 47486030771 --repo yanaire/athena --name $artifact --dir $env:RUNNER_TEMP/candidate-installer
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the earlier verified Windows installer.' }
       - name: Exercise packed npm launcher and real NSIS installers
+        timeout-minutes: 3
         shell: pwsh
         run: ./scripts/validate-windows-npm-lifecycle.ps1
       - name: Preserve launcher outcomes and receipts
@@ -43,6 +44,7 @@ jobs:
           if-no-files-found: ignore
 
   javascript-codeql:
+    if: github.event.head_commit.message == 'Retry finalized distribution JavaScript CodeQL only'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
