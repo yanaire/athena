@@ -31,7 +31,7 @@ jobs:
           gh run download 47486030771 --repo yanaire/athena --name $artifact --dir $env:RUNNER_TEMP/candidate-installer
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the earlier verified Windows installer.' }
       - name: Exercise packed npm launcher and real NSIS installers
-        timeout-minutes: 3
+        timeout-minutes: 7
         shell: pwsh
         run: ./scripts/validate-windows-npm-lifecycle.ps1
       - name: Preserve launcher outcomes and receipts

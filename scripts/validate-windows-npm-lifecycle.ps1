@@ -12,6 +12,7 @@ $registeredPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ath
 $env:ATHENA_NATIVE_DATA_DIR = Join-Path $root 'isolated research workspace'
 $database = Join-Path $env:ATHENA_NATIVE_DATA_DIR 'athena-core.sqlite'
 $cli = Join-Path $prefix 'athena.cmd'
+$planFile = Join-Path $root 'approval-plan.json'
 $previousDigest = '3db2c2441b3a2c5e4fa159b153a325b263c57a03cb078b45d100b9784fa90fe0'
 $candidateDigest = '68a95cd2f1573c19919e624fdeef7aeebf2959337c4045b3899911c13aa88854'
 
@@ -19,6 +20,12 @@ function Invoke-Launcher([string[]]$LaunchArguments) {
   Write-Host "athena $LaunchArguments"
   & $cli @LaunchArguments
   if ($LASTEXITCODE -ne 0) { throw "Launcher exited $LASTEXITCODE while handling $LaunchArguments." }
+}
+
+function Invoke-VerifiedInstaller([string]$Phase, [string]$InstallVersion, [string[]]$LaunchArguments) {
+  @{ phase = $Phase; version = $InstallVersion } | ConvertTo-Json -Compress | Set-Content -LiteralPath $planFile -Encoding utf8
+  try { Invoke-Launcher $LaunchArguments }
+  finally { Remove-Item -LiteralPath $planFile -ErrorAction SilentlyContinue }
 }
 
 function Test-Installed([string]$ExpectedVersion, [string]$ExpectedDigest) {
@@ -86,12 +93,22 @@ try {
   Invoke-Launcher @('--version')
   Invoke-Launcher @('doctor')
 
+  $env:ATHENA_APPROVAL_PLAN = $planFile
+  $env:ATHENA_APPROVAL_PREFIX = $prefix
+  $env:ATHENA_APPROVAL_EVIDENCE = $evidence
+  $env:ATHENA_APPROVAL_ROOT = $managedRoot
+  $approvalScript = Join-Path $PSScriptRoot 'accept-verified-windows-installer.ps1'
+  $approver = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell1.0\powershell.exe') `
+    -ArgumentList @('-NoProfile', '-NonInteractive', '-File', ('"' + $approvalScript + '"')) `
+    -RedirectStandardOutput (Join-Path $evidence 'installer-approval.stdout.log') `
+    -RedirectStandardError (Join-Path $evidence 'installer-approval.stderr.log') -PassThru
+
   $env:ATHENA_VALIDATION_CANDIDATE = $candidate
   $fixture = [System.Uri]::new((Join-Path $PSScriptRoot 'validate-windows-npm-release-fixture.mjs')).AbsoluteUri
   $env:NODE_OPTIONS = "--import=$fixture"
-  Invoke-Launcher @('setup')
+  Invoke-VerifiedInstaller 'initial-candidate' '0.3.0' @('setup')
   Test-Installed '0.3.0' $candidateDigest
-  Invoke-Launcher @('update', '--version', '0.2.0')
+  Invoke-VerifiedInstaller 'public-downgrade' '0.2.0' @('update', '--version', '0.2.0')
   Test-Installed '0.2.0' $previousDigest
   Invoke-DesktopWindow '0.2.0'
 
@@ -117,7 +134,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Could not seed the real application database.' }
 
   $env:NODE_OPTIONS = "--import=$fixture"
-  Invoke-Launcher @('update', '--version', '0.3.0')
+  Invoke-VerifiedInstaller 'candidate-upgrade' '0.3.0' @('update', '--version', '0.3.0')
   Test-Installed '0.3.0' $candidateDigest
   Invoke-DesktopWindow '0.3.0'
   Remove-Item Env:NODE_OPTIONS
@@ -137,6 +154,7 @@ try {
   Write-Host 'Actual Windows npm installation, native GUI launch, genuine version update, managed uninstall, npm removal, and test-workspace preservation passed.'
 } finally {
   if (Test-Path Env:NODE_OPTIONS) { Remove-Item Env:NODE_OPTIONS }
+  if ($approver -and -not $approver.HasExited) { Stop-Process -Id $approver.Id }
   if ($watch) { Stop-Job $watch; Receive-Job $watch -ErrorAction Continue; Remove-Job $watch }
   Stop-Transcript
 }
