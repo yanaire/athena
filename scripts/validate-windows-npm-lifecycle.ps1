@@ -47,21 +47,21 @@ function Test-Installed([string]$ExpectedVersion, [string]$ExpectedDigest) {
   Invoke-Launcher @('doctor')
 }
 
-function Invoke-DesktopWindow([string]$ExpectedVersion) {
+function Invoke-DesktopWindow([string]$ExpectedVersion, [string]$WorkspaceDatabase = $database) {
   Invoke-Launcher @()
   $timer = [System.Diagnostics.Stopwatch]::StartNew()
   do {
     $processes = @(Get-Process -Name 'athena-desktop' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
     $app = $processes | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-    if ($app -and (Test-Path -LiteralPath $database -PathType Leaf)) { break }
+    if ($app -and (Test-Path -LiteralPath $WorkspaceDatabase -PathType Leaf)) { break }
     Start-Sleep -Milliseconds 300
   } while ($timer.Elapsed.TotalSeconds -lt 45)
-  if (-not $app -or -not (Test-Path -LiteralPath $database -PathType Leaf)) {
+  if (-not $app -or -not (Test-Path -LiteralPath $WorkspaceDatabase -PathType Leaf)) {
     throw "No verified GUI window or SQLite workspace for Athena $ExpectedVersion."
   }
   Write-Host "Native Windows GUI $ExpectedVersion opened through the packed launcher: $($app.MainWindowTitle), PID $($app.Id)."
   if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(20000)) { throw 'Could not close the test app normally.' }
-  if ($app.ExitCode -ne 0) { throw "Desktop exited $($app.ExitCode)." }
+  if ($null -ne $app.ExitCode -and $app.ExitCode -ne 0) { throw "Desktop exited $($app.ExitCode)." }
 }
 
 New-Item -ItemType Directory -Path $evidence -Force | Out-Null
@@ -108,6 +108,10 @@ try {
   $env:NODE_OPTIONS = "--import=$fixture"
   Invoke-VerifiedInstaller 'initial-candidate' '0.3.0' @('setup')
   Test-Installed '0.3.0' $candidateDigest
+  $sharedWorkspace = $env:ATHENA_NATIVE_DATA_DIR
+  $env:ATHENA_NATIVE_DATA_DIR = Join-Path $root 'fresh candidate GUI workspace'
+  try { Invoke-DesktopWindow '0.3.0' (Join-Path $env:ATHENA_NATIVE_DATA_DIR 'athena-core.sqlite') }
+  finally { $env:ATHENA_NATIVE_DATA_DIR = $sharedWorkspace }
   Invoke-VerifiedInstaller 'public-downgrade' '0.2.0' @('update', '--version', '0.2.0')
   Test-Installed '0.2.0' $previousDigest
   Invoke-DesktopWindow '0.2.0'

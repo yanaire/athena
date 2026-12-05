@@ -8,6 +8,7 @@ Import-Module -Name (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Mi
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -16,6 +17,8 @@ public static class WindowsConsentClick
     [StructLayout(LayoutKind.Sequential)]
     private struct Point { public int X; public int Y; }
 
+    private delegate bool Enumerate(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, Enumerate callback, IntPtr parameter);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint relation);
@@ -28,6 +31,14 @@ public static class WindowsConsentClick
     private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wParam,
         StringBuilder text, uint flags, uint timeout, out UIntPtr result);
 
+    private static string ControlName(IntPtr window)
+    {
+        var label = new StringBuilder(128);
+        UIntPtr copied;
+        var ok = SendMessageTimeout(window, 0x000D, new UIntPtr(128), label, 2, 1000, out copied);
+        return ok == IntPtr.Zero ? "" : label.ToString().Replace("&", "").Trim();
+    }
+
     private static IntPtr VerifiedButton(IntPtr dialog, int x, int y, string name)
     {
         if (GetForegroundWindow() != dialog)
@@ -39,17 +50,23 @@ public static class WindowsConsentClick
         if (button == IntPtr.Zero || GetAncestor(button, 2) != dialog || !IsWindowEnabled(button))
             throw new InvalidOperationException("The target point is not inside an enabled control of the exact warning.");
 
-        var label = new StringBuilder(128);
-        UIntPtr copied;
-        var ok = SendMessageTimeout(button, 0x000D, new UIntPtr(128), label, 2, 1000, out copied);
-        if (ok == IntPtr.Zero || !String.Equals(label.ToString().Replace("&", "").Trim(), name, StringComparison.OrdinalIgnoreCase))
+        if (!String.Equals(ControlName(button), name, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The native control text does not match " + name + ".");
         return button;
     }
 
-    public static bool Checked(IntPtr dialog, int x, int y, string name)
+    public static bool Checked(IntPtr dialog, string name)
     {
-        return SendMessage(VerifiedButton(dialog, x, y, name), 0x00F0, IntPtr.Zero, IntPtr.Zero).ToInt64() == 1;
+        var matches = new List<IntPtr>();
+        EnumChildWindows(dialog, (window, parameter) =>
+        {
+            if (GetAncestor(window, 2) == dialog && String.Equals(ControlName(window), name, StringComparison.OrdinalIgnoreCase))
+                matches.Add(window);
+            return true;
+        }, IntPtr.Zero);
+        if (matches.Count != 1)
+            throw new InvalidOperationException("The exact warning did not expose a unique native Always ask checkbox.");
+        return SendMessage(matches[0], 0x00F0, IntPtr.Zero, IntPtr.Zero).ToInt64() == 1;
     }
 
     public static void Click(IntPtr dialog, int x, int y)
@@ -130,15 +147,13 @@ while ($wall.Elapsed.TotalSeconds -lt 415) {
       $logged[$plan.phase] = $true
     }
     if ($run.Count -ne 1 -or $always.Count -ne 1 -or -not $publisher -or -not $matchesFile) { continue }
-    $checkboxRect = $always[0].Current.BoundingRectangle
+    Save-ApprovalScreenshot ('identified-' + $plan.phase)
     $runRect = $run[0].Current.BoundingRectangle
-    if ($checkboxRect.IsEmpty -or $runRect.IsEmpty) { throw 'The verified controls have no visible bounds.' }
-    $checkboxX = [int]($checkboxRect.X + $checkboxRect.Width / 2)
-    $checkboxY = [int]($checkboxRect.Y + $checkboxRect.Height / 2)
+    if ($runRect.IsEmpty) { throw 'The verified Run control has no visible bounds.' }
     $runX = [int]($runRect.X + $runRect.Width / 2)
     $runY = [int]($runRect.Y + $runRect.Height / 2)
     $dialog = $owner.MainWindowHandle
-    if (-not [WindowsConsentClick]::Checked($dialog, $checkboxX, $checkboxY, 'Always ask before opening this file')) {
+    if (-not [WindowsConsentClick]::Checked($dialog, 'Always ask before opening this file')) {
       throw 'Always ask was not checked. The warning was left pending.'
     }
     if ((Get-Sha256 $cached) -ne $pin.sha256 -or
