@@ -216,9 +216,6 @@ jobs:
       - name: Record the verified installer and checkout
         id: receipt
         run: node scripts/record-release-candidate.mjs
-      - name: Verify the packed npm launcher lifecycle on Apple Silicon
-        timeout-minutes: 10
-        run: bash scripts/validate-macos-npm-lifecycle.sh
       - name: Upload the verified release candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -227,6 +224,9 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
+      - name: Verify the packed npm launcher lifecycle on Apple Silicon
+        timeout-minutes: 10
+        run: bash scripts/validate-macos-npm-lifecycle.sh
 
       - name: Retain screenshots from an incomplete installed-app check
         if: failure() && hashFiles('release-evidence/*.png', 'release-evidence/*.json') != ''
@@ -236,6 +236,7 @@ jobs:
           path: |
             release-evidence/*.png
             release-evidence/*.json
+            release-evidence/npm-lifecycle/
           retention-days: 14
 
   browser-chat:
@@ -441,10 +442,6 @@ jobs:
       - name: Record the verified installer and checkout
         id: receipt
         run: node scripts/record-release-candidate.mjs
-      - name: Verify the packed npm launcher lifecycle on Windows x64
-        timeout-minutes: 10
-        shell: pwsh
-        run: ./scripts/validate-windows-npm-lifecycle.ps1
       - name: Upload the verified release candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -453,6 +450,10 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
+      - name: Verify the packed npm launcher lifecycle on Windows x64
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./scripts/validate-windows-npm-lifecycle.ps1
 
       - name: Retain diagnostics from an incomplete installed-app check
         if: failure() && hashFiles('release-evidence/*.png', 'release-evidence/*.json') != ''
@@ -462,6 +463,7 @@ jobs:
           path: |
             release-evidence/*.png
             release-evidence/*.json
+            release-evidence/npm-lifecycle/
           retention-days: 14
 
   native-engine:

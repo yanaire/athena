@@ -82,7 +82,9 @@ launch_and_close() {
   local workspace="$2"
   /bin/launchctl setenv ATHENA_NATIVE_DATA_DIR "$workspace"
   rm -f "$work/catalog-request"
-  "$cli"
+  echo "Launching $version through the packed CLI for $phase."
+  "$cli" &
+  local launcher_pid=$!
   local pid=""
   local binary="$bundle/Contents/MacOS/athena-desktop"
   for _ in {1..90}; do
@@ -90,9 +92,12 @@ launch_and_close() {
     if test -n "$pid" && test -f "$workspace/athena-core.sqlite" && test -s "$work/catalog-request"; then break; fi
     sleep 0.5
   done
-  [[ "$pid" =~ ^[0-9]+$ ]]
-  test -f "$workspace/athena-core.sqlite"
-  test -s "$work/catalog-request"
+  if ! [[ "$pid" =~ ^[0-9]+$ ]] || ! test -f "$workspace/athena-core.sqlite" || ! test -s "$work/catalog-request"; then
+    echo "Athena $version did not meet the installed-app readiness checks in 45 seconds." >&2
+    /bin/ps -axww -o pid=,comm= | awk '/Athena[.]app\/Contents\/MacOS\/athena-desktop$/'
+    ls -l "$workspace/athena-core.sqlite" "$work/catalog-request" 2>/dev/null || true
+    return 1
+  fi
   /usr/bin/osascript -l JavaScript - "$pid" <<'JXA'
 ObjC.import('AppKit');
 function run(args) {
@@ -101,10 +106,13 @@ function run(args) {
 }
 JXA
   for _ in {1..40}; do
-    if ! kill -0 "$pid" 2>/dev/null; then return; fi
+    if ! kill -0 "$pid" 2>/dev/null && ! kill -0 "$launcher_pid" 2>/dev/null; then
+      wait "$launcher_pid"
+      return
+    fi
     sleep 0.5
   done
-  echo "The launcher-managed Athena app did not exit." >&2
+  echo "Athena or its launcher did not exit after the app was asked to quit." >&2
   return 1
 }
 
