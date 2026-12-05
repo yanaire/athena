@@ -1,6 +1,6 @@
 # Desktop distribution preview
 
-Use the [installation guide](installation.md) for source builds and the [integration acceptance record](integration/unified-engineering-release-acceptance.md) for the candidate’s runtime scope. The existing v0.0.1 release is source-only. Its tag is reserved. Stage the desktop and launcher at v0.2.0 and use the GitHub prerelease flag for the Developer Preview.
+Use the [installation guide](installation.md) for source builds and the [integration acceptance record](integration/unified-engineering-release-acceptance.md) for the candidate’s runtime scope. Keep existing releases and tags intact. Select matching desktop and launcher versions before staging an authorized Developer Preview as a GitHub prerelease.
 
 ## Stage binaries
 
