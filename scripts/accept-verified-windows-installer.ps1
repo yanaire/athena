@@ -5,6 +5,63 @@ if ($env:CI -ne 'true' -or -not $env:RUNNER_TEMP -or -not $env:ATHENA_APPROVAL_P
   throw 'Per-file approval is limited to this disposable validation runner.'
 }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class WindowsConsentClick
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { public int X; public int Y; }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint relation);
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wParam,
+        StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+
+    private static IntPtr VerifiedButton(IntPtr dialog, int x, int y, string name)
+    {
+        if (GetForegroundWindow() != dialog)
+            SetForegroundWindow(dialog);
+        if (GetForegroundWindow() != dialog)
+            throw new InvalidOperationException("The exact installer warning is not in the foreground.");
+
+        var button = WindowFromPoint(new Point { X = x, Y = y });
+        if (button == IntPtr.Zero || GetAncestor(button, 2) != dialog || !IsWindowEnabled(button))
+            throw new InvalidOperationException("The target point is not inside an enabled control of the exact warning.");
+
+        var label = new StringBuilder(128);
+        UIntPtr copied;
+        var ok = SendMessageTimeout(button, 0x000D, new UIntPtr(128), label, 2, 1000, out copied);
+        if (ok == IntPtr.Zero || !String.Equals(label.ToString().Replace("&", "").Trim(), name, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The native control text does not match " + name + ".");
+        return button;
+    }
+
+    public static bool Checked(IntPtr dialog, int x, int y, string name)
+    {
+        return SendMessage(VerifiedButton(dialog, x, y, name), 0x00F0, IntPtr.Zero, IntPtr.Zero).ToInt64() == 1;
+    }
+
+    public static void Click(IntPtr dialog, int x, int y)
+    {
+        VerifiedButton(dialog, x, y, "Run");
+        if (!SetCursorPos(x, y))
+            throw new InvalidOperationException("Could not locate the pointer inside the verified Run button.");
+        VerifiedButton(dialog, x, y, "Run");
+        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+    }
+}
+'@
 $expected = @{
   '0.3.0' = @{
     sha256 = '68a95cd2f1573c19919e624fdeef7aeebf2959337c4045b3899911c13aa88854'
@@ -65,9 +122,17 @@ while ($wall.Elapsed.TotalSeconds -lt 415) {
       $logged[$plan.phase] = $true
     }
     if ($run.Count -ne 1 -or $always.Count -ne 1 -or -not $publisher -or -not $matchesFile) { continue }
-    $invokeRun = $run[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-    $checked = $always[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
-    if ($checked -ne [System.Windows.Automation.ToggleState]::On) { throw 'Always ask was not checked. The warning was left pending.' }
+    $checkboxRect = $always[0].Current.BoundingRectangle
+    $runRect = $run[0].Current.BoundingRectangle
+    if ($checkboxRect.IsEmpty -or $runRect.IsEmpty) { throw 'The verified controls have no visible bounds.' }
+    $checkboxX = [int]($checkboxRect.X + $checkboxRect.Width / 2)
+    $checkboxY = [int]($checkboxRect.Y + $checkboxRect.Height / 2)
+    $runX = [int]($runRect.X + $runRect.Width / 2)
+    $runY = [int]($runRect.Y + $runRect.Height / 2)
+    $dialog = $owner.MainWindowHandle
+    if (-not [WindowsConsentClick]::Checked($dialog, $checkboxX, $checkboxY, 'Always ask before opening this file')) {
+      throw 'Always ask was not checked. The warning was left pending.'
+    }
     if ((Get-FileHash -LiteralPath $cached -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin.sha256 -or
         (Get-AuthenticodeSignature -LiteralPath $cached).Status -ne 'NotSigned' -or
         (Get-Content -LiteralPath $cached -Stream Zone.Identifier -Raw) -notmatch 'ZoneId=3') {
@@ -79,9 +144,10 @@ while ($wall.Elapsed.TotalSeconds -lt 415) {
       checkout = $pin.checkout; source = $pin.source; installerSha256 = $pin.sha256
       installerVersion = $plan.version; phase = $plan.phase; publisher = 'Unknown Publisher'
       authenticode = 'NotSigned'; zoneId = 3; alwaysAskCheckedBeforeRun = $true; ownerPid = $owner.Id
-      consent = 'Run button on the native Windows per-file warning'
+      consent = 'Physical pointer at the verified Run button on the native Windows per-file warning'
+      runButtonX = $runX; runButtonY = $runY
     }
-    $invokeRun.Invoke()
+    [WindowsConsentClick]::Click($dialog, $runX, $runY)
     $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $env:ATHENA_APPROVAL_EVIDENCE "approval-$($plan.phase).json") -Encoding utf8
     $approved[$plan.phase] = $true
   }
