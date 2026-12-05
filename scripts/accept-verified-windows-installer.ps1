@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:CI -ne 'true' -or -not $env:RUNNER_TEMP -or -not $env:ATHENA_APPROVAL_PLAN) {
   throw 'Per-file approval is limited to this disposable validation runner.'
 }
+Import-Module -Name (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
@@ -78,6 +79,13 @@ $approved = @{}
 $logged = @{}
 $wall = [System.Diagnostics.Stopwatch]::StartNew()
 
+function Get-Sha256([string]$Path) {
+  $stream = [System.IO.File]::OpenRead($Path)
+  $hash = [System.Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+  finally { $stream.Dispose(); $hash.Dispose() }
+}
+
 function Save-ApprovalScreenshot([string]$Phase) {
   $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bitmap = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
@@ -133,7 +141,7 @@ while ($wall.Elapsed.TotalSeconds -lt 415) {
     if (-not [WindowsConsentClick]::Checked($dialog, $checkboxX, $checkboxY, 'Always ask before opening this file')) {
       throw 'Always ask was not checked. The warning was left pending.'
     }
-    if ((Get-FileHash -LiteralPath $cached -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin.sha256 -or
+    if ((Get-Sha256 $cached) -ne $pin.sha256 -or
         (Get-AuthenticodeSignature -LiteralPath $cached).Status -ne 'NotSigned' -or
         (Get-Content -LiteralPath $cached -Stream Zone.Identifier -Raw) -notmatch 'ZoneId=3') {
       throw 'The installer did not match the exact authorized unsigned file and Mark of the Web. The warning was left pending.'
