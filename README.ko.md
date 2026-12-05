@@ -82,7 +82,7 @@ node scripts/check-macos-dmg.mjs
 
 ### 최초 실행 및 설치 파일 확인
 
-Developer Preview의 macOS 앱은 ad hoc 서명을 사용하고 Apple 공증을 받지 않았으며 Windows 설치본은 미서명입니다. **Gatekeeper와 SmartScreen은 켜 둡니다.** macOS에서 검증한 다운로드를 신뢰하지만 실행이 차단됐다면, 실행을 한 번 시도한 후 **시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기**에서 해당 앱의 예외를 선택할 수 있습니다. Windows에서는 SmartScreen 경고가 표시되거나 Smart App Control 또는 조직 정책이 설치를 차단할 수 있습니다. 패키지 관리자를 사용해도 OS 검사는 적용됩니다. [Apple 안내](https://support.apple.com/ko-kr/102445) · [Microsoft SmartScreen 안내](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [배포 안내](docs/desktop-distribution.md)
+Developer Preview의 macOS 앱은 ad hoc 서명을 사용하고 Apple 공증을 받지 않았으며 Windows 설치본은 미서명입니다. **Gatekeeper와 SmartScreen은 켜 둡니다.** macOS에서 검증한 다운로드를 신뢰하지만 실행이 차단됐다면, 실행을 한 번 시도한 후 **시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기**에서 해당 앱의 예외를 선택할 수 있습니다. Windows에서는 미서명 설치본에 **파일 열기 - 보안 경고**와 알 수 없는 게시자가 표시될 수 있습니다. 파일의 출처와 SHA-256을 확인하고 신뢰하는 경우에만 해당 파일의 실행을 승인하며 “이 파일을 열기 전에 항상 확인” 설정은 유지하세요. SmartScreen 경고가 표시되거나 Smart App Control 또는 조직 정책이 설치를 차단할 수도 있습니다. 패키지 관리자를 사용해도 OS 검사는 적용됩니다. [Apple 안내](https://support.apple.com/ko-kr/102445) · [Microsoft SmartScreen 안내](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [배포 안내](docs/desktop-distribution.md)
 
 ## 기존 작업 공간 이전
 
