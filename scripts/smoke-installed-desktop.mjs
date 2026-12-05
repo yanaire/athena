@@ -108,7 +108,7 @@ async function verifyNativeLaunch(home, database, launch, endpoint, witness) {
     child = spawn(application, [], {
       cwd: home, stdio: ['ignore', 'ignore', 'inherit'],
       env: { ...isolatedRuntimeEnvironment(home), ...(!macOS && webViewTestEnvironment(profile)),
-        ATHENA_NATIVE_DATA_DIR: database, ATHENA_OLLAMA_ENDPOINT: endpoint },
+        ...(macOS && { TMPDIR: home, ATHENA_QA_VIEWPORT: '1340x900' }), ATHENA_NATIVE_DATA_DIR: database, ATHENA_OLLAMA_ENDPOINT: endpoint },
     });
     child.once('error', error => { launchError = error; });
     child.once('exit', (code, signal) => { stopped = { code, signal }; });
@@ -157,6 +157,7 @@ const home = await mkdtemp(join(await realpath(tmpdir()), 'athena-installed-smok
 try {
   await mkdir(join(home, 'Downloads'));
   const nativeData = join(home, 'native workspace');
+  if (macOS) await mkdir(nativeData, {mode:0o700});
   await runNativeRestartPair((launch, endpoint, witness) =>
     verifyNativeLaunch(home, nativeData, launch, endpoint, witness));
   console.log(`Installed native WebView negotiated its Rust host, queried a loopback catalog, reopened its private SQLite database and quit cleanly twice (${platform} ${arch}).`);

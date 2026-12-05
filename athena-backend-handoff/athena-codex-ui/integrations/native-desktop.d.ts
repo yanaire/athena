@@ -1,5 +1,23 @@
 // Generated from Athena Core by scripts/native-desktop-types.mjs.
 
+export type AppearancePreferences = {
+  readonly "defaultSideView": AppearanceSideView;
+  readonly "dismissedMigrationFingerprints"?: ReadonlyArray<string>;
+  readonly "reducedMotion": boolean;
+  readonly "sendKey": AppearanceSendKey;
+  readonly "sidebarCollapsed"?: boolean | null;
+  readonly "textSize": AppearanceTextSize;
+  readonly "theme": AppearanceTheme;
+};
+
+export type AppearanceSendKey = "enter" | "mod-enter";
+
+export type AppearanceSideView = "home" | "browser" | "files" | "workflow" | "artifacts" | "timeline" | "knowledge" | "research";
+
+export type AppearanceTextSize = "compact" | "default" | "large";
+
+export type AppearanceTheme = "light" | "dark" | "system";
+
 export type EngineKind = "native";
 
 export type Event = {
@@ -19,10 +37,13 @@ export type LiveEvent = {
 };
 
 export type NativeCapabilities = {
+  readonly "appearancePreferences": boolean;
   readonly "attachmentImport": boolean;
+  readonly "autonomousStudy": boolean;
   readonly "bot_direct": boolean;
   readonly "bot_registry": boolean;
   readonly "cancellation": boolean;
+  readonly "chatMcp": boolean;
   readonly "citationVerification": boolean;
   readonly "code_mode": boolean;
   readonly "descriptiveStats": boolean;
@@ -41,6 +62,7 @@ export type NativeCapabilities = {
   readonly "paperExport": boolean;
   readonly "paperWriting": boolean;
   readonly "pdfPreview": boolean;
+  readonly "pluginExecution": boolean;
   readonly "projects": boolean;
   readonly "publicPdfAcquisition": boolean;
   readonly "publications": boolean;
@@ -54,6 +76,7 @@ export type NativeCapabilities = {
   readonly "streaming": boolean;
   readonly "system_web_links": boolean;
   readonly "team_mode": boolean;
+  readonly "workspaceShell": boolean;
 };
 
 export type PiArchiveBranch = {
@@ -86,12 +109,15 @@ export type PiArchiveRole = "user" | "assistant";
 export type PiStopReason = "pending" | "stop" | "length" | "toolUse" | "error" | "aborted" | "deferred";
 
 export type Project = {
+  readonly "description": string | null;
   readonly "id": string;
   readonly "model": string | null;
   readonly "modelTools": boolean;
   readonly "name": string;
   readonly "reasoningLevel": string | null;
 };
+
+export type ProjectTemplate = "research";
 
 export type ProviderAdapterView = {
   readonly "adapterId": string;
@@ -176,6 +202,7 @@ export type Snapshot = {
   readonly "activeProviderProfileId": string | null;
   readonly "capabilities": NativeCapabilities;
   readonly "engineKind": EngineKind;
+  readonly "managedStoragePath": string;
   readonly "projects": ReadonlyArray<Project>;
   readonly "providerId": string;
   readonly "selectedProjectId": string | null;

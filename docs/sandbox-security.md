@@ -1,6 +1,6 @@
 # Sandbox security
 
-Offline analysis uses Wasmtime 51.0.0 and WASI Preview 1. In an idle project, use **Settings → Agents & execution → Project execution → Enable offline analysis**. Permission is off by default and scoped to the selected project. For development, `ATHENA_EXECUTION_PROJECTS` can allow specific project IDs and does not accept a wildcard. A saved project setting takes precedence. Athena refuses to enable analysis if the app-owned runtime is unavailable.
+Offline analysis uses Wasmtime 51.0.1 and WASI Preview 1. In an idle project, use **Settings → Agents & execution → Project execution → Enable offline analysis**. Permission is off by default and scoped to the selected project. For development, `ATHENA_EXECUTION_PROJECTS` can allow specific project IDs and does not accept a wildcard. A saved project setting takes precedence. Athena refuses to enable analysis if the app-owned runtime is unavailable.
 
 | Tool language | Runtime |
 |---|---|

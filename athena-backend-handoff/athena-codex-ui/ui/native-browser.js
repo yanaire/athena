@@ -25,7 +25,7 @@
       setStatus('Waiting for confirmation…');
       try {
         const confirmed = await invoke('browser_open', { projectId: requested.projectId, target });
-        if (current(requested)) setStatus(confirmed === true ? 'Opened in system browser.' : 'Opening cancelled.');
+        if (current(requested)) setStatus(confirmed === true ? 'Opened in Athena Browser.' : 'Opening cancelled.');
       } catch (error) {
         if (current(requested)) setStatus(failure(error));
       } finally { dispatching = false; }

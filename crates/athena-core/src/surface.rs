@@ -67,6 +67,9 @@ pub enum VerificationState {
     Rejected,
 }
 
+/// v0.4.0 artifact references use the same four verification levels.
+pub type VerificationLevel = VerificationState;
+
 /// Trust boundary classification for surface renderers and hosts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -305,7 +308,7 @@ pub const fn evaluate_surface_action(kind: SurfaceActionKind) -> SurfaceActionPo
     }
 }
 
-fn is_valid_sha256(value: &str) -> bool {
+pub(crate) fn is_valid_sha256(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()

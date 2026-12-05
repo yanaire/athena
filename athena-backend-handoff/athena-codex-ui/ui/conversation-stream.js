@@ -112,7 +112,20 @@
         article.className = 'ac-stream-workflow-task';
         article.setAttribute('aria-label','Research task');
         article.append(document.createElement('strong'),document.createElement('div'));
-        article.lastElementChild.className = 'art-mini-meta';
+        article.children[1].className = 'art-mini-meta';
+        if (entry.description) {
+          const detail = document.createElement('details'), label = document.createElement('summary'), body = document.createElement('p');
+          label.textContent = 'Details'; body.textContent = entry.description;
+          detail.append(label,body); article.append(detail);
+        }
+        if (entry.recovery && options.onRecover) {
+          const retry = document.createElement('button');
+          retry.type = 'button'; retry.textContent = 'Edit and retry';
+          retry.onclick = () => options.onRecover(entry.athena.runId);
+          article.append(retry);
+        }
+      } else if (entry.kind === 'signal-rms') {
+        window.AthenaNativeSignalRms.card(article, entry.result, options.onOpenSignalSource);
       } else if (entry.kind === 'edition') {
         const button = document.createElement('button');
         button.type = 'button';
@@ -311,10 +324,10 @@
         if (entry.kind === 'workflow-task') {
           node.dataset.botId = entry.botId;
           node.firstElementChild.textContent = entry.participants;
-          node.lastElementChild.textContent = entry.title + ' · ' + entry.status;
+          node.children[1].textContent = entry.title + ' · ' + entry.status;
           continue;
         }
-        if (entry.kind === 'edition') continue;
+        if (entry.kind === 'edition' || entry.kind === 'signal-rms') continue;
         if (entry.kind === 'tool') {
           const row = view.getToolElement(entry.toolId);
           if (row && row.parentElement !== node) node.appendChild(row);
@@ -530,7 +543,7 @@
       render();
     }
     function native(snapshot) {
-      const owner = item => ({ runId: item.runId, taskId: item.taskId, attemptId: item.runId });
+      const owner = item => ({ runId: item.runId, taskId: item.taskId, attemptId: item.workerRunId || item.runId });
       tools.clear();
       entries = (snapshot.messages || []).map(message => ({
         key: message.id, kind: 'message', role: message.role, text: message.text,
@@ -538,6 +551,45 @@
         botRequest: message.role === 'user' && message.botId !== 'chief',
         partial: message.partial, order: message.seq, athena: owner(message)
       }));
+      if (Array.isArray(snapshot.timeline)) {
+        const receipts = new Map((snapshot.artifacts || []).map(item => [JSON.stringify([item.runId,item.receipt.name,item.receipt.version,item.receipt.sha256]),item]));
+        const toolRows = new Map((snapshot.tools || []).map(tool => [tool.key,tool]));
+        const taskRows = new Map((snapshot.tasks || []).map(task => [JSON.stringify([task.runId,task.id]),task]));
+        const botName = id => (snapshot.bots || []).find(bot => bot.id === id)?.name || (id === 'chief' ? 'Chief' : 'Research bot');
+        const statuses = {succeeded:'Completed',completed:'Completed',failed:'Failed',cancelled:'Cancelled',interrupted:'Interrupted',running:'Running',delegated:'Delegated',not_started:'Did not start',result_unavailable:'Result unavailable',unreported:'No terminal receipt'};
+        entries = [];
+        for (const item of snapshot.timeline) {
+          const base = {key:item.key,order:item.seq,athena:owner(item)};
+          const tool = toolRows.get(item.toolKey);
+          if (item.kind === 'message') {
+            const m = item.message;
+            entries.push({...base,kind:'message',role:m.role,text:m.text,partial:m.partial,
+              speakerBotId:m.speakerBotId,speakerBotName:botName(m.speakerBotId),botRequest:m.role === 'user' && m.botId !== 'chief'});
+          } else if (item.kind === 'tool-invocation' && tool) {
+            tools.set(tool.key,{id:tool.key,toolName:tool.name,status:tool.status,active:tool.status === 'running',args:{},nativeReceipt:tool,athena:base.athena});
+            entries.push({...base,kind:'tool',toolId:tool.key});
+          } else if (item.kind === 'tool-result' && tool?.name === 'signal_rms_compare' && tool.status === 'succeeded' &&
+              window.AthenaNativeSignalRms?.validResult(tool.result, snapshot, tool)) {
+            entries.push({...base,kind:'signal-rms',result:tool.result});
+          } else if (item.kind === 'artifact') {
+            const r = item.receipt;
+            if (!options.onOpenEdition || !window.AthenaNativeResults?.validEdition(r,snapshot.projectId)) continue;
+            const source = receipts.get(JSON.stringify([item.runId,r.name,r.version,r.sha256]));
+            entries.push({...base,key:base.key + ':' + (source?.actionLabel || ''),kind:'edition',receipt:r,actionLabel:source?.actionLabel});
+          } else {
+            const task = taskRows.get(JSON.stringify([item.runId,item.taskId]));
+            const operation = task?.operation && window.AthenaEngineAdapter.describeWorkflowTask(task,snapshot.bots || []);
+            const labels = {'tool-result':'Tool result','agent-delegation':'Delegation','agent-status':'Task update',error:'Run failed','task-completion':'Run outcome'};
+            if (!labels[item.kind]) continue;
+            const title = item.kind === 'tool-result' ? tool?.name?.replaceAll('_',' ') : task?.operation ? task.title : botName(item.botId);
+            entries.push({...base,kind:'workflow-task',participants:operation ? operation.participants : labels[item.kind],title:title || 'Research task',
+              status:operation && item.kind === 'agent-status' && task.status === item.status ? operation.status : statuses[item.status] || 'Status unavailable',botId:item.botId,description:item.summary || item.errorCode || '',
+              recovery:item.kind === 'error' || ['cancelled','interrupted'].includes(item.status)});
+          }
+        }
+        render();
+        return;
+      }
       const operationEditions = [];
       for (const task of snapshot.tasks || []) {
         if (!task.operation) continue;

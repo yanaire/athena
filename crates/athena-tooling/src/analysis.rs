@@ -22,7 +22,7 @@ const MAX_FILE: usize = 1 << 20;
 const MAX_SNAPSHOT: usize = 2 << 20;
 const MAX_STREAM: usize = 16 << 10;
 pub(crate) const READY: &[u8] = b"ATHENA_SANDBOX_READY\n";
-pub(crate) const IDENTITY: &str = "athena-sandbox/1 wasmtime/51.0.0";
+pub(crate) const IDENTITY: &str = "athena-sandbox/1 wasmtime/51.0.1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {

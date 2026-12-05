@@ -30,22 +30,30 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
           test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq '.sha')"
-          gh release view "$tag" --json isDraft,assets |
-            jq -e '.isDraft == false and ([.assets[].name] | sort | contains([
-              "Athena-aarch64-apple-darwin.dmg", "Athena-windows-x64-setup.exe",
-              "SHA256SUMS.txt", "release-manifest.json"
-            ]))'
-          gh release download "$tag" --pattern release-manifest.json --dir "$RUNNER_TEMP"
-          jq -e --arg sha "$GITHUB_SHA" --arg version "$version" '
-            .schemaVersion == 1 and .version == $version and .tag == ("v" + $version) and
-            .sourceCommit == $sha and .runtimeProfile == "native-only" and
-            (.installers | keys == ["mac-arm64", "windows-x64"])
-          ' "$RUNNER_TEMP/release-manifest.json"
+          gh release view "$tag" --json isDraft,isPrerelease,name,tagName,assets > "$RUNNER_TEMP/release.json"
+          jq -e --arg tag "$tag" '
+            .isDraft == false and .isPrerelease == true and .tagName == $tag and
+            .name == ("Athena " + $tag + " — Developer Preview") and
+            (.assets | length > 0) and all(.assets[]; (.name | test("^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")))
+          ' "$RUNNER_TEMP/release.json"
+          dest="$RUNNER_TEMP/public-release"
+          mkdir "$dest"
+          while IFS= read -r name; do
+            curl -q --fail --location --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$name" --output "$dest/$name"
+          done < <(jq -r '.assets[].name' "$RUNNER_TEMP/release.json")
+          node scripts/check-published-release.mjs "$dest" "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')"
       - name: Check package contents
         working-directory: packages/launcher
         run: |
           node athena.mjs --version
-          npm pack --dry-run
+          npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/launcher-pack.json"
+          jq -e --arg version "$(node athena.mjs --version)" '
+            length == 1 and .[0].name == "@yanaire/athena" and .[0].version == $version and
+            (.[0].files | map(.path) | sort) == ["LICENSE", "athena.mjs", "package.json", "platform.mjs"]
+          ' "$RUNNER_TEMP/launcher-pack.json"
       - name: Publish with npm Trusted Publishing
         working-directory: packages/launcher
-        run: npm publish --provenance --access public --tag preview
+        run: |
+          archive="$(jq -er '.[0].filename' "$RUNNER_TEMP/launcher-pack.json")"
+          npm publish "$RUNNER_TEMP/$archive" --provenance --access public --tag preview

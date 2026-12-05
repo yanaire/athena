@@ -1,7 +1,7 @@
 //! Types serialized by the local desktop bridge and consumed by the renderer.
 use crate::{pi_archive::PiArchivePage, Event};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub mod providers;
 
@@ -10,12 +10,70 @@ pub mod providers;
 pub struct Project {
     pub id: String,
     pub name: String,
+    pub description: Option<String>,
     pub model: Option<String>,
     pub model_tools: bool,
     pub reasoning_level: Option<String>,
     /// Server-side routing state read in the same snapshot as the project model.
     #[serde(skip)]
     pub model_binding: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectTemplate {
+    Research,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppearancePreferences {
+    pub theme: AppearanceTheme,
+    pub text_size: AppearanceTextSize,
+    pub reduced_motion: bool,
+    pub default_side_view: AppearanceSideView,
+    pub send_key: AppearanceSendKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_collapsed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 32))]
+    pub dismissed_migration_fingerprints: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppearanceTheme {
+    Light,
+    Dark,
+    System,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppearanceTextSize {
+    Compact,
+    Default,
+    Large,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppearanceSideView {
+    Home,
+    Browser,
+    Files,
+    Workflow,
+    Artifacts,
+    Timeline,
+    Knowledge,
+    Research,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppearanceSendKey {
+    Enter,
+    ModEnter,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -39,12 +97,20 @@ pub struct Selection {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct NativeCapabilities {
+    #[serde(rename = "workspaceShell")]
+    pub workspace_shell: bool,
+    #[serde(rename = "appearancePreferences")]
+    pub appearance_preferences: bool,
+    #[serde(rename = "pluginExecution")]
+    pub plugin_execution: bool,
     #[serde(rename = "scopedRouting")]
     pub scoped_routing: bool,
     #[serde(rename = "engineeringRuns")]
     pub engineering_runs: bool,
     #[serde(rename = "attachmentImport")]
     pub attachment_import: bool,
+    #[serde(rename = "autonomousStudy")]
+    pub autonomous_study: bool,
     #[serde(rename = "emgAnalysis")]
     pub emg_analysis: bool,
     #[serde(rename = "numericMission")]
@@ -71,6 +137,8 @@ pub struct NativeCapabilities {
     pub streaming: bool,
     pub replay: bool,
     pub cancellation: bool,
+    #[serde(rename = "chatMcp")]
+    pub chat_mcp: bool,
     #[serde(rename = "descriptiveStats")]
     pub descriptive_stats: bool,
     #[serde(rename = "scheduledReminders")]
@@ -109,6 +177,7 @@ pub struct Snapshot {
     pub provider_id: String,
     pub active_provider_profile_id: Option<String>,
     pub engine_kind: EngineKind,
+    pub managed_storage_path: String,
     pub capabilities: NativeCapabilities,
     #[serde(flatten)]
     pub selection: Selection,
@@ -158,6 +227,8 @@ pub fn schema() -> schemars::Schema {
         .for_serialize()
         .into_generator();
     generator.subschema_for::<providers::ProviderProfileInput>();
+    generator.subschema_for::<AppearancePreferences>();
+    generator.subschema_for::<ProjectTemplate>();
     generator.into_root_schema_for::<DesktopPayload>()
 }
 

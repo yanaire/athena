@@ -1,8 +1,24 @@
 use super::{files, interrupt, running, sql_error, OptionalExtension, Result, Store};
+use athena_core::desktop::AppearancePreferences;
 pub use athena_core::desktop::{Project, Selection, Session};
 use athena_core::EngineError;
-use rusqlite::{params, Transaction, TransactionBehavior};
-use std::path::{Path, PathBuf};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{ErrorKind, Read, Write},
+    path::{Path, PathBuf},
+};
+
+const MAX_WORKSPACE_STATE_BYTES: usize = 1024 * 1024;
+const MAX_DISMISSED_MIGRATIONS: usize = 32;
+
+fn workspace_state_error() -> EngineError {
+    EngineError::new(
+        "workspace_state_storage",
+        "Workspace recovery storage is unavailable.",
+    )
+}
 
 pub struct DesktopStore(Store);
 
@@ -58,6 +74,45 @@ impl DesktopStore {
         &self.0
     }
 
+    pub fn storage_directory(&self) -> &Path {
+        self.0.path.parent().expect("database paths have a parent")
+    }
+
+    pub fn appearance_preferences(&self) -> Result<Option<AppearancePreferences>> {
+        load_appearance_preferences(&self.0.state()?.db)
+    }
+
+    pub fn save_appearance_preferences(&self, preferences: &AppearancePreferences) -> Result<()> {
+        validate_migration_dismissals(&preferences.dismissed_migration_fingerprints)?;
+        let mut state = self.0.state()?;
+        let tx = state
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        let mut merged = preferences.clone();
+        let saved = load_appearance_preferences(&tx)?;
+        merged.sidebar_collapsed = merged
+            .sidebar_collapsed
+            .or(saved.as_ref().and_then(|saved| saved.sidebar_collapsed));
+        let mut fingerprints =
+            saved.map_or_else(Vec::new, |saved| saved.dismissed_migration_fingerprints);
+        for fingerprint in &merged.dismissed_migration_fingerprints {
+            if !fingerprints.contains(fingerprint) {
+                fingerprints.push(fingerprint.clone());
+            }
+        }
+        fingerprints.drain(..fingerprints.len().saturating_sub(MAX_DISMISSED_MIGRATIONS));
+        merged.dismissed_migration_fingerprints = fingerprints;
+        let json = serde_json::to_string(&merged).map_err(super::decode_error)?;
+        tx.execute(
+            "INSERT INTO desktop_appearance_preferences(singleton, preferences) VALUES (1, ?1)
+                 ON CONFLICT(singleton) DO UPDATE SET preferences=excluded.preferences",
+            [json],
+        )
+        .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)
+    }
+
     pub fn selection(&self) -> Result<Selection> {
         let mut state = self.0.state()?;
         let tx = state.db.transaction().map_err(sql_error)?;
@@ -80,13 +135,46 @@ impl DesktopStore {
     }
 
     pub fn create_project(&self, project: &str, name: &str) -> Result<Selection> {
+        self.create_project_with_setup(project, name, None, None)
+    }
+
+    pub fn create_project_with_setup(
+        &self,
+        project: &str,
+        name: &str,
+        description: Option<&str>,
+        starter_session: Option<(&str, &str)>,
+    ) -> Result<Selection> {
         let name = checked_name(name)?;
+        let description = description.map(str::trim).filter(|text| !text.is_empty());
+        if description.is_some_and(|text| {
+            text.len() > 4096
+                || text
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        }) {
+            return Err(EngineError::new(
+                "invalid_project_description",
+                "Enter a project description of at most 4096 bytes using plain text.",
+            ));
+        }
         self.change(|tx| {
             tx.execute(
                 "INSERT INTO desktop_projects(id,name) VALUES (?1,?2)",
                 params![project, name],
             )
             .map_err(sql_error)?;
+            if let Some(description) = description {
+                tx.execute(
+                    "INSERT INTO desktop_project_descriptions(project, description) VALUES (?1, ?2)",
+                    params![project, description],
+                )
+                .map_err(sql_error)?;
+            }
+            if let Some((session, title)) = starter_session {
+                insert_session(tx, project, session, checked_name(title)?)?;
+                select_session(tx, project, session)?;
+            }
             select_project(tx, project)
         })
     }
@@ -186,6 +274,32 @@ impl DesktopStore {
         })
     }
 
+    pub fn rename_session(&self, project: &str, session: &str, name: &str) -> Result<Selection> {
+        let name = checked_name(name)?;
+        self.change(|tx| {
+            let selected: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM desktop_selection d
+                     JOIN desktop_projects p ON p.id=d.project
+                     WHERE d.singleton=1 AND p.id=?1 AND p.active_session=?2)",
+                    params![project, session],
+                    |row| row.get(0),
+                )
+                .map_err(sql_error)?;
+            if !selected {
+                return Err(missing_session());
+            }
+            require_visible_session(tx, project, session)?;
+            super::migration::pi_archive::require_writable(tx, session)?;
+            tx.execute(
+                "UPDATE desktop_sessions SET name=?3 WHERE project=?1 AND session=?2",
+                params![project, session, name],
+            )
+            .map_err(sql_error)?;
+            Ok(())
+        })
+    }
+
     pub fn require_project(&self, project: &str) -> Result<()> {
         let exists: bool = self
             .0
@@ -200,6 +314,88 @@ impl DesktopStore {
         if !exists {
             return Err(missing_project());
         }
+        Ok(())
+    }
+
+    /// Return a validated, project-scoped private directory for v0.4.0 feature state
+    /// without altering the SQLite schema (`PRAGMA user_version = 1`).
+    pub fn v040_project_dir(&self, project: &str, namespace: &str) -> Result<PathBuf> {
+        let valid_segment = |segment: &str| {
+            !segment.is_empty()
+                && segment.len() <= 64
+                && segment
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        };
+        if !valid_segment(project) || !valid_segment(namespace) {
+            return Err(EngineError::new(
+                "invalid_v040_scope",
+                "Project and feature namespace identifiers must be safe ASCII segments.",
+            ));
+        }
+        self.require_project(project)?;
+        let root = self.0.path.with_extension("v040");
+        let project_dir = root.join(project);
+        let target = project_dir.join(namespace);
+        let helper = self.0.windows_acl_helper.as_deref();
+        files::private_directory(&root, true, helper)?;
+        files::private_directory(&project_dir, true, helper)?;
+        files::private_directory(&target, true, helper)?;
+        Ok(target)
+    }
+
+    fn workspace_state_path(&self, project: &str) -> Result<PathBuf> {
+        // Keep case-sensitive project IDs distinct on case-insensitive filesystems.
+        let project_hash = Sha256::digest(project.as_bytes());
+        Ok(self
+            .v040_project_dir(project, "workspace")?
+            .join(format!("{project_hash:x}.json")))
+    }
+
+    pub fn load_workspace_state(&self, project: &str) -> Result<Option<Vec<u8>>> {
+        let path = self.workspace_state_path(project)?;
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(workspace_state_error()),
+        };
+        files::validate_file(&path, self.0.windows_acl_helper.as_deref())
+            .map_err(|_| workspace_state_error())?;
+        if metadata.len() > MAX_WORKSPACE_STATE_BYTES as u64 {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(&path)
+            .and_then(|file| {
+                file.take((MAX_WORKSPACE_STATE_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|_| workspace_state_error())?;
+        Ok((bytes.len() <= MAX_WORKSPACE_STATE_BYTES).then_some(bytes))
+    }
+
+    pub fn save_workspace_state(&self, project: &str, bytes: &[u8]) -> Result<()> {
+        if bytes.len() > MAX_WORKSPACE_STATE_BYTES {
+            return Err(EngineError::new(
+                "workspace_state_limit",
+                "Workspace recovery is full.",
+            ));
+        }
+        let path = self.workspace_state_path(project)?;
+        let dir = path.parent().ok_or_else(workspace_state_error)?;
+        let mut staged =
+            tempfile::NamedTempFile::new_in(dir).map_err(|_| workspace_state_error())?;
+        files::protect_temporary(staged.path(), self.0.windows_acl_helper.as_deref())
+            .map_err(|_| workspace_state_error())?;
+        staged
+            .write_all(bytes)
+            .and_then(|()| staged.as_file().sync_all())
+            .map_err(|_| workspace_state_error())?;
+        staged.persist(&path).map_err(|_| workspace_state_error())?;
+        #[cfg(unix)]
+        fs::File::open(dir)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| workspace_state_error())?;
         Ok(())
     }
 
@@ -249,21 +445,7 @@ impl DesktopStore {
     }
 
     pub fn require_visible_session(&self, project: &str, session: &str) -> Result<()> {
-        let visible: bool = self
-            .journal()
-            .state()?
-            .db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM desktop_sessions s WHERE s.project=?1 AND s.session=?2
-             AND NOT EXISTS(SELECT 1 FROM desktop_internal_sessions i WHERE i.session=s.session))",
-                params![project, session],
-                |row| row.get(0),
-            )
-            .map_err(sql_error)?;
-        if !visible {
-            return Err(missing_session());
-        }
-        Ok(())
+        require_visible_session(&self.journal().state()?.db, project, session)
     }
 
     pub fn require_writable_session(&self, project: &str, session: &str) -> Result<()> {
@@ -420,6 +602,34 @@ pub(super) fn write_bound_model(
     Ok(())
 }
 
+fn load_appearance_preferences(db: &Connection) -> Result<Option<AppearancePreferences>> {
+    let saved: Option<String> = db
+        .query_row(
+            "SELECT preferences FROM desktop_appearance_preferences WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql_error)?;
+    saved
+        .map(|json| serde_json::from_str(&json).map_err(super::decode_error))
+        .transpose()
+}
+
+fn validate_migration_dismissals(fingerprints: &[String]) -> Result<()> {
+    if fingerprints.len() > MAX_DISMISSED_MIGRATIONS
+        || fingerprints
+            .iter()
+            .any(|hash| super::blob_store::validate_sha(hash).is_err())
+    {
+        return Err(EngineError::new(
+            "invalid_migration_dismissals",
+            "Use at most 32 SHA-256 fingerprints for dismissed migrations.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn checked_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
@@ -440,6 +650,21 @@ fn missing_session() -> EngineError {
         "session_not_found",
         "Conversation is unavailable in this project.",
     )
+}
+
+fn require_visible_session(db: &Connection, project: &str, session: &str) -> Result<()> {
+    let visible: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM desktop_sessions s WHERE s.project=?1 AND s.session=?2
+             AND NOT EXISTS (SELECT 1 FROM desktop_internal_sessions i WHERE i.session=s.session))",
+            params![project, session],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    if !visible {
+        return Err(missing_session());
+    }
+    Ok(())
 }
 
 fn select_project(tx: &Transaction<'_>, project: &str) -> Result<()> {
@@ -498,9 +723,10 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
         .map_err(sql_error)?;
     let mut projects = tx
         .prepare(
-            "SELECT p.id,p.name,p.model,p.model_tools,b.binding,r.reasoning_level FROM desktop_projects p
+            "SELECT p.id,p.name,p.model,p.model_tools,b.binding,r.reasoning_level,d.description FROM desktop_projects p
              LEFT JOIN desktop_model_bindings b ON b.project=p.id
-             LEFT JOIN desktop_project_reasoning r ON r.project=b.project ORDER BY p.seq",
+             LEFT JOIN desktop_project_reasoning r ON r.project=b.project
+             LEFT JOIN desktop_project_descriptions d ON d.project=p.id ORDER BY p.seq",
         )
         .map_err(sql_error)?;
     let projects = projects
@@ -512,6 +738,7 @@ fn snapshot(tx: &Transaction<'_>) -> Result<Selection> {
                 model_tools: row.get(3)?,
                 model_binding: row.get(4)?,
                 reasoning_level: row.get(5)?,
+                description: row.get(6)?,
             })
         })
         .map_err(sql_error)?

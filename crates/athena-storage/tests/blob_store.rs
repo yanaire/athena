@@ -1,3 +1,4 @@
+use athena_core::{surface::VerificationLevel, v040::ArtifactRef};
 use athena_storage::{blob_store::CHUNK_BYTES, BlobRef, ScientificBlobStore, StoreQuota};
 use std::fs;
 use std::io::{self, Read};
@@ -38,6 +39,43 @@ fn put(store: &ScientificBlobStore, project: &str, bytes: &[u8]) -> BlobRef {
     store
         .import(project, "application/octet-stream", bytes, &RUN)
         .unwrap()
+}
+
+#[test]
+fn dataset_restore_preserves_gaps_and_rolls_back_conflicts() {
+    let (_dir, store) = fresh(StoreQuota::default());
+    let blob = put(&store, "origin", b"observations");
+    let mut pin = ArtifactRef {
+        project_id: "receiving".into(),
+        artifact_id: "sampling".into(),
+        version: 3,
+        sha256: blob.sha256,
+        size_bytes: blob.size_bytes,
+        media_type: blob.media_type,
+        verification_level: VerificationLevel::IntegrityVerified,
+    };
+    let registry = store.registry();
+    let restored = registry
+        .restore_edition(&pin, None, &b"observations"[..], &RUN)
+        .unwrap();
+    assert_eq!(restored.version, 3);
+    assert!(registry.get("receiving", "sampling", 1).is_err());
+    let different = put(&store, "origin", b"different");
+    pin.sha256 = different.sha256;
+    pin.size_bytes = different.size_bytes;
+    let conflict = registry
+        .restore_edition(&pin, None, &b"different"[..], &RUN)
+        .unwrap_err();
+    assert_eq!(conflict.code, "bundle_dataset_conflict");
+    assert!(store.metadata("receiving", &pin.sha256).is_err());
+    assert_eq!(registry.get("receiving", "sampling", 3).unwrap(), restored);
+    assert_eq!(
+        registry
+            .register("receiving", "sampling", &restored.blob.sha256)
+            .unwrap()
+            .version,
+        4
+    );
 }
 
 fn matching(root: &Path, prefix: &str) -> Vec<PathBuf> {

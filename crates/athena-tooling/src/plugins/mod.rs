@@ -8,6 +8,7 @@ pub mod matrix;
 mod ngspice;
 pub mod policy;
 pub mod process;
+pub mod sdk;
 pub use process::ExecutionReceipt;
 
 use crate::{digest, http_mcp::schema, io_error};
@@ -313,6 +314,16 @@ fn read_local_file(root: &Path, name: &str, max_bytes: usize) -> Result<Vec<u8>,
     };
     #[cfg(not(unix))]
     let file = File::open(path).map_err(|_| invalid())?;
+    read_regular_file(file, max_bytes)
+}
+
+fn read_regular_file(file: File, max_bytes: usize) -> Result<Vec<u8>, EngineError> {
+    let invalid = || {
+        EngineError::new(
+            "engineering_invalid_artifact",
+            "Expected a bounded regular file with one link.",
+        )
+    };
     let metadata = file.metadata().map_err(io_error)?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > max_bytes as u64 {
         return Err(invalid());

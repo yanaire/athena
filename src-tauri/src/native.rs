@@ -1,16 +1,18 @@
 use athena_core::desktop::{
-    EngineKind, LiveEvent, NativeCapabilities, ReplayPage, Snapshot, Started,
+    AppearancePreferences, EngineKind, LiveEvent, NativeCapabilities, ProjectTemplate, ReplayPage,
+    Snapshot, Started,
 };
 use athena_core::{EngineError, Event};
 use athena_providers::ConfiguredProvider;
 #[cfg(test)]
 use athena_providers::Ollama;
 use athena_runtime::team::{
-    run_routed_actor_team, RoutedTeam, TeamLimits, TeamMember, TeamRoute, TeamWorkerRoute,
+    run_routed_actor_team_with_tools, RoutedTeam, TeamLimits, TeamMember, TeamRoute,
+    TeamWorkerRoute,
 };
 use athena_runtime::{
-    engineering::bot::Access, run_bot, run_engineering_project, run_project, BotRunInput,
-    CancellationToken, Limits, RunInput,
+    chat_tools, engineering::bot::Access, run_bot_with_tools, run_engineering_project,
+    run_project_with_tools, BotRunInput, CancellationToken, Limits, RunInput,
 };
 use athena_storage::{BoundModel, DesktopStore, Selection};
 use provider_settings::ProviderRoute;
@@ -30,20 +32,32 @@ pub(crate) mod autonomous;
 pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
+mod chat_approval;
+mod chat_browser;
+pub(crate) mod chat_mcp;
+pub(crate) mod compute;
 pub(crate) mod engineering;
+pub(crate) mod engineering_v2;
 pub(crate) mod extensions;
 pub(crate) mod knowledge;
+pub(crate) mod local_ai;
 pub(crate) mod migration;
 mod multimodal;
+pub(crate) mod notebook;
+pub(crate) mod plugin_sdk;
 pub(crate) mod provider_settings;
 pub(crate) mod publications;
 pub(crate) mod research_api;
+pub(crate) mod research_bundle;
 pub(crate) mod scheduler;
+pub(crate) mod signal_rms;
+pub(crate) mod study;
 pub(crate) mod team;
 #[cfg(test)]
 mod test_http;
 #[cfg(all(test, unix))]
 mod tests;
+pub(crate) mod workspace_state;
 
 pub const WINDOW: &str = "native";
 const EVENT: &str = "athena-native-event";
@@ -74,6 +88,8 @@ pub struct NativeHost {
     launcher: Result<ConfiguredProvider>,
     launcher_id: String,
     provider_edit: Mutex<()>,
+    chat_mcp_approval: tokio::sync::Mutex<()>,
+    notebook_kernels: notebook::ProjectKernels,
     activity: Mutex<Activity>,
     drained: Notify,
 }
@@ -125,6 +141,7 @@ struct RunSpec {
     model: String,
     limits: Limits,
     target: RunTarget,
+    chat_tools: Vec<Box<dyn chat_tools::Tool>>,
 }
 
 impl Reservation {
@@ -155,6 +172,7 @@ fn native_snapshot(
     provider_id: String,
     active_provider_profile_id: Option<String>,
     provider_ready: bool,
+    managed_storage_path: String,
 ) -> Snapshot {
     let research_ready =
         provider_ready && research_api::workflow::supports_research_receipts(&provider_id);
@@ -168,11 +186,16 @@ fn native_snapshot(
         engine_kind: EngineKind::Native,
         provider_id,
         active_provider_profile_id,
+        managed_storage_path,
         selection,
         capabilities: NativeCapabilities {
+            workspace_shell: true,
+            appearance_preferences: true,
+            plugin_execution: cfg!(target_os = "linux"),
             scoped_routing: true,
             engineering_runs: true,
             attachment_import: true,
+            autonomous_study: cfg!(unix),
             emg_analysis: true,
             numeric_mission: research_ready,
             paper_writing: research_ready,
@@ -189,6 +212,7 @@ fn native_snapshot(
             streaming: true,
             replay: true,
             cancellation: true,
+            chat_mcp: true,
             descriptive_stats: tool_model_ready,
             scheduled_reminders: true,
             reminder_management: true,
@@ -245,6 +269,8 @@ impl NativeHost {
             launcher,
             launcher_id,
             provider_edit: Mutex::default(),
+            chat_mcp_approval: tokio::sync::Mutex::default(),
+            notebook_kernels: notebook::ProjectKernels::default(),
             windows_storage_helper: helper.clone(),
             store: DesktopStore::open(path, helper)?,
             migration_backups: path.with_file_name("migration-backups"),
@@ -267,7 +293,26 @@ impl NativeHost {
                 project.reasoning_level = None;
             }
         }
-        Ok(native_snapshot(selection, provider_id, profile_id, ready))
+        Ok(native_snapshot(
+            selection,
+            provider_id,
+            profile_id,
+            ready,
+            self.store
+                .storage_directory()
+                .to_string_lossy()
+                .into_owned(),
+        ))
+    }
+
+    fn change_selection(
+        &self,
+        change: impl FnOnce(&DesktopStore) -> Result<Selection>,
+    ) -> Result<Snapshot> {
+        let ((), selection) = self
+            .notebook_kernels
+            .change_selection(|| Ok(((), change(&self.store)?)))?;
+        self.snapshot(selection)
     }
 
     fn session_model(
@@ -443,6 +488,7 @@ impl NativeHost {
                 model: selected.model,
                 limits,
                 target,
+                chat_tools: Vec::new(),
             },
             emit,
         )
@@ -509,15 +555,19 @@ impl NativeHost {
                 }
                 emit(&project, event);
             };
+            let tool_access = chat_tools::Access {
+                store: &host.store,
+                project: &project,
+                tools: &spec.chat_tools,
+            };
             let result = match &spec.target {
                 RunTarget::Chief { prompt } | RunTarget::ChiefWithImages { prompt, .. } => {
                     let provider = spec.route.provider().adapter();
                     let attached = images.map(|images| {
                         athena_providers::WithRunImages::new(provider, &images.parts)
                     });
-                    run_project(
-                        &host.store,
-                        &project,
+                    run_project_with_tools(
+                        tool_access,
                         attached.as_ref().map_or(provider, |provider| provider),
                         RunInput {
                             session,
@@ -552,8 +602,8 @@ impl NativeHost {
                     .await
                 }
                 RunTarget::Bot { task } => {
-                    run_bot(
-                        &host.store,
+                    run_bot_with_tools(
+                        tool_access,
                         spec.route.provider().adapter(),
                         BotRunInput {
                             project: &project,
@@ -589,8 +639,8 @@ impl NativeHost {
                             revision: Some(member.revision),
                         })
                         .collect();
-                    run_routed_actor_team(
-                        &host.store,
+                    run_routed_actor_team_with_tools(
+                        tool_access,
                         TeamRoute {
                             project: &project,
                             lead_task: lead_task.as_deref(),
@@ -757,6 +807,18 @@ fn host(app: &AppHandle) -> Result<Arc<NativeHost>> {
         .ok_or_else(unavailable)
 }
 
+#[allow(dead_code)]
+pub(crate) fn require_selected_project(store: &DesktopStore, project_id: &str) -> Result<()> {
+    store.require_project(project_id)?;
+    if store.selection()?.selected_project_id.as_deref() != Some(project_id) {
+        return Err(EngineError::new(
+            "project_mismatch",
+            "Active project does not match the requested project scope.",
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
     let owner = host(&app)?;
@@ -764,21 +826,41 @@ pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
 }
 
 #[tauri::command]
-pub async fn native_create_project(app: AppHandle, name: String) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .create_project(&Uuid::new_v4().to_string(), &name)
-        .and_then(|selection| owner.snapshot(selection))
+pub async fn native_create_project(
+    app: AppHandle,
+    name: String,
+    description: Option<String>,
+    template: Option<ProjectTemplate>,
+) -> Result<Snapshot> {
+    let starter_session = template.map(|ProjectTemplate::Research| Uuid::new_v4().to_string());
+    host(&app)?.change_selection(|store| {
+        store.create_project_with_setup(
+            &Uuid::new_v4().to_string(),
+            &name,
+            description.as_deref(),
+            starter_session.as_deref().map(|id| (id, "Research notes")),
+        )
+    })
+}
+
+#[tauri::command]
+pub async fn native_load_appearance_preferences(
+    app: AppHandle,
+) -> Result<Option<AppearancePreferences>> {
+    host(&app)?.store.appearance_preferences()
+}
+
+#[tauri::command]
+pub async fn native_save_appearance_preferences(
+    app: AppHandle,
+    preferences: AppearancePreferences,
+) -> Result<()> {
+    host(&app)?.store.save_appearance_preferences(&preferences)
 }
 
 #[tauri::command]
 pub async fn native_select_project(app: AppHandle, project_id: String) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .select_project(&project_id)
-        .and_then(|selection| owner.snapshot(selection))
+    host(&app)?.change_selection(|store| store.select_project(&project_id))
 }
 
 #[tauri::command]
@@ -787,11 +869,9 @@ pub async fn native_create_session(
     project_id: String,
     name: String,
 ) -> Result<Snapshot> {
-    let owner = host(&app)?;
-    owner
-        .store
-        .create_session(&project_id, &Uuid::new_v4().to_string(), &name)
-        .and_then(|selection| owner.snapshot(selection))
+    host(&app)?.change_selection(|store| {
+        store.create_session(&project_id, &Uuid::new_v4().to_string(), &name)
+    })
 }
 
 #[tauri::command]
@@ -800,11 +880,22 @@ pub async fn native_select_session(
     project_id: String,
     session_id: String,
 ) -> Result<Snapshot> {
+    host(&app)?.change_selection(|store| store.select_session(&project_id, &session_id))
+}
+
+#[tauri::command]
+pub async fn native_rename_session(
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    name: String,
+) -> Result<Snapshot> {
     let owner = host(&app)?;
-    owner
-        .store
-        .select_session(&project_id, &session_id)
-        .and_then(|selection| owner.snapshot(selection))
+    owner.snapshot(
+        owner
+            .store
+            .rename_session(&project_id, &session_id, &name)?,
+    )
 }
 
 #[tauri::command]

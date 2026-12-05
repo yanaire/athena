@@ -336,7 +336,8 @@ test('native research tasks show an attributed activity, retain published partia
   p.apply(event(3,'workflow.task_started',op));
   show();
   const activity = e.host.querySelector('[aria-label="Research task"]');
-  assert.match(activity.textContent,/Chief → Data AnalystEMG analysis · Running/);
+  assert.match(activity.textContent,/Data Analyst/);
+  assert.match(activity.textContent,/EMG analysis · Running/);
   assert.equal(e.host.querySelectorAll('[data-role="assistant"]').length,0);
   const result = event(4,'workflow.task_completed',{...op,editions:[receipt],text:'fabricated answer'});
   p.apply(result);
@@ -345,8 +346,10 @@ test('native research tasks show an attributed activity, retain published partia
   show();
   show();
   assert.equal(e.host.querySelector('[aria-label="Research task"]'),activity);
-  assert.match(activity.textContent,/EMG analysis · Completed/);
-  assert.match(e.host.querySelector('[data-role="status"]').textContent,/Run outcomeLiterature unavailable/);
+  const states = [...e.host.querySelectorAll('[aria-label="Research task"]')];
+  assert.equal(states.length,3);
+  assert.match(states[1].textContent,/EMG analysis · Completed/);
+  assert.match(states[2].textContent,/Literature unavailable/);
   assert.equal(e.host.querySelectorAll('[data-role="assistant"]').length,0);
   assert.doesNotMatch(e.host.textContent,/fabricated|ws|analyst|t ·/);
   assert.equal(e.host.querySelectorAll('[data-stream-edition]').length,1);
@@ -354,4 +357,40 @@ test('native research tasks show an attributed activity, retain published partia
   e.click(e.host.querySelector('[data-stream-edition]'));
   assert.deepEqual(JSON.parse(JSON.stringify(opened)),[receipt]);
   e.close();
+});
+
+test('native timeline keeps public text, tool result and run failure in journal order', () => {
+  const recoveries = [];
+  const e = environment({onRecover: runId => recoveries.push(runId)});
+  const p = e.window.AthenaEngineAdapter.createNativeV1Projector({projectId:'p',sessionId:'s'});
+  let seq = 0;
+  const apply = (kind,payload) => assert.equal(p.apply({
+    version:1, session_id:'s', run_id:'r', task_id:'r', bot_id:'chief', seq:++seq, kind, payload
+  }).applied, true);
+  const tool = {round:1,id:'internal-test-tool',name:'descriptive_stats'};
+  try {
+    apply('run.started',{message:'Analyze the input.'});
+    apply('model.requested',{round:1,provider:'ollama',model:'local-model'});
+    apply('model.text_delta',{round:1,text:'Checking. <thi'});
+    e.view.native(p.getState());
+    assert.match(e.host.querySelector('[data-role="assistant"]').textContent,/Checking\./);
+
+    apply('model.text_delta',{round:1,text:'nk>private internal chain</think>'});
+    apply('tool.started',tool);
+    apply('tool.completed',{...tool,result:{mean:6,privateDebug:'forbidden raw output'}});
+    apply('run.failed',{code:'provider_timeout',summary:'The provider timed out. <reasoning>hidden failure analysis</reasoning> Bearer fake-secret-credential'});
+    const state = p.getState();
+    e.view.native(state);
+    e.view.native(state);
+    const transcript = e.host.textContent;
+    assert.ok(transcript.indexOf('Checking.') < transcript.indexOf('Descriptive statistics'));
+    assert.ok(transcript.indexOf('Descriptive statistics') < transcript.indexOf('Tool result'));
+    assert.ok(transcript.indexOf('Tool result') < transcript.indexOf('The provider timed out.'));
+    assert.equal(transcript.match(/The provider timed out\./g)?.length,1);
+    assert.doesNotMatch(transcript,/private internal chain|hidden failure analysis|fake-secret-credential|forbidden raw output/);
+    assert.equal(e.host.querySelectorAll('[data-ap-tool]').length,1);
+    const retry = [...e.host.querySelectorAll('button')].find(button => button.textContent === 'Edit and retry');
+    retry?.onclick();
+    assert.deepEqual(recoveries,['r']);
+  } finally { e.close(); }
 });
