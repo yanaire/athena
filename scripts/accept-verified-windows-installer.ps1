@@ -55,14 +55,17 @@ while ($wall.Elapsed.TotalSeconds -lt 415) {
     $window = [System.Windows.Automation.AutomationElement]::FromHandle($owner.MainWindowHandle)
     $controls = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     $names = @($controls | ForEach-Object { $_.Current.Name })
-    $run = @($controls | Where-Object { $_.Current.Name.Replace('&', '') -eq 'Run' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button })
+    $run = @($controls | Where-Object { $_.Current.Name.Replace('&', '') -eq 'Run' })
     $always = @($controls | Where-Object { $_.Current.Name.Replace('&', '') -eq 'Always ask before opening this file' })
+    $publisher = $names -contains 'Unknown Publisher'
+    $matchesFile = @($names | Where-Object { $_ -and $_.IndexOf($relativePath, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -eq 1
     if (-not $logged[$plan.phase]) {
-      [Console]::WriteLine(('Prompt for {0} with control labels: {1}' -f $plan.phase, ($names -join ' | ')))
+      [Console]::WriteLine(('Prompt for {0}: Run={1}, AlwaysAsk={2}, Publisher={3}, File={4}, expected={5}; controls {6}' -f
+        $plan.phase, $run.Count, $always.Count, $publisher, $matchesFile, $relativePath, ($names -join ' | ')))
       $logged[$plan.phase] = $true
     }
-    if ($run.Count -ne 1 -or $always.Count -ne 1 -or $names -notcontains 'Unknown Publisher' -or
-        -not ($names | Where-Object { $_ -like "*$relativePath*" })) { continue }
+    if ($run.Count -ne 1 -or $always.Count -ne 1 -or -not $publisher -or -not $matchesFile) { continue }
+    $invokeRun = $run[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
     $checked = $always[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
     if ($checked -ne [System.Windows.Automation.ToggleState]::On) { throw 'Always ask was not checked. The warning was left pending.' }
     if ((Get-FileHash -LiteralPath $cached -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin.sha256 -or
@@ -78,7 +81,7 @@ while ($wall.Elapsed.TotalSeconds -lt 415) {
       authenticode = 'NotSigned'; zoneId = 3; alwaysAskCheckedBeforeRun = $true; ownerPid = $owner.Id
       consent = 'Run button on the native Windows per-file warning'
     }
-    $run[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $invokeRun.Invoke()
     $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $env:ATHENA_APPROVAL_EVIDENCE "approval-$($plan.phase).json") -Encoding utf8
     $approved[$plan.phase] = $true
   }
