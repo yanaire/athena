@@ -23,7 +23,7 @@ $wall = [System.Diagnostics.Stopwatch]::StartNew()
 
 function Save-ApprovalScreenshot([string]$Phase) {
   $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $bitmap = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+  $bitmap = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
   try {
     $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)

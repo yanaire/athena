@@ -98,7 +98,7 @@ try {
   $env:ATHENA_APPROVAL_EVIDENCE = $evidence
   $env:ATHENA_APPROVAL_ROOT = $managedRoot
   $approvalScript = Join-Path $PSScriptRoot 'accept-verified-windows-installer.ps1'
-  $approver = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell1.0\powershell.exe') `
+  $approver = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
     -ArgumentList @('-NoProfile', '-NonInteractive', '-File', ('"' + $approvalScript + '"')) `
     -RedirectStandardOutput (Join-Path $evidence 'installer-approval.stdout.log') `
     -RedirectStandardError (Join-Path $evidence 'installer-approval.stderr.log') -PassThru
