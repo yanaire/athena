@@ -31,19 +31,33 @@ Computer Use는 v0.4.0에서 다루는 기능으로, v0.3.0에서는 비활성�
 
 ## 빠른 시작
 
-### 옵션 A — 설치 및 업데이트
+### 옵션 A — 공개 후 설치 및 업데이트
 
-v0.3.0은 아직 GitHub Releases에 공개되지 않았습니다. 공개하려면 Apple Silicon Mac과 Windows 11 x64 PC 실기기에서 GUI 인수 테스트를 마치고, 실제 모델 및 API 연동을 확인한 뒤 최종 보안 승인을 받아야 합니다. 공개 후에는 Apple Silicon용 DMG 또는 Windows x64용 NSIS `-setup.exe`를 선택하세요. [GitHub Releases](https://github.com/yanaire/athena/releases)
+Developer Preview 설치 파일, npm 런처와 Homebrew Tap을 준비하고 있습니다. 아래 명령은 해당 파일과 패키지가 공개된 뒤 사용할 수 있습니다. 현재 패키지 명세의 버전은 `0.3.0`입니다. [GitHub Releases](https://github.com/yanaire/athena/releases) · [배포 준비와 현재 상태](docs/desktop-distribution.md)
 
-v0.2.0 또는 v0.2.1에서 업그레이드하면 기존 로컬 SQLite 작업 공간(`PRAGMA user_version = 1`)이 보존됩니다. 새 과학 데이터 세트와 프로젝트별 근거 자료 색인은 작업 공간 데이터베이스와 나란히 별도 파일로 저장됩니다.
+**Node.js 22 이상을 사용하는 macOS Apple Silicon 또는 Windows x64**
 
-npm/Bun, Homebrew, WinGet을 통한 배포도 아직 대기 중입니다. [배포 안내](docs/desktop-distribution.md)
+```sh
+npm install --global @yanaire/athena@preview
+athena setup
+athena
+```
 
-| 채널 | 게시 후 명령 |
-| --- | --- |
-| npm 또는 Bun | `npx @yanaire/athena` 또는 `bunx @yanaire/athena`. Developer Preview 태그를 지정하려면 패키지 이름 뒤에 `@preview`를 붙이세요. |
-| Homebrew | `brew install --cask yanaire/tap/athena` |
-| WinGet | `winget install Yanaire.Athena` |
+런처는 OS와 아키텍처를 감지하고 확인을 받은 뒤 릴리스 명세와 다운로드 파일의 해시를 대조합니다. 새 프리뷰가 공개되면 `npm install --global @yanaire/athena@preview`를 다시 실행한 다음 `athena update`로 런처와 관리 대상 앱을 업데이트하세요. 앱을 지우려면 `athena uninstall`을 실행하세요. 연구 데이터는 보존됩니다. 이어서 `npm uninstall --global @yanaire/athena`로 명령을 제거할 수 있습니다. 다른 경로로 설치한 앱은 해당 경로로 업데이트하고 제거하세요.
+
+**Homebrew를 사용하는 macOS Apple Silicon**
+
+```sh
+brew tap yanaire/tap
+brew install --cask yanaire/tap/athena
+brew upgrade --cask yanaire/tap/athena
+```
+
+앱을 지울 때는 `brew uninstall --cask yanaire/tap/athena`를 사용하세요. 앱 데이터를 보존하려면 `--zap`을 사용하지 마세요. 먼저 공식 Tap과 Cask가 공개되어야 합니다. Homebrew가 Cask 신뢰를 요구하면 소스를 확인한 뒤 `brew trust --cask yanaire/tap/athena`를 실행하세요.
+
+**직접 다운로드**
+
+macOS ARM64에서는 공식 릴리스에서 `Athena-aarch64-apple-darwin.dmg`와 `SHA256SUMS.txt`를 함께 받으세요. 터미널에서 다운로드 폴더로 이동해 `shasum -a 256 Athena-aarch64-apple-darwin.dmg`를 실행하고 출력된 해시를 `SHA256SUMS.txt`의 DMG 항목 및 릴리스 명세와 비교하세요. 그다음 DMG를 열어 Athena를 응용 프로그램 폴더에 복사합니다. Windows x64에서는 같은 릴리스의 `Athena-windows-x64-setup.exe`와 `release-manifest.json`을 받고 PowerShell에서 `Get-FileHash .\Athena-windows-x64-setup.exe -Algorithm SHA256`을 실행하세요. 결과를 명세의 `installers.windows-x64.sha256`과 비교한 뒤 설치 파일을 실행합니다. 앱을 교체해도 별도 작업 공간과 설정은 보존됩니다. 중요한 데이터는 업데이트 전에 백업하세요.
 
 ### 옵션 B — 소스 빌드
 
@@ -68,7 +82,7 @@ node scripts/check-macos-dmg.mjs
 
 ### 최초 실행 및 설치 파일 확인
 
-이 릴리스 후보의 macOS Developer ID 서명 및 Apple 공증 여부와 Windows Authenticode 서명 여부는 아직 확인되지 않았습니다. **Gatekeeper와 SmartScreen을 계속 켜 두세요.** 설치 파일이 공개되면 열기 전에 SHA-256을 계산해 `SHA256SUMS.txt`와 `release-manifest.json`의 값과 대조하세요. [배포 안내](docs/desktop-distribution.md)
+Developer Preview의 macOS 앱은 ad hoc 서명을 사용하고 Apple 공증을 받지 않았으며 Windows 설치본은 미서명입니다. **Gatekeeper와 SmartScreen은 켜 둡니다.** macOS에서 검증한 다운로드를 신뢰하지만 실행이 차단됐다면, 실행을 한 번 시도한 후 **시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기**에서 해당 앱의 예외를 선택할 수 있습니다. Windows에서는 SmartScreen 경고가 표시되거나 Smart App Control 또는 조직 정책이 설치를 차단할 수 있습니다. 패키지 관리자를 사용해도 OS 검사는 적용됩니다. [Apple 안내](https://support.apple.com/ko-kr/102445) · [Microsoft SmartScreen 안내](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [배포 안내](docs/desktop-distribution.md)
 
 ## 기존 작업 공간 이전
 

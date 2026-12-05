@@ -12,6 +12,7 @@ export const supported = Object.freeze({
   'win32-x64': { key: 'windows-x64', target: 'x86_64-pc-windows-msvc', filename: 'Athena-windows-x64-setup.exe' },
 });
 export const mac = process.platform === 'darwin';
+export const windowsInstallerPending = 'ATHENA_INSTALLER_PENDING';
 const uninstallKey = 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Athena';
 
 function macHasArm64() {
@@ -104,15 +105,22 @@ export async function launch(path, paths) {
   return windowsProgram(paths, join(path, 'athena-desktop.exe'));
 }
 
-function windowsProgram({ system }, filename, args = '', wait = false) {
+async function windowsProgram({ system }, filename, args = '', wait = false) {
   const powershell = join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const command = `$ErrorActionPreference = 'Stop';
 $p = Start-Process -FilePath $env:ATHENA_LAUNCHER_PROGRAM -PassThru ${args ? '-ArgumentList $env:ATHENA_LAUNCHER_ARGS' : ''} ${wait ? '-Wait' : ''}
 ${wait ? 'exit $p.ExitCode' : ''}`;
-  return exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {
-    env: { ...process.env, ATHENA_LAUNCHER_PROGRAM: filename, ATHENA_LAUNCHER_ARGS: args },
-    timeout: wait ? 600_000 : 30_000,
-  });
+  try {
+    return await exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {
+      env: { ...process.env, ATHENA_LAUNCHER_PROGRAM: filename, ATHENA_LAUNCHER_ARGS: args },
+      timeout: wait ? 600_000 : 30_000,
+    });
+  } catch (error) {
+    if (!wait || (!error.killed && !error.signal && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')) throw error;
+    // Terminating PowerShell does not establish that the NSIS process has stopped.
+    throw Object.assign(new Error('The Windows installer or uninstaller may still be running.', { cause: error }),
+      { code: windowsInstallerPending });
+  }
 }
 
 export async function installMac(image, work, destination) {
@@ -122,10 +130,11 @@ export async function installMac(image, work, destination) {
     { timeout: 120_000 });
   try {
     await exec('/usr/bin/ditto', [join(mount, 'Athena.app'), destination], { timeout: 300_000 });
-    await verifyMacBundle(destination);
+    const cdhash = await verifyMacBundle(destination);
     // Node downloads do not receive browser download metadata automatically.
     const time = Math.floor(Date.now() / 1000).toString(16).padStart(8, '0');
     await exec('/usr/bin/xattr', ['-w', 'com.apple.quarantine', `0081;${time};Athena Launcher;`, destination]);
+    return cdhash;
   } finally {
     await exec('/usr/bin/hdiutil', ['detach', mount], { timeout: 30_000 });
   }
@@ -133,9 +142,13 @@ export async function installMac(image, work, destination) {
 
 export async function verifyMacBundle(path) {
   await exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', path], { timeout: 60_000 });
+  const { stderr } = await exec('/usr/bin/codesign', ['--display', '--verbose=4', path], { timeout: 10_000 });
+  const cdhash = /^CDHash=([a-f0-9]{40})$/m.exec(stderr)?.[1];
+  if (!cdhash) throw new Error('The Mac bundle has no usable code signature hash.');
+  return cdhash;
 }
 
-export async function installWindows(paths, installer, version, previous) {
+export async function installWindows(paths, installer, version, previous, onStart) {
   const entries = await windowsRegistrations(paths);
   if (entries.some(entry => entry.hive !== 'CurrentUser' || !sameLocation(entry.path, paths.application)
     || !previous || ![previous, version].includes(entry.version))) {
@@ -146,6 +159,7 @@ export async function installWindows(paths, installer, version, previous) {
   }
   await writeFile(installer + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n');
   // NSIS requires /D to be last, with the full destination as the rest of the command line.
+  onStart?.();
   await windowsProgram(paths, installer, '/S /D=' + paths.application, true);
   const installed = await windowsRegistrations(paths);
   if (!installed.some(entry => sameLocation(entry.path, paths.application) && entry.version === version)

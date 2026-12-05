@@ -24,5 +24,5 @@ Review the [open PR and Dependabot audit](release/open-pr-dependabot-audit.md) w
 
 ## Deferred beyond preview acceptance
 
-- [ ] Developer ID signing, notarization, stapling and quarantined installation acceptance on macOS, plus Authenticode signing and signed-distribution acceptance on Windows.
+- [ ] Separately evaluate Developer ID signing, notarization and Authenticode signing for a future signed distribution. These are not requirements for the free ad hoc macOS and unsigned Windows Developer Preview. Test and document quarantine and trust decisions for the preview itself.
 - [ ] Live commercial cloud account acceptance with authorized credentials. Accept the real sign-in and usage path separately for each account type, including any enabled personal ChatGPT build. [Acceptance scope](release/v0.2.0-acceptance-and-benchmarks.md#honest-scope--unverified-gates)

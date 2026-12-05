@@ -31,19 +31,33 @@ The screenshot shows the packaged Native desktop frontend captured in Chromium w
 
 ## Quick start
 
-### Option A — Install & update
+### Option A — Install and update after publication
 
-The public v0.3.0 GitHub Release is pending GUI acceptance on physical Apple Silicon Macs and Windows 11 x64 PCs, live model and API checks, and final security sign-off. After publication, choose the Apple Silicon DMG or the Windows x64 NSIS `-setup.exe`. [GitHub Releases](https://github.com/yanaire/athena/releases)
+The Developer Preview installers, npm launcher and Homebrew tap are being prepared. The commands below require the corresponding assets and package to be published. The current package manifests are still version `0.3.0`. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Distribution and current status](docs/desktop-distribution.md)
 
-Upgrading from v0.2.0 or v0.2.1 preserves your local SQLite workspace (`PRAGMA user_version = 1`). Athena stores new scientific datasets and the project’s evidence index in separate files alongside the workspace database.
+**macOS Apple Silicon or Windows x64 with Node.js 22 or later**
 
-Distribution through npm/Bun, Homebrew and WinGet is still pending. [Distribution setup](docs/desktop-distribution.md)
+```sh
+npm install --global @yanaire/athena@preview
+athena setup
+athena
+```
 
-| Channel | Command after publication |
-| --- | --- |
-| npm or Bun | `npx @yanaire/athena` or `bunx @yanaire/athena`. Append `@preview` to the package name for the Developer Preview tag. |
-| Homebrew | `brew install --cask yanaire/tap/athena` |
-| WinGet | `winget install Yanaire.Athena` |
+The launcher selects the supported OS and architecture, requests confirmation and verifies the download against the release manifest. To update the launcher and its managed desktop after a new preview is published, run `npm install --global @yanaire/athena@preview` followed by `athena update`. To remove the managed desktop while keeping research data, run `athena uninstall`, then remove the command with `npm uninstall --global @yanaire/athena`. Use the channel that installed an existing app for its updates and removal.
+
+**macOS Apple Silicon with Homebrew**
+
+```sh
+brew tap yanaire/tap
+brew install --cask yanaire/tap/athena
+brew upgrade --cask yanaire/tap/athena
+```
+
+Run `brew uninstall --cask yanaire/tap/athena` to remove the app. Do not use `--zap` if you want to keep app data. The official tap and its Cask must be published first. If Homebrew asks you to trust the Cask, review its source and run `brew trust --cask yanaire/tap/athena`.
+
+**Direct download**
+
+On macOS ARM64, download `Athena-aarch64-apple-darwin.dmg` and `SHA256SUMS.txt` from the same official release. In Terminal, change to the download directory and run `shasum -a 256 Athena-aarch64-apple-darwin.dmg`. Compare the printed digest with the DMG entry in both `SHA256SUMS.txt` and the release manifest, then open the DMG and copy Athena to Applications. On Windows x64, download `Athena-windows-x64-setup.exe` and `release-manifest.json` from the same release. In PowerShell, run `Get-FileHash .\Athena-windows-x64-setup.exe -Algorithm SHA256` and compare it with `installers.windows-x64.sha256` in the manifest before running the installer. Replacing the installed app preserves its separate workspaces and settings. Back up important data before upgrading.
 
 ### Option B — Build from source
 
@@ -67,7 +81,7 @@ After installation, open Athena and use **Settings → Models & connections** to
 
 ### First launch and installer verification
 
-Developer ID signing, Apple notarization and Windows Authenticode signing are unverified for this candidate. Keep **Gatekeeper and SmartScreen active**. Once installers are published, compare the SHA-256 of your download with the digest in both `SHA256SUMS.txt` and `release-manifest.json` before opening it. [Distribution setup](docs/desktop-distribution.md)
+The Developer Preview uses an ad hoc macOS signature without Apple notarization and an unsigned Windows installer. Keep **Gatekeeper and SmartScreen active**. On macOS, if you trust the verified download and the system blocks it, Apple documents an app-specific **System Settings → Privacy & Security → Open Anyway** choice after an attempted launch. On Windows, SmartScreen can warn and Smart App Control or organization policy can block the unsigned installer. A package manager does not remove these operating-system checks. [Apple guidance](https://support.apple.com/en-us/102445) · [Microsoft SmartScreen guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [Distribution setup](docs/desktop-distribution.md)
 
 ## Migrate a legacy workspace
 
