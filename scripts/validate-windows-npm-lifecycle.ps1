@@ -107,7 +107,7 @@ try {
   $listenerScript = Join-Path $PSScriptRoot 'validate-windows-npm-readiness.mjs'
   $catalog = Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList @(
     ('"' + $listenerScript + '"'), ('"' + $catalogEndpoint + '"'), ('"' + $catalogRequest + '"')
-  ) -PassThru
+  ) -WindowStyle Hidden -PassThru
   for ($attempt = 0; $attempt -lt 40 -and -not (Test-Path -LiteralPath $catalogEndpoint); $attempt++) {
     if ($catalog.HasExited) { throw 'The isolated readiness listener exited before binding.' }
     Start-Sleep -Milliseconds 250
@@ -122,7 +122,7 @@ try {
   $approver = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
     -ArgumentList @('-NoProfile', '-NonInteractive', '-File', ('"' + $approvalScript + '"')) `
     -RedirectStandardOutput (Join-Path $evidence 'installer-approval.stdout.log') `
-    -RedirectStandardError (Join-Path $evidence 'installer-approval.stderr.log') -PassThru
+    -RedirectStandardError (Join-Path $evidence 'installer-approval.stderr.log') -WindowStyle Hidden -PassThru
 
   $env:ATHENA_VALIDATION_CANDIDATE = $candidate
   $fixture = [System.Uri]::new((Join-Path $PSScriptRoot 'validate-windows-npm-release-fixture.mjs')).AbsoluteUri
