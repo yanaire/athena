@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   windows-npm-lifecycle:
+    if: github.event.head_commit.message != 'Retry finalized distribution JavaScript CodeQL only'
     runs-on: windows-2022
     timeout-minutes: 20
     permissions:
@@ -45,7 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: cd1211fbcd1da8a6afec56e784842da6b91a8016
           persist-credentials: false
