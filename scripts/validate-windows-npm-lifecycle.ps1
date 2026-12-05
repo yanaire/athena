@@ -13,6 +13,8 @@ $env:ATHENA_NATIVE_DATA_DIR = Join-Path $root 'isolated research workspace'
 $database = Join-Path $env:ATHENA_NATIVE_DATA_DIR 'athena-core.sqlite'
 $cli = Join-Path $prefix 'athena.cmd'
 $planFile = Join-Path $root 'approval-plan.json'
+$catalogEndpoint = Join-Path $root 'catalog-endpoint.txt'
+$catalogRequest = Join-Path $root 'catalog-request.txt'
 $previousDigest = '3db2c2441b3a2c5e4fa159b153a325b263c57a03cb078b45d100b9784fa90fe0'
 $candidateDigest = '68a95cd2f1573c19919e624fdeef7aeebf2959337c4045b3899911c13aa88854'
 
@@ -48,19 +50,28 @@ function Test-Installed([string]$ExpectedVersion, [string]$ExpectedDigest) {
 }
 
 function Invoke-DesktopWindow([string]$ExpectedVersion, [string]$WorkspaceDatabase = $database) {
+  Remove-Item -LiteralPath $catalogRequest -ErrorAction SilentlyContinue
   Invoke-Launcher @()
   $timer = [System.Diagnostics.Stopwatch]::StartNew()
   do {
     $processes = @(Get-Process -Name 'athena-desktop' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
     $app = $processes | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-    if ($app -and (Test-Path -LiteralPath $WorkspaceDatabase -PathType Leaf)) { break }
+    if ($app -and (Test-Path -LiteralPath $WorkspaceDatabase -PathType Leaf) -and
+        (Test-Path -LiteralPath $catalogRequest -PathType Leaf)) { break }
     Start-Sleep -Milliseconds 300
   } while ($timer.Elapsed.TotalSeconds -lt 45)
-  if (-not $app -or -not (Test-Path -LiteralPath $WorkspaceDatabase -PathType Leaf)) {
-    throw "No verified GUI window or SQLite workspace for Athena $ExpectedVersion."
+  if (-not $app -or -not (Test-Path -LiteralPath $WorkspaceDatabase -PathType Leaf) -or
+      -not (Test-Path -LiteralPath $catalogRequest -PathType Leaf)) {
+    throw "Athena $ExpectedVersion did not show a GUI, open its SQLite workspace and query the loopback model catalog within 45 seconds."
   }
   Write-Host "Native Windows GUI $ExpectedVersion opened through the packed launcher: $($app.MainWindowTitle), PID $($app.Id)."
-  if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(20000)) { throw 'Could not close the test app normally.' }
+  Write-Host "WebView bootstrap reached the app-controlled model catalog at $(Get-Content -LiteralPath $catalogRequest -Raw)."
+  $screenshot = Join-Path $evidence "native-window-$ExpectedVersion-$($app.Id).png"
+  try { & (Join-Path $PSScriptRoot 'capture-installed-window.ps1') $app.Id $screenshot }
+  catch { Write-Host "Native window capture unavailable: $($_.Exception.Message)" }
+  if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(20000)) {
+    throw "Athena $ExpectedVersion did not close gracefully after WebView readiness."
+  }
   if ($null -ne $app.ExitCode -and $app.ExitCode -ne 0) { throw "Desktop exited $($app.ExitCode)." }
 }
 
@@ -92,6 +103,16 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Offline npm install failed.' }
   Invoke-Launcher @('--version')
   Invoke-Launcher @('doctor')
+
+  $listenerScript = Join-Path $PSScriptRoot 'validate-windows-npm-readiness.mjs'
+  $catalog = Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList @(
+    ('"' + $listenerScript + '"'), ('"' + $catalogEndpoint + '"'), ('"' + $catalogRequest + '"')
+  ) -PassThru
+  for ($attempt = 0; $attempt -lt 40 -and -not (Test-Path -LiteralPath $catalogEndpoint); $attempt++) {
+    if ($catalog.HasExited) { throw 'The isolated readiness listener exited before binding.' }
+    Start-Sleep -Milliseconds 250
+  }
+  $env:ATHENA_OLLAMA_ENDPOINT = Get-Content -LiteralPath $catalogEndpoint -Raw
 
   $env:ATHENA_APPROVAL_PLAN = $planFile
   $env:ATHENA_APPROVAL_PREFIX = $prefix
@@ -159,6 +180,7 @@ try {
 } finally {
   if (Test-Path Env:NODE_OPTIONS) { Remove-Item Env:NODE_OPTIONS }
   if ($approver -and -not $approver.HasExited) { Stop-Process -Id $approver.Id }
+  if ($catalog -and -not $catalog.HasExited) { Stop-Process -Id $catalog.Id }
   if ($watch) { Stop-Job $watch; Receive-Job $watch -ErrorAction Continue; Remove-Job $watch }
   Stop-Transcript
 }
