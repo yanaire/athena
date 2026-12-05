@@ -67,7 +67,8 @@ jobs:
           tap="yanaire/release-validation"
           brew tap-new --no-git "$tap"
           cp release-staging/homebrew/Casks/athena.rb "$(brew --repository "$tap")/Casks/"
-          brew readall --os=sequoia --arch=arm64 "$tap"
+          if brew command trust >/dev/null 2>&1; then brew trust "$tap"; fi
+          brew readall --os=sequoia --arch=arm "$tap"
           brew info --cask --json=v2 "$tap/athena" > "$RUNNER_TEMP/cask.json"
           jq -e --slurpfile manifest release-staging/release/release-manifest.json '
             .casks[0] as $c | $manifest[0] as $m |
