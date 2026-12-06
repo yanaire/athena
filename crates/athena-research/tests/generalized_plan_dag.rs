@@ -639,16 +639,19 @@ async fn channel_feature_export_can_run_with_two_subjects_and_no_validation_fold
     let csv = "subject_id,split,label,ch2_mav,ch2_rms,ch2_wl,ch2_zc\n\
         a,train,grip,3,4,6,1\na,train,rest,1,2,4,0\nb,test,grip,3,4,6,1\nb,test,rest,1,2,4,0\n";
     let plan = emg_plan()
-        .revise(Some("Use single high-entropy seed for two-subject test"), |p| {
-            p.seeds = vec![u64::MAX];
-            p.required_tools = vec!["classify".into()];
-            p.steps = vec![step(
-                "compare-windows",
-                "classify",
-                ExperimentKind::Classification,
-                &[],
-            )];
-        })
+        .revise(
+            Some("Use single high-entropy seed for two-subject test"),
+            |p| {
+                p.seeds = vec![u64::MAX];
+                p.required_tools = vec!["classify".into()];
+                p.steps = vec![step(
+                    "compare-windows",
+                    "classify",
+                    ExperimentKind::Classification,
+                    &[],
+                )];
+            },
+        )
         .unwrap();
     let routes = ModelRoutingTable::local_ollama_default("experiment-model");
     let mut budget = budget();

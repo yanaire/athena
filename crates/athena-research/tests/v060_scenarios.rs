@@ -847,12 +847,13 @@ async fn scenario_b_rc_filter_dynamic_ngspice_end_to_end_research() {
         .iter()
         .find(|e| e.name == "rc_response.svg")
         .unwrap();
-    let svg_ref = artifact_ref(svg_edition, VerificationState::IndependentlyVerified);
-    let conn = SurfaceConnection::for_artifact(project, session, &svg_ref);
+    let svg_published_ref = artifact_ref(svg_edition, VerificationState::Published);
+    let svg_verified_ref = artifact_ref(svg_edition, VerificationState::IndependentlyVerified);
+    let conn = SurfaceConnection::for_artifact(project, session, &svg_published_ref);
     emitter
         .emit(
             ResearchEventKind::ArtifactPublished,
-            Some(&svg_ref),
+            Some(&svg_published_ref),
             Some(conn),
             json!({"tool": ngspice::NAME}),
         )
@@ -860,7 +861,7 @@ async fn scenario_b_rc_filter_dynamic_ngspice_end_to_end_research() {
     emitter
         .emit(
             ResearchEventKind::VerificationCompleted,
-            Some(&svg_ref),
+            Some(&svg_verified_ref),
             None,
             json!({
                 "verified": rc_verify.verified,
