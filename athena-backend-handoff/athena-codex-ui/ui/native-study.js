@@ -28,14 +28,19 @@
 
   function mount(container, options) {
     let signature = '', pending = false, warning = '';
+    const cockpit = window.AthenaResearchCockpit?.mount(options);
     const render = () => {
       const ctx = options.context();
       const view = ctx?.view, study = view?.study;
-      const next = JSON.stringify([ctx?.session, view, options.following?.(), pending, warning]);
+      const projectId = ctx?.projectId || (ctx?.session && window.AthenaApp?.getState?.().projectId);
+      const next = JSON.stringify([projectId, ctx?.session, view, options.following?.(), options.followNote?.(), pending, warning]);
       if (next === signature) return;
       signature = next;
-      const focused = container.querySelector(':focus')?.dataset.studyAction;
+      const activeElement = container.querySelector(':focus');
+      const focused = activeElement?.dataset.studyAction;
+      const checkpointFocus = activeElement?.closest('[data-cockpit-key]')?.dataset.cockpitKey;
       container.replaceChildren();
+      cockpit?.update({...ctx, projectId});
       container.hidden = !study && !options.always;
       if (container.hidden) return;
       const heading = element('h3', 'Live research');
@@ -44,22 +49,28 @@
         container.append(element('p', 'Start a study from this conversation.'));
         if (options.start) container.append(button('Start research', options.start));
         if (options.artifacts) container.append(button('Open artifacts', options.artifacts));
+        if (cockpit) container.append(cockpit.body);
         return;
       }
       const state = !view.live && study.status === 'running' ? 'Interrupted during dispatch' : statuses[study.status] || label(study.status);
       const status = element('p', state + (view.pause_requested ? ' · Pausing after this task' : ''));
       status.setAttribute('role', 'status');
-      container.append(status, element('p', study.goal));
+      status.className = 'ac-checkpoint-status';
+      heading.className = 'ac-study-heading';
+      const goal = element('p', study.goal);
+      goal.className = 'ac-study-goal';
+      container.append(status, goal);
       if (study.selection) {
         const selection = study.selection;
         container.append(element('p', selection.artifactId + ' · edition ' + selection.artifactVersion +
           ' · ' + selection.range.join('–') + ' s · ' + selection.channels.join(', ')));
-      } else {
+      } else if (study.dataset?.origin === 'synthetic' || (!cockpit && !study.dataset)) {
         container.append(element('p', 'Synthetic dataset'));
       }
-      container.append(element('p', study.model + ' · ' + study.tokens_used + '/' + study.limits.tokens +
+      if (cockpit) container.append(window.AthenaResearchCockpit.routing(study, view));
+      else container.append(element('p', study.model + ' · ' + study.tokens_used + '/' + study.limits.tokens +
         ' tokens · ' + study.experiments_used + '/' + study.limits.experiments + ' experiment runs · local inference'));
-      if (Number.isFinite(study.remaining_seconds) && !['completed','cancelled'].includes(study.status)) {
+      if (!cockpit && Number.isFinite(study.remaining_seconds) && !['completed','cancelled'].includes(study.status)) {
         container.append(element('p', 'Remaining at checkpoint: ' + study.remaining_seconds + ' s'));
       }
       if (study.reason) container.append(element('p', study.reason));
@@ -85,14 +96,15 @@
         add('resume', study.active.length ? 'Retry interrupted task' : 'Resume research');
       }
       if (!['completed', 'cancelled'].includes(study.status)) add('cancel', 'Stop research');
-      if (options.following) {
+      if (!cockpit && options.following) {
         const follow = button('Follow AI', () => { options.setFollow(!options.following()); render(); });
         follow.setAttribute('aria-pressed', String(options.following()));
         follow.dataset.studyAction = 'follow';
         actions.append(follow);
       }
       container.append(actions);
-      if (options.followNote?.()) container.append(element('p', options.followNote()));
+      if (cockpit) container.append(cockpit.body);
+      if (!cockpit && options.followNote?.()) container.append(element('p', options.followNote()));
       if (warning) {
         const alert = element('p', warning);
         alert.setAttribute('role', 'alert');
@@ -154,7 +166,10 @@
         records.append(item);
       }
       container.append(records);
-      if (focused) container.querySelector('[data-study-action="' + focused + '"]')?.focus({preventScroll:true});
+      if (checkpointFocus) {
+        const control = [...container.querySelectorAll('[data-cockpit-key]')].find(el => el.dataset.cockpitKey === checkpointFocus);
+        (control?.matches('details') ? control.firstChild : control)?.focus({preventScroll:true});
+      } else if (focused) container.querySelector('[data-study-action="' + focused + '"]')?.focus({preventScroll:true});
     };
     return { render };
   }

@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-OuJoU5wM3ZD3zXKBeake8Rg+uGjWJwSZlj1c9mzEPPA=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
 <title>Athena · Research workspace</title>
 <meta name="description" content="Athena research workspace with resizable panels, inline agent activity, tool execution, workflows, artifacts, model preferences, and project knowledge.">
 <script>
 if(window.AthenaHosted===true||(/^https?:$/.test(location.protocol)&&location.pathname==='/'))document.documentElement.dataset.athenaHosted='true';
 </script>
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAIEUlEQVRYw8WXa2xb5RnHf+/x8fEtzsVJm6QhIU3TpJeEpM0GIW0pl3Ev6zYxNDYQ3ZiENA1N7MrK0DShrZ+2CQ2pMAYVdAOGmNoKSrl1ha532hJa2qa0aeo25FbbjR3Ht3N598FO4mMHbePL7A8+lt73ef7P//k/lyOi4UEp+P98JKB+0YsgQWafEALBFwtD/bxrEhB5zgQCKSVSmghFRVU1hKKABNPUMU0D8V8AsdudhYGpA1NmRM69ZZmoTheau4xMKsF4aIhUIobD4cRfMRevvwLT0DFN3QZC5tmiwC6AWnigCJCUSCSeknIio0F6d2+l7/B7TFweI5NOomdSuD0ltK9YQ88d38VfMRfLNBFCTEeZBSKngeX7LEqByDsgpUQoAk3zsu/NTex5/S+Eh87R0NpFZW0jZ4/toaFlOavWPkTVvCacmjt7p8ConFGNjd1ZGZjJkUQIgeJwsvWZX3L0/X9Q37KMWHiYpd23s+u1J1nQvoL7fvEs3pJy9EwKyzSwLDOrF5vFbGiFfmwayL8gc4LTPD62PbOe/W++QGmgmvlLuqmsuZLq+oVcffN3aO9Zg1NzE4+GcDicuUiELcdMg8naLfyoxZhAWgaekgr2vbmJviM7md/WjWUa+MurGL3Qx+vP/ZpEfJx5Te00d1yHkUkjpUQRChKZrc7pXAqb7UJZiqlGNJUnpMShOklMjPPUz+8kGh7mlnt/hpQQGQ1S39yB0+Xh9NFdXL40SOeqtSy7/m48vjIy6QSKUFBUFcswUFQVU9eLBDkFQgCK/W+OereXj3Zvwe0tpXPVWkxTp3b+Ylbe9X32v/UiDtXJoi99hZFgH4fefZltf36MsYufoqoaAJcG++k/sZ9oaBiHqk6Tn58WWwrsmREYegbN7aWmoZWFnaupb+7k4Dt/IxYZpb5lGRXVDZw4sIPu2x8gk5jA7fMTPH2EqnlNjFw4jWnoREND+PwB9HSSOXULMPQMQhRrQLHRIiWKoqBnUpzp/YAPd/6d8qo6Ln3Wz6e9u5HSoq6pDSklk7EIk9EwqstDLDJG27V3kErEmIxFuHjmIw689SLhkfNMjI+h62nIpUFgL0VlKvtZ5Vs43V4unD7K8b2v07JsNYae4dTh92juWInHV0oqEWf/jmxVDJzYz/DASc6fOsS+7c9hWRaWaRAfv8RkNExiIpJNq2UV1X9eCmbKxpISVdUYOnecmsYlrHvsBYJ9hzGMDFWBBbmoQ7RfeweHd77CZCxCKhFHSovIyAXcXj++skrae9bgr5jLlYuuRkoLzeXB0DN5CGZ8KvkaECLHgsvLbfc9SllVLQs7rmNBWw8uj49UIkrXjfdw8Uwvlz7rBylRnRqKolBSPhfVqVFVOx/T0CmvqsPjK6WuqR1DTxc5FjMM5E08oZBOxln85Ztxe0uIhoY59O5LDA18QiwySsfKtYSGzyOEwKm5aWrrZmzwLJaRYTIWxuXxozhUPCVljA2eITFxmVRigtrGxZiGgZWbmLb+WLiQSClRFAdCUXjhd+tIJyfpuvGb1DYuYe8bzxOoaSQaGuSTAzv49k83Ut/cQbDvCJHRIJrbh7+imkB1/fTEPLZnG0Jx8PWHNuBwakhp5dWbmOkDcuorJU6Xm3Mn9uPxlbFizYMc37ed55+4n8tjF+m+7X4iIxfIJBP889UnKQ3UYlkWZ4/tYceLv2XL048yeKaXhtYurlpxF3c//AfOfbKPk4fexu0twTLNQhHae5QQYOgZKmsaqW5YxEu//wGLum5k3fpNtHbdysmD27l4thdV0ygNVBMeOU//8b20LLsBjz+A5vIwEQ0RHx9D1dxYpoHm8uH1B7Asy9YLZH4VTAMRAj2TorqhlcH+j1m2+hs8sH4zw+ePcXzfVoKnPqRpaTeZdJKK6gbK59Rx9tgekpNRWjqvZzIWJjR0DimhNFDD9k1P4CurpHX5DaST8ewWZWfAviJNVYOpZ1jQ1kNN42K2bPwJH2zZiGUaeErKqG9Zzk33PIKvtIK3Nm9ATyeIjAS5eOYooaEBKmsbqaxt5uiulzmy61W+9/jmGX0JJY8BOcswyhOj2+PnlT/+kL4jO1lx54PMqWtiPDTE3jeeo75lOU1Luzn4zl+5c93j7H3jeUJD5/CUlHHNrfcRqL6Sbc/+im898ieuaO4gNRlDURxFjUhEw4N2zzkhai4vg2d72bF5A/f++Ckq5tZjGjoOVSOaA/Fp7wcsufoWPv7XVj7rP0bHyrUEahrJpBJERoN87aENVM2bTzIexeFQC0LMa0T5zWi6WQiwTIOvPvgbygK1xMIjJONRYuFhyiprKZ9Tx0RklN1bNqIoDtp77qKprYeRYB9efzkPrN9EoLqeVJFzOwzbNJxZxRQyqSRXNHeSnIyhZ1L4yirR00mkQ0UoguCpQ6iaixvufpjY5VFGgqcYGjjBTff8iOarVpGMj5NJJVByzgsDtDWiYhayGlCdGqHhAU4c2MHCzuson3MF0rJITkY5+PZm0qkE0jRwODWWXnMbLZ3XIxyObL4dDvJX3Nn2zjwAxYcALCs7SAZOHuDo+6+RikcxLRNFUaiY20B1fQsNrV3UNC5GAMnEBMC00qU91lmnoa0VzxydeZbSwuUpQQDxaBgpLdzeUjS3F6Eo6OkkejoJQthKrDDawt/PBTDrc65/Kw41x4yJtKycWJWiTefznNlZyTKi5h+b7RVqygmAtMwZlhSl6BWs2NEslBdYV/ifjIgc8pmJLgtS95/ekQtt/hthlbddynRuEgAAAABJRU5ErkJggg==">
-<style>body{margin:0;background:#f5f4ed}noscript{display:block;padding:24px;font-family:system-ui}</style>
+<style>body{margin:0;background:#fff}noscript{display:block;padding:24px;font-family:system-ui}</style>
 <style>
 #athena-codex{--ac-canvas:#f5f4ed;--ac-surface:#fff;--ac-sidebar:#eeede5;--ac-text:#141413;--ac-muted:#5e5d59;--ac-accent:#c96442;--ac-line:#e8e6dc;--ac-border:#d1cfc5;--ac-sand:#e8e6dc;--ac-radius:12px;color:var(--ac-text);background:var(--ac-canvas);font:14px/1.7 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,'Noto Sans KR',sans-serif;color-scheme:light;position:relative;isolation:isolate;display:grid;grid-template-columns:240px minmax(0,1fr);width:100%;min-width:0;min-height:960px}
 #athena-codex *{box-sizing:border-box}#athena-codex [hidden]{display:none!important}#athena-codex h1,#athena-codex h2,#athena-codex h3,#athena-codex p{margin:0}#athena-codex button,#athena-codex textarea,#athena-codex input,#athena-codex select{font:inherit;color:inherit}#athena-codex button{border:0;background:none}#athena-codex button:disabled{opacity:.5}#athena-codex button:focus-visible,#athena-codex textarea:focus-visible,#athena-codex input:focus-visible,#athena-codex select:focus-visible,#athena-codex summary:focus-visible{outline:2px solid #8b8c82;outline-offset:3px}#athena-codex i[data-lucide],#athena-codex svg.lucide{width:18px;height:18px;flex:none;stroke-width:1.65}#athena-codex .ac-sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -7707,6 +7707,204 @@ html[data-athena-theme="dark"] body {
 [data-athena-component="editor-divider"][aria-orientation="horizontal"] { cursor:row-resize; }
 [data-athena-component="editor-divider"]:is(:focus-visible,:hover) { background:var(--ac-accent); }
 
+/* Shared desktop chrome, conversation dock and native research inspector. */
+#athena-codex {
+  --ac-canvas: #fff;
+  --ac-surface: #fff;
+  --ac-sidebar: #f7f8fa;
+  --ac-elevated: #f1f3f6;
+  --ac-surface-subtle: var(--ac-elevated);
+  --ac-surface-hover: #ebeef3;
+  --ac-surface-active: #e3e7ef;
+  --ac-line: #e4e7ec;
+  --ac-border: #cbd0d9;
+  --ac-text: #111318;
+  --ac-text-primary: var(--ac-text);
+  --ac-text-secondary: #505969;
+  --ac-muted: #606978;
+  --ac-accent: #c96442;
+  --ac-focus-ring: #6366f1;
+  --ac-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ac-route-ink: #494cb9;
+  --ac-route-tint: #edeefd;
+}
+#athena-codex[data-theme="dark"] {
+  --ac-canvas: #131418;
+  --ac-surface: #131418;
+  --ac-sidebar: #0d0e11;
+  --ac-elevated: #1a1c22;
+  --ac-surface-subtle: var(--ac-elevated);
+  --ac-surface-hover: #23262e;
+  --ac-surface-active: #2b2e38;
+  --ac-line: #262932;
+  --ac-border: #3b404c;
+  --ac-text: #eceef2;
+  --ac-text-primary: var(--ac-text);
+  --ac-text-secondary: #9aa1ae;
+  --ac-muted: #9aa1ae;
+  --ac-accent: #c96442;
+  --ac-focus-ring: #8587ff;
+  --ac-route-ink: #b4b5ff;
+  --ac-route-tint: #27283d;
+}
+#athena-codex, #athena-codex[data-theme="dark"] {
+  --ac-text-muted: var(--ac-muted);
+  --ac-input-bg: var(--ac-canvas);
+  --ac-input-border: var(--ac-border);
+  --ac-button-hover: var(--ac-surface-hover);
+  --ac-button-bg: var(--ac-surface);
+  --ac-code-bg: var(--ac-elevated);
+  --ac-code-head: var(--ac-sidebar);
+  --ac-code-text: var(--ac-text);
+  --ac-code-border: var(--ac-line);
+}
+html[data-athena-theme="dark"], html[data-athena-theme="dark"] body { background: #131418; color: #eceef2; }
+
+#athena-codex .ac-header,
+#athena-codex:is([data-unified="true"], [data-desktop-view="conversation"]) .ac-header {
+  box-sizing: border-box; height: 48px; min-height: 48px; background: var(--ac-canvas);
+  border-bottom: 1px solid var(--ac-line);
+}
+#athena-codex .ac-sidebar, #athena-codex [data-athena-slot="activity-bar"],
+#athena-codex [data-athena-slot="project-explorer"] { background: var(--ac-sidebar); }
+#athena-codex .ac-conversation, #athena-codex [data-athena-slot="workspace-center"] { background: var(--ac-canvas); }
+#athena-codex .ac-research-panel, #athena-codex [data-athena-slot="inspector"] { background: var(--ac-surface); }
+#athena-codex :is(.ac-panel-heading, .ac-inspector-tabs, [data-athena-component="tab-list"], [data-athena-slot="status-bar"]) {
+  background: var(--ac-sidebar); border-color: var(--ac-line);
+}
+#athena-codex .ac-inspector-tabs button[aria-pressed="true"] { color: var(--ac-text); box-shadow: inset 0 -2px var(--ac-accent); }
+#athena-codex .ac-header .ac-cmd-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  width: auto; min-width: 40px; border: 1px solid var(--ac-line); border-radius: 5px;
+  background: var(--ac-sidebar); color: var(--ac-text-secondary);
+}
+#athena-codex .ac-header .ac-cmd-trigger::after { content: 'K'; font: 12px var(--ac-mono); }
+#athena-codex .ac-header .ac-cmd-trigger svg { width: 13px; height: 13px; }
+#athena-codex :is(kbd, .ac-model-trigger span, .ac-native-model, .ac-composer-caption, [data-athena-component="artifact-metadata"]) {
+  font-family: var(--ac-mono); font-variant-numeric: tabular-nums;
+}
+#athena-codex .ac-composer-dock { background: var(--ac-canvas); box-shadow: none; }
+#athena-codex .acm-box, #athena-codex[data-native-desktop] .acm-box {
+  background: var(--ac-surface); border: 1px solid var(--ac-border); border-radius: 8px; box-shadow: none;
+}
+#athena-codex .acm-box:focus-within { outline: 2px solid var(--ac-focus-ring); outline-offset: 1px; }
+#athena-codex .ac-thread-item.ac-selected { background: var(--ac-surface-active); color: var(--ac-text); }
+#athena-codex :is(.ac-header, .ac-live-study, .ac-cockpit-offline) :is(button, summary):focus-visible {
+  outline: 2px solid var(--ac-focus-ring); outline-offset: 2px;
+}
+
+#athena-codex .ac-live-study, #athena-codex .ac-cockpit-offline {
+  min-width: 0; margin: 0; padding: 14px 0; border: 0; border-radius: 0;
+  background: var(--ac-surface); color: var(--ac-text); font-size: 13px; line-height: 1.45;
+}
+#athena-codex .ac-live-study { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; container-type: inline-size; }
+#athena-codex .ac-live-study[hidden] { display: none; }
+#athena-codex .ac-live-study :is(h3, h4, h5, p, dl, dd, ul, ol, pre) { margin: 0; }
+#athena-codex .ac-study-heading { font-size: 19px; line-height: 1.2; letter-spacing: -.035em; font-weight: 650; }
+#athena-codex .ac-checkpoint-status {
+  display: flex; align-items: center; gap: 6px; width: fit-content;
+  color: var(--ac-text-secondary); font: 11px/1.5 var(--ac-mono);
+}
+#athena-codex .ac-checkpoint-status::before { content: ''; background: var(--ac-accent); width: 6px; height: 6px; border-radius: 50%; }
+#athena-codex .ac-study-goal { font-weight: 550; overflow-wrap: anywhere; }
+#athena-codex .ac-live-study > p:not(.ac-study-goal) { color: var(--ac-text-secondary); }
+#athena-codex .ac-cockpit-route {
+  overflow: hidden; min-width: 0; border: 1px solid var(--ac-line); border-radius: 6px;
+  background: var(--ac-elevated);
+}
+#athena-codex .ac-cockpit-binding {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding: 10px 12px;
+  border-inline-start: 2px solid var(--ac-focus-ring);
+}
+#athena-codex .ac-cockpit-binding > div { flex: 1 1 100%; display: grid; }
+#athena-codex .ac-cockpit-binding strong { font-size: 14px; color: var(--ac-text); font-weight: 620; }
+#athena-codex .ac-cockpit-binding small, #athena-codex .ac-tool-group h5 {
+  font: 600 10px/1.5 var(--ac-font-sans); letter-spacing: .065em; text-transform: uppercase; color: var(--ac-text-secondary);
+}
+#athena-codex .ac-cockpit-binding div > span { font-size: 12px; color: var(--ac-text-secondary); }
+#athena-codex .ac-cockpit-binding code, #athena-codex .ac-cockpit-cost {
+  font: 11px/1.6 var(--ac-mono); overflow-wrap: anywhere; padding: 0 5px; border-radius: 3px;
+}
+#athena-codex .ac-cockpit-binding code { color: var(--ac-route-ink); background: var(--ac-route-tint); }
+#athena-codex .ac-cockpit-cost { color: var(--ac-text-secondary); border: 1px solid var(--ac-border); }
+#athena-codex .ac-cockpit-meters { display: flex; flex-wrap: wrap; border-top: 1px solid var(--ac-line); background: var(--ac-surface); }
+#athena-codex .ac-cockpit-meters:empty { display: none; }
+#athena-codex .ac-cockpit-meters > div { flex: 1 1 64px; padding: 7px 9px; }
+#athena-codex .ac-cockpit-meters > div + div { border-inline-start: 1px solid var(--ac-line); }
+#athena-codex .ac-cockpit-meters dt { font-size: 11px; color: var(--ac-text-secondary); }
+#athena-codex .ac-cockpit-meters dd { font: 12px/1.6 var(--ac-mono); font-variant-numeric: tabular-nums; }
+#athena-codex .ac-cockpit { min-width: 0; }
+#athena-codex .ac-cockpit-section { display: grid; min-width: 0; gap: 8px; padding: 13px 0; border-top: 1px solid var(--ac-line); }
+#athena-codex .ac-cockpit-section > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+#athena-codex .ac-cockpit-section > header > :is(i, svg) { width: 15px; height: 15px; flex: none; color: var(--ac-text-secondary); }
+#athena-codex .ac-cockpit-section h4 { flex: 1; min-width: min-content; font: 620 13px/1.35 var(--ac-font-sans); }
+#athena-codex .ac-cockpit-section button {
+  min-height: 26px; max-width: 100%; padding: 3px 7px; border: 1px solid var(--ac-border);
+  border-radius: 5px; color: var(--ac-text); background: var(--ac-surface); font: 500 11px/1.4 var(--ac-font-sans); cursor: pointer;
+}
+#athena-codex .ac-cockpit-section button:disabled { opacity: .6; cursor: default; }
+#athena-codex .ac-cockpit-section button:hover:not(:disabled) { background: var(--ac-surface-hover); }
+#athena-codex .ac-cockpit-section .ac-follow-switch { display: inline-flex; align-items: center; gap: 5px; }
+#athena-codex .ac-follow-switch::before {
+  content: ''; width: 18px; height: 11px; border-radius: 8px; background: var(--ac-muted);
+  background-image: radial-gradient(circle at 5.5px center, var(--ac-canvas) 3px, transparent 3.5px);
+}
+#athena-codex .ac-follow-switch[aria-pressed="true"]::before { background-color: var(--ac-route-ink); background-position: 7px 0; }
+#athena-codex .ac-cockpit-note { color: var(--ac-text-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+#athena-codex .ac-surface-tile {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: start; gap: 8px;
+  padding: 9px; min-width: 0; border: 1px solid var(--ac-line); border-radius: 5px; background: var(--ac-elevated);
+}
+#athena-codex .ac-surface-tile > :is(i, svg) { width: 16px; height: 16px; margin-block-start: 2px; color: var(--ac-route-ink); }
+#athena-codex .ac-surface-tile small { display: block; color: var(--ac-route-ink); font: 10px/1.6 var(--ac-mono); }
+#athena-codex .ac-surface-tile strong { display: block; font-weight: 580; font-size: 13px; overflow-wrap: anywhere; }
+#athena-codex .ac-edition-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin-block-start: 4px; color: var(--ac-text-secondary); }
+#athena-codex .ac-edition-meta > * { font: 10.5px/1.5 var(--ac-mono); }
+#athena-codex [data-verification="independently_verified"] { color: var(--ac-status-ok); }
+#athena-codex [data-verification="rejected"] { color: var(--ac-status-err); }
+#athena-codex .ac-tool-group { display: flex; flex-wrap: wrap; min-width: 0; gap: 4px; }
+#athena-codex .ac-tool-group h5 { width: 100%; }
+#athena-codex .ac-tool-group .ac-tool-pill {
+  display: inline-flex; justify-content: start; align-items: center; flex-wrap: wrap; gap: 4px;
+  min-width: 0; border-radius: 5px; font: 11px/1.45 var(--ac-mono); overflow-wrap: anywhere; text-align: start;
+}
+#athena-codex .ac-tool-pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ac-muted); }
+#athena-codex .ac-tool-pill[data-availability="available"]::before { background: var(--ac-status-ok); }
+#athena-codex .ac-tool-pill[data-availability="requires_project_grant"]::before { background: var(--ac-status-warn); }
+#athena-codex .ac-tool-pill small { color: var(--ac-text-secondary); font: 10px var(--ac-font-sans); }
+#athena-codex .ac-tool-group [aria-pressed="true"] { border-color: var(--ac-focus-ring); background: var(--ac-route-tint); }
+#athena-codex .ac-tool-descriptor { padding: 9px; border-inline-start: 2px solid var(--ac-focus-ring); background: var(--ac-elevated); }
+#athena-codex .ac-tool-descriptor h5 { margin-top: 6px; }
+#athena-codex .ac-cockpit-section pre {
+  min-width: 0; max-height: 13rem; overflow: auto; padding: 6px; font: 11px/1.5 var(--ac-mono);
+  white-space: pre-wrap; overflow-wrap: anywhere; background: var(--ac-elevated); color: var(--ac-text);
+}
+#athena-codex .ac-event-list { list-style: none; padding: 0 0 0 5px; }
+#athena-codex .ac-event-list li { position: relative; padding-inline-start: 14px; border-inline-start: 1px solid var(--ac-border); }
+#athena-codex .ac-event-list li::before { content: ''; position: absolute; top: 14px; left: -3px; width: 5px; height: 5px; border-radius: 50%; background: var(--ac-muted); }
+#athena-codex .ac-event-list li:last-child::before { background: var(--ac-accent); }
+#athena-codex .ac-event-list details { padding: 0; }
+#athena-codex .ac-event-list summary {
+  min-height: 28px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 2px 6px; padding: 4px 0; cursor: pointer;
+}
+#athena-codex .ac-event-list summary code { font: 11.5px var(--ac-mono); color: var(--ac-text); }
+#athena-codex .ac-event-list time { font: 10px var(--ac-mono); color: var(--ac-muted); }
+#athena-codex .ac-cockpit-offline { flex: none; margin: 0 12px; padding: 8px 0; max-height: 45%; overflow: auto; }
+#athena-codex .ac-cockpit-offline summary { cursor: pointer; font-weight: 600; }
+#athena-codex #ac-research-panel:not(:has([data-inspector-tab="flow"][aria-pressed="true"])) .ac-cockpit-offline { display: none; }
+
+@container (max-width: 240px) {
+  #athena-codex .ac-surface-tile { grid-template-columns: minmax(0, 1fr) auto; }
+  #athena-codex .ac-surface-tile > :is(i, svg) { display: none; }
+  #athena-codex .ac-cockpit-meters > div { padding-inline: 6px; }
+}
+@media (pointer: coarse) {
+  #athena-codex .ac-cockpit-section :is(button, summary) { min-height: 44px; }
+}
+#athena-codex .ac-text-button { color: var(--ac-text-secondary); }
+#athena-codex .ac-text-button:hover:not(:disabled) { color: var(--ac-text); background: var(--ac-surface-hover); }
+
 </style>
 </head>
 <body>
@@ -7967,8 +8165,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaActivityLabels = Object.freeze({ text, task, agent, attempt, diagnostics });
 })();
 
-</script>
-<script>
+;
 /* Safe, dependency-free Markdown, code, table, math, and image renderer
  * for Athena assistant messages. Raw HTML is always escaped; only safe URL
  * schemes are accepted for links and images.
@@ -8237,8 +8434,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaMarkdown = Object.freeze({ render, formatInline, formatMath });
 })();
 
-</script>
-<script>
+;
 /* Engine-neutral UI adapter & Rust Native Engine M1 v1 event projector.
  * Removes Pi-only frontend assumptions by normalizing capabilities across
  * legacy Node/Pi hosts and future Native Rust Engine bridges (PR #38 / PR #40).
@@ -8972,8 +9168,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   });
 })();
 
-</script>
-<script>
+;
 /* Pi SDK / JSON event presentation only. No SDK import, transport, shell,
  * credentials, or network request. See docs/PI-EVENT-MAP.md for source contracts.
  */
@@ -9342,8 +9537,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaPiActivity = Object.freeze({ phase, phaseIcon, toolPresentation, iconHTML, create, toolNames: Object.freeze(['read','bash','powershell','edit','write','grep','find','ls']) });
 })();
 
-</script>
-<script>
+;
 /* Athena's Pi control bridge. All effects go through an explicitly attached host.
  * Official Pi 1.5.2 RPC contract + capability-gated native SDK operations.
  * No transport is opened, credentials stored, tools run, or session created here.
@@ -9787,8 +9981,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaPiRuntime=Object.freeze({create,RPC_COMMANDS:RPC,NATIVE_COMMANDS:NATIVE});
 })();
 
-</script>
-<script>
+;
 /* Athena's native-textarea composer. Design references: DesignBookmark Motion Studies
    (https://designbookmark.com/motion): Prompt Box, Mention Picker and Ghost Suggestion.
    See docs/ui-motion-provenance.md for the source comparison.
@@ -10735,8 +10928,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaComposer = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Athena controls. Design references: DesignBookmark Motion Studies
  * (https://designbookmark.com/motion): Command Button and Morph Tooltip.
  * Source values retained: Command press 520/34/mass .6; width 300/28 (bounce 30);
@@ -10865,8 +11057,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
  window.AthenaControls={command,tooltip};
 })();
 
-</script>
-<script>
+;
 /* Athena Agent Steps — DOM adaptation of Kokonut UI AI Loading State v2.0.0.
  * Source: kokonut-labs/kokonutui/components/kokonutui/ai-loading.tsx
  * Commit: 655ec61161aff87721e4c60c3cc4dc3329f3e80e (2026-11-16).
@@ -11123,8 +11314,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaAgentSteps = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* AthenaReply — inline presentation of received response text.
  * start() is an explicitly local sample. begin()/append()/end() consume an
  * external stream without fabricating content, elapsed progress, or completion.
@@ -11465,8 +11655,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaReply = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /*
  * Athena plain-DOM adaptation of SmoothUI AI Task List (MIT).
  * Copyright (c) 2024 Eduardo Calvo. See LICENSE-SMOOTHUI.txt.
@@ -11728,8 +11917,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   global.AthenaTaskList = Object.freeze({ mount: mount });
 })(window);
 
-</script>
-<script>
+;
 /* Small geometric agent marks. A runtime agent ID determines one stable shape;
  * status updates never change its identity. Pure decorative markup: no assets,
  * requests, timers, listeners, or persistent state. The enclosing control owns
@@ -11789,8 +11977,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaAvatars = Object.freeze({ html });
 })();
 
-</script>
-<script>
+;
 /* Athena workspace: a finite, browser-local workflow demonstration.
  * This module never launches a process, reads project files, calls a model,
  * requests the network, or treats its sample output as a real execution result.
@@ -12424,8 +12611,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaWorkspaceStore = Object.freeze({ create });
 })();
 
-</script>
-<script>
+;
 /* Read-only UI projection. Athena TaskManager owns all real scheduling. */
 (() => {
   'use strict';
@@ -12632,8 +12818,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaWorkspaceSession = { create };
 })();
 
-</script>
-<script>
+;
 /* Versioned research records. Local revisions are session-only until a host confirms storage. */
 (() => {
   'use strict';
@@ -12824,8 +13009,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaResearchRecords = Object.freeze({ create, mountToolbar });
 })();
 
-</script>
-<script>
+;
 /* A view of durable host research records. Planned stages, executed evidence,
  * independent review and human conventions remain distinct. */
 (() => {
@@ -12994,8 +13178,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   window.AthenaResearchBoard = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 // The host owns project documents, source versions, progress and exports.
 window.AthenaManuscripts = {mount(root, options) {
   const controller=new AbortController(), listeners={signal:controller.signal};
@@ -13142,8 +13325,7 @@ window.AthenaManuscripts = {mount(root, options) {
   },destroy(){controller.abort();generation++;clearTimeout(timer);clearTimeout(historyTimer);}};
 }};
 
-</script>
-<script>
+;
 // Traverse project membership and the exact source editions assigned to a manuscript.
 window.AthenaProjectGraph={create({load,openPaper}){
   const el=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
@@ -13311,8 +13493,7 @@ window.AthenaProjectGraph={create({load,openPaper}){
   return {element,refresh,reset(){generation++;loading=false;catalog=null;catalogKey=undefined;checkedAt=0;focus=null;element.open=false;body.replaceChildren();}};
 }};
 
-</script>
-<script>
+;
 // The host owns transitions. This panel displays its receipts and calls scoped controls.
 window.AthenaResearchFlow={mount(root,options){
   const el=(tag,txt)=>{const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;return e;};
@@ -13681,8 +13862,7 @@ window.AthenaResearchFlow={mount(root,options){
     destroy(){listeners.abort();generation++;scope='';graph.reset();clearTimeout(timer);}};
 }};
 
-</script>
-<script>
+;
 /* Download paths are derived from host-issued scoped IDs, never local file paths. */
 (() => {
   'use strict';
@@ -13753,8 +13933,7 @@ window.AthenaResearchFlow={mount(root,options){
   window.AthenaResultFiles = Object.freeze({ href, mcp, mcpPhase, mcpCancellation, mcpOutput });
 })();
 
-</script>
-<script>
+;
 /* Read-only Workflow graph. Edges come only from TaskManager's reported relations.
  * waitFor() records children in the parent's dependencies: child -> coordinator.
  * A delegation association is laid out in that same direction, without an arrow,
@@ -13906,8 +14085,7 @@ window.AthenaResearchFlow={mount(root,options){
   window.AthenaWorkflowGraph = Object.freeze({ project, render });
 })();
 
-</script>
-<script>
+;
 /* Athena Surfaces — Explicit Reference Contracts, 4-State Verification,
  * Action Trust Policy, and Separated Data-Selection vs Per-View Layout Store. */
 (() => {
@@ -14513,8 +14691,7 @@ window.AthenaResearchFlow={mount(root,options){
   });
 })();
 
-</script>
-<script>
+;
 /* Athena MCP Apps Host — Independent Untrusted Sandbox Boundary (SEP-1865 / io.modelcontextprotocol/ui).
  * Implements official 2026-01-26 JSON-RPC 2.0 over postMessage lifecycle without
  * ever granting same-origin host access or arbitrarily serializing external app memory. */
@@ -14922,8 +15099,7 @@ window.AthenaResearchFlow={mount(root,options){
   });
 })();
 
-</script>
-<script>
+;
 /* Athena Native Surface Renderer — First-Party Deterministic Trust Boundary.
  * Renders interactive scientific surfaces (CSV statistics, RC step response,
  * declarative Dynamic Dashboards, LargeDatasetReferences, Inline cards) using
@@ -15437,8 +15613,7 @@ window.AthenaResearchFlow={mount(root,options){
   });
 })();
 
-</script>
-<script>
+;
 /* Athena Engineering Surface Renderers — First-Party Deterministic Trust Boundary.
  * Connects PR #45 Native Engineering SDK SurfaceKinds (data_table, chart,
  * scientific_signal, circuit, cad3d, mesh, scientific_field, training_dashboard,
@@ -16214,8 +16389,7 @@ window.AthenaResearchFlow={mount(root,options){
   });
 })();
 
-</script>
-<script>
+;
 /* UTF-8 CSV. Index logical records by byte offset, then decode only the visible pages. */
 (() => {
   'use strict';
@@ -16425,8 +16599,7 @@ window.AthenaResearchFlow={mount(root,options){
   window.AthenaCsvViewer = Object.freeze({ indexCsv, pageSize, stats, mount });
 })();
 
-</script>
-<script>
+;
 /* Interleaved little-endian Float32 frames. Keep extrema at their original sample indices. */
 (() => {
   'use strict';
@@ -16622,8 +16795,7 @@ window.AthenaResearchFlow={mount(root,options){
   window.AthenaSignalViewer = Object.freeze({ envelope, maxBins, mount });
 })();
 
-</script>
-<script>
+;
 (() => {
   'use strict';
   const C = window.AthenaSurfaceContract;
@@ -16876,8 +17048,7 @@ window.AthenaResearchFlow={mount(root,options){
   window.AthenaNiftiViewer = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Athena Expanded Multi-Tab Surface Workspace.
  * Integrates inside #ac-research-panel without adding global navigation or menus.
  * Supports multiple open Surface tabs simultaneously, side-by-side comparison,
@@ -17330,8 +17501,7 @@ window.AthenaResearchFlow={mount(root,options){
   window.AthenaSurfaceWorkspace = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* This bootstrap only runs package code inside an opaque guest without native IPC. */
 (() => {
   'use strict';
@@ -17373,8 +17543,7 @@ window.AthenaResearchFlow={mount(root,options){
   });
 })();
 
-</script>
-<script>
+;
 /* Host-side adapter for the surface contract, scientific viewers and packaged HTML. */
 (() => {
   'use strict';
@@ -17384,7 +17553,7 @@ window.AthenaResearchFlow={mount(root,options){
   const maxBytes = 64 * 1024;
   const maxRead = 8 * 1024;
   const encode = new TextEncoder();
-  const packaged = /* packaged surface pins */ null;
+  const packaged = {"rc-circuit-analyzer": {"html": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>RC low-pass response</title>\n<style>\n  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }\n  body { margin: 1.2rem; } h1 { font-size: 1.25rem; }\n  .table-wrap { overflow: auto; } table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }\n  th, td { text-align: start; padding: .45rem .65rem; border-bottom: 1px solid #8887; }\n  label, button { font: inherit; } select, button { margin: .7rem .5rem .1rem 0; padding: .4rem; }\n</style></head><body><h1>RC low-pass response</h1><p id=\"summary\" aria-live=\"polite\">Waiting for tool output\u2026</p>\n<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">Frequency (Hz)</th><th scope=\"col\">Gain (dB)</th><th scope=\"col\">Phase (\u00b0)</th></tr></thead><tbody></tbody></table></div>\n<label>Selection <select disabled></select></label><button type=\"button\" disabled>Send selection to Agent</button>\n<script>\n(() => {\n  'use strict';\n  const summary = document.querySelector('#summary'), body = document.querySelector('tbody');\n  const choose = document.querySelector('select'), send = document.querySelector('button');\n  const fmt = n => Number(n.toPrecision(6)).toString();\n  let rows = [];\n  function describe(result) {\n    const points = result.points;\n    summary.textContent = 'Cutoff ' + fmt(result.cutoff_hz) + ' Hz \u00b7 Time constant ' + fmt(result.time_constant_s) +\n      ' s \u00b7 Half-power error ' + fmt(result.verification.half_power_error);\n    return points.map(p => ({ label: fmt(p.frequency_hz) + ' Hz', cells: [fmt(p.frequency_hz), fmt(p.gain_db), fmt(p.phase_deg)],\n      selection: { range: [p.frequency_hz, p.frequency_hz], passage: 'Bode response at ' + p.frequency_hz + ' Hz' } }));\n  }\n  window.addEventListener('athena:update', event => {\n    body.replaceChildren();\n    choose.replaceChildren();\n    send.disabled = choose.disabled = true;\n    try { rows = describe(event.detail); }\n    catch (_) { rows = []; summary.textContent = 'Waiting for tool output\u2026'; }\n    rows.forEach(({ label, cells }, i) => {\n      const row = document.createElement('tr');\n      for (const value of cells) {\n        const td = document.createElement('td');\n        td.textContent = String(value);\n        row.append(td);\n      }\n      body.append(row);\n      const option = document.createElement('option');\n      option.value = String(i);\n      option.textContent = label;\n      choose.append(option);\n    });\n    send.disabled = choose.disabled = !rows.length;\n  });\n  send.onclick = () => {\n    const row = rows[Number(choose.value)];\n    if (row) window.athenaSurface.select(row.selection);\n  };\n})();\n<\/script></body></html>\n", "version": "1.0.0", "surfaceId": "results", "placement": "workspace"}, "biosignal-stats": {"html": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Channel statistics</title>\n<style>\n  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }\n  body { margin: 1.2rem; } h1 { font-size: 1.25rem; }\n  .table-wrap { overflow: auto; } table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }\n  th, td { text-align: start; padding: .45rem .65rem; border-bottom: 1px solid #8887; }\n  label, button { font: inherit; } select, button { margin: .7rem .5rem .1rem 0; padding: .4rem; }\n</style></head><body><h1>Channel statistics</h1><p id=\"summary\" aria-live=\"polite\">Waiting for tool output\u2026</p>\n<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">Channel</th><th scope=\"col\">Samples</th><th scope=\"col\">RMS</th><th scope=\"col\">Peak-to-peak</th><th scope=\"col\">Mean</th><th scope=\"col\">Population SD</th><th scope=\"col\">SNR (dB)</th></tr></thead><tbody></tbody></table></div>\n<label>Selection <select disabled></select></label><button type=\"button\" disabled>Send selection to Agent</button>\n<script>\n(() => {\n  'use strict';\n  const summary = document.querySelector('#summary'), body = document.querySelector('tbody');\n  const choose = document.querySelector('select'), send = document.querySelector('button');\n  const fmt = n => Number(n.toPrecision(6)).toString();\n  let rows = [];\n  function describe(result) {\n    summary.textContent = 'Noise reference \u00b7 ' + result.noise_method.replaceAll('_', ' ');\n    return result.channels.map(c => ({ label: c.name, cells: [c.name, c.samples, fmt(c.rms), fmt(c.peak_to_peak),\n      fmt(c.mean), fmt(c.std), c.snr_status === 'finite' ? fmt(c.snr_db) : c.snr_status.replaceAll('_', ' ')],\n      selection: { channels: [c.name], passage: 'Statistics for ' + c.samples + ' samples' } }));\n  }\n  window.addEventListener('athena:update', event => {\n    body.replaceChildren();\n    choose.replaceChildren();\n    send.disabled = choose.disabled = true;\n    try { rows = describe(event.detail); }\n    catch (_) { rows = []; summary.textContent = 'Waiting for tool output\u2026'; }\n    rows.forEach(({ label, cells }, i) => {\n      const row = document.createElement('tr');\n      for (const value of cells) {\n        const td = document.createElement('td');\n        td.textContent = String(value);\n        row.append(td);\n      }\n      body.append(row);\n      const option = document.createElement('option');\n      option.value = String(i);\n      option.textContent = label;\n      choose.append(option);\n    });\n    send.disabled = choose.disabled = !rows.length;\n  });\n  send.onclick = () => {\n    const row = rows[Number(choose.value)];\n    if (row) window.athenaSurface.select(row.selection);\n  };\n})();\n<\/script></body></html>\n", "version": "1.0.0", "surfaceId": "results", "placement": "workspace"}, "csv-experiment-compare": {"html": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Experiment comparison</title>\n<style>\n  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }\n  body { margin: 1.2rem; } h1 { font-size: 1.25rem; }\n  .table-wrap { overflow: auto; } table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }\n  th, td { text-align: start; padding: .45rem .65rem; border-bottom: 1px solid #8887; }\n  label, button { font: inherit; } select, button { margin: .7rem .5rem .1rem 0; padding: .4rem; }\n</style></head><body><h1>Experiment comparison</h1><p id=\"summary\" aria-live=\"polite\">Waiting for tool output\u2026</p>\n<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">Metric</th><th scope=\"col\">Baseline mean</th><th scope=\"col\">Candidate mean</th><th scope=\"col\">Delta</th><th scope=\"col\">Change (%)</th><th scope=\"col\">Result</th></tr></thead><tbody></tbody></table></div>\n<label>Selection <select disabled></select></label><button type=\"button\" disabled>Send selection to Agent</button>\n<script>\n(() => {\n  'use strict';\n  const summary = document.querySelector('#summary'), body = document.querySelector('tbody');\n  const choose = document.querySelector('select'), send = document.querySelector('button');\n  const fmt = n => Number(n.toPrecision(6)).toString();\n  let rows = [];\n  function describe(result) {\n    summary.textContent = result.regressions + ' of ' + result.metrics.length + ' metrics regressed';\n    return result.metrics.map(m => ({ label: m.name, cells: [m.name, fmt(m.baseline), fmt(m.candidate), fmt(m.delta),\n      m.percent_change === undefined ? 'Undefined (zero baseline)' : fmt(m.percent_change), m.classification],\n      selection: { channels: [m.name], passage: m.name + ': delta ' + m.delta + ' (' + m.classification + ')' } }));\n  }\n  window.addEventListener('athena:update', event => {\n    body.replaceChildren();\n    choose.replaceChildren();\n    send.disabled = choose.disabled = true;\n    try { rows = describe(event.detail); }\n    catch (_) { rows = []; summary.textContent = 'Waiting for tool output\u2026'; }\n    rows.forEach(({ label, cells }, i) => {\n      const row = document.createElement('tr');\n      for (const value of cells) {\n        const td = document.createElement('td');\n        td.textContent = String(value);\n        row.append(td);\n      }\n      body.append(row);\n      const option = document.createElement('option');\n      option.value = String(i);\n      option.textContent = label;\n      choose.append(option);\n    });\n    send.disabled = choose.disabled = !rows.length;\n  });\n  send.onclick = () => {\n    const row = rows[Number(choose.value)];\n    if (row) window.athenaSurface.select(row.selection);\n  };\n})();\n<\/script></body></html>\n", "version": "1.0.0", "surfaceId": "results", "placement": "workspace"}};
   const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
   const keys = (v, allowed) => plain(v) && Object.keys(v).every(k => allowed.includes(k));
   const id = v => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(v) && !v.includes('..');
@@ -17551,12 +17720,13 @@ window.AthenaResearchFlow={mount(root,options){
       frame.style.width = frame.style.height = '100%';
       if (packaged) {
         const script = document.createElement('script');
-        script.src = new URL('/native-assets/plugin-surface-guest.js', window.location.href).href;
+        script.src = "data:text/javascript;base64,LyogVGhpcyBib290c3RyYXAgb25seSBydW5zIHBhY2thZ2UgY29kZSBpbnNpZGUgYW4gb3BhcXVlIGd1ZXN0IHdpdGhvdXQgbmF0aXZlIElQQy4gKi8KKCgpID0+IHsKICAndXNlIHN0cmljdCc7CiAgZnVuY3Rpb24gZ3Vlc3RCb290c3RyYXAoY29uZmlnLCByZW5kZXIpIHsKICAgIGlmICh3aW5kb3cucGFyZW50ID09PSB3aW5kb3cgfHwgd2luZG93Ll9fVEFVUklfXyB8fCB3aW5kb3cuX19UQVVSSV9JTlRFUk5BTFNfXyB8fCB3aW5kb3cuaXBjIHx8CiAgICAgICAgd2luZG93LmNocm9tZT8ud2VidmlldyB8fCB3aW5kb3cud2Via2l0Py5tZXNzYWdlSGFuZGxlcnM/LmlwYykgcmV0dXJuOwogICAgY29uc3QgY2hhbm5lbCA9IG5ldyBNZXNzYWdlQ2hhbm5lbCgpOwogICAgY29uc3Qgc2VuZCA9ICh0eXBlLCBwYXlsb2FkKSA9PiBjaGFubmVsLnBvcnQxLnBvc3RNZXNzYWdlKEpTT04uc3RyaW5naWZ5KHsKICAgICAgdmVyc2lvbjogMSwgcHJvamVjdElkOiBjb25maWcucHJvamVjdElkLCB0eXBlLCBwYXlsb2FkCiAgICB9KSk7CiAgICBPYmplY3QuZGVmaW5lUHJvcGVydHkod2luZG93LCAnYXRoZW5hU3VyZmFjZScsIHsgdmFsdWU6IE9iamVjdC5mcmVlemUoewogICAgICBzZWxlY3Q6IGZpZWxkcyA9PiBzZW5kKCdzZWxlY3Rpb24nLCBmaWVsZHMpLAogICAgICByZWFkQXJ0aWZhY3Q6IChyZXF1ZXN0SWQsIG9mZnNldCwgbGVuZ3RoKSA9PiBzZW5kKCdhcnRpZmFjdC5yZWFkJywgeyByZXF1ZXN0SWQsIG9mZnNldCwgbGVuZ3RoIH0pCiAgICB9KSB9KTsKICAgIGNoYW5uZWwucG9ydDEub25tZXNzYWdlID0gZXZlbnQgPT4gewogICAgICBjb25zdCBtc2cgPSBKU09OLnBhcnNlKGV2ZW50LmRhdGEpOwogICAgICBpZiAobXNnLnZlcnNpb24gPT09IDEgJiYgbXNnLnByb2plY3RJZCA9PT0gY29uZmlnLnByb2plY3RJZCkKICAgICAgICB3aW5kb3cuZGlzcGF0Y2hFdmVudChuZXcgQ3VzdG9tRXZlbnQoJ2F0aGVuYTonICsgbXNnLnR5cGUsIHsgZGV0YWlsOiBtc2cucGF5bG9hZCB9KSk7CiAgICB9OwogICAgaWYgKHR5cGVvZiByZW5kZXIgPT09ICdmdW5jdGlvbicpIHJlbmRlcigpOwogICAgZWxzZSBkb2N1bWVudC53cml0ZShyZW5kZXIpOwogICAgd2luZG93LnBhcmVudC5wb3N0TWVzc2FnZShKU09OLnN0cmluZ2lmeSh7IHZlcnNpb246IDEsIHByb2plY3RJZDogY29uZmlnLnByb2plY3RJZCwgdHlwZTogJ2Nvbm5lY3QnLCBub25jZTogY29uZmlnLm5vbmNlIH0pLCAnKicsIFtjaGFubmVsLnBvcnQyXSk7CiAgfQoKICBjb25zdCBzdXJmYWNlcyA9IHsKInJjLWNpcmN1aXQtYW5hbHl6ZXIiOiB7IGh0bWw6ICI8IWRvY3R5cGUgaHRtbD5cbjxodG1sIGxhbmc9XCJlblwiPjxoZWFkPjxtZXRhIGNoYXJzZXQ9XCJ1dGYtOFwiPjxtZXRhIG5hbWU9XCJ2aWV3cG9ydFwiIGNvbnRlbnQ9XCJ3aWR0aD1kZXZpY2Utd2lkdGgsaW5pdGlhbC1zY2FsZT0xXCI+XG48dGl0bGU+UkMgbG93LXBhc3MgcmVzcG9uc2U8L3RpdGxlPlxuPHN0eWxlPlxuICA6cm9vdCB7IGNvbG9yLXNjaGVtZTogbGlnaHQgZGFyazsgZm9udDogMTVweC8xLjUgc3lzdGVtLXVpLCBzYW5zLXNlcmlmOyB9XG4gIGJvZHkgeyBtYXJnaW46IDEuMnJlbTsgfSBoMSB7IGZvbnQtc2l6ZTogMS4yNXJlbTsgfVxuICAudGFibGUtd3JhcCB7IG92ZXJmbG93OiBhdXRvOyB9IHRhYmxlIHsgd2lkdGg6IDEwMCU7IGJvcmRlci1jb2xsYXBzZTogY29sbGFwc2U7IGZvbnQtdmFyaWFudC1udW1lcmljOiB0YWJ1bGFyLW51bXM7IH1cbiAgdGgsIHRkIHsgdGV4dC1hbGlnbjogc3RhcnQ7IHBhZGRpbmc6IC40NXJlbSAuNjVyZW07IGJvcmRlci1ib3R0b206IDFweCBzb2xpZCAjODg4NzsgfVxuICBsYWJlbCwgYnV0dG9uIHsgZm9udDogaW5oZXJpdDsgfSBzZWxlY3QsIGJ1dHRvbiB7IG1hcmdpbjogLjdyZW0gLjVyZW0gLjFyZW0gMDsgcGFkZGluZzogLjRyZW07IH1cbjwvc3R5bGU+PC9oZWFkPjxib2R5PjxoMT5SQyBsb3ctcGFzcyByZXNwb25zZTwvaDE+PHAgaWQ9XCJzdW1tYXJ5XCIgYXJpYS1saXZlPVwicG9saXRlXCI+V2FpdGluZyBmb3IgdG9vbCBvdXRwdXRcdTIwMjY8L3A+XG48ZGl2IGNsYXNzPVwidGFibGUtd3JhcFwiPjx0YWJsZT48dGhlYWQ+PHRyPjx0aCBzY29wZT1cImNvbFwiPkZyZXF1ZW5jeSAoSHopPC90aD48dGggc2NvcGU9XCJjb2xcIj5HYWluIChkQik8L3RoPjx0aCBzY29wZT1cImNvbFwiPlBoYXNlIChcdTAwYjApPC90aD48L3RyPjwvdGhlYWQ+PHRib2R5PjwvdGJvZHk+PC90YWJsZT48L2Rpdj5cbjxsYWJlbD5TZWxlY3Rpb24gPHNlbGVjdCBkaXNhYmxlZD48L3NlbGVjdD48L2xhYmVsPjxidXR0b24gdHlwZT1cImJ1dHRvblwiIGRpc2FibGVkPlNlbmQgc2VsZWN0aW9uIHRvIEFnZW50PC9idXR0b24+XG48L2JvZHk+PC9odG1sPlxuIiwgcnVuKCkgewoKKCgpID0+IHsKICAndXNlIHN0cmljdCc7CiAgY29uc3Qgc3VtbWFyeSA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoJyNzdW1tYXJ5JyksIGJvZHkgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKCd0Ym9keScpOwogIGNvbnN0IGNob29zZSA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoJ3NlbGVjdCcpLCBzZW5kID0gZG9jdW1lbnQucXVlcnlTZWxlY3RvcignYnV0dG9uJyk7CiAgY29uc3QgZm10ID0gbiA9PiBOdW1iZXIobi50b1ByZWNpc2lvbig2KSkudG9TdHJpbmcoKTsKICBsZXQgcm93cyA9IFtdOwogIGZ1bmN0aW9uIGRlc2NyaWJlKHJlc3VsdCkgewogICAgY29uc3QgcG9pbnRzID0gcmVzdWx0LnBvaW50czsKICAgIHN1bW1hcnkudGV4dENvbnRlbnQgPSAnQ3V0b2ZmICcgKyBmbXQocmVzdWx0LmN1dG9mZl9oeikgKyAnIEh6IMK3IFRpbWUgY29uc3RhbnQgJyArIGZtdChyZXN1bHQudGltZV9jb25zdGFudF9zKSArCiAgICAgICcgcyDCtyBIYWxmLXBvd2VyIGVycm9yICcgKyBmbXQocmVzdWx0LnZlcmlmaWNhdGlvbi5oYWxmX3Bvd2VyX2Vycm9yKTsKICAgIHJldHVybiBwb2ludHMubWFwKHAgPT4gKHsgbGFiZWw6IGZtdChwLmZyZXF1ZW5jeV9oeikgKyAnIEh6JywgY2VsbHM6IFtmbXQocC5mcmVxdWVuY3lfaHopLCBmbXQocC5nYWluX2RiKSwgZm10KHAucGhhc2VfZGVnKV0sCiAgICAgIHNlbGVjdGlvbjogeyByYW5nZTogW3AuZnJlcXVlbmN5X2h6LCBwLmZyZXF1ZW5jeV9oel0sIHBhc3NhZ2U6ICdCb2RlIHJlc3BvbnNlIGF0ICcgKyBwLmZyZXF1ZW5jeV9oeiArICcgSHonIH0gfSkpOwogIH0KICB3aW5kb3cuYWRkRXZlbnRMaXN0ZW5lcignYXRoZW5hOnVwZGF0ZScsIGV2ZW50ID0+IHsKICAgIGJvZHkucmVwbGFjZUNoaWxkcmVuKCk7CiAgICBjaG9vc2UucmVwbGFjZUNoaWxkcmVuKCk7CiAgICBzZW5kLmRpc2FibGVkID0gY2hvb3NlLmRpc2FibGVkID0gdHJ1ZTsKICAgIHRyeSB7IHJvd3MgPSBkZXNjcmliZShldmVudC5kZXRhaWwpOyB9CiAgICBjYXRjaCAoXykgeyByb3dzID0gW107IHN1bW1hcnkudGV4dENvbnRlbnQgPSAnV2FpdGluZyBmb3IgdG9vbCBvdXRwdXTigKYnOyB9CiAgICByb3dzLmZvckVhY2goKHsgbGFiZWwsIGNlbGxzIH0sIGkpID0+IHsKICAgICAgY29uc3Qgcm93ID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgndHInKTsKICAgICAgZm9yIChjb25zdCB2YWx1ZSBvZiBjZWxscykgewogICAgICAgIGNvbnN0IHRkID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgndGQnKTsKICAgICAgICB0ZC50ZXh0Q29udGVudCA9IFN0cmluZyh2YWx1ZSk7CiAgICAgICAgcm93LmFwcGVuZCh0ZCk7CiAgICAgIH0KICAgICAgYm9keS5hcHBlbmQocm93KTsKICAgICAgY29uc3Qgb3B0aW9uID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgnb3B0aW9uJyk7CiAgICAgIG9wdGlvbi52YWx1ZSA9IFN0cmluZyhpKTsKICAgICAgb3B0aW9uLnRleHRDb250ZW50ID0gbGFiZWw7CiAgICAgIGNob29zZS5hcHBlbmQob3B0aW9uKTsKICAgIH0pOwogICAgc2VuZC5kaXNhYmxlZCA9IGNob29zZS5kaXNhYmxlZCA9ICFyb3dzLmxlbmd0aDsKICB9KTsKICBzZW5kLm9uY2xpY2sgPSAoKSA9PiB7CiAgICBjb25zdCByb3cgPSByb3dzW051bWJlcihjaG9vc2UudmFsdWUpXTsKICAgIGlmIChyb3cpIHdpbmRvdy5hdGhlbmFTdXJmYWNlLnNlbGVjdChyb3cuc2VsZWN0aW9uKTsKICB9Owp9KSgpOwoKfSB9LAoiYmlvc2lnbmFsLXN0YXRzIjogeyBodG1sOiAiPCFkb2N0eXBlIGh0bWw+XG48aHRtbCBsYW5nPVwiZW5cIj48aGVhZD48bWV0YSBjaGFyc2V0PVwidXRmLThcIj48bWV0YSBuYW1lPVwidmlld3BvcnRcIiBjb250ZW50PVwid2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MVwiPlxuPHRpdGxlPkNoYW5uZWwgc3RhdGlzdGljczwvdGl0bGU+XG48c3R5bGU+XG4gIDpyb290IHsgY29sb3Itc2NoZW1lOiBsaWdodCBkYXJrOyBmb250OiAxNXB4LzEuNSBzeXN0ZW0tdWksIHNhbnMtc2VyaWY7IH1cbiAgYm9keSB7IG1hcmdpbjogMS4ycmVtOyB9IGgxIHsgZm9udC1zaXplOiAxLjI1cmVtOyB9XG4gIC50YWJsZS13cmFwIHsgb3ZlcmZsb3c6IGF1dG87IH0gdGFibGUgeyB3aWR0aDogMTAwJTsgYm9yZGVyLWNvbGxhcHNlOiBjb2xsYXBzZTsgZm9udC12YXJpYW50LW51bWVyaWM6IHRhYnVsYXItbnVtczsgfVxuICB0aCwgdGQgeyB0ZXh0LWFsaWduOiBzdGFydDsgcGFkZGluZzogLjQ1cmVtIC42NXJlbTsgYm9yZGVyLWJvdHRvbTogMXB4IHNvbGlkICM4ODg3OyB9XG4gIGxhYmVsLCBidXR0b24geyBmb250OiBpbmhlcml0OyB9IHNlbGVjdCwgYnV0dG9uIHsgbWFyZ2luOiAuN3JlbSAuNXJlbSAuMXJlbSAwOyBwYWRkaW5nOiAuNHJlbTsgfVxuPC9zdHlsZT48L2hlYWQ+PGJvZHk+PGgxPkNoYW5uZWwgc3RhdGlzdGljczwvaDE+PHAgaWQ9XCJzdW1tYXJ5XCIgYXJpYS1saXZlPVwicG9saXRlXCI+V2FpdGluZyBmb3IgdG9vbCBvdXRwdXRcdTIwMjY8L3A+XG48ZGl2IGNsYXNzPVwidGFibGUtd3JhcFwiPjx0YWJsZT48dGhlYWQ+PHRyPjx0aCBzY29wZT1cImNvbFwiPkNoYW5uZWw8L3RoPjx0aCBzY29wZT1cImNvbFwiPlNhbXBsZXM8L3RoPjx0aCBzY29wZT1cImNvbFwiPlJNUzwvdGg+PHRoIHNjb3BlPVwiY29sXCI+UGVhay10by1wZWFrPC90aD48dGggc2NvcGU9XCJjb2xcIj5NZWFuPC90aD48dGggc2NvcGU9XCJjb2xcIj5Qb3B1bGF0aW9uIFNEPC90aD48dGggc2NvcGU9XCJjb2xcIj5TTlIgKGRCKTwvdGg+PC90cj48L3RoZWFkPjx0Ym9keT48L3Rib2R5PjwvdGFibGU+PC9kaXY+XG48bGFiZWw+U2VsZWN0aW9uIDxzZWxlY3QgZGlzYWJsZWQ+PC9zZWxlY3Q+PC9sYWJlbD48YnV0dG9uIHR5cGU9XCJidXR0b25cIiBkaXNhYmxlZD5TZW5kIHNlbGVjdGlvbiB0byBBZ2VudDwvYnV0dG9uPlxuPC9ib2R5PjwvaHRtbD5cbiIsIHJ1bigpIHsKCigoKSA9PiB7CiAgJ3VzZSBzdHJpY3QnOwogIGNvbnN0IHN1bW1hcnkgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKCcjc3VtbWFyeScpLCBib2R5ID0gZG9jdW1lbnQucXVlcnlTZWxlY3RvcigndGJvZHknKTsKICBjb25zdCBjaG9vc2UgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKCdzZWxlY3QnKSwgc2VuZCA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoJ2J1dHRvbicpOwogIGNvbnN0IGZtdCA9IG4gPT4gTnVtYmVyKG4udG9QcmVjaXNpb24oNikpLnRvU3RyaW5nKCk7CiAgbGV0IHJvd3MgPSBbXTsKICBmdW5jdGlvbiBkZXNjcmliZShyZXN1bHQpIHsKICAgIHN1bW1hcnkudGV4dENvbnRlbnQgPSAnTm9pc2UgcmVmZXJlbmNlIMK3ICcgKyByZXN1bHQubm9pc2VfbWV0aG9kLnJlcGxhY2VBbGwoJ18nLCAnICcpOwogICAgcmV0dXJuIHJlc3VsdC5jaGFubmVscy5tYXAoYyA9PiAoeyBsYWJlbDogYy5uYW1lLCBjZWxsczogW2MubmFtZSwgYy5zYW1wbGVzLCBmbXQoYy5ybXMpLCBmbXQoYy5wZWFrX3RvX3BlYWspLAogICAgICBmbXQoYy5tZWFuKSwgZm10KGMuc3RkKSwgYy5zbnJfc3RhdHVzID09PSAnZmluaXRlJyA/IGZtdChjLnNucl9kYikgOiBjLnNucl9zdGF0dXMucmVwbGFjZUFsbCgnXycsICcgJyldLAogICAgICBzZWxlY3Rpb246IHsgY2hhbm5lbHM6IFtjLm5hbWVdLCBwYXNzYWdlOiAnU3RhdGlzdGljcyBmb3IgJyArIGMuc2FtcGxlcyArICcgc2FtcGxlcycgfSB9KSk7CiAgfQogIHdpbmRvdy5hZGRFdmVudExpc3RlbmVyKCdhdGhlbmE6dXBkYXRlJywgZXZlbnQgPT4gewogICAgYm9keS5yZXBsYWNlQ2hpbGRyZW4oKTsKICAgIGNob29zZS5yZXBsYWNlQ2hpbGRyZW4oKTsKICAgIHNlbmQuZGlzYWJsZWQgPSBjaG9vc2UuZGlzYWJsZWQgPSB0cnVlOwogICAgdHJ5IHsgcm93cyA9IGRlc2NyaWJlKGV2ZW50LmRldGFpbCk7IH0KICAgIGNhdGNoIChfKSB7IHJvd3MgPSBbXTsgc3VtbWFyeS50ZXh0Q29udGVudCA9ICdXYWl0aW5nIGZvciB0b29sIG91dHB1dOKApic7IH0KICAgIHJvd3MuZm9yRWFjaCgoeyBsYWJlbCwgY2VsbHMgfSwgaSkgPT4gewogICAgICBjb25zdCByb3cgPSBkb2N1bWVudC5jcmVhdGVFbGVtZW50KCd0cicpOwogICAgICBmb3IgKGNvbnN0IHZhbHVlIG9mIGNlbGxzKSB7CiAgICAgICAgY29uc3QgdGQgPSBkb2N1bWVudC5jcmVhdGVFbGVtZW50KCd0ZCcpOwogICAgICAgIHRkLnRleHRDb250ZW50ID0gU3RyaW5nKHZhbHVlKTsKICAgICAgICByb3cuYXBwZW5kKHRkKTsKICAgICAgfQogICAgICBib2R5LmFwcGVuZChyb3cpOwogICAgICBjb25zdCBvcHRpb24gPSBkb2N1bWVudC5jcmVhdGVFbGVtZW50KCdvcHRpb24nKTsKICAgICAgb3B0aW9uLnZhbHVlID0gU3RyaW5nKGkpOwogICAgICBvcHRpb24udGV4dENvbnRlbnQgPSBsYWJlbDsKICAgICAgY2hvb3NlLmFwcGVuZChvcHRpb24pOwogICAgfSk7CiAgICBzZW5kLmRpc2FibGVkID0gY2hvb3NlLmRpc2FibGVkID0gIXJvd3MubGVuZ3RoOwogIH0pOwogIHNlbmQub25jbGljayA9ICgpID0+IHsKICAgIGNvbnN0IHJvdyA9IHJvd3NbTnVtYmVyKGNob29zZS52YWx1ZSldOwogICAgaWYgKHJvdykgd2luZG93LmF0aGVuYVN1cmZhY2Uuc2VsZWN0KHJvdy5zZWxlY3Rpb24pOwogIH07Cn0pKCk7Cgp9IH0sCiJjc3YtZXhwZXJpbWVudC1jb21wYXJlIjogeyBodG1sOiAiPCFkb2N0eXBlIGh0bWw+XG48aHRtbCBsYW5nPVwiZW5cIj48aGVhZD48bWV0YSBjaGFyc2V0PVwidXRmLThcIj48bWV0YSBuYW1lPVwidmlld3BvcnRcIiBjb250ZW50PVwid2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MVwiPlxuPHRpdGxlPkV4cGVyaW1lbnQgY29tcGFyaXNvbjwvdGl0bGU+XG48c3R5bGU+XG4gIDpyb290IHsgY29sb3Itc2NoZW1lOiBsaWdodCBkYXJrOyBmb250OiAxNXB4LzEuNSBzeXN0ZW0tdWksIHNhbnMtc2VyaWY7IH1cbiAgYm9keSB7IG1hcmdpbjogMS4ycmVtOyB9IGgxIHsgZm9udC1zaXplOiAxLjI1cmVtOyB9XG4gIC50YWJsZS13cmFwIHsgb3ZlcmZsb3c6IGF1dG87IH0gdGFibGUgeyB3aWR0aDogMTAwJTsgYm9yZGVyLWNvbGxhcHNlOiBjb2xsYXBzZTsgZm9udC12YXJpYW50LW51bWVyaWM6IHRhYnVsYXItbnVtczsgfVxuICB0aCwgdGQgeyB0ZXh0LWFsaWduOiBzdGFydDsgcGFkZGluZzogLjQ1cmVtIC42NXJlbTsgYm9yZGVyLWJvdHRvbTogMXB4IHNvbGlkICM4ODg3OyB9XG4gIGxhYmVsLCBidXR0b24geyBmb250OiBpbmhlcml0OyB9IHNlbGVjdCwgYnV0dG9uIHsgbWFyZ2luOiAuN3JlbSAuNXJlbSAuMXJlbSAwOyBwYWRkaW5nOiAuNHJlbTsgfVxuPC9zdHlsZT48L2hlYWQ+PGJvZHk+PGgxPkV4cGVyaW1lbnQgY29tcGFyaXNvbjwvaDE+PHAgaWQ9XCJzdW1tYXJ5XCIgYXJpYS1saXZlPVwicG9saXRlXCI+V2FpdGluZyBmb3IgdG9vbCBvdXRwdXRcdTIwMjY8L3A+XG48ZGl2IGNsYXNzPVwidGFibGUtd3JhcFwiPjx0YWJsZT48dGhlYWQ+PHRyPjx0aCBzY29wZT1cImNvbFwiPk1ldHJpYzwvdGg+PHRoIHNjb3BlPVwiY29sXCI+QmFzZWxpbmUgbWVhbjwvdGg+PHRoIHNjb3BlPVwiY29sXCI+Q2FuZGlkYXRlIG1lYW48L3RoPjx0aCBzY29wZT1cImNvbFwiPkRlbHRhPC90aD48dGggc2NvcGU9XCJjb2xcIj5DaGFuZ2UgKCUpPC90aD48dGggc2NvcGU9XCJjb2xcIj5SZXN1bHQ8L3RoPjwvdHI+PC90aGVhZD48dGJvZHk+PC90Ym9keT48L3RhYmxlPjwvZGl2PlxuPGxhYmVsPlNlbGVjdGlvbiA8c2VsZWN0IGRpc2FibGVkPjwvc2VsZWN0PjwvbGFiZWw+PGJ1dHRvbiB0eXBlPVwiYnV0dG9uXCIgZGlzYWJsZWQ+U2VuZCBzZWxlY3Rpb24gdG8gQWdlbnQ8L2J1dHRvbj5cbjwvYm9keT48L2h0bWw+XG4iLCBydW4oKSB7CgooKCkgPT4gewogICd1c2Ugc3RyaWN0JzsKICBjb25zdCBzdW1tYXJ5ID0gZG9jdW1lbnQucXVlcnlTZWxlY3RvcignI3N1bW1hcnknKSwgYm9keSA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoJ3Rib2R5Jyk7CiAgY29uc3QgY2hvb3NlID0gZG9jdW1lbnQucXVlcnlTZWxlY3Rvcignc2VsZWN0JyksIHNlbmQgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKCdidXR0b24nKTsKICBjb25zdCBmbXQgPSBuID0+IE51bWJlcihuLnRvUHJlY2lzaW9uKDYpKS50b1N0cmluZygpOwogIGxldCByb3dzID0gW107CiAgZnVuY3Rpb24gZGVzY3JpYmUocmVzdWx0KSB7CiAgICBzdW1tYXJ5LnRleHRDb250ZW50ID0gcmVzdWx0LnJlZ3Jlc3Npb25zICsgJyBvZiAnICsgcmVzdWx0Lm1ldHJpY3MubGVuZ3RoICsgJyBtZXRyaWNzIHJlZ3Jlc3NlZCc7CiAgICByZXR1cm4gcmVzdWx0Lm1ldHJpY3MubWFwKG0gPT4gKHsgbGFiZWw6IG0ubmFtZSwgY2VsbHM6IFttLm5hbWUsIGZtdChtLmJhc2VsaW5lKSwgZm10KG0uY2FuZGlkYXRlKSwgZm10KG0uZGVsdGEpLAogICAgICBtLnBlcmNlbnRfY2hhbmdlID09PSB1bmRlZmluZWQgPyAnVW5kZWZpbmVkICh6ZXJvIGJhc2VsaW5lKScgOiBmbXQobS5wZXJjZW50X2NoYW5nZSksIG0uY2xhc3NpZmljYXRpb25dLAogICAgICBzZWxlY3Rpb246IHsgY2hhbm5lbHM6IFttLm5hbWVdLCBwYXNzYWdlOiBtLm5hbWUgKyAnOiBkZWx0YSAnICsgbS5kZWx0YSArICcgKCcgKyBtLmNsYXNzaWZpY2F0aW9uICsgJyknIH0gfSkpOwogIH0KICB3aW5kb3cuYWRkRXZlbnRMaXN0ZW5lcignYXRoZW5hOnVwZGF0ZScsIGV2ZW50ID0+IHsKICAgIGJvZHkucmVwbGFjZUNoaWxkcmVuKCk7CiAgICBjaG9vc2UucmVwbGFjZUNoaWxkcmVuKCk7CiAgICBzZW5kLmRpc2FibGVkID0gY2hvb3NlLmRpc2FibGVkID0gdHJ1ZTsKICAgIHRyeSB7IHJvd3MgPSBkZXNjcmliZShldmVudC5kZXRhaWwpOyB9CiAgICBjYXRjaCAoXykgeyByb3dzID0gW107IHN1bW1hcnkudGV4dENvbnRlbnQgPSAnV2FpdGluZyBmb3IgdG9vbCBvdXRwdXTigKYnOyB9CiAgICByb3dzLmZvckVhY2goKHsgbGFiZWwsIGNlbGxzIH0sIGkpID0+IHsKICAgICAgY29uc3Qgcm93ID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgndHInKTsKICAgICAgZm9yIChjb25zdCB2YWx1ZSBvZiBjZWxscykgewogICAgICAgIGNvbnN0IHRkID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgndGQnKTsKICAgICAgICB0ZC50ZXh0Q29udGVudCA9IFN0cmluZyh2YWx1ZSk7CiAgICAgICAgcm93LmFwcGVuZCh0ZCk7CiAgICAgIH0KICAgICAgYm9keS5hcHBlbmQocm93KTsKICAgICAgY29uc3Qgb3B0aW9uID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgnb3B0aW9uJyk7CiAgICAgIG9wdGlvbi52YWx1ZSA9IFN0cmluZyhpKTsKICAgICAgb3B0aW9uLnRleHRDb250ZW50ID0gbGFiZWw7CiAgICAgIGNob29zZS5hcHBlbmQob3B0aW9uKTsKICAgIH0pOwogICAgc2VuZC5kaXNhYmxlZCA9IGNob29zZS5kaXNhYmxlZCA9ICFyb3dzLmxlbmd0aDsKICB9KTsKICBzZW5kLm9uY2xpY2sgPSAoKSA9PiB7CiAgICBjb25zdCByb3cgPSByb3dzW051bWJlcihjaG9vc2UudmFsdWUpXTsKICAgIGlmIChyb3cpIHdpbmRvdy5hdGhlbmFTdXJmYWNlLnNlbGVjdChyb3cuc2VsZWN0aW9uKTsKICB9Owp9KSgpOwoKfSB9Cn07CiAgaWYgKCFzdXJmYWNlcykgewogICAgd2luZG93LkF0aGVuYVBsdWdpblN1cmZhY2VHdWVzdCA9IGd1ZXN0Qm9vdHN0cmFwOwogICAgcmV0dXJuOwogIH0KICBjb25zdCBjb25maWcgPSBkb2N1bWVudC5jdXJyZW50U2NyaXB0LmRhdGFzZXQ7CiAgaWYgKCFPYmplY3QuaGFzT3duKHN1cmZhY2VzLCBjb25maWcucGx1Z2luSWQpKSByZXR1cm47CiAgY29uc3Qgc3VyZmFjZSA9IHN1cmZhY2VzW2NvbmZpZy5wbHVnaW5JZF07CiAgZ3Vlc3RCb290c3RyYXAoY29uZmlnLCAoKSA9PiB7CiAgICBjb25zdCBjb250ZW50ID0gbmV3IERPTVBhcnNlcigpLnBhcnNlRnJvbVN0cmluZyhzdXJmYWNlLmh0bWwsICd0ZXh0L2h0bWwnKTsKICAgIGRvY3VtZW50LnRpdGxlID0gY29udGVudC50aXRsZTsKICAgIGRvY3VtZW50LmhlYWQuYXBwZW5kKC4uLmNvbnRlbnQuaGVhZC5xdWVyeVNlbGVjdG9yQWxsKCdzdHlsZScpKTsKICAgIGRvY3VtZW50LmJvZHkucmVwbGFjZUNoaWxkcmVuKC4uLmNvbnRlbnQuYm9keS5jaGlsZE5vZGVzKTsKICAgIHN1cmZhY2UucnVuKCk7CiAgfSk7Cn0pKCk7Cg==";
+        script.integrity = "sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM=";
         script.setAttribute('defer', '');
         Object.assign(script.dataset, { pluginId, projectId, nonce });
         const meta = document.createElement('meta');
         meta.httpEquiv = 'Content-Security-Policy';
-        meta.content = mcp.buildContentSecurityPolicy().replace("script-src 'unsafe-inline'", 'script-src ' + script.src);
+        meta.content = mcp.buildContentSecurityPolicy().replace("script-src 'unsafe-inline'", `script-src '${script.integrity}'`);
         frame.setAttribute('csp', meta.content);
         frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8">' + meta.outerHTML + script.outerHTML + '</head><body></body></html>';
         frame.hidden = true;
@@ -17613,8 +17783,7 @@ window.AthenaResearchFlow={mount(root,options){
     scientificSurfaces: C.scientificSurfaces, mount });
 })();
 
-</script>
-<script>
+;
 /* Renderer for a project-scoped notebook tab. The host owns the local kernel and editions. */
 (() => {
   'use strict';
@@ -17997,8 +18166,7 @@ window.AthenaResearchFlow={mount(root,options){
   window.AthenaNotebookSurface = Object.freeze({ mount, outputNode });
 })();
 
-</script>
-<script>
+;
 /* Project workspace. Host adapters own resource content. The layout contains only references. */
 (() => {
   'use strict';
@@ -18968,8 +19136,7 @@ window.AthenaResearchFlow={mount(root,options){
   window.AthenaWorkspaceShell = Object.freeze({ mount, validateSelection, resourceKinds: kinds, selectionKinds });
 })();
 
-</script>
-<script>
+;
 /* Athena research workspace views. Runtime projections and separate authored examples; never a process runner.
  * Store subscriptions update individual regions; mounted filters survive clock ticks.
  * Public API: AthenaWorkspaceViews.mount(host, { store, icons, toast, onNavigate,
@@ -20002,8 +20169,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaWorkspaceViews = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Capability-gated connection administration. The host owns network access,
  * credentials, durable configuration and creation of execution sessions. */
 (() => {
@@ -20090,8 +20256,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaConnectionManager = Object.freeze({ create });
 })();
 
-</script>
-<script>
+;
 /* Nonsecret model preferences. Format checks are local; explicit saves and connection checks use an optional host adapter. */
 (() => {
   'use strict';
@@ -20537,8 +20702,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaModelSettings = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* M3 provider credentials, SDK catalogs, and saved model profiles.
  * The host owns every real credential write; this panel only calls the
  * model-profiles RPC adapter. API keys are never rendered, stored in the DOM,
@@ -21511,8 +21675,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaProviderProfiles = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Project-owned declarative packages and selected skills. All mutations belong
  * to the host; this panel never installs executable code or runs a server. */
 (() => {
@@ -21765,8 +21928,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaExtensions = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Project-scoped references. Original bytes stay in memory unless an attached service confirms storage. */
 (() => {
   'use strict';
@@ -22358,8 +22520,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaKnowledge = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Inline agent, tool, and process activity for runtime and preview snapshots. */
 (() => {
   'use strict';
@@ -22839,8 +23000,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaWorkspaceChrome = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Keyed inline presentation of normalized Pi events. Never executes tool input. */
 (() => {
   'use strict';
@@ -22961,8 +23121,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaPiSessionView = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Public conversation messages and observed actions in their original order.
  * Context links work to a turn; it is not a message identity. Hidden reasoning
  * and raw tool results are never used as progress descriptions.
@@ -23619,8 +23778,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaConversationStream = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Athena side surfaces. The host application owns the panel and its resizing.
    These are local UI views; this module never starts a process or agent. */
 (() => {
@@ -23931,8 +24089,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaSurfaces = { mount };
 })();
 
-</script>
-<script>
+;
 /* Athena panel resizing. Local presentation state only; no backend dependency. */
 (() => {
   'use strict';
@@ -24199,8 +24356,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaResize = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Settings navigation. Local preferences and host/session controls have distinct save scopes. */
 (() => {
   'use strict';
@@ -24743,8 +24899,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaSettings = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Pi runtime controls. This view renders a supplied capability catalog and
  * observed session state; it does not open a transport or run a local demo. */
 (() => {
@@ -25569,8 +25724,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaPiWorkbench = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Conversation model controls. The connected runtime is the source of truth. */
 (() => {
   'use strict';
@@ -26013,8 +26167,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaChatModelPicker = { mount };
 })();
 
-</script>
-<script>
+;
 /* Phase 2: Collaborative Research Team sidebar, Direct Bot Focus,
  * Header Execution Mode switcher, and 4-tab Research Inspector (Team / Flow / Results / Tools).
  * All execution states come strictly from real workspaceStore snapshots; unimplemented
@@ -26850,8 +27003,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaResearchTeam = Object.freeze({ mount, BUILTIN_BOTS, MODES, botMarkHTML });
 })();
 
-</script>
-<script>
+;
 /* Cursor-inspired Command Palette (⌘K / Ctrl+K) for Athena Desktop.
  * Surfaces only real, capability-gated workspace actions, inspector tabs,
  * live sessions, research bots, and settings sections.
@@ -27076,8 +27228,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaCommandPalette = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
 /* Session-scoped research cards. Only the research service can report trials and verdicts. */
 (() => {
   'use strict';
@@ -27180,8 +27331,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaHyraWorkspace = Object.freeze({mount, SUBVIEWS, projectSources});
 })();
 
-</script>
-<script>
+;
 /* Expand the existing revision controls only after selecting a confirmed document edition. */
 (() => {
   'use strict';
@@ -27261,8 +27411,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaPaperStudio = Object.freeze({mount});
 })();
 
-</script>
-<script>
+;
 (() => {
   'use strict';
 
@@ -27469,8 +27618,529 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   window.AthenaWorkspaceHub = Object.freeze({ mount });
 })();
 
-</script>
-<script>
+;
+/* Native study cockpit. Checkpoints account for resources; the journal owns the timeline. */
+(() => {
+  'use strict';
+  const kinds = new Set(['research.planned', 'tool.discovered', 'approval.requested', 'tool.started',
+    'tool.completed', 'evidence.opened', 'experiment.started', 'artifact.published', 'verification.completed',
+    'research.paused', 'research.cancelled', 'research.completed']);
+  const surfaces = {
+    paper_reader: ['PaperReader', 'book-open'], notebook: ['Notebook', 'notebook-pen'],
+    signal_viewer: ['SignalViewer', 'activity'], browser: ['Browser', 'globe'],
+    cad_viewer: ['CadViewer', 'box'], plugin_surface: ['PluginSurface', 'blocks'],
+  };
+  const verified = {published: 'Published', integrity_verified: 'IntegrityVerified',
+    independently_verified: 'IndependentlyVerified', rejected: 'Rejected'};
+  const categories = {circuit_simulation: 'Circuit simulation', signal_analysis: 'Signal analysis',
+    python_notebook: 'Python notebook', literature_search: 'Literature search', cad_modeling: 'CAD modeling',
+    registered_mcp: 'Registered MCP', installed_plugin: 'Installed plugin', remote_compute: 'Remote compute',
+    browser: 'Browser', csv_analysis: 'CSV analysis'};
+  const availability = {available: 'Available', unavailable: 'Unavailable', requires_project_grant: 'Grant required'};
+  const phase = {discovery: 'chief_planning', review: 'literature_analysis', design: 'experiment_design',
+    baseline: 'code_execution', proposed: 'code_execution', verify: 'independent_verification', report: 'manuscript_writing'};
+  const roles = {chief_planning: 'Chief Planner', literature_analysis: 'Literature Critic', experiment_design: 'Experiment Designer',
+    code_execution: 'Experiment Runner', independent_verification: 'Independent Verifier', manuscript_writing: 'Manuscript Writer'};
+  const named = value => typeof value === 'string' && value.trim().length > 0;
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  const node = (tag, text, cls) => {
+    const el = document.createElement(tag);
+    if (text != null) el.textContent = text;
+    if (cls) el.className = cls;
+    return el;
+  };
+  function button(text, action, cls) {
+    const el = node('button', text, cls);
+    el.type = 'button';
+    el.onclick = action;
+    return el;
+  }
+  function icon(name) {
+    const el = node('i');
+    el.dataset.lucide = name;
+    el.setAttribute('aria-hidden', 'true');
+    return el;
+  }
+  const note = text => node('p', text, 'ac-cockpit-note');
+  const ipc = (command, args) => window.__TAURI__.core.invoke(command, args);
+  const failure = e => e?.message || (typeof e === 'string' ? e : 'The desktop service is unavailable.');
+  const unavailable = e => /(?:no fixture|unknown command|command .*not found|not implemented)/i.test(failure(e));
+  const panels = new Map();
+  let active, listening;
+  const appScope = () => window.AthenaApp?.getState?.();
+  function current(s) {
+    if (!s || s !== active) return false;
+    const app = appScope();
+    return !app || (s.args.projectId === app.projectId && s.args.sessionId === app.sessionId);
+  }
+  function redraw(s) {
+    if (current(s)) for (const panel of panels.values()) if (panel.scope === s) panel.paint();
+  }
+  function validArtifact(a) {
+    return named(a?.name) && count(a.version) && a.version > 0 && /^[a-f\d]{64}$/i.test(a.sha256)
+      && named(a.mediaType) && Object.hasOwn(surfaces, a.surface) && Object.hasOwn(verified, a.verificationState);
+  }
+  function validEvent(e, args) {
+    return e?.schemaVersion === 1 && kinds.has(e.kind) && e.projectId === args.projectId && e.sessionId === args.sessionId
+      && named(e.executionId) && named(e.workerId) && count(e.timestampUnixMs) && (!e.artifact || validArtifact(e.artifact));
+  }
+  function addEnvelope(s, row) {
+    if (row?.kind !== 'research.event' || row.session_id !== s.args.sessionId || !count(row.seq) || row.seq === 0
+        || (row.project_id != null && row.project_id !== s.args.projectId) || row.run_id !== row.payload?.executionId || !validEvent(row.payload, s.args) || s.rows.has(row.seq)) return false;
+    s.rows.set(row.seq, row.payload);
+    return true;
+  }
+  function newestTarget(s) {
+    const tabs = appScope()?.surfaceWorkspace?.tabs || [];
+    for (const {event} of events(s).reverse()) {
+      const t = event.followAiTarget, a = event.artifact;
+      if (!t || t.projectId !== event.projectId || t.sessionId !== event.sessionId) continue;
+      if (!a && [t.artifactName, t.artifactVersion, t.artifactSha256].some(v => v != null)) continue;
+      if (a && (t.target !== a.surface || t.artifactName !== a.name || t.artifactVersion !== a.version
+          || t.artifactSha256?.toLowerCase() !== a.sha256.toLowerCase())) continue;
+      if (t.followAiAction === 'open_edition' && a && a.mediaType !== 'application/x-athena-bundle') return {event};
+      const plugin = t.followAiAction === 'focus_plugin' && t.target === 'plugin_surface' && named(t.pluginId);
+      const browser = t.followAiAction === 'focus_tab' && t.target === 'browser' && named(t.browserTabId);
+      if ((!plugin && !browser) || !window.AthenaApp?.openSurfaceTab) continue;
+      // Consult live host tabs only. Restored plugin placeholders have no bound result.
+      const tab = tabs.find(({tabId, ref, status}) => {
+        if (status !== 'ready') return false;
+        const bound = plugin ? ref?.boundResultRef?.publicationRef || ref?.boundResultRef : ref;
+        if (bound?.projectId !== event.projectId || bound.sessionId !== event.sessionId) return false;
+        if (a && (bound.name !== a.name || Number(bound.version) !== a.version || bound.sha256 !== a.sha256.toLowerCase())) return false;
+        return plugin ? ref.kind === 'external_app_instance' && ref.instanceId === t.pluginId
+          : tabId === t.browserTabId && ref.kind === 'publication_ref' && /^text\/html(?:;|$)/i.test(ref.mediaType);
+      });
+      if (tab) return {event, tab};
+    }
+    return null;
+  }
+  // Typed structs and journal payload maps serialize the same fields in different orders.
+  const eventKey = e => JSON.stringify(e, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+  function events(s) {
+    return [...s.history, ...[...s.rows].sort(([a], [b]) => a - b).map(([seq, event]) => ({seq, event}))];
+  }
+  function subscribe() {
+    if (!window.__TAURI__?.event?.listen) throw Error('Live updates unavailable.');
+    if (!listening) {
+      listening = Promise.resolve(window.__TAURI__.event.listen('athena-native-event', ({payload}) => {
+        const s = active;
+        if (payload?.event?.kind === 'research.event' && payload.projectId === s?.args.projectId
+            && current(s) && addEnvelope(s, payload.event) && !s.loading) {
+          redraw(s);
+          track(s);
+        }
+      }, {target: {kind: 'WebviewWindow', label: 'native'}})).catch(error => { listening = null; throw error; });
+    }
+    return listening;
+  }
+
+  // The typed history command omits outer sequence numbers. Recover those pins from a bounded journal replay.
+  async function journal(s) {
+    let after = 0, through;
+    do {
+      const page = await ipc('native_replay', {...s.args, after, ...(through === undefined ? {} : {through})});
+      if (!current(s)) return;
+      if (!count(page?.highWater) || !Array.isArray(page.events) || page.highWater < after
+          || (through !== undefined && page.highWater !== through)) throw Error('Invalid journal cursor.');
+      through = page.highWater;
+      if (after < through && !page.events.length) throw Error('Incomplete research journal.');
+      for (const row of page.events) {
+        if (row.seq !== after + 1 || row.seq > through) throw Error('Incomplete research journal.');
+        addEnvelope(s, row);
+        after = row.seq;
+      }
+    } while (after < through);
+  }
+  async function load(s) {
+    s.loading = true;
+    s.error = '';
+    try {
+      try { await subscribe(); }
+      catch { s.error = 'Live updates unavailable.'; }
+      if (!current(s)) return;
+      let history;
+      try {
+        history = await ipc('native_study_events', {...s.args, afterSeq: 0});
+        s.legacy = false;
+      }
+      catch (error) {
+        if (!unavailable(error)) throw error;
+        s.legacy = true;
+        history = [];
+      }
+      if (!current(s)) return;
+      if (!Array.isArray(history) || history.some(e => !validEvent(e, s.args))) throw Error('Invalid research history.');
+      if (history.length || s.legacy) {
+        try { await journal(s); }
+        catch (e) { if (!unavailable(e)) throw e; }
+      }
+      if (!current(s)) return;
+      // Older preview bridges can return typed history without journal pages. Preserve duplicate milestones.
+      const copies = new Map();
+      for (const e of s.rows.values()) {
+        const key = eventKey(e);
+        copies.set(key, (copies.get(key) || 0) + 1);
+      }
+      s.history = history.filter(e => {
+        const key = eventKey(e), n = copies.get(key) || 0;
+        if (n) copies.set(key, n - 1);
+        return !n;
+      }).map(event => ({event}));
+      if (s.rows.size) s.legacy = false;
+    } catch (e) { s.error = failure(e); }
+    finally {
+      s.loading = false;
+      redraw(s);
+      if (current(s) && !s.error) track(s);
+    }
+  }
+
+  function pause(s) {
+    s.follow = false;
+    s.pendingOpen++;
+    s.opening = false;
+    s.followed = null;
+    s.stamp = '';
+    const workspace = panels.get('workspace');
+    if (workspace?.scope === s && workspace.options.following?.()) workspace.options.setFollow(false);
+  }
+  async function open(s, a, options, automatic) {
+    if (!current(s)) return;
+    if (!automatic) pause(s);
+    const request = ++s.pendingOpen;
+    const valid = () => current(s) && s.pendingOpen === request;
+    s.opening = true;
+    s.stamp = 'Opening ' + a.name + '…';
+    redraw(s);
+    try {
+      const {receipt} = await ipc('native_publication_read', {projectId: s.args.projectId, name: a.name,
+        version: a.version, sha256: a.sha256.toLowerCase()});
+      if (!valid()) return;
+      if (receipt?.project !== s.args.projectId || receipt.name !== a.name || receipt.version !== a.version
+          || receipt.sha256 !== a.sha256.toLowerCase() || receipt.media_type !== a.mediaType || !count(receipt.size)) {
+        throw Error('Edition verification failed.');
+      }
+      // The workspace accepts a full storage receipt. It owns viewer readiness and error reporting.
+      const workspace = panels.get('workspace');
+      const destination = workspace?.scope === s && workspace.body.isConnected ? workspace.options : options;
+      await destination.open(receipt);
+      if (valid()) s.stamp = 'Exact read · ' + a.name + ' · v' + a.version;
+    } catch (e) { if (valid()) s.stamp = failure(e); }
+    finally { if (valid()) s.opening = false; }
+    redraw(s);
+  }
+  function track(s) {
+    if (!s.follow || s.loading || !current(s)) return;
+    const row = newestTarget(s);
+    if (!row || s.followed === row.event) return;
+    const panel = panels.get(s.owner);
+    if (panel?.scope !== s || !panel.body.isConnected) return;
+    s.followed = row.event;
+    if (row.tab) {
+      s.pendingOpen++;
+      s.opening = false;
+      try {
+        const id = window.AthenaApp.openSurfaceTab({tabId: row.tab.tabId}, {expand: true});
+        s.stamp = id === row.tab.tabId ? row.tab.title : 'Instance unavailable';
+      } catch (e) { s.stamp = failure(e); }
+      redraw(s);
+    } else void open(s, row.event.artifact, panel.options, true);
+  }
+
+  function routing(study, view) {
+    const strip = node('section', null, 'ac-cockpit-route');
+    strip.setAttribute('aria-label', 'Phase and role routing');
+    const activeStages = study.active || [];
+    for (const stage of activeStages.length ? activeStages : [null]) {
+      const role = phase[stage], binding = study.routing?.bindings?.[role];
+      const model = binding?.model_id || study.model;
+      const row = node('div', null, 'ac-cockpit-binding');
+      const name = node('div');
+      name.append(node('small', stage ? (view.live ? 'Active phase' : 'Last dispatched phase') : 'Checkpoint'),
+        node('strong', stage ? (roles[role] || stage) : 'No active phase'));
+      if (stage) name.append(node('span', window.AthenaNativeStudy.stageLabel(stage)));
+      row.append(name);
+      const provider = binding?.provider_id || study.provider;
+      // StudyView v1 omits provider. Its admission path accepts only locally served Ollama.
+      const legacyOllama = !provider && !study.routing && !study.budget;
+      const local = (legacyOllama || provider === 'ollama') && !/[:-]cloud$/i.test(model || '')
+        && (!binding || binding.pricing === 'local_zero_cost');
+      const cap = study.budget?.max_cost_usd;
+      const cost = local ? 'Local · $0.00' : Number.isFinite(cap) && cap >= 0 ? 'Hosted · cap $' + cap : 'Cost unreported';
+      if (model) row.append(node('code', model));
+      row.append(node('span', cost, 'ac-cockpit-cost'));
+      strip.append(row);
+    }
+    const meters = node('dl', null, 'ac-cockpit-meters');
+    const meter = (label, value, limit, unit) => {
+      if (!count(value)) return;
+      const cell = node('div');
+      cell.append(node('dt', label), node('dd', String(value) + (count(limit) ? ' / ' + limit : '') + (unit || '')));
+      meters.append(cell);
+    };
+    meter('Tokens', study.tokens_used, study.limits?.tokens);
+    meter('Experiments', study.experiments_used, study.limits?.experiments);
+    meter('Remaining', study.remaining_seconds, null, ' s');
+    strip.append(meters);
+    return strip;
+  }
+
+  function section(title, glyph) {
+    const box = node('section', null, 'ac-cockpit-section');
+    const head = node('header'), h = node('h4', title);
+    head.append(icon(glyph), h);
+    box.append(head);
+    return box;
+  }
+  async function discover(s) {
+    if (!current(s) || s.discovering) return;
+    s.discovering = true;
+    s.toolError = '';
+    s.tools = null;
+    s.tool = null;
+    s.descriptor = null;
+    s.inspectRequest++;
+    redraw(s);
+    try {
+      const tools = await ipc('native_study_discover_tools', {...s.args, goal: s.goal});
+      if (!Array.isArray(tools) || !tools.every(t => named(t?.name) && Object.hasOwn(categories, t.category)
+          && Object.hasOwn(availability, t.availability?.kind))) throw Error('Invalid tool catalog.');
+      s.tools = tools;
+    } catch (e) { s.toolError = unavailable(e) ? 'Tool discovery is unavailable on this host.' : failure(e); }
+    finally { s.discovering = false; redraw(s); }
+  }
+  async function inspect(s, name) {
+    if (!current(s)) return;
+    const request = ++s.inspectRequest;
+    s.tool = name;
+    s.descriptor = null;
+    s.inspectError = '';
+    redraw(s);
+    try {
+      const d = await ipc('native_study_inspect_tool', {...s.args, toolName: name});
+      if (request !== s.inspectRequest) return;
+      if (d?.summary?.name !== name || d.definition?.name !== name || !d.definition.parameters
+          || typeof d.summary.requiresApproval !== 'boolean' || !named(d.summary.costClass)
+          || (d.summary.timeoutSeconds != null && !count(d.summary.timeoutSeconds))
+          || !Array.isArray(d.projectPermissions) || !d.projectPermissions.every(named)) throw Error('Invalid tool descriptor.');
+      s.descriptor = d;
+    } catch (e) { if (request === s.inspectRequest) s.inspectError = failure(e); }
+    redraw(s);
+  }
+  function renderTools(s) {
+    const box = section('Deferred tool discovery', 'wrench');
+    const refresh = button(s.tools ? 'Refresh' : 'Discover', () => discover(s));
+    refresh.dataset.cockpitKey = 'discover';
+    refresh.disabled = !s.online || !s.goal || s.discovering;
+    box.firstChild.append(refresh);
+    if (s.toolError) box.append(note(s.toolError));
+    if (!s.online) box.append(note('Discovery requires the native desktop.'));
+    else if (!s.goal) box.append(note('Start a study to discover tools for its goal.'));
+    else if (s.discovering) box.append(note('Discovering tools…'));
+    else if (!s.toolError && !s.tools?.length) box.append(note(s.tools ? 'No matching tools.' : 'Discover tools for this goal.'));
+    for (const [category, title] of Object.entries(categories)) {
+      const tools = s.tools?.filter(t => t.category === category);
+      if (!tools?.length) continue;
+      const group = node('div', null, 'ac-tool-group');
+      group.append(node('h5', title));
+      for (const t of tools) {
+        const pill = button(t.name, () => inspect(s, t.name), 'ac-tool-pill');
+        const status = availability[t.availability.kind];
+        pill.dataset.toolName = t.name;
+        pill.dataset.cockpitKey = 'tool-' + t.name;
+        pill.dataset.availability = t.availability.kind;
+        pill.setAttribute('aria-pressed', String(s.tool === t.name));
+        pill.append(node('small', status));
+        pill.title = [t.shortDescription, t.availability.reason || t.availability.capability].filter(Boolean).join(' · ');
+        group.append(pill);
+      }
+      box.append(group);
+    }
+    if (s.tool) {
+      const details = node('div', null, 'ac-tool-descriptor');
+      details.append(node('strong', s.tool));
+      const d = s.descriptor;
+      if (d) {
+        details.append(note(d.summary.shortDescription), note('Permissions · ' + (d.projectPermissions.join(', ') || 'None')),
+          note('Approval · ' + (d.summary.requiresApproval ? 'Required' : 'Not required')),
+          note('Timeout · ' + (count(d.summary.timeoutSeconds) ? d.summary.timeoutSeconds + ' s' : 'Not specified')),
+          note('Cost · ' + d.summary.costClass), node('h5', 'JSON Schema'), node('pre', JSON.stringify(d.definition.parameters, null, 2)));
+      } else details.append(note(s.inspectError || 'Loading schema…'));
+      box.append(details);
+    }
+    return box;
+  }
+
+  const editionKey = a => JSON.stringify([a.name, a.version, a.sha256.toLowerCase()]);
+  function inferredSurface(name, mime) {
+    const file = name.toLowerCase(), media = mime.toLowerCase().split(';')[0].trim();
+    if (/plugin|mcp-app/i.test(mime) || file.startsWith('ui://') || /(^|[^a-z0-9])plugin([^a-z0-9]|$)/.test(file)) return 'plugin_surface';
+    if (file.endsWith('.ipynb') || /ipynb|jupyter/.test(media)) return 'notebook';
+    if (/\.(?:step|stp|fcstd|stl)$/.test(file) || /model\/(?:step|stl)/.test(media)) return 'cad_viewer';
+    if (/\.(?:pdf|jats|nxml)$/.test(file) || media === 'application/pdf' || media.includes('jats')) return 'paper_reader';
+    if (/\.(?:csv|svg|emg)$|(?:^|[-_.])(?:signal|emg|rms)(?:[-_.]|$)/.test(file) || /csv|svg|emg|signal/.test(media)) return 'signal_viewer';
+    if (/(^|[^a-z0-9])(?:literature|jats|pubmed|crossref)([^a-z0-9]|$)/.test(file) || media.includes('literature')) return 'paper_reader';
+    return 'browser';
+  }
+  function tiles(s, study) {
+    const items = new Map();
+    function receipt(r, hint) {
+      if (r?.project !== s.args.projectId || !named(r.name) || !named(r.media_type)) return;
+      const a = {name: r.name, version: r.version, sha256: r.sha256, mediaType: r.media_type,
+        surface: hint || inferredSurface(r.name, r.media_type), verificationState: 'published'};
+      if (validArtifact(a)) items.set(editionKey(a), a);
+    }
+    for (const task of study?.tasks || []) {
+      for (const r of task.artifacts || []) receipt(r);
+      for (const paper of task.output?.records || []) receipt(paper.edition, 'paper_reader');
+    }
+    for (const {event} of events(s)) {
+      const a = event.artifact;
+      if (!a) continue;
+      const key = editionKey(a);
+      if (event.kind === 'artifact.published' || event.kind === 'evidence.opened'
+          || (event.kind === 'verification.completed' && items.has(key))) items.set(key, a);
+    }
+    return [...items.values()].reverse();
+  }
+  function timeline(s) {
+    const box = section('Execution timeline', 'list-tree');
+    if (s.error) {
+      box.append(note(s.error));
+      const retry = button('Retry', () => { if (!s.loading) void load(s); });
+      retry.dataset.cockpitKey = 'retry-history';
+      box.firstChild.append(retry);
+    }
+    const entries = events(s);
+    if (!entries.length && !s.error) box.append(note(s.loading ? 'Loading recorded events…' : 'No research events recorded.'));
+    const list = node('ol', null, 'ac-event-list');
+    for (const {seq, event} of entries) {
+      const item = node('li'), details = node('details'), summary = node('summary');
+      item.dataset.eventKind = event.kind;
+      if (seq != null) item.dataset.eventSeq = String(seq);
+      details.dataset.cockpitKey = 'event-' + (seq ?? list.childElementCount + '-history');
+      const time = new Date(event.timestampUnixMs);
+      const stamp = node('time', time.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}));
+      if (Number.isFinite(time.valueOf())) stamp.dateTime = time.toISOString();
+      summary.append(node('code', event.kind), stamp);
+      details.append(summary, note(event.workerId + ' · ' + event.executionId));
+      const target = event.followAiTarget;
+      if (target) details.append(note([surfaces[target.target]?.[0], target.followAiAction,
+        target.browserTabId || target.pluginId || target.artifactName].filter(Boolean).join(' · ')));
+      details.append(node('pre', JSON.stringify(event.payload, null, 2)));
+      item.append(details);
+      list.append(item);
+    }
+    box.append(list);
+    return box;
+  }
+  function mount(options) {
+    const place = options.always ? 'workspace' : 'flow';
+    const body = node('div', null, 'ac-cockpit');
+    const panel = {body, options, scope: null, study: null, paint};
+    panels.set(place, panel);
+    function update(ctx) {
+      const sessionId = ctx?.session, projectId = ctx?.projectId;
+      panel.study = ctx?.view?.study;
+      if ((!panel.study && !options.always) || !named(projectId) || !named(sessionId)) {
+        panel.scope = null;
+        if (active && !current(active)) active = null;
+        body.replaceChildren();
+        return;
+      }
+      if (!active || active.args.projectId !== projectId || active.args.sessionId !== sessionId || active.goal !== panel.study?.goal) {
+        active = {args: {projectId, sessionId}, goal: panel.study?.goal, rows: new Map(), history: [],
+          online: !!window.__TAURI__?.core?.invoke, pendingOpen: 0, inspectRequest: 0, follow: false};
+        if (active.online) {
+          void load(active);
+          if (active.goal) void discover(active);
+        }
+      }
+      panel.scope = active;
+      paint();
+    }
+    function paint() {
+      const s = panel.scope;
+      if (!s || !current(s)) return;
+      const focusKey = body.contains(document.activeElement) ? document.activeElement.closest('[data-cockpit-key]')?.dataset.cockpitKey : null;
+      const expanded = new Set([...body.querySelectorAll('details[open]')].map(d => d.dataset.cockpitKey));
+      const stack = section('Surface dock', 'panels-top-left');
+      const legacy = s.legacy && options.following;
+      const following = legacy ? options.following() : s.follow;
+      const follow = button('Follow AI', () => {
+        if (following) pause(s);
+        else if (legacy) options.setFollow(true);
+        else {
+          s.follow = true;
+          s.owner = place;
+          track(s);
+        }
+        redraw(s);
+      }, 'ac-follow-switch');
+      follow.dataset.studyAction = 'follow';
+      follow.dataset.cockpitKey = 'follow';
+      follow.setAttribute('aria-pressed', String(following));
+      follow.disabled = !s.online || (s.legacy && !legacy);
+      stack.firstChild.append(follow);
+      const stamp = note(legacy ? options.followNote?.() : [following ? 'Tracking live editions' : 'Paused · manual selection',
+        s.stamp].filter(Boolean).join(' · '));
+      stamp.setAttribute('aria-live', 'polite');
+      stack.append(stamp);
+      const editions = tiles(s, panel.study);
+      if (!editions.length) stack.append(note('No editions published or opened.'));
+      for (const a of editions) {
+        const [surface, glyph] = surfaces[a.surface], tile = node('article', null, 'ac-surface-tile');
+        const info = node('div'), meta = node('div', null, 'ac-edition-meta');
+        const verb = a.mediaType === 'application/x-athena-bundle' ? 'Save' : 'Open';
+        const action = button(verb, () => open(s, a, options, false), 'ac-tile-open');
+        action.dataset.cockpitKey = 'edition-' + editionKey(a);
+        action.setAttribute('aria-label', verb + ' ' + a.name + ' v' + a.version);
+        action.disabled = !s.online;
+        tile.dataset.editionName = a.name;
+        tile.dataset.surface = a.surface;
+        meta.append(node('code', 'v' + a.version), node('code', a.sha256.slice(0, 8)), node('span', verified[a.verificationState]));
+        meta.lastChild.dataset.verification = a.verificationState;
+        info.append(node('small', surface), node('strong', a.name), meta);
+        tile.append(icon(glyph), info, action);
+        stack.append(tile);
+      }
+      body.replaceChildren(stack, renderTools(s), timeline(s));
+      window.lucide?.createIcons({root: body, attrs: {'aria-hidden': 'true'}});
+      for (const el of body.querySelectorAll('[data-cockpit-key]')) {
+        if (el.tagName === 'DETAILS') el.open = expanded.has(el.dataset.cockpitKey);
+        if (el.dataset.cockpitKey === focusKey) (el.matches('details') ? el.firstChild : el).focus({preventScroll: true});
+      }
+    }
+    return {body, update};
+  }
+  // User selections take precedence, including when an exact-read request is still in flight.
+  function manual(event) {
+    const s = active;
+    if ((!s?.follow && !s?.opening && !panels.get('workspace')?.options.following?.()) || !current(s)) return;
+    if (event.target.closest?.('[data-athena-component="tab-item"], [data-athena-action="open-resource"], [data-athena-component="pane-body"], [data-study-stage] button, [data-edition-action], [data-asw-action], [data-asw-tab], [data-asw-close], [data-asw-pane], [data-athena-slot="activity-bar"]')) {
+      pause(s);
+      redraw(s);
+    }
+  }
+  document.addEventListener('pointerdown', manual, true);
+  document.addEventListener('click', manual, true);
+  document.addEventListener('keydown', event => {
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter', ' '].includes(event.key)) manual(event);
+  }, true);
+  window.AthenaResearchCockpit = {mount, routing};
+
+  const preview = document.querySelector('#athena-codex:not([data-native-desktop]) #ac-workbench-slot');
+  if (preview) {
+    const offline = node('details', null, 'ac-cockpit-offline');
+    offline.append(node('summary', 'Live research'), note('Offline preview · no study connected'),
+      renderTools({online: false}), timeline({rows: new Map(), history: []}));
+    preview.before(offline);
+  }
+})();
+
+;
 (()=>{'use strict';
  const root=document.getElementById('athena-codex');if(!root)return;
  const hosted=window.AthenaHosted===true||(/^https?:$/.test(window.location?.protocol||'')&&window.location?.pathname==='/');
