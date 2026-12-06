@@ -1066,6 +1066,333 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 })();
 
 ;
+/* Give each bus one ordered stream of already-scoped public JSON events or output
+ * receipts. The bus owns a frozen copy at ingress. All projections reference that copy.
+ * snapshot(n) reads the first n commits; subscribe(fn) immediately delivers the live head,
+ * then (snapshot, row) after each commit. Iterables support length and at(), including -1.
+ * group.bots exposes each bot's last reported status. workflow.nodes tracks individual tasks.
+ * Persist eventAt(1..length).raw in order; replay(rawEvents) rebuilds a new writable bus.
+ * A subscriber exception is reported after commit and delivery to the other subscribers.
+ * Receipt classification supplies display hints. Opening files/tabs still needs the host.
+ */
+(function () {
+  'use strict';
+
+  const empty = Object.freeze([]);
+  const identifier = value => typeof value === 'string' && value.trim().length > 0;
+  const vector = value => Array.isArray(value) && value.length > 0 && value.every(Number.isFinite);
+  const matrix = value => Array.isArray(value) && value.length > 0 &&
+    value.every(row => vector(row) && row.length === value[0].length);
+  const pairedVectors = (x, y) => vector(x) && vector(y) && x.length === y.length;
+
+  // Copy exactly the JSON wire domain so caller mutation and JSON round trips agree.
+  function ownJson(value, ancestors = new Set()) {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (Number.isFinite(value)) return value === 0 ? 0 : value;
+    if (!value || typeof value !== 'object' || ancestors.has(value)) throw new TypeError('Expected acyclic JSON');
+    const array = Array.isArray(value);
+    const proto = Object.getPrototypeOf(value);
+    if (!array && proto !== null && Object.getPrototypeOf(proto) !== null) throw new TypeError('Expected a JSON object');
+    ancestors.add(value);
+    const keys = Object.keys(value);
+    if (array && keys.length !== value.length) throw new TypeError('Expected a dense JSON array');
+    const copy = array ? [] : {};
+    for (const key of keys) {
+      if (array && key !== String(copy.length)) throw new TypeError('Expected a dense JSON array');
+      const field = Object.getOwnPropertyDescriptor(value, key);
+      if (!Object.hasOwn(field, 'value')) throw new TypeError('Expected a JSON field');
+      const child = ownJson(field.value, ancestors);
+      if (array) copy.push(child);
+      else Object.defineProperty(copy, key, {value: child, enumerable: true});
+    }
+    ancestors.delete(value);
+    return Object.freeze(copy);
+  }
+
+  const familyByFormat = new Map([
+    ...['stl','obj','step','stp','fcstd','cad3d','cad_viewer','model/stl','model/obj','model/step'].map(k => [k,'cad']),
+    ...['m','matlab','octave','text/x-matlab','application/x-matlab'].map(k => [k,'matlab']),
+    ...['cir','spice','ngspice','circuit','ac_sweep','transient','application/x-spice'].map(k => [k,'spice']),
+    ['browser_use','browser'], ['browser-use','browser']
+  ]);
+
+  function toolFamily(name) {
+    if (typeof name !== 'string') return null;
+    for (const part of name.toLowerCase().split('__')) {
+      if (/^(?:current_browser_page$|browser(?:[._-]|$))/.test(part)) return 'browser';
+      if (/^(?:matlab|octave)(?:[._-]|$)/.test(part)) return 'matlab';
+      if (/^(?:ngspice|spice)(?:[._-]|$)/.test(part)) return 'spice';
+      if (/^(?:freecad|cadquery)(?:[._-]|$)/.test(part)) return 'cad';
+    }
+    return null;
+  }
+
+  function artifactFamily(source, hint) {
+    const name = typeof source === 'string' ? source :
+      source.name ?? source.path ?? source.filename ?? source.fileName ?? source.uri ?? source.artifactId;
+    if (typeof name === 'string') {
+      const ext = /\.([a-z0-9]+)$/i.exec(name.split(/[?#]/, 1)[0])?.[1].toLowerCase();
+      if (familyByFormat.has(ext)) return familyByFormat.get(ext);
+      if ((hint === 'spice' || hint === 'matlab') && /^(?:csv|dat|svg|png|mat|fig|json)$/.test(ext)) return hint;
+    }
+    for (const tag of [source.kind, source.type, source.format, source.surface,
+      source.mediaType, source.media_type, source.mimeType]) {
+      if (typeof tag !== 'string') continue;
+      const family = familyByFormat.get(tag.toLowerCase().split(';')[0].trim());
+      if (family) return family;
+    }
+    const transient = source.transient ?? source;
+    const ac = source.acSweep ?? source.ac_sweep ?? source;
+    if ([source.transient_samples, source.ac_samples].some(a => Array.isArray(a) && a.length > 0) ||
+        matrix(source.transient) || matrix(source.acSweep) || matrix(source.ac_sweep) ||
+        pairedVectors(transient.time ?? transient.time_s, transient.voltage ?? transient.v_out_v) ||
+        pairedVectors(ac.frequency ?? ac.frequency_hz ?? ac.frequenciesHz,
+          ac.magnitude ?? ac.gain_v_per_v ?? ac.magnitudeDb)) return 'spice';
+    if (matrix(source.matrix) || matrix(source) || pairedVectors(source.x, source.y)) {
+      return hint === 'spice' || /^(?:tran|transient|ac|ac_sweep)$/i.test(source.analysis) ? 'spice' : 'matlab';
+    }
+    if (source.browserTabId || (identifier(source.url) &&
+        (identifier(source.action) || identifier(source.screenshot))) ||
+        (Array.isArray(source.tabs) && Object.hasOwn(source, 'active'))) return 'browser';
+    if (hint === 'browser' && (identifier(source.title) || identifier(source.url) ||
+        identifier(source.screenshot) || source.dispatched === true)) return 'browser';
+    if (hint && source.type === 'image' && identifier(source.data) &&
+        typeof source.mimeType === 'string' && source.mimeType.startsWith('image/')) return hint;
+    if (source.curveSha256 && source.figureSha256) return toolFamily(source.program);
+    return null;
+  }
+
+  // Follow output fields only. Logs, prompts and input filenames are not produced artifacts.
+  const outputFields = ['result','receipt','artifact','artifacts','editions','outputFiles','outputs',
+    'file','files','surfaces','workflowReceipt','structuredContent','resource','plot','plotVectors'];
+  function detect(event, kind, payload) {
+    const found = [];
+    function visit(source, hint) {
+      if (!source || !['object','string'].includes(typeof source)) return;
+      if (source.isError === true || source.error || source.success === false || source.status === 'failed') return;
+      const family = artifactFamily(source, hint);
+      // Prefer the edition itself when a surface binding repeats its format.
+      if (family && !(source.artifact && artifactFamily(source.artifact, hint) === family)) {
+        found.push(Object.freeze({kind: family, source}));
+      }
+      if (Array.isArray(source)) {
+        if (!family) for (const item of source) visit(item, hint);
+        return;
+      }
+      for (const key of outputFields) {
+        if (Object.hasOwn(source, key)) visit(source[key], hint);
+      }
+      if (Array.isArray(source.content)) {
+        for (const block of source.content) {
+          if (block?.type === 'image' || block?.type === 'resource') visit(block, hint);
+        }
+      }
+    }
+
+    if (kind === 'tool.completed' || kind === 'tool.receipt') {
+      const hint = toolFamily(payload.tool ?? payload.tool_id ?? payload.name ?? event.tool);
+      // A tool name alone proves no output. Use it to interpret an actual result/receipt.
+      if (!payload.error && !payload.isError && payload.success !== false) {
+        if (outputFields.some(key => Object.hasOwn(payload, key)) || Array.isArray(payload.content)) visit(payload, hint);
+        else if (kind === 'tool.receipt' || (!Object.hasOwn(payload, 'arguments') &&
+            !Object.hasOwn(payload, 'input'))) visit(payload, null);
+      }
+    } else if (kind.startsWith('browser.')) {
+      visit(payload, 'browser');
+    } else if (kind === 'artifact.published' || kind === 'evidence.opened' ||
+        kind === 'workflow.task_completed' || kind === 'run.completed') {
+      if (event.artifact && event !== payload) visit(event.artifact, null);
+      for (const key of outputFields) if (Object.hasOwn(payload, key)) visit(payload[key], null);
+      if (kind === 'evidence.opened' && event.followAiTarget?.browserTabId && !found.length)
+        visit(event.followAiTarget, 'browser');
+    }
+    return Object.freeze(found);
+  }
+
+  const statuses = new Map([
+    ['workflow.task_started','running'], ['workflow.task_completed','succeeded'],
+    ['workflow.task_failed','failed'], ['workflow.task_cancelled','cancelled'],
+    ['run.started','running'], ['run.completed','succeeded'], ['run.failed','failed'],
+    ['run.cancelled','cancelled'], ['run.interrupted','interrupted'], ['research.planned','planned'],
+    ['experiment.started','running'], ['research.completed','succeeded'],
+    ['research.paused','paused'], ['research.cancelled','cancelled']
+  ]);
+  function normalize(input, seq) {
+    const raw = ownJson(input);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new TypeError('Expected event or receipt object');
+    const event = raw.kind === 'research.event' ? raw.payload : raw;
+    if (!event || typeof event !== 'object') throw new TypeError('Invalid research.event envelope');
+    if (event.schemaVersion !== undefined && event.schemaVersion !== 1) throw new TypeError('Unsupported event schema');
+    const tag = event.kind ?? event.type;
+    const typed = typeof tag === 'string' && /^[a-z][\w]*\.[a-z][\w.]*$/.test(tag);
+    const kind = typed ? tag : 'tool.receipt';
+    const payload = typed ? (event.payload ?? event) : event;
+    const artifacts = detect(event, kind, payload);
+    if (!typed && !artifacts.length) throw new TypeError('Missing event kind or recognizable output receipt');
+    const workflow = kind.startsWith('workflow.task_');
+    const botId = (workflow ? payload.botId : null) ?? event.workerId ?? event.botId ?? raw.bot_id ?? payload.botId ?? null;
+    const taskId = (workflow ? payload.taskId : null) ?? event.taskId ?? event.executionId ?? raw.task_id ?? payload.taskId ?? null;
+    const status = kind === 'bot.status' ? payload.status : statuses.get(kind) ?? null;
+    if ((botId !== null && !identifier(botId)) || (taskId !== null && !identifier(taskId)) ||
+        (workflow && !taskId) || (kind === 'bot.status' && (!botId || !identifier(status))))
+      throw new TypeError('Invalid bot, task or status');
+    return Object.freeze({seq, kind, botId, taskId, status, artifacts, raw});
+  }
+
+  // Upper bound over append-only, sequence-ordered indexes. Reading the live tail is O(1).
+  function endAt(rows, cursor) {
+    if (!rows.length || rows[rows.length - 1].seq <= cursor) return rows.length;
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (rows[mid].seq <= cursor) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function view(rows, cursor, select = row => row) {
+    const length = endAt(rows, cursor);
+    return Object.freeze({
+      length,
+      at(i) {
+        if (!Number.isInteger(i)) return undefined;
+        const index = i < 0 ? length + i : i;
+        if (index >= 0 && index < length) return select(rows[index]);
+      },
+      *[Symbol.iterator]() { for (let i = 0; i < length; i++) yield select(rows[i]); }
+    });
+  }
+
+  function entities(keepTurns) {
+    const byId = new Map(), ordered = [];
+    return {
+      byId,
+      record(id, row) {
+        let track = byId.get(id);
+        if (!track) {
+          track = {id, seq: row.seq, changes: []};
+          if (keepTurns) track.turns = [];
+          byId.set(id, track);
+          ordered.push(track);
+        }
+        if (keepTurns) track.turns.push(row);
+        if (!track.changes.length || (row.status && track.changes.at(-1).status !== row.status)) {
+          track.changes.push(Object.freeze({id, seq: row.seq, status: row.status, event: row}));
+        }
+      },
+      at(cursor) {
+        return view(ordered, cursor, track => track.changes[endAt(track.changes, cursor) - 1]);
+      }
+    };
+  }
+
+  function editionKey(pin) {
+    if (!pin || !identifier(pin.project) || !identifier(pin.name) || !Number.isSafeInteger(pin.version) ||
+        pin.version < 1 || !Number.isSafeInteger(pin.size) || pin.size < 0 || !identifier(pin.media_type) ||
+        typeof pin.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(pin.sha256)) return null;
+    return JSON.stringify([pin.project, pin.name, pin.version, pin.sha256.toLowerCase(), pin.size,
+      pin.media_type, pin.session ?? null, pin.run ?? null]);
+  }
+
+  function createBus() {
+    const log = [], chat = [], terminal = [], edges = [], listeners = new Set();
+    const bots = entities(true), tasks = entities(false), producers = new Map();
+    let notifying = false, head;
+    function snapshot(cursor = log.length) {
+      if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > log.length) throw new RangeError('Invalid log cursor');
+      if (head?.cursor === cursor) return head;
+      const state = Object.freeze({
+        cursor, chat: view(chat, cursor), terminal: view(terminal, cursor),
+        group: Object.freeze({bots: bots.at(cursor), turns: id => view(bots.byId.get(id)?.turns ?? empty, cursor)}),
+        workflow: Object.freeze({nodes: tasks.at(cursor), edges: view(edges, cursor)})
+      });
+      if (cursor === log.length) head = state;
+      return state;
+    }
+
+    function append(input) {
+      if (notifying) throw new Error('Cannot append during subscriber delivery');
+      const row = normalize(input, log.length + 1);
+      const {seq, kind, taskId, botId, raw} = row;
+      const event = raw.kind === 'research.event' ? raw.payload : raw;
+      const p = event.payload ?? event;
+      const workflow = kind.startsWith('workflow.task_') && statuses.has(kind);
+      const researchTask = taskId && ['research.planned','experiment.started','research.completed',
+        'research.cancelled','research.paused'].includes(kind);
+      // A new task may depend only on earlier nodes. This makes a cycle unrepresentable.
+      const parents = new Set(), publications = [];
+      if (kind === 'workflow.task_started') {
+        if (tasks.byId.has(taskId)) throw new Error('Task already declared');
+        if ((p.dependencies !== undefined && !Array.isArray(p.dependencies)) ||
+            (p.inputEditions !== undefined && !Array.isArray(p.inputEditions))) throw new TypeError('Invalid dependencies');
+        for (const id of p.dependencies ?? empty) {
+          if (!tasks.byId.has(id)) throw new Error('Dependency must name an earlier task');
+          parents.add(id);
+        }
+        for (const pin of p.inputEditions ?? empty) {
+          const producer = producers.get(editionKey(pin));
+          if (producer) parents.add(producer);
+        }
+      }
+      if (kind === 'workflow.task_completed' && Array.isArray(p.editions)) {
+        for (const pin of p.editions) {
+          const key = editionKey(pin);
+          if (key) publications.push(key);
+        }
+      }
+
+      log.push(row);
+      if (botId) bots.record(botId, row);
+      if (workflow || researchTask) tasks.record(taskId, row);
+      for (const from of parents) edges.push(Object.freeze({seq, from, to: taskId, event: row}));
+      for (const key of publications) producers.set(key, taskId);
+      if (kind === 'chat.message' || (kind === 'run.started' && p.message) ||
+          (kind === 'run.completed' && p.summary) || row.artifacts.length) chat.push(row);
+      if (/^(?:terminal|tool|browser)\./.test(kind) || row.artifacts.some(a => a.kind === 'browser')) terminal.push(row);
+
+      if (listeners.size) {
+        const state = snapshot(), errors = [];
+        notifying = true;
+        try {
+          for (const listener of [...listeners]) {
+            try { if (listeners.has(listener)) listener(state, row); }
+            catch (error) { errors.push(error); }
+          }
+        } finally { notifying = false; }
+        if (errors.length) throw new AggregateError(errors, 'Event ' + seq + ' committed; subscriber delivery failed');
+      }
+      return row;
+    }
+    return Object.freeze({
+      append, snapshot, get length() { return log.length; },
+      eventAt(seq) {
+        if (!Number.isSafeInteger(seq) || seq < 1 || seq > log.length) throw new RangeError('Invalid event sequence');
+        return log[seq - 1];
+      },
+      subscribe(fn) {
+        if (typeof fn !== 'function') throw new TypeError('Expected subscriber');
+        const listener = (state, row) => fn(state, row);
+        const wasNotifying = notifying;
+        notifying = true;
+        try { listener(snapshot(), null); } finally { notifying = wasNotifying; }
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }
+    });
+  }
+
+  const api = Object.freeze({createBus, replay(rawEvents) {
+    const bus = createBus();
+    for (const event of rawEvents) bus.append(event);
+    return bus;
+  }});
+  if (typeof module === 'object' && module && module.exports) module.exports = api;
+  if (typeof window !== 'undefined') window.AthenaLiveArtifactBus = api;
+  else globalThis.AthenaLiveArtifactBus = api; // Side-effect import in type:module packages.
+})();
+
+;
 /* Pi SDK / JSON event presentation only. No SDK import, transport, shell,
  * credentials, or network request. See docs/PI-EVENT-MAP.md for source contracts.
  */
@@ -11580,6 +11907,2182 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       renderTools({online: false}), timeline({rows: new Map(), history: []}));
     preview.before(offline);
   }
+})();
+
+;
+/* Chat owns the conversation. Each preview owns only its DOM and local view state. */
+(() => {
+  'use strict';
+
+  const kinds = new Set(['cad3d', 'mesh', 'matlab_plot', 'chart', 'scientific_signal', 'scientific_field', 'circuit', 'data_table']);
+  const labels = {cad3d: 'CAD', mesh: 'Mesh', matlab_plot: 'MATLAB plot', chart: 'Chart',
+    scientific_signal: 'Signal', scientific_field: 'Field', circuit: 'SPICE', data_table: 'Data table'};
+  const streams = new WeakMap(), homes = new WeakMap(), figures = new WeakMap();
+  const SVG = 'http://www.w3.org/2000/svg';
+  const MAX_POINTS = 4096, MAX_ROWS = 120, MAX_SERIES = 16;
+  const palette = ['var(--auc-trace-1)', 'var(--auc-trace-2)', 'var(--auc-trace-3)', 'var(--auc-trace-4)'];
+  const number = v => (typeof v === 'number' || typeof v === 'string' && v.trim()) && Number.isFinite(Number(v)) ? Number(v) : NaN;
+  const fmt = n => Number(n.toPrecision(5)).toString();
+  const scalar = v => ['string', 'number', 'boolean'].includes(typeof v);
+  const list = v => Array.isArray(v) ? v : [];
+
+  function el(tag, value, cls) {
+    const node = document.createElement(tag);
+    if (value != null) node.textContent = String(value);
+    if (cls) node.className = cls;
+    return node;
+  }
+  function svg(tag, attrs, value) {
+    const node = document.createElementNS(SVG, tag);
+    for (const [key, v] of Object.entries(attrs)) node.setAttribute(key, String(v));
+    if (value != null) node.textContent = value;
+    return node;
+  }
+  function button(parent, action, label, fn) {
+    const b = el('button', label);
+    b.type = 'button';
+    b.dataset.aucAction = action;
+    b.addEventListener('click', fn);
+    parent.append(b);
+    return b;
+  }
+  function kindOf(a) {
+    if (!a || typeof a !== 'object') return null;
+    const ref = a.ref || a.pubRef || a;
+    const explicit = [a.kind, a.resultKind, a.surfaceKind, a.surface, ref.resultKind].find(k => kinds.has(k));
+    if (explicit) return explicit;
+    const name = String(ref.name || a.title || '').toLowerCase();
+    if (/\.(obj|stl|step|stp)$/.test(name)) return 'cad3d';
+    if (/\.(cir|sp|spice)$/.test(name)) return 'circuit';
+    if (/\.msh$/.test(name)) return 'mesh';
+    if (/\.vtu$/.test(name)) return 'scientific_field';
+    if (/matlab|octave/.test(name) && name.endsWith('.csv')) return 'matlab_plot';
+    const inferred = window.AthenaEngineeringRenderers?.inferSurfaceKind?.(ref, a.data, a.text);
+    if (kinds.has(inferred)) return inferred;
+    const media = ref.mediaType || ref.media_type;
+    if (media === 'image/png' || media === 'image/svg+xml') return 'chart';
+    if (media === 'text/csv' || name.endsWith('.csv')) return /bode/.test(name) ? 'circuit'
+      : /matlab|octave/.test(name) ? 'matlab_plot' : /signal|emg|transient/.test(name) ? 'scientific_signal' : 'data_table';
+    return null;
+  }
+
+  function bounds(values) {
+    let lo = Infinity, hi = -Infinity;
+    for (const v of values) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    return [lo, hi];
+  }
+  function fraction(v, lo, hi) {
+    if (hi === lo) return 0.5;
+    return Number.isFinite(hi-lo) ? (v-lo)/(hi-lo) : (v/2-lo/2)/(hi/2-lo/2);
+  }
+  function geom(data, text) {
+    const source = data.geometry || data.mesh || data;
+    let vertices = list(source.vertices).slice(0, MAX_POINTS);
+    let faces = list(source.faces).slice(0, MAX_POINTS);
+    let bounding = false;
+    if (!vertices.length && typeof text === 'string') {
+      vertices = []; faces = [];
+      let facet = [];
+      for (const line of text.slice(0, 1024 * 1024).split(/\r?\n/)) {
+        const [cmd, ...args] = line.trim().split(/\s+/);
+        if (cmd === 'v' || cmd === 'vertex') {
+          if (vertices.length >= MAX_POINTS) break;
+          vertices.push(args.slice(0, 3));
+          if (cmd === 'vertex') facet.push(vertices.length - 1);
+          if (facet.length === 3) { faces.push(facet); facet = []; }
+        } else if (cmd === 'f' && faces.length < MAX_POINTS) {
+          faces.push(args.slice(0, 128).map(s => {
+            const index = Number(s.split('/')[0]);
+            return index < 0 ? vertices.length + index : index - 1;
+          }));
+        }
+      }
+    }
+    if (!vertices.length) {
+      const summary = source.summary || source;
+      const box = summary.bounds || summary.boundingBox || summary.bbox;
+      const dims = summary.dimensionsMm || summary.dimensions;
+      const lo = box?.min || [0, 0, 0];
+      const hi = box?.max || (Array.isArray(dims) ? dims : dims && [dims.length ?? dims.lengthMm, dims.width ?? dims.widthMm, dims.height ?? dims.heightMm]);
+      if (!Array.isArray(hi) || !Array.isArray(lo) || ![0, 1, 2].every(i => Number.isFinite(number(lo[i])) && number(hi[i]) >= number(lo[i]))) return null;
+      vertices = Array.from({length: 8}, (_, n) => [0, 1, 2].map(i => (n & (1 << i) ? hi : lo)[i]));
+      faces = [[0,1,3,2], [4,6,7,5], [0,4,5,1], [2,3,7,6], [0,2,6,4], [1,5,7,3]];
+      bounding = true;
+    }
+    const xyz = vertices.map(p => [number(p?.[0] ?? p?.x), number(p?.[1] ?? p?.y), number(p?.[2] ?? p?.z)]);
+    const valid = xyz.map(p => p.every(Number.isFinite));
+    if (!valid.some(Boolean)) return null;
+    const ranges = [0, 1, 2].map(i => bounds(xyz.filter((_, j) => valid[j]).map(p => p[i])));
+    const span = Math.max(...ranges.map(([a, b]) => b - a)) || 1;
+    if (!Number.isFinite(span)) return null;
+    const points = xyz.map(p => p.map((v, i) => (v - ranges[i][0]) / span - (ranges[i][1] - ranges[i][0]) / span / 2));
+    const polygons = faces.filter(f => Array.isArray(f) && f.length >= 3 && f.length <= 128 && f.every(i => Number.isInteger(i) && valid[i]));
+    return {points, valid, polygons, bounding};
+  }
+
+  function cadPreview(stage, controls, model) {
+    let x, y, zoom, solid;
+    const picture = svg('svg', {viewBox: '0 0 400 200', role: 'img', 'aria-label': model.bounding ? 'Isometric bounding box' : 'Projected mesh geometry'});
+    stage.append(picture);
+    function draw() {
+      const pts = model.points.map(([a,b,c]) => {
+        const u = a * Math.cos(y) + b * Math.sin(y), v = -a * Math.sin(y) + b * Math.cos(y);
+        return [200 + 112 * zoom * u, 100 - 112 * zoom * (c * Math.cos(x) - v * Math.sin(x)), c * Math.sin(x) + v * Math.cos(x)];
+      });
+      const faces = model.polygons.map(face => ({face, depth: face.reduce((sum, i) => sum + pts[i][2], 0) / face.length}));
+      faces.sort((a,b) => a.depth - b.depth);
+      const nodes = faces.map(({face}) => svg('polygon', {
+        points: face.map(i => pts[i].slice(0,2).map(n => n.toFixed(2)).join(',')).join(' '),
+        fill: solid ? 'var(--auc-solid)' : 'none', stroke: 'currentColor', 'stroke-width': 1.35
+      }));
+      if (!nodes.length) pts.forEach(([cx,cy], i) => { if (model.valid[i]) nodes.push(svg('circle', {cx, cy, r: 2, fill: 'currentColor'})); });
+      picture.replaceChildren(...nodes);
+      mode.setAttribute('aria-pressed', String(solid));
+      zin.disabled = zoom >= 3;
+      zout.disabled = zoom <= 0.4;
+    }
+    function reset() { x = Math.PI / 6; y = -Math.PI / 4; zoom = 1; solid = false; draw(); }
+    button(controls, 'rotate-x', 'Rotate X', () => { x += Math.PI / 12; draw(); });
+    button(controls, 'rotate-y', 'Rotate Y', () => { y += Math.PI / 12; draw(); });
+    const zout = button(controls, 'zoom-out', 'Zoom −', () => { zoom = Math.max(0.4, zoom / 1.25); draw(); });
+    const zin = button(controls, 'zoom-in', 'Zoom +', () => { zoom = Math.min(3, zoom * 1.25); draw(); });
+    const mode = button(controls, 'mode', 'Solid', () => { solid = !solid; draw(); });
+    mode.disabled = !model.polygons.length;
+    button(controls, 'reset', 'Reset view', reset);
+    if (model.bounding) stage.append(el('p', 'Bounding box from reported dimensions', 'auc-note'));
+    reset();
+  }
+
+  function csvRows(text) {
+    if (window.AthenaEngineeringRenderers?.parseCsv) return window.AthenaEngineeringRenderers.parseCsv(text, MAX_POINTS);
+    const records = [];
+    let row = [], cell = '', quoted = false;
+    for (let i = 0; i < text.length && records.length <= MAX_POINTS; i++) {
+      const ch = text[i];
+      if (ch === '"') {
+        if (quoted && text[i + 1] === '"') { cell += '"'; i++; } else quoted = !quoted;
+      } else if (!quoted && ch === ',') { row.push(cell); cell = ''; }
+      else if (!quoted && (ch === '\n' || ch === '\r')) {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        if (row.length || cell) records.push([...row, cell]);
+        row = []; cell = '';
+      } else cell += ch;
+    }
+    if (row.length || cell) records.push([...row, cell]);
+    return {headers: records.shift() || [], rows: records};
+  }
+  function tableData(data, text, ref) {
+    if (text && (ref.mediaType === 'text/csv' || /\.csv$/i.test(ref.name))) return csvRows(text);
+    const rows = list(data.rows);
+    let headers = list(data.columns || data.headers).map(col => String(col?.name ?? col));
+    if (!headers.length && rows[0] && !Array.isArray(rows[0])) headers = Object.keys(rows[0]);
+    return {headers, rows};
+  }
+  const cellAt = (row, key, i) => Array.isArray(row) ? row[i] : row?.[key];
+  function traces(data, table) {
+    const raw = Array.isArray(data.series) ? data.series : Array.isArray(data.channels) ? data.channels
+      : table.headers.length > 1 ? table.headers.slice(1, MAX_SERIES + 1).map((name, i) => ({
+        name, x: table.rows.map(r => cellAt(r, table.headers[0], 0)), y: table.rows.map(r => cellAt(r, name, i + 1))
+      })) : [data];
+    return raw.slice(0, MAX_SERIES).map((s, i) => {
+      s ||= {};
+      const pairs = list(s.points || s.samples || (Array.isArray(s.data?.[0]) && s.data) || (Array.isArray(s[0]) && s));
+      const ys = list(s.y || s.yData || s.values || s.data || (Array.isArray(s) && s));
+      const xs = list(s.x || s.xData || data.x || data.time);
+      const n = pairs.length || ys.length, count = Math.min(n, MAX_POINTS);
+      const points = Array.from({length: count}, (_, k) => {
+        const j = count === 1 ? 0 : Math.round(k * (n - 1) / (count - 1)), p = pairs[j];
+        if (pairs.length && p != null && typeof p === 'object') return [number(p[0] ?? p.x ?? p.timeSeconds), number(p[1] ?? p.y ?? p.value ?? p.outputVolt)];
+        return [xs.length ? number(xs[j]) : j, number(pairs.length ? p : ys[j])];
+      });
+      return {name: String(s.name || s.label || data.yLabel || 'Series ' + (i + 1)), points};
+    }).filter(s => s.points.some(p => p.every(Number.isFinite)));
+  }
+
+  function copyMetrics(controls, status, lines) {
+    button(controls, 'copy', 'Copy metrics', async () => {
+      const value = lines.join('\n');
+      try { await navigator.clipboard.writeText(value); status.textContent = 'Metrics copied.'; }
+      catch { status.textContent = 'Clipboard unavailable. ' + lines.join(' · '); }
+    });
+  }
+  function plot(stage, controls, series, data, metrics) {
+    const shown = series.map(() => true);
+    let log = false;
+    const picture = svg('svg', {viewBox: '0 0 440 190', role: 'img', 'aria-label': 'Data series plot'});
+    const status = el('p', '', 'auc-note');
+    status.setAttribute('role', 'status');
+    stage.append(picture, status);
+    const toggles = series.map((s,i) => button(controls, 'series', s.name, () => { shown[i] = !shown[i]; draw(); }));
+    const scale = button(controls, 'scale', 'Log Y', () => { log = !log; draw(); });
+    const values = Object.entries(metrics).map(([k,v]) => k + ': ' + v);
+    for (const s of series) {
+      const [min,max] = bounds(s.points.filter(p => p.every(Number.isFinite)).map(p => p[1]));
+      values.push(s.name + ' · preview min ' + fmt(min) + ', max ' + fmt(max));
+    }
+    copyMetrics(controls, status, values);
+    function draw() {
+      const ok = p => p.every(Number.isFinite) && (!log || p[1] > 0);
+      const visible = series.flatMap((s,i) => shown[i] ? s.points.filter(ok) : []);
+      toggles.forEach((b,i) => b.setAttribute('aria-pressed', String(shown[i])));
+      scale.setAttribute('aria-pressed', String(log));
+      picture.replaceChildren();
+      status.textContent = !visible.length ? shown.some(Boolean) ? 'No values on this scale.' : 'Select a series to display.' : '';
+      if (!visible.length) return;
+      const [xl,xh] = bounds(visible.map(p => p[0])), [yl,yh] = bounds(visible.map(p => p[1]));
+      const trans = log ? Math.log10 : v => v;
+      picture.append(svg('path', {d:'M48 18V160H424', fill:'none', stroke:'currentColor', opacity:0.4}));
+      for (const [x,y,label,anchor] of [[44,22,fmt(yh),'end'],[44,160,fmt(yl),'end'],[48,179,fmt(xl),'start'],[424,179,fmt(xh),'end'],
+        [54,12,(log ? 'log Y · ' : '') + (data.yLabel || data.unit || ''),'start'],[236,179,data.xLabel || '','middle']]) {
+        picture.append(svg('text', {x,y,'text-anchor':anchor}, label));
+      }
+      series.forEach((s,i) => {
+        if (!shown[i]) return;
+        let path = '', count = 0, point, pen = false;
+        const color = palette[i % palette.length];
+        for (const p of s.points) {
+          if (!ok(p)) { pen = false; continue; }
+          point = [48 + fraction(p[0], xl,xh)*376, 160 - fraction(trans(p[1]),trans(yl),trans(yh))*138];
+          path += (pen ? 'L' : 'M') + point.map(v => v.toFixed(2)).join(' ') + ' ';
+          count++; pen = true;
+        }
+        if (count === 1) picture.append(svg('circle', {cx:point[0],cy:point[1],r:3,fill:color,'data-auc-series':i}));
+        if (count > 1) picture.append(svg('path', {d:path,fill:'none',stroke:color,'stroke-width':2,'data-auc-series':i}));
+      });
+    }
+    draw();
+  }
+
+  function field(stage, controls, matrix, metrics) {
+    const rows = matrix.slice(0, 64), cols = Math.min(96, Math.max(0, ...rows.map(r => list(r).length)));
+    const cells = rows.flatMap((r, y) => list(r).slice(0,cols).map((v,x) => ({x,y,v:number(v)}))).filter(c => Number.isFinite(c.v));
+    if (!cells.length) return false;
+    const picture = svg('svg', {viewBox:'0 0 ' + cols + ' ' + rows.length, role:'img', 'aria-label':'Field heatmap'});
+    const note = el('p', '', 'auc-note');
+    note.setAttribute('role','status');
+    stage.append(picture, note);
+    let log = false;
+    const scale = button(controls,'scale','Log color scale', () => { log = !log; draw(); });
+    function draw() {
+      const visible = log ? cells.filter(c => c.v > 0) : cells;
+      const [lo,hi] = bounds(visible.map(c => c.v));
+      const trans = log ? Math.log10 : v => v;
+      scale.setAttribute('aria-pressed',String(log));
+      picture.replaceChildren(...visible.map(({x,y,v}) => {
+        const intensity = lo === hi ? 1 : fraction(trans(v),trans(lo),trans(hi));
+        const rect = svg('rect', {x,y,width:1,height:1,fill:'var(--auc-trace-1)',opacity:0.12 + 0.88*intensity});
+        rect.append(svg('title', {}, '[' + y + ', ' + x + '] ' + v));
+        return rect;
+      }));
+      note.textContent = visible.length ? 'Field range ' + fmt(lo) + ' – ' + fmt(hi) + ' · ' + rows.length + ' × ' + cols + ' preview' : 'No positive field values.';
+    }
+    draw();
+    copyMetrics(controls, note, [note.textContent, ...Object.entries(metrics).map(([k,v]) => k + ': ' + v)]);
+    return true;
+  }
+
+  function showTable(stage, {headers, rows}) {
+    const table = el('table'), head = el('tr'), body = el('tbody'), cols = headers.slice(0,32);
+    for (const h of cols) { const th = el('th', h); th.scope = 'col'; head.append(th); }
+    const thead = el('thead'); thead.append(head); table.append(thead);
+    for (const row of rows.slice(0,MAX_ROWS)) {
+      const tr = el('tr');
+      cols.forEach((h,i) => tr.append(el('td', cellAt(row,h,i) ?? '')));
+      body.append(tr);
+    }
+    table.append(body); stage.append(table);
+    if (rows.length > MAX_ROWS || headers.length > cols.length) stage.append(el('p', 'Showing ' + Math.min(rows.length, MAX_ROWS) + ' rows and ' + cols.length + ' columns.', 'auc-note'));
+  }
+
+  function circuitNetlist(stage, text) {
+    // Each row is a named two-terminal connection. Equal net labels denote the same node.
+    const parts = text.split(/\r?\n/).map(line => line.trim().split(/\s+/))
+      .filter(parts => /^[RCLVID][\w.-]+$/i.test(parts[0]) && parts.length >= 4).slice(0, 24);
+    if (!parts.length) return false;
+    const pic = svg('svg', {viewBox:'0 0 400 ' + (parts.length * 48 + 8), role:'img', 'aria-label':'SPICE net connections'});
+    parts.forEach(([name, from, to, ...value],i) => {
+      const y = 33 + i * 48;
+      pic.append(svg('text', {x:8,y}, from), svg('text', {x:392,y,'text-anchor':'end'}, to),
+        svg('path', {d:'M95 ' + y + 'h68m74 0h68',fill:'none',stroke:'currentColor'}),
+        svg('rect', {x:163,y:y-8,width:74,height:16,rx:2,fill:'var(--auc-solid)',stroke:'currentColor'}),
+        svg('text', {x:200,y:y+3,'text-anchor':'middle'}, name),
+        svg('text', {x:200,y:y-12,'text-anchor':'middle'}, value.join(' ')));
+    });
+    stage.append(pic);
+    return true;
+  }
+
+  function renderInlineArtifact(container, artifact, expanded = false) {
+    const kind = kindOf(artifact);
+    if (!kind || !container) return null;
+    const source = artifact.ref || artifact.pubRef || artifact;
+    const title = String(artifact.title || source.name || labels[kind]);
+    const ref = {artifactId: source.artifactId || artifact.id, name: source.name || title, version: source.version,
+      mediaType: source.mediaType || source.media_type, verificationState: source.verificationState, resultKind: kind};
+    const data = artifact.data ?? artifact.payload ?? artifact.structuredContent ?? artifact.execution?.structuredContent ?? artifact;
+    const text = String(artifact.text ?? data.netlist ?? (typeof data === 'string' ? data : '')).slice(0, 1024 * 1024);
+    const card = el('section', null, 'auc-card'), header = el('header'), stage = el('div', null, 'auc-preview');
+    card.dataset.kind = kind;
+    card.setAttribute('aria-label', title);
+    const identity = el('div', null, 'auc-identity');
+    identity.append(el('span', labels[kind] + (ref.version != null ? ' · v' + ref.version : ''), 'auc-type'), el('h3', title));
+    header.append(identity);
+    if (!expanded) button(header, 'expand', '크게 보기', e => e.currentTarget.dispatchEvent(
+      new CustomEvent('athena:open-side-view', {bubbles:true, detail:{tab:'canvas', artifact}})));
+    const controls = el('div', null, 'auc-controls');
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', title + ' view controls');
+    card.append(header, stage, controls);
+    const table = tableData(data, text, ref);
+    const metrics = Object.fromEntries(Object.entries(data.metrics || artifact.metrics || data).filter(([k,v]) =>
+      scalar(v) && (data.metrics || artifact.metrics || typeof v === 'number') && !['version','bytes','size','schemaVersion'].includes(k)).slice(0,24));
+    let handle, rendered = false;
+    const engineering = window.AthenaEngineeringRenderers;
+    function showFigure(target) {
+      const img = el('img');
+      img.alt = title; img.src = figures.get(artifact);
+      target.replaceChildren(img);
+    }
+    const publishedFigure = kind === 'chart' && figures.has(artifact);
+    const publishedTable = kind === 'data_table' && text && table.headers.length;
+    const publishedCircuit = kind === 'circuit' && (data.cutoffHz != null || data.rulesPassed != null || table.headers.includes('frequency_hz'));
+    if (engineering?.mountEngineeringSurface && (publishedTable || publishedCircuit || publishedFigure)) {
+      try {
+        handle = engineering.mountEngineeringSurface(stage, {pubRef:ref, data, text, execution:artifact.execution,
+          loadBinaryFigure:publishedFigure ? (_,target) => showFigure(target) : undefined,
+          store:publishedTable ? window.AthenaSurfaceContract?.createSurfaceStore?.() : undefined});
+        rendered = !!stage.firstElementChild;
+        // Chat exposes read-only previews. Only the host's execution flow can submit a rerun.
+        for (const b of stage.querySelectorAll('.aer-param-bar, [data-asr-action="ask-selection"], [data-asr-action="rerun-selection"]')) b.hidden = true;
+        const rc = artifact.execution?.request?.invocation?.parameters;
+        if (kind === 'circuit' && !(number(rc?.resistanceOhms) > 0 && number(rc?.capacitanceFarads) > 0)) {
+          for (const dt of stage.querySelectorAll('dt')) if (dt.textContent.startsWith('Analytic f_c')) dt.parentElement.hidden = true;
+        }
+      } catch { stage.replaceChildren(); }
+    }
+    if (!rendered && figures.has(artifact)) {
+      showFigure(stage); rendered = true;
+    }
+    if (!rendered && (kind === 'cad3d' || kind === 'mesh')) {
+      const model = geom(data, text);
+      if (model) { cadPreview(stage, controls, model); rendered = true; }
+    } else if (!rendered && kind === 'data_table') {
+      if (table.headers.length && table.rows.length) { showTable(stage, table); rendered = true; }
+    } else if (!rendered) {
+      const matrix = data.z || data.grid || data.values;
+      if (kind === 'scientific_field' && Array.isArray(matrix?.[0])) rendered = field(stage, controls, matrix, metrics);
+      if (!rendered && kind === 'circuit' && text && !table.headers.length) rendered = circuitNetlist(stage, text);
+      if (!rendered) {
+        const series = traces(data, table);
+        if (series.length) {
+          plot(stage, controls, series, {...data, xLabel:data.xLabel || table.headers[0]}, metrics);
+          rendered = true;
+        }
+      }
+    }
+    if (!rendered) stage.append(el('p', artifact.previewNote || (kind === 'mesh' || kind === 'cad3d'
+      ? 'No geometry or bounds in this edition.' : 'No preview samples in this edition.'), 'auc-note'));
+    if (!handle && Object.keys(metrics).length) {
+      const dl = el('dl', null, 'auc-metrics');
+      for (const [k,v] of Object.entries(metrics)) dl.append(el('dt', k), el('dd', v));
+      stage.append(dl);
+    }
+    if (!handle && ref.verificationState && window.AthenaSurfaceRenderer?.verificationBadgeHTML) {
+      const badge = el('span');
+      // This first-party renderer escapes its allowlisted verification label and description.
+      badge.innerHTML = window.AthenaSurfaceRenderer.verificationBadgeHTML(ref.verificationState);
+      identity.append(badge);
+    }
+    container.append(card);
+    return {element:card, destroy() { handle?.destroy?.(); card.remove(); }};
+  }
+
+  const sameReceipt = (a,b) => a && b && ['project','name','version','sha256','media_type','size','session','run'].every(key => a[key] === b[key]);
+  async function verifiedBytes(payload, artifact) {
+    const bytes = ArrayBuffer.isView(payload) ? new Uint8Array(payload.buffer,payload.byteOffset,payload.byteLength) : new Uint8Array(payload);
+    if (bytes.byteLength !== artifact.bytes) throw Error('Edition size mismatch');
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    if (Array.from(digest, n => n.toString(16).padStart(2,'0')).join('') !== artifact.sha256) throw Error('Edition digest mismatch');
+    if (['image/png','image/svg+xml'].includes(artifact.mediaType)) {
+      const uri = await new Promise((resolve,reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result); reader.onerror = reject;
+        reader.readAsDataURL(new Blob([bytes], {type:artifact.mediaType}));
+      });
+      figures.set(artifact, uri);
+    } else applyText(artifact, new TextDecoder().decode(bytes));
+  }
+  function applyText(a, text) {
+    if (typeof text !== 'string') return;
+    if (a.mediaType === 'application/json') {
+      const data = JSON.parse(text);
+      if (data && typeof data === 'object') {
+        a.data = data.structuredContent || data;
+        a.kind ||= kindOf({...data, data:a.data});
+      }
+    } else a.text = text;
+  }
+
+  function attachToChatStream(stream) {
+    if (streams.has(stream)) return streams.get(stream);
+    const root = stream.closest('#athena-codex, [data-unified-chat]') || stream;
+    const currentScope = () => JSON.stringify([root.dataset.projectId, root.dataset.sessionId]);
+    const records = new Map(), loaded = new Map(), seen = new WeakSet(), anonymous = new WeakMap();
+    let serial = 0, scope = currentScope(), disposed = false;
+    function clearCards() {
+      for (const r of records.values()) { r.card?.destroy(); r.ownedMessage?.remove(); }
+      for (const p of loaded.values()) p.notice?.remove();
+      records.clear(); loaded.clear();
+    }
+    function checkScope() {
+      if (scope === currentScope()) return;
+      clearCards(); scope = currentScope();
+    }
+    function matchesScope(a) {
+      return [['projectId','project'],['sessionId','session']].every(([key,alias]) => {
+        const value = a?.[key] ?? a?.[alias];
+        return value == null || !(key in root.dataset) || value === root.dataset[key];
+      });
+    }
+    function reconcile() {
+      checkScope();
+      const messages = Array.from(stream.querySelectorAll('.ac-stream-message[data-role="assistant"], [data-message-id][data-role="assistant"]'));
+      for (const r of records.values()) {
+        let parent = r.anchor && stream.contains(r.anchor) ? r.anchor : null;
+        if (!parent && (!r.anchor || r.runId || r.messageId)) {
+          parent = messages.filter(m => (!r.messageId || [m.dataset.messageId,m.dataset.streamKey].includes(r.messageId)) &&
+            (!r.runId || m.dataset.runId === r.runId) && !m.hidden).at(-1);
+        }
+        if (!parent && !r.runId && !r.messageId && !r.anchor && !messages.length) {
+          parent = el('article',null,'ac-stream-message');
+          parent.dataset.role = 'assistant';
+          parent.setAttribute('aria-label','Artifact');
+          r.ownedMessage = parent; stream.append(parent); stream.hidden = false;
+        }
+        if (!parent) continue;
+        if (!r.messageId && !r.runId) { r.anchor = parent; r.messageId = parent.dataset.streamKey || parent.dataset.messageId; }
+        if (r.card && r.card.element.parentElement !== parent) parent.append(r.card.element);
+        else if (!r.card) r.card = renderInlineArtifact(parent, r.artifact);
+      }
+    }
+    function register(artifact, details, anchor) {
+      if (!kindOf(artifact) || !matchesScope(artifact) || !matchesScope(details) || !matchesScope(artifact.ref || artifact.pubRef)) return;
+      checkScope();
+      const ref = artifact.ref || artifact.pubRef || artifact;
+      let id = ref.artifactId || artifact.id || ref.name;
+      if (!id) {
+        if (!anonymous.has(artifact)) anonymous.set(artifact, ++serial);
+        id = anonymous.get(artifact);
+      }
+      const runId = details.runId || details.executionId || artifact.runId || ref.runId;
+      const messageId = details.messageId || artifact.messageId;
+      const key = JSON.stringify([runId,messageId,id,ref.version,ref.sha256]);
+      const prev = records.get(key);
+      if (!prev) records.set(key, {artifact,anchor,runId,messageId});
+      else if (anchor) {
+        prev.anchor = anchor;
+        if (prev.artifact !== artifact && (artifact.data || artifact.text || figures.has(artifact))) {
+          prev.card?.destroy(); prev.card = null; prev.artifact = artifact;
+        }
+      }
+      reconcile();
+      return key;
+    }
+    function receive(event) {
+      if (seen.has(event) || disposed) return;
+      seen.add(event);
+      if (event.target?.nodeType === 1 && !root.contains(event.target)) return;
+      const detail = event.detail;
+      const entry = detail?.event?.payload || detail?.event || detail;
+      if (!entry || !matchesScope(detail)) return;
+      const artifact = entry.artifact || entry.payload?.artifact || (event.type === 'athena:artifact-created' && entry);
+      if (!artifact) return;
+      // A broadcast in a bound app needs a session or an originating turn.
+      if (!root.contains(event.target?.nodeType ? event.target : null) && root.dataset.sessionId &&
+          !(entry.sessionId || artifact.sessionId || entry.runId || entry.executionId || artifact.runId || entry.messageId)) return;
+      const data = entry.payload?.data ?? entry.data;
+      register(artifact.data == null && data != null ? {...artifact,data} : artifact,
+        entry, event.target?.closest?.('.ac-stream-message[data-role="assistant"]'));
+    }
+    function startRead(key, source, anchor, a, load) {
+      const existing = loaded.get(key);
+      if (existing) {
+        existing.anchor = anchor; existing.source = source;
+        if (existing.ready && existing.anchor !== existing.placed) {
+          register(existing.artifact, {runId:existing.runId}, anchor);
+          existing.placed = anchor;
+        }
+        return;
+      }
+      const notice = el('p', 'Loading preview…', 'auc-note');
+      notice.setAttribute('role','status');
+      anchor.append(notice);
+      const pending = {artifact:a,anchor,source,runId:a.runId,notice};
+      loaded.set(key, pending);
+      Promise.resolve().then(load).catch(() => { a.previewNote = 'Could not read the pinned edition.'; }).then(() => {
+        notice.remove();
+        if (disposed || scope !== currentScope() || loaded.get(key) !== pending || !stream.contains(pending.anchor)) {
+          if (loaded.get(key) === pending) loaded.delete(key);
+          return;
+        }
+        pending.ready = true; pending.placed = pending.anchor;
+        pending.recordKey = register(a, {runId:a.runId}, pending.anchor);
+        if (a.previewNote === 'Could not read the pinned edition.') {
+          notice.replaceChildren();
+          button(notice,'retry','Retry preview', () => {
+            notice.remove(); loaded.delete(key); discover();
+          });
+          pending.anchor.append(notice);
+        }
+      });
+    }
+    function discover() {
+      checkScope();
+      for (const [key,p] of loaded) {
+        if (stream.contains(p.source)) continue;
+        p.notice.remove();
+        records.get(p.recordKey)?.card?.destroy();
+        records.delete(p.recordKey);
+        loaded.delete(key);
+      }
+      const native = stream.querySelectorAll('[data-stream-edition]:not([data-research-step])');
+      const preview = stream.querySelectorAll('[data-asr-inline-artifact]');
+      if (!native.length && !preview.length) return;
+      const state = window.AthenaApp?.getState?.();
+      if (!state) return;
+      const invoke = window.__TAURI__?.core?.invoke;
+      let executions;
+      if (invoke && matchesScope(state)) {
+        const byKey = new Map(list(state.artifacts).filter(e => e.receipt).map(e =>
+          ['edition:' + JSON.stringify([e.runId,e.receipt.name,e.receipt.version,e.receipt.sha256]), e]));
+        for (const e of list(state.timeline)) if (e.kind === 'artifact') byKey.set(e.key,e);
+        for (const b of native) {
+          // The stream suffix holds an optional action label, which can itself contain punctuation.
+          const key = b.dataset.streamEdition;
+          const entry = byKey.get(key) || byKey.get(Array.from(byKey.keys()).find(k => key.startsWith(k + ':')));
+          const r = entry?.receipt, anchor = b.closest('[data-stream-key]');
+          if (!anchor || !window.AthenaNativeResults?.validEdition?.(r,state.projectId) || !matchesScope(r)) continue;
+          const a = {name:r.name,version:r.version,mediaType:r.media_type,bytes:r.size,sha256:r.sha256,
+            projectId:state.projectId,sessionId:state.sessionId,runId:entry.runId};
+          a.kind = kindOf(a);
+          if (!a.kind && !(a.mediaType === 'application/json' && /^(engineering-|matlab-rc-|rc-response\.json$)/i.test(a.name))) continue;
+          startRead(key, b, anchor, a, async () => {
+            const args = {projectId:a.projectId,name:a.name,version:a.version,sha256:a.sha256};
+            if (a.bytes > 4 * 1024 * 1024 && !['cad3d','mesh'].includes(a.kind)) { a.previewNote = 'Edition exceeds the inline preview limit.'; return; }
+            if (a.mediaType.startsWith('image/')) { await verifiedBytes(await invoke('native_publication_figure',args), a); return; }
+            if (state.capabilities?.engineeringRuns && window.AthenaNativeEngineering) {
+              executions ||= window.AthenaNativeEngineering.listStatus({projectId:a.projectId, sessionId:a.sessionId,
+                invoke:(cmd, params) => invoke('native_' + cmd, params)}).catch(() => []);
+              for (const ex of await executions) {
+                const desc = list(ex.surfaces).find(s => sameReceipt(s.artifact,r));
+                if (desc && kinds.has(desc.kind)) { a.kind = desc.kind; a.data = ex.structuredContent; a.execution = ex; break; }
+              }
+            }
+            if (a.mediaType === 'application/json' || a.mediaType.startsWith('text/')) {
+              const payload = await invoke('native_publication_read',args);
+              if (!sameReceipt(payload?.receipt,r)) throw Error('Edition mismatch');
+              if (payload.truncated && a.mediaType === 'application/json') return;
+              const value = payload.text;
+              applyText(a, payload.truncated && typeof value === 'string' ? value.slice(0,value.lastIndexOf('\n') + 1) : value);
+            }
+          });
+        }
+      }
+      const ws = state.workspace, files = window.AthenaResultFiles;
+      if (ws?.mode !== 'runtime' || !files || !matchesScope(ws)) return;
+      for (const strip of preview) {
+        const anchor = strip.closest('.ac-stream-message');
+        const item = list(ws.artifacts).find(a => a.id === strip.dataset.asrInlineArtifact && String(a.version ?? 1) === strip.dataset.asrInlineVersion);
+        if (!item || !anchor || !matchesScope(item)) continue;
+        const proc = list(ws.processes).find(p => p.id === item.processId), href = files.href(ws.sessionId,item,proc);
+        const f = item.file || item;
+        const a = {id:item.id,name:f.name || item.title,mediaType:f.mimeType || item.mimeType,sha256:f.sha256,bytes:f.bytes,
+          runId:item.runId || proc?.runId,projectId:ws.projectId,sessionId:ws.sessionId,version:item.version,
+          resultKind:item.resultKind};
+        a.kind = kindOf(a);
+        if (!a.kind || !href || !/^[a-f0-9]{64}$/.test(a.sha256) || !Number.isSafeInteger(a.bytes) || a.bytes > 4 * 1024 * 1024) continue;
+        startRead(JSON.stringify([a.id,a.version,a.sha256]), strip, anchor, a, async () => {
+          const res = await window.fetch(href, {credentials:'same-origin', redirect:'error'});
+          if (!res.ok) throw Error('Publication unavailable');
+          await verifiedBytes(await res.arrayBuffer(),a);
+        });
+      }
+    }
+    const streamNodes = '[data-stream-key], [data-message-id], .ac-stream-message, [data-asr-inline-artifact], [data-stream-edition]';
+    const onChange = changes => {
+      if (disposed || !changes.some(m => m.type === 'attributes' || [...m.addedNodes,...m.removedNodes].some(n =>
+        n.nodeType === 1 && (n.matches(streamNodes) || n.querySelector(streamNodes))))) return;
+      discover(); reconcile();
+    };
+    const observer = new MutationObserver(onChange);
+    observer.observe(stream, {childList:true,subtree:true,attributes:true,attributeFilter:['data-run-id','data-stream-key','data-role']});
+    if (root !== stream) observer.observe(root, {attributes:true,attributeFilter:['data-project-id','data-session-id']});
+    const targets = [stream,document,window], events = ['athena:research-event','athena:artifact-created'];
+    for (const target of targets) for (const type of events) target.addEventListener(type,receive);
+    const handle = {destroy() {
+      disposed = true; observer.disconnect();
+      for (const target of targets) for (const type of events) target.removeEventListener(type,receive);
+      clearCards(); streams.delete(stream);
+    }};
+    streams.set(stream, handle); discover();
+    return handle;
+  }
+
+  function mountUnifiedHome(root) {
+    if (!root) return null;
+    if (homes.has(root)) return homes.get(root);
+    root.dataset.unifiedChat = 'true';
+    const stage = root.querySelector('.ac-stage') || root;
+    const nav = el('nav', null, 'auc-nav'), drawer = el('dialog', null, 'auc-drawer');
+    nav.setAttribute('aria-label','Workspace tools');
+    const hostNav = root.querySelector('.ac-primary-nav');
+    if (hostNav) hostNav.after(nav); else stage.prepend(nav);
+    drawer.hidden = true;
+    const bar = el('header'), heading = el('h2'), body = el('div', null, 'auc-drawer-body');
+    bar.append(heading);
+    const closer = button(bar,'close','Close', () => close(true));
+    drawer.append(bar, body); stage.append(drawer);
+    let returnTo, mounted, moved, attached, stream, scope, closed = false;
+    function restore() {
+      mounted?.destroy(); mounted = null;
+      if (moved) {
+        moved.node.hidden = moved.hidden;
+        if (moved.node.matches('details')) moved.node.open = moved.open;
+        moved.marker.replaceWith(moved.node); moved = null;
+      }
+      body.replaceChildren();
+    }
+    function close(focus) {
+      if (drawer.hidden) return;
+      restore();
+      if (drawer.open && drawer.close) drawer.close();
+      drawer.removeAttribute('open'); drawer.hidden = true;
+      delete root.dataset.aucDrawer;
+      if (focus && returnTo?.isConnected) returnTo.focus();
+    }
+    function open(title, trigger) {
+      if (root.dataset.panelOpen === 'true') root.querySelector('#ac-panel-toggle')?.click();
+      restore();
+      returnTo = trigger;
+      heading.textContent = title;
+      drawer.setAttribute('aria-label',title);
+      root.dataset.aucDrawer = 'true';
+      drawer.hidden = false;
+      if (!drawer.hasAttribute('open')) {
+        if (drawer.showModal && window.matchMedia?.('(max-width: 760px)').matches) drawer.showModal();
+        else if (drawer.show) drawer.show();
+        else drawer.setAttribute('open','');
+      }
+      closer.focus();
+    }
+    function moveTool(node) {
+      const marker = document.createComment('workspace tool');
+      node.before(marker); moved = {node,marker,hidden:node.hidden,open:node.open};
+      node.hidden = false; body.append(node);
+    }
+    function openCanvas(event) {
+      if (event.detail?.tab !== 'canvas' || !kindOf(event.detail.artifact)) return;
+      open('Canvas',event.target);
+      mounted = renderInlineArtifact(body,event.detail.artifact,true);
+    }
+    function goToChat() {
+      if (root.dataset.desktopView !== 'workspace') return;
+      const back = [...root.querySelectorAll('.ac-header button')].find(b => b.textContent.trim() === 'Back to conversation');
+      back?.click();
+    }
+    const files = button(nav,'files','Files', e => {
+      const workspace = root.querySelector('.ac-product-workspace');
+      if (workspace?.firstElementChild) {
+        goToChat(); open('Files',e.currentTarget); moveTool(workspace);
+      } else if (window.AthenaApp?.openWorkspace) { close(false); window.AthenaApp.openWorkspace('artifacts'); }
+      else root.querySelector('[data-workspace-tab="files"], [data-chat-target="results"], [data-workspace-view="artifacts"]')?.click();
+    });
+    function bundleTool() {
+      return root.querySelector('[data-bundle-action]')?.closest('details') || root.querySelector('[data-athena-action="home-bundle"]');
+    }
+    const bundle = button(nav,'bundle','Bundle', e => {
+      const tool = bundleTool();
+      if (tool?.matches('details')) { open('Bundle',e.currentTarget); moveTool(tool); tool.open = true; }
+      else if (tool) { files.click(); tool.click(); }
+      else root.querySelector('[data-workspace-tab="bundle"]')?.click();
+    });
+    const settings = button(nav,'settings','Settings', () => {
+      close(false);
+      const legacy = root.querySelector('[data-action="settings"]:not([data-auc-action]),[data-athena-action="settings"],[data-workspace-tab="settings"]');
+      if (legacy) legacy.click();
+      else window.AthenaApp?.openSettings?.('appearance');
+    });
+    const toolsMenu = el('details',null,'auc-tools'), toolList = el('div');
+    toolsMenu.append(el('summary','Workspace tools'),toolList); nav.append(toolsMenu);
+    const proxies = new Map();
+    function absorbTab(tab, key) {
+      tab.dataset.aucAbsorbed = '';
+      if (!key || key === 'workspace' || proxies.has(tab)) return;
+      const name = tab.getAttribute('aria-label') || tab.textContent.trim() || key;
+      const trigger = button(toolList,'tool',name, () => {
+        toolsMenu.open = false;
+        const target = document.getElementById(tab.getAttribute('aria-controls') || '');
+        if (tab.matches('button, a, [role="tab"]')) tab.click();
+        const pane = target || (!tab.matches('button, a, [role="tab"]') && tab);
+        if (pane && root.contains(pane)) { open(name,toolsMenu.firstElementChild); moveTool(pane); }
+      });
+      proxies.set(tab,trigger);
+    }
+    function sync() {
+      if (closed) return;
+      const next = JSON.stringify([root.dataset.projectId,root.dataset.sessionId]);
+      if (scope !== undefined && scope !== next) close(false);
+      scope = next;
+      const nextStream = root.querySelector('#ac-pi-transcript, [data-chat-stream]');
+      if (stream !== nextStream) {
+        attached?.destroy();
+        stream = nextStream; attached = stream && attachToChatStream(stream);
+      }
+      // Resource tabs inside the live workspace retain their actions and keyboard navigation.
+      for (const tab of root.querySelectorAll('.ac-primary-nav button, [data-workspace-tab]')) {
+        const key = (tab.dataset.workspaceTab || '').toLowerCase();
+        if (key && !['chat','files','bundle','settings'].includes(key) || tab.textContent.trim() === 'Workspace') absorbTab(tab,key);
+      }
+      for (const [tab,b] of proxies) if (!root.contains(tab)) { b.remove(); proxies.delete(tab); }
+      toolsMenu.hidden = !proxies.size;
+      files.hidden = !!root.querySelector('[data-workspace-tab="files"]');
+      if (!files.hidden) files.disabled = !(root.querySelector('.ac-product-workspace,[data-chat-target="results"],[data-workspace-view="artifacts"]') || window.AthenaApp?.openWorkspace);
+      bundle.hidden = !bundleTool() || !!root.querySelector('[data-workspace-tab="bundle"]');
+      settings.hidden = !!root.querySelector('.ac-sidebar-bottom [data-action="settings"], [data-workspace-tab="settings"]');
+      if (!settings.hidden && !window.AthenaApp?.openSettings && !root.querySelector('[data-action="settings"]:not([data-auc-action]), [data-athena-action="settings"]')) {
+        // Native desktop delegates this ordinary toolbar action even without a project.
+        if (root.hasAttribute('data-native-desktop')) settings.dataset.action = 'settings';
+        else settings.hidden = true;
+      } else delete settings.dataset.action;
+      if (root.dataset.desktopView === 'workspace' && !root.querySelector('.ac-product-workspace')?.inert) {
+        const trigger = document.activeElement;
+        goToChat();
+        if (drawer.hidden && root.dataset.desktopView === 'conversation') {
+          open('Files',trigger); moveTool(root.querySelector('.ac-product-workspace'));
+        } else if (moved?.node.matches('.ac-product-workspace')) moved.node.hidden = false;
+      }
+    }
+    root.addEventListener('athena:open-side-view',openCanvas);
+    const escape = event => {
+      if (event.key === 'Escape' && !drawer.hidden && (drawer.contains(event.target) || !root.querySelector('dialog[open]:not(.auc-drawer)'))) {
+        event.preventDefault(); close(true);
+      }
+    };
+    drawer.addEventListener('cancel', e => { e.preventDefault(); close(true); });
+    root.addEventListener('keydown',escape);
+    const nativePanel = event => {
+      if (event.target.closest?.('#ac-panel-toggle, [data-chat-target]')) close(false);
+    };
+    root.addEventListener('click',nativePanel,true);
+    const observer = new MutationObserver(changes => {
+      if (changes.some(m => m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].some(n =>
+        n.nodeType === 1 && (n.matches('.ac-product-workspace,#ac-pi-transcript,.ac-primary-nav button,[data-workspace-tab],[data-bundle-action],[data-athena-action]') ||
+        n.querySelector('[data-bundle-action],[data-athena-action],#ac-pi-transcript,.ac-primary-nav button,[data-workspace-tab]'))))) sync();
+    });
+    observer.observe(root,{childList:true,subtree:true});
+    // Observe root state separately so changes to an edition or a control do not re-scan navigation.
+    const stateObserver = new MutationObserver(sync);
+    stateObserver.observe(root,{attributes:true,attributeFilter:['data-project-id','data-session-id','data-desktop-view']});
+    const handle = {destroy() {
+      closed = true; observer.disconnect(); stateObserver.disconnect(); attached?.destroy(); close(false);
+      root.removeEventListener('athena:open-side-view',openCanvas); root.removeEventListener('keydown',escape);
+      root.removeEventListener('click',nativePanel,true);
+      for (const tab of root.querySelectorAll('[data-auc-absorbed]')) delete tab.dataset.aucAbsorbed;
+      nav.remove(); drawer.remove(); delete root.dataset.unifiedChat; homes.delete(root);
+    }};
+    homes.set(root,handle);
+    goToChat(); sync();
+    return handle;
+  }
+  window.AthenaUnifiedChat = Object.freeze({renderInlineArtifact, attachToChatStream, mountUnifiedHome});
+  const boot = () => mountUnifiedHome(document.getElementById('athena-codex'));
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',boot,{once:true});
+  else boot();
+  window.addEventListener('athena:ready',boot,{once:true});
+})();
+
+;
+/* Chat handoff: dispatch athena:open-side-view with {tab, payload}.
+ * Browser payloads may pin a discovery edition. Canvas accepts {artifact} or
+ * {pubRef, data, text, execution}. Output and research events never execute commands.
+ */
+(() => {
+  'use strict';
+
+  const tabs = {browser: 'Browser Use', workflow: 'Workflow', terminal: 'Terminal', canvas: 'Canvas'};
+  const widthKey = 'athena.ui.side-view-width.v1';
+  const toggleSelector = '#ac-panel-toggle, [data-side-view-toggle]';
+  const el = (tag, text, cls) => {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  };
+  const list = value => Array.isArray(value) ? value : [];
+  const describe = value => typeof value === 'object' && value !== null ? JSON.stringify(value, null, 2) : String(value ?? '');
+  const errorText = e => e?.message || String(e);
+  const note = text => el('p', text, 'sv-note');
+  const hostState = () => window.AthenaApp?.getState?.() || {};
+  const workspace = state => state.workspace || state;
+  const browserIpc = () => {
+    const adapter = window.AthenaNativeBrowser;
+    if (typeof adapter?.invoke === 'function') return (command, args) => adapter.invoke(command, args);
+    const core = window.__TAURI__?.core;
+    if (core?.invoke) return (command, args) => core.invoke('native_' + command, args);
+  };
+  const editionPin = ref => ref && typeof ref.name === 'string' && ref.name && Number.isSafeInteger(ref.version)
+    && ref.version > 0 && /^[a-f\d]{64}$/i.test(ref.sha256) ? {name: ref.name, version: ref.version, sha256: ref.sha256} : null;
+  let drawer, root, active = 'browser', visible = false, opener, preferred = 560;
+  let state, canvasHandle, drag, scopeObserver, terminalFrame, listenStarted = false;
+  const q = selector => drawer.querySelector(selector);
+  const byId = id => q('#sv-' + id);
+  const blank = (projectId, sessionId) => ({
+    projectId, sessionId, history: [], position: -1, actions: [], captures: [], refs: [], edition: null,
+    allowlist: null, navigating: false, entries: [], running: false, nodes: [], edges: [], selected: null,
+    workflowLoaded: false, observedAt: new Map(), receivedSeq: new Set(), processEntries: new Map()
+  });
+  function syncScope(app = hostState()) {
+    const snapshot = workspace(app);
+    const projectId = Object.hasOwn(snapshot,'projectId') ? snapshot.projectId : root?.dataset.projectId || null;
+    const sessionId = Object.hasOwn(snapshot,'sessionId') ? snapshot.sessionId : root?.dataset.sessionId || null;
+    if (state && state.projectId === projectId && state.sessionId === sessionId) return state;
+    state = blank(projectId, sessionId);
+    if (drawer) {
+      byId('url').value = byId('command').value = '';
+      byId('terminal-status').textContent = byId('workflow-status').textContent = '';
+      byId('editions').hidden = true;
+      byId('edition').replaceChildren();
+      byId('filter').value = 'all';
+      browserStatus();
+      paintBrowser();
+      paintWorkflow();
+      paintTerminal();
+      paintCanvas(null);
+    }
+    return state;
+  }
+  const current = s => syncScope() === s;
+  const matchesScope = (data, s) => (!data?.projectId || data.projectId === s.projectId)
+    && (!data?.sessionId || data.sessionId === s.sessionId);
+
+  function observeWorkspace() {
+    scopeObserver?.disconnect();
+    scopeObserver = new MutationObserver(() => {
+      const app = hostState(), old = state, s = syncScope(app);
+      if (!visible) return;
+      const snapshot = workspace(app);
+      if (active === 'terminal') { syncTerminalSnapshot(snapshot); terminalControls(app); }
+      if (active === 'workflow') {
+        if (s !== old) loadWorkflow();
+        else syncTaskSnapshot(snapshot);
+      }
+      if (active === 'browser') discoverReferences(snapshot);
+    });
+    // Both desktop and hosted shells publish these attributes when projecting workspace updates.
+    scopeObserver.observe(root, {attributes:true, attributeFilter:['data-project-id','data-session-id','data-session-bound']});
+  }
+
+  function mount(target = document.querySelector('#athena-codex') || document.body) {
+    if (!target?.append) throw new TypeError('A workbench host element is required.');
+    if (drawer) {
+      if (target !== root) { root = target; root.append(drawer); syncScope(); observeWorkspace(); }
+      return api;
+    }
+    root = target;
+    drawer = el('aside', null, 'sv-workbench');
+    drawer.id = 'athena-side-view';
+    drawer.inert = true;
+    drawer.setAttribute('aria-label', 'Engineering workbench');
+    drawer.setAttribute('aria-hidden', 'true');
+    drawer.innerHTML = `
+      <div class="sv-grip" role="separator" aria-label="Resize workbench" aria-controls="athena-side-view" aria-orientation="vertical" tabindex="0"></div>
+      <header class="sv-head"><h2>Workbench</h2><button type="button" id="sv-close" aria-label="Close workbench" title="Close workbench">×</button></header>
+      <div class="sv-tabs" role="tablist" aria-label="Workbench views"></div>
+      <section id="sv-browser" class="sv-page" role="tabpanel">
+        <form id="sv-address"><label for="sv-url">URL</label><div class="sv-row"><input id="sv-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…" aria-describedby="sv-allowed"><button class="sv-primary" type="submit">Open Native</button></div></form>
+        <p id="sv-allowed" class="sv-note"></p>
+        <div class="sv-tools" role="group" aria-label="Address history"><button id="sv-back" title="Reopen previous address">Back</button><button id="sv-forward" title="Reopen next address">Forward</button><button id="sv-reload" title="Reopen current address in Athena Browser">Reload</button></div>
+        <p class="sv-status" id="sv-browser-status" role="status"></p>
+        <h3>Agent activity</h3><ol id="sv-actions" class="sv-list"></ol>
+        <h3>Captured references</h3><label id="sv-editions" hidden>Discovery edition <select id="sv-edition"></select></label><ul id="sv-refs" class="sv-list"></ul>
+      </section>
+      <section id="sv-workflow" class="sv-page" role="tabpanel" hidden>
+        <h3>Research workflow</h3><p id="sv-workflow-status" class="sv-note" role="status"></p>
+        <div id="sv-graph"></div><div id="sv-inspect"></div>
+      </section>
+      <section id="sv-terminal" class="sv-page" role="tabpanel" hidden>
+        <div class="sv-tools"><label for="sv-filter">Filter output</label><select id="sv-filter"><option value="all">All</option><option value="stdout">stdout</option><option value="stderr">stderr</option><option value="receipt">Receipts</option></select>
+        <button id="sv-copy">Copy</button><button id="sv-clear">Clear</button></div>
+        <div id="sv-log" role="log" aria-label="Terminal output" tabindex="0"></div>
+        <form id="sv-shell"><label for="sv-command">Command</label><div class="sv-row"><input id="sv-command" autocomplete="off" spellcheck="false"><button type="submit" class="sv-primary">Run</button></div></form>
+        <p id="sv-terminal-status" class="sv-status" role="status"></p>
+      </section>
+      <section id="sv-canvas" class="sv-page" role="tabpanel" hidden><div id="sv-artifact"></div></section>`;
+    for (const [key, name] of Object.entries(tabs)) {
+      const button = el('button', name);
+      button.type = 'button';
+      button.id = 'sv-tab-' + key;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-controls', 'sv-' + key);
+      byId(key).setAttribute('aria-labelledby', button.id);
+      byId(key).tabIndex = 0;
+      button.addEventListener('click', () => setTab(key));
+      q('.sv-tabs').append(button);
+    }
+    root.append(drawer);
+    try {
+      const saved = Number(window.localStorage.getItem(widthKey));
+      if (saved > 0 && Number.isFinite(saved)) preferred = saved;
+    } catch { /* Storage is optional in standalone previews. */ }
+    syncScope();
+    setTab(active);
+    setWidth(preferred);
+    byId('close').addEventListener('click', close);
+    byId('address').addEventListener('submit', e => { e.preventDefault(); if (e.isTrusted) navigate(byId('url').value); });
+    for (const [id, delta] of [['back', -1], ['forward', 1], ['reload', 0]]) {
+      byId(id).addEventListener('click', e => {
+        if (!e.isTrusted) return;
+        const s = syncScope(), position = s.position + delta;
+        if (s.history[position]) navigate(s.history[position], position);
+      });
+    }
+    byId('filter').addEventListener('change', paintTerminal);
+    byId('edition').addEventListener('change', () => {
+      const s = syncScope();
+      const ref = s.discoveries?.[byId('edition').selectedIndex - 1];
+      if (ref) loadReferences(ref);
+      else { s.edition = null; s.refs = []; paintBrowser(); browserStatus(); }
+    });
+    byId('clear').addEventListener('click', () => { syncScope().entries = []; paintTerminal(); });
+    byId('copy').addEventListener('click', copyOutput);
+    byId('shell').addEventListener('submit', e => { e.preventDefault(); if (e.isTrusted) runCommand(); });
+    q('.sv-tabs').addEventListener('keydown', e => {
+      const keys = Object.keys(tabs), i = keys.indexOf(active);
+      const key = {ArrowLeft: keys[(i + 3) % 4], ArrowRight: keys[(i + 1) % 4], Home: keys[0], End: keys[3]}[e.key];
+      if (key) { e.preventDefault(); setTab(key); byId('tab-' + key).focus(); }
+    });
+    bindResize();
+    observeWorkspace();
+    subscribeNative();
+    return api;
+  }
+  function ensure() { if (!drawer) mount(); return syncScope(); }
+  function open(tab = active, payload) {
+    const s = ensure();
+    if (!Object.hasOwn(tabs, tab) || !matchesScope(payload, s)) return;
+    if (!visible) {
+      opener = document.activeElement;
+      if (root.dataset.panelOpen === 'true') {
+        if (window.AthenaApp?.closePanel) window.AthenaApp.closePanel();
+        else root.querySelector('#ac-panel-toggle')?.click();
+      }
+    }
+    visible = true;
+    drawer.inert = false;
+    drawer.dataset.open = 'true';
+    drawer.setAttribute('aria-hidden', 'false');
+    syncToggle();
+    setWidth(preferred);
+    setTab(tab);
+    if (tab === 'browser' && payload) {
+      if (Object.hasOwn(payload, 'allowlist')) s.allowlist = list(payload.allowlist).filter(v => typeof v === 'string').map(v => v.toLowerCase());
+      if (typeof payload.url === 'string') byId('url').value = payload.url;
+      if (Object.hasOwn(payload, 'edition')) loadReferences(payload.edition);
+      paintBrowser();
+    }
+    if (tab === 'workflow' && payload) updateWorkflow(payload.dag || payload);
+    if (tab === 'canvas' && payload) paintCanvas(payload.artifact ?? payload);
+    byId('tab-' + tab).focus({preventScroll: true});
+  }
+  function setTab(tab) {
+    if (!Object.hasOwn(tabs, tab)) return;
+    if (!drawer) mount();
+    syncScope();
+    active = tab;
+    for (const key of Object.keys(tabs)) {
+      const selected = key === tab, button = byId('tab-' + key);
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      byId(key).hidden = !selected;
+    }
+    if (tab === 'workflow' && visible) loadWorkflow();
+    if (tab === 'browser' && visible) discoverReferences(workspace(hostState()));
+    if (tab === 'terminal') { syncTerminalSnapshot(workspace(hostState())); terminalControls(); paintTerminal(); }
+  }
+  function close() {
+    if (!visible) return;
+    visible = false;
+    drawer.dataset.open = 'false';
+    drawer.setAttribute('aria-hidden', 'true');
+    drawer.inert = true;
+    syncToggle();
+    (opener?.isConnected && opener !== document.body ? opener : document.querySelector(toggleSelector))?.focus({preventScroll: true});
+  }
+  function toggle() { if (visible) close(); else open(); }
+  function syncToggle() {
+    for (const button of document.querySelectorAll(toggleSelector)) {
+      const legacyOpen = !visible && button.id === 'ac-panel-toggle' && root.dataset.panelOpen === 'true';
+      const expanded = visible || legacyOpen;
+      button.setAttribute('aria-expanded', String(expanded));
+      button.setAttribute('aria-pressed', String(expanded));
+      button.setAttribute('aria-controls', legacyOpen ? 'ac-research-panel' : drawer.id);
+      button.setAttribute('aria-label', expanded ? 'Close side view' : 'Open side view');
+      if (button.hasAttribute('data-morph-tooltip')) button.dataset.morphTooltip = button.getAttribute('aria-label');
+    }
+  }
+  function setWidth(width) {
+    if (!drawer) return;
+    const max = Math.min(1200, document.documentElement.clientWidth || window.innerWidth), min = Math.min(320, max);
+    const px = Math.round(Math.min(max, Math.max(min, width)));
+    drawer.style.width = px + 'px';
+    const header = root.querySelector('.ac-header')?.getBoundingClientRect();
+    drawer.style.top = (header && header.top <= header.height ? Math.max(0, header.bottom) : 0) + 'px';
+    const grip = q('.sv-grip');
+    for (const [key, value] of Object.entries({min, max, now: px})) grip.setAttribute('aria-value' + key, String(value));
+    return px;
+  }
+  function saveWidth(px) {
+    preferred = px;
+    try { window.localStorage.setItem(widthKey, String(px)); } catch { /* Optional storage. */ }
+  }
+  function bindResize() {
+    const grip = q('.sv-grip');
+    grip.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || e.isPrimary === false) return;
+      e.preventDefault();
+      grip.focus();
+      drag = {id: e.pointerId, x: e.clientX, width: drawer.getBoundingClientRect().width};
+      grip.setPointerCapture(e.pointerId);
+    });
+    grip.addEventListener('pointermove', e => {
+      if (drag?.id === e.pointerId) setWidth(drag.width + drag.x - e.clientX);
+    });
+    grip.addEventListener('pointerup', e => {
+      if (drag?.id !== e.pointerId) return;
+      saveWidth(setWidth(drag.width + drag.x - e.clientX));
+      drag = null;
+    });
+    grip.addEventListener('lostpointercapture', () => { if (drag) setWidth(preferred); drag = null; });
+    grip.addEventListener('keydown', e => {
+      const width = drawer.getBoundingClientRect().width;
+      const next = {ArrowLeft: width + 16, ArrowRight: width - 16, Home: 0, End: 1200}[e.key];
+      if (next != null) { e.preventDefault(); saveWidth(setWidth(next)); }
+    });
+    window.addEventListener('resize', () => setWidth(preferred));
+  }
+
+  function address(raw) {
+    if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw.trim()) || /[\u0000-\u001f\u007f\\]/.test(raw)) return null;
+    try {
+      const url = new URL(raw.trim()), host = url.hostname.toLowerCase();
+      if (url.username || url.password || ['ipc.localhost', 'tauri.localhost', 'asset.localhost'].includes(host.replace(/\.$/, ''))) return null;
+      // Match the literal authority too: URL canonicalizes aliases such as 127.1 to 127.0.0.1.
+      if (url.protocol !== 'https:' && !/^http:\/\/(?:localhost|127\.0\.0\.1)(?=[:/?#]|$)/i.test(raw.trim())) return null;
+      if (state.allowlist && !state.allowlist.includes(host)) return null;
+      return url.href;
+    } catch { return null; }
+  }
+  function browserStatus(message) {
+    byId('browser-status').textContent = message ?? (browserIpc()
+      ? 'Approved references open in Athena Browser.' : 'Standalone preview · Native browser disconnected.');
+  }
+  async function navigate(raw, position = null, saved = null) {
+    const s = syncScope(), url = address(raw), invoke = browserIpc();
+    if (!url) { browserStatus('Address blocked. Check the scheme and allowed hosts.'); return; }
+    if (!invoke || !s.projectId) { browserStatus(invoke ? 'Select a project to open an address.' : 'Standalone preview · Address was not opened.'); return; }
+    if (s.navigating) return;
+    const pin = s.edition;
+    s.navigating = true;
+    paintBrowser();
+    browserStatus('Waiting for native confirmation…');
+    try {
+      const target = saved ? {kind: 'saved', ...pin, index: saved.index} : {kind: 'typed', address: url};
+      const confirmed = await invoke('browser_open', {projectId: s.projectId, target});
+      if (!current(s) || (saved && pin !== s.edition)) return;
+      if (confirmed !== true) { browserStatus(confirmed === false ? 'Opening cancelled.' : 'Native navigation was not confirmed.'); return; }
+      if (position == null) {
+        s.history.splice(s.position + 1);
+        s.position = s.history.push(url) - 1;
+      } else s.position = position;
+      byId('url').value = url;
+      pushBrowserAction({type: 'navigate', url, status: 'Opened'});
+      browserStatus('Opened in Athena Browser.');
+    } catch (e) { if (current(s)) browserStatus(errorText(e)); }
+    finally { s.navigating = false; if (current(s)) paintBrowser(); }
+  }
+  function pushBrowserAction(action) {
+    const s = ensure();
+    if (!action || !matchesScope(action, s)) return;
+    for (const ref of list(action.references || (action.reference ? [action.reference] : []))) {
+      if (typeof ref?.title !== 'string' || !matchesScope(ref, s)) continue;
+      const url = address(ref.address || ref.url);
+      if (!s.captures.some(r => r.title === ref.title && r.url === url)) s.captures.push({title:ref.title,url});
+      if (s.captures.length > 300) s.captures.shift();
+    }
+    s.actions.push(action);
+    if (s.actions.length > 300) s.actions.shift();
+    paintBrowser();
+  }
+  function paintBrowser() {
+    const s = state;
+    byId('allowed').textContent = 'HTTPS · HTTP on localhost or 127.0.0.1' + (s.allowlist ? ' · Allowed hosts: ' + (s.allowlist.join(', ') || 'None') : '');
+    byId('back').disabled = s.navigating || s.position < 1;
+    byId('forward').disabled = s.navigating || s.position + 1 >= s.history.length;
+    byId('reload').disabled = s.navigating || s.position < 0;
+    byId('address').querySelector('button').disabled = s.navigating;
+    byId('actions').replaceChildren(...s.actions.slice().reverse().map(a => {
+      const item = el('li');
+      item.append(el('strong', String(a.type || a.kind || a.action || 'Activity').replace(/_/g, ' ')),
+        el('span', [a.title, a.detail || a.message, a.url, a.status].filter(Boolean).map(describe).join(' · ')));
+      return item;
+    }));
+    if (!s.actions.length) byId('actions').append(el('li', 'No browser actions received.', 'sv-empty'));
+    byId('refs').replaceChildren(...s.refs.map(record => {
+      const item = el('li');
+      item.append(el('strong', record.title || 'Untitled reference'));
+      if (record.address) item.append(el('span', record.address));
+      const controls = el('div', null, 'sv-tools');
+      if (record.address && address(record.address)) {
+        const openRef = el('button', 'Open reference');
+        openRef.addEventListener('click', e => { if (e.isTrusted && current(s)) navigate(record.address, null, record); });
+        controls.append(openRef);
+      }
+      if (record.pdf_available && s.sessionId) {
+        const capture = el('button', 'Capture PDF');
+        capture.disabled = record.pending === true;
+        capture.addEventListener('click', e => { if (e.isTrusted && current(s)) capturePdf(record); });
+        controls.append(capture);
+      }
+      item.append(controls);
+      return item;
+    }));
+    for (const ref of s.captures) {
+      const row = el('li');
+      row.append(el('strong', ref.title));
+      if (ref.url) row.append(el('span', ref.url));
+      byId('refs').append(row);
+    }
+    if (!s.refs.length && !s.captures.length) byId('refs').append(el('li', 'No captured references.', 'sv-empty'));
+  }
+  async function loadReferences(ref) {
+    const s = syncScope(), pin = editionPin(ref), invoke = browserIpc();
+    s.edition = pin;
+    s.refs = [];
+    byId('edition').selectedIndex = 1 + list(s.discoveries).findIndex(r => pin && r.name === pin.name && r.version === pin.version && r.sha256 === pin.sha256);
+    paintBrowser();
+    if (!pin || !matchesScope(ref, s) || (ref.project && ref.project !== s.projectId)) { s.edition = null; browserStatus('A pinned discovery edition is required.'); return; }
+    if (!invoke || !s.projectId) { browserStatus(); return; }
+    browserStatus('Loading saved references…');
+    try {
+      const records = await invoke('browser_references', {projectId: s.projectId, ...pin});
+      if (!current(s) || s.edition !== pin) return;
+      if (!Array.isArray(records) || records.length > 20 || records.some((r, i) => r?.index !== i || typeof r.title !== 'string'
+        || (r.address != null && typeof r.address !== 'string'))) throw Error('Invalid saved references.');
+      s.refs = records.map(r => ({...r, pending: false}));
+      paintBrowser();
+      browserStatus('Loaded ' + records.length + ' saved references.');
+    } catch (e) { if (current(s) && s.edition === pin) browserStatus(errorText(e)); }
+  }
+  function discoverReferences(snapshot) {
+    const s = state;
+    const refs = list(snapshot.artifacts).map(a => a.receipt || a).filter(r => editionPin(r)
+      && /^discovery-.+\.json$/.test(r.name) && (!r.project || r.project === s.projectId));
+    const signature = JSON.stringify(refs.map(editionPin));
+    if (s.discoveryKey === signature) return;
+    s.discoveryKey = signature;
+    s.discoveries = refs;
+    byId('editions').hidden = !refs.length;
+    byId('edition').replaceChildren(el('option', 'Select an edition'), ...refs.map(r => el('option', r.name + ' · v' + r.version)));
+    byId('edition').selectedIndex = 1 + refs.findIndex(r => r.sha256 === s.edition?.sha256 && r.name === s.edition?.name && r.version === s.edition?.version);
+  }
+  async function capturePdf(record) {
+    const s = syncScope(), pin = s.edition, invoke = browserIpc();
+    if (!invoke || !pin || !s.refs.includes(record) || record.pending) return;
+    record.pending = true;
+    paintBrowser();
+    browserStatus('Waiting for PDF approval…');
+    try {
+      const result = await invoke('browser_acquire_pdf', {projectId: s.projectId, sessionId: s.sessionId, ...pin, index: record.index});
+      if (!current(s) || s.edition !== pin) return;
+      const files = result?.files;
+      if (!Array.isArray(files) || files.length !== 2 || !files.every((f, i) => editionPin(f) && f.project === s.projectId
+        && Number.isSafeInteger(f.size) && f.size >= 0 && f.media_type === ['application/pdf', 'application/json'][i])) throw Error('Invalid PDF acquisition receipts.');
+      pushBrowserAction({type: 'capture_pdf', title: record.title, detail: files[0].name, status: 'Saved',
+        reference: {title:files[0].name + ' · v' + files[0].version, address:record.address}});
+      browserStatus('PDF and source receipt saved to this project.');
+    } catch (e) { if (current(s) && s.edition === pin) browserStatus(errorText(e)); }
+    finally { record.pending = false; if (current(s) && s.edition === pin) paintBrowser(); }
+  }
+
+  function updateWorkflow(dag) {
+    const s = ensure();
+    if (!dag || !matchesScope(dag, s)) return;
+    let nodes = dag.nodes || dag.steps, edges = list(dag.edges);
+    if (Array.isArray(dag.tasks)) {
+      const model = window.AthenaWorkflowGraph?.project(dag);
+      if (model) {
+        nodes = model.nodes.map(n => ({...n.task, tools: n.task.tools || [
+          ...list(dag.tools).filter(t => t.taskId === n.id).map(t => t.name || t.toolName),
+          ...n.processes.map(p => p.job?.program || p.toolId)
+        ].filter(Boolean)}));
+        edges = model.edges;
+      } else nodes = dag.tasks;
+    }
+    if (!Array.isArray(nodes)) return;
+    const seen = new Set();
+    s.nodes = nodes.filter(n => {
+      if (n?.id == null || !matchesScope(n, s) || seen.has(String(n.id))) return false;
+      seen.add(String(n.id));
+      return true;
+    }).map(n => ({...n, id: String(n.id)}));
+    s.edges = [];
+    const keys = new Set();
+    function edge(source, target, kind = 'dependency') {
+      if (source == null || target == null) return;
+      const key = JSON.stringify([String(source), String(target), kind]);
+      if (!keys.has(key)) s.edges.push({source: String(source), target: String(target), kind});
+      keys.add(key);
+    }
+    edges.forEach(e => edge(e?.source ?? e?.from, e?.target ?? e?.to, e?.kind));
+    for (const n of s.nodes) list(n.dependencies || n.depends_on || n.dependsOn).forEach(id => edge(id, n.id));
+    if (!seen.has(s.selected)) s.selected = null;
+    if (active === 'workflow' && visible) paintWorkflow();
+  }
+  const stepName = n => n.label || n.title || n.name || n.id;
+  const stepTools = n => [n.tool || n.tool_name || n.toolName, ...list(n.tools || n.toolBindings)].filter(Boolean)
+    .map(t => typeof t === 'object' ? t.name || t.toolName || describe(t) : t).join(', ');
+  function paintWorkflow() {
+    const s = state, graph = byId('graph'), inspect = byId('inspect');
+    const focusId = graph.contains(document.activeElement) ? document.activeElement.dataset.step : null;
+    graph.replaceChildren();
+    inspect.replaceChildren();
+    if (!s.nodes.length) { graph.append(note('No workflow steps received.')); return; }
+    const indexes = new Map(s.nodes.map((n, i) => [n.id, i]));
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.classList.add('sv-links');
+    svg.setAttribute('width', '27');
+    svg.setAttribute('height', String(s.nodes.length * 72));
+    const rows = el('div', null, 'sv-nodes');
+    s.edges.forEach(({source,target,kind}, i) => {
+      if (!indexes.has(source) || !indexes.has(target)) return;
+      const y = indexes.get(source) * 72 + 30, end = indexes.get(target) * 72 + 36, x = 3 + (i % 4) * 4;
+      const path = document.createElementNS(svg.namespaceURI, 'path');
+      path.dataset.source = source;
+      path.dataset.target = target;
+      path.dataset.kind = kind;
+      path.setAttribute('d', 'M27 ' + y + ' H' + x + ' V' + end + ' H26' + (kind === 'delegation' ? '' : ' m-4 -3 4 3 -4 3'));
+      svg.append(path);
+    });
+    graph.append(svg, rows);
+    for (const n of s.nodes) {
+      const button = el('button', null, 'sv-step');
+      button.dataset.step = n.id;
+      button.setAttribute('aria-pressed', String(n.id === s.selected));
+      const status = String(n.status || 'Not reported');
+      const badge = el('span', status, 'sv-badge');
+      badge.dataset.status = status.toLowerCase();
+      button.append(el('strong', stepName(n)), badge, el('small', stepTools(n)));
+      button.addEventListener('click', () => { s.selected = n.id; paintWorkflow(); });
+      rows.append(button);
+      if (n.id === focusId) button.focus({preventScroll: true});
+      if (n.id !== s.selected) continue;
+      inspect.append(el('h3', stepName(n)), note([status, stepTools(n)].filter(Boolean).join(' · ')));
+      const names = edges => edges.map(e => indexes.has(e.source) ? stepName(s.nodes[indexes.get(e.source)]) : e.source).join(', ');
+      const incoming = s.edges.filter(e => e.target === n.id);
+      for (const [kind, label] of [['dependency', 'Depends on'], ['delegation', 'Delegated tasks']]) {
+        const matches = incoming.filter(e => e.kind === kind);
+        if (matches.length) inspect.append(note(label + ' · ' + names(matches)));
+      }
+      const detail = n.details ?? n.description ?? n.parameters ?? n.payload;
+      if (detail != null) inspect.append(el('pre', describe(detail)));
+      else if (n.outputSummary || n.inputSummary) inspect.append(el('pre', [n.inputSummary, n.outputSummary].filter(Boolean).join('\n')));
+    }
+  }
+  function syncTaskSnapshot(snapshot) {
+    if (!Array.isArray(snapshot.tasks) || snapshot.mode === 'preview') return;
+    const signature = JSON.stringify([snapshot.tasks, snapshot.attempts, list(snapshot.processes).map(p => [p.id,p.taskId,p.status]), list(snapshot.tools).map(t => [t.id,t.name,t.taskId])]);
+    if (signature === state.taskKey) return;
+    const existed = state.taskKey != null;
+    state.taskKey = signature;
+    if (snapshot.tasks.length || existed) updateWorkflow(snapshot);
+  }
+  function loadWorkflow() {
+    const app = hostState(), s = syncScope(app), snapshot = workspace(app);
+    if (!s.nodes.length) {
+      const cockpit = window.AthenaV060Cockpit?.getState?.();
+      if (cockpit?.dag && matchesScope(cockpit, s)) updateWorkflow(cockpit.dag);
+    }
+    syncTaskSnapshot(snapshot);
+    paintWorkflow();
+    if (s.workflowLoaded || !s.projectId || !s.sessionId || !window.__TAURI__?.core?.invoke) return;
+    s.workflowLoaded = true;
+    window.__TAURI__.core.invoke('native_study_events', {projectId: s.projectId, sessionId: s.sessionId, afterSeq: 0})
+      .then(events => {
+        if (!current(s)) return;
+        if (!Array.isArray(events)) throw Error('Invalid research history.');
+        byId('workflow-status').textContent = '';
+        events.forEach(event => researchEvent(event, true));
+        paintWorkflow();
+      }).catch(e => {
+        if (current(s)) { s.workflowLoaded = false; byId('workflow-status').textContent = 'Research history unavailable · ' + errorText(e); }
+      });
+  }
+  function researchEvent(detail, history = false) {
+    const s = history ? state : ensure();
+    if (!detail || !matchesScope(detail, s)) return;
+    const envelope = detail.event ?? detail;
+    if ((envelope.project_id && envelope.project_id !== s.projectId) || (envelope.session_id && envelope.session_id !== s.sessionId)) return;
+    const event = envelope.kind === 'research.event' ? envelope.payload : envelope;
+    if (!event || !matchesScope(event, s)) return;
+    const p = event.payload || {};
+    const dag = event.dag || p.dag || p.plan || (event.nodes || event.tasks || event.steps ? event : null);
+    if (dag) { if (!history || !s.liveGraph) updateWorkflow(dag); if (!history) s.liveGraph = true; return; }
+    const action = event.browserAction || p.browserAction;
+    if (action && !history) pushBrowserAction(action);
+    const entry = event.terminalEntry || p.terminalEntry;
+    if (entry && !history) pushTerminalEntry(entry);
+    if (typeof event.kind !== 'string') return;
+    const step = p.step || event.step || {};
+    const stepId = step.id ?? p.stepId ?? p.step_id ?? event.stepId;
+    const tool = p.toolName || p.tool_name || p.tool || step.tool;
+    const id = stepId != null ? String(stepId) : [event.executionId, p.id || tool || event.workerId, event.kind.split('.')[0]].filter(Boolean).join('/');
+    const stamp = event.timestampUnixMs;
+    if (stamp != null && s.observedAt.has(id) && (s.observedAt.get(id) > stamp || (history && s.observedAt.get(id) === stamp))) return;
+    if (stamp != null) s.observedAt.set(id, stamp);
+    const prev = s.nodes.find(n => n.id === id);
+    const status = step.status || p.status || event.status || event.kind.split('.').pop();
+    const next = {...prev, ...step, id, label: step.label || prev?.label || p.name || tool || stepId || event.kind,
+      status, tool: tool || prev?.tool, details: p};
+    if (prev) Object.assign(prev, next);
+    else s.nodes.push(next);
+    if (!history && active === 'workflow' && visible) paintWorkflow();
+  }
+  function subscribeNative() {
+    const events = window.__TAURI__?.event;
+    if (listenStarted || !events?.listen) return;
+    listenStarted = true;
+    Promise.resolve(events.listen('athena-native-event', ({payload}) => {
+      const s = ensure(), row = payload?.event;
+      if (!row || payload.projectId !== s.projectId || row.session_id !== s.sessionId || s.receivedSeq.has(row.seq)) return;
+      if (row.seq != null) s.receivedSeq.add(row.seq);
+      if (row.kind === 'research.event') researchEvent(row);
+      else if (row.kind === 'terminal.output') pushTerminalEntry(row.payload);
+      else if (['tool.started','tool.completed','tool.failed'].includes(row.kind)) {
+        const p = row.payload || {};
+        if (typeof p.name === 'string' && (p.name.startsWith('browser_') || p.name === 'current_browser_page')) {
+          pushBrowserAction({type:p.name === 'current_browser_page' ? 'extract' : p.name.slice(8), detail:p.arguments?.kind || p.summary, status:row.kind});
+        }
+      }
+    }, {target:{kind:'WebviewWindow', label:'native'}})).catch(() => { listenStarted = false; });
+  }
+
+  function pushTerminalEntry(entry) {
+    const s = ensure();
+    if (entry == null || !matchesScope(entry, s)) return;
+    let stream = entry.stream || entry.type || entry.kind || 'stdout';
+    if (stream === 'receipts') stream = 'receipt';
+    if (!['command', 'receipt', 'stdout', 'stderr'].includes(stream)) return;
+    const text = describe(typeof entry === 'string' ? entry : entry.text ?? entry.message ?? entry.data ?? entry.receipt ?? entry.command);
+    if (!text) return;
+    s.entries.push({stream, text});
+    if (s.entries.length > 1000) s.entries.shift();
+    scheduleTerminal();
+  }
+  function scheduleTerminal() {
+    if (!terminalFrame && visible && active === 'terminal') terminalFrame = requestAnimationFrame(() => {
+      terminalFrame = 0;
+      if (visible && active === 'terminal') paintTerminal();
+    });
+  }
+  function syncTerminalSnapshot(snapshot) {
+    const s = state;
+    if (snapshot.mode === 'preview') return;
+    function record(key, stream, value) {
+      if (value == null || value === '') return;
+      const text = describe(value), prior = s.processEntries.get(key);
+      if (prior?.text === text) return;
+      if (prior && s.entries.includes(prior)) prior.text = text;
+      else {
+        const entry = {stream, text};
+        s.entries.push(entry);
+        s.processEntries.set(key, entry);
+        if (s.entries.length > 1000) s.entries.shift();
+      }
+      scheduleTerminal();
+    }
+    for (const process of list(snapshot.processes)) {
+      if (!process?.id || !matchesScope(process, s)) continue;
+      const job = process.job || process, key = JSON.stringify([process.runId,process.id]);
+      record(key + 'cmd', 'command', [job.program, ...list(job.args)].filter(Boolean).join(' '));
+      record(key + 'out', 'stdout', job.stdout);
+      record(key + 'err', 'stderr', job.stderr || job.error);
+      if (job.exitCode != null) record(key + 'exit', 'receipt', 'Exit code ' + job.exitCode);
+      for (const a of list(job.artifacts || (job.artifact ? [job.artifact] : []))) record(key + 'artifact:' + (a.name || a.path), 'receipt', a);
+    }
+    for (const artifact of list(snapshot.artifacts)) {
+      const r = artifact.receipt;
+      if (editionPin(r) && r.project === s.projectId && (!r.session || r.session === s.sessionId)) {
+        record('publication:' + JSON.stringify([r.name,r.version,r.sha256]), 'receipt', r);
+      }
+    }
+    // Hosted Pi exposes streamed manual output through the workspace projection.
+    const pending = s.running;
+    if (pending?.knownTools) {
+      const tool = list(snapshot.tools).find(t => !pending.knownTools.has(t.id) && matchesScope(t, s)
+        && t.name === 'bash' && t.command === pending.command);
+      if (tool?.output) { pending.outputKey = 'pi:' + tool.id; record(pending.outputKey, 'stdout', tool.output); }
+    }
+  }
+  const filtered = () => state.entries.filter(e => byId('filter').value === 'all' || e.stream === byId('filter').value);
+  const logRows = new WeakMap();
+  function paintTerminal() {
+    const log = byId('log'), bottom = log.scrollHeight - log.scrollTop - log.clientHeight < 12;
+    const entries = filtered();
+    if (!entries.length) { log.replaceChildren(note(state.entries.length ? 'No matching output.' : 'Waiting for terminal output.')); return; }
+    entries.forEach((e, i) => {
+      let row = logRows.get(e);
+      if (!row) {
+        row = el('div', null, 'sv-line');
+        row.dataset.stream = e.stream;
+        row.append(el('small', e.stream), el('pre', e.text));
+        logRows.set(e, row);
+      } else if (row.lastChild.textContent !== e.text) row.lastChild.textContent = e.text;
+      if (log.children[i] !== row) log.insertBefore(row, log.children[i] || null);
+    });
+    while (log.children.length > entries.length) log.lastChild.remove();
+    if (bottom) log.scrollTop = log.scrollHeight;
+  }
+  async function copyOutput() {
+    const s = syncScope();
+    try {
+      await navigator.clipboard.writeText(filtered().map(e => '[' + e.stream + '] ' + e.text).join('\n'));
+      if (current(s)) byId('terminal-status').textContent = 'Output copied.';
+    } catch { if (current(s)) byId('terminal-status').textContent = 'Clipboard unavailable.'; }
+  }
+  function runner(app = hostState()) {
+    const adapter = window.AthenaTerminal;
+    if (typeof adapter?.execute === 'function') return command => adapter.execute({command, projectId: state.projectId, sessionId: state.sessionId});
+    if ((app.piConnected || app.piRuntime?.connected) && app.piRuntime?.capabilities?.bash?.available === true
+        && workspace(app).sessionBound !== false && window.AthenaApp?.executePi) {
+      return command => window.AthenaApp.executePi('bash', {command, excludeFromContext: true});
+    }
+  }
+  function terminalControls(app = hostState()) {
+    const connected = !!runner(app);
+    byId('shell').querySelector('button').disabled = !connected || state.running;
+    byId('command').disabled = !connected;
+    byId('command').readOnly = !!state.running;
+    byId('terminal-status').textContent = !connected ? 'No command adapter connected.' : state.running ? 'Command running…' :
+      window.AthenaTerminal?.execute ? 'Terminal adapter connected.' : 'Connected to Pi host shell.';
+  }
+  async function runCommand() {
+    const s = syncScope(), execute = runner(), input = byId('command'), command = input.value;
+    if (s.running || !execute || !command.trim()) return;
+    input.value = '';
+    const pending = {command, knownTools: !window.AthenaTerminal?.execute && new Set(list(workspace(hostState()).tools).map(t => t.id))};
+    s.running = pending;
+    pushTerminalEntry({stream: 'command', text: command});
+    terminalControls();
+    try {
+      const result = await execute(command);
+      if (!current(s)) return;
+      syncTerminalSnapshot(workspace(hostState()));
+      if (typeof result === 'string') pushTerminalEntry(result);
+      else if (result) {
+        for (const stream of ['stdout', 'stderr']) if (result[stream]) pushTerminalEntry({stream, text: result[stream]});
+        if (result.output && !result.stdout) {
+          const live = s.processEntries.get(pending.outputKey);
+          if (live) { live.text = result.output; scheduleTerminal(); }
+          else pushTerminalEntry({stream:'stdout', text:result.output});
+        }
+        if (result.receipt) pushTerminalEntry({stream:'receipt', text:result.receipt});
+        if (result.exitCode != null || result.cancelled) pushTerminalEntry({stream:'receipt', text:result.cancelled ? 'Cancelled' : 'Exit code ' + result.exitCode});
+      }
+    } catch (e) { if (current(s)) pushTerminalEntry({stream:'stderr', text:errorText(e)}); }
+    finally {
+      s.running = false;
+      if (current(s)) {
+        terminalControls();
+        if (visible && active === 'terminal' && drawer.contains(document.activeElement)) input.focus();
+      }
+    }
+  }
+
+  function renderTable(stage, data) {
+    const columns = list(data.columns || data.headers), rows = list(data.rows);
+    const names = columns.length ? columns.map(c => c?.name ?? c) : Object.keys(rows[0] || {});
+    if (!names.length) { stage.append(note('No table columns supplied.')); return; }
+    const table = el('table'), tr = table.createTHead().insertRow(), body = table.createTBody();
+    for (const name of names) { const th = el('th', name); th.scope = 'col'; tr.append(th); }
+    for (const row of rows) {
+      const cells = body.insertRow();
+      names.forEach((name, i) => cells.insertCell().textContent = describe(Array.isArray(row) ? row[i] : row?.[name]));
+    }
+    stage.append(table);
+  }
+  function renderPlot(stage, data) {
+    const traces = list(data.series || [data]).map((line, i) => ({
+      name: line?.name || 'Series ' + (i + 1),
+      points: list(line?.y).map((y, j) => [line.x ? line.x[j] : j, y]).filter(p => p.every(Number.isFinite))
+    })).filter(line => line.points.length);
+    if (!traces.length) { stage.append(note('No plot samples supplied.')); return; }
+    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    for (const line of traces) for (const [x,y] of line.points) {
+      xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, y); ymax = Math.max(ymax, y);
+    }
+    const plot = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    plot.setAttribute('viewBox', '0 0 640 300');
+    plot.setAttribute('role', 'img');
+    plot.setAttribute('aria-label', traces.map(t => t.name).join(', '));
+    const scale = (v, min, max) => max === min ? 0.5 : (v/2 - min/2) / (max/2 - min/2);
+    traces.forEach(({name, points}, i) => {
+      const single = points.length === 1;
+      const mark = document.createElementNS(plot.namespaceURI, single ? 'circle' : 'polyline');
+      const coords = points.map(([x,y]) => [10 + 620 * scale(x,xmin,xmax), 290 - 280 * scale(y,ymin,ymax)]);
+      if (single) {
+        mark.setAttribute('cx', coords[0][0]); mark.setAttribute('cy', coords[0][1]); mark.setAttribute('r', '3');
+      } else mark.setAttribute('points', coords.map(p => p.join(',')).join(' '));
+      mark.setAttribute('class', 'sv-trace sv-color-' + i % 4);
+      const title = document.createElementNS(plot.namespaceURI, 'title');
+      title.textContent = name; mark.append(title); plot.append(mark);
+    });
+    stage.append(plot, note(traces.map(t => t.name).join(' · ')), note((data.xLabel || 'X') + ' ' + xmin + ' … ' + xmax + ' · ' + (data.yLabel || 'Y') + ' ' + ymin + ' … ' + ymax));
+  }
+  function paintCanvas(artifact) {
+    canvasHandle?.destroy?.();
+    canvasHandle = null;
+    const stage = byId('artifact');
+    stage.replaceChildren();
+    if (!artifact) { stage.append(note('Expand an artifact from the conversation.')); return; }
+    const ref = artifact.pubRef || artifact.ref || artifact;
+    if (!matchesScope(artifact, state) || !matchesScope(ref, state) || (ref.project && ref.project !== state.projectId)) {
+      stage.append(note('This artifact belongs to another workspace.')); return;
+    }
+    try {
+      // Pass the original object: Unified Chat keeps verified figure bytes keyed by artifact identity.
+      canvasHandle = window.AthenaUnifiedChat?.renderInlineArtifact?.(stage, artifact, true);
+      if (canvasHandle || stage.childElementCount) return;
+      const data = artifact.data ?? artifact.payload ?? artifact, text = artifact.text ?? null;
+      const kind = artifact.kind || ref.resultKind || ref.surfaceKind;
+      stage.append(el('h3', artifact.title || ref.name || 'Artifact'));
+      if (['table','data_table'].includes(kind) && Array.isArray(data.rows)) renderTable(stage, data);
+      else if (['matlab','matlab_plot','chart'].includes(kind) && (data.series || data.y)) renderPlot(stage, data);
+      else if (window.AthenaEngineeringRenderers && kind !== 'matlab_plot') {
+        const surface = el('div');
+        stage.append(surface);
+        const aliases = {cad:'cad3d', spice:'circuit', table:'data_table'};
+        const pubRef = {...ref, name:ref.name || artifact.title, resultKind:aliases[kind] || kind, mediaType:ref.mediaType || ref.media_type};
+        canvasHandle = window.AthenaEngineeringRenderers.mountEngineeringSurface(surface, {
+          pubRef, data, text, execution:artifact.execution, store:window.AthenaSurfaceContract?.createSurfaceStore?.()
+        });
+        // Expanded previews expose local controls only. Execution remains in the host.
+        for (const control of surface.querySelectorAll('.aer-param-bar, [data-asr-action="ask-selection"], [data-asr-action="rerun-selection"]')) control.hidden = true;
+        const params = artifact.execution?.request?.invocation?.parameters;
+        if (!(params?.resistanceOhms > 0 && params?.capacitanceFarads > 0)) {
+          for (const label of surface.querySelectorAll('dt')) if (label.textContent.startsWith('Analytic f_c')) label.parentElement.hidden = true;
+        }
+        if (surface.querySelector('[data-aer-figure-stage]')) surface.querySelector('[data-aer-figure-stage]').textContent = 'Figure bytes unavailable.';
+      } else stage.append(note('Visual preview unavailable.'), el('pre', text || describe(data)));
+    } catch (e) { stage.replaceChildren(note('Artifact preview unavailable · ' + errorText(e))); }
+  }
+  const api = Object.freeze({mount, open, close, toggle, setTab, pushBrowserAction, pushTerminalEntry, updateWorkflow});
+  window.AthenaSideView = api;
+  // Capture on window reaches dispatchers on window, document and nested chat cards exactly once.
+  window.addEventListener('athena:open-side-view', e => {
+    const d = e.detail || {};
+    // Chat also owns a standalone Canvas fallback. One expand request has one viewer.
+    if (d.tab === 'canvas' && e.bubbles && e.target !== window && window.AthenaUnifiedChat) e.stopPropagation();
+    if (matchesScope(d, ensure())) open(d.tab, d.payload ?? (d.tab === 'canvas' ? d.artifact : d));
+  }, true);
+  window.addEventListener('athena:research-event', e => researchEvent(e.detail), true);
+  window.addEventListener('athena:terminal-output', e => {
+    if (matchesScope(e.detail, ensure())) pushTerminalEntry(e.detail?.entry ?? e.detail);
+  }, true);
+  document.addEventListener('click', e => {
+    const button = e.target.closest?.(toggleSelector);
+    if (!button || (button.id === 'ac-panel-toggle' && !visible && button.closest('[data-panel-open="true"]'))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggle();
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (e.isComposing || e.defaultPrevented) return;
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === '\\') {
+      e.preventDefault(); if (!e.repeat) toggle();
+    } else if (e.key === 'Escape' && visible && drawer.contains(e.target)) {
+      e.preventDefault(); e.stopPropagation(); close();
+    }
+  }, true);
+  function start() {
+    const target = document.querySelector('#athena-codex');
+    if (target && !drawer) mount(target);
+    subscribeNative();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
+  else start();
+  window.addEventListener('athena:ready', start);
+})();
+
+;
+/* Pass scoped workspace views to update(), or supply getSnapshot + subscribe.
+ * Optional host hooks: openRoom(sessionId), a model-profiles adapter, and
+ * getAntigravityEnvironment() returning AntigravityEnvironment::summary().
+ * athena:bot-config-changed carries {botId, config} after a local save. */
+(() => {
+  'use strict';
+  const providers = new Map([
+    ['openai', 'OpenAI (GPT OAuth / API)'], ['antigravity', 'Google Antigravity (SDK / CLI)'],
+    ['gemini', 'Google Gemini API'], ['anthropic', 'Anthropic'], ['local', 'Local']
+  ]);
+  const efforts = ['low', 'medium', 'high', 'xhigh'];
+  const defaults = { provider: 'openai', model: '', reasoningEffort: 'medium' };
+  const prefix = 'athena.group-chat.bot.v1.';
+  const mounts = new WeakMap();
+  let nextModelListId = 0;
+  const rows = value => Array.isArray(value) ? value : [];
+  const id = value => typeof value === 'string' && value.trim() !== '' && value.length <= 256;
+  const scoped = (row, project) => row && (!row.projectId || row.projectId === project);
+  const bound = view => !!view.sessionId && view.workspaceBound !== false && view.sessionBound !== false;
+  const inRoom = (row, view) => scoped(row, view.projectId) && (!row.sessionId || row.sessionId === view.sessionId);
+  function configOf(value) {
+    if (!value || !providers.has(value.provider) || !efforts.includes(value.reasoningEffort) ||
+        typeof value.model !== 'string' || value.model.length > 160 || /[\x00-\x1f\x7f]/u.test(value.model)) return null;
+    return { provider: value.provider, model: value.model.trim(), reasoningEffort: value.reasoningEffort };
+  }
+  function getBotConfig(botId) {
+    if (!id(botId)) return null;
+    try { return configOf(JSON.parse(window.localStorage.getItem(prefix + botId))) || { ...defaults }; }
+    catch { return { ...defaults }; }
+  }
+  function node(tag, text, className) {
+    const el = document.createElement(tag);
+    if (text != null) el.textContent = text;
+    if (className) el.className = className;
+    return el;
+  }
+  function button(text, attr, value) {
+    const el = node('button', text);
+    el.type = 'button';
+    el.setAttribute('data-agr-' + attr, value);
+    return el;
+  }
+  function avatar(bot) {
+    const initials = bot.name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('');
+    const el = node('span', initials, 'agr-avatar');
+    el.setAttribute('aria-hidden', 'true');
+    return el;
+  }
+  function unreadBadge(count) {
+    const badge = node('span', String(count), 'agr-unread');
+    badge.setAttribute('aria-label', count + ' unread');
+    return badge;
+  }
+  function stateOf(task) {
+    if (['verified', 'working', 'waiting'].includes(task?.status)) return task.status;
+    if (['running', 'streaming'].includes(task?.status)) return 'working';
+    if (['blocked', 'queued', 'delegated', 'pending', 'paused'].includes(task?.status)) return 'waiting';
+    return 'idle';
+  }
+  function roomsOf(view, observed) {
+    if (bound(view) && (view.teamMode === 'team' || rows(view.runs).some(run => inRoom(run, view) && run.mode === 'team') ||
+        rows(view.tasks).some(task => inRoom(task, view) && (task.delegated || task.parentTaskId)))) observed.add(view.sessionId);
+    const rooms = Array.isArray(view.rooms) ? view.rooms : rows(view.sessions).filter(session =>
+      session && !session.botId && (session.groupChat === true || session.teamMode === 'team' ||
+        observed.has(session.id)));
+    return rooms.filter(room => id(room?.id) && scoped(room, view.projectId) && !room.botId && !room.archived);
+  }
+  function publicMessages(view) {
+    // A delegated result's sessionId may identify its child session. The parent
+    // projector's timeline is authoritative for membership in the room.
+    let messages;
+    if (Array.isArray(view.timeline)) {
+      messages = view.timeline.filter(item => item?.kind === 'message' && inRoom(item, view)).map(item => item.message);
+    } else {
+      messages = rows(view.messages).filter(m => inRoom(m, view));
+      for (const attempt of rows(view.attempts)) {
+        if (!inRoom(attempt, view) || !id(attempt.id) || attempt.status !== 'succeeded' || !attempt.result) continue;
+        const agent = rows(view.agents).find(a => inRoom(a, view) && a.runId === attempt.runId && a.taskId === attempt.taskId &&
+          a.agentSessionId === attempt.agentSessionId && (!a.attemptId || a.attemptId === attempt.id));
+        if (agent) messages.push({ id: 'attempt:' + attempt.id, role: 'assistant', speakerBotId: agent.botId || agent.id,
+          text: attempt.result, model: attempt.model?.modelId, reasoningEffort: attempt.model?.thinkingLevel });
+      }
+    }
+    return messages.filter(m => id(m?.id) && scoped(m, view.projectId) &&
+      (m.role === 'assistant' || m.role === 'user') && typeof m.text === 'string' && m.text);
+  }
+  function mount(root, options = {}) {
+    const sidebar = root?.querySelector('.ac-sidebar-content');
+    const main = root?.querySelector('.ac-conversation-inner');
+    if (!sidebar || !main) throw new TypeError('Group chat requires a sidebar and a conversation.');
+    mounts.get(root)?.destroy();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const listen = (el, type, fn) => el.addEventListener(type, fn, { signal });
+    const roster = node('section', null, 'agr-roster');
+    roster.setAttribute('aria-label', 'Research group chat');
+    const roomsList = node('div', null, 'agr-rooms');
+    const botsList = node('div', null, 'agr-bots');
+    const editorSlot = node('div');
+    const notice = node('p', '', 'agr-notice');
+    notice.setAttribute('role', 'status');
+    const oauth = button('Sign in with ChatGPT', 'oauth', 'openai');
+    oauth.dataset.authMode = 'chatgpt';
+    const authControls = node('div', null, 'agr-auth-controls');
+    const environment = node('details', null, 'agr-environment');
+    environment.setAttribute('data-agr-antigravity', '');
+    environment.append(node('summary', 'Google Antigravity'));
+    const checks = node('dl');
+    environment.append(checks);
+    const setup = node('a', 'Official Antigravity setup');
+    setup.href = 'https://antigravity.google/docs/install/';
+    setup.target = '_blank'; setup.rel = 'noopener noreferrer';
+    environment.append(setup);
+    const connections = node('div', null, 'agr-connections');
+    connections.append(oauth, authControls, environment);
+    roster.append(node('h2', 'Group chat · 단톡방'), roomsList, node('h3', 'Agent roster'), botsList, editorSlot, connections, notice);
+    sidebar.prepend(roster);
+
+    const thread = node('section', null, 'agr-thread');
+    thread.hidden = true;
+    const heading = node('h2');
+    const back = button('Back to conversation', 'back', '');
+    const header = node('header');
+    header.append(heading, back);
+    const transcript = node('div', null, 'agr-transcript');
+    thread.append(header, transcript);
+    main.prepend(thread);
+    function revealThread() {
+      if (root.dataset.desktopView === 'workspace') {
+        const backToChat = root.querySelector('.ac-header-title + button.ac-text-button');
+        if (backToChat?.textContent === 'Back to conversation' && !backToChat.hidden) backToChat.click();
+      }
+      if (root.dataset.leftDrawer === 'true') {
+        root.querySelector('#ac-sidebar-collapse')?.click();
+        back.focus();
+      }
+    }
+
+    let view = {}, rooms = [], bots = [], messages = [], selected = null, filter = null, editing = null;
+    let pendingRoom = null, roomSignature, botSignature, threadSignature;
+    const activity = new Map();
+    const reported = new Map();
+    const observedRooms = new Set();
+    const botById = key => bots.find(bot => bot.id === key);
+    const focusRow = (attr, key) => [...roster.querySelectorAll('[data-agr-' + attr + ']')]
+      .find(el => el.getAttribute('data-agr-' + attr) === key)?.focus();
+    const speaker = m => m.role === 'assistant' ? m.speakerBotId || m.botId : null;
+    function closeEditor(restore = false) {
+      const previous = editing;
+      editing = null;
+      editorSlot.replaceChildren();
+      if (restore && previous) focusRow('config', previous);
+    }
+    function edit(botId) {
+      if (!botById(botId)) return;
+      if (editing === botId) { closeEditor(true); return; }
+      editing = botId;
+      const saved = getBotConfig(botId);
+      const form = node('form', null, 'agr-editor');
+      form.setAttribute('data-agr-editor', '');
+      form.setAttribute('aria-label', 'Model settings for ' + botById(botId).name);
+      function field(label, name, control) {
+        const wrapper = node('label', label);
+        control.name = name;
+        wrapper.append(control);
+        form.append(wrapper);
+        return control;
+      }
+      function select(label, name, choices) {
+        const el = field(label, name, node('select'));
+        for (const [value, title] of choices) {
+          const option = node('option', title);
+          option.value = value;
+          if (value === saved[name]) option.selected = true;
+          el.append(option);
+        }
+        return el;
+      }
+      form.append(node('strong', botById(botId).name));
+      const provider = select('Provider', 'provider', providers);
+      const model = field('Model', 'model', node('input'));
+      model.value = saved.model;
+      model.maxLength = 160;
+      model.placeholder = 'Provider default or model ID';
+      const suggestions = node('datalist');
+      suggestions.id = 'agr-model-options-' + (++nextModelListId);
+      model.setAttribute('list', suggestions.id);
+      function listModels() {
+        suggestions.replaceChildren();
+        for (const item of rows(view.models).filter(m => m.provider === provider.value && id(m.id || m.modelId))) {
+          const choice = node('option');
+          choice.value = item.id || item.modelId;
+          suggestions.append(choice);
+        }
+      }
+      listModels();
+      provider.addEventListener('change', () => { model.value = ''; listModels(); });
+      form.append(suggestions);
+      const effort = select('Reasoning effort', 'reasoningEffort', efforts.map(value => [value, value]));
+      const save = node('button', 'Save');
+      save.type = 'submit';
+      form.append(save, button('Cancel', 'cancel', ''));
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (signal.aborted || editing !== botId || !botById(botId)) return;
+        const config = configOf({ provider: provider.value, model: model.value, reasoningEffort: effort.value });
+        if (!config) { notice.textContent = 'Choose a provider, model ID and reasoning effort.'; return; }
+        try { window.localStorage.setItem(prefix + botId, JSON.stringify(config)); }
+        catch { notice.textContent = 'Could not save these settings in local storage.'; return; }
+        notice.textContent = 'Saved local model preferences for ' + botById(botId).name + '.';
+        closeEditor(true);
+        window.dispatchEvent(new CustomEvent('athena:bot-config-changed', { detail: { botId, config } }));
+      });
+      editorSlot.replaceChildren(form);
+      provider.focus();
+    }
+
+    function draw() {
+      const room = rooms.find(r => r.id === selected);
+      if (room && selected === view.sessionId && document.visibilityState !== 'hidden' && !main.closest('[hidden]')) {
+        const unread = activity.get(selected)?.unread;
+        if (unread) for (const [key, botId] of unread) if (!filter || filter === botId) unread.delete(key);
+        if (!filter && reported.has(selected)) reported.get(selected).remaining = 0;
+      }
+      const roomRows = rooms.map(r => [r.id, r.title || r.name || 'Research conversation',
+        Math.max(activity.get(r.id)?.unread.size || 0, reported.get(r.id)?.remaining || 0), r.id === selected && !filter]);
+      const botRows = bots.map(bot => {
+        const own = bound(view) ? rows(view.tasks).filter(task => inRoom(task, view) &&
+          (!task.botRevision || !bot.revision || task.botRevision === bot.revision) &&
+          (task.botId === bot.id || bot.taskId === task.id && (!bot.attemptId || bot.attemptId === task.attemptId))) : [];
+        const task = own.findLast(t => stateOf(t) === 'working') || own.findLast(t => stateOf(t) === 'waiting') || own.at(-1);
+        const status = bound(view) ? stateOf(task || bot) : 'idle';
+        const unread = [...(activity.get(view.sessionId)?.unread.values() || [])].filter(key => key === bot.id).length;
+        const title = status === 'idle' && task?.title ? 'Last task · ' + task.title : task?.title || (bound(view) && bot.currentTask);
+        return [bot.id, bot.name, bot.role, status, title || '', unread, !!room && filter === bot.id];
+      });
+      const focus = document.activeElement;
+      const roomKey = JSON.stringify(roomRows);
+      if (roomSignature !== roomKey) {
+        roomSignature = roomKey;
+        roomsList.replaceChildren(...roomRows.map(([key, title, count, active]) => {
+          const el = button(title, 'room', key);
+          el.setAttribute('aria-pressed', String(active));
+          if (count) el.append(unreadBadge(count));
+          return el;
+        }));
+        if (!rooms.length) roomsList.append(node('p', 'No active research rooms.', 'agr-empty'));
+        if (focus?.dataset.agrRoom) focusRow('room', focus.dataset.agrRoom);
+      }
+      const botKey = JSON.stringify([!!rooms.find(r => r.id === view.sessionId), botRows]);
+      if (botSignature !== botKey) {
+        botSignature = botKey;
+        botsList.replaceChildren(...botRows.map(([key, name, role, status, title, count, active]) => {
+          const row = node('div', null, 'agr-bot-row');
+          const el = button('', 'bot', key);
+          el.disabled = !rooms.some(r => r.id === view.sessionId);
+          el.setAttribute('aria-pressed', String(active));
+          const copy = node('span', null, 'agr-bot-copy');
+          copy.append(node('strong', name), node('small', title || role));
+          const state = node('span', status, 'agr-state');
+          state.dataset.status = status;
+          el.append(avatar({ name }), copy, state);
+          if (count) el.append(unreadBadge(count));
+          const configure = button('⚙', 'config', key);
+          configure.setAttribute('aria-label', 'Model settings for ' + name);
+          row.append(el, configure);
+          return row;
+        }));
+        if (!bots.length) botsList.append(node('p', 'No agents reported.', 'agr-empty'));
+        if (focus?.dataset.agrConfig) focusRow('config', focus.dataset.agrConfig);
+        else if (focus?.dataset.agrBot) focusRow('bot', focus.dataset.agrBot);
+      }
+      main.classList.toggle('agr-group-open', !!room);
+      thread.hidden = !room;
+      if (!room) { transcript.replaceChildren(); threadSignature = null; return; }
+      heading.textContent = (room.title || room.name || 'Group chat') + (filter ? ' · Messages from ' + botById(filter).name : '');
+      const visible = messages.filter(m => !filter || speaker(m) === filter).map(m => {
+        const botId = speaker(m), bot = botById(botId);
+        const run = rows(view.runs).find(r => r.id === m.runId && r.botId === botId);
+        const round = rows(run?.rounds).find(r => r.round === m.round);
+        return [m.id, m.role, bot?.name || m.speakerBotName || (botId || 'Assistant'), bot?.role || 'Agent',
+          m.model || round?.model || 'Model unreported', m.reasoningEffort || round?.reasoningEffort || 'Effort unreported', m.text];
+      });
+      const key = JSON.stringify([bound(view), visible]);
+      if (threadSignature === key) return;
+      threadSignature = key;
+      transcript.replaceChildren(...visible.map(([, role, name, badge, model, effort, text]) => {
+        const el = node('article', null, 'agr-message');
+        const meta = node('header');
+        if (role === 'user') meta.append(node('strong', 'You'));
+        else meta.append(avatar({ name }), node('strong', name), node('span', badge, 'agr-role'),
+          node('span', model, 'agr-model'), node('span', effort, 'agr-effort'));
+        el.append(meta, node('p', text));
+        return el;
+      }));
+      if (!visible.length) transcript.append(node('p', bound(view) ? 'No messages yet.' : 'Waiting for this room to connect.', 'agr-empty'));
+    }
+
+    function update(next) {
+      if (signal.aborted) return;
+      next ||= {};
+      const previous = view;
+      view = next;
+      if (previous.projectId !== view.projectId) {
+        activity.clear(); reported.clear(); observedRooms.clear(); pendingRoom = selected = filter = null; closeEditor();
+      }
+      rooms = roomsOf(view, observedRooms);
+      const current = rooms.some(room => room.id === view.sessionId);
+      const openedPending = current && pendingRoom === view.sessionId;
+      if (previous.sessionId !== view.sessionId || !current || openedPending) {
+        selected = current && pendingRoom === view.sessionId ? pendingRoom : null;
+        if (selected || !rooms.some(r => r.id === pendingRoom)) pendingRoom = null;
+        filter = null;
+        closeEditor();
+      }
+      for (const key of activity.keys()) if (!rooms.some(room => room.id === key)) activity.delete(key);
+      for (const key of reported.keys()) if (!rooms.some(room => room.id === key)) reported.delete(key);
+      for (const room of rooms) {
+        const count = room.unreadCount;
+        if (!Number.isSafeInteger(count) || count < 0) continue;
+        const last = reported.get(room.id);
+        reported.set(room.id, { count, remaining: last ? Math.max(0, last.remaining + count - last.count) : count });
+      }
+      messages = current && bound(view) ? publicMessages(view) : [];
+      const source = Array.isArray(view.bots) ? view.bots : bound(view) ? rows(view.agents).filter(a => inRoom(a, view)) : [];
+      const byId = new Map();
+      for (const bot of source) if (id(bot?.id) && scoped(bot, view.projectId)) {
+        const key = id(bot.botId) ? bot.botId : bot.id;
+        byId.set(key, { ...bot, id: key, name: id(bot.name) ? bot.name : key, role: bot.profileRole || bot.role || 'Agent' });
+      }
+      for (const m of messages) {
+        const key = speaker(m);
+        if (id(key) && !byId.has(key)) byId.set(key, { id: key, name: id(m.speakerBotName) ? m.speakerBotName : key, role: 'Agent' });
+      }
+      bots = [...byId.values()];
+      if (!botById(filter)) filter = null;
+      if (editing && !botById(editing)) closeEditor();
+      if (current && bound(view)) {
+        const old = activity.get(view.sessionId);
+        const record = old || { seen: new Set(), unread: new Map() };
+        for (const m of messages) {
+          if (old && m.role === 'assistant' && !record.seen.has(m.id)) record.unread.set(m.id, speaker(m));
+          record.seen.add(m.id);
+        }
+        activity.set(view.sessionId, record);
+      }
+      if (!probe) showEnvironment(view.antigravityEnvironment);
+      draw();
+      if (openedPending) revealThread();
+    }
+    async function chooseRoom(key) {
+      if (!rooms.some(room => room.id === key)) return;
+      if (key === view.sessionId) {
+        selected = key; filter = pendingRoom = null; draw(); revealThread(); return;
+      }
+      const open = options.openRoom || window.AthenaApp?.openResearchSession;
+      if (!open) { notice.textContent = 'Room switching is unavailable in this host.'; return; }
+      pendingRoom = key;
+      try {
+        const accepted = await open(key);
+        if (signal.aborted || (pendingRoom !== key && selected !== key)) return;
+        if (pendingRoom === key && options.getSnapshot) update(options.getSnapshot());
+        if (accepted === false && pendingRoom === key) {
+          pendingRoom = null; notice.textContent = 'The host did not switch rooms.';
+        }
+        if (selected === key) revealThread();
+      } catch {
+        if (!signal.aborted && pendingRoom === key) { pendingRoom = null; notice.textContent = 'Could not open this room.'; }
+      }
+    }
+
+    const adapter = options.adapter;
+    let flowId = null, timer, starting = false;
+    const endFlow = message => {
+      clearTimeout(timer);
+      flowId = null;
+      starting = false;
+      oauth.disabled = false;
+      authControls.replaceChildren();
+      notice.textContent = message;
+    };
+    async function cancelHostFlow(key) {
+      if (!key || !adapter?.cancelProviderOAuth) return;
+      try { await adapter.cancelProviderOAuth(key); } catch { /* The host also expires abandoned flows. */ }
+    }
+    async function startOAuth() {
+      if (starting || flowId) return;
+      const app = window.AthenaApp;
+      if (app?.openSettings && (document.querySelector('#ast-provider-profiles-slot [data-amp-oauth="openai"]') || !adapter?.startProviderOAuth)) {
+        app.openSettings('models');
+        const control = document.querySelector('#ast-provider-profiles-slot [data-amp-oauth="openai"]');
+        if (control && !control.disabled) control.click();
+        else notice.textContent = 'Check ChatGPT sign-in availability in Models & connections.';
+        return;
+      }
+      if (!adapter?.startProviderOAuth) { notice.textContent = 'ChatGPT sign-in requires a connected host.'; return; }
+      starting = true;
+      oauth.disabled = true;
+      notice.textContent = 'Starting ChatGPT sign-in…';
+      try {
+        const result = await adapter.startProviderOAuth('openai');
+        const key = result?.id || result?.flowId;
+        if (signal.aborted) { await cancelHostFlow(key); return; }
+        if (!id(key)) { endFlow('The host did not return a sign-in flow.'); return; }
+        flowId = key;
+        let polls = 0;
+        async function show(state) {
+          if (signal.aborted || flowId !== key) return;
+          if (state?.id && state.id !== key) { endFlow('Could not confirm this sign-in flow.'); await cancelHostFlow(key); return; }
+          if (state?.status === 'succeeded') { endFlow('Signed in with ChatGPT.'); return; }
+          if (['failed', 'cancelled'].includes(state?.status)) { endFlow('ChatGPT sign-in ' + state.status + '.'); return; }
+          if (polls++ >= 450) { endFlow('ChatGPT sign-in timed out.'); await cancelHostFlow(key); return; }
+          notice.textContent = 'Waiting for ChatGPT sign-in.';
+          if (state?.browserReady && adapter.openProviderOAuthBrowser && !authControls.querySelector('[data-agr-browser]')) {
+            authControls.prepend(button('Open sign-in in browser', 'browser', ''));
+          } else if ((state?.authorizeUrl || state?.authUrl || state?.auth_url) && !authControls.querySelector('a')) {
+            const url = new URL(state.authorizeUrl || state.authUrl || state.auth_url);
+            if (url.origin === 'https://auth.openai.com' && !url.username && !url.password) {
+              const link = node('a', 'Continue to ChatGPT');
+              link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
+              authControls.prepend(link);
+            }
+          }
+          if (adapter.getProviderOAuth) {
+            timer = setTimeout(async () => {
+              try { await show(await adapter.getProviderOAuth(key)); }
+              catch {
+                if (!signal.aborted && flowId === key) { endFlow('Could not check sign-in status.'); await cancelHostFlow(key); }
+              }
+            }, 2000);
+          }
+        }
+        authControls.append(button('Cancel sign-in', 'cancel-auth', ''));
+        await show(result);
+      } catch { if (!signal.aborted) { const key = flowId; endFlow('Could not start ChatGPT sign-in.'); await cancelHostFlow(key); } }
+    }
+    function showEnvironment(summary) {
+      checks.replaceChildren();
+      for (const [field, label, yes] of [
+        ['agyInstalled', 'agy CLI', 'Detected'], ['pythonSdkInstalled', 'Python SDK', 'Detected'],
+        ['geminiApiKeyConfigured', 'Gemini API key', 'Configured']
+      ]) {
+        checks.append(node('dt', label), node('dd', summary?.[field] === true ? yes : summary?.[field] === false ? 'Missing' : 'Not checked'));
+      }
+    }
+    const probe = options.getAntigravityEnvironment || adapter?.getAntigravityEnvironment?.bind(adapter);
+    async function checkEnvironment() {
+      if (!probe) return;
+      refresh.disabled = true;
+      try {
+        const summary = await probe();
+        if (!signal.aborted) showEnvironment(summary);
+      } catch {
+        if (!signal.aborted) { showEnvironment(null); notice.textContent = 'Could not check Antigravity on this host.'; }
+      } finally { refresh.disabled = false; }
+    }
+    const refresh = button('Check installation', 'check', '');
+    if (probe) environment.append(refresh);
+    showEnvironment(null);
+    listen(roster, 'click', event => {
+      const target = event.target.closest('button');
+      if (!target || target.disabled || !roster.contains(target)) return;
+      const d = target.dataset;
+      if (d.agrRoom) void chooseRoom(d.agrRoom);
+      else if (d.agrBot && botById(d.agrBot)) { pendingRoom = null; selected = view.sessionId; filter = d.agrBot; draw(); revealThread(); }
+      else if (d.agrConfig) edit(d.agrConfig);
+      else if ('agrCancel' in d) closeEditor(true);
+      else if ('agrOauth' in d) void startOAuth();
+      else if ('agrCancelAuth' in d) { const key = flowId; endFlow('Stopped waiting for ChatGPT sign-in.'); void cancelHostFlow(key); }
+      else if ('agrBrowser' in d && flowId) {
+        const key = flowId;
+        Promise.resolve().then(() => adapter.openProviderOAuthBrowser(key)).catch(() => {
+          if (!signal.aborted) notice.textContent = 'Could not open the sign-in page.';
+        });
+      } else if ('agrCheck' in d) void checkEnvironment();
+    });
+    listen(editorSlot, 'keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeEditor(true); }
+    });
+    listen(back, 'click', () => { const key = selected; selected = pendingRoom = filter = null; draw(); focusRow('room', key); });
+    listen(document, 'visibilitychange', draw);
+    let off;
+    const api = Object.freeze({
+      update,
+      destroy() {
+        if (signal.aborted) return;
+        controller.abort();
+        clearTimeout(timer);
+        void cancelHostFlow(flowId);
+        flowId = null;
+        off?.();
+        main.classList.remove('agr-group-open');
+        roster.remove(); thread.remove(); mounts.delete(root); activity.clear();
+      }
+    });
+    mounts.set(root, api);
+    update(options.getSnapshot?.() || {});
+    off = options.subscribe?.(update);
+    void checkEnvironment();
+    return api;
+  }
+  window.AthenaGroupChatRoster = Object.freeze({ mount, getBotConfig });
+
+  // The standalone shells publish an app accessor, but keep their store private.
+  // A host with a store can mount explicitly and pass subscribe instead.
+  function attachShell() {
+    const app = window.AthenaApp;
+    const root = document.getElementById('athena-codex');
+    if (!app?.getState || !root || mounts.has(root)) return;
+    const team = root.querySelector('#ac-sidebar-team');
+    const transcript = root.querySelector('#ac-pi-transcript');
+    const projects = root.querySelector('#ac-live-projects');
+    if (!root.querySelector('.ac-sidebar-content') || !root.querySelector('.ac-conversation-inner')) return;
+    function getSnapshot() {
+      const state = app.getState();
+      const view = state.workspace || state;
+      const sessions = view.sessions || [...root.querySelectorAll('[data-select-session]')].map(el => ({
+        id: el.dataset.selectSession, title: el.title || el.textContent, projectId: view.projectId
+      }));
+      const bots = view.bots || (state.engineKind === 'native-m1' && team
+        ? [...team.querySelectorAll('[data-art-bot]')].map(el => {
+          const key = el.dataset.artBot;
+          const profile = window.AthenaResearchTeam?.BUILTIN_BOTS?.find(bot => bot.id === key);
+          return { id: key, name: el.querySelector('strong')?.textContent || key, role: profile?.caption || 'Agent' };
+        }) : undefined);
+      // For the hosted shell use only rendered public messages from the bound
+      // transcript. The native projector already carries scoped timeline receipts.
+      const messages = view.messages || (bound(view) && transcript ? [...transcript.querySelectorAll('.ac-stream-message[data-role]')].map(el => ({
+        id: el.dataset.streamKey, role: el.dataset.role, speakerBotId: el.dataset.botId, text: el.querySelector('.ac-stream-text')?.textContent
+      })) : []);
+      return { ...view, sessions, bots, messages, models: state.piRuntime?.models || view.models };
+    }
+    mount(root, {
+      getSnapshot,
+      openRoom(key) {
+        if (app.openResearchSession) return app.openResearchSession(key);
+        const control = [...root.querySelectorAll('[data-select-session]')].find(el => el.dataset.selectSession === key);
+        if (!control || control.disabled) return false;
+        control.click();
+      },
+      subscribe(update) {
+        let frame;
+        const observer = new MutationObserver(() => {
+          if (frame != null) return;
+          frame = window.requestAnimationFrame(() => { frame = null; update(getSnapshot()); });
+        });
+        for (const host of [team, transcript, projects]) if (host) {
+          observer.observe(host, { childList: true, subtree: true, characterData: true });
+        }
+        // Session changes invalidate the old transcript before its next paint.
+        observer.observe(root, { attributes: true, attributeFilter: ['data-session-id','data-project-id'] });
+        return () => { observer.disconnect(); if (frame != null) window.cancelAnimationFrame(frame); };
+      }
+    });
+  }
+  window.addEventListener('athena:ready', attachShell, { once: true });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attachShell, { once: true });
+  else attachShell();
 })();
 
 ;
