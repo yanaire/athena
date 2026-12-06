@@ -810,30 +810,9 @@
       e.preventDefault(); e.stopPropagation(); close();
     }
   }, true);
-  function injectTopbarPills(target) {
-    if (!target || target.querySelector('.sv-topbar-pills')) return;
-    const toggleBtn = target.querySelector('#ac-panel-toggle');
-    const host = toggleBtn?.parentElement;
-    if (!host) return;
-    const group = el('div', null, 'sv-topbar-pills');
-    group.setAttribute('role', 'group');
-    group.setAttribute('aria-label', 'Side view panels');
-    for (const [id, label] of [['browser', 'Browser Use'], ['workflow', 'Workflow'], ['terminal', 'Terminal'], ['canvas', 'Canvas']]) {
-      const btn = el('button', label, 'sv-topbar-pill');
-      btn.type = 'button';
-      btn.dataset.svQuickTab = id;
-      btn.addEventListener('click', () => {
-        if (visible && active === id) close();
-        else open(id);
-      });
-      group.append(btn);
-    }
-    host.insertBefore(group, toggleBtn);
-  }
   function start() {
     const target = document.querySelector('#athena-codex');
     if (target && !drawer) mount(target);
-    injectTopbarPills(target);
     subscribeNative();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});

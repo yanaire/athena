@@ -13514,30 +13514,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       e.preventDefault(); e.stopPropagation(); close();
     }
   }, true);
-  function injectTopbarPills(target) {
-    if (!target || target.querySelector('.sv-topbar-pills')) return;
-    const toggleBtn = target.querySelector('#ac-panel-toggle');
-    const host = toggleBtn?.parentElement;
-    if (!host) return;
-    const group = el('div', null, 'sv-topbar-pills');
-    group.setAttribute('role', 'group');
-    group.setAttribute('aria-label', 'Side view panels');
-    for (const [id, label] of [['browser', 'Browser Use'], ['workflow', 'Workflow'], ['terminal', 'Terminal'], ['canvas', 'Canvas']]) {
-      const btn = el('button', label, 'sv-topbar-pill');
-      btn.type = 'button';
-      btn.dataset.svQuickTab = id;
-      btn.addEventListener('click', () => {
-        if (visible && active === id) close();
-        else open(id);
-      });
-      group.append(btn);
-    }
-    host.insertBefore(group, toggleBtn);
-  }
   function start() {
     const target = document.querySelector('#athena-codex');
     if (target && !drawer) mount(target);
-    injectTopbarPills(target);
     subscribeNative();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
@@ -13661,7 +13640,17 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     environment.append(setup);
     const connections = node('div', null, 'agr-connections');
     connections.append(oauth, authControls, environment);
-    roster.append(node('h2', 'Group chat · 단톡방'), roomsList, node('h3', 'Agent roster'), botsList, editorSlot, connections, notice);
+    const roomsHeading = node('h2', 'Group chat · 단톡방');
+    const roomsBlock = node('div', null, 'agr-rooms-block');
+    roomsBlock.append(roomsHeading, roomsList);
+    roomsBlock.hidden = true;
+    const settingsModels = root.querySelector('#ast-panel-models');
+    if (settingsModels) {
+      settingsModels.append(connections);
+      roster.append(roomsBlock, node('h3', 'Agent roster'), botsList, editorSlot, notice);
+    } else {
+      roster.append(roomsBlock, node('h3', 'Agent roster'), botsList, editorSlot, connections, notice);
+    }
     sidebar.prepend(roster);
 
     const thread = node('section', null, 'agr-thread');
@@ -13793,7 +13782,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           return el;
         }));
         if (!rooms.length) roomsList.append(node('p', 'No active research rooms.', 'agr-empty'));
+        roomsBlock.hidden = !rooms.length;
         if (focus?.dataset.agrRoom) focusRow('room', focus.dataset.agrRoom);
+      }
+      const lateSettingsModels = root.querySelector('#ast-panel-models');
+      if (lateSettingsModels && connections.parentElement !== lateSettingsModels) {
+        lateSettingsModels.append(connections);
       }
       const botKey = JSON.stringify([!!rooms.find(r => r.id === view.sessionId), botRows]);
       if (botSignature !== botKey) {
@@ -14005,9 +13999,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const refresh = button('Check installation', 'check', '');
     if (probe) environment.append(refresh);
     showEnvironment(null);
-    listen(roster, 'click', event => {
+    const handleClick = event => {
       const target = event.target.closest('button');
-      if (!target || target.disabled || !roster.contains(target)) return;
+      if (!target || target.disabled || (!roster.contains(target) && !connections.contains(target))) return;
+      if (event.currentTarget === roster && connections.contains(target)) return;
       const d = target.dataset;
       if (d.agrRoom) void chooseRoom(d.agrRoom);
       else if (d.agrBot && botById(d.agrBot)) { pendingRoom = null; selected = view.sessionId; filter = d.agrBot; draw(); revealThread(); }
@@ -14021,7 +14016,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           if (!signal.aborted) notice.textContent = 'Could not open the sign-in page.';
         });
       } else if ('agrCheck' in d) void checkEnvironment();
-    });
+    };
+    listen(roster, 'click', handleClick);
+    listen(connections, 'click', handleClick);
     listen(editorSlot, 'keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeEditor(true); }
     });
@@ -14038,7 +14035,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         flowId = null;
         off?.();
         main.classList.remove('agr-group-open');
-        roster.remove(); thread.remove(); mounts.delete(root); activity.clear();
+        roster.remove(); connections.remove(); thread.remove(); mounts.delete(root); activity.clear();
       }
     });
     mounts.set(root, api);

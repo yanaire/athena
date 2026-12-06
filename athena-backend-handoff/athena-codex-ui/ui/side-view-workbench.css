@@ -109,10 +109,3 @@
 @media (prefers-reduced-motion: reduce) {
   #athena-side-view { transition: none; }
 }
-
-.sv-topbar-pills { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; padding: 2px; border-radius: 8px; background: var(--surface-subtle, rgba(15, 23, 42, 0.04)); border: 1px solid var(--border-subtle, rgba(15, 23, 42, 0.08)); }
-.sv-topbar-pill { appearance: none; border: 0; background: transparent; color: var(--text-secondary, #475569); font: 500 12px/1.2 inherit; padding: 5px 9px; border-radius: 6px; cursor: pointer; transition: background 120ms ease, color 120ms ease; white-space: nowrap; }
-.sv-topbar-pill:hover { background: var(--surface-hover, rgba(15, 23, 42, 0.07)); color: var(--text-primary, #0f172a); }
-[data-theme="dark"] .sv-topbar-pills { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.1); }
-[data-theme="dark"] .sv-topbar-pill { color: #cbd5e1; }
-[data-theme="dark"] .sv-topbar-pill:hover { background: rgba(255, 255, 255, 0.1); color: #f8fafc; }

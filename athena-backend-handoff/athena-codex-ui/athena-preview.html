@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-InLsY9pvd6W9u2GlUFaYNqSVhWgiCmK1QUkkkTQaYgY=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-gu39QyLNxjinIwy/LBb6Wg/uKDGDuMQSQT83q/dAET0=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
 <title>Athena · Research workspace</title>
 <meta name="description" content="Athena research workspace with resizable panels, inline agent activity, tool execution, workflows, artifacts, model preferences, and project knowledge.">
 <script>
@@ -8151,13 +8151,6 @@ html[data-athena-theme="dark"], html[data-athena-theme="dark"] body { background
 @media (prefers-reduced-motion: reduce) {
   #athena-side-view { transition: none; }
 }
-
-.sv-topbar-pills { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; padding: 2px; border-radius: 8px; background: var(--surface-subtle, rgba(15, 23, 42, 0.04)); border: 1px solid var(--border-subtle, rgba(15, 23, 42, 0.08)); }
-.sv-topbar-pill { appearance: none; border: 0; background: transparent; color: var(--text-secondary, #475569); font: 500 12px/1.2 inherit; padding: 5px 9px; border-radius: 6px; cursor: pointer; transition: background 120ms ease, color 120ms ease; white-space: nowrap; }
-.sv-topbar-pill:hover { background: var(--surface-hover, rgba(15, 23, 42, 0.07)); color: var(--text-primary, #0f172a); }
-[data-theme="dark"] .sv-topbar-pills { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.1); }
-[data-theme="dark"] .sv-topbar-pill { color: #cbd5e1; }
-[data-theme="dark"] .sv-topbar-pill:hover { background: rgba(255, 255, 255, 0.1); color: #f8fafc; }
 
 .agr-roster, .agr-thread {
   color: var(--ac-text, CanvasText);
@@ -30402,30 +30395,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       e.preventDefault(); e.stopPropagation(); close();
     }
   }, true);
-  function injectTopbarPills(target) {
-    if (!target || target.querySelector('.sv-topbar-pills')) return;
-    const toggleBtn = target.querySelector('#ac-panel-toggle');
-    const host = toggleBtn?.parentElement;
-    if (!host) return;
-    const group = el('div', null, 'sv-topbar-pills');
-    group.setAttribute('role', 'group');
-    group.setAttribute('aria-label', 'Side view panels');
-    for (const [id, label] of [['browser', 'Browser Use'], ['workflow', 'Workflow'], ['terminal', 'Terminal'], ['canvas', 'Canvas']]) {
-      const btn = el('button', label, 'sv-topbar-pill');
-      btn.type = 'button';
-      btn.dataset.svQuickTab = id;
-      btn.addEventListener('click', () => {
-        if (visible && active === id) close();
-        else open(id);
-      });
-      group.append(btn);
-    }
-    host.insertBefore(group, toggleBtn);
-  }
   function start() {
     const target = document.querySelector('#athena-codex');
     if (target && !drawer) mount(target);
-    injectTopbarPills(target);
     subscribeNative();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
@@ -30549,7 +30521,17 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     environment.append(setup);
     const connections = node('div', null, 'agr-connections');
     connections.append(oauth, authControls, environment);
-    roster.append(node('h2', 'Group chat · 단톡방'), roomsList, node('h3', 'Agent roster'), botsList, editorSlot, connections, notice);
+    const roomsHeading = node('h2', 'Group chat · 단톡방');
+    const roomsBlock = node('div', null, 'agr-rooms-block');
+    roomsBlock.append(roomsHeading, roomsList);
+    roomsBlock.hidden = true;
+    const settingsModels = root.querySelector('#ast-panel-models');
+    if (settingsModels) {
+      settingsModels.append(connections);
+      roster.append(roomsBlock, node('h3', 'Agent roster'), botsList, editorSlot, notice);
+    } else {
+      roster.append(roomsBlock, node('h3', 'Agent roster'), botsList, editorSlot, connections, notice);
+    }
     sidebar.prepend(roster);
 
     const thread = node('section', null, 'agr-thread');
@@ -30681,7 +30663,12 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           return el;
         }));
         if (!rooms.length) roomsList.append(node('p', 'No active research rooms.', 'agr-empty'));
+        roomsBlock.hidden = !rooms.length;
         if (focus?.dataset.agrRoom) focusRow('room', focus.dataset.agrRoom);
+      }
+      const lateSettingsModels = root.querySelector('#ast-panel-models');
+      if (lateSettingsModels && connections.parentElement !== lateSettingsModels) {
+        lateSettingsModels.append(connections);
       }
       const botKey = JSON.stringify([!!rooms.find(r => r.id === view.sessionId), botRows]);
       if (botSignature !== botKey) {
@@ -30893,9 +30880,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const refresh = button('Check installation', 'check', '');
     if (probe) environment.append(refresh);
     showEnvironment(null);
-    listen(roster, 'click', event => {
+    const handleClick = event => {
       const target = event.target.closest('button');
-      if (!target || target.disabled || !roster.contains(target)) return;
+      if (!target || target.disabled || (!roster.contains(target) && !connections.contains(target))) return;
+      if (event.currentTarget === roster && connections.contains(target)) return;
       const d = target.dataset;
       if (d.agrRoom) void chooseRoom(d.agrRoom);
       else if (d.agrBot && botById(d.agrBot)) { pendingRoom = null; selected = view.sessionId; filter = d.agrBot; draw(); revealThread(); }
@@ -30909,7 +30897,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           if (!signal.aborted) notice.textContent = 'Could not open the sign-in page.';
         });
       } else if ('agrCheck' in d) void checkEnvironment();
-    });
+    };
+    listen(roster, 'click', handleClick);
+    listen(connections, 'click', handleClick);
     listen(editorSlot, 'keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeEditor(true); }
     });
@@ -30926,7 +30916,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         flowId = null;
         off?.();
         main.classList.remove('agr-group-open');
-        roster.remove(); thread.remove(); mounts.delete(root); activity.clear();
+        roster.remove(); connections.remove(); thread.remove(); mounts.delete(root); activity.clear();
       }
     });
     mounts.set(root, api);
