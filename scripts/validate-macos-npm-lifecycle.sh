@@ -94,7 +94,7 @@ launch_and_close() {
   done
   if ! [[ "$pid" =~ ^[0-9]+$ ]] || ! test -f "$workspace/athena-core.sqlite" || ! test -s "$work/catalog-request"; then
     local translocated_pid
-    translocated_pid="$(/bin/ps -axww -o pid=,comm= | awk '/^ *[0-9]+ +\/private\/var\/folders\/.*\/T\/AppTranslocation\/[^/]+\/d\/Athena\.app\/Contents\/MacOS\/athena-desktop$/ {print $1; exit}')"
+    translocated_pid="$(/bin/ps -axww -o pid=,comm= | awk '/\/T\/AppTranslocation\/[^\/]+\/d\/Athena\.app\/Contents\/MacOS\/athena-desktop$/ {print $1; exit}')"
     if [[ "$translocated_pid" =~ ^[0-9]+$ ]] && /usr/bin/codesign --display --verbose=2 "$bundle" 2>&1 | grep -q '^Signature=adhoc$' && /usr/bin/xattr -p com.apple.quarantine "$bundle" >/dev/null 2>&1; then
       echo "Observed expected macOS Gatekeeper AppTranslocation hold on unsigned ad-hoc quarantined bundle (PID $translocated_pid)."
       node --input-type=module - "$ATHENA_RELEASE_EVIDENCE/npm-lifecycle-blocked.json" "${phase:-launch}" "$digest" <<'JS'
