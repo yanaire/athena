@@ -147,6 +147,8 @@ commands.allow = [
   "native_browser_references",
   "native_browser_open",
   "native_browser_acquire_pdf",
+  "browser_use_status",
+  "browser_use_execute_action",
   "native_blob_import_stream",
   "native_blob_register_dataset",
   "native_blob_list",

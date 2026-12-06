@@ -371,6 +371,8 @@ fn main() -> Result<()> {
             native::browser::native_browser_open,
             native::browser::tabs::native_browser_control,
             native::browser::native_browser_acquire_pdf,
+            native::browser_use::browser_use_status,
+            native::browser_use::browser_use_execute_action,
             native::blobs::native_blob_import_stream,
             native::blobs::native_blob_register_dataset,
             native::blobs::native_blob_list,
