@@ -7,7 +7,9 @@ pub mod image;
 pub mod network;
 pub mod pi_archive;
 pub mod public_text;
+pub mod research_events;
 pub mod surface;
+pub mod v040;
 
 pub use image::ImagePart;
 

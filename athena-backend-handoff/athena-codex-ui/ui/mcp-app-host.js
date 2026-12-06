@@ -69,6 +69,7 @@
       'style-src ' + resources,
       'img-src ' + imgSrc,
       'connect-src ' + connect,
+      "navigate-to 'none'",
       "form-action 'none'",
       "base-uri 'none'",
       "frame-ancestors 'none'"

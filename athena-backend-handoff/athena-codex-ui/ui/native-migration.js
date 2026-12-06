@@ -36,7 +36,7 @@
   }
   const counts = values => fields(Object.entries(inventory).map(([key, label]) => [label, values?.[key]]), 'ast-about-details anp-grid');
 
-  function mount(slot, { noticeAnchor, invoke, mutate, failure, openFiles, openModels, onDismiss }) {
+  function mount(slot, { noticeAnchor, invoke, mutate, failure, openFiles, openModels, onDismiss, getDismissals, onSaveDismissal }) {
     let detection = null, detectError = '', detecting = false, dismissed = false, open = false;
     let plan = null, approved = false, rollbackId = null, busy = false, issue = '';
     let runs = [], selectedId = null, archive = null;
@@ -57,11 +57,13 @@
     notice.setAttribute('aria-label', 'Workspace migration available');
     const noticeText = node('div', 'Previous workspace found');
     noticeText.setAttribute('role', 'status');
-    const reviewButton = button('Review migration', openFiles, 'review', false);
+    const reviewButton = button('Review', openFiles, 'review', false);
+    reviewButton.setAttribute('aria-label','Review migration');
     reviewButton.setAttribute('aria-haspopup', 'dialog');
     notice.append(noticeText, actions(reviewButton, button('Dismiss', () => {
       dismissed = true;
       if (validHash(detection?.source_fingerprint)) {
+        onSaveDismissal?.(detection.source_fingerprint);
         try { localStorage.setItem(dismissalKey(detection.source_fingerprint), '1'); }
         catch (_) { /* Dismiss for this session when storage is unavailable. */ }
       }
@@ -310,6 +312,7 @@
         if (result.detected && validHash(result.source_fingerprint)) {
           try { dismissed = localStorage.getItem(dismissalKey(result.source_fingerprint)) === '1'; }
           catch (_) { /* Continue detection without a saved dismissal. */ }
+          dismissed ||= getDismissals?.().includes(result.source_fingerprint) === true;
           if (!dismissed) {
             const history = await invoke('migration_status', { offset: 0, limit: 1 }).catch(() => null);
             dismissed = Array.isArray(history?.runs) && history.runs.some(run =>
@@ -368,6 +371,7 @@
     render();
     return {
       detect,
+      restoreDismissal(hashes) { if (detection && hashes.includes(detection.source_fingerprint)) { dismissed = true; renderNotice(); } },
       show(next) {
         if (open === next) return;
         open = next;

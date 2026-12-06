@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "plugin_id": "rc-circuit-analyzer",
+  "version": "1.0.0",
+  "author": "Athena",
+  "license": "Apache-2.0",
+  "runtime_compatibility": "0.4.0",
+  "supported_platforms": [
+    "linux"
+  ],
+  "tools": [
+    {
+      "name": "analyze",
+      "description": "Compute a first-order RC low-pass frequency response and verify its half-power point.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "resistance_ohm": {
+            "type": "number",
+            "minimum": 1e-12,
+            "maximum": 1e+18
+          },
+          "capacitance_f": {
+            "type": "number",
+            "minimum": 1e-18,
+            "maximum": 1000000.0
+          },
+          "frequencies_hz": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1e+18
+            },
+            "minItems": 1,
+            "maxItems": 256
+          }
+        },
+        "required": [
+          "resistance_ohm",
+          "capacitance_f"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "cutoff_hz": {
+            "type": "number"
+          },
+          "time_constant_s": {
+            "type": "number"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "frequency_hz": {
+                  "type": "number"
+                },
+                "gain": {
+                  "type": "number"
+                },
+                "gain_db": {
+                  "type": "number"
+                },
+                "phase_deg": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "frequency_hz",
+                "gain",
+                "gain_db",
+                "phase_deg"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 256
+          },
+          "verification": {
+            "type": "object",
+            "properties": {
+              "half_power_error": {
+                "type": "number"
+              },
+              "cutoff_phase_error_deg": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "half_power_error",
+              "cutoff_phase_error_deg"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "cutoff_hz",
+          "time_constant_s",
+          "points",
+          "verification"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "required_permissions": [
+    {
+      "capabilityId": "tool.run",
+      "scope": "analyze",
+      "version": "1",
+      "readOnly": false
+    },
+    {
+      "capabilityId": "selection.send",
+      "scope": "results",
+      "version": "1",
+      "readOnly": true
+    }
+  ],
+  "network_requirements": null,
+  "surfaces": [
+    {
+      "id": "results",
+      "placement": "workspace",
+      "media_type": "text/html",
+      "entry": "surface.html",
+      "csp": {
+        "connect_domains": [],
+        "resource_domains": []
+      }
+    }
+  ],
+  "artifact_types": [
+    "application/json"
+  ],
+  "installation_requirements": {
+    "runtime": "python3",
+    "entry": "tool.py"
+  }
+}

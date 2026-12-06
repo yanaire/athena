@@ -44,6 +44,83 @@
     }
   ],
   "$defs": {
+    "AppearancePreferences": {
+      "type": "object",
+      "properties": {
+        "defaultSideView": {
+          "$ref": "#/$defs/AppearanceSideView"
+        },
+        "dismissedMigrationFingerprints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32
+        },
+        "reducedMotion": {
+          "type": "boolean"
+        },
+        "sendKey": {
+          "$ref": "#/$defs/AppearanceSendKey"
+        },
+        "sidebarCollapsed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "textSize": {
+          "$ref": "#/$defs/AppearanceTextSize"
+        },
+        "theme": {
+          "$ref": "#/$defs/AppearanceTheme"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "theme",
+        "textSize",
+        "reducedMotion",
+        "defaultSideView",
+        "sendKey"
+      ]
+    },
+    "AppearanceSendKey": {
+      "type": "string",
+      "enum": [
+        "enter",
+        "mod-enter"
+      ]
+    },
+    "AppearanceSideView": {
+      "type": "string",
+      "enum": [
+        "home",
+        "browser",
+        "files",
+        "workflow",
+        "artifacts",
+        "timeline",
+        "knowledge",
+        "research"
+      ]
+    },
+    "AppearanceTextSize": {
+      "type": "string",
+      "enum": [
+        "compact",
+        "default",
+        "large"
+      ]
+    },
+    "AppearanceTheme": {
+      "type": "string",
+      "enum": [
+        "light",
+        "dark",
+        "system"
+      ]
+    },
     "EngineKind": {
       "type": "string",
       "enum": [
@@ -115,7 +192,13 @@
     "NativeCapabilities": {
       "type": "object",
       "properties": {
+        "appearancePreferences": {
+          "type": "boolean"
+        },
         "attachmentImport": {
+          "type": "boolean"
+        },
+        "autonomousStudy": {
           "type": "boolean"
         },
         "bot_direct": {
@@ -125,6 +208,9 @@
           "type": "boolean"
         },
         "cancellation": {
+          "type": "boolean"
+        },
+        "chatMcp": {
           "type": "boolean"
         },
         "citationVerification": {
@@ -181,6 +267,9 @@
         "pdfPreview": {
           "type": "boolean"
         },
+        "pluginExecution": {
+          "type": "boolean"
+        },
         "projects": {
           "type": "boolean"
         },
@@ -219,12 +308,19 @@
         },
         "team_mode": {
           "type": "boolean"
+        },
+        "workspaceShell": {
+          "type": "boolean"
         }
       },
       "required": [
+        "workspaceShell",
+        "appearancePreferences",
+        "pluginExecution",
         "scopedRouting",
         "engineeringRuns",
         "attachmentImport",
+        "autonomousStudy",
         "emgAnalysis",
         "numericMission",
         "paperWriting",
@@ -241,6 +337,7 @@
         "streaming",
         "replay",
         "cancellation",
+        "chatMcp",
         "descriptiveStats",
         "scheduledReminders",
         "reminderManagement",
@@ -387,6 +484,12 @@
     "Project": {
       "type": "object",
       "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },
@@ -412,9 +515,16 @@
       "required": [
         "id",
         "name",
+        "description",
         "model",
         "modelTools",
         "reasoningLevel"
+      ]
+    },
+    "ProjectTemplate": {
+      "type": "string",
+      "enum": [
+        "research"
       ]
     },
     "ProviderAdapterView": {
@@ -776,6 +886,9 @@
         "engineKind": {
           "$ref": "#/$defs/EngineKind"
         },
+        "managedStoragePath": {
+          "type": "string"
+        },
         "projects": {
           "type": "array",
           "items": {
@@ -808,6 +921,7 @@
         "providerId",
         "activeProviderProfileId",
         "engineKind",
+        "managedStoragePath",
         "capabilities",
         "projects",
         "sessions",

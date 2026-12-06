@@ -4,7 +4,7 @@ import test from 'node:test';
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const json = path => JSON.parse(read(path));
-const releaseVersion = '0.3.0';
+const releaseVersion = json('src-tauri/tauri.conf.json').version;
 const lockfiles = ['Cargo.lock', 'src-tauri/Cargo.lock', 'sandbox/Cargo.lock'];
 const registry = 'registry+https://github.com/rust-lang/crates.io-index';
 const parseLock = path => new Map(read(path).split(/^\[\[package\]\]\s*$/m).slice(1).flatMap(block => {
@@ -81,7 +81,7 @@ for (const [target, expectedCrates] of [['aarch64-apple-darwin', 403], ['x86_64-
     assert.equal(rust.length, expectedCrates);
     assert.equal(registryPurls.size, expectedCrates);
     assert.equal(Number(metadata['athena:registry-component-count']), expectedCrates);
-    for (const purl of ['pkg:cargo/tauri@2.12.7', 'pkg:cargo/wasmtime@51.0.0',
+    for (const purl of ['pkg:cargo/tauri@2.12.7', 'pkg:cargo/wasmtime@51.0.1',
       'pkg:cargo/rusqlite@0.43.0', 'pkg:cargo/libsqlite3-sys@0.40.0', 'pkg:cargo/chrono@0.4.45']) {
       assert.ok(registryPurls.has(purl), purl);
     }
@@ -91,7 +91,7 @@ for (const [target, expectedCrates] of [['aarch64-apple-darwin', 403], ['x86_64-
     for (const [name, version, expression] of [
       ['athena-desktop', releaseVersion, 'Apache-2.0'],
       ['athena-sandbox', '0.0.1', 'Apache-2.0'],
-      ['wasmtime', '51.0.0', 'Apache-2.0 WITH LLVM-exception'],
+      ['wasmtime', '51.0.1', 'Apache-2.0 WITH LLVM-exception'],
       ['CPython WASI', '3.15.2', 'PSF-2.0 AND Python-2.0'],
       ['QuickJS-ng WASI', '0.18.0', 'MIT'],
       ['pdfjs-dist', '6.5.438', 'Apache-2.0'],

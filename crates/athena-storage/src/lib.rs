@@ -17,9 +17,11 @@ pub mod migration;
 pub mod nifti_brick;
 pub mod nifti_mip;
 pub mod nifti_mpr;
+pub mod notebook_input;
 pub mod providers;
 pub mod publication;
 pub mod reminder;
+pub mod research_bundle;
 pub mod signal_tile;
 
 pub use blob_store::{BlobRef, ScientificBlobStore, StoreQuota};
@@ -33,7 +35,6 @@ use rusqlite::{
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -49,7 +50,14 @@ pub struct Store {
 struct State {
     db: Connection,
     // Keeping these handles open owns the kernel locks even between transactions.
-    leases: HashMap<String, (String, File)>,
+    leases: HashMap<String, (String, files::Lease)>,
+}
+
+enum RunStart<'a> {
+    User(&'a str),
+    Bot(&'a str, bots::Admission<'a>),
+    Tool(&'a str),
+    StudyResume,
 }
 
 fn sql_error(_: rusqlite::Error) -> EngineError {
@@ -120,7 +128,17 @@ impl Store {
     }
 
     pub fn begin_run(&self, session: &str, run: &str, user: &str) -> Result<Event> {
-        self.begin_run_internal(session, run, user, None)
+        self.begin_run_internal(session, run, RunStart::User(user))
+    }
+
+    /// Own a regular run lease without inserting a synthetic conversation message.
+    pub fn begin_tool_run(&self, session: &str, run: &str, tool: &str) -> Result<Event> {
+        self.begin_run_internal(session, run, RunStart::Tool(tool))
+    }
+
+    /// Resume a study without inserting another conversation message.
+    pub fn begin_study_resume(&self, session: &str, run: &str) -> Result<Event> {
+        self.begin_run_internal(session, run, RunStart::StudyResume)
     }
 
     pub fn begin_bot_run(
@@ -131,16 +149,14 @@ impl Store {
         task: &str,
         user: &str,
     ) -> Result<Event> {
-        self.begin_run_internal(session, run, user, Some(bots::Admission { project, task }))
+        self.begin_run_internal(
+            session,
+            run,
+            RunStart::Bot(user, bots::Admission { project, task }),
+        )
     }
 
-    fn begin_run_internal(
-        &self,
-        session: &str,
-        run: &str,
-        user: &str,
-        admission: Option<bots::Admission<'_>>,
-    ) -> Result<Event> {
+    fn begin_run_internal(&self, session: &str, run: &str, start: RunStart<'_>) -> Result<Event> {
         if [session, run]
             .iter()
             .any(|id| id.is_empty() || id.len() > 256 || id.chars().any(char::is_control))
@@ -191,12 +207,21 @@ impl Store {
             params![run, session],
         )
         .map_err(sql_error)?;
-        if let Some(admission) = admission {
-            bots::admit(&tx, session, run, user, admission)?;
-        }
-        let msg = Message::text(Role::User, user);
-        append_messages(&tx, run, std::slice::from_ref(&msg))?;
-        let event = append_event(&tx, session, run, "run.started", &json!({"message":msg}))?;
+        let payload = match start {
+            RunStart::User(user) | RunStart::Bot(user, _) => {
+                if let RunStart::Bot(_, admission) = start {
+                    bots::admit(&tx, session, run, user, admission)?;
+                }
+                let message = Message::text(Role::User, user);
+                append_messages(&tx, run, std::slice::from_ref(&message))?;
+                json!({"message":message})
+            }
+            RunStart::Tool(tool) => json!({"source":"direct","tool":tool}),
+            RunStart::StudyResume => {
+                json!({"continuation":true,"label":"Resume autonomous research"})
+            }
+        };
+        let event = append_event(&tx, session, run, "run.started", &payload)?;
         tx.commit().map_err(sql_error)?;
         state
             .leases
@@ -282,7 +307,7 @@ impl Store {
                 "Run lifecycle events require a lifecycle transition.",
             ));
         }
-        self.persist(session, run, messages, kind, payload, false)
+        self.persist(session, run, messages, kind, payload, |_| Ok(None))
     }
 
     pub fn complete(
@@ -292,7 +317,9 @@ impl Store {
         messages: &[Message],
         payload: &Value,
     ) -> Result<Event> {
-        self.persist(session, run, messages, "run.completed", payload, true)
+        self.persist(session, run, messages, "run.completed", payload, |_| {
+            Ok(None)
+        })
     }
 
     pub fn finish(&self, session: &str, run: &str, kind: &str, payload: &Value) -> Result<Event> {
@@ -302,7 +329,7 @@ impl Store {
                 "Expected a failure or cancellation event.",
             ));
         }
-        self.persist(session, run, &[], kind, payload, true)
+        self.persist(session, run, &[], kind, payload, |_| Ok(None))
     }
 
     fn persist(
@@ -312,8 +339,9 @@ impl Store {
         messages: &[Message],
         kind: &str,
         payload: &Value,
-        terminal: bool,
+        prepare_payload: impl FnOnce(&Transaction<'_>) -> Result<Option<Value>>,
     ) -> Result<Event> {
+        let terminal = matches!(kind, "run.completed" | "run.failed" | "run.cancelled");
         let mut state = self.state()?;
         if !state
             .leases
@@ -342,8 +370,15 @@ impl Store {
                 "The session run has closed.",
             ));
         }
+        let prepared = prepare_payload(&tx)?;
         append_messages(&tx, run, messages)?;
-        let event = append_event(&tx, session, run, kind, payload)?;
+        let event = append_event(
+            &tx,
+            session,
+            run,
+            kind,
+            prepared.as_ref().unwrap_or(payload),
+        )?;
         if terminal {
             tx.execute("UPDATE runs SET state=?2 WHERE run=?1", params![run, kind])
                 .map_err(sql_error)?;

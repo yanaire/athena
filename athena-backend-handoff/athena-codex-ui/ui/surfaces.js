@@ -78,13 +78,13 @@
 
     function browserHTML() {
       const native = runtimeMode && webAddressOpener;
-      const action = native ? 'Open in system browser' : 'Open in a new tab';
-      const scope = researchBrowser ? 'Open a public DOI, PubMed, PMC, or arXiv reference. Read and download articles in your system browser.' : native ? 'Opens HTTP and HTTPS links in your system browser.' : 'Opens HTTP and HTTPS links in a new tab when available. You can also copy the address.';
+      const action = researchBrowser ? 'Open in Athena Browser' : native ? 'Open in system browser' : 'Open in a new tab';
+      const scope = researchBrowser ? 'Open a web address or DOI in Athena Browser.' : native ? 'Opens HTTP and HTTPS links in your system browser.' : 'Opens HTTP and HTTPS links in a new tab when available. You can also copy the address.';
       const preview = researchBrowser ? '<p class="acs-browser-note" data-acs-browser-status role="status"></p><div data-acs-references></div>' : runtimeMode
         ? '<div class="acs-empty-state">' + icon('globe') + '<h3>Browser automation is not connected</h3><p>Athena cannot read pages, control tabs, or perform browser actions from this panel. Opening a link does not give it to an agent.</p></div>'
         : '<div class="acs-document-preview"><div class="acs-document-kicker">Project document · sample</div><h2>RC low-pass filter</h2><p>Review the circuit conditions and notes beside your conversation.</p><div class="acs-formula">f<sub>c</sub> = 1 / (2πRC)</div><dl class="acs-properties"><div><dt>Resistance R</dt><dd>1 kΩ</dd></div><div><dt>Capacitance C</dt><dd>100 nF</dd></div><div><dt>Theoretical cutoff</dt><dd>Approx. 1.5915 kHz</dd></div></dl><h3>What to check</h3><ul><li>Error between theory and calculated results</li><li>Response changes within component tolerances</li><li>Additional conditions for physical measurements</li></ul><button type="button" class="acs-text-button cursor-interaction" data-acs-research="results">View linked research results' + icon('arrow-up-right') + '</button></div>';
       const copyAddress = researchBrowser ? '' : '<button type="button" class="acs-icon-button cursor-interaction" data-acs-action="copy-address" aria-label="Copy web address" title="Copy web address"' + (!state.address.trim() ? ' disabled' : '') + '>' + icon('copy') + '</button>';
-      const inputText = researchBrowser ? 'DOI or public reference URL' : 'Web address to open or copy';
+      const inputText = researchBrowser ? 'Web address or DOI' : 'Web address to open or copy';
       return header('browser') + '<div class="acs-scroll"><form class="acs-address-bar" data-acs-address-form><label class="acs-address-label">' + icon('globe') + '<input type="text" inputmode="url" autocomplete="' + (researchBrowser ? 'off' : 'url') + '" data-acs-address aria-label="' + inputText + '" aria-describedby="acs-browser-scope" placeholder="' + (researchBrowser ? inputText : 'Enter a web address') + '" value="' + esc(state.address) + '"></label><button type="submit" class="acs-icon-button cursor-interaction" aria-label="' + action + '" title="' + action + '">' + icon('arrow-up-right') + '</button>' + copyAddress + '</form><p class="acs-browser-note" id="acs-browser-scope">' + scope + '</p>' + preview + '</div>';
     }
 
@@ -105,18 +105,18 @@
 
     function deviceHTML() {
       const apps = [
-        { name: 'FreeCAD', status: 'PR #29/#30 pending', note: 'Headless CAD job & GUI takeover fallback' },
+        { name: 'FreeCAD', status: 'Local installation required', note: 'Approved parametric model generation in Engineering' },
         { name: 'SPICE / ngspice', status: 'Built-in RC worker', note: 'Circuit simulation via approved MCP worker' },
         { name: 'Python / WASI', status: 'Sandboxed analysis', note: 'Offline statistical execution worker' },
         { name: 'MATLAB', status: 'Permission required', note: 'App-scoped desktop control (PR #28 / M6)' },
         { name: 'Jupyter', status: 'Backend pending', note: 'Notebook kernel & plot inspection' },
-        { name: 'Browser Automation', status: 'Web links only', note: 'System URL launch only; agent browsing not active' }
+        { name: 'Browser Automation', status: 'Athena Browser', note: 'Isolated tabs, approved navigation and selected page titles' }
       ];
       return header('device') + '<div class="acs-scroll acs-device-pane">'
         + '<div class="acs-empty-state acs-device-empty"><span class="acs-device-icon">' + icon('monitor') + '</span><h2>No devices connected</h2><p>Device connection is not implemented. Athena cannot pair a computer or lab server, control its desktop, or access its folders from this panel.</p><span class="acs-status-label"><span class="acs-neutral-dot"></span>Connection unavailable</span></div>'
         + '<section class="acs-cu-section" aria-label="Computer Use and engineering applications">'
-        + '<div class="acs-cu-head"><h3>Computer Use &amp; Engineering Apps</h3><span class="acs-cu-pill">OS permission not granted</span></div>'
-        + '<p class="acs-cu-note">No live screen capture is active. Desktop automation, window capture, and user takeover activate only when a desktop-control host is connected and OS permission is explicitly granted.</p>'
+        + '<div class="acs-cu-head"><h3>Computer Use &amp; Engineering Apps</h3><span class="acs-cu-pill">Physical input unavailable</span></div>'
+        + '<p class="acs-cu-note">No live screen capture is active. Physical input is disabled in this build. The registered research tools remain available through their own approvals.</p>'
         + '<div class="acs-cu-controls" role="group" aria-label="Computer Use controls">'
         + '<button type="button" class="acs-cu-btn" disabled title="Requires connected desktop-control host (PR #28 / M6)">Request permission</button>'
         + '<button type="button" class="acs-cu-btn" disabled title="No active Computer Use session">User takeover</button>'

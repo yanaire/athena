@@ -1,11 +1,13 @@
 //! Rust adapters for the provider-neutral Athena conversation protocol.
 
+#![forbid(unsafe_code)]
 mod anthropic;
 mod attached_images;
 mod configured;
 mod event_stream;
 mod gemini;
 mod image;
+pub mod local_runtime;
 mod mistral;
 pub mod network;
 mod ollama;

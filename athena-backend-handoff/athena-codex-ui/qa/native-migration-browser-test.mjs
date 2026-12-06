@@ -48,13 +48,14 @@ const receipt = { migration_id: 'migration-1', source_dir_label: sourceLabel, so
 const archive = Array.from({ length: 26 }, (_, index) => ({ seq: index + 1, category: 'workflow', source_id: `archive-${index + 1}`,
   reason: 'Preserved for reference', redacted_body: `Redacted record ${index + 1} <button>literal</button>`, source_sha256: 'd'.repeat(64) }));
 
-async function launch(handle) {
+async function launch(handle, bootstrap = snapshot) {
   const page = await browser.newPage({ viewport: { width: 1160, height: 850 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(6500);
   const commands = [], failures = [];
   page.on('pageerror', error => failures.push(error.message));
   await page.exposeFunction('testNativeCommand', (command, args) => {
     commands.push([command, args]);
-    if (command === 'native_bootstrap') return snapshot;
+    if (command === 'native_bootstrap') return bootstrap;
     if (command === 'native_list_models') return [];
     if (command === 'native_replay') {
       assert.equal(args.projectId, importedSelection.selectedProjectId);
@@ -70,32 +71,41 @@ async function launch(handle) {
     };
   });
   await page.goto(entry);
-  await page.getByText('Create your first project.', { exact: true }).waitFor();
+  await page.getByRole('heading', {name:'What are we researching?', exact:true}).waitFor();
   return { page, commands, failures };
 }
 
 async function openFiles(page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('tab', { name: 'Files & history', exact: true }).click();
+  await page.getByRole('tab', { name: 'Files & Storage', exact: true }).click();
 }
 
 try {
+  let finishBootstrap;
+  const pendingBootstrap = new Promise(resolve => { finishBootstrap = resolve; });
   let finishDetection;
   const pendingDetection = new Promise(resolve => { finishDetection = resolve; });
+  let detectionResolved = false;
   const fresh = await launch((command, args) => {
     if (command === 'native_migration_detect') {
       assert.deepEqual(args, {});
-      return pendingDetection;
+      return pendingDetection.then(value => { detectionResolved = true; return value; });
     }
     assert.equal(command, 'native_migration_status');
     assert.deepEqual(args, { offset: 0, limit: 25 });
     return { runs: [], reauth_required: [], reapproval_required: [], legacy_archive_count: 0, legacy_archive: null };
-  });
+  }, pendingBootstrap);
   assert.equal(await fresh.page.locator('#anm-notice').isVisible(), false);
   assert.equal(await fresh.page.getByRole('dialog').count(), 0);
-  assert.equal(await fresh.page.getByRole('button', { name: 'Add project' }).isEnabled(), true);
+  const addProject = fresh.page.getByRole('button', { name: 'Add project' });
+  assert.equal(await addProject.isEnabled(), false);
+  finishBootstrap(snapshot);
+  await addProject.locator(':scope:enabled').waitFor({state:'visible'});
+  assert.equal(detectionResolved, false);
   await openFiles(fresh.page);
   await fresh.page.getByText('Checking for a previous workspace…', { exact: true }).waitFor();
+  assert.ok(fresh.commands.some(([command]) => command === 'native_migration_detect'));
+  assert.equal(detectionResolved, false);
   finishDetection({ detected: false, source_dir: sourceDir, source_dir_label: sourceLabel });
   await fresh.page.getByText('No legacy workspace detected.', { exact: true }).waitFor();
   await fresh.page.keyboard.press('Escape');
@@ -144,7 +154,7 @@ try {
   const assistant = page.getByRole('region', { name: 'Workspace migration', exact: true });
   await notice.waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
-  assert.equal(await page.getByRole('button', { name: 'Add project' }).isEnabled(), true);
+  await page.getByRole('button', { name: 'Add project' }).locator(':scope:enabled').waitFor({state:'visible'});
   const review = notice.getByRole('button', { name: 'Review migration' });
   await review.focus();
   await page.keyboard.press('Enter');
@@ -154,7 +164,7 @@ try {
   assert.equal(await review.evaluate(el => document.activeElement === el), true);
   await notice.getByRole('button', { name: 'Dismiss' }).click();
   assert.equal(await notice.isVisible(), false);
-  assert.equal(await page.locator('#ac-command-palette-trigger').evaluate(el => document.activeElement === el), true);
+  assert.equal(await page.locator('#ac-prompt-input').evaluate(el => document.activeElement === el), true);
   await openFiles(page);
 
   const operations = () => previous.commands.filter(([command]) => ['native_migration_execute', 'native_migration_rollback'].includes(command));
@@ -176,8 +186,8 @@ try {
   await page.keyboard.press('Space');
   assert.equal(await start.isEnabled(), true);
   await inventory.getByRole('button', { name: 'Open Models & connections' }).click();
-  assert.equal(await page.getByRole('tab', { name: 'Models & connections' }).getAttribute('aria-selected'), 'true');
-  await page.getByRole('tab', { name: 'Files & history' }).click();
+  assert.equal(await page.getByRole('tab', { name: 'Models & Providers' }).getAttribute('aria-selected'), 'true');
+  await page.getByRole('tab', { name: 'Files & Storage' }).click();
   await inventory.getByText(plan.plan_sha256, { exact: true }).waitFor();
   assert.equal(await consent.isChecked(), false);
   assert.equal(await start.isDisabled(), true);

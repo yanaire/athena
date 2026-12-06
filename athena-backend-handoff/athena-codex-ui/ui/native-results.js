@@ -11,7 +11,7 @@
   const citationStatuses = new Map([['metadata_match', 'Metadata match'], ['partial_metadata_match', 'Partial metadata match'],
     ['metadata_difference', 'Metadata differences'], ['not_found_at_crossref', 'DOI not found at Crossref']]);
   const citationStatus = key => citationStatuses.get(key);
-  function mount(host, { invoke, invokeBlob, sendToBot, failure, onBrowse, onMeasurements, onCommitted, onEntriesLoaded, onOpenSurfaceTab, onAskBot, onRerun, onEngineeringSubmit, surfaceStore, getContext = () => ({}) }) {
+  function mount(host, { invoke, invokeBlob, sendToBot, failure, onBrowse, onMeasurements, onCommitted, onEntriesLoaded, onOpenSurfaceTab, onAskBot, onRerun, onEngineeringSubmit, surfaceStore, onDatasetRegistered, getContext = () => ({}) }) {
     const container = document.createElement('div');
     container.className = 'art-inspector-scroll ac-native-publications';
     let active = false, state = null;
@@ -123,9 +123,9 @@
 
       // A raw recording has no channel order or clock in its bytes. Collect them
       // once for the edition. Older untyped entries can also be opened explicitly.
-      function configure(blob, existing) {
+      function configure(blob, existing, fileName, addUnit = false) {
         const fields = element('fieldset', null, 'ac-native-dataset-fields');
-        fields.append(element('legend', existing ? 'Open ' + existing.dataset_id : 'Register dataset'));
+        fields.append(element('legend', addUnit ? 'Add unit to a new edition' : existing ? 'Open ' + existing.dataset_id : 'Register dataset'));
         function field(label, input) {
           const wrapper = element('label', label);
           wrapper.append(input);
@@ -143,19 +143,27 @@
           const option = element('option', label);
           option.value = value;
           format.append(option);
-          if (value === (detectedFormat(blob) || '')) option.selected = true;
+          if (value === (existing?.format?.modality || detectedFormat(blob) || '')) option.selected = true;
         }
         field('File format', format);
-        const rate = element('input'), channels = element('input');
+        const rate = element('input'), channels = element('input'), unit = element('input');
+        unit.maxLength = 32;
+        unit.placeholder = 'µV';
+        if (addUnit) {
+          rate.value = existing.format.samplingHz;
+          channels.value = existing.format.channels.join(', ');
+          format.disabled = rate.disabled = channels.disabled = true;
+        }
         rate.type = 'number'; rate.min = '0'; rate.step = 'any';
         const rateLabel = field('Sampling rate (Hz)', rate);
         const channelsLabel = field('Channel names in file order (comma separated)', channels);
+        const unitLabel = field('Signal unit', unit);
         function showSignalFields() {
-          rateLabel.hidden = channelsLabel.hidden = !['EMG', 'ECG', 'EEG', 'EDA'].includes(format.value);
+          unitLabel.hidden = rateLabel.hidden = channelsLabel.hidden = !['EMG', 'ECG', 'EEG', 'EDA'].includes(format.value);
         }
         format.onchange = showSignalFields;
         showSignalFields();
-        const confirm = control(existing ? 'Open dataset' : 'Register and open', 'confirm-dataset', async () => {
+        const confirm = control(addUnit ? 'Register new edition' : existing ? 'Open dataset' : 'Register and open', 'confirm-dataset', async () => {
           if (!current() || !editor.contains(fields) || fields.disabled) return;
           fields.disabled = true;
           status.textContent = '';
@@ -164,13 +172,16 @@
             if (!/^[A-Za-z0-9_-]{1,128}$/.test(datasetId)) throw new Error('Enter a dataset ID using letters, digits, - or _.');
             if (!format.value) throw new Error('Choose the dataset format.');
             const descriptor = rateLabel.hidden ? { kind: format.value } : { kind: 'signal', modality: format.value,
-              samplingHz: Number(rate.value), channels: channels.value.split(',').map(c => c.trim()) };
+              samplingHz: Number(rate.value), channels: channels.value.split(',').map(c => c.trim()),
+              ...(unit.value.trim() && {unit:unit.value.trim()}), ...(fileName && {fileName}) };
+            if (addUnit && !descriptor.unit) throw new Error('Enter the unit recorded in the file.');
             let ref = artifact(existing || { dataset_id: datasetId, version: 1, blob }, descriptor);
-            if (!existing) {
+            if (!existing || addUnit) {
               const entry = await invokeBlob('native_blob_register_dataset', { projectId, datasetId, sha256: blob.sha256, format: descriptor });
               if (!current() || !editor.contains(fields)) return;
               ref = artifact(entry, entry.format);
               if (ref.artifactId !== datasetId || ref.sha256 !== blob.sha256) throw new Error('Invalid registered dataset.');
+              onDatasetRegistered?.(entry);
               void refresh();
             }
             editor.replaceChildren();
@@ -183,7 +194,7 @@
         });
         fields.append(confirm, control('Cancel', 'cancel-dataset', () => { editor.replaceChildren(); status.textContent = ''; }));
         editor.replaceChildren(fields);
-        (existing ? format : name).focus();
+        (addUnit ? unit : existing ? format : name).focus();
       }
 
       async function refresh() {
@@ -207,6 +218,11 @@
               status.textContent = '';
               if (ref) openDataset(ref); else configure(blob, entry);
             }), element('span', ' · ' + (format?.modality || format?.kind || blob.media_type) + ' · ' + blob.size_bytes + ' bytes', 'art-mini-meta'));
+            if (format?.kind === 'signal' && !format.unit) {
+              item.append(control('Add signal unit…', 'signal-unit:' + title, () => {
+                if (current()) configure(blob, entry, format.fileName, true);
+              }));
+            }
             return item;
           });
           rows.replaceChildren(...items);
@@ -225,7 +241,7 @@
           const blob = await invokeBlob('native_blob_import_stream', { projectId, operationId: crypto.randomUUID() });
           if (!current()) return;
           status.textContent = '';
-          if (blob != null) configure(C.createBlobRef(blob, projectId));
+          if (blob != null) configure(C.createBlobRef(blob, projectId), null, blob.fileName);
         } catch (error) {
           if (current()) status.textContent = failure(error);
         } finally {

@@ -3,12 +3,16 @@
 
 mod analysis;
 pub mod code_mode;
-mod csv;
+pub mod compute;
+pub mod csv;
 mod engineering;
+pub mod engineering_rc;
+pub mod engineering_v2;
 pub mod freecad;
 pub mod http_mcp;
 mod matlab;
 pub mod mcp;
+pub mod notebook;
 pub mod plugins;
 
 pub use analysis::{run_analysis, AnalysisJob, AnalysisResult, Edition, Language};

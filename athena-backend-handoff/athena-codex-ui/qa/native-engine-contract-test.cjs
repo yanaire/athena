@@ -72,6 +72,20 @@ function makeEvent(seq, kind, payload = {}, overrides = {}) {
   };
 }
 
+test('a resumed native study records a new run without another user message', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const projector = win.AthenaEngineAdapter.createNativeV1Projector({sessionId:'sess-m1-001'});
+  assert.equal(projector.apply(makeEvent(1, 'run.started', {message:'Study sensor drift.'})).applied, true);
+  assert.equal(projector.apply(makeEvent(2, 'run.completed', {summary:'Paused.'})).applied, true);
+  const continued = {run_id:'resumed-study', task_id:'resumed-study'};
+  assert.equal(projector.apply(makeEvent(3, 'run.started', {
+    continuation:true, label:'Resume autonomous research'
+  }, continued)).applied, true);
+  assert.equal(projector.getState().run.id, 'resumed-study');
+  assert.deepEqual(Array.from(projector.getState().messages.filter(message => message.role === 'user'), m => m.text), ['Study sensor drift.']);
+});
+
 test('Native Engine M1 projector streams single-agent text deltas and keeps missing usage null', () => {
   const win = createWindow();
   loadScript(win, 'ui/engine-adapter.js');
@@ -95,6 +109,9 @@ test('Native Engine M1 projector streams single-agent text deltas and keeps miss
   assert.equal(state.messages[1].speakerBotId, 'chief');
   assert.equal(state.messages[1].partial, true);
   assert.equal(state.messages[1].text, 'Cutoff frequency ');
+  assert.equal(state.timeline[1].kind, 'message');
+  assert.equal(state.timeline[1].status, 'streaming');
+  assert.equal(state.timeline[1].timestamp, null);
   assert.equal(state.run.usage.inputTokens, null);
   assert.equal(state.run.usage.outputTokens, null);
 
@@ -115,6 +132,10 @@ test('Native Engine M1 projector streams single-agent text deltas and keeps miss
   assert.equal(state.tasks[0].id, 'run-m1-001');
   assert.equal(state.tasks[0].botId, 'chief');
   assert.equal(state.artifacts.length, 0);
+  assert.equal(state.tasks[0].model, 'gpt-5-mini');
+  assert.deepEqual(Array.from(state.timeline, entry => [entry.seq, entry.kind, entry.status]), [
+    [1, 'message', 'complete'], [3, 'message', 'complete'], [6, 'task-completion', 'succeeded']
+  ]);
 });
 
 test('Native Engine M1 projector correlates tool receipts by (run_id, round, id) without fabricating artifacts', () => {
@@ -184,6 +205,9 @@ test('Native Engine M1 projector preserves partial text and tool traces on faile
     assert.equal(state.run.botStatus, terminal.expectedBot);
     assert.equal(state.messages[1].text, 'Partial output before stop.');
     assert.equal(state.messages[1].partial, true);
+    assert.equal(state.timeline.find(entry => entry.message?.role === 'assistant').status, 'partial');
+    assert.equal(state.timeline.at(-1).kind, terminal.expectedStatus === 'failed' ? 'error' : 'task-completion');
+    assert.equal(state.timeline.at(-1).status, terminal.expectedStatus);
     assert.equal(state.tools[0].status, 'failed');
     assert.equal(state.tools[0].errorCode, 'invalid_input');
   }
@@ -331,6 +355,25 @@ test('Native Team attributes exact child receipts and keeps missing outcomes unk
   assert.equal(state.tools[0].members[1].state, 'unreported');
   assert.equal(state.tools[0].members[1].text, null);
   assert.equal(state.artifacts.length, 0);
+  assert.deepEqual(Array.from(state.tasks.slice(1), task => [task.id, task.parentTaskId, task.workerRunId, task.status, task.dependencies.length]), [
+    ['child-task-0', 'run-m1-001', 'child-run-0', 'succeeded', 0],
+    ['child-task-1', 'run-m1-001', 'child-run-1', 'unreported', 0]
+  ]);
+  assert.deepEqual(Array.from(state.timeline, entry => [entry.seq, entry.kind, entry.status]), [
+    [1, 'message', 'complete'],
+    [3, 'tool-invocation', 'running'],
+    [3, 'agent-delegation', 'delegated'],
+    [3, 'agent-delegation', 'delegated'],
+    [4, 'tool-result', 'succeeded'],
+    [4, 'agent-status', 'succeeded'],
+    [4, 'message', 'complete'],
+    [5, 'agent-status', 'unreported'],
+    [5, 'task-completion', 'interrupted']
+  ]);
+  const result = state.timeline.find(entry => entry.message?.role === 'assistant');
+  assert.equal(result.botId, 'worker-a');
+  assert.equal(result.workerRunId, 'child-run-0');
+  assert.equal(result.message.text, 'Public result.');
 });
 
 test('Native streamed Markdown renders unfinished math and excludes external media', () => {
@@ -415,7 +458,7 @@ test('AthenaResearchTeam gates modes, tools, specialist attribution, and Direct 
   assert.equal(root.dataset.engineKind, 'native-m1');
   assert.equal(root.querySelector('#ac-mode-switcher').hidden, true);
   assert.equal(root.querySelectorAll('#ac-sidebar-team [data-art-bot]').length, 1);
-  assert.match(root.querySelector('#ac-inspector-tools-slot').textContent, /Descriptive statisticsAvailable/);
+  assert.match(root.querySelector('#ac-inspector-tools-slot').textContent, /Descriptive statisticsReady/);
   assert.equal(root.querySelectorAll('#ac-inspector-tools-slot button:not([disabled])').length, 0);
   api.destroy();
   assert.equal(root.dataset.engineKind, undefined);
@@ -825,9 +868,14 @@ test('research task lifecycle binds producer identities, revisions and project p
   assert.equal(state.messages.length,1);
   assert.equal(state.teamResults.length,0);
   assert.equal(state.artifacts.length,1);
+  const published = state.timeline.filter(entry => entry.kind === 'artifact');
+  assert.deepEqual(Array.from(published, entry => [entry.seq, entry.runId, entry.taskId, entry.botId, entry.workerRunId]), [
+    [5, 'run-m1-001', 'analysis-task', 'analyst', 'analysis-run']
+  ]);
   const replayed = projector();
   journal.forEach(event => replayed.apply(event));
   assert.deepEqual(JSON.parse(JSON.stringify(replayed.getState().tasks)),JSON.parse(JSON.stringify(state.tasks)));
+  assert.deepEqual(JSON.parse(JSON.stringify(replayed.getState().timeline)),JSON.parse(JSON.stringify(state.timeline)));
 
   const bad = projector();
   let seq = 0;
@@ -931,4 +979,56 @@ test('reopened native manuscript journal projects each actual producer, dependen
   assert.ok(revision.dependencies.includes(review.id));
   assert.equal(tasks.at(-1).editorialStatus,'rejected');
   assert.equal(review.editorialStatus,'rejected');
+});
+
+test('failed MCP calls expose the audit pinned to the same project, session and run', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const start = makeEvent(1,'run.started',{message:'Run a local MCP tool'});
+  const projector = win.AthenaEngineAdapter.createNativeV1Projector({projectId:'project',sessionId:start.session_id});
+  projector.apply(start);
+  const audit = {project:'project',session:start.session_id,run:start.run_id,name:'mcp-call-' + start.run_id + '.json',
+    version:1,sha256:'a'.repeat(64),size:128,media_type:'application/json'};
+  projector.apply(makeEvent(2,'run.failed',{code:'outcome_unknown',workflowReceipt:{editions:[audit,
+    {...audit,session:'another-session'},{...audit,name:'record.json'}]}}));
+  assert.equal(projector.getState().artifacts.length,1);
+  assert.equal(projector.getState().artifacts[0].receipt.name,audit.name);
+});
+
+test('a direct research call restores its tool and edition without inventing a chat or model turn', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const p = win.AthenaEngineAdapter.createNativeV1Projector({projectId:'proj-alpha'});
+  const name = 'analyze_attached_csv';
+  const receipt = {project:'proj-alpha',name:'output.json',version:1,media_type:'application/json',
+    size:12,sha256:'a'.repeat(64),session:'sess-m1-001',run:'run-m1-001'};
+  const result = {mean:7.5};
+  const batch = [
+    makeEvent(1,'run.started',{source:'direct',tool:name}),
+    makeEvent(2,'tool.started',{source:'direct',name,argumentsSha256:'b'.repeat(64)}),
+    makeEvent(3,'run.completed',{source:'direct',name,result,workflowReceipt:{editions:[receipt,{...receipt,session:'foreign'}]}})
+  ];
+  p.applyReplayBatch(batch);
+  const state = p.getState();
+  assert.equal(state.diagnostics.length,0);
+  assert.equal(state.messages.length,0);
+  assert.equal(state.tools[0].result.mean,7.5);
+  assert.equal(state.tools[0].status,'succeeded');
+  assert.equal(state.artifacts.length,1);
+  assert.equal(state.artifacts[0].receipt.sha256,receipt.sha256);
+  assert.equal(state.run.rounds.length,0);
+});
+
+test('MCP audit artifacts must match the completed call project, session and run', () => {
+  const win = createWindow();
+  loadScript(win, 'ui/engine-adapter.js');
+  const audit = {project:'proj-alpha',name:'mcp-call-00000000-0000-4000-8000-000000000000.json',
+    version:1,media_type:'application/json',size:15,sha256:'c'.repeat(64),session:'sess-m1-001',run:'run-m1-001'};
+  for (const [candidate, expected] of [[audit,1],[{...audit,run:'other'},0],[{...audit,project:'other'},0]]) {
+    const p = win.AthenaEngineAdapter.createNativeV1Projector({projectId:'proj-alpha'});
+    const call = {round:1,id:'call',name:'mcp_1_double'};
+    p.applyReplayBatch([makeEvent(1,'run.started',{message:'Double 19.'}),
+      makeEvent(2,'tool.started',call),makeEvent(3,'tool.completed',{...call,result:{audit:candidate}})]);
+    assert.equal(p.getState().artifacts.length,expected);
+  }
 });

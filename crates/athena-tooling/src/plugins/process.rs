@@ -238,6 +238,11 @@ async fn read_pipe(
     Ok(())
 }
 
+// Darwin creates pipes before setting close-on-exec. Serialize spawns through
+// capture so sibling launches cannot inherit each other's pipe descriptors.
+#[cfg(target_os = "macos")]
+static SPAWN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn capture(
     command: &mut Command,
     limits: ResourceLimits,
@@ -251,13 +256,27 @@ async fn capture(
             EngineError::new("engineering_invalid_request", "Invalid process timeout.")
         })?;
     let mut output = Output::default();
-    if cancel.is_cancelled() || limits.timeout.is_zero() {
+    let launch_expired = || cancel.is_cancelled() || tokio::time::Instant::now() >= deadline;
+    #[cfg(target_os = "macos")]
+    let spawn_guard = if launch_expired() {
+        None
+    } else {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => None,
+            _ = tokio::time::sleep_until(deadline) => None,
+            guard = SPAWN_LOCK.lock() => Some(guard),
+        }
+    };
+    if launch_expired() {
         output.cancelled = cancel.is_cancelled();
         output.timed_out = !output.cancelled;
         output.streams_complete = true;
         return Ok(output);
     }
     let mut child = command.spawn().map_err(io_error)?;
+    #[cfg(target_os = "macos")]
+    drop(spawn_guard);
     output.spawned = true;
     #[cfg(unix)]
     let group = ProcessGroup(
@@ -482,4 +501,53 @@ pub async fn execute_pinned(
     };
     child.args(args);
     run_tool(&mut child, program, tool_id, policy.clone(), cancel).await
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::{
+        future::{poll_fn, Future},
+        task::Poll,
+    };
+
+    #[tokio::test]
+    async fn cancellation_and_timeout_while_waiting_to_spawn() {
+        verify_seatbelt(&CancellationToken::new()).await.unwrap();
+        let _spawn_guard = SPAWN_LOCK.lock().await;
+        let work = tempfile::tempdir().unwrap();
+        let program = Path::new("/usr/bin/touch");
+        for (cancel_queued, timeout) in [
+            (true, Duration::from_secs(3)),
+            (false, Duration::from_millis(20)),
+        ] {
+            let cancel = CancellationToken::new();
+            let mut command = macos_command(program, work.path()).unwrap();
+            command.arg("unexpected");
+            let policy = ExecutionPolicy::for_native_host(ResourceLimits {
+                timeout,
+                max_stream_bytes: 64,
+            });
+            let run = run_tool(&mut command, program, "queued", policy, &cancel);
+            tokio::pin!(run);
+            if cancel_queued {
+                poll_fn(|cx| {
+                    assert!(run.as_mut().poll(cx).is_pending());
+                    Poll::Ready(())
+                })
+                .await;
+                cancel.cancel();
+            }
+            let receipt = tokio::time::timeout(Duration::from_secs(1), run)
+                .await
+                .expect("queued launch did not return while the lock was held")
+                .unwrap()
+                .receipt;
+            assert_eq!(receipt.cancelled, cancel_queued);
+            assert_eq!(receipt.timed_out, !cancel_queued);
+            assert!(receipt.streams_complete);
+            assert_eq!(receipt.isolation_verification, PolicyVerification::Declared);
+            assert!(!work.path().join("unexpected").exists());
+        }
+    }
 }

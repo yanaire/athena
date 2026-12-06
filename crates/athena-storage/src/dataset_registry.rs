@@ -1,9 +1,10 @@
 //! Immutable, project-local dataset histories. Every version pins its blob during collection.
 use crate::blob_store::{blob_metadata, validate_id, validate_sha, BlobRef, ScientificBlobStore};
 use crate::{sql_error, Result};
-use athena_core::EngineError;
+use athena_core::{v040::ArtifactRef, EngineError};
 use rusqlite::{params, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use std::{io::Read, sync::atomic::AtomicBool};
 
 pub struct DatasetRegistry<'a>(pub(crate) &'a ScientificBlobStore);
 
@@ -18,7 +19,18 @@ pub enum DatasetFormat {
         #[serde(rename = "samplingHz")]
         sampling_hz: f64,
         channels: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<String>,
+        #[serde(rename = "fileName", default, skip_serializing_if = "Option::is_none")]
+        file_name: Option<String>,
     },
+}
+
+pub fn valid_recording_file_name(name: &str) -> bool {
+    !matches!(name.trim(), "" | "." | "..")
+        && name.len() <= 255
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
 }
 
 impl DatasetFormat {
@@ -27,6 +39,8 @@ impl DatasetFormat {
             modality,
             sampling_hz,
             channels,
+            unit,
+            file_name,
         } = self
         {
             if !matches!(modality.as_str(), "EMG" | "ECG" | "EEG" | "EDA")
@@ -42,6 +56,15 @@ impl DatasetFormat {
                 || !blob.size_bytes.is_multiple_of(4 * channels.len() as u64)
                 || !(blob.size_bytes as f64 / (4. * channels.len() as f64 * sampling_hz))
                     .is_finite()
+                || unit.as_ref().is_some_and(|unit| {
+                    unit.is_empty()
+                        || unit.trim() != unit
+                        || unit.chars().count() > 32
+                        || unit.chars().any(char::is_control)
+                })
+                || file_name
+                    .as_deref()
+                    .is_some_and(|name| !valid_recording_file_name(name))
             {
                 return Err(EngineError::new(
                     "invalid_dataset_format",
@@ -90,6 +113,59 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<DatasetEntry> {
 }
 
 impl DatasetRegistry<'_> {
+    /// Restore the exact archived version, including histories with digest-only gaps.
+    pub fn restore_edition(
+        &self,
+        pin: &ArtifactRef,
+        format: Option<DatasetFormat>,
+        input: impl Read,
+        cancel: &AtomicBool,
+    ) -> Result<DatasetEntry> {
+        pin.validate()?;
+        let project = pin.project_id.as_str();
+        let name = pin.artifact_id.as_str();
+        validate_id(name)?;
+        validate_sha(&pin.sha256)?;
+        let mismatch = || {
+            EngineError::new(
+                "bundle_dataset_conflict",
+                "Archived dataset bytes, metadata, or edition conflict with the dataset registry.",
+            )
+        };
+        let version = i64::try_from(pin.version).map_err(|_| mismatch())?;
+        self.0.ingest(project, &pin.media_type, input, cancel, None, |tx, blob| {
+            if blob.sha256 != pin.sha256 || blob.size_bytes != pin.size_bytes || blob.media_type != pin.media_type {
+                return Err(mismatch());
+            }
+            let inserted = tx.execute(
+                "INSERT INTO scientific_datasets(project,name,version,sha) VALUES (?1,?2,?3,?4)
+                 ON CONFLICT(project,name,version) DO NOTHING",
+                params![project, name, version, pin.sha256],
+            ).map_err(sql_error)?;
+            let stored = tx.query_row(
+                &format!("{ENTRIES} WHERE d.project=?1 AND d.name=?2 AND d.version=?3"),
+                params![project, name, version],
+                entry,
+            ).map_err(sql_error)?;
+            if stored.blob != *blob {
+                return Err(mismatch());
+            }
+            if let Some(format) = &format {
+                format.validate(blob)?;
+                if inserted == 0 && stored.format.as_ref() != Some(format) {
+                    return Err(mismatch());
+                }
+                if inserted == 1 {
+                    let json = serde_json::to_string(format).map_err(|_| mismatch())?;
+                    tx.execute("INSERT INTO scientific_dataset_formats(project,name,version,format) VALUES (?1,?2,?3,?4)",
+                        params![project, name, version, json]).map_err(sql_error)?;
+                }
+            }
+            Ok(())
+        })?;
+        self.get(project, name, version)
+    }
+
     /// Append the next version, beginning at one. Look up metadata in the owning project.
     pub fn register(&self, project: &str, dataset: &str, sha: &str) -> Result<DatasetEntry> {
         self.register_with_format(project, dataset, sha, None)

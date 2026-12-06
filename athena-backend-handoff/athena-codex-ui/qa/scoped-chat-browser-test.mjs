@@ -83,6 +83,16 @@ try {
     },{runId,status,action});
   }
   await page.waitForFunction(()=>window.AthenaApp?.getState().artifacts?.length===1);
+  await input.fill('First line');
+  await input.press('Shift+Enter');
+  await input.type('Second line');
+  assert.equal(await input.inputValue(), 'First line\nSecond line');
+  await input.dispatchEvent('compositionstart');
+  await input.dispatchEvent('keydown', {key:'Enter', code:'Enter', isComposing:true, bubbles:true});
+  await input.dispatchEvent('compositionend');
+  assert.equal(await input.inputValue(), 'First line\nSecond line');
+  assert.ok(!seen.some(c=>c.name==='native_conversation_send'));
+  await page.waitForTimeout(100);
   await sendWithEnter('검증한 연구 결과로 논문 초안을 작성해 줘');
   await page.getByRole('button',{name:'Use evidence',exact:true}).click();
   await page.getByRole('heading',{name:'Manuscript Progress',exact:true}).waitFor();

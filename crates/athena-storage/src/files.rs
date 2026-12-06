@@ -192,11 +192,20 @@ pub(super) fn initialize(
     }
 }
 
+pub(super) struct Lease(File);
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // Unlock explicitly because a forked child may still hold the same descriptor.
+        let _ = self.0.unlock();
+    }
+}
+
 pub(super) fn lease(
     path: &Path,
     session_key: i64,
     windows_acl_helper: Option<&Path>,
-) -> Result<File> {
+) -> Result<Lease> {
     // A database-assigned integer keeps user-controlled identifiers out of paths.
     // Do not remove lease files on release: unlinking a locked inode can split owners.
     let lock_path = path.with_added_extension(format!("lease-{session_key}"));
@@ -211,9 +220,34 @@ pub(super) fn lease(
         return Err(path_error());
     }
     match lock.try_lock() {
-        Ok(()) => Ok(lock),
+        Ok(()) => Ok(Lease(lock)),
         Err(TryLockError::WouldBlock) => Err(busy()),
         Err(TryLockError::Error(_)) => Err(path_error()),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod lease_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_owner_unlocks_even_if_descriptor_is_duplicated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite");
+        let owner = lease(&path, 1, None).unwrap();
+        let inherited = owner.0.try_clone().unwrap();
+        let contender = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path.with_added_extension("lease-1"))
+            .unwrap();
+        assert!(matches!(
+            contender.try_lock(),
+            Err(TryLockError::WouldBlock)
+        ));
+        drop(owner);
+        contender.try_lock().unwrap();
+        drop(inherited);
     }
 }
 

@@ -23,7 +23,7 @@ concurrency:
 jobs:
   stage:
     if: github.ref == 'refs/heads/main' && github.repository == 'yanaire/athena'
-    runs-on: ubuntu-24.04
+    runs-on: macos-15
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
@@ -44,18 +44,40 @@ jobs:
             .head_branch == "main" and .head_sha == $sha and
             .head_repository.full_name == $repo and .conclusion == "success"
           ' "$RUNNER_TEMP/verify.json"
+          attempt="$(jq -er .run_attempt "$RUNNER_TEMP/verify.json")"
+          [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN_ID/attempts/$attempt/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion}' | jq -se '
+              [.[] | select(.conclusion == "success") | .name] as $passed |
+              (["native-engine (macos-15)", "native-engine (windows-2022)", "native-engine (ubuntu-24.04)",
+                "desktop-mac-arm64", "desktop-windows-x64", "browser-chat", "live-engineering",
+                "release-contract", "history-secrets", "CodeQL (rust)", "CodeQL (javascript-typescript)"]
+                - $passed) == []
+            '
           version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh run download "$VERIFY_RUN_ID" --pattern "athena-$version-*-$GITHUB_SHA" --dir "$RUNNER_TEMP/installers"
           node scripts/stage-desktop-release.mjs "$RUNNER_TEMP/installers" release-staging \
-            "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')" "$VERIFY_RUN_ID" "$(jq -r .run_attempt "$RUNNER_TEMP/verify.json")"
-      - name: Verify the staged installer bytes and Cask syntax
+            "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')" "$VERIFY_RUN_ID" "$attempt"
+      - name: Verify the staged release checksums and evaluate the Cask with Homebrew
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          (cd release-staging/release && sha256sum -c SHA256SUMS.txt)
-          ruby -c release-staging/homebrew/Casks/athena.rb
+          (cd release-staging/release && shasum -a 256 -c SHA256SUMS.txt)
+          tap="yanaire/release-validation"
+          brew tap-new --no-git "$tap"
+          cp release-staging/homebrew/Casks/athena.rb "$(brew --repository "$tap")/Casks/"
+          if brew command trust >/dev/null 2>&1; then brew trust "$tap"; fi
+          brew readall --os=sequoia --arch=arm "$tap"
+          brew info --cask --json=v2 "$tap/athena" > "$RUNNER_TEMP/cask.json"
+          jq -e --slurpfile manifest release-staging/release/release-manifest.json '
+            .casks[0] as $c | $manifest[0] as $m |
+            $c.version == $m.version and $c.sha256 == $m.installers["mac-arm64"].sha256 and
+            $c.url == ("https://github.com/yanaire/athena/releases/download/" + $m.tag + "/" + $m.installers["mac-arm64"].filename)
+          ' "$RUNNER_TEMP/cask.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: athena-desktop-release-staging-${{ github.sha }}
+          name: athena-desktop-release-staging-${{ github.sha }}-${{ github.run_attempt }}
           path: release-staging/
           compression-level: 0
           if-no-files-found: error
@@ -78,27 +100,25 @@ jobs:
           persist-credentials: false
       - name: Publish a new developer preview from this staging run
         run: |
-          gh run download "$GITHUB_RUN_ID" --name "athena-desktop-release-staging-$GITHUB_SHA" --dir "$RUNNER_TEMP/staged"
+          gh run download "$GITHUB_RUN_ID" --name "athena-desktop-release-staging-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir "$RUNNER_TEMP/staged"
+          version="$(jq -er .version src-tauri/tauri.conf.json)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          notes="$GITHUB_WORKSPACE/docs/release/$tag-developer-preview.md"
+          test -s "$notes"
+          tree="$(git rev-parse 'HEAD^{tree}')"
           cd "$RUNNER_TEMP/staged/release"
-          sha256sum -c SHA256SUMS.txt
-          jq -e '.runtimeProfile == "native-only"' release-manifest.json
-          tag="$(jq -er --arg sha "$GITHUB_SHA" 'select(.sourceCommit == $sha) | .tag' release-manifest.json)"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag"; then
-            echo "The tag $tag already exists. Choose a new desktop version."
+          sha256sum --strict -c SHA256SUMS.txt
+          jq -e --arg sha "$GITHUB_SHA" --arg tree "$tree" --arg version "$version" --arg tag "$tag" '
+            .sourceCommit == $sha and .sourceTree == $tree and .version == $version and
+            .tag == $tag and .runtimeProfile == "native-only"
+          ' release-manifest.json
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/release-tags"
+          if grep -Fxq "$tag" "$RUNNER_TEMP/release-tags"; then
+            echo "A release or draft already exists for $tag"
             exit 1
-          else
-            test "$?" -eq 2
           fi
-          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
-          ## Developer preview
-
-          Choose the DMG for Apple Silicon on macOS 13.5+ or the NSIS setup executable for Windows 10/11 x64. Linux is a development platform.
-
-          Compare your installer with SHA256SUMS.txt. The release manifest records the source commit, verification run and observed signing state. macOS ad-hoc signatures do not provide Apple notarization. Windows unsigned installers may trigger SmartScreen or Smart App Control.
-
-          [Installation](https://github.com/yanaire/athena/blob/main/docs/installation.md) · [Known limitations](https://github.com/yanaire/athena/blob/main/docs/known-limitations.md)
-          NOTES
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "Athena $tag — Native Rust Developer Preview" --notes-file "$RUNNER_TEMP/release-notes.md" \
-            --generate-notes ./*.dmg ./*-setup.exe SHA256SUMS.txt release-manifest.json
+          # Creating the ref atomically rejects any existing tag, even one pointing at this SHA.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "Athena $tag — Developer Preview" --notes-file "$notes" ./*

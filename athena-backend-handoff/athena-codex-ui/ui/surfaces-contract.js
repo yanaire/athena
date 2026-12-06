@@ -545,7 +545,10 @@
         throw new TypeError('Invalid interleaved Float32 recording metadata.');
       }
       recording = Object.freeze({ modality: signal.modality, encoding: signal.encoding,
-        samplingHz: signal.samplingHz, channels: Object.freeze([...names]), ...(signal.pyramid === true ? { pyramid: true } : {}) });
+        samplingHz: signal.samplingHz, channels: Object.freeze([...names]),
+        ...(typeof signal.unit === 'string' && signal.unit ? {unit:signal.unit} : {}),
+        ...(typeof signal.fileName === 'string' && signal.fileName ? {fileName:signal.fileName} : {}),
+        ...(signal.pyramid === true ? { pyramid: true } : {}) });
     }
     return Object.freeze({ kind: 'artifact_ref', artifactId: entry.dataset_id, name: entry.dataset_id,
       projectId, version: entry.version, sha256: blob.sha256, bytes: blob.size_bytes, mediaType: blob.media_type,
