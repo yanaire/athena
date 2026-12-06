@@ -210,7 +210,8 @@ impl ResearchPlan {
             ));
         }
         if (self.evaluation_metrics != parent.evaluation_metrics
-            || self.verification_criteria != parent.verification_criteria)
+            || self.verification_criteria != parent.verification_criteria
+            || self.seeds != parent.seeds)
             && self
                 .revision_reason
                 .as_deref()
@@ -218,7 +219,7 @@ impl ResearchPlan {
         {
             return Err(EngineError::new(
                 "revision_reason_required",
-                "Changing frozen evaluation metrics or verification criteria requires a reason.",
+                "Changing frozen evaluation metrics, verification criteria, or seeds requires a reason.",
             ));
         }
         Ok(())
@@ -311,14 +312,14 @@ impl ResearchPlan {
         if self
             .verification_criteria
             .min_improvement
-            .is_some_and(|x| !x.is_finite())
+            .is_some_and(|x| !x.is_finite() || x < 0.0)
             || self
                 .verification_criteria
                 .max_relative_error
                 .is_some_and(|x| !x.is_finite() || x < 0.0)
         {
             return Err(invalid_plan(
-                "Expected finite criteria and a nonnegative relative error.",
+                "Expected finite nonnegative verification criteria.",
             ));
         }
         Ok(())
@@ -747,7 +748,14 @@ mod execution {
                     "A local Python 3.11 or newer compatible with the notebook kernel is required.",
                 )
             })?;
-        let directory = tempfile::tempdir().map_err(|_| workspace_error())?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("athena-classify-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let directory = builder.tempdir().map_err(|_| workspace_error())?;
         fs::write(directory.path().join("features.csv"), feature_csv)
             .map_err(|_| workspace_error())?;
         // The runner reads its full u64 seed from a separate data file.

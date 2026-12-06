@@ -254,11 +254,20 @@ fn rc_plan_executes_seedless_simulation_before_verification() {
 fn revisions_preserve_history_and_require_a_new_reason_for_either_frozen_field() {
     let plan = emg_plan();
     let checkpoint = serde_json::to_vec(&plan).unwrap();
-    let second = plan.revise(None, |p| p.seeds.push(3)).unwrap();
+    assert_eq!(
+        plan.revise(None, |p| p.seeds.push(3)).unwrap_err().code,
+        "revision_reason_required"
+    );
+    let second = plan
+        .revise(Some("Add replication seed before execution"), |p| {
+            p.seeds.push(3)
+        })
+        .unwrap();
     assert_eq!((second.version, second.parent_version), (2, Some(1)));
     assert_eq!(second.evaluation_metrics, plan.evaluation_metrics);
     assert_eq!(second.verification_criteria, plan.verification_criteria);
     let mut imported = second.clone();
+    imported.revision_reason = None;
     imported.evaluation_metrics = vec!["test_accuracy".into()];
     assert_eq!(
         imported.validate_revision_of(&plan).unwrap_err().code,
@@ -630,7 +639,7 @@ async fn channel_feature_export_can_run_with_two_subjects_and_no_validation_fold
     let csv = "subject_id,split,label,ch2_mav,ch2_rms,ch2_wl,ch2_zc\n\
         a,train,grip,3,4,6,1\na,train,rest,1,2,4,0\nb,test,grip,3,4,6,1\nb,test,rest,1,2,4,0\n";
     let plan = emg_plan()
-        .revise(None, |p| {
+        .revise(Some("Use single high-entropy seed for two-subject test"), |p| {
             p.seeds = vec![u64::MAX];
             p.required_tools = vec!["classify".into()];
             p.steps = vec![step(

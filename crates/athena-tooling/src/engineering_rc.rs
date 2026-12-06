@@ -175,10 +175,14 @@ pub async fn simulate_rc_filter(
     let cutoff = 1.0 / (TAU * tau);
     let end_time = 5.0 * tau;
     let netlist = netlist(input, cutoff, tau);
-    let work = tempfile::Builder::new()
-        .prefix("athena-ngspice-rc-")
-        .tempdir()
-        .map_err(io_error)?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("athena-ngspice-rc-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let work = builder.tempdir().map_err(io_error)?;
     fs::write(work.path().join(NETLIST_FILE), &netlist).map_err(io_error)?;
     if cancel.is_cancelled() {
         return Err(cancelled());

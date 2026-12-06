@@ -48,7 +48,8 @@ use athena_runtime::{
 use athena_storage::{
     publication::Receipt,
     research_bundle::{
-        preview_bundle, BundleEntry, BundleManifest, BundleSnapshot, EntryKind, ProvenanceEdge,
+        preview_bundle, BundleEntry, BundleManifest, BundleSnapshot, DatasetInclusionPolicy,
+        EntryKind, ProvenanceEdge,
     },
     DesktopStore, ScientificBlobStore, StoreQuota,
 };
@@ -107,26 +108,49 @@ fn seal_and_verify_bundle(
     dir: &std::path::Path,
     project: &str,
     name: &str,
-    files: &[(&str, &str, Vec<u8>)],
+    dataset_digests: Vec<ArtifactRef>,
+    files: &[(&str, &str, u64, VerificationState, Vec<u8>)],
     edge_pairs: &[(&str, &str)],
     metrics: BTreeMap<String, f64>,
     seeds: BTreeMap<String, u64>,
+    metadata: BTreeMap<String, String>,
 ) -> String {
     let mut entries = BTreeMap::new();
     let mut payloads = BTreeMap::new();
     let mut artifact_digests = Vec::new();
     let mut refs = BTreeMap::new();
     let created = "1796526000".to_owned();
-    for (rel, media_type, bytes) in files {
+    for ds in &dataset_digests {
+        entries.insert(
+            format!("datasets/{}", ds.artifact_id),
+            BundleEntry {
+                artifact: ds.clone(),
+                recorded_at: created.clone(),
+                kind: EntryKind::Dataset {
+                    license: metadata
+                        .get("upstream_license")
+                        .cloned()
+                        .unwrap_or_else(|| "CC BY 4.0".into()),
+                    policy: DatasetInclusionPolicy::NonRedistributableDigestRef {
+                        acquisition: metadata
+                            .get("upstream_source")
+                            .cloned()
+                            .unwrap_or_default(),
+                    },
+                },
+            },
+        );
+    }
+    for (rel, media_type, version, verification_level, bytes) in files {
         let sha = format!("{:x}", Sha256::digest(bytes));
         let art = ArtifactRef {
             project_id: project.into(),
             artifact_id: (*rel).into(),
-            version: 1,
+            version: *version,
             sha256: sha.clone(),
             size_bytes: bytes.len() as u64,
             media_type: (*media_type).into(),
-            verification_level: VerificationState::IndependentlyVerified,
+            verification_level: *verification_level,
         };
         refs.insert(
             *rel,
@@ -167,13 +191,13 @@ fn seal_and_verify_bundle(
             bundle_id: name.into(),
             project_id: project.into(),
             created_at: created,
-            dataset_digests: vec![],
+            dataset_digests,
             artifact_digests,
             execution_receipts: vec![],
             environment_spec: BTreeMap::from([("runtime".into(), "athena-v0.6.0".into())]),
             includes_secrets: false,
         },
-        project_metadata: BTreeMap::new(),
+        project_metadata: metadata,
         kernels: vec![],
         packages: BTreeMap::new(),
         seeds,
@@ -480,17 +504,17 @@ async fn scenario_a_real_uci_emg_end_to_end_research() {
             }
         }
     }
+    let expected_test_rows = by_row.len();
     let classified_rows: Vec<ClassifiedRow> = by_row
         .into_values()
-        .filter_map(|(subject_id, actual, base, prop)| {
-            Some(ClassifiedRow {
-                subject_id,
-                actual,
-                baseline_predicted: base?,
-                proposed_predicted: prop?,
-            })
+        .map(|(subject_id, actual, base, prop)| ClassifiedRow {
+            subject_id,
+            actual,
+            baseline_predicted: base.expect("missing baseline prediction for test row"),
+            proposed_predicted: prop.expect("missing proposed prediction for test row"),
         })
         .collect();
+    assert_eq!(classified_rows.len(), expected_test_rows);
     assert!(!classified_rows.is_empty());
     let split_audit = verify_subject_split_leakage(&split, &classified_rows).unwrap();
     assert_eq!(split_audit.prediction_rows, classified_rows.len());
@@ -546,25 +570,47 @@ async fn scenario_a_real_uci_emg_end_to_end_research() {
     let mut seeds = BTreeMap::new();
     seeds.insert("seed_0".into(), 17);
     seeds.insert("seed_1".into(), 42);
+    let dataset_pin = ArtifactRef {
+        project_id: project.into(),
+        artifact_id: entry.dataset_id.clone(),
+        version: u64::try_from(entry.version).unwrap(),
+        sha256: entry.blob.sha256.clone(),
+        size_bytes: entry.blob.size_bytes,
+        media_type: entry.blob.media_type.clone(),
+        verification_level: VerificationState::IntegrityVerified,
+    };
     let bundle_sha = seal_and_verify_bundle(
         dir.path(),
         project,
         "scenario-a-emg",
+        vec![dataset_pin],
         &[
             (
                 "uci_emg_features.csv",
                 "text/csv",
+                feature_receipt.version,
+                VerificationState::IntegrityVerified,
                 feature_csv.into_bytes(),
             ),
             (
                 "emg_verification_report.json",
                 "application/json",
+                verify_receipt.version,
+                VerificationState::IndependentlyVerified,
                 verify_bytes,
             ),
         ],
         &[("uci_emg_features.csv", "emg_verification_report.json")],
         metrics,
         seeds,
+        BTreeMap::from([
+            ("upstream_source".into(), UCI_EMG_SOURCE_URL.into()),
+            ("upstream_license".into(), "CC BY 4.0".into()),
+            (
+                "upstream_archive_sha256".into(),
+                "e82247b6478e5a1c5ad621c1f2cc1bb878547c51f01f4e6226abb2a4819ce4ee".into(),
+            ),
+        ]),
     );
 
     emitter
@@ -846,10 +892,29 @@ async fn scenario_b_rc_filter_dynamic_ngspice_end_to_end_research() {
         dir.path(),
         project,
         "scenario-b-rc",
+        vec![],
         &[
-            ("rc_simulation.json", "application/json", sim_bytes),
-            ("rc_response.svg", "image/svg+xml", svg_bytes),
-            ("rc_verification.json", "application/json", verify_bytes),
+            (
+                "rc_simulation.json",
+                "application/json",
+                sim_edition.version,
+                VerificationState::Published,
+                sim_bytes,
+            ),
+            (
+                "rc_response.svg",
+                "image/svg+xml",
+                svg_edition.version,
+                VerificationState::Published,
+                svg_bytes,
+            ),
+            (
+                "rc_verification.json",
+                "application/json",
+                1,
+                VerificationState::IndependentlyVerified,
+                verify_bytes,
+            ),
         ],
         &[
             ("rc_simulation.json", "rc_verification.json"),
@@ -857,6 +922,10 @@ async fn scenario_b_rc_filter_dynamic_ngspice_end_to_end_research() {
         ],
         metrics,
         BTreeMap::new(),
+        BTreeMap::from([
+            ("ngspice_program_sha256".into(), sim.program_sha256.clone()),
+            ("ngspice_netlist_sha256".into(), sim.netlist_sha256.clone()),
+        ]),
     );
     emitter
         .emit(
