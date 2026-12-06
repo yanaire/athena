@@ -4,17 +4,16 @@
 .auc-card, .auc-drawer, .auc-nav {
   color: var(--ac-text, CanvasText);
   font-family: inherit;
-  --auc-solid: var(--ac-surface-active, #dee9ee);
+  --auc-solid: color-mix(in srgb, var(--ac-plot, #3b82f6) 13%, var(--ac-surface, Canvas));
   --auc-trace-1: #27687a;
-  --auc-trace-2: #a14d2c;
+  --auc-trace-2: var(--ac-plot-light, #a14d2c);
   --auc-trace-3: #6c56a0;
   --auc-trace-4: #4f7138;
 }
 [data-theme="dark"] :is(.auc-card, .auc-drawer, .auc-nav) {
   color-scheme: dark;
-  --auc-solid: var(--ac-surface-active, #283846);
   --auc-trace-1: #80c5d4;
-  --auc-trace-2: #f2a278;
+  --auc-trace-2: #a5b4fc;
   --auc-trace-3: #c1abf0;
   --auc-trace-4: #aad18e;
 }
@@ -23,10 +22,10 @@
   min-width: 0;
   width: 100%;
   margin-block: 12px;
-  padding: 14px;
-  border: 1px solid var(--ac-border, #ccd3d8);
-  border-radius: 10px;
-  background: var(--ac-surface, Canvas);
+  padding: 16px;
+  border: 1px solid var(--ac-line, #ececef);
+  border-radius: 12px;
+  background: var(--ac-elevated, Canvas);
   text-align: start;
 }
 .auc-card > header, .auc-drawer > header {
@@ -56,9 +55,10 @@
   height: auto;
   max-height: 18rem;
   object-fit: contain;
-  background: var(--ac-surface-subtle, color-mix(in srgb, CanvasText 5%, Canvas));
-  border-radius: 6px;
+  background: var(--ac-canvas, Canvas);
+  border-radius: 8px;
 }
+.auc-card:is([data-kind="cad3d"], [data-kind="mesh"], [data-kind="circuit"]) .auc-preview > svg { color: var(--ac-plot, currentColor); }
 .auc-preview svg text { font: 10px var(--ac-mono, monospace); fill: currentColor; }
 .auc-preview > table { width: 100%; border-collapse: collapse; font-size: .85rem; }
 .auc-preview > table :is(th,td) { padding: 6px 10px; text-align: start; border-bottom: 1px solid var(--ac-line, #e3e7e9); }
@@ -69,7 +69,7 @@
 .auc-tools { flex-basis: 100%; font-size: .85rem; }
 .auc-tools summary { cursor: pointer; padding: 6px 0; }
 .auc-tools > div { display: flex; flex-wrap: wrap; gap: 4px; }
-.auc-card button[data-auc-action], .auc-nav button, .auc-drawer > header button {
+#athena-codex .auc-card button[data-auc-action], .auc-nav button, #athena-codex .auc-drawer > header button {
   appearance: none;
   min-height: 32px;
   border: 1px solid var(--ac-border, #ccd3d8);
@@ -82,11 +82,12 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.auc-card [data-auc-action="expand"] { flex: none; }
-.auc-card button[aria-pressed="true"], .auc-card button:hover, .auc-nav button:hover, .auc-drawer > header button:hover {
+#athena-codex .auc-card [data-auc-action="expand"] { flex: none; font-weight: 500; }
+#athena-codex .auc-card [data-auc-action="expand"]::after { content: "↗" / ""; margin-inline-start: 5px; }
+#athena-codex .auc-card button[aria-pressed="true"], #athena-codex .auc-card button:hover, .auc-nav button:hover, #athena-codex .auc-drawer > header button:hover {
   background: var(--ac-surface-active, #e1e9ed);
 }
-:is(.auc-card, .auc-nav, .auc-drawer) button:focus-visible {
+#athena-codex :is(.auc-card, .auc-nav, .auc-drawer) button:focus-visible {
   outline: 2px solid var(--ac-focus-ring, #6068bb); outline-offset: 2px;
 }
 .auc-card button:disabled, .auc-nav button:disabled { opacity: .55; cursor: default; }
@@ -130,5 +131,5 @@
   .auc-drawer { position: fixed; width: min(100%, 40rem); height: 100dvh; }
   .auc-drawer::backdrop { background: rgb(15 21 30 / .42); }
   .auc-card { padding: 10px; }
-  .auc-card button[data-auc-action], .auc-nav button, .auc-drawer > header button { min-height: 40px; }
+  #athena-codex .auc-card button[data-auc-action], .auc-nav button, #athena-codex .auc-drawer > header button { min-height: 40px; }
 }
