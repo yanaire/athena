@@ -111,6 +111,7 @@ JS
       kill -TERM "$translocated_pid" 2>/dev/null || true
       kill -TERM "$launcher_pid" 2>/dev/null || true
       wait "$launcher_pid" 2>/dev/null || true
+      rmdir "$managed/operation.lock" 2>/dev/null || true
       return 42
     fi
     echo "Athena $version did not meet the installed-app readiness checks in 45 seconds." >&2
