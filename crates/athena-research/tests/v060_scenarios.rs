@@ -104,6 +104,7 @@ fn artifact_ref(receipt: &Receipt, state: VerificationState) -> ArtifactEditionR
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn seal_and_verify_bundle(
     dir: &std::path::Path,
     project: &str,
