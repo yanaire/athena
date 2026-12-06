@@ -13,6 +13,7 @@ mod rc;
 mod routing;
 pub mod study;
 pub mod tool_discovery;
+pub mod verification;
 
 pub use dag::*;
 pub use journal::*;
