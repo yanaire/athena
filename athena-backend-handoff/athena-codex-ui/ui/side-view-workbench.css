@@ -1,0 +1,111 @@
+/* Floating right workbench. The host keeps ownership of its existing split panes. */
+#athena-side-view {
+  --sv-bg: var(--ac-surface, #fffefa);
+  --sv-soft: var(--ac-surface-subtle, #f5f5ef);
+  --sv-line: var(--ac-border, #d6d8cd);
+  --sv-text: var(--ac-text, #30342d);
+  --sv-muted: var(--ac-text-secondary, #616657);
+  --sv-accent: var(--ac-accent, #556a43);
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 45;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100vw);
+  max-width: 100vw;
+  min-width: 0;
+  overflow: hidden;
+  border-inline-start: 1px solid var(--sv-line);
+  background: var(--sv-bg);
+  color: var(--sv-text);
+  box-shadow: -8px 0 28px rgb(41 46 35 / 9%);
+  font: 14px/1.5 var(--ac-font, system-ui, sans-serif);
+  visibility: hidden;
+  transform: translateX(102%);
+  transition: transform 180ms ease-out, visibility 0s linear 180ms;
+}
+#athena-side-view[data-open="true"] { visibility: visible; transform: none; transition-delay: 0s; }
+#athena-side-view *, #athena-side-view *::before { box-sizing: border-box; }
+#athena-side-view [hidden] { display: none !important; }
+#athena-side-view .sv-head, #athena-side-view .sv-tabs, #athena-side-view .sv-row, #athena-side-view .sv-tools { display: flex; align-items: center; gap: 8px; }
+#athena-side-view .sv-head { justify-content: space-between; padding: 15px 18px 8px; }
+#athena-side-view h2, #athena-side-view h3, #athena-side-view p { margin: 0; }
+#athena-side-view h2 { font-size: 18px; letter-spacing: -.025em; font-weight: 650; }
+#athena-side-view h3 { font-size: 14px; line-height: 1.4; margin: 22px 0 8px; }
+#athena-side-view .sv-page > h3:first-child, #sv-artifact > h3:first-child { margin-top: 0; }
+#athena-side-view button, #athena-side-view input, #athena-side-view select { font: inherit; color: inherit; }
+#athena-side-view :is(.sv-tools, .sv-row, .sv-head) > button, #athena-side-view select {
+  min-height: 32px; padding: 4px 10px; border: 1px solid var(--sv-line); border-radius: 6px; background: var(--sv-bg); white-space: nowrap; cursor: pointer;
+}
+#athena-side-view button:disabled { opacity: .55; cursor: default; }
+#athena-side-view button:not(:disabled):hover { background-color: var(--sv-soft); }
+#athena-side-view .sv-head button { border: 0; background: transparent; font-size: 22px; font-weight: 400; line-height: 1; }
+#athena-side-view .sv-row button.sv-primary { background: var(--sv-text); color: var(--sv-bg); border-color: var(--sv-text); }
+#athena-side-view :focus-visible { outline: 2px solid var(--sv-accent); outline-offset: -2px; }
+#athena-side-view .sv-tabs { gap: 0; flex: none; padding-inline: 12px; border-bottom: 1px solid var(--sv-line); }
+#athena-side-view .sv-tabs button {
+  flex: 1; min-width: 0; min-height: 40px; padding: 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--sv-muted); cursor: pointer; font-size: 13px;
+}
+#athena-side-view .sv-tabs button[aria-selected="true"] { color: var(--sv-text); border-bottom-color: var(--sv-accent); font-weight: 650; }
+#athena-side-view .sv-page { flex: 1 1 0; min-height: 0; padding: 20px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+#athena-side-view .sv-grip { position: absolute; inset: 0 auto 0 0; width: 8px; cursor: ew-resize; touch-action: none; user-select: none; z-index: 2; }
+#athena-side-view .sv-grip:is(:hover, :focus-visible)::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--sv-accent); }
+#athena-side-view .sv-tools { flex-wrap: wrap; font-size: 13px; }
+#athena-side-view label { display: block; font-size: 13px; font-weight: 600; }
+#athena-side-view .sv-row { margin-top: 5px; }
+#athena-side-view .sv-row input { flex: 1; min-width: 0; min-height: 35px; padding: 6px 9px; border: 1px solid var(--sv-line); border-radius: 6px; background: var(--sv-bg); }
+#athena-side-view .sv-note, #athena-side-view .sv-status { font-size: 12px; color: var(--sv-muted); }
+#athena-side-view #sv-allowed { margin: 5px 0 12px; }
+#athena-side-view .sv-status { margin-block: 9px; min-height: 1.5em; }
+#athena-side-view .sv-list { padding: 0; margin: 0; list-style: none; border-top: 1px solid var(--sv-line); }
+#athena-side-view .sv-list li { display: grid; gap: 2px; padding-block: 9px; border-bottom: 1px solid var(--sv-line); }
+#athena-side-view .sv-list li > span, #athena-side-view .sv-empty { font-size: 12px; color: var(--sv-muted); }
+#athena-side-view #sv-actions strong::first-letter { text-transform: uppercase; }
+#athena-side-view #sv-graph { display: flex; align-items: flex-start; }
+#athena-side-view .sv-links { flex: none; fill: none; stroke: var(--sv-accent); stroke-width: 1.4; }
+#athena-side-view .sv-links [data-kind="delegation"] { stroke-dasharray: 3 2; }
+#athena-side-view .sv-nodes { min-width: 0; flex: 1; }
+#athena-side-view .sv-step {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr auto;
+  align-items: center; gap: 0 10px; width: 100%; height: 62px; margin: 0 0 10px;
+  padding: 6px 12px; border: 1px solid var(--sv-line); border-radius: 7px; background: var(--sv-bg); text-align: left; cursor: pointer;
+}
+#athena-side-view .sv-step[aria-pressed="true"] { border-color: var(--sv-accent); background: var(--sv-soft); }
+#athena-side-view .sv-step strong, #athena-side-view .sv-step small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#athena-side-view .sv-step small { grid-column: 1/-1; color: var(--sv-muted); }
+#athena-side-view .sv-badge { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; padding: 2px 6px; border-radius: 4px; font-size: 11px; background: var(--sv-soft); }
+#athena-side-view .sv-badge:is([data-status="running"], [data-status="started"]) { background: #e3edf6; color: #28445c; }
+#athena-side-view .sv-badge:is([data-status="completed"], [data-status="succeeded"]) { background: #e2ecda; color: #3b5530; }
+#athena-side-view .sv-badge[data-status="failed"] { background: #f7e3de; color: #823b2d; }
+#athena-side-view #sv-inspect:not(:empty) { border-top: 1px solid var(--sv-line); }
+#athena-side-view pre { margin: 7px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, monospace; }
+#athena-side-view #sv-terminal { display: flex; flex-direction: column; gap: 10px; }
+#athena-side-view #sv-log { flex: 1; min-height: 100px; overflow: auto; padding: 8px 10px; background: #242925; border-radius: 7px; color: #e2e7de; }
+#sv-log .sv-line { display: grid; grid-template-columns: 7ch minmax(0, 1fr); gap: 1ch; padding: 2px; align-items: baseline; }
+#athena-side-view #sv-log pre { margin: 0; color: inherit; }
+#sv-log small { font: 11px ui-monospace, monospace; opacity: .85; }
+#sv-log [data-stream="stderr"] { color: #ffb8a9; }
+#sv-log [data-stream="receipt"] { color: #bdd9b2; }
+#sv-log [data-stream="command"] { color: #add5ef; }
+#athena-side-view #sv-log .sv-note { color: #c8cec4; }
+#athena-side-view #sv-canvas { padding: 12px; }
+#sv-artifact, #sv-artifact .auc-card, #sv-artifact .auc-preview { width: 100%; min-width: 0; max-width: none; }
+#sv-artifact .auc-preview { max-height: none; }
+#sv-artifact svg:is([viewBox]), #sv-artifact .auc-preview > img, #sv-artifact .asr-svg { display: block; width: 100%; max-width: none; height: auto; max-height: none; }
+#sv-artifact table { width: 100%; border-collapse: collapse; text-align: left; }
+#sv-artifact :is(td, th) { padding: 6px 8px; border-bottom: 1px solid var(--sv-line); }
+#sv-artifact th { background: var(--sv-soft); }
+#sv-artifact .sv-trace { fill: none; stroke: var(--sv-color); stroke-width: 2; vector-effect: non-scaling-stroke; }
+#sv-artifact circle.sv-trace { fill: var(--sv-color); }
+#sv-artifact .sv-color-0 { --sv-color: #37725c; }
+#sv-artifact .sv-color-1 { --sv-color: #a45834; }
+#sv-artifact .sv-color-2 { --sv-color: #496d9d; }
+#sv-artifact .sv-color-3 { --sv-color: #856996; }
+@media (max-width: 500px) {
+  #athena-side-view .sv-page { padding: 14px; }
+  #athena-side-view .sv-tabs { padding-inline: 5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #athena-side-view { transition: none; }
+}
