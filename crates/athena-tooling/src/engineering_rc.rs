@@ -86,20 +86,20 @@ impl RcAnalysisInput {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct AcSample {
     pub frequency_hz: f64,
     pub gain_v_per_v: f64,
     pub phase_deg: f64,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct TransientSample {
     pub time_s: f64,
     pub v_out_v: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RcFilterSimulation {
     pub input: RcAnalysisInput,
     pub theoretical_cutoff_hz: f64,
