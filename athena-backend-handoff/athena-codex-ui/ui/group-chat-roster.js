@@ -503,26 +503,36 @@
 
   // The standalone shells publish an app accessor, but keep their store private.
   // A host with a store can mount explicitly and pass subscribe instead.
+  const DEFAULT_NATIVE_BOTS = [
+    { id: 'coordinator', name: 'Coordinator', role: 'Research lead & task routing', status: 'idle' },
+    { id: 'researcher', name: 'Literature & Data', role: 'Papers, datasets & provenance', status: 'idle' },
+    { id: 'cad-matlab', name: 'CAD & MATLAB', role: '3D CAD, MATLAB/Octave & SPICE', status: 'idle' },
+    { id: 'browser-agent', name: 'Browser Use', role: 'Web research & PDF capture', status: 'idle' },
+    { id: 'reviewer', name: 'Independent QA', role: 'Verification & reproducibility', status: 'idle' },
+  ];
   function attachShell() {
     const app = window.AthenaApp;
     const root = document.getElementById('athena-codex');
-    if (!app?.getState || !root || mounts.has(root)) return;
+    if (!root || mounts.has(root)) return;
+    if (!app?.getState && !root.hasAttribute('data-native-desktop')) return;
     const team = root.querySelector('#ac-sidebar-team');
     const transcript = root.querySelector('#ac-pi-transcript');
     const projects = root.querySelector('#ac-live-projects');
     if (!root.querySelector('.ac-sidebar-content') || !root.querySelector('.ac-conversation-inner')) return;
     function getSnapshot() {
-      const state = app.getState();
+      const state = app?.getState?.() || window.AthenaNativeWorkspaceState?.get?.() || {};
       const view = state.workspace || state;
       const sessions = view.sessions || [...root.querySelectorAll('[data-select-session]')].map(el => ({
         id: el.dataset.selectSession, title: el.title || el.textContent, projectId: view.projectId
       }));
-      const bots = view.bots || (state.engineKind === 'native-m1' && team
-        ? [...team.querySelectorAll('[data-art-bot]')].map(el => {
-          const key = el.dataset.artBot;
-          const profile = window.AthenaResearchTeam?.BUILTIN_BOTS?.find(bot => bot.id === key);
-          return { id: key, name: el.querySelector('strong')?.textContent || key, role: profile?.caption || 'Agent' };
-        }) : undefined);
+      const domBots = team ? [...team.querySelectorAll('[data-art-bot]')].map(el => {
+        const key = el.dataset.artBot;
+        const profile = window.AthenaResearchTeam?.BUILTIN_BOTS?.find(bot => bot.id === key);
+        return { id: key, name: el.querySelector('strong')?.textContent || key, role: profile?.caption || 'Agent' };
+      }) : [];
+      const bots = (Array.isArray(view.bots) && view.bots.length ? view.bots : null)
+        || (domBots.length ? domBots : null)
+        || (root.hasAttribute('data-native-desktop') ? DEFAULT_NATIVE_BOTS : undefined);
       // For the hosted shell use only rendered public messages from the bound
       // transcript. The native projector already carries scoped timeline receipts.
       const messages = view.messages || (bound(view) && transcript ? [...transcript.querySelectorAll('.ac-stream-message[data-role]')].map(el => ({
@@ -533,7 +543,7 @@
     mount(root, {
       getSnapshot,
       openRoom(key) {
-        if (app.openResearchSession) return app.openResearchSession(key);
+        if (app?.openResearchSession) return app.openResearchSession(key);
         const control = [...root.querySelectorAll('[data-select-session]')].find(el => el.dataset.selectSession === key);
         if (!control || control.disabled) return false;
         control.click();
