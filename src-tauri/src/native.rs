@@ -36,6 +36,7 @@ pub(crate) mod browser;
 mod chat_approval;
 mod chat_browser;
 pub(crate) mod chat_mcp;
+pub mod chatgpt_oauth;
 pub(crate) mod compute;
 pub(crate) mod engineering;
 pub(crate) mod engineering_v2;
