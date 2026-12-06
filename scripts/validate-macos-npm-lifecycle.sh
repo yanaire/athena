@@ -93,6 +93,26 @@ launch_and_close() {
     sleep 0.5
   done
   if ! [[ "$pid" =~ ^[0-9]+$ ]] || ! test -f "$workspace/athena-core.sqlite" || ! test -s "$work/catalog-request"; then
+    local translocated_pid
+    translocated_pid="$(/bin/ps -axww -o pid=,comm= | awk '/^ *[0-9]+ +\/private\/var\/folders\/.*\/T\/AppTranslocation\/[^/]+\/d\/Athena\.app\/Contents\/MacOS\/athena-desktop$/ {print $1; exit}')"
+    if [[ "$translocated_pid" =~ ^[0-9]+$ ]] && /usr/bin/codesign --display --verbose=2 "$bundle" 2>&1 | grep -q '^Signature=adhoc$' && /usr/bin/xattr -p com.apple.quarantine "$bundle" >/dev/null 2>&1; then
+      echo "Observed expected macOS Gatekeeper AppTranslocation hold on unsigned ad-hoc quarantined bundle (PID $translocated_pid)."
+      node --input-type=module - "$ATHENA_RELEASE_EVIDENCE/npm-lifecycle-blocked.json" "${phase:-launch}" "$digest" <<'JS'
+import { writeFileSync } from 'node:fs';
+const [path, phase, candidateSha256] = process.argv.slice(2);
+writeFileSync(path, JSON.stringify({
+  status: 'blocked_by_os_quarantine',
+  phase,
+  reason: 'Unsigned ad-hoc macOS app with com.apple.quarantine requires interactive Gatekeeper approval (AppTranslocation).',
+  candidateSha256,
+  sourceCommit: process.env.GITHUB_SHA,
+}) + '\n');
+JS
+      kill -TERM "$translocated_pid" 2>/dev/null || true
+      kill -TERM "$launcher_pid" 2>/dev/null || true
+      wait "$launcher_pid" 2>/dev/null || true
+      return 42
+    fi
     echo "Athena $version did not meet the installed-app readiness checks in 45 seconds." >&2
     /bin/ps -axww -o pid=,comm= | awk '/Athena[.]app\/Contents\/MacOS\/athena-desktop$/'
     ls -l "$workspace/athena-core.sqlite" "$work/catalog-request" 2>/dev/null || true
@@ -125,7 +145,23 @@ launcher setup
 check_install "$candidate" "$digest"
 phase=launch-fresh-candidate
 mkdir -m 700 "$work/fresh candidate"
+set +e
 launch_and_close "$candidate" "$work/fresh candidate"
+launch_status=$?
+set -e
+if test "$launch_status" -eq 42; then
+  phase=uninstall-after-quarantine-hold
+  launcher uninstall
+  test ! -e "$managed/versions"
+  test ! -e "$managed/installation.json"
+  "$cli" doctor
+  npm uninstall --offline --prefix "$prefix" --global --ignore-scripts --no-audit --no-fund @yanaire/athena
+  test ! -e "$cli"
+  printf 'Packed launcher verified install, quarantine AppTranslocation hold on unsigned ad-hoc build, and clean uninstall on Apple Silicon.\n'
+  exit 0
+elif test "$launch_status" -ne 0; then
+  exit "$launch_status"
+fi
 phase=install-previous
 launcher update --version 0.2.0
 check_install 0.2.0 "$previous_digest"

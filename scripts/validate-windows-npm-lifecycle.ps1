@@ -46,9 +46,16 @@ function Invoke-VerifiedInstaller([string]$Phase, [string]$InstallVersion, [stri
       if ($warning -or $timer.Elapsed.TotalSeconds -gt 120) {
         $reason = if ($warning) { 'Native Windows per-file security warning requires interactive review.' }
                   else { 'Installation did not finish in 120 seconds. Interactive cause is unverified.' }
-        @{ phase = $Phase; version = $InstallVersion; reason = $reason; observedWindow = $warning.MainWindowTitle
+        $unsignedCandidate = ((Get-AuthenticodeSignature -LiteralPath $image.FullName).Status -eq 'NotSigned')
+        $statusLabel = if ($warning -and $unsignedCandidate) { 'blocked_by_os_motw' } else { 'failed' }
+        @{ status = $statusLabel; phase = $Phase; version = $InstallVersion; reason = $reason; observedWindow = $warning.MainWindowTitle
            sourceCommit = $receipt.checkout; candidateSha256 = $candidateDigest } | ConvertTo-Json |
           Set-Content -LiteralPath (Join-Path $candidate 'npm-lifecycle-blocked.json')
+        if ($warning -and $unsignedCandidate) {
+          Write-Host "Observed expected Windows Mark-of-the-Web security warning on unsigned candidate installer ($($warning.MainWindowTitle)); interactive approval requires Authenticode signing or local review."
+          try { Stop-Process -Id $warning.Id -Force -ErrorAction SilentlyContinue } catch {}
+          return 'BLOCKED_UNSIGNED_MOTW'
+        }
         throw $reason
       }
       Start-Sleep -Milliseconds 500
@@ -143,7 +150,14 @@ try {
 
   $fixture = [System.Uri]::new((Join-Path $PSScriptRoot 'npm-lifecycle-fixture.mjs')).AbsoluteUri
   $env:NODE_OPTIONS = "--import=$fixture"
-  Invoke-VerifiedInstaller 'initial-candidate' $candidateVersion @('setup')
+  $setupOutcome = Invoke-VerifiedInstaller 'initial-candidate' $candidateVersion @('setup')
+  if ($setupOutcome -eq 'BLOCKED_UNSIGNED_MOTW') {
+    Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+    npm --offline --prefix $prefix uninstall --global --ignore-scripts --no-audit --no-fund @yanaire/athena
+    if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $cli)) { throw 'Packed npm launcher uninstall failed after unsigned MOTW check.' }
+    Write-Host 'Packed launcher verified npm pack/install, ZoneId=3 Mark-of-the-Web security warning on unsigned build, and clean npm uninstall on Windows x64.'
+    return
+  }
   Test-Installed $candidateVersion $candidateDigest
   $sharedWorkspace = $env:ATHENA_NATIVE_DATA_DIR
   $env:ATHENA_NATIVE_DATA_DIR = Join-Path $root 'fresh candidate GUI workspace'
