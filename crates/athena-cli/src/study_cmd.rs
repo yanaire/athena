@@ -2,15 +2,22 @@
 use athena_core::{network::NetworkPolicy, EngineError};
 use athena_providers::{ConfiguredProvider, Ollama, ProviderKind};
 use athena_research::{
-    autonomous::study::{
-        can_advance,
-        state::{Limits, Stage, Status, Study},
-        Runner,
+    autonomous::{
+        events::replay_research_events,
+        study::{
+            can_advance,
+            state::{Limits, Stage, Status, Study},
+            Runner,
+        },
+        tool_discovery::{registered_tools, ResearchToolCatalog, ToolSearchQuery},
     },
     intelligence::live::LiveClient,
 };
 use athena_runtime::{
-    chat_tools::approval::{ApprovalBroker, ApprovalFuture, ApprovalRequest, Decision},
+    chat_tools::{
+        approval::{ApprovalBroker, ApprovalFuture, ApprovalRequest, Decision},
+        Access, Capabilities,
+    },
     CancellationToken,
 };
 use athena_storage::DesktopStore;
@@ -85,6 +92,25 @@ pub(super) enum StudyCommand {
     Status {
         #[command(flatten)]
         scope: Scope,
+    },
+    /// List research tool summaries or inspect one exact descriptor.
+    Tools {
+        #[command(flatten)]
+        scope: Scope,
+        /// Return recommendations for this research goal.
+        #[arg(long)]
+        goal: Option<String>,
+        /// Return the full descriptor for this exact tool name, overriding --goal.
+        #[arg(long)]
+        inspect: Option<String>,
+    },
+    /// Replay persisted research events for this conversation.
+    Events {
+        #[command(flatten)]
+        scope: Scope,
+        /// Return events with journal sequence numbers strictly after this cursor.
+        #[arg(long, default_value_t = 0)]
+        after_seq: u64,
     },
 }
 
@@ -210,6 +236,49 @@ impl ApprovalBroker for LocalPythonApproval {
             Ok(decision)
         })
     }
+}
+
+struct DiscoveryApproval;
+
+impl ApprovalBroker for DiscoveryApproval {
+    fn decide<'a>(&'a self, _: &'a ApprovalRequest) -> ApprovalFuture<'a> {
+        Box::pin(async { Ok(Decision::Deny) })
+    }
+}
+
+fn tool_discovery(
+    scope: &Scope,
+    goal: Option<&str>,
+    inspect: Option<&str>,
+) -> Result<Value, EngineError> {
+    let store = DesktopStore::open_existing(&scope.db)?;
+    let tools = registered_tools(
+        &store,
+        &scope.project,
+        &scope.session,
+        Capabilities {
+            attachment: None,
+            approval: Arc::new(DiscoveryApproval),
+            browser: None,
+            freecad: false,
+        },
+    )?;
+    let catalog = ResearchToolCatalog::new(
+        Access {
+            store: &store,
+            project: &scope.project,
+            tools: &tools,
+        },
+        &scope.session,
+        &[],
+        None,
+    )?;
+    let value = match (inspect, goal.filter(|g| !g.trim().is_empty())) {
+        (Some(name), _) => serde_json::to_value(catalog.inspect(name)?),
+        (None, Some(goal)) => serde_json::to_value(catalog.recommend_for_goal(goal)),
+        (None, None) => serde_json::to_value(catalog.search(&ToolSearchQuery::default())),
+    };
+    value.map_err(|_| EngineError::new("output_failed", "Could not encode tool discovery."))
 }
 
 async fn run(
@@ -366,6 +435,24 @@ pub(super) async fn execute(
             let store = DesktopStore::open_existing(&scope.db)?;
             super::write_json(&summary(&scope.load(&store)?))
         }
+        StudyCommand::Tools {
+            scope,
+            goal,
+            inspect,
+        } => super::write_json(&tool_discovery(
+            &scope,
+            goal.as_deref(),
+            inspect.as_deref(),
+        )?),
+        StudyCommand::Events { scope, after_seq } => {
+            let store = DesktopStore::open_existing(&scope.db)?;
+            super::write_json(&replay_research_events(
+                &store,
+                &scope.project,
+                &scope.session,
+                after_seq,
+            )?)
+        }
     }
 }
 
@@ -373,6 +460,76 @@ pub(super) async fn execute(
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn discovery_reads_compact_summaries_and_exact_descriptors_in_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scope = Scope {
+            db: dir.path().join("private/native.db"),
+            project: "p".into(),
+            session: "study".into(),
+        };
+        assert!(tool_discovery(&scope, None, None).is_err());
+        assert!(!scope.db.exists());
+        let store = scope.open_for_start().unwrap();
+        let summaries = tool_discovery(&scope, None, None).unwrap();
+        let recommended = tool_discovery(&scope, Some("compare EMG RMS"), None).unwrap();
+        for list in [summaries, recommended] {
+            let rows = list.as_array().unwrap();
+            assert!(rows.iter().any(|row| row["name"] == "study_signal_rms"));
+            assert!(rows.iter().all(|row| row.get("definition").is_none()));
+        }
+        let name = athena_runtime::chat_tools::ngspice::NAME;
+        let descriptor = tool_discovery(&scope, Some("compare EMG RMS"), Some(name)).unwrap();
+        assert_eq!(
+            descriptor["definition"]["parameters"],
+            athena_runtime::chat_tools::ngspice::definition().parameters
+        );
+        assert_eq!(
+            tool_discovery(&scope, None, Some("unregistered_tool"))
+                .unwrap_err()
+                .code,
+            "research_tool_not_found"
+        );
+        drop(store);
+        scope.project = "other".into();
+        assert_eq!(
+            tool_discovery(&scope, None, None).unwrap_err().code,
+            "session_not_found"
+        );
+    }
+
+    #[tokio::test]
+    async fn events_accepts_an_exclusive_cursor_without_creating_a_missing_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("private/native.db");
+        let command = crate::Cli::try_parse_from([
+            "athena-native",
+            "study",
+            "events",
+            "--db",
+            db.to_str().unwrap(),
+            "--project",
+            "p",
+            "--session",
+            "study",
+            "--after-seq",
+            "7",
+        ])
+        .unwrap()
+        .command;
+        let crate::Command::Study {
+            command: StudyCommand::Events { scope, after_seq },
+        } = command
+        else {
+            panic!("Expected a study events command");
+        };
+        assert_eq!(after_seq, 7);
+        assert!(execute(StudyCommand::Events { scope, after_seq }, None)
+            .await
+            .is_err());
+        assert!(!db.exists());
+    }
 
     #[test]
     fn advance_requires_both_explicit_approvals() {

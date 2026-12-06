@@ -3,17 +3,26 @@ use super::{
     blobs::scientific_store, chat_approval::DesktopApproval, emit_to_native, host,
     research_api::workflow, unavailable, NativeHost, ProviderRoute, Reservation, Result, WINDOW,
 };
-use athena_core::{network::NetworkPolicy, v040::SelectionContext, EngineError};
+use athena_core::{
+    network::NetworkPolicy,
+    research_events::{ResearchEvent, ResearchEventKind},
+    v040::SelectionContext,
+    EngineError,
+};
 use athena_research::{
-    autonomous::study::{
-        can_advance, signal,
-        state::{Limits, Status, Study},
-        Runner,
+    autonomous::{
+        events::{replay_research_events, ResearchEventEmitter},
+        study::{
+            can_advance, signal,
+            state::{Limits, Status, Study},
+            Runner,
+        },
+        tool_discovery::{ToolDescriptorRecord, ToolSearchQuery, ToolSummary},
     },
     intelligence::live::LiveClient,
 };
 use athena_runtime::CancellationToken;
-use athena_storage::BoundModel;
+use athena_storage::{BoundModel, DesktopStore};
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -115,12 +124,66 @@ pub(crate) async fn native_study_status(
         .map(|study| view(&study, running.as_deref())))
 }
 
+#[tauri::command]
+pub(crate) async fn native_study_events(
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    after_seq: Option<u64>,
+) -> Result<Vec<ResearchEvent>> {
+    let owner = host(&app)?;
+    replay_research_events(
+        &owner.store,
+        &project_id,
+        &session_id,
+        after_seq.unwrap_or(0),
+    )
+}
+
+#[tauri::command]
+pub(crate) async fn native_study_discover_tools(
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    goal: Option<String>,
+    keyword: Option<String>,
+    category: Option<String>,
+) -> Result<Vec<ToolSummary>> {
+    let catalog = host(&app)?.study_tool_catalog(&app, &project_id, &session_id)?;
+    if let Some(goal) = goal.filter(|goal| !goal.trim().is_empty()) {
+        return Ok(catalog.recommend_for_goal(&goal));
+    }
+    let category = category
+        .map(|name| serde_json::from_value(serde_json::Value::String(name)))
+        .transpose()
+        .map_err(|_| {
+            EngineError::new("invalid_tool_category", "Unknown research tool category.")
+        })?;
+    Ok(catalog.search(&ToolSearchQuery {
+        keyword,
+        category,
+        only_available: false,
+    }))
+}
+
+#[tauri::command]
+pub(crate) async fn native_study_inspect_tool(
+    app: AppHandle,
+    project_id: String,
+    session_id: String,
+    tool_name: String,
+) -> Result<ToolDescriptorRecord> {
+    let catalog = host(&app)?.study_tool_catalog(&app, &project_id, &session_id)?;
+    Ok(catalog.inspect(&tool_name)?.clone())
+}
+
 async fn prepare(
     owner: &NativeHost,
     project: &str,
     session: &str,
 ) -> Result<(ProviderRoute, BoundModel)> {
     workflow::require_selection(&owner.store, project, session)?;
+    owner.store.require_session_lead(project, session, None)?;
     let mut route = owner.active_provider()?;
     if !route.is_ollama() {
         return Err(EngineError::new(
@@ -132,6 +195,26 @@ async fn prepare(
     route.model_capabilities(&selected.model).await?;
     route.prepare_model(&selected).await?;
     Ok((route, selected))
+}
+
+fn record_wave_outcome(
+    store: &DesktopStore,
+    study: &mut Study,
+    events: &ResearchEventEmitter<'_>,
+    result: Result<()>,
+) -> Result<()> {
+    // Runner observes cancellation before dispatch or persists it during a wave.
+    if study.status == Status::Ready && result.as_ref().is_err_and(|err| err.code == "cancelled") {
+        study.cancel(store)?;
+    }
+    let kind = match study.status {
+        Status::Paused => ResearchEventKind::ResearchPaused,
+        Status::Cancelled => ResearchEventKind::ResearchCancelled,
+        Status::Completed => ResearchEventKind::ResearchCompleted,
+        _ => return result,
+    };
+    events.emit(kind, None, None, json!({}))?;
+    result
 }
 
 fn launch(
@@ -195,29 +278,32 @@ fn launch(
             observe_tool: &observe_tool,
         };
         let outcome = async {
+            let events = ResearchEventEmitter::new(
+                &owner.store, &project, &session, "native-study-runner", &task.run, Some(&observe_tool),
+            )?;
+            let catalog = owner.study_tool_catalog(&app, &project, &session)?;
+            let tool_count = catalog.search(&ToolSearchQuery::default()).len();
+            events.emit_tool_discovered(json!({"toolCount": tool_count}))?;
             while can_advance(&study) {
-                if running.cancel.is_cancelled() {
-                    study.cancel(&owner.store)?;
-                    return Err(athena_research::autonomous::study::cancelled());
-                }
-                if running.pause.load(Ordering::Acquire) {
-                    study.pause(&owner.store)?;
-                    break;
-                }
                 let scope = &owner.store;
-                runner.advance(&mut study, &running.cancel, |queries| {
-                    let app = app.clone();
-                    let project = project.clone();
-                    let session = session.clone();
-                    async move {
-                        workflow::require_selection(scope, &project, &session)?;
-                        workflow::confirm(&app, format!(
-                            "Send these model-generated search phrases to public literature providers?\n\n{}",
-                            queries.join("\n")
-                        )).await?;
-                        workflow::require_selection(scope, &project, &session)
-                    }
-                }, |study| signal(&app, study)).await?;
+                let result = if running.pause.load(Ordering::Acquire) && !running.cancel.is_cancelled() {
+                    study.pause(scope)
+                } else {
+                    runner.advance(&mut study, &running.cancel, |queries| {
+                        let app = app.clone();
+                        let project = project.clone();
+                        let session = session.clone();
+                        async move {
+                            workflow::require_selection(scope, &project, &session)?;
+                            workflow::confirm(&app, format!(
+                                "Send these model-generated search phrases to public literature providers?\n\n{}",
+                                queries.join("\n")
+                            )).await?;
+                            workflow::require_selection(scope, &project, &session)
+                        }
+                    }, |study| signal(&app, study)).await
+                };
+                record_wave_outcome(scope, &mut study, &events, result)?;
             }
             if study.status == Status::Blocked {
                 return Err(EngineError::new("research_blocked", study.reason.as_deref().unwrap_or("Research is blocked.")));
@@ -341,4 +427,60 @@ pub(crate) async fn native_study_cancel(
         study.cancel(&owner.store)?;
     }
     Ok(view(&study, running.as_deref()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use athena_research::autonomous::study::cancelled;
+
+    #[test]
+    fn cancellation_before_or_during_dispatch_records_one_committed_transition() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = crate::native::open_test_store(tmp.path());
+        store.create_project("lab", "Lab").unwrap();
+        for (session, in_flight) in [("before", false), ("during", true)] {
+            store.create_session("lab", session, session).unwrap();
+            let mut study = Study::create(
+                &store,
+                "lab",
+                session,
+                "Study signals",
+                "local",
+                "model",
+                Limits::default(),
+            )
+            .unwrap();
+            store
+                .journal()
+                .begin_run(session, session, "Study")
+                .unwrap();
+            let events = ResearchEventEmitter::new(
+                &store,
+                "lab",
+                session,
+                "native-study-runner",
+                session,
+                None,
+            )
+            .unwrap();
+            if in_flight {
+                study.start(&store).unwrap();
+                study.cancel(&store).unwrap();
+            }
+            assert_eq!(
+                record_wave_outcome(&store, &mut study, &events, Err(cancelled()))
+                    .unwrap_err()
+                    .code,
+                "cancelled"
+            );
+            assert_eq!(
+                Study::load(&store, "lab", session).unwrap().unwrap().status,
+                Status::Cancelled
+            );
+            let replay = replay_research_events(&store, "lab", session, 0).unwrap();
+            assert_eq!(replay.len(), 1);
+            assert_eq!(replay[0].kind, ResearchEventKind::ResearchCancelled);
+        }
+    }
 }

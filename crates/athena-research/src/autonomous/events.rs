@@ -5,6 +5,7 @@ use athena_core::{
         ArtifactEditionRef, ResearchEvent, ResearchEventKind, SurfaceConnection,
         RESEARCH_EVENT_SCHEMA_VERSION,
     },
+    surface::VerificationState,
     EngineError, Event,
 };
 use athena_storage::DesktopStore;
@@ -62,6 +63,16 @@ impl<'a> ResearchEventEmitter<'a> {
     ) -> Result<Event> {
         self.store
             .require_writable_session(self.project, self.session)?;
+        if kind != ResearchEventKind::VerificationCompleted
+            && artifact.is_some_and(|edition| {
+                edition.verification_state == VerificationState::IndependentlyVerified
+            })
+        {
+            return Err(EngineError::new(
+                "unverified_state_claim",
+                "Only verification.completed events may attest IndependentlyVerified.",
+            ));
+        }
         let follow_ai_target = follow_ai_target.or_else(|| {
             if matches!(
                 kind,

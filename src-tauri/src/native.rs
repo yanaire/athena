@@ -6,6 +6,7 @@ use athena_core::{EngineError, Event};
 use athena_providers::ConfiguredProvider;
 #[cfg(test)]
 use athena_providers::Ollama;
+use athena_research::autonomous::tool_discovery::{registered_tools, ResearchToolCatalog};
 use athena_runtime::team::{
     run_routed_actor_team_with_tools, RoutedTeam, TeamLimits, TeamMember, TeamRoute,
     TeamWorkerRoute,
@@ -234,6 +235,35 @@ fn native_snapshot(
 }
 
 impl NativeHost {
+    fn study_tool_catalog(
+        &self,
+        app: &AppHandle,
+        project: &str,
+        session: &str,
+    ) -> Result<ResearchToolCatalog> {
+        let tools = registered_tools(
+            &self.store,
+            project,
+            session,
+            chat_tools::Capabilities {
+                attachment: None,
+                approval: Arc::new(chat_approval::DesktopApproval(app.clone())),
+                browser: None,
+                freecad: false,
+            },
+        )?;
+        ResearchToolCatalog::new(
+            chat_tools::Access {
+                store: &self.store,
+                project,
+                tools: &tools,
+            },
+            session,
+            &[],
+            None,
+        )
+    }
+
     #[cfg(test)]
     pub fn open(path: &Path, helper: Option<PathBuf>, endpoint: &str) -> Result<Arc<Self>> {
         Self::with_provider(

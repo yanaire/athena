@@ -348,6 +348,50 @@ fn typed_emitters_write_the_canonical_event_kinds() {
 }
 
 #[test]
+fn only_verification_completed_can_attest_independently_verified_editions() {
+    use ResearchEventKind::*;
+
+    let (_dir, store) = storage();
+    let edition = ArtifactEditionRef {
+        verification_state: VerificationState::IndependentlyVerified,
+        ..edition(&publish_trace(&store, b"time,voltage\n1,2\n"))
+    };
+    let emitter = ResearchEventEmitter::new(&store, PROJECT, SESSION, WORKER, RUN, None).unwrap();
+    let before = store.journal().last_seq(SESSION).unwrap();
+    for kind in [
+        ResearchPlanned,
+        ToolDiscovered,
+        ApprovalRequested,
+        ToolStarted,
+        ToolCompleted,
+        EvidenceOpened,
+        ExperimentStarted,
+        ArtifactPublished,
+        ResearchPaused,
+        ResearchCancelled,
+        ResearchCompleted,
+    ] {
+        let error = emitter
+            .emit(kind, Some(&edition), None, json!({}))
+            .unwrap_err();
+        assert_eq!(error.code, "unverified_state_claim", "{kind:?}");
+        assert_eq!(
+            error.message,
+            "Only verification.completed events may attest IndependentlyVerified."
+        );
+    }
+    assert_eq!(store.journal().last_seq(SESSION).unwrap(), before);
+
+    emitter
+        .emit_verification_completed(Some(&edition), json!({}))
+        .unwrap();
+    let replayed = replay_research_events(&store, PROJECT, SESSION, before).unwrap();
+    assert_eq!(replayed.len(), 1);
+    assert_eq!(replayed[0].kind, VerificationCompleted);
+    assert_eq!(replayed[0].artifact.as_ref(), Some(&edition));
+}
+
+#[test]
 fn live_events_are_committed_before_observation_and_replay_keeps_edition_and_order() {
     let (dir, store) = storage();
     let path = dir.path().join("private/native.db");
