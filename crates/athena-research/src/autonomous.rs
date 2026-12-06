@@ -6,6 +6,8 @@ mod dag;
 mod journal;
 mod live;
 mod measurement;
+pub mod model_routing;
+pub mod plan;
 mod rc;
 mod routing;
 pub mod study;
