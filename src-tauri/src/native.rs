@@ -34,6 +34,7 @@ pub(crate) mod blobs;
 pub(crate) mod bots;
 pub(crate) mod browser;
 pub(crate) mod browser_use;
+pub(crate) mod computer_use;
 mod chat_approval;
 mod chat_browser;
 pub(crate) mod chat_mcp;
