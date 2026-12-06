@@ -217,6 +217,7 @@ fn seal_and_verify_bundle(
 }
 
 #[tokio::test]
+#[cfg_attr(not(unix), ignore = "requires the Unix Python notebook adapter")]
 async fn scenario_a_real_uci_emg_end_to_end_research() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("private/native.db");

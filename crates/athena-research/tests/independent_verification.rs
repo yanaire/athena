@@ -537,6 +537,10 @@ async fn assert_replay_interruption(plan: &SeedSchedule, saved: &[ExperimentRunR
     ignore = "requires the macOS or Linux ngspice adapter"
 )]
 async fn local_ngspice_rc_trace_matches_independent_transfer_and_step_equations() {
+    if !athena_tooling::engineering_rc::ngspice_available() {
+        eprintln!("Skipping live ngspice check: ngspice is not installed on this host.");
+        return;
+    }
     let mut simulation =
         simulate_rc_filter(RcAnalysisInput::default(), true, CancellationToken::new())
             .await
