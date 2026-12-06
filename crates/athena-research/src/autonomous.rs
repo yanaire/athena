@@ -9,6 +9,7 @@ mod measurement;
 mod rc;
 mod routing;
 pub mod study;
+pub mod tool_discovery;
 
 pub use dag::*;
 pub use journal::*;

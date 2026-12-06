@@ -5,6 +5,7 @@ pub mod csv;
 pub mod dispatch;
 pub mod freecad;
 pub mod mcp;
+pub mod ngspice;
 
 use crate::{check_active, CancellationToken};
 use athena_core::{EngineError, ToolDefinition};
