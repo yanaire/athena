@@ -4,6 +4,7 @@
 pub mod adaptive;
 mod dag;
 pub mod dataset;
+pub mod events;
 mod journal;
 mod live;
 mod measurement;
