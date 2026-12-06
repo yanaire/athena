@@ -3,6 +3,7 @@
 //! original wall-clock deadline. Budget units count isolated role attempts.
 pub mod adaptive;
 mod dag;
+pub mod dataset;
 mod journal;
 mod live;
 mod measurement;
