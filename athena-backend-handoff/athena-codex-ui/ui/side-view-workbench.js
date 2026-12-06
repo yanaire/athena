@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const tabs = {browser: 'Browser Use', workflow: 'Workflow', terminal: 'Terminal', canvas: 'Canvas'};
+  const tabs = {browser: 'Browser Use', paper: 'Paper', workflow: 'Workflow', terminal: 'Terminal', canvas: 'Canvas'};
   const widthKey = 'athena.ui.side-view-width.v1';
   const toggleSelector = '#ac-panel-toggle, [data-side-view-toggle]';
   const el = (tag, text, cls) => {
@@ -29,7 +29,7 @@
   const editionPin = ref => ref && typeof ref.name === 'string' && ref.name && Number.isSafeInteger(ref.version)
     && ref.version > 0 && /^[a-f\d]{64}$/i.test(ref.sha256) ? {name: ref.name, version: ref.version, sha256: ref.sha256} : null;
   let drawer, root, active = 'browser', visible = false, opener, preferred = 560;
-  let state, canvasHandle, drag, scopeObserver, layoutObserver, terminalFrame, listenStarted = false;
+  let state, canvasHandle, readerHandle, drag, scopeObserver, layoutObserver, terminalFrame, listenStarted = false;
   const q = selector => drawer.querySelector(selector);
   const byId = id => q('#sv-' + id);
   const blank = (projectId, sessionId) => ({
@@ -45,6 +45,12 @@
     state = blank(projectId, sessionId);
     if (drawer) {
       byId('url').value = byId('command').value = '';
+      byId('action').value = 'navigate';
+      byId('selector').value = byId('type-text').value = '';
+      byId('live-result').replaceChildren();
+      resetPaper();
+      if (active === 'paper') paintPaper();
+      liveControls();
       byId('terminal-status').textContent = byId('workflow-status').textContent = '';
       byId('editions').hidden = true;
       byId('edition').replaceChildren();
@@ -108,10 +114,18 @@
         <form id="sv-address"><label for="sv-url">URL</label><div class="sv-row"><input id="sv-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…" aria-describedby="sv-allowed"><button class="sv-primary" type="submit">Open Native</button></div></form>
         <p id="sv-allowed" class="sv-note"></p>
         <div class="sv-tools" role="group" aria-label="Address history"><button id="sv-back" title="Reopen previous address">Back</button><button id="sv-forward" title="Reopen next address">Forward</button><button id="sv-reload" title="Reopen current address in Athena Browser">Reload</button></div>
+        <h3>Live Chromium</h3>
+        <p class="sv-note" id="sv-live-note"></p>
+        <div class="sv-tools" style="margin-block:8px"><label for="sv-action">Action</label><select id="sv-action"><option value="navigate">Navigate</option><option value="screenshot">Screenshot</option><option value="click">Click</option><option value="type">Type</option></select></div>
+        <div id="sv-selector-row" hidden><label for="sv-selector">CSS selector</label><div class="sv-row"><input id="sv-selector" maxlength="512" autocomplete="off" spellcheck="false" placeholder="#search"></div></div>
+        <div id="sv-type-row" hidden><label for="sv-type-text">Text to enter</label><div class="sv-row"><input id="sv-type-text" autocomplete="off" maxlength="4096"></div></div>
+        <div class="sv-tools"><button id="sv-run-browser">Run Browser Use</button><button id="sv-extract">Extract Paper → Reader</button></div>
         <p class="sv-status" id="sv-browser-status" role="status"></p>
+        <div id="sv-live-result"></div>
         <h3>Agent activity</h3><ol id="sv-actions" class="sv-list"></ol>
         <h3>Captured references</h3><label id="sv-editions" hidden>Discovery edition <select id="sv-edition"></select></label><ul id="sv-refs" class="sv-list"></ul>
       </section>
+      <section id="sv-paper" class="sv-page" role="tabpanel" hidden><div id="sv-reader"></div></section>
       <section id="sv-workflow" class="sv-page" role="tabpanel" hidden>
         <h3>Research workflow</h3><p id="sv-workflow-status" class="sv-note" role="status"></p>
         <div id="sv-graph"></div><div id="sv-inspect"></div>
@@ -145,6 +159,9 @@
     setWidth(preferred);
     byId('close').addEventListener('click', close);
     byId('address').addEventListener('submit', e => { e.preventDefault(); if (e.isTrusted) navigate(byId('url').value); });
+    byId('action').addEventListener('change', liveControls);
+    byId('run-browser').addEventListener('click', e => { if (e.isTrusted) runBrowserUse(byId('action').value); });
+    byId('extract').addEventListener('click', e => { if (e.isTrusted) runBrowserUse('extract_paper'); });
     for (const [id, delta] of [['back', -1], ['forward', 1], ['reload', 0]]) {
       byId(id).addEventListener('click', e => {
         if (!e.isTrusted) return;
@@ -164,7 +181,7 @@
     byId('shell').addEventListener('submit', e => { e.preventDefault(); if (e.isTrusted) runCommand(); });
     q('.sv-tabs').addEventListener('keydown', e => {
       const keys = Object.keys(tabs), i = keys.indexOf(active);
-      const key = {ArrowLeft: keys[(i + 3) % 4], ArrowRight: keys[(i + 1) % 4], Home: keys[0], End: keys[3]}[e.key];
+      const key = {ArrowLeft: keys[(i + keys.length - 1) % keys.length], ArrowRight: keys[(i + 1) % keys.length], Home: keys[0], End: keys.at(-1)}[e.key];
       if (key) { e.preventDefault(); setTab(key); byId('tab-' + key).focus(); }
     });
     bindResize();
@@ -192,7 +209,11 @@
     setWidth(preferred, true);
     setTab(tab);
     if (tab === 'browser' && payload) {
-      if (Object.hasOwn(payload, 'allowlist')) s.allowlist = list(payload.allowlist).filter(v => typeof v === 'string').map(v => v.toLowerCase());
+      if (Object.hasOwn(payload, 'allowlist')) {
+        s.allowlist = list(payload.allowlist).filter(v => typeof v === 'string').map(v => v.toLowerCase());
+        byId('live-result').replaceChildren();
+        browserStatus();
+      }
       if (typeof payload.url === 'string') byId('url').value = payload.url;
       if (Object.hasOwn(payload, 'edition')) loadReferences(payload.edition);
       paintBrowser();
@@ -214,6 +235,8 @@
     }
     if (tab === 'workflow' && visible) loadWorkflow();
     if (tab === 'browser' && visible) discoverReferences(workspace(hostState()));
+    if (tab === 'browser') liveControls();
+    if (tab === 'paper' && !readerHandle && (window.AthenaPaperReader?.mount || !byId('reader').hasChildNodes())) paintPaper();
     if (tab === 'terminal') { syncTerminalSnapshot(workspace(hostState())); terminalControls(); paintTerminal(); }
   }
   function close() {
@@ -318,6 +341,109 @@
   function browserStatus(message) {
     byId('browser-status').textContent = message ?? (browserIpc()
       ? 'Approved references open in Athena Browser.' : 'Standalone preview · Native browser disconnected.');
+  }
+  function liveControls() {
+    const action = byId('action').value, desktop = typeof window.__TAURI__?.core?.invoke === 'function';
+    byId('selector-row').hidden = action !== 'click' && action !== 'type';
+    byId('type-row').hidden = action !== 'type';
+    byId('live-note').textContent = desktop
+      ? 'Each action starts in a fresh Chromium page. Use a supported academic URL or a local HTTP page.'
+      : 'Live browser actions require the Athena desktop app.';
+    for (const id of ['run-browser', 'extract', 'action', 'selector', 'type-text'])
+      byId(id).disabled = !desktop || !!state.livePending;
+  }
+  async function runBrowserUse(action, raw = byId('url').value) {
+    const s = syncScope(), url = address(raw), core = window.__TAURI__?.core;
+    if (s.livePending || typeof core?.invoke !== 'function') return;
+    if (!url) { browserStatus('Address blocked. Check the scheme and allowed hosts.'); return; }
+    const request = {action, url};
+    const allowlist = s.allowlist;
+    if (allowlist) request.allowedHosts = allowlist;
+    if (action === 'click' || action === 'type') {
+      request.selector = byId('selector').value.trim();
+      if (!request.selector) { browserStatus('Enter a CSS selector for this action.'); byId('selector').focus(); return; }
+      if (action === 'type') request.text = byId('type-text').value;
+    }
+    s.livePending = true;
+    liveControls();
+    byId('live-result').replaceChildren();
+    browserStatus('Running Chromium…');
+    try {
+      const result = await core.invoke('browser_use_execute_action', {request});
+      if (!current(s) || allowlist !== s.allowlist) return;
+      if (result?.ok !== true) {
+        browserStatus(result?.blocked === 'captcha_detected' ? 'Stopped at a CAPTCHA or anti-bot challenge.'
+          : result?.error || result?.blocked || 'Browser action failed.');
+        return;
+      }
+      if (!address(result.url)) throw Error('Browser returned an address outside this workspace’s allowed hosts.');
+      paintLiveResult(result, s, allowlist);
+      pushBrowserAction({type:action, url:result.url, title:result.title, status:'Completed'});
+      browserStatus('Captured in Chromium.');
+      if (action === 'extract_paper' && result.paper && visible && active === 'browser') openPaper(result, s);
+    } catch (e) { if (current(s) && allowlist === s.allowlist) browserStatus(errorText(e)); }
+    finally { s.livePending = false; if (current(s)) liveControls(); }
+  }
+  function paintLiveResult(result, s, allowlist) {
+    const stage = byId('live-result');
+    stage.replaceChildren(el('h3', result.title || 'Browser capture'), note(result.url));
+    if (result.screenshotBase64) {
+      const image = el('img');
+      image.alt = 'Chromium screenshot of ' + (result.title || result.url);
+      image.style.width = '100%';
+      image.src = 'data:image/png;base64,' + result.screenshotBase64;
+      stage.append(image);
+    }
+    stage.append(el('pre', result.textExcerpt));
+    const tools = el('div', null, 'sv-tools'), reader = el('button', 'Open in Paper Reader');
+    reader.addEventListener('click', e => {
+      if (!e.isTrusted || !current(s) || allowlist !== s.allowlist) return;
+      if (result.paper) openPaper(result, s);
+      else runBrowserUse('extract_paper', result.url);
+    });
+    tools.append(reader);
+    stage.append(tools);
+    const links = list(result.links).filter(link => address(link?.url));
+    if (links.length) {
+      const items = el('ul', null, 'sv-list');
+      for (const link of links) {
+        const item = el('li'), button = el('button', link.text || link.url);
+        button.addEventListener('click', e => {
+          if (!e.isTrusted || !current(s) || s.livePending || allowlist !== s.allowlist) return;
+          byId('url').value = link.url;
+          runBrowserUse('navigate', link.url);
+        });
+        item.append(button, note(link.url));
+        items.append(item);
+      }
+      stage.append(el('h3', 'Links'), items);
+    }
+  }
+  function openPaper(result, s) {
+    const paper = {...result.paperMeta, ...result.paper};
+    s.paper = paper;
+    if (!readerHandle) byId('reader').replaceChildren();
+    open('paper');
+    window.dispatchEvent(new CustomEvent('athena:open-paper-reader', {detail:{paper, projectId:s.projectId, sessionId:s.sessionId}}));
+  }
+  function resetPaper() {
+    readerHandle?.dispose?.();
+    readerHandle = null;
+    byId('reader').replaceChildren();
+  }
+  function paintPaper() {
+    const host = byId('reader'), {paper, projectId, sessionId} = state;
+    if (typeof window.AthenaPaperReader?.mount === 'function') {
+      try {
+        host.replaceChildren();
+        readerHandle = window.AthenaPaperReader.mount(host, {paper, projectId, sessionId});
+        return;
+      } catch (e) { host.replaceChildren(note('Paper Reader could not open · ' + errorText(e))); }
+    }
+    if (!paper) { host.append(note('Extract a paper from the Browser Use tab to read it here.')); return; }
+    host.append(el('h2', paper.title || 'Extracted paper'), note(list(paper.authors).join(', ')), note(paper.url));
+    if (paper.abstract) host.append(el('h3', 'Abstract'), el('p', paper.abstract));
+    for (const section of list(paper.sections)) host.append(el('h3', section.heading), el('p', section.text));
   }
   async function navigate(raw, position = null, saved = null) {
     const s = syncScope(), url = address(raw), invoke = browserIpc();

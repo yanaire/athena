@@ -102,7 +102,7 @@ async function fixture(t, studyEvents = []) {
   return { page, tab, button, mount, publishWorkspace };
 }
 
-test('mount, open, setTab, close and toggle expose a single four-tab workbench', async t => {
+test('mount, open, setTab, close and toggle expose a single five-tab workbench', async t => {
   const { page, tab, mount } = await fixture(t);
   const tabs = page.getByRole('tablist');
   assert.equal(await tabs.isVisible(), false);
@@ -110,7 +110,7 @@ test('mount, open, setTab, close and toggle expose a single four-tab workbench',
   await page.evaluate(() => window.workbench.open('workflow'));
   assert.equal(await tabs.count(), 1);
   assert.deepEqual(await tabs.getByRole('tab').allTextContents().then(labels => labels.map(label => label.trim())),
-    ['Browser Use', 'Workflow', 'Terminal', 'Canvas']);
+    ['Browser Use', 'Paper', 'Workflow', 'Terminal', 'Canvas']);
   assert.equal(await tab('Workflow').getAttribute('aria-selected'), 'true');
   assert.equal(await page.getByRole('tabpanel').count(), 1);
   await page.evaluate(() => window.workbench.setTab('terminal'));
