@@ -132,10 +132,7 @@ fn seal_and_verify_bundle(
                         .cloned()
                         .unwrap_or_else(|| "CC BY 4.0".into()),
                     policy: DatasetInclusionPolicy::NonRedistributableDigestRef {
-                        acquisition: metadata
-                            .get("upstream_source")
-                            .cloned()
-                            .unwrap_or_default(),
+                        acquisition: metadata.get("upstream_source").cloned().unwrap_or_default(),
                     },
                 },
             },
@@ -223,8 +220,8 @@ async fn scenario_a_real_uci_emg_end_to_end_research() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("private/native.db");
     let store = DesktopStore::open(&db_path, None).unwrap();
-    let blobs = ScientificBlobStore::open(&dir.path().join("scientific"), StoreQuota::default())
-        .unwrap();
+    let blobs =
+        ScientificBlobStore::open(&dir.path().join("scientific"), StoreQuota::default()).unwrap();
     let project = "scenario-a-emg";
     let session = "emg-session-1";
     let run_id = "emg-run-1";
@@ -672,15 +669,9 @@ async fn scenario_b_rc_filter_dynamic_ngspice_end_to_end_research() {
         )
         .unwrap();
 
-    let emitter = ResearchEventEmitter::new(
-        &store,
-        project,
-        session,
-        "chief-orchestrator",
-        run_id,
-        None,
-    )
-    .unwrap();
+    let emitter =
+        ResearchEventEmitter::new(&store, project, session, "chief-orchestrator", run_id, None)
+            .unwrap();
 
     // 1. Dynamic Tool Discovery (NOT calling RC optimizer directly — discovering ngspice_rc_analysis!)
     let approval = RecordingApproval::allow();
@@ -821,8 +812,14 @@ async fn scenario_b_rc_filter_dynamic_ngspice_end_to_end_research() {
     .unwrap();
     dag.complete(0).unwrap();
 
-    assert_eq!(approval.requests.lock().unwrap().as_slice(), &[ngspice::NAME]);
-    assert!(receipt.editions.iter().any(|e| e.name == "rc_simulation.json"));
+    assert_eq!(
+        approval.requests.lock().unwrap().as_slice(),
+        &[ngspice::NAME]
+    );
+    assert!(receipt
+        .editions
+        .iter()
+        .any(|e| e.name == "rc_simulation.json"));
     assert!(receipt.editions.iter().any(|e| e.name == "rc_response.svg"));
     assert!(receipt.editions.iter().any(|e| e.name == "rc_sweep.csv"));
 
