@@ -1,0 +1,73 @@
+/* Use the same light and dark surfaces as the surrounding Athena chrome. */
+#athena-codex #ac-settings-backdrop {
+  background: rgb(16 18 23 / 28%);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+#athena-codex[data-theme="dark"] #ac-settings-backdrop { background: rgb(0 0 0 / 52%); }
+#athena-codex #ac-settings-backdrop :is(.ast-sheet, .ast-dialog) {
+  width: min(860px, 100%);
+  border: 1px solid var(--ac-border);
+  border-radius: 14px;
+  background: var(--ac-canvas);
+  color: var(--ac-text);
+  box-shadow: 0 16px 64px rgb(0 0 0 / 16%);
+  font-family: var(--ac-font-sans, system-ui, sans-serif);
+}
+#athena-codex #ac-settings-backdrop .ast-header { min-height: 54px; padding: 12px 20px; border-color: var(--ac-line); }
+#athena-codex #ac-settings-backdrop .ast-title-wrap h1 { font-size: 16px; font-weight: 600; }
+#athena-codex #ac-settings-backdrop :is(.ast-sidebar, .ast-nav) { background: var(--ac-sidebar); border-color: var(--ac-line); }
+#athena-codex #ac-settings-backdrop .ast-nav-item { gap: 9px; border-radius: 6px; color: var(--ac-text-secondary); font-size: 13px; }
+#athena-codex #ac-settings-backdrop .ast-nav-item:hover,
+#athena-codex #ac-settings-backdrop .ast-close:hover { background: var(--ac-surface-hover); color: var(--ac-text); }
+#athena-codex #ac-settings-backdrop .ast-nav-item[aria-selected="true"] { color: var(--ac-text); background: var(--ac-surface-active); font-weight: 600; }
+#athena-codex #ac-settings-backdrop .ast-content { background: var(--ac-canvas); }
+#athena-codex #ac-settings-backdrop .ast-panel { color: var(--ac-text); overflow-wrap: anywhere; }
+#athena-codex #ac-settings-backdrop .ast-panel h2 { color: var(--ac-text); font-size: 19px; letter-spacing: -.025em; }
+#athena-codex #ac-settings-backdrop :is(.ast-footer, .ast-badge, .ast-text-preview, .ast-connection-notice) {
+  background: var(--ac-sidebar); color: var(--ac-text-secondary); border-color: var(--ac-line);
+}
+#athena-codex #ac-settings-backdrop :is(.ast-setting-row, .ast-subsection, .ast-runtime-host, .ast-connection-row, .ast-about-details > div) { border-color: var(--ac-line); }
+#athena-codex #ac-settings-backdrop :is(.ast-section-heading p, .ast-setting-copy p, .ast-inline-tip, .ast-preview-caption, .ast-close, .ast-title-wrap > svg, .anp-meta, .ast-footer kbd) { color: var(--ac-text-secondary); }
+#athena-codex #ac-settings-backdrop :is(.ast-setting-copy h3, .ast-setting-copy > label, .ast-text-preview p, .ast-about-brand h3, .ast-connection-row strong) { color: var(--ac-text); }
+#athena-codex #ac-settings-backdrop .anp-card {
+  min-width: 0; margin: 0 0 16px; padding: 16px;
+  border: 1px solid var(--ac-border); border-radius: 10px;
+  background: var(--ac-canvas); color: var(--ac-text);
+}
+#athena-codex #ac-settings-backdrop .anp-card h3 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+#athena-codex #ac-settings-backdrop :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) {
+  box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 34px;
+  padding: 6px 9px; border: 1px solid var(--ac-border); border-radius: 6px;
+  background: var(--ac-canvas); color: var(--ac-text); font: inherit;
+}
+#athena-codex #ac-settings-backdrop :is(.ast-button, .ams-button, .ast-size-option, .ast-theme-option, .anp-card button) {
+  min-height: 32px; border: 1px solid var(--ac-border); border-radius: 6px;
+  background: var(--ac-canvas); color: var(--ac-text); box-shadow: none;
+}
+#athena-codex #ac-settings-backdrop :is(.ast-button, .ams-button, .anp-card button) { padding: 5px 11px; font: inherit; font-size: 12px; }
+#athena-codex #ac-settings-backdrop :is(.ast-button, .ams-button, .anp-card button):enabled:hover { background: var(--ac-surface-hover); }
+#athena-codex #ac-settings-backdrop :is(.ast-size-option, .ast-theme-option)[aria-checked="true"] { border-color: var(--ac-text-secondary); color: var(--ac-text); background: var(--ac-surface-active); }
+#athena-codex #ac-settings-backdrop .ast-switch input:checked + .ast-switch-track { background: var(--ac-text); border-color: var(--ac-text); }
+#athena-codex #ac-settings-backdrop .ast-switch-track::after { background: var(--ac-canvas); }
+#athena-codex #ac-settings-backdrop .anp-card .anp-sign-in { color: var(--ac-canvas); background: var(--ac-text); border-color: transparent; }
+#athena-codex #ac-settings-backdrop .anp-card .anp-sign-in:enabled:hover { background: var(--ac-text); opacity: .86; }
+#athena-codex #ac-settings-backdrop :is(button, select, input):disabled { opacity: .55; cursor: default; }
+#athena-codex #ac-settings-backdrop :is(button, select, input, textarea, [tabindex]):focus-visible { outline: 2px solid var(--ac-focus-ring); outline-offset: 2px; }
+#athena-codex #ac-settings-backdrop .anp-account-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+#athena-codex #ac-settings-backdrop .anp-account-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); margin-top: 14px; }
+#athena-codex #ac-settings-backdrop .anp-account-fields label { display: grid; gap: 4px; color: var(--ac-text-secondary); font-size: 12px; }
+#athena-codex #ac-settings-backdrop .anp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+#athena-codex #ac-settings-backdrop .anp-environment { margin: 12px 0 0; }
+#athena-codex #ac-settings-backdrop .anp-environment > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 6px 0; border-top: 1px solid var(--ac-line); }
+#athena-codex #ac-settings-backdrop .anp-environment dd { margin: 0; color: var(--ac-text-secondary); }
+#ast-panel-models:has(#anp-chatgpt-account) > .agr-connections { display: none; }
+@media (pointer: coarse) {
+  #athena-codex #ac-settings-backdrop :is(.ast-nav-item, .ast-close, .ast-button, .anp-card button, select) { min-height: 44px; }
+}
+#athena-codex .anp-chat-log { padding-block: 12px; }
+#athena-codex .anp-chat-note { margin-block: 0 12px; color: var(--ac-text-secondary); font-size: 12px; }
+#athena-codex .anp-chat-log :is(.ac-user-message, .ac-response) { white-space: pre-wrap; overflow-wrap: anywhere; }
+#athena-codex .anp-chat-log .ac-response { margin-block-end: 20px; }
+#athena-codex[data-chat-empty="true"] #ac-conversation:has(.anp-chat-log:not([hidden])) :is(.ac-chat-heading, .ac-chat-suggestions) { display: none; }
+#athena-codex[data-chat-empty="true"] #ac-conversation:has(.anp-chat-log:not([hidden]))::after { flex: none; }

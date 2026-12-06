@@ -29,7 +29,7 @@
   const editionPin = ref => ref && typeof ref.name === 'string' && ref.name && Number.isSafeInteger(ref.version)
     && ref.version > 0 && /^[a-f\d]{64}$/i.test(ref.sha256) ? {name: ref.name, version: ref.version, sha256: ref.sha256} : null;
   let drawer, root, active = 'browser', visible = false, opener, preferred = 560;
-  let state, canvasHandle, drag, scopeObserver, terminalFrame, listenStarted = false;
+  let state, canvasHandle, drag, scopeObserver, layoutObserver, terminalFrame, listenStarted = false;
   const q = selector => drawer.querySelector(selector);
   const byId = id => q('#sv-' + id);
   const blank = (projectId, sessionId) => ({
@@ -81,7 +81,17 @@
   function mount(target = document.querySelector('#athena-codex') || document.body) {
     if (!target?.append) throw new TypeError('A workbench host element is required.');
     if (drawer) {
-      if (target !== root) { root = target; root.append(drawer); syncScope(); observeWorkspace(); }
+      if (target !== root) {
+        delete root.dataset.svOpen;
+        delete root.dataset.svResizing;
+        root.style.removeProperty('--sv-width');
+        root = target;
+        root.append(drawer);
+        syncScope();
+        observeWorkspace();
+        observeLayout();
+        setWidth(preferred);
+      }
       return api;
     }
     root = target;
@@ -158,6 +168,7 @@
       if (key) { e.preventDefault(); setTab(key); byId('tab-' + key).focus(); }
     });
     bindResize();
+    observeLayout();
     observeWorkspace();
     subscribeNative();
     return api;
@@ -178,7 +189,7 @@
     drawer.dataset.open = 'true';
     drawer.setAttribute('aria-hidden', 'false');
     syncToggle();
-    setWidth(preferred);
+    setWidth(preferred, true);
     setTab(tab);
     if (tab === 'browser' && payload) {
       if (Object.hasOwn(payload, 'allowlist')) s.allowlist = list(payload.allowlist).filter(v => typeof v === 'string').map(v => v.toLowerCase());
@@ -208,6 +219,10 @@
   function close() {
     if (!visible) return;
     visible = false;
+    drag = null;
+    delete root.dataset.svResizing;
+    root.dataset.svOpen = 'false';
+    root.style.removeProperty('--sv-width');
     drawer.dataset.open = 'false';
     drawer.setAttribute('aria-hidden', 'true');
     drawer.inert = true;
@@ -226,13 +241,23 @@
       if (button.hasAttribute('data-morph-tooltip')) button.dataset.morphTooltip = button.getAttribute('aria-label');
     }
   }
-  function setWidth(width) {
+  function setWidth(width, opening = false) {
     if (!drawer) return;
-    const max = Math.min(1200, document.documentElement.clientWidth || window.innerWidth), min = Math.min(320, max);
+    const desktop = window.matchMedia('(min-width: 900px)').matches;
+    const viewport = document.documentElement.clientWidth || window.innerWidth;
+    const stage = root.querySelector(':scope > .ac-stage');
+    // Leave room for the composer, including when the project sidebar is expanded.
+    const available = desktop && stage ? Math.max(0, stage.clientWidth - 320) : viewport;
+    const max = Math.min(1200, available), min = Math.min(320, max);
     const px = Math.round(Math.min(max, Math.max(min, width)));
     drawer.style.width = px + 'px';
+    if (visible && desktop && !opening && root.style.getPropertyValue('--sv-width') !== px + 'px') root.dataset.svResizing = 'true';
+    root.dataset.svOpen = String(visible && desktop);
+    if (visible && desktop) root.style.setProperty('--sv-width', px + 'px');
+    else root.style.removeProperty('--sv-width');
     const header = root.querySelector('.ac-header')?.getBoundingClientRect();
-    drawer.style.top = (header && header.top <= header.height ? Math.max(0, header.bottom) : 0) + 'px';
+    const origin = desktop ? root.getBoundingClientRect().top : 0;
+    drawer.style.top = (header ? Math.max(0, header.bottom - origin) : 0) + 'px';
     const grip = q('.sv-grip');
     for (const [key, value] of Object.entries({min, max, now: px})) grip.setAttribute('aria-value' + key, String(value));
     return px;
@@ -241,6 +266,14 @@
     preferred = px;
     try { window.localStorage.setItem(widthKey, String(px)); } catch { /* Optional storage. */ }
   }
+  function observeLayout() {
+    layoutObserver?.disconnect();
+    const stage = root.querySelector(':scope > .ac-stage');
+    if (stage) {
+      layoutObserver = new ResizeObserver(() => { if (!drag) setWidth(preferred); });
+      layoutObserver.observe(stage);
+    }
+  }
   function bindResize() {
     const grip = q('.sv-grip');
     grip.addEventListener('pointerdown', e => {
@@ -248,6 +281,7 @@
       e.preventDefault();
       grip.focus();
       drag = {id: e.pointerId, x: e.clientX, width: drawer.getBoundingClientRect().width};
+      root.dataset.svResizing = 'true';
       grip.setPointerCapture(e.pointerId);
     });
     grip.addEventListener('pointermove', e => {
@@ -258,7 +292,10 @@
       saveWidth(setWidth(drag.width + drag.x - e.clientX));
       drag = null;
     });
-    grip.addEventListener('lostpointercapture', () => { if (drag) setWidth(preferred); drag = null; });
+    grip.addEventListener('lostpointercapture', () => {
+      if (drag) setWidth(preferred);
+      drag = null;
+    });
     grip.addEventListener('keydown', e => {
       const width = drawer.getBoundingClientRect().width;
       const next = {ArrowLeft: width + 16, ArrowRight: width - 16, Home: 0, End: 1200}[e.key];

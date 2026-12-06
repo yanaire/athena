@@ -1,4 +1,4 @@
-/* Floating right workbench. The host keeps ownership of its existing split panes. */
+/* The desktop workbench shares its divider with the chat and workspace. */
 #athena-side-view {
   --sv-bg: var(--ac-canvas, #fff);
   --sv-soft: var(--ac-elevated, #fafafb);
@@ -26,6 +26,21 @@
   transition: transform 180ms ease-out, visibility 0s linear 180ms;
 }
 #athena-side-view[data-open="true"] { visibility: visible; transform: none; transition-delay: 0s; }
+@media (min-width: 900px) {
+  #athena-side-view {
+    position: absolute;
+    box-shadow: none;
+    transform: translateX(100%);
+    transition-timing-function: ease, linear;
+  }
+  #athena-codex .ac-stage > :is(.ac-workspace, .ac-product-workspace),
+  #athena-codex > :is(.ac-main, .ac-workspace) { transition: margin-right 180ms ease; }
+  #athena-codex[data-sv-open="true"] .ac-stage > :is(.ac-workspace, .ac-product-workspace),
+  #athena-codex[data-sv-open="true"] > :is(.ac-main, .ac-workspace) { margin-right: var(--sv-width, 460px); }
+  #athena-codex[data-sv-open="true"] .ac-stage > .ac-workspace > .ac-conversation { padding-inline: 0; }
+  #athena-codex[data-sv-open="true"] .ac-stage > .ac-workspace .ac-composer-dock { width: calc(100% - 32px); }
+  #athena-codex:is([data-sv-resizing], [data-reduced-motion="true"]) :is(.ac-main, .ac-workspace, .ac-product-workspace, #athena-side-view) { transition: none; }
+}
 #athena-side-view *, #athena-side-view *::before { box-sizing: border-box; }
 #athena-side-view [hidden] { display: none !important; }
 #athena-side-view .sv-head, #athena-side-view .sv-tabs, #athena-side-view .sv-row, #athena-side-view .sv-tools { display: flex; align-items: center; gap: 8px; }
@@ -108,5 +123,6 @@
   #athena-side-view .sv-tabs { padding-inline: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #athena-side-view { transition: none; }
+  #athena-side-view, #athena-codex .ac-stage > :is(.ac-workspace, .ac-product-workspace),
+  #athena-codex > :is(.ac-main, .ac-workspace) { transition: none; }
 }
