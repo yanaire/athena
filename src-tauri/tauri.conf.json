@@ -15,7 +15,7 @@
       "capabilities": [{
         "identifier": "native-workspace",
         "local": true,
-        "windows": ["native"],
+        "webviews": ["native"],
         "permissions": ["allow-native-workspace", "core:event:allow-listen", "core:event:allow-unlisten"]
       }, {
         "identifier": "browser-controls",

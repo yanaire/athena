@@ -576,6 +576,7 @@ mod tests {
             &study,
             &discovery,
             &review,
+            None,
             &cancel,
             tokio::time::Instant::now() + Duration::from_secs(10),
         )

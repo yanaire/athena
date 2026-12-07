@@ -18,13 +18,107 @@ use athena_storage::{
     },
     DesktopStore,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::time::Instant;
+
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct AuthoredManuscript {
+    #[serde(rename = "abstract")]
+    pub abstract_text: String,
+    pub introduction: String,
+    pub related_work: String,
+    pub methods: String,
+    pub results_analysis: String,
+    pub discussion: String,
+    pub limitations: String,
+    pub conclusion: String,
+}
+
+impl AuthoredManuscript {
+    pub(super) fn validate(&self) -> Result<()> {
+        let sections = [
+            &self.abstract_text,
+            &self.introduction,
+            &self.related_work,
+            &self.methods,
+            &self.results_analysis,
+            &self.discussion,
+            &self.limitations,
+            &self.conclusion,
+        ];
+        if sections.iter().any(|s| s.trim().len() < 40) {
+            return Err(error(
+                "study_model_output",
+                "Each manuscript section must contain substantive academic prose.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn sanitize_prose(text: &str) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_control() || *ch == '\n' || *ch == '\t')
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+pub(super) fn manuscript_prompt(study: &Study, discovery: &Discovery, review: &Review) -> String {
+    let selected = review
+        .candidates
+        .iter()
+        .find(|item| item.id == review.selected);
+    let papers: Vec<_> = discovery
+        .records
+        .iter()
+        .take(10)
+        .enumerate()
+        .map(|(idx, r)| {
+            json!({
+                "ref": idx + 1,
+                "title": r.title,
+                "year": r.year,
+                "authors": r.authors.iter().take(3).cloned().collect::<Vec<_>>(),
+                "doi": r.doi,
+                "excerpt": r.excerpt.as_deref().map(|e| e.chars().take(240).collect::<String>()),
+            })
+        })
+        .collect();
+    let experiments: Vec<_> = study
+        .tasks
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.stage,
+                Stage::Design | Stage::Baseline | Stage::Proposed | Stage::Verify
+            )
+        })
+        .map(|t| json!({"stage": t.stage, "attempt": t.attempt, "output": t.output}))
+        .collect();
+    format!(
+        "Write a rigorous, publication-grade academic paper in JSON with exactly these keys: \
+{{\"abstract\":\"...\",\"introduction\":\"...\",\"related_work\":\"...\",\"methods\":\"...\",\"results_analysis\":\"...\",\"discussion\":\"...\",\"limitations\":\"...\",\"conclusion\":\"...\"}}. \
+Rules:\n\
+1. Every numerical claim MUST match the exact verified experiment/verification outputs below. Never invent datasets, p-values, or clinical claims.\n\
+2. Cite the supplied papers using bracketed numbers [1], [2], ... matching the supplied `papers` list.\n\
+3. If the proposed method fell short of the preregistered threshold (negative/null result), analyze honestly WHY it underperformed and what that reveals scientifically.\n\
+4. Write rich, multi-paragraph academic prose (target ~1,400-2,200 words total across all 8 sections).\n\
+5. Plain text/Markdown prose inside JSON strings; do not include top-level headings (the host adds section headings, verified quantitative tables, and the formatted References list).\n\n\
+Verified study record (JSON data): {}",
+        json!({
+            "goal": study.goal,
+            "selected_topic": selected,
+            "papers": papers,
+            "experiments": experiments,
+        })
+    )
+}
 
 fn failed() -> athena_core::EngineError {
     error(
@@ -84,6 +178,7 @@ pub(super) fn publish(
     study: &Study,
     discovery: &Discovery,
     review: &Review,
+    authored: Option<&AuthoredManuscript>,
     cancel: &CancellationToken,
     deadline: Instant,
 ) -> Result<Vec<Receipt>> {
@@ -325,10 +420,117 @@ pub(super) fn publish(
             }
         }
     }
-    let mut manuscript = File::text("manuscript.md", "text/markdown", format!(
-        "# {}\n\n## Research question\n\n{}\n\n{}\n\n## Methods\n\n{methods}\n\n## Results\n\n{summary}## Scope\n\n{scope} The literature assessment is limited to the retrieved records and accessible text. See the literature review, research gap assessment and bibliography for source links and access levels.\n",
-        sanitized(&selected.title), sanitized(&selected.question), sanitized(&study.goal)
-    ));
+    let mut results_table = String::new();
+    let mut table_rows = Vec::new();
+    for design in study
+        .tasks
+        .iter()
+        .filter(|t| signal.is_none() && t.stage == Stage::Design)
+    {
+        let attempt = design.attempt;
+        if let Some(verification) = study
+            .tasks
+            .iter()
+            .find(|t| t.stage == Stage::Verify && t.attempt == attempt)
+            .map(|t| &t.output)
+        {
+            if let Ok(v) = serde_json::from_value::<Verification>(verification.clone()) {
+                let status = match (v.reproduced, v.supported) {
+                    (true, true) => "Reproduced · Supported",
+                    (true, false) => "Reproduced · Below threshold",
+                    (false, _) => "Replay mismatch",
+                };
+                table_rows.push(format!(
+                    "| Experiment {attempt} | {:.4} | {:.4} | {:+.4} | {:+.4} | {status} |",
+                    v.baseline_balanced_accuracy,
+                    v.proposed_balanced_accuracy,
+                    v.improvement,
+                    v.minimum_improvement,
+                ));
+            }
+        }
+    }
+    if !table_rows.is_empty() {
+        results_table.push_str(
+            "| Run | Baseline Balanced Acc. | Proposed Balanced Acc. | Δ Improvement | Threshold | Fresh-Kernel Verification |\n\
+             | --- | ---: | ---: | ---: | ---: | --- |\n",
+        );
+        for row in &table_rows {
+            results_table.push_str(row);
+            results_table.push('\n');
+        }
+        results_table.push('\n');
+    }
+
+    let mut references_md = String::new();
+    for (idx, rec) in discovery.records.iter().take(12).enumerate() {
+        let authors = if rec.authors.is_empty() {
+            "Unknown authors".to_owned()
+        } else {
+            rec.authors
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let year = rec.year.map_or("n.d.".to_owned(), |y| y.to_string());
+        let locator = rec
+            .doi
+            .as_deref()
+            .map(|d| format!("DOI: `{d}`"))
+            .or_else(|| rec.url.as_deref().map(|u| u.to_owned()))
+            .unwrap_or_else(|| "Retrieved record".to_owned());
+        references_md.push_str(&format!(
+            "{}. {} ({}). *{}*. {}.\n",
+            idx + 1,
+            sanitized(&authors),
+            year,
+            sanitized(&rec.title),
+            locator,
+        ));
+    }
+    if references_md.is_empty() {
+        references_md
+            .push_str("No external literature records were retrieved during this study.\n");
+    }
+
+    let manuscript_body = if let Some(draft) = authored {
+        format!(
+            "# {}\n\n\
+**Research Goal:** {}  \n\
+**Model & Multi-Bot Pipeline:** `{}` (Paper Explorer · Chief · Engineering Bot · Data Analyst · Research Verifier)\n\n\
+## Abstract\n\n{}\n\n\
+## 1. Introduction\n\n{}\n\n\
+## 2. Related Work\n\n{}\n\n\
+## 3. Methods & Preregistered Protocol\n\n{}\n\n\
+### Verified Execution Summary\n\n{methods}\n\n\
+## 4. Results\n\n{results_table}{summary}### Analytical Synthesis\n\n{}\n\n\
+## 5. Discussion\n\n{}\n\n\
+## 6. Limitations & Scope\n\n{}\n\n{scope} The literature assessment is limited to the retrieved records and accessible text.\n\n\
+## 7. Conclusion\n\n{}\n\n\
+## References\n\n{references_md}",
+            sanitized(&selected.title),
+            sanitized(&study.goal),
+            sanitized(&study.model),
+            sanitize_prose(&draft.abstract_text),
+            sanitize_prose(&draft.introduction),
+            sanitize_prose(&draft.related_work),
+            sanitize_prose(&draft.methods),
+            sanitize_prose(&draft.results_analysis),
+            sanitize_prose(&draft.discussion),
+            sanitize_prose(&draft.limitations),
+            sanitize_prose(&draft.conclusion),
+        )
+    } else {
+        format!(
+            "# {}\n\n## Research question\n\n{}\n\n{}\n\n## Methods\n\n{methods}\n\n## Results\n\n{results_table}{summary}## Scope\n\n{scope} The literature assessment is limited to the retrieved records and accessible text. See the literature review, research gap assessment and bibliography for source links and access levels.\n\n## References\n\n{references_md}",
+            sanitized(&selected.title),
+            sanitized(&selected.question),
+            sanitized(&study.goal),
+        )
+    };
+    let mut manuscript = File::text("manuscript.md", "text/markdown", manuscript_body);
     manuscript.kind = EntryKind::Manuscript;
     files.push(manuscript);
 
@@ -554,13 +756,21 @@ mod tests {
         let cancel = CancellationToken::new();
         let deadline = Instant::now() + Duration::from_secs(10);
         assert_eq!(
-            publish(&store, &study, &discovery, &review, &cancel, Instant::now())
-                .unwrap_err()
-                .code,
+            publish(
+                &store,
+                &study,
+                &discovery,
+                &review,
+                None,
+                &cancel,
+                Instant::now()
+            )
+            .unwrap_err()
+            .code,
             "timeout"
         );
         assert_eq!(
-            publish(&store, &study, &discovery, &review, &cancel, deadline)
+            publish(&store, &study, &discovery, &review, None, &cancel, deadline)
                 .unwrap_err()
                 .code,
             "research_bundle"
@@ -571,7 +781,8 @@ mod tests {
         );
 
         review.candidates[0].title = "Synthetic signal comparison".into();
-        let mut receipts = publish(&store, &study, &discovery, &review, &cancel, deadline).unwrap();
+        let mut receipts =
+            publish(&store, &study, &discovery, &review, None, &cancel, deadline).unwrap();
         let archive = receipts.pop().unwrap();
         let (_, bytes) = store
             .publication("project", &archive.name, archive.version)
@@ -600,5 +811,51 @@ mod tests {
             "Model-authored hypothesis: The classifier will generalize to real sensors."
         ));
         assert!(manuscript.contains("The difference met the numeric threshold."));
+        assert!(manuscript.contains("| Run | Baseline Balanced Acc. |"));
+
+        let authored = AuthoredManuscript {
+            abstract_text: "This preregistered multi-bot study evaluates synthetic signal classification with independent fresh-kernel verification.".into(),
+            introduction: "Surface EMG and related biomedical signals require reproducible evaluation across independent subject groups.".into(),
+            related_work: "Prior literature highlights the gap between single-sample amplitude baselines and aggregated waveform statistics [1].".into(),
+            methods: "We executed a frozen grouped synthetic classification benchmark using isolated local Python kernels.".into(),
+            results_analysis: "Baseline achieved 0.5000 balanced accuracy while the proposed method reached 0.8750 (+0.3750 improvement).".into(),
+            discussion: "The observed improvement exceeded the preregistered threshold and reproduced identically on replay.".into(),
+            limitations: "Findings remain bounded to the deterministic synthetic generator rather than clinical recordings.".into(),
+            conclusion: "Multi-bot orchestration paired with fresh-kernel replay yields auditable scientific manuscripts.".into(),
+        };
+        authored.validate().unwrap();
+        let authored_receipts = publish(
+            &store,
+            &study,
+            &discovery,
+            &review,
+            Some(&authored),
+            &cancel,
+            deadline,
+        )
+        .unwrap();
+        let authored_ms = authored_receipts
+            .iter()
+            .find(|r| r.name == manuscript_name)
+            .unwrap();
+        let (_, authored_bytes) = store
+            .publication("project", &authored_ms.name, authored_ms.version)
+            .unwrap();
+        let authored_md = String::from_utf8(authored_bytes).unwrap();
+        for heading in [
+            "## Abstract",
+            "## 1. Introduction",
+            "## 2. Related Work",
+            "## 3. Methods & Preregistered Protocol",
+            "## 4. Results",
+            "## 5. Discussion",
+            "## 6. Limitations & Scope",
+            "## 7. Conclusion",
+            "## References",
+        ] {
+            assert!(authored_md.contains(heading), "missing {heading}");
+        }
+        assert!(authored_md.contains("| Experiment 1 |"));
+        assert!(authored_md.contains("Reproduced · Supported"));
     }
 }

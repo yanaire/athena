@@ -180,7 +180,7 @@
 
   function headerHTML(pubRef, kindLabel, layout, opts = {}) {
     return '<header class="asr-surface-head">'
-      + '<div class="asr-surface-title"><h4>' + esc(pubRef?.name || kindLabel) + '</h4>'
+      + '<div class="asr-surface-title"><h4 title="' + esc(pubRef?.name || kindLabel) + '">' + esc(String(pubRef?.name || kindLabel).replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '').replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json')) + '</h4>'
       + '<span class="asr-version-pill" title="' + esc(pubRef?.version || '1') + '">' + esc(shortVer(pubRef?.version)) + '</span>'
       + '<span class="asr-boundary-pill">' + esc(kindLabel) + '</span>'
       + badgeHTML(pubRef?.verificationState) + '</div>'
@@ -581,11 +581,62 @@
         + '</section>';
     }
 
+    function renderStructuredSummary(parsed) {
+      if (!parsed || typeof parsed !== 'object') return '';
+      if (Array.isArray(parsed.papers) && parsed.papers.length) {
+        const items = parsed.papers.slice(0, 12).map(p => {
+          const title = esc(p.title || 'Untitled record');
+          const authors = Array.isArray(p.authors) && p.authors.length ? esc(p.authors.slice(0, 3).join(', ')) : 'Unknown authors';
+          const year = p.year ? esc(String(p.year)) : 'n.d.';
+          const doi = p.doi ? ' · <code>' + esc(p.doi) + '</code>' : '';
+          return '<li style="padding:8px 10px;border:1px solid var(--ac-line);border-radius:8px;background:var(--ac-surface-subtle);">'
+            + '<div style="font-weight:600;font-size:12.5px;color:var(--ac-text);">' + title + '</div>'
+            + '<div style="font-size:11px;color:var(--ac-muted);margin-top:2px;">' + authors + ' (' + year + ')' + doi + '</div>'
+            + '</li>';
+        }).join('');
+        return '<div class="aer-human-summary" style="display:grid;gap:8px;margin-bottom:10px;">'
+          + '<p class="asr-muted" style="margin:0;">Retrieved ' + parsed.papers.length + ' literature records</p>'
+          + '<ul style="list-style:none;margin:0;padding:0;display:grid;gap:6px;">' + items + '</ul></div>';
+      }
+      if (typeof parsed.baseline_balanced_accuracy === 'number' && typeof parsed.proposed_balanced_accuracy === 'number') {
+        return '<dl class="asr-kpi-grid" style="margin-bottom:10px;">'
+          + '<div><dt>Baseline Acc.</dt><dd>' + formatNum(parsed.baseline_balanced_accuracy, 4) + '</dd></div>'
+          + '<div><dt>Proposed Acc.</dt><dd>' + formatNum(parsed.proposed_balanced_accuracy, 4) + '</dd></div>'
+          + '<div><dt>Δ Improvement</dt><dd>' + formatNum(parsed.improvement, 4) + '</dd></div>'
+          + '<div><dt>Reproduced</dt><dd>' + (parsed.reproduced ? 'Yes' : 'No') + '</dd></div>'
+          + '</dl>';
+      }
+      if (parsed.method_label && parsed.metrics && typeof parsed.metrics.balanced_accuracy === 'number') {
+        return '<dl class="asr-kpi-grid" style="margin-bottom:10px;">'
+          + '<div><dt>Method</dt><dd>' + esc(parsed.method_label) + '</dd></div>'
+          + '<div><dt>Balanced Acc.</dt><dd>' + formatNum(parsed.metrics.balanced_accuracy, 4) + '</dd></div>'
+          + (parsed.python_version ? '<div><dt>Python</dt><dd>' + esc(parsed.python_version) + '</dd></div>' : '')
+          + '</dl>';
+      }
+      if (parsed.hypothesis && parsed.dataset) {
+        return '<dl class="asr-kpi-grid" style="margin-bottom:10px;">'
+          + '<div><dt>Dataset</dt><dd>' + esc(parsed.dataset) + '</dd></div>'
+          + (parsed.groups != null ? '<div><dt>Groups</dt><dd>' + esc(String(parsed.groups)) + '</dd></div>' : '')
+          + (parsed.seed != null ? '<div><dt>Seed</dt><dd>' + esc(String(parsed.seed)) + '</dd></div>' : '')
+          + '<div><dt>Hypothesis</dt><dd>' + esc(parsed.hypothesis) + '</dd></div>'
+          + '</dl>';
+      }
+      return '';
+    }
+
     function renderJsonOrCode(layout) {
       const pretty = typeof text === 'string' ? text : (sc ? JSON.stringify(sc, null, 2) : 'Binary or unpreviewed artifact — use Save original to export verified bytes.');
+      let parsed = null;
+      if (pubRef?.mediaType === 'application/json' && typeof text === 'string') {
+        try { parsed = JSON.parse(text); } catch (_) { parsed = null; }
+      }
+      const summaryHtml = renderStructuredSummary(parsed);
+      const bodyHtml = summaryHtml
+        ? summaryHtml + '<details class="aer-raw-toggle" style="margin-top:6px;"><summary style="cursor:pointer;font-size:11.5px;color:var(--ac-muted);">View raw JSON</summary><pre class="aer-code-pre" style="margin-top:6px;">' + esc(pretty.slice(0, 32768)) + '</pre></details>'
+        : '<pre class="aer-code-pre">' + esc(pretty.slice(0, 32768)) + '</pre>';
       return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="json" data-asr-view="' + esc(viewId) + '">'
-        + headerHTML(pubRef, pubRef?.mediaType === 'application/json' ? 'Structured JSON' : 'Code / Artifact', layout, { onOpenWorkspaceTab, onSaveOriginal, zoom: false })
-        + '<pre class="aer-code-pre">' + esc(pretty.slice(0, 32768)) + '</pre>'
+        + headerHTML(pubRef, pubRef?.mediaType === 'application/json' ? 'Structured Data' : 'Code / Artifact', layout, { onOpenWorkspaceTab, onSaveOriginal, zoom: false })
+        + bodyHtml
         + verificationChecksHTML(checks)
         + '</section>';
     }

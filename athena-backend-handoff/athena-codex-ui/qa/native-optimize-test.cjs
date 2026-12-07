@@ -111,6 +111,9 @@ async function desktop(t, availableModels = models) {
           result = { receipt, text: item.text, truncated: false };
           break;
         }
+        case 'chatgpt_oauth_status': result = { installed: false, logged_in: false, account_mode: 'none', models: [], reasoning_efforts: [] }; break;
+        case 'antigravity_environment_status': result = { agy_cli_found: false, python_sdk_found: false, gemini_api_key_set: false, recommended_mode: null, summary: '' }; break;
+        case 'native_list_all_project_sessions': result = {}; break;
         default: unexpected.push(command); throw Error(command);
       }
       return structuredClone(result ?? host.status);

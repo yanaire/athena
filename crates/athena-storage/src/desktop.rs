@@ -300,6 +300,182 @@ impl DesktopStore {
         })
     }
 
+    pub fn rename_session_any(
+        &self,
+        project: &str,
+        session: &str,
+        name: &str,
+    ) -> Result<Selection> {
+        let name = checked_name(name)?;
+        self.change(|tx| {
+            require_visible_session(tx, project, session)?;
+            super::migration::pi_archive::require_writable(tx, session)?;
+            tx.execute(
+                "UPDATE desktop_sessions SET name=?3 WHERE project=?1 AND session=?2",
+                params![project, session, name],
+            )
+            .map_err(sql_error)?;
+            Ok(())
+        })
+    }
+
+    pub fn all_visible_sessions(&self) -> Result<std::collections::BTreeMap<String, Vec<Session>>> {
+        let state = self.0.state()?;
+        let mut stmt = state
+            .db
+            .prepare(
+                "SELECT project, session, name FROM desktop_sessions
+                 WHERE session NOT IN (SELECT session FROM desktop_internal_sessions)
+                 ORDER BY seq DESC",
+            )
+            .map_err(sql_error)?;
+        let mut map: std::collections::BTreeMap<String, Vec<Session>> =
+            std::collections::BTreeMap::new();
+        let rows = stmt
+            .query_map([], |row| {
+                let project: String = row.get(0)?;
+                Ok((
+                    project.clone(),
+                    Session {
+                        id: row.get(1)?,
+                        project_id: project,
+                        name: row.get(2)?,
+                        bot_id: None,
+                    },
+                ))
+            })
+            .map_err(sql_error)?;
+        for row in rows {
+            let (project, session) = row.map_err(sql_error)?;
+            map.entry(project).or_default().push(session);
+        }
+        Ok(map)
+    }
+
+    pub fn delete_session(&self, project: &str, session: &str) -> Result<Selection> {
+        self.change(|tx| {
+            require_visible_session(tx, project, session)?;
+            let replacement: Option<String> = tx
+                .query_row(
+                    "SELECT session FROM desktop_sessions
+                     WHERE project=?1 AND session!=?2
+                       AND session NOT IN (SELECT session FROM desktop_internal_sessions)
+                     ORDER BY seq DESC LIMIT 1",
+                    params![project, session],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(sql_error)?;
+            tx.execute(
+                "UPDATE desktop_projects SET active_session=?2 WHERE id=?1 AND active_session=?3",
+                params![project, replacement, session],
+            )
+            .map_err(sql_error)?;
+            for sql in [
+                "DELETE FROM desktop_internal_sessions WHERE session=?1",
+                "DELETE FROM bot_deliveries WHERE session=?1",
+                "DELETE FROM bot_sessions WHERE session=?1",
+                "DELETE FROM desktop_sessions WHERE session=?1",
+                "DELETE FROM events WHERE session=?1",
+                "DELETE FROM context_messages WHERE session=?1",
+                "DELETE FROM messages WHERE session=?1",
+                "DELETE FROM run_actors WHERE run IN (SELECT run FROM runs WHERE session=?1)",
+                "DELETE FROM runs WHERE session=?1",
+                "DELETE FROM sessions WHERE session=?1",
+            ] {
+                let _ = tx.execute(sql, [session]);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete_project(&self, project: &str) -> Result<Selection> {
+        self.change(|tx| {
+            let exists: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM desktop_projects WHERE id=?1)",
+                    [project],
+                    |row| row.get(0),
+                )
+                .map_err(sql_error)?;
+            if !exists {
+                return Err(missing_project());
+            }
+            let replacement: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM desktop_projects WHERE id!=?1 ORDER BY seq DESC LIMIT 1",
+                    [project],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(sql_error)?;
+            tx.execute(
+                "UPDATE desktop_selection SET project=?1 WHERE singleton=1 AND project=?2",
+                params![replacement, project],
+            )
+            .map_err(sql_error)?;
+            tx.execute(
+                "UPDATE desktop_projects SET active_session=NULL WHERE id=?1",
+                [project],
+            )
+            .map_err(sql_error)?;
+            let mut stmt = tx
+                .prepare("SELECT session FROM desktop_sessions WHERE project=?1")
+                .map_err(sql_error)?;
+            let sessions: Vec<String> = stmt
+                .query_map([project], |row| row.get(0))
+                .map_err(sql_error)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(sql_error)?;
+            drop(stmt);
+            for session in &sessions {
+                for sql in [
+                    "DELETE FROM desktop_internal_sessions WHERE session=?1",
+                    "DELETE FROM bot_deliveries WHERE session=?1",
+                    "DELETE FROM bot_sessions WHERE session=?1",
+                    "DELETE FROM desktop_sessions WHERE session=?1",
+                    "DELETE FROM events WHERE session=?1",
+                    "DELETE FROM context_messages WHERE session=?1",
+                    "DELETE FROM messages WHERE session=?1",
+                    "DELETE FROM run_actors WHERE run IN (SELECT run FROM runs WHERE session=?1)",
+                    "DELETE FROM runs WHERE session=?1",
+                    "DELETE FROM sessions WHERE session=?1",
+                ] {
+                    let _ = tx.execute(sql, [session]);
+                }
+            }
+            for sql in [
+                "DELETE FROM native_publications WHERE project=?1",
+                "DELETE FROM knowledge_notes WHERE project=?1",
+                "DELETE FROM project_memory WHERE project=?1",
+                "DELETE FROM bot_memory WHERE project=?1",
+                "DELETE FROM bot_models WHERE project=?1",
+                "DELETE FROM bot_route_settings WHERE project=?1",
+                "DELETE FROM bot_retirements WHERE project=?1",
+                "DELETE FROM bot_profiles WHERE project=?1",
+                "DELETE FROM bots WHERE project=?1",
+                "DELETE FROM bot_roster_initialized WHERE project=?1",
+                "DELETE FROM native_engineering_executions WHERE project=?1",
+                "DELETE FROM native_engineering_policies WHERE project=?1",
+                "DELETE FROM native_reminder_occurrences WHERE project=?1",
+                "DELETE FROM native_reminder_schedules WHERE project=?1",
+                "DELETE FROM native_measurement_occurrences WHERE project=?1",
+                "DELETE FROM native_measurement_schedules WHERE project=?1",
+                "DELETE FROM http_mcp_calls WHERE project=?1",
+                "DELETE FROM http_mcp_registrations WHERE project=?1",
+                "DELETE FROM extension_pins WHERE project=?1",
+                "DELETE FROM extension_settings WHERE project=?1",
+                "DELETE FROM desktop_project_descriptions WHERE project=?1",
+                "DELETE FROM desktop_model_bindings WHERE project=?1",
+            ] {
+                let _ = tx.execute(sql, [project]);
+            }
+            tx.execute("DELETE FROM desktop_projects WHERE id=?1", [project])
+                .map_err(sql_error)?;
+            Ok(())
+        })
+    }
+
     pub fn require_project(&self, project: &str) -> Result<()> {
         let exists: bool = self
             .0

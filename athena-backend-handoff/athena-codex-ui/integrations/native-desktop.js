@@ -103,7 +103,7 @@
   const canSend = (prompt = q('#ac-prompt-input')?.value || '', workspaceTab = false) => {
     if (teamMode === 'optimize') return false;
     if (!capabilities().streaming || changing || connecting) return false;
-    if (!binding) return capabilities().sessions && (project || capabilities().projects) && models.includes(project?.model || pendingModel);
+    if (!binding) return capabilities().sessions && (project || capabilities().projects) && (models.includes(project?.model || pendingModel) || wantsStudy(prompt));
     if (binding.loading || binding.archive || binding.error) return false;
     if (wantsStudy(prompt)) return true;
     if (!actorSelectionValid()) return false;
@@ -1039,11 +1039,33 @@
     const label = node('label', creatingProject ? 'Project name' : 'Conversation name', 'ac-field-label');
     label.htmlFor = input.id;
     const projectOptions = creatingProject ? window.AthenaNativeWorkspaceBridge?.projectOptions?.(snapshot) : null;
-    const fields = projectOptions ? [label, input, projectOptions.node] : [label, input];
+    const fields = [label, input];
+    let folderInput = null;
+    if (creatingProject) {
+      const folderLabel = node('label', 'Local folder (optional)', 'ac-field-label');
+      const folderRow = node('div', '', 'ac-folder-pick-row');
+      folderRow.style.cssText = 'display:flex;gap:6px;align-items:center;';
+      folderInput = node('input', '', 'ac-select');
+      folderInput.id = 'ac-native-folder';
+      folderLabel.htmlFor = folderInput.id;
+      folderInput.placeholder = '~/Documents/AthenaProjects';
+      folderInput.style.flex = '1';
+      const pickBtn = button('Choose…', 'ac-btn');
+      pickBtn.onclick = async () => {
+        try {
+          const picked = await invoke('pick_project_folder', { defaultName: input.value.trim() || null });
+          if (picked) folderInput.value = picked;
+        } catch (_) {}
+      };
+      folderRow.append(folderInput, pickBtn);
+      fields.push(folderLabel, folderRow);
+    }
+    if (projectOptions) fields.push(projectOptions.node);
     openEditor(creatingProject ? 'New project' : 'New conversation', fields, 'Create', async () => {
       const name = input.value.trim();
       if (!name) return false;
-      return changeSelection(command, creatingProject ? { name, ...projectOptions?.values() } : { projectId: project.id, name });
+      const localPath = folderInput?.value.trim() || null;
+      return changeSelection(command, creatingProject ? { name, localPath, ...projectOptions?.values() } : { projectId: project.id, name });
     });
   }
 
@@ -1337,10 +1359,58 @@
     else composer.focus();
   }
 
+  let allProjectSessions = {};
+  const collapsedProjects = new Set();
+  const expandedMoreProjects = new Set();
+  let allSessionsFetchId = 0;
+
+  function iconOnlyButton(label, iconName, onClick) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'ac-icon-action cursor-interaction';
+    el.title = label;
+    el.setAttribute('aria-label', label);
+    el.innerHTML = '<i data-lucide="' + iconName + '" aria-hidden="true"></i>';
+    el.onclick = e => { e.stopPropagation(); onClick(e); };
+    return el;
+  }
+
+  function refreshAllProjectSessions() {
+    const seq = ++allSessionsFetchId;
+    void invoke('list_all_project_sessions')
+      .then(map => {
+        if (seq !== allSessionsFetchId || !map || typeof map !== 'object') return;
+        allProjectSessions = map;
+        navSignature = '';
+        renderNavigation();
+      })
+      .catch(() => {});
+  }
+
+  window.addEventListener('athena:session-renamed', e => {
+    const detail = e?.detail;
+    if (detail?.snapshot) {
+      applySnapshot(detail.snapshot);
+    }
+    refreshAllProjectSessions();
+  });
+
   function renderNavigation() {
     const list = q('#ac-live-projects');
     const busy = isBlocked();
-    const signature = JSON.stringify([snapshot?.projects, snapshot?.sessions, project?.id, binding?.sessionId, busy]);
+    if (project?.id && Array.isArray(snapshot?.sessions)) {
+      allProjectSessions[project.id] = snapshot.sessions;
+    }
+    const signature = JSON.stringify([
+      snapshot?.projects,
+      snapshot?.sessions,
+      allProjectSessions,
+      [...collapsedProjects],
+      [...expandedMoreProjects],
+      project?.id,
+      binding?.sessionId,
+      busy,
+    ]);
     q('[data-action="new-project"]').disabled = busy || !capabilities().projects;
     newChat.disabled = busy || !capabilities().sessions;
     remindersButton.hidden = panel.hidden || panelTab !== 'tools' || capabilities().reminderManagement !== true;
@@ -1361,46 +1431,111 @@
     for (const item of snapshot?.projects || []) {
       const group = node('div', '', 'ac-live-project');
       const current = item.id === project?.id;
+      const collapsed = collapsedProjects.has(item.id);
+      const projectRow = node('div', '', 'ac-project-row');
       const pick = button('', 'ac-project-label cursor-interaction' + (current ? ' ac-selected' : ''));
       pick.dataset.selectProject = item.id;
       if (current) pick.setAttribute('aria-current', 'true');
       pick.title = item.name;
       pick.disabled = busy || !capabilities().projects;
-      pick.innerHTML = '<i data-lucide="' + (current ? 'chevron-down' : 'chevron-right') + '" aria-hidden="true"></i><i data-lucide="folder" aria-hidden="true"></i><span></span>';
+      pick.innerHTML = '<i data-lucide="folder" aria-hidden="true"></i><span></span>';
       pick.querySelector('span').textContent = item.name;
-      group.append(pick);
-      if (current) {
-        const threads = node('div', '', 'ac-threads');
-        for (const session of snapshot.sessions) {
-          const selected = session.id === binding?.sessionId;
-          const select = button(session.name, 'ac-thread-item cursor-interaction' + (selected ? ' ac-selected' : ''));
-          select.dataset.selectSession = session.id;
-          select.title = session.name;
-          if (selected) select.setAttribute('aria-current', 'page');
-          select.disabled = busy || !capabilities().sessions;
-          const row = node('div','','ac-recent-row');
-          row.append(select);
-          if (selected && !binding?.archive) {
-            const rename = navigationButton('Rename conversation','pencil', () => {
-              if (binding?.sessionId !== session.id) return;
+      const folderActions = node('div', '', 'ac-project-actions');
+      const newSessionBtn = iconOnlyButton('New conversation in ' + item.name, 'plus', async () => {
+        if (item.id !== project?.id) {
+          await changeSelection('select_project', { projectId: item.id });
+        }
+        await changeSelection('create_session', { projectId: item.id, name: 'New conversation' });
+        refreshAllProjectSessions();
+      });
+      newSessionBtn.disabled = busy || !capabilities().sessions;
+      const openFinder = iconOnlyButton('Open folder in Finder', 'folder-open', () => {
+        void invoke('open_project_folder', { projectId: item.id }).catch(() => {});
+      });
+      openFinder.disabled = busy;
+      const delProject = iconOnlyButton('Delete project', 'trash-2', () => {
+        openEditor(
+          'Delete project',
+          [node('p', `Delete project "${item.name}" and move its local folder to Trash?`)],
+          'Delete',
+          async () => {
+            const ok = await changeSelection('delete_project', { projectId: item.id });
+            if (ok) refreshAllProjectSessions();
+            return ok;
+          },
+        );
+      });
+      delProject.disabled = busy;
+      folderActions.append(newSessionBtn, openFinder, delProject);
+      projectRow.append(pick, folderActions);
+      group.append(projectRow);
+      if (!collapsed) {
+        const projectSessions = Array.isArray(allProjectSessions[item.id])
+          ? allProjectSessions[item.id]
+          : (current ? (snapshot.sessions || []) : []);
+        if (projectSessions.length) {
+          const threads = node('div', '', 'ac-threads ac-project-threads');
+          const showAll = expandedMoreProjects.has(item.id);
+          const visible = showAll ? projectSessions : projectSessions.slice(0, 5);
+          for (const session of visible) {
+            const selected = current && session.id === binding?.sessionId;
+            const select = button(session.name, 'ac-thread-item cursor-interaction' + (selected ? ' ac-selected' : ''));
+            select.dataset.selectSession = session.id;
+            select.dataset.projectId = item.id;
+            select.title = session.name;
+            if (selected) select.setAttribute('aria-current', 'page');
+            select.disabled = busy || !capabilities().sessions;
+            const row = node('div','','ac-recent-row');
+            row.append(select);
+            const rowActions = node('div', '', 'ac-session-actions');
+            const rename = iconOnlyButton('Rename conversation', 'pencil', () => {
               const input = node('input','','ac-select'); input.value=session.name; input.maxLength=120;
               input.setAttribute('aria-label','Conversation name');
-              openEditor('Rename conversation',[input],'Save', () => changeSelection('rename_session',{projectId:project.id,sessionId:session.id,name:input.value.trim()}));
+              openEditor('Rename conversation',[input],'Save', async () => {
+                const ok = await changeSelection('rename_session',{projectId:item.id,sessionId:session.id,name:input.value.trim()});
+                if (ok) refreshAllProjectSessions();
+                return ok;
+              });
               input.select();
             });
-            rename.title='Rename conversation'; rename.setAttribute('aria-label',rename.title);
             rename.disabled = busy;
-            row.append(rename);
+            const delSession = iconOnlyButton('Delete conversation', 'trash-2', () => {
+              openEditor(
+                'Delete conversation',
+                [node('p', `Delete "${session.name}" and move its local chat folder to Trash?`)],
+                'Delete',
+                async () => {
+                  const ok = await changeSelection('delete_session', { projectId: item.id, sessionId: session.id });
+                  if (ok) refreshAllProjectSessions();
+                  return ok;
+                },
+              );
+            });
+            delSession.disabled = busy;
+            rowActions.append(rename, delSession);
+            row.append(rowActions);
+            threads.append(row);
           }
-          threads.append(row);
+          if (projectSessions.length > 5) {
+            const moreBtn = button(showAll ? '접기' : '더 보기', 'ac-more-threads cursor-interaction');
+            moreBtn.onclick = () => {
+              if (showAll) expandedMoreProjects.delete(item.id);
+              else expandedMoreProjects.add(item.id);
+              navSignature = '';
+              renderNavigation();
+            };
+            threads.append(moreBtn);
+          }
+          group.append(threads);
         }
-        recent.append(threads);
       }
       list.append(group);
     }
+    const recentSection = recent.closest('.ac-sidebar-section') || recent.parentElement;
+    if (recentSection && recentSection !== list.parentElement) recentSection.hidden = true;
+    if (window.lucide?.createIcons) window.lucide.createIcons({ root: list });
     if (!busy && focused?.selectProject) list.querySelector('[data-select-project="' + CSS.escape(focused.selectProject) + '"]')?.focus({ preventScroll: true });
-    if (!snapshot?.sessions?.length) recent.append(node('p','No conversations yet','ac-project-empty'));
-    if (!busy && focused?.selectSession) recent.querySelector('[data-select-session="' + CSS.escape(focused.selectSession) + '"]')?.focus({ preventScroll: true });
+    if (!busy && focused?.selectSession) list.querySelector('[data-select-session="' + CSS.escape(focused.selectSession) + '"]')?.focus({ preventScroll: true });
   }
 
   function updateHeader(state) {
@@ -2135,6 +2270,7 @@
         }, { target: { kind: 'WebviewWindow', label: 'native' } });
       }
       applySnapshot(boot);
+      refreshAllProjectSessions();
       void loadModels();
     } catch (error) {
       workspaceError = failure(error);
@@ -2244,7 +2380,7 @@
   function focusResearch() {
     showWorkArea(false);
     executionMode.value = 'research';
-    if (!models.includes(project?.model || pendingModel)) openSettings('models');
+    if (!models.includes(project?.model || pendingModel) && !capabilities().autonomousStudy) openSettings('models');
     else composer.focus();
   }
 
@@ -2602,10 +2738,25 @@
     const action = control.dataset.action;
     if (action === 'settings') {openSettings();return;}
     if (action === 'command-palette' && dialog.hidden) {palette?.open(control);return;}
-    if (control.dataset.selectProject && control.dataset.selectProject !== project?.id) {
-      if (await changeSelection('select_project', { projectId: control.dataset.selectProject }) && root.clientWidth <= 600) toggleSidebar(false);
-    } else if (control.dataset.selectSession && control.dataset.selectSession !== binding?.sessionId && project) {
-      if (await changeSelection('select_session', { projectId: project.id, sessionId: control.dataset.selectSession }) && root.clientWidth <= 600) toggleSidebar(false);
+    if (control.dataset.selectProject) {
+      const pid = control.dataset.selectProject;
+      if (pid === project?.id) {
+        if (collapsedProjects.has(pid)) collapsedProjects.delete(pid);
+        else collapsedProjects.add(pid);
+        navSignature = '';
+        renderNavigation();
+      } else {
+        collapsedProjects.delete(pid);
+        if (await changeSelection('select_project', { projectId: pid }) && root.clientWidth <= 600) toggleSidebar(false);
+        refreshAllProjectSessions();
+      }
+    } else if (control.dataset.selectSession) {
+      const pid = control.dataset.projectId || project?.id;
+      const sid = control.dataset.selectSession;
+      if (pid && (pid !== project?.id || sid !== binding?.sessionId)) {
+        if (await changeSelection('select_session', { projectId: pid, sessionId: sid }) && root.clientWidth <= 600) toggleSidebar(false);
+        refreshAllProjectSessions();
+      }
     } else if (action === 'toggle-left') {
       if (!leftOpen && root.clientWidth <= 600 && !panel.hidden) closePanel();
       toggleSidebar();

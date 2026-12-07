@@ -1,0 +1,373 @@
+/* Shared chrome. The resizer supplies the live sidebar width after mount. */
+#athena-codex {
+  --ac-left-width: 252px;
+  --ac-canvas: #fff;
+  --ac-surface: #fff;
+  --ac-sidebar: #f7f7f8;
+  --ac-elevated: #fafafb;
+  --ac-surface-subtle: var(--ac-elevated);
+  --ac-surface-hover: #efeff3;
+  --ac-surface-active: #eaeaef;
+  --ac-text: #111827;
+  --ac-text-secondary: #6b7280;
+  --ac-muted: #9ca3af;
+  --ac-line: #ececef;
+  --ac-border: #e5e7eb;
+  --ac-accent: var(--ac-text);
+  --ac-focus-ring: #3b82f6;
+  --ac-user-bubble: #f4f4f6;
+  --ac-user-text: var(--ac-text);
+  --ac-button-primary-bg: var(--ac-text);
+  --ac-button-primary-text: var(--ac-canvas);
+  --ac-section-label: #8e929b;
+  --ac-header-line: #f0f0f3;
+  --ac-table-line: #f1f1f4;
+  --ac-search-bg: #efeff2;
+  --ac-chip-line: #e8e8ec;
+  --ac-chip-hover: #f7f7f9;
+  --ac-composer-bg: #fff;
+  --ac-composer-focus: #d1d5db;
+  --ac-composer-shadow: 0 2px 12px rgb(15 23 42 / 4%);
+  --ac-composer-focus-shadow: 0 4px 18px rgb(15 23 42 / 7%);
+  --ac-drawer-shadow: -4px 0 24px rgb(15 23 42 / 6%);
+  --ac-plot: #3b82f6;
+  --ac-plot-light: #60a5fa;
+  --ac-live-dot: #10b981;
+}
+#athena-codex[data-theme="dark"] {
+  color-scheme: dark;
+  --ac-canvas: #191b1f;
+  --ac-surface: var(--ac-canvas);
+  --ac-sidebar: #141518;
+  --ac-elevated: #1e2026;
+  --ac-surface-hover: #1f2127;
+  --ac-surface-active: #23262d;
+  --ac-text: #f3f4f6;
+  --ac-text-secondary: #9ca3af;
+  --ac-muted: #6b7280;
+  --ac-line: #22242a;
+  --ac-border: #2c303a;
+  --ac-accent: var(--ac-text);
+  --ac-focus-ring: #60a5fa;
+  --ac-user-bubble: #252830;
+  --ac-user-text: var(--ac-text);
+  --ac-section-label: var(--ac-text-secondary);
+  --ac-header-line: var(--ac-line);
+  --ac-table-line: var(--ac-border);
+  --ac-search-bg: var(--ac-surface-hover);
+  --ac-chip-line: var(--ac-border);
+  --ac-chip-hover: var(--ac-surface-hover);
+  --ac-composer-bg: #1e2026;
+  --ac-composer-focus: #545b68;
+  --ac-composer-shadow: 0 4px 16px rgb(0 0 0 / 35%);
+  --ac-composer-focus-shadow: 0 4px 18px rgb(0 0 0 / 40%);
+  --ac-drawer-shadow: -4px 0 24px rgb(0 0 0 / 24%);
+  --ac-plot: #60a5fa;
+}
+#athena-codex .ac-sidebar {
+  padding: 0 12px 12px;
+  border-inline-end: 1px solid var(--ac-line);
+}
+#athena-codex[data-desktop-view="conversation"] > .ac-sidebar { padding: 0 12px 12px; }
+#athena-codex .ac-sidebar .ac-brand {
+  height: 50px;
+  min-height: 50px;
+  padding: 0 8px;
+  gap: 8px;
+}
+#athena-codex .ac-brand .ac-brand-icon { width: 23px; height: 23px; }
+#athena-codex .ac-brand .ac-sidebar-collapse { color: var(--ac-text-secondary); }
+#athena-codex .ac-sidebar .ac-primary-nav { gap: 4px; margin: 0 0 20px; }
+#athena-codex .ac-sidebar .ac-nav-button {
+  border-radius: 8px;
+  gap: 9px;
+  padding: 6px 8px;
+  min-height: 32px;
+  color: var(--ac-text-secondary);
+  font-size: 13px;
+}
+#athena-codex .ac-sidebar .ac-nav-button[data-action="new-research"] { color: var(--ac-text); font-weight: 500; }
+#athena-codex .ac-primary-nav [data-action="new-research"]::before {
+  content: "";
+  flex: none;
+  width: 15px;
+  height: 15px;
+  background: linear-gradient(currentColor, currentColor) center / 11px 1.5px no-repeat,
+              linear-gradient(currentColor, currentColor) center / 1.5px 11px no-repeat;
+}
+#athena-codex .ac-primary-nav [data-action="new-research"] > :is(i, svg) { display: none; }
+#athena-codex .ac-sidebar .ac-primary-nav > :is([data-action="search"], :has(> [data-lucide="search"])) {
+  background: var(--ac-search-bg);
+  border-radius: 8px;
+}
+#athena-codex .ac-sidebar .ac-primary-nav > :is([data-action="search"], :has(> [data-lucide="search"])):hover {
+  background: var(--ac-surface-active);
+}
+#athena-codex .ac-sidebar .auc-nav,
+#athena-codex .ac-sidebar .ac-primary-nav > :is([data-action="notes"], [data-workspace-view="knowledge"], :has(> [data-lucide="blocks"])),
+#athena-codex .ac-sidebar .ac-sidebar-bottom > :not([data-action="settings"]),
+#athena-codex .ac-sidebar-content:has(> .agr-roster) > .ac-sidebar-team,
+#athena-codex[data-desktop-view="conversation"] .ac-header > .ac-chat-actions {
+  display: none;
+}
+#athena-codex .ac-sidebar .ac-sidebar-bottom {
+  padding: 8px 0 0;
+  margin: 0;
+  border: 0;
+}
+#athena-codex .ac-sidebar [data-action="settings"] {
+  width: 100%;
+  flex-shrink: 0;
+  justify-content: flex-start;
+}
+#athena-codex .ac-sidebar :is(.ac-sidebar-label, .ac-recent-label, .agr-roster h2, .agr-roster h3),
+#athena-codex .ac-sidebar .ac-sidebar-content > .ac-sidebar-label .ac-nav-button {
+  color: var(--ac-section-label);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .01em;
+  text-transform: none;
+}
+#athena-codex .ac-sidebar .ac-thread-item { border-radius: 8px; }
+#athena-codex .ac-sidebar :is(.ac-nav-button, .ac-thread-item, .ac-project-label):hover { background: var(--ac-surface-hover); }
+#athena-codex .ac-sidebar :is(.ac-thread-item, .ac-project-label).ac-selected {
+  background: var(--ac-surface-active);
+  color: var(--ac-text);
+  font-weight: 500;
+}
+
+#athena-codex .ac-sidebar .ac-recent-chats .ac-project-empty { color: var(--ac-text-secondary); }
+
+/* Keep the header tools together when the title is short or truncated. */
+#athena-codex .ac-stage > .ac-header {
+  height: 42px;
+  min-height: 42px;
+  padding-inline: 16px;
+  gap: 6px;
+  background: var(--ac-canvas);
+  border-bottom-color: var(--ac-header-line);
+}
+#athena-codex .ac-header .ac-header-title { flex: 1; min-width: 0; }
+#athena-codex .ac-header #ac-panel-toggle { margin: 0; }
+#athena-codex .ac-header :is(.ac-cmd-trigger, .ac-panel-toggle) {
+  height: 28px;
+  padding: 0 6px;
+  color: var(--ac-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+#athena-codex .ac-header :is(.ac-cmd-trigger, .ac-panel-toggle):hover,
+#athena-codex .ac-header .ac-panel-toggle[aria-expanded="true"] { background: var(--ac-surface-hover); }
+#athena-codex .ac-chat-heading {
+  margin-bottom: 20px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -.025em;
+}
+#athena-codex .ac-composer-dock .acm-box {
+  border: 1px solid var(--ac-border);
+  border-radius: 14px;
+  background: var(--ac-composer-bg);
+  box-shadow: var(--ac-composer-shadow);
+}
+#athena-codex .ac-composer-dock .acm-box:focus-within {
+  outline: 0;
+  border-color: var(--ac-composer-focus);
+  box-shadow: var(--ac-composer-focus-shadow);
+}
+#athena-codex .acm-tools :is(.ac-native-model, .ac-model-trigger) span,
+#athena-codex .ac-composer-dock .ac-composer-caption { font-family: var(--ac-font-sans); }
+#athena-codex .acm-send.is-ready { background: var(--ac-text); color: var(--ac-canvas); }
+#athena-codex .acm-status.is-thinking .acm-status-mark { background: var(--ac-live-dot); }
+#athena-codex .ac-chat-suggestions { gap: 6px; margin-top: 14px; }
+#athena-codex .ac-suggestion {
+  padding: 6px 12px;
+  border: 1px solid var(--ac-chip-line);
+  border-radius: 99px;
+  background: var(--ac-canvas);
+  color: var(--ac-text-secondary);
+}
+#athena-codex .ac-suggestion:hover { background: var(--ac-chip-hover); color: var(--ac-text); }
+
+@media (max-width: 760px) {
+  #athena-codex .ac-stage > .ac-workspace > .ac-conversation { padding-inline: 0; }
+  #athena-codex .ac-stage > .ac-workspace .ac-composer-dock { width: calc(100% - 32px); }
+}
+
+@media (forced-colors: active) {
+  #athena-codex .ac-composer-dock .acm-box:focus-within { outline: 2px solid Highlight; }
+  #athena-codex .ac-primary-nav [data-action="new-research"]::before { display: none; }
+  #athena-codex .ac-primary-nav [data-action="new-research"] > svg { display: inline; }
+}
+
+/* The preview, streamed transcript and group room render different message elements. */
+#athena-codex .ac-conversation :is(.ac-user-message, .ac-stream-message[data-role="user"], .ac-pi-history-message[data-role="user"], .agr-message:has(> header > strong:only-child)) {
+  align-self: flex-end;
+  width: fit-content;
+  max-width: min(88%, 620px);
+  margin-inline: auto 0;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--ac-user-bubble);
+  color: var(--ac-text);
+  box-shadow: none;
+}
+#athena-codex .ac-conversation .ac-stream-message[data-role="user"] > strong { color: var(--ac-text-secondary); }
+#athena-codex .ac-stream-message[data-role="user"] :is(.ac-message-attachment, .ac-attachment-chip, .ac-pi-attachment-chip, .ac-stream-attachment) {
+  color: var(--ac-text);
+  background: var(--ac-canvas);
+  border-color: var(--ac-line);
+}
+#athena-codex .ac-conversation :is(.ac-response, .ac-user-message, .agr-message, .ac-stream-message, .aw-response-intro, .aw-activity .aw-plan),
+#athena-codex .ac-stream-message[data-role] :is(.ac-stream-text, .ac-md-body, .ac-md-p) {
+  font-size: var(--ac-font-size, 14px);
+  line-height: 1.65;
+  color: var(--ac-text);
+}
+#athena-codex .ac-conversation .ac-stream-message[data-role="assistant"] {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+#athena-codex .ac-conversation :is(.ac-stream-activity, .ac-md-table-wrap) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+#athena-codex .ac-conversation .ac-stream-activity > summary { padding: 5px 0; }
+#athena-codex .ac-conversation .aw-activity {
+  --aw-activity-text: var(--ac-text);
+  --aw-activity-muted: var(--ac-text-secondary);
+}
+#athena-codex .ac-conversation :is(.ac-conversation-date, .aw-thinking-summary, .aw-response-label span, .aw-baseline > summary, .ac-response-actions) {
+  color: var(--ac-text-secondary);
+}
+#athena-codex .ac-conversation .aw-baseline { border-top-color: var(--ac-table-line); }
+#athena-codex :is(.ac-md-table, .auc-preview table) :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--ac-table-line);
+  padding: 8px 10px;
+}
+#athena-codex .ac-md-table th { background: transparent; color: var(--ac-text-secondary); }
+#athena-codex .auc-card, #athena-codex .auc-drawer {
+  --auc-trace-1: var(--ac-plot);
+}
+#athena-codex .auc-card { --ac-accent: var(--ac-plot); }
+
+/* Sidebar project folder tree & hover delete/folder actions (ChatGPT reference style) */
+#athena-codex .ac-project-row,
+#athena-codex .ac-recent-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+#athena-codex .ac-project-row > .ac-project-label,
+#athena-codex .ac-recent-row > .ac-thread-item {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#athena-codex .ac-project-row > .ac-project-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#athena-codex .ac-project-actions,
+#athena-codex .ac-session-actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 3px;
+  border-radius: 6px;
+  background: var(--ac-sidebar);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+#athena-codex .ac-project-row:hover .ac-project-actions,
+#athena-codex .ac-project-row:focus-within .ac-project-actions,
+#athena-codex .ac-recent-row:hover .ac-session-actions,
+#athena-codex .ac-recent-row:focus-within .ac-session-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+#athena-codex .ac-icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ac-text-secondary);
+}
+#athena-codex .ac-icon-action:hover:not(:disabled) {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+#athena-codex .ac-icon-action svg {
+  width: 13px;
+  height: 13px;
+}
+#athena-codex .ac-project-threads {
+  margin-left: 16px;
+  padding-left: 6px;
+  margin-top: 1px;
+  margin-bottom: 8px;
+  display: grid;
+  gap: 1px;
+}
+#athena-codex .ac-more-threads {
+  border: 0;
+  background: transparent;
+  color: var(--ac-muted);
+  font-size: 12px;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+#athena-codex .ac-more-threads:hover {
+  color: var(--ac-text);
+  background: var(--ac-surface-hover);
+}
+
+/* Slim auto-collapsing chat composer (~52px) once a conversation has messages */
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .ac-composer-dock {
+  padding-top: 6px;
+  padding-bottom: 10px;
+}
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .ac-composer-dock :is(.ac-composer-caption, #ac-composer-caption, #ac-native-mode, #ac-native-status, .ac-native-status, .ac-home-pills) {
+  display: none !important;
+}
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .acm-box {
+  padding: 6px 10px;
+  min-height: 46px;
+  transition: padding 0.16s ease;
+}
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .acm-box:not(:focus-within) textarea {
+  min-height: 26px !important;
+  max-height: 30px !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+  overflow: hidden;
+}
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .acm-box:not(:focus-within) .acm-tools {
+  margin-top: 2px !important;
+}
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .acm-box:focus-within textarea {
+  min-height: 48px;
+  max-height: 160px;
+}

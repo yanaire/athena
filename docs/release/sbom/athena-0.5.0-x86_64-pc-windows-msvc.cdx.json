@@ -297,7 +297,7 @@
         },
         {
           "name": "athena:artifact:lock-sha256",
-          "value": "7d9c35b17d1a5ec90f3cd3165a7107495d3ed982c3f800887e04ec60c1cfa516"
+          "value": "bedd08317cb5f3df6af54ba27838e5cf58b6f4b923149a0aa7c089fe3f92315d"
         },
         {
           "name": "athena:artifact:provenance",
@@ -13014,25 +13014,25 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/serde_json@1.0.154",
+      "bom-ref": "pkg:cargo/serde_json@1.0.157",
       "name": "serde_json",
-      "version": "1.0.154",
+      "version": "1.0.157",
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/serde_json@1.0.154",
+      "purl": "pkg:cargo/serde_json@1.0.157",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+          "content": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
         }
       ],
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://crates.io/api/v1/crates/serde_json/1.0.154/download"
+          "url": "https://crates.io/api/v1/crates/serde_json/1.0.157/download"
         }
       ],
       "properties": [
@@ -21123,7 +21123,7 @@
         "pkg:cargo/percent-encoding@2.3.2",
         "pkg:cargo/schemars@1.2.3",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/url@2.5.9"
       ]
@@ -21139,7 +21139,7 @@
         "local:cargo/athena-tooling@0.1.0",
         "pkg:cargo/anyhow@1.0.104",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/tauri-build@2.7.6",
         "pkg:cargo/tauri-codegen@2.7.6",
@@ -21167,7 +21167,7 @@
         "pkg:cargo/reqwest@0.12.28",
         "pkg:cargo/rustls@0.23.46",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/tokio@1.54.1",
         "pkg:cargo/uuid@1.29.3"
@@ -21185,7 +21185,7 @@
         "pkg:cargo/quick-xml@0.42.0",
         "pkg:cargo/reqwest@0.12.28",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/tokio@1.54.1",
@@ -21199,7 +21199,7 @@
         "local:cargo/athena-storage@0.1.0",
         "local:cargo/athena-tooling@0.1.0",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tokio-util@0.7.20",
         "pkg:cargo/tokio@1.54.1",
         "pkg:cargo/uuid@1.29.3"
@@ -21225,7 +21225,7 @@
         "pkg:cargo/flate2@1.1.11",
         "pkg:cargo/rusqlite@0.43.0",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/url@2.5.9",
@@ -21238,7 +21238,7 @@
         "local:cargo/athena-core@0.1.0",
         "pkg:cargo/reqwest@0.12.28",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/tokio-util@0.7.20",
@@ -21404,7 +21404,7 @@
         "pkg:cargo/cargo-platform@0.1.9",
         "pkg:cargo/semver@1.0.28",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/thiserror@2.0.21"
       ]
     },
@@ -21639,7 +21639,7 @@
       "ref": "pkg:cargo/cssparser-macros@0.7.1",
       "dependsOn": [
         "pkg:cargo/quote@1.0.47",
-        "pkg:cargo/syn@3.0.10"
+        "pkg:cargo/syn@2.0.119"
       ]
     },
     {
@@ -22290,7 +22290,7 @@
       "dependsOn": [
         "pkg:cargo/jsonptr@0.7.1",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/thiserror@2.0.21"
       ]
     },
@@ -22298,7 +22298,7 @@
       "ref": "pkg:cargo/jsonptr@0.7.1",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154"
+        "pkg:cargo/serde_json@1.0.157"
       ]
     },
     {
@@ -22729,7 +22729,7 @@
         "pkg:cargo/rustls-pki-types@1.16.0",
         "pkg:cargo/rustls@0.23.46",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/serde_urlencoded@0.7.1",
         "pkg:cargo/sync_wrapper@1.0.2",
         "pkg:cargo/tokio-rustls@0.26.6",
@@ -22837,7 +22837,7 @@
         "pkg:cargo/indexmap@1.9.3",
         "pkg:cargo/schemars_derive@0.8.22",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/url@2.5.9",
         "pkg:cargo/uuid@1.29.3"
       ]
@@ -22848,7 +22848,7 @@
         "pkg:cargo/dyn-clone@1.0.20",
         "pkg:cargo/ref-cast@1.0.27",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154"
+        "pkg:cargo/serde_json@1.0.157"
       ]
     },
     {
@@ -22858,7 +22858,7 @@
         "pkg:cargo/ref-cast@1.0.27",
         "pkg:cargo/schemars_derive@1.2.3",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154"
+        "pkg:cargo/serde_json@1.0.157"
       ]
     },
     {
@@ -22949,7 +22949,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/serde_json@1.0.154",
+      "ref": "pkg:cargo/serde_json@1.0.157",
       "dependsOn": [
         "pkg:cargo/itoa@1.0.19",
         "pkg:cargo/memchr@2.8.3",
@@ -22994,7 +22994,7 @@
         "pkg:cargo/schemars@0.9.0",
         "pkg:cargo/schemars@1.2.3",
         "pkg:cargo/serde_core@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/serde_with_macros@3.25.0",
         "pkg:cargo/time@0.3.55"
       ]
@@ -23020,7 +23020,7 @@
       "ref": "pkg:cargo/serialize-to-javascript@0.1.2",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/serialize-to-javascript-impl@0.1.2"
       ]
     },
@@ -23183,7 +23183,7 @@
         "pkg:cargo/schemars@0.8.22",
         "pkg:cargo/semver@1.0.28",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/static_vcruntime@3.0.0",
         "pkg:cargo/strsim@0.11.1",
         "pkg:cargo/tauri-utils@2.10.4",
@@ -23203,7 +23203,7 @@
         "pkg:cargo/quote@1.0.47",
         "pkg:cargo/semver@1.0.28",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.11.1",
         "pkg:cargo/syn@2.0.119",
         "pkg:cargo/tauri-utils@2.10.4",
@@ -23231,7 +23231,7 @@
         "pkg:cargo/raw-window-handle@0.6.2",
         "pkg:cargo/rfd@0.16.1",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tauri-plugin-fs@2.7.1",
         "pkg:cargo/tauri-plugin@2.7.4",
         "pkg:cargo/tauri@2.12.7",
@@ -23249,7 +23249,7 @@
         "pkg:cargo/percent-encoding@2.3.2",
         "pkg:cargo/schemars@0.8.22",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/serde_repr@0.1.21",
         "pkg:cargo/tauri-plugin@2.7.4",
         "pkg:cargo/tauri-utils@2.10.4",
@@ -23263,7 +23263,7 @@
       "ref": "pkg:cargo/tauri-plugin-single-instance@2.5.5",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tauri@2.12.7",
         "pkg:cargo/thiserror@2.0.21",
         "pkg:cargo/tokio@1.54.1",
@@ -23278,7 +23278,7 @@
         "pkg:cargo/glob@0.3.4",
         "pkg:cargo/schemars@0.8.22",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tauri-utils@2.10.4",
         "pkg:cargo/walkdir@2.5.0"
       ]
@@ -23307,7 +23307,7 @@
         "pkg:cargo/http@1.5.0",
         "pkg:cargo/raw-window-handle@0.6.2",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tauri-utils@2.10.4",
         "pkg:cargo/thiserror@2.0.21",
         "pkg:cargo/url@2.5.9",
@@ -23339,7 +23339,7 @@
         "pkg:cargo/semver@1.0.28",
         "pkg:cargo/serde-untagged@0.1.9",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/serde_with@3.25.0",
         "pkg:cargo/thiserror@2.0.21",
         "pkg:cargo/toml@1.2.1%2Bspec-1.1.0",
@@ -23374,7 +23374,7 @@
         "pkg:cargo/percent-encoding@2.3.2",
         "pkg:cargo/raw-window-handle@0.6.2",
         "pkg:cargo/serde@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/serde_repr@0.1.21",
         "pkg:cargo/serialize-to-javascript@0.1.2",
         "pkg:cargo/tauri-macros@2.7.6",
@@ -24163,7 +24163,7 @@
         "pkg:cargo/log@0.4.35",
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_derive@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wasm-encoder@0.263.0",
         "pkg:cargo/wasm-metadata@0.263.0",
         "pkg:cargo/wasmparser@0.263.0",
@@ -24181,7 +24181,7 @@
         "pkg:cargo/semver@1.0.28",
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_derive@1.0.229",
-        "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/unicode-ident@1.0.27",
         "pkg:cargo/wasmparser@0.263.0"
       ]

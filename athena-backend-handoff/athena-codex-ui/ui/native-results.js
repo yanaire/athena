@@ -85,7 +85,10 @@
     };
     const editionKey = edition => edition.name + '@' + edition.version;
     const editionArgs = edition => ({ projectId: edition.project, name: edition.name, version: edition.version, sha256: edition.sha256 });
-    const editionTitle = edition => edition.name + ' · v' + edition.version;
+    const shortEditionName = name => String(name || '')
+      .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+      .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+    const editionTitle = edition => shortEditionName(edition.name) + ' · v' + edition.version;
 
     function mountDatasets(scope) {
       const { projectId, sessionId } = scope, C = window.AthenaSurfaceContract;

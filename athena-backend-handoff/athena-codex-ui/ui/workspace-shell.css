@@ -19,9 +19,12 @@
   position: relative;
   overflow: auto;
 }
-[data-athena-slot="activity-bar"] { grid-area: activity; display: flex; flex-direction: column; }
+[data-athena-slot="activity-bar"] { grid-area: activity; display: flex; flex-direction: column; overflow: hidden !important; }
 [data-athena-slot="project-explorer"] { grid-area: explorer; }
-[data-athena-slot="workspace-center"] { grid-area: center; display: flex; flex-direction: column; }
+[data-athena-slot="project-explorer"][hidden],
+[data-athena-slot="inspector"][hidden],
+[data-athena-slot="execution-panel"][hidden] { display: none !important; overflow: hidden !important; }
+[data-athena-slot="workspace-center"] { grid-area: center; display: flex; flex-direction: column; overflow: hidden !important; }
 [data-athena-slot="inspector"] { grid-area: inspector; }
 [data-athena-slot="execution-panel"] { grid-area: execution; }
 [data-athena-slot="status-bar"] { grid-area: status; }

@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 mod anthropic;
+pub mod antigravity;
 mod attached_images;
 mod configured;
 mod event_stream;

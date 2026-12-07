@@ -125,10 +125,8 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
     page.setDefaultTimeout(20000);
     if (evidence) await mkdir(evidence,{recursive:true});
     const record = {launch,webview2:browser.version(),transport:'Installed WebView2, native Tauri IPC, Rust host, controlled loopback Ollama provider',debugger:'ephemeral loopback, process ownership verified'};
-    const workspace = page.getByRole('region',{name:'Project workspace'});
     const sidebar = page.getByRole('complementary',{name:'Projects and conversations'});
     const prompt = page.getByRole('textbox',{name:'Research question or task',exact:true});
-    const inspector = page.getByRole('navigation',{name:'Research inspector tabs'});
     const results = page.locator('#ac-workbench-slot');
     const transcript = page.locator('#ac-pi-transcript');
     const runState = state => page.waitForFunction(state=>document.querySelector('#athena-codex')?.dataset.runStatus===state,state);
@@ -138,27 +136,35 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
     }, model);
     const screenshot = async key => evidence && page.screenshot({path:join(evidence,'windows-native-'+key+'.png'),animations:'disabled'});
     async function openResults() {
-      const toggle=page.getByRole('button',{name:'Open side view',exact:true});
-      if (await toggle.isVisible()) await toggle.click();
-      await inspector.getByRole('button',{name:'Results',exact:true}).click();
+      if (await results.isVisible()) return;
+      await sidebar.getByRole('button',{name:'Settings',exact:true}).click();
+      const settingsDialog = page.getByRole('dialog',{name:'Settings'});
+      await settingsDialog.locator('#ast-tab-files').click();
+      await settingsDialog.getByRole('button',{name:'Research publications',exact:true}).click();
+      await results.waitFor({state:'visible'});
     }
     await page.locator('#athena-codex[data-desktop-view="conversation"]').waitFor();
     if (launch===1) {
-      await sidebar.getByRole('button',{name:'Workspace',exact:true}).click();
-      await workspace.getByRole('textbox',{name:'New project name',exact:true}).fill(projectName);
-      await workspace.getByRole('button',{name:'Create project',exact:true}).click();
-      await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
+      await sidebar.getByRole('button',{name:'Add project',exact:true}).click();
+      const projectDialog = page.getByRole('dialog',{name:'New project',exact:true});
+      await projectDialog.getByRole('textbox',{name:'Project name',exact:true}).fill(projectName);
+      await projectDialog.getByRole('button',{name:'Create',exact:true}).click();
+      await projectDialog.waitFor({state:'hidden'});
     }
-    await sidebar.getByRole('button',{name:'Research projects',exact:true}).click();
+    const projectsToggle = sidebar.getByRole('button',{name:'Research projects',exact:true});
+    if ((await projectsToggle.getAttribute('aria-expanded')) !== 'true') await projectsToggle.click();
     await sidebar.getByRole('button',{name:projectName,exact:true}).and(page.locator('[aria-current="true"]')).waitFor();
     await prompt.waitFor();
+    for (const bot of expectedRoster) await sidebar.locator('[data-agr-bot="'+bot+'"]').first().waitFor();
     await page.getByRole('button',{name:'Open side view',exact:true}).click();
-    await inspector.getByRole('button',{name:'Team',exact:true}).click();
-    for (const bot of expectedRoster) await page.locator('[data-art-bot="'+bot+'"]').first().waitFor();
+    await page.locator('#athena-side-view[data-open="true"]').waitFor();
     await page.getByRole('button',{name:'Close side view',exact:true}).click();
     if (launch===1) {
       await sidebar.getByRole('button',{name:'New chat',exact:true}).click();
-      await sidebar.getByRole('button',{name:'Rename conversation',exact:true}).click();
+      const activeSessionRow = sidebar.locator('.ac-recent-row:has([aria-current="page"])');
+      await activeSessionRow.waitFor();
+      await activeSessionRow.hover();
+      await activeSessionRow.getByRole('button',{name:'Rename conversation',exact:true}).click();
       const dialog = page.getByRole('dialog',{name:'Rename conversation',exact:true});
       await dialog.getByRole('textbox',{name:'Conversation name',exact:true}).fill(conversationName);
       await dialog.getByRole('button',{name:'Save',exact:true}).click();
