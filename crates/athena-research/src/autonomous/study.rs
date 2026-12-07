@@ -213,7 +213,7 @@ impl Worker<'_, '_> {
             .runner
             .provider
             .stream(&request, &mut |ModelDelta::Text(part)| {
-                if text.len().saturating_add(part.len()) > 24 * 1024 {
+                if text.len().saturating_add(part.len()) > 48 * 1024 {
                     return Err(error(
                         "study_output_limit",
                         "The model exceeded the research response size limit.",
@@ -496,13 +496,36 @@ impl Worker<'_, '_> {
             [Stage::Report] => {
                 let discovery: Discovery = task_output(study, Stage::Discovery)?;
                 let review: Review = task_output(study, Stage::Review)?;
+                let authored = if study.remaining_tokens() >= 4_000 && !cancel.is_cancelled() {
+                    let prompt = report::manuscript_prompt(study, &discovery, &review);
+                    match self
+                        .ask_validated(
+                            "chief manuscript author and research synthesizer",
+                            prompt,
+                            |draft: &mut report::AuthoredManuscript| draft.validate(),
+                        )
+                        .await
+                    {
+                        Ok(draft) => Some(draft),
+                        Err(_) => None,
+                    }
+                } else {
+                    None
+                };
                 *self.publication_started = true;
-                let receipts =
-                    report::publish(store, study, &discovery, &review, cancel, self.deadline)?;
+                let receipts = report::publish(
+                    store,
+                    study,
+                    &discovery,
+                    &review,
+                    authored.as_ref(),
+                    cancel,
+                    self.deadline,
+                )?;
                 vec![task(
                     study,
                     Stage::Report,
-                    &json!({"files":receipts.len()}),
+                    &json!({"files":receipts.len(),"authored":authored.is_some()}),
                     receipts,
                 )?]
             }

@@ -35,6 +35,36 @@ impl Operation {
         }
     }
 
+    fn approval_summary(&self) -> String {
+        match self {
+            Self::Classify(protocol) => format!(
+                "{}\n\n• Dataset: {:?} (synthetic)\n• Design: {} groups × {} samples/group (seed {})\n• Preregistered threshold: {:+.3} balanced accuracy\n• Hypothesis: {}",
+                self.description(),
+                protocol.dataset,
+                protocol.groups,
+                protocol.samples_per_group,
+                protocol.seed,
+                protocol.minimum_improvement,
+                protocol.hypothesis.trim(),
+            ),
+            Self::VerifyClassification(inputs) => format!(
+                "{}\n\n• Dataset: {:?} (fresh-kernel replay)\n• Design: {} groups × {} samples/group (seed {})\n• Preregistered threshold: {:+.3} balanced accuracy",
+                self.description(),
+                inputs.0.dataset,
+                inputs.0.groups,
+                inputs.0.samples_per_group,
+                inputs.0.seed,
+                inputs.0.minimum_improvement,
+            ),
+            Self::Measure(_, selection) | Self::VerifySignal(_, selection, _) => format!(
+                "{}\n\n• Recording: {} (edition v{})",
+                self.description(),
+                selection.artifact_id,
+                selection.artifact_version,
+            ),
+        }
+    }
+
     fn subject(&self) -> Result<Value> {
         match self {
             Self::Classify(protocol) => to_value(protocol),
@@ -162,11 +192,7 @@ impl Tool for StudyTool {
                     self.operation.name(),
                     arguments,
                     self.subject.clone(),
-                    format!(
-                        "{}\n\nApproved input:\n{}",
-                        self.operation.description(),
-                        self.subject
-                    ),
+                    self.operation.approval_summary(),
                 )
                 .await?;
             scope.check_approval_scope(&*self.approval)?;

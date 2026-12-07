@@ -317,6 +317,53 @@ fn record_wave_outcome(
     result
 }
 
+fn stage_bot(stage: athena_research::autonomous::study::state::Stage) -> (&'static str, &'static str, &'static str) {
+    use athena_research::autonomous::study::state::Stage;
+    match stage {
+        Stage::Discovery => ("paper-explorer", "Paper Explorer", "Public literature discovery"),
+        Stage::Review => ("chief", "Chief", "Evidence synthesis & gap selection"),
+        Stage::Design => ("engineering-bot", "Engineering Bot", "Preregistered protocol design"),
+        Stage::Baseline | Stage::Proposed => ("data-analyst", "Data Analyst", "Local Python experiment execution"),
+        Stage::Verify => ("research-verifier", "Research Verifier", "Fresh-kernel independent verification"),
+        Stage::Report => ("chief", "Chief", "Full academic manuscript synthesis"),
+    }
+}
+
+fn emit_stage_handoff(
+    store: &DesktopStore,
+    project: &str,
+    session: &str,
+    run_id: &str,
+    observe_tool: &(dyn Fn(&athena_core::Event) + Sync),
+    study: &Study,
+) {
+    let Some(&stage) = study.active.first() else {
+        return;
+    };
+    let (worker_id, bot_name, summary) = stage_bot(stage);
+    if let Ok(bot_events) = ResearchEventEmitter::new(
+        store,
+        project,
+        session,
+        worker_id,
+        run_id,
+        Some(observe_tool),
+    ) {
+        let _ = bot_events.emit(
+            ResearchEventKind::ResearchPlanned,
+            None,
+            None,
+            json!({
+                "bot": bot_name,
+                "workerId": worker_id,
+                "stage": stage,
+                "summary": summary,
+                "attempt": study.attempt(),
+            }),
+        );
+    }
+}
+
 fn launch(
     app: AppHandle,
     owner: Arc<NativeHost>,
@@ -401,7 +448,10 @@ fn launch(
                             )).await?;
                             workflow::require_selection(scope, &project, &session)
                         }
-                    }, |study| signal(&app, study)).await
+                    }, |study| {
+                        emit_stage_handoff(scope, &project, &session, &task.run, &observe_tool, study);
+                        signal(&app, study);
+                    }).await
                 };
                 record_wave_outcome(scope, &mut study, &events, result)?;
             }
@@ -457,7 +507,7 @@ pub(crate) async fn native_study_start(
     let limits = match &route {
         StudyRoute::ChatGptOAuth { .. } => Limits {
             seconds: 900,
-            tokens: 150_000,
+            tokens: 200_000,
             experiments: 4,
         },
         StudyRoute::Ollama(_) => Limits::default(),

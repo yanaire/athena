@@ -537,6 +537,7 @@
     const transcript = root.querySelector('#ac-pi-transcript');
     const projects = root.querySelector('#ac-live-projects');
     if (!root.querySelector('.ac-sidebar-content') || !root.querySelector('.ac-conversation-inner')) return;
+    let activeStudyBotId = null;
     function getSnapshot() {
       const state = app?.getState?.() || window.AthenaNativeWorkspaceState?.get?.() || {};
       const view = state.workspace || state;
@@ -548,9 +549,17 @@
         const profile = window.AthenaResearchTeam?.BUILTIN_BOTS?.find(bot => bot.id === key);
         return { id: key, name: el.querySelector('strong')?.textContent || key, role: profile?.caption || 'Agent' };
       }) : [];
-      const bots = (Array.isArray(view.bots) && view.bots.length ? view.bots : null)
+      const rawBots = (Array.isArray(view.bots) && view.bots.length ? view.bots : null)
         || (domBots.length ? domBots : null)
         || (root.hasAttribute('data-native-desktop') ? DEFAULT_NATIVE_BOTS : undefined);
+      const bots = Array.isArray(rawBots) ? rawBots.map(bot => {
+        if (!activeStudyBotId) return bot;
+        const bid = String(bot.id || '').toLowerCase();
+        const bname = String(bot.name || '').toLowerCase().replace(/\s+/g, '-');
+        const matches = bid === activeStudyBotId || bname === activeStudyBotId
+          || (activeStudyBotId === 'chief' && (bid === 'chief' || bname.startsWith('chief')));
+        return matches ? { ...bot, state: 'working' } : bot;
+      }) : rawBots;
       // For the hosted shell use only rendered public messages from the bound
       // transcript. The native projector already carries scoped timeline receipts.
       const messages = view.messages || (bound(view) && transcript ? [...transcript.querySelectorAll('.ac-stream-message[data-role]')].map(el => ({
@@ -568,16 +577,29 @@
       },
       subscribe(update) {
         let frame;
-        const observer = new MutationObserver(() => {
+        const scheduleUpdate = () => {
           if (frame != null) return;
           frame = window.requestAnimationFrame(() => { frame = null; update(getSnapshot()); });
-        });
+        };
+        const observer = new MutationObserver(scheduleUpdate);
         for (const host of [team, transcript, projects]) if (host) {
           observer.observe(host, { childList: true, subtree: true, characterData: true });
         }
         // Session changes invalidate the old transcript before its next paint.
         observer.observe(root, { attributes: true, attributeFilter: ['data-session-id','data-project-id'] });
-        return () => { observer.disconnect(); if (frame != null) window.cancelAnimationFrame(frame); };
+        const onStudyBot = event => {
+          const next = event?.detail?.status === 'running' ? (event.detail.activeBotId || null) : null;
+          if (next !== activeStudyBotId) {
+            activeStudyBotId = next;
+            scheduleUpdate();
+          }
+        };
+        window.addEventListener('athena:study-bot-stage', onStudyBot);
+        return () => {
+          observer.disconnect();
+          window.removeEventListener('athena:study-bot-stage', onStudyBot);
+          if (frame != null) window.cancelAnimationFrame(frame);
+        };
       }
     });
   }

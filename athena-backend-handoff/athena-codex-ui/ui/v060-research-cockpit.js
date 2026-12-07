@@ -18,8 +18,81 @@
   const availability = {available: 'Available', unavailable: 'Unavailable', requires_project_grant: 'Grant required'};
   const phase = {discovery: 'chief_planning', review: 'literature_analysis', design: 'experiment_design',
     baseline: 'code_execution', proposed: 'code_execution', verify: 'independent_verification', report: 'manuscript_writing'};
-  const roles = {chief_planning: 'Chief Planner', literature_analysis: 'Literature Critic', experiment_design: 'Experiment Designer',
-    code_execution: 'Experiment Runner', independent_verification: 'Independent Verifier', manuscript_writing: 'Manuscript Writer'};
+  const roles = {chief_planning: 'Paper Explorer', literature_analysis: 'Chief · Literature Critic', experiment_design: 'Engineering Bot · Designer',
+    code_execution: 'Data Analyst · Runner', independent_verification: 'Research Verifier', manuscript_writing: 'Chief · Manuscript Author'};
+  const botTeam = [
+    {id: 'paper-explorer', name: 'Paper Explorer', stages: ['discovery']},
+    {id: 'chief', name: 'Chief', stages: ['review', 'report']},
+    {id: 'engineering-bot', name: 'Engineering Bot', stages: ['design']},
+    {id: 'data-analyst', name: 'Data Analyst', stages: ['baseline', 'proposed']},
+    {id: 'research-verifier', name: 'Research Verifier', stages: ['verify']},
+  ];
+  const workerLabels = {
+    'paper-explorer': 'Paper Explorer',
+    'chief': 'Chief',
+    'engineering-bot': 'Engineering Bot',
+    'data-analyst': 'Data Analyst',
+    'research-verifier': 'Research Verifier',
+    'native-study-runner': 'Athena Orchestrator',
+  };
+  function formatEventSummary(event) {
+    const p = event.payload || {};
+    switch (event.kind) {
+      case 'tool.discovered':
+        return (p.toolCount != null ? `${p.toolCount} research tools ready` : 'Research tools discovered');
+      case 'research.planned':
+        return p.summary ? `${p.bot || workerLabels[event.workerId] || 'Agent'}: ${p.summary}` : 'Research stage planned';
+      case 'artifact.published':
+        return event.artifact?.name ? `Published ${event.artifact.name} (v${event.artifact.version})` : 'Artifact published';
+      case 'evidence.opened':
+        return event.artifact?.name ? `Opened ${event.artifact.name}` : 'Evidence opened';
+      case 'approval.requested':
+        return 'Requested operator approval';
+      case 'tool.started':
+        return p.toolName ? `Running ${p.toolName}` : 'Tool execution started';
+      case 'tool.completed':
+        return p.toolName ? `Completed ${p.toolName}` : 'Tool execution completed';
+      case 'experiment.started':
+        return 'Local experiment started';
+      case 'verification.completed':
+        return 'Independent verification completed';
+      case 'research.paused':
+        return 'Research paused';
+      case 'research.cancelled':
+        return 'Research cancelled';
+      case 'research.completed':
+        return 'Research & manuscript completed';
+      default:
+        return event.kind.replace(/\./g, ' ');
+    }
+  }
+  function renderBotTeam(study) {
+    const box = section('Active research team', 'users');
+    const strip = node('div', null, 'ac-bot-team-strip');
+    const activeStages = new Set(Array.isArray(study?.active) ? study.active : []);
+    const doneStages = new Set((study?.tasks || []).map(t => t.stage));
+    let activeBotId = null;
+    for (const bot of botTeam) {
+      const isWorking = study?.status === 'running' && bot.stages.some(st => activeStages.has(st));
+      const isDone = !isWorking && bot.stages.every(st => doneStages.has(st)) && (study?.tasks?.length > 0);
+      if (isWorking && !activeBotId) activeBotId = bot.id;
+      const chip = node('div', null, 'ac-bot-chip');
+      chip.dataset.botId = bot.id;
+      chip.dataset.state = isWorking ? 'working' : (isDone ? 'done' : 'idle');
+      const dot = node('span', null, 'ac-bot-dot');
+      const label = node('span', bot.name, 'ac-bot-name');
+      const state = node('span', isWorking ? 'Active' : (isDone ? 'Done' : 'Standby'), 'ac-bot-state');
+      chip.append(dot, label, state);
+      strip.append(chip);
+    }
+    box.append(strip);
+    try {
+      window.dispatchEvent(new CustomEvent('athena:study-bot-stage', {
+        detail: { activeBotId, status: study?.status || 'idle', activeStages: [...activeStages] }
+      }));
+    } catch (_) {}
+    return box;
+  }
   const named = value => typeof value === 'string' && value.trim().length > 0;
   const count = value => Number.isSafeInteger(value) && value >= 0;
   const node = (tag, text, cls) => {
@@ -403,12 +476,16 @@
       const time = new Date(event.timestampUnixMs);
       const stamp = node('time', time.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}));
       if (Number.isFinite(time.valueOf())) stamp.dateTime = time.toISOString();
-      summary.append(node('code', event.kind), stamp);
-      details.append(summary, note(event.workerId + ' · ' + event.executionId));
+      const botBadge = node('span', workerLabels[event.workerId] || event.workerId, 'ac-event-bot');
+      const label = node('span', formatEventSummary(event), 'ac-event-label');
+      summary.append(botBadge, label, stamp);
+      details.append(summary);
       const target = event.followAiTarget;
       if (target) details.append(note([surfaces[target.target]?.[0], target.followAiAction,
         target.browserTabId || target.pluginId || target.artifactName].filter(Boolean).join(' · ')));
-      details.append(node('pre', JSON.stringify(event.payload, null, 2)));
+      const raw = node('details', null, 'ac-event-raw');
+      raw.append(node('summary', 'Technical details'), node('pre', JSON.stringify(event.payload, null, 2)));
+      details.append(raw);
       item.append(details);
       list.append(item);
     }
@@ -485,7 +562,7 @@
         tile.append(icon(glyph), info, action);
         stack.append(tile);
       }
-      body.replaceChildren(stack, renderTools(s), timeline(s));
+      body.replaceChildren(renderBotTeam(panel.study), stack, renderTools(s), timeline(s));
       window.lucide?.createIcons({root: body, attrs: {'aria-hidden': 'true'}});
       for (const el of body.querySelectorAll('[data-cockpit-key]')) {
         if (el.tagName === 'DETAILS') el.open = expanded.has(el.dataset.cockpitKey);

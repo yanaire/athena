@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-HQDV6OYgpya9iL5VVWjGuWnfH6NfByq+N9wBBKyOJ98=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-PS3c37r+i0lUslURZ5f7zKOSvTisrCaBmMTTFkbPg2o=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
 <title>Athena · Research workspace</title>
 <meta name="description" content="Athena research workspace with resizable panels, inline agent activity, tool execution, workflows, artifacts, model preferences, and project knowledge.">
 <script>
@@ -7654,9 +7654,12 @@ html[data-athena-theme="dark"] body {
   position: relative;
   overflow: auto;
 }
-[data-athena-slot="activity-bar"] { grid-area: activity; display: flex; flex-direction: column; }
+[data-athena-slot="activity-bar"] { grid-area: activity; display: flex; flex-direction: column; overflow: hidden !important; }
 [data-athena-slot="project-explorer"] { grid-area: explorer; }
-[data-athena-slot="workspace-center"] { grid-area: center; display: flex; flex-direction: column; }
+[data-athena-slot="project-explorer"][hidden],
+[data-athena-slot="inspector"][hidden],
+[data-athena-slot="execution-panel"][hidden] { display: none !important; overflow: hidden !important; }
+[data-athena-slot="workspace-center"] { grid-area: center; display: flex; flex-direction: column; overflow: hidden !important; }
 [data-athena-slot="inspector"] { grid-area: inspector; }
 [data-athena-slot="execution-panel"] { grid-area: execution; }
 [data-athena-slot="status-bar"] { grid-area: status; }
@@ -7904,6 +7907,65 @@ html[data-athena-theme="dark"], html[data-athena-theme="dark"] body { background
 }
 #athena-codex .ac-text-button { color: var(--ac-text-secondary); }
 #athena-codex .ac-text-button:hover:not(:disabled) { color: var(--ac-text); background: var(--ac-surface-hover); }
+
+#athena-codex .ac-bot-team-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#athena-codex .ac-bot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-surface-subtle);
+  font-size: 11px;
+  color: var(--ac-text-secondary);
+}
+#athena-codex .ac-bot-chip[data-state="working"] {
+  border-color: rgba(46, 125, 82, 0.45);
+  background: rgba(46, 125, 82, 0.09);
+  color: var(--ac-text);
+  font-weight: 600;
+}
+#athena-codex .ac-bot-chip[data-state="done"] {
+  border-color: rgba(36, 87, 154, 0.3);
+  color: var(--ac-text);
+}
+#athena-codex .ac-bot-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ac-muted);
+  flex: none;
+}
+#athena-codex .ac-bot-chip[data-state="working"] .ac-bot-dot { background: #2e7d52; }
+#athena-codex .ac-bot-chip[data-state="done"] .ac-bot-dot { background: #24579a; }
+#athena-codex .ac-bot-state { font-size: 10px; opacity: 0.78; }
+#athena-codex .ac-event-bot {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ac-surface-subtle);
+  border: 1px solid var(--ac-line);
+  color: var(--ac-text-secondary);
+}
+#athena-codex .ac-event-label {
+  flex: 1 1 auto;
+  font-size: 12px;
+  color: var(--ac-text);
+}
+#athena-codex .ac-event-raw {
+  margin-top: 4px;
+}
+#athena-codex .ac-event-raw > summary {
+  font-size: 11px;
+  color: var(--ac-muted);
+  min-height: 20px;
+}
 
 [data-unified-chat] [data-auc-absorbed] { display: none !important; }
 [data-unified-chat] .auc-drawer-body > [data-auc-absorbed] { display: block !important; }
@@ -17692,11 +17754,62 @@ window.AthenaResearchFlow={mount(root,options){
         + '</section>';
     }
 
+    function renderStructuredSummary(parsed) {
+      if (!parsed || typeof parsed !== 'object') return '';
+      if (Array.isArray(parsed.papers) && parsed.papers.length) {
+        const items = parsed.papers.slice(0, 12).map(p => {
+          const title = esc(p.title || 'Untitled record');
+          const authors = Array.isArray(p.authors) && p.authors.length ? esc(p.authors.slice(0, 3).join(', ')) : 'Unknown authors';
+          const year = p.year ? esc(String(p.year)) : 'n.d.';
+          const doi = p.doi ? ' · <code>' + esc(p.doi) + '</code>' : '';
+          return '<li style="padding:8px 10px;border:1px solid var(--ac-line);border-radius:8px;background:var(--ac-surface-subtle);">'
+            + '<div style="font-weight:600;font-size:12.5px;color:var(--ac-text);">' + title + '</div>'
+            + '<div style="font-size:11px;color:var(--ac-muted);margin-top:2px;">' + authors + ' (' + year + ')' + doi + '</div>'
+            + '</li>';
+        }).join('');
+        return '<div class="aer-human-summary" style="display:grid;gap:8px;margin-bottom:10px;">'
+          + '<p class="asr-muted" style="margin:0;">Retrieved ' + parsed.papers.length + ' literature records</p>'
+          + '<ul style="list-style:none;margin:0;padding:0;display:grid;gap:6px;">' + items + '</ul></div>';
+      }
+      if (typeof parsed.baseline_balanced_accuracy === 'number' && typeof parsed.proposed_balanced_accuracy === 'number') {
+        return '<dl class="asr-kpi-grid" style="margin-bottom:10px;">'
+          + '<div><dt>Baseline Acc.</dt><dd>' + formatNum(parsed.baseline_balanced_accuracy, 4) + '</dd></div>'
+          + '<div><dt>Proposed Acc.</dt><dd>' + formatNum(parsed.proposed_balanced_accuracy, 4) + '</dd></div>'
+          + '<div><dt>Δ Improvement</dt><dd>' + formatNum(parsed.improvement, 4) + '</dd></div>'
+          + '<div><dt>Reproduced</dt><dd>' + (parsed.reproduced ? 'Yes' : 'No') + '</dd></div>'
+          + '</dl>';
+      }
+      if (parsed.method_label && parsed.metrics && typeof parsed.metrics.balanced_accuracy === 'number') {
+        return '<dl class="asr-kpi-grid" style="margin-bottom:10px;">'
+          + '<div><dt>Method</dt><dd>' + esc(parsed.method_label) + '</dd></div>'
+          + '<div><dt>Balanced Acc.</dt><dd>' + formatNum(parsed.metrics.balanced_accuracy, 4) + '</dd></div>'
+          + (parsed.python_version ? '<div><dt>Python</dt><dd>' + esc(parsed.python_version) + '</dd></div>' : '')
+          + '</dl>';
+      }
+      if (parsed.hypothesis && parsed.dataset) {
+        return '<dl class="asr-kpi-grid" style="margin-bottom:10px;">'
+          + '<div><dt>Dataset</dt><dd>' + esc(parsed.dataset) + '</dd></div>'
+          + (parsed.groups != null ? '<div><dt>Groups</dt><dd>' + esc(String(parsed.groups)) + '</dd></div>' : '')
+          + (parsed.seed != null ? '<div><dt>Seed</dt><dd>' + esc(String(parsed.seed)) + '</dd></div>' : '')
+          + '<div><dt>Hypothesis</dt><dd>' + esc(parsed.hypothesis) + '</dd></div>'
+          + '</dl>';
+      }
+      return '';
+    }
+
     function renderJsonOrCode(layout) {
       const pretty = typeof text === 'string' ? text : (sc ? JSON.stringify(sc, null, 2) : 'Binary or unpreviewed artifact — use Save original to export verified bytes.');
+      let parsed = null;
+      if (pubRef?.mediaType === 'application/json' && typeof text === 'string') {
+        try { parsed = JSON.parse(text); } catch (_) { parsed = null; }
+      }
+      const summaryHtml = renderStructuredSummary(parsed);
+      const bodyHtml = summaryHtml
+        ? summaryHtml + '<details class="aer-raw-toggle" style="margin-top:6px;"><summary style="cursor:pointer;font-size:11.5px;color:var(--ac-muted);">View raw JSON</summary><pre class="aer-code-pre" style="margin-top:6px;">' + esc(pretty.slice(0, 32768)) + '</pre></details>'
+        : '<pre class="aer-code-pre">' + esc(pretty.slice(0, 32768)) + '</pre>';
       return '<section class="asr-surface" data-trust-boundary="native_renderer" data-asr-kind="json" data-asr-view="' + esc(viewId) + '">'
-        + headerHTML(pubRef, pubRef?.mediaType === 'application/json' ? 'Structured JSON' : 'Code / Artifact', layout, { onOpenWorkspaceTab, onSaveOriginal, zoom: false })
-        + '<pre class="aer-code-pre">' + esc(pretty.slice(0, 32768)) + '</pre>'
+        + headerHTML(pubRef, pubRef?.mediaType === 'application/json' ? 'Structured Data' : 'Code / Artifact', layout, { onOpenWorkspaceTab, onSaveOriginal, zoom: false })
+        + bodyHtml
         + verificationChecksHTML(checks)
         + '</section>';
     }
@@ -29134,8 +29247,81 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   const availability = {available: 'Available', unavailable: 'Unavailable', requires_project_grant: 'Grant required'};
   const phase = {discovery: 'chief_planning', review: 'literature_analysis', design: 'experiment_design',
     baseline: 'code_execution', proposed: 'code_execution', verify: 'independent_verification', report: 'manuscript_writing'};
-  const roles = {chief_planning: 'Chief Planner', literature_analysis: 'Literature Critic', experiment_design: 'Experiment Designer',
-    code_execution: 'Experiment Runner', independent_verification: 'Independent Verifier', manuscript_writing: 'Manuscript Writer'};
+  const roles = {chief_planning: 'Paper Explorer', literature_analysis: 'Chief · Literature Critic', experiment_design: 'Engineering Bot · Designer',
+    code_execution: 'Data Analyst · Runner', independent_verification: 'Research Verifier', manuscript_writing: 'Chief · Manuscript Author'};
+  const botTeam = [
+    {id: 'paper-explorer', name: 'Paper Explorer', stages: ['discovery']},
+    {id: 'chief', name: 'Chief', stages: ['review', 'report']},
+    {id: 'engineering-bot', name: 'Engineering Bot', stages: ['design']},
+    {id: 'data-analyst', name: 'Data Analyst', stages: ['baseline', 'proposed']},
+    {id: 'research-verifier', name: 'Research Verifier', stages: ['verify']},
+  ];
+  const workerLabels = {
+    'paper-explorer': 'Paper Explorer',
+    'chief': 'Chief',
+    'engineering-bot': 'Engineering Bot',
+    'data-analyst': 'Data Analyst',
+    'research-verifier': 'Research Verifier',
+    'native-study-runner': 'Athena Orchestrator',
+  };
+  function formatEventSummary(event) {
+    const p = event.payload || {};
+    switch (event.kind) {
+      case 'tool.discovered':
+        return (p.toolCount != null ? `${p.toolCount} research tools ready` : 'Research tools discovered');
+      case 'research.planned':
+        return p.summary ? `${p.bot || workerLabels[event.workerId] || 'Agent'}: ${p.summary}` : 'Research stage planned';
+      case 'artifact.published':
+        return event.artifact?.name ? `Published ${event.artifact.name} (v${event.artifact.version})` : 'Artifact published';
+      case 'evidence.opened':
+        return event.artifact?.name ? `Opened ${event.artifact.name}` : 'Evidence opened';
+      case 'approval.requested':
+        return 'Requested operator approval';
+      case 'tool.started':
+        return p.toolName ? `Running ${p.toolName}` : 'Tool execution started';
+      case 'tool.completed':
+        return p.toolName ? `Completed ${p.toolName}` : 'Tool execution completed';
+      case 'experiment.started':
+        return 'Local experiment started';
+      case 'verification.completed':
+        return 'Independent verification completed';
+      case 'research.paused':
+        return 'Research paused';
+      case 'research.cancelled':
+        return 'Research cancelled';
+      case 'research.completed':
+        return 'Research & manuscript completed';
+      default:
+        return event.kind.replace(/\./g, ' ');
+    }
+  }
+  function renderBotTeam(study) {
+    const box = section('Active research team', 'users');
+    const strip = node('div', null, 'ac-bot-team-strip');
+    const activeStages = new Set(Array.isArray(study?.active) ? study.active : []);
+    const doneStages = new Set((study?.tasks || []).map(t => t.stage));
+    let activeBotId = null;
+    for (const bot of botTeam) {
+      const isWorking = study?.status === 'running' && bot.stages.some(st => activeStages.has(st));
+      const isDone = !isWorking && bot.stages.every(st => doneStages.has(st)) && (study?.tasks?.length > 0);
+      if (isWorking && !activeBotId) activeBotId = bot.id;
+      const chip = node('div', null, 'ac-bot-chip');
+      chip.dataset.botId = bot.id;
+      chip.dataset.state = isWorking ? 'working' : (isDone ? 'done' : 'idle');
+      const dot = node('span', null, 'ac-bot-dot');
+      const label = node('span', bot.name, 'ac-bot-name');
+      const state = node('span', isWorking ? 'Active' : (isDone ? 'Done' : 'Standby'), 'ac-bot-state');
+      chip.append(dot, label, state);
+      strip.append(chip);
+    }
+    box.append(strip);
+    try {
+      window.dispatchEvent(new CustomEvent('athena:study-bot-stage', {
+        detail: { activeBotId, status: study?.status || 'idle', activeStages: [...activeStages] }
+      }));
+    } catch (_) {}
+    return box;
+  }
   const named = value => typeof value === 'string' && value.trim().length > 0;
   const count = value => Number.isSafeInteger(value) && value >= 0;
   const node = (tag, text, cls) => {
@@ -29519,12 +29705,16 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       const time = new Date(event.timestampUnixMs);
       const stamp = node('time', time.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}));
       if (Number.isFinite(time.valueOf())) stamp.dateTime = time.toISOString();
-      summary.append(node('code', event.kind), stamp);
-      details.append(summary, note(event.workerId + ' · ' + event.executionId));
+      const botBadge = node('span', workerLabels[event.workerId] || event.workerId, 'ac-event-bot');
+      const label = node('span', formatEventSummary(event), 'ac-event-label');
+      summary.append(botBadge, label, stamp);
+      details.append(summary);
       const target = event.followAiTarget;
       if (target) details.append(note([surfaces[target.target]?.[0], target.followAiAction,
         target.browserTabId || target.pluginId || target.artifactName].filter(Boolean).join(' · ')));
-      details.append(node('pre', JSON.stringify(event.payload, null, 2)));
+      const raw = node('details', null, 'ac-event-raw');
+      raw.append(node('summary', 'Technical details'), node('pre', JSON.stringify(event.payload, null, 2)));
+      details.append(raw);
       item.append(details);
       list.append(item);
     }
@@ -29601,7 +29791,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         tile.append(icon(glyph), info, action);
         stack.append(tile);
       }
-      body.replaceChildren(stack, renderTools(s), timeline(s));
+      body.replaceChildren(renderBotTeam(panel.study), stack, renderTools(s), timeline(s));
       window.lucide?.createIcons({root: body, attrs: {'aria-hidden': 'true'}});
       for (const el of body.querySelectorAll('[data-cockpit-key]')) {
         if (el.tagName === 'DETAILS') el.open = expanded.has(el.dataset.cockpitKey);
@@ -31953,6 +32143,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const transcript = root.querySelector('#ac-pi-transcript');
     const projects = root.querySelector('#ac-live-projects');
     if (!root.querySelector('.ac-sidebar-content') || !root.querySelector('.ac-conversation-inner')) return;
+    let activeStudyBotId = null;
     function getSnapshot() {
       const state = app?.getState?.() || window.AthenaNativeWorkspaceState?.get?.() || {};
       const view = state.workspace || state;
@@ -31964,9 +32155,17 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         const profile = window.AthenaResearchTeam?.BUILTIN_BOTS?.find(bot => bot.id === key);
         return { id: key, name: el.querySelector('strong')?.textContent || key, role: profile?.caption || 'Agent' };
       }) : [];
-      const bots = (Array.isArray(view.bots) && view.bots.length ? view.bots : null)
+      const rawBots = (Array.isArray(view.bots) && view.bots.length ? view.bots : null)
         || (domBots.length ? domBots : null)
         || (root.hasAttribute('data-native-desktop') ? DEFAULT_NATIVE_BOTS : undefined);
+      const bots = Array.isArray(rawBots) ? rawBots.map(bot => {
+        if (!activeStudyBotId) return bot;
+        const bid = String(bot.id || '').toLowerCase();
+        const bname = String(bot.name || '').toLowerCase().replace(/\s+/g, '-');
+        const matches = bid === activeStudyBotId || bname === activeStudyBotId
+          || (activeStudyBotId === 'chief' && (bid === 'chief' || bname.startsWith('chief')));
+        return matches ? { ...bot, state: 'working' } : bot;
+      }) : rawBots;
       // For the hosted shell use only rendered public messages from the bound
       // transcript. The native projector already carries scoped timeline receipts.
       const messages = view.messages || (bound(view) && transcript ? [...transcript.querySelectorAll('.ac-stream-message[data-role]')].map(el => ({
@@ -31984,16 +32183,29 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       },
       subscribe(update) {
         let frame;
-        const observer = new MutationObserver(() => {
+        const scheduleUpdate = () => {
           if (frame != null) return;
           frame = window.requestAnimationFrame(() => { frame = null; update(getSnapshot()); });
-        });
+        };
+        const observer = new MutationObserver(scheduleUpdate);
         for (const host of [team, transcript, projects]) if (host) {
           observer.observe(host, { childList: true, subtree: true, characterData: true });
         }
         // Session changes invalidate the old transcript before its next paint.
         observer.observe(root, { attributes: true, attributeFilter: ['data-session-id','data-project-id'] });
-        return () => { observer.disconnect(); if (frame != null) window.cancelAnimationFrame(frame); };
+        const onStudyBot = event => {
+          const next = event?.detail?.status === 'running' ? (event.detail.activeBotId || null) : null;
+          if (next !== activeStudyBotId) {
+            activeStudyBotId = next;
+            scheduleUpdate();
+          }
+        };
+        window.addEventListener('athena:study-bot-stage', onStudyBot);
+        return () => {
+          observer.disconnect();
+          window.removeEventListener('athena:study-bot-stage', onStudyBot);
+          if (frame != null) window.cancelAnimationFrame(frame);
+        };
       }
     });
   }
