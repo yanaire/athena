@@ -35,6 +35,8 @@ pub(crate) mod bots;
 pub(crate) mod browser;
 pub(crate) mod browser_use;
 pub(crate) mod computer_use;
+pub(crate) mod embedded_browser;
+pub(crate) mod pty_terminal;
 mod chat_approval;
 mod chat_browser;
 pub(crate) mod chat_mcp;

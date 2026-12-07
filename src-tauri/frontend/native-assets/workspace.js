@@ -14277,7 +14277,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 })();
 
 ;
-/* Conversation-scoped projection of native study checkpoints and their publication receipts. */
+/* Read-only Workflow projection and the Canvas readers for saved study editions. */
 (() => {
   'use strict';
   if (window.AthenaAutonomousLoop) return;
@@ -14294,7 +14294,6 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const positive = value => Number.isSafeInteger(value) && value > 0;
   const accuracy = value => Number.isFinite(value) && value >= 0 && value <= 1;
   const errorText = e => e?.message || (typeof e === 'string' && e) || 'The desktop service did not respond.';
-  const terminal = status => ['cancelled', 'completed'].includes(status);
   const decisions = {keep: 'KEEP (NEW CHAMPION ↑)', discard: 'DISCARD'};
   function edition(value, projectId) {
     if (!named(projectId) || value?.project !== projectId || !named(value.name) || !named(value.media_type)
@@ -14303,7 +14302,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return value;
   }
 
-  function project(view, projectId) {
+  function projectStudy(view, projectId) {
     const study = view?.study, tasks = list(study?.tasks).filter(t => t && positive(t.attempt));
     const rounds = new Map();
     for (const task of tasks) {
@@ -14395,13 +14394,6 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     b.addEventListener('click', action);
     return b;
   }
-  function field(label, name, value, multiline = false) {
-    const wrap = el('label', label), input = el(multiline ? 'textarea' : 'input');
-    input.name = name;
-    input.value = value;
-    wrap.append(input);
-    return {wrap, input};
-  }
   function section(parent, title) {
     const box = el('section', null, 'arl-section');
     box.append(el('h3', title));
@@ -14448,30 +14440,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const appState = () => window.AthenaApp?.getState?.() || {};
   function scope() {
     const app = appState(), root = document.querySelector('#athena-codex');
-    const state = Object.hasOwn(app, 'projectId') ? app : app.workspace || root?.dataset || {};
+    const state = app.workspace || (Object.hasOwn(app,'projectId') ? app : root?.dataset) || {};
     return {projectId:state.projectId || null, sessionId:state.sessionId || null};
   }
   const same = (a, b) => a.projectId === b.projectId && a.sessionId === b.sessionId;
   const ipc = (command, args) => window.__TAURI__.core.invoke(command, args);
-  const mutations = new Map();
   let panel = null;
   const current = p => p === panel && same(p.scope, scope());
   const connected = p => Boolean(p.scope.projectId && p.scope.sessionId && window.__TAURI__?.core?.invoke
     && appState().capabilities?.autonomousStudy !== false);
-  // v0.6.0 stores one checkpoint per conversation and registers study_status.
-  const missingCommands = new Set();
-  async function optional(command, args, fallback) {
-    if (!missingCommands.has(command)) {
-      try { return await ipc(command, args); }
-      catch (e) {
-        const message = errorText(e);
-        if (message !== 'Command ' + command + ' not allowed by ACL' &&
-            !/(?:unknown command|command[^\n]*(?:not found|does not exist)|not implemented)/i.test(message)) throw e;
-        missingCommands.add(command);
-      }
-    }
-    return fallback();
-  }
   function checkpoint(result, args) {
     if (result === null) return null;
     if (!named(result?.study?.status) || !named(result.study.goal) || !Array.isArray(result.study.tasks)
@@ -14481,89 +14458,6 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
     return result;
   }
-  async function refresh(p = panel, forceTools = true) {
-    if (!p || !current(p) || !connected(p)) return;
-    if (p.pending || p.loading) { p.again = true; return; }
-    p.loading = true;
-    const revision = p.revision;
-    const valid = () => current(p) && p.revision === revision;
-    const args = p.scope;
-    try {
-      const [detail, history, index] = await Promise.allSettled([
-        optional('native_study_get', args, () => ipc('native_study_status', args)).then(v => checkpoint(v, args)),
-        ipc('native_study_events', {...args, afterSeq:0}),
-        optional('native_study_list', args, () => null),
-      ]);
-      if (!valid()) return;
-      p.errors = [];
-      p.known = detail.status === 'fulfilled';
-      if (p.known) p.view = detail.value;
-      else p.errors.push('Checkpoint · ' + errorText(detail.reason));
-      if (history.status === 'fulfilled' && Array.isArray(history.value)) {
-        p.events = history.value.filter(e => e?.schemaVersion === 1 && same(e, args) && named(e.kind));
-      } else p.errors.push('Event history · ' + errorText(history.reason));
-      if (index.status === 'rejected') p.errors.push('Study list · ' + errorText(index.reason));
-      else if (index.value != null) {
-        if (!Array.isArray(index.value)) p.errors.push('Invalid study list.');
-        else p.listCount = index.value.filter(v => {
-          try { return Boolean(checkpoint(v, args)); } catch { return false; }
-        }).length;
-      } else p.listCount = p.known ? Number(Boolean(p.view)) : null;
-      render(p);
-      const goal = p.view?.study.goal || p.goal.value.trim();
-      if (forceTools || goal !== p.toolGoal) {
-        try {
-          const items = await ipc('native_study_discover_tools', {...args, ...(goal ? {goal} : {})});
-          if (!valid()) return;
-          if (!Array.isArray(items)) throw Error('Invalid tool catalog.');
-          p.tools = items.filter(t => named(t?.name) && named(t.availability?.kind));
-          p.toolError = ''; p.toolGoal = goal;
-        } catch (e) { if (valid()) { p.tools = []; p.toolError = errorText(e); } }
-      }
-    } finally {
-      p.loading = false;
-      if (current(p)) {
-        render(p);
-        if (p.again && !p.pending) { p.again = false; void refresh(p, false); }
-      }
-    }
-  }
-
-  async function mutate(p, action) {
-    if (!current(p) || p.pending || !p.known || !connected(p)) return;
-    let args = p.scope;
-    if (action === 'start') {
-      if (p.view || !p.form.reportValidity()) return;
-      const goal = p.goal.value.trim(), metric = p.metric.value.trim(), constraints = p.constraints.value.trim();
-      if (!goal || !metric) { p.message = 'Enter a research goal and target metric.'; render(p); return; }
-      args = {...args, goal:goal + '\n\nTarget metric: ' + metric + (constraints ? '\nConstraints: ' + constraints : '')};
-      if (new TextEncoder().encode(args.goal).length > 16384) {
-        p.message = 'The combined research request exceeds 16,384 bytes.'; render(p); return;
-      }
-    } else if (!p.view || terminal(p.view.study.status) || p.stopping) return;
-    const scopeKey = JSON.stringify(p.scope);
-    if (mutations.has(scopeKey)) return;
-    mutations.set(scopeKey, action);
-    p.pending = action; p.revision++; p.message = ''; render(p);
-    let result, issue = '';
-    try {
-      result = checkpoint(await ipc('native_study_' + action, args), args);
-      if (!result) throw Error('Missing study checkpoint.');
-    } catch (e) { issue = errorText(e); }
-    finally {
-      mutations.delete(scopeKey);
-      const owner = panel;
-      if (owner && same(owner.scope,p.scope) && current(owner)) {
-        owner.pending = ''; owner.message = issue;
-        if (result) {
-          owner.view = result; owner.known = true;
-          owner.stopping = action === 'cancel' && result.live && !terminal(result.study.status);
-        }
-        render(owner); await refresh(owner);
-      }
-    }
-  }
-
   function clearReader(p) {
     p.readId++;
     p.disposeReader?.();
@@ -14618,11 +14512,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     controls.append(result); parent.append(controls);
   }
   async function openEdition(p, receipt, kind, title) {
-    if (!current(p) || !edition(receipt, p.scope.projectId)) return;
+    if (!current(p) || receipt.project !== p.scope.projectId || !pin(receipt) || !named(receipt.media_type)) return;
     clearReader(p);
     const id = p.readId, valid = () => current(p) && p.readId === id;
     const args = {projectId:p.scope.projectId, name:receipt.name, version:receipt.version, sha256:receipt.sha256};
-    const host = p.reader, heading = el('h3', kind === 'bundle' ? 'Research bundle' : kind === 'paper' ? 'Manuscript' : 'Paper Reader & Translator');
+    const host = p.reader, heading = el('h3', {bundle:'Research bundle',paper:'Manuscript',source:'Paper Reader & Translator',artifact:'Saved artifact'}[kind]);
     heading.tabIndex = -1;
     host.hidden = false;
     host.append(heading, button('Close edition', () => { clearReader(p); p.heading.focus(); }), el('p', title || receipt.name),
@@ -14638,7 +14532,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (!valid()) return;
       const r = edition(preview?.receipt, args.projectId);
       if (!r || r.name !== receipt.name || r.version !== receipt.version || r.sha256 !== receipt.sha256
-          || r.media_type !== receipt.media_type || r.size !== receipt.size) throw Error('Edition verification failed.');
+          || r.media_type !== receipt.media_type || (receipt.size != null && r.size !== receipt.size)) throw Error('Edition verification failed.');
       const body = el('div', null, 'arl-source-body'); host.append(body);
       if (r.media_type === 'application/pdf') {
         const raw = await ipc('native_publication_pdf', args);
@@ -14662,41 +14556,17 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     } catch (e) { if (valid()) { const alert = note(errorText(e)); alert.setAttribute('role','alert'); host.append(alert); } }
   }
 
-  function render(p) {
-    if (!current(p)) return;
-    const study = p.view?.study, model = project(p.view, p.scope.projectId);
+  function renderCanvas(p) {
+    const study = p.view?.study, model = projectStudy(p.view, p.scope.projectId);
     const latest = model.iterations.at(-1);
-    const status = study?.status;
-    const native = window.AthenaNativeStudy;
-    p.form.hidden = Boolean(study);
-    p.start.disabled = !connected(p) || !p.known || !!p.pending;
-    p.cancel.hidden = !study || terminal(status);
-    if (!p.view?.live || terminal(status)) p.stopping = false;
-    p.cancel.disabled = !p.known || !!p.pending || p.stopping;
-    let statusText = 'Ready to start';
-    if (!window.__TAURI__?.core?.invoke) statusText = 'Offline preview · native desktop required';
-    else if (appState().capabilities?.autonomousStudy === false) statusText = 'Autonomous studies are unavailable on this host.';
-    else if (!connected(p)) statusText = 'Select a project and conversation to start.';
-    else if (p.pending) statusText = p.pending === 'start' ? 'Starting study…' : 'Requesting cancellation…';
-    else if (p.stopping) statusText = 'Cancellation requested';
-    else if (!p.known) statusText = p.errors.length ? 'Checkpoint unavailable' : 'Loading checkpoint…';
-    else if (study) statusText = status === 'running' && !p.view.live ? 'Interrupted during dispatch'
-      : native?.statusLabel?.(status) || status.charAt(0).toUpperCase() + status.slice(1);
-    p.status.textContent = statusText;
-    p.alert.textContent = [...p.errors, p.message].filter(Boolean).join('\n');
-    p.alert.hidden = !p.alert.textContent;
-    p.summary.textContent = study?.goal || '';
-    p.summary.hidden = !study;
-    p.reason.textContent = study?.reason || '';
-    p.reason.hidden = !p.reason.textContent;
-    const signature = JSON.stringify([p.view, p.tools, p.toolError, p.toolGoal, p.events, p.listCount]);
+    const signature = JSON.stringify([p.view, p.events, p.tools, p.toolError]);
     if (p.signature === signature) return;
     p.signature = signature;
     const focus = document.activeElement, key = p.body.contains(focus) && focus.dataset.arlKey;
     const expanded = new Set([...p.body.querySelectorAll('details[open]')].map(d => d.dataset.arlKey));
     p.hyra?.destroy(); p.hyra = null;
     p.body.replaceChildren();
-    const pipelineBox = section(p.body, 'Hyra2 × Paper Orchestra Pipeline');
+    const pipelineBox = section(p.body, 'Research stages');
     const stages = el('ol', null, 'arl-pipeline'); pipelineBox.append(stages);
     const rows = model.stages.map(stage => {
       const item = el('li'), head = el('div', null, 'arl-stage-head'), details = el('div', null, 'arl-stage-body');
@@ -14778,7 +14648,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (study && window.AthenaHyraWorkspace?.mount) {
       const details = el('details', null, 'arl-section'); details.dataset.arlKey = 'hyra';
       const host = el('div');
-      details.append(el('summary','Hyra2 research workspace'),host); p.body.append(details);
+      details.append(el('summary','Research workspace'),host); p.body.append(details);
       const report = {plan:{objective:study.goal, stages:model.stages.filter(s => s.status !== 'Pending').map(s => s.title + ' · ' + s.status)},
         previousExperiments:model.iterations.map(r => ({number:r.attempt,decision:{instruction:r.hypothesis},
           verification:{verdict:r.verification}})),
@@ -14793,10 +14663,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       p.hyra.setTab(p.hyraTab);
     }
-    if (p.events.length || p.listCount != null) {
+    if (p.events.length) {
       const log = el('details', null, 'arl-section'); log.dataset.arlKey = 'history';
       log.append(el('summary','Study activity'));
-      if (p.listCount != null) log.append(note('Studies in this conversation · ' + p.listCount));
       for (const e of p.events) log.append(note(e.kind + (named(e.workerId) ? ' · ' + e.workerId : '')));
       p.body.append(log);
     }
@@ -14807,98 +14676,589 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (key) [...p.body.querySelectorAll('[data-arl-key]')].find(n => n.dataset.arlKey === key)?.focus({preventScroll:true});
   }
 
+  const roleGroups = [
+    ['Coordinator', ['coordinator', 'chief', 'main', 'parent', 'mission', 'native-study-runner']],
+    ['Literature Bot', ['literature', 'researcher', 'discovery', 'literature_search', 'paper_literature']],
+    ['Experiment Bot', ['experiment', 'analyst', 'design', 'baseline', 'proposed', 'emg_analysis', 'paper_plot']],
+    ['Writer / Editor Bot', ['writer', 'editor', 'report', 'paper_outline', 'paper_draft', 'paper_refine', 'paper_revision']],
+    ['Independent Reviewer Bot', ['reviewer', 'review', 'verification', 'verify', 'paper_review', 'paper_review_revision']],
+  ];
+  const roles = new Map(roleGroups.flatMap(([label, keys]) => [...keys, label.toLowerCase()].map(key => [key, label])));
+  const stages = {discovery:'Literature search', review:'Evidence and topic selection', design:'Experiment design',
+    baseline:'Baseline experiment', proposed:'Proposed experiment', verify:'Independent verification', report:'Research outputs'};
+  const human = value => named(value) ? value.replaceAll('_', ' ').replace(/^./u, c => c.toUpperCase()) : 'Not reported';
+  const revision = verdict => ['changes_required', 'insufficient_evidence'].includes(verdict);
+  const inConversation = (item, s) => item && (!item.projectId || item.projectId === s.projectId)
+    && (!item.sessionId || item.sessionId === s.sessionId);
+  const pin = value => value && named(value.name) && positive(value.version) && /^[a-f0-9]{64}$/i.test(value.sha256);
+  const samePin = (a, b) => a.name === b.name && a.version === b.version && a.sha256 === b.sha256;
+  const stageState = row => row.output?.failure ? 'failed' : 'completed';
+  const toolName = item => item.name || item.toolName || item.sdkToolName || item.job?.mcp?.displayName
+    || item.job?.mcp?.tool || item.job?.program || item.program || 'Recorded tool';
+
+  function scopedEvents(events, s) {
+    return list(events).filter(e => e?.schemaVersion === 1 && same(e, s) && named(e.executionId)
+      && named(e.workerId) && named(e.kind));
+  }
+  function eventVerdict(e) {
+    if (e.kind !== 'verification.completed') return null;
+    if (revision(e.payload?.verdict)) return e.payload.verdict;
+    if (!pin(e.artifact)) return null;
+    if (e.artifact.verificationState === 'rejected') return 'rejected';
+    if (e.artifact.verificationState === 'independently_verified' && e.payload?.verified !== false) return 'verified';
+    return null;
+  }
+
+  function project(snapshot = {}, nativeView = null, nativeEvents = []) {
+    if (typeof nativeView === 'string') return projectStudy(snapshot,nativeView); // Existing Canvas projection API.
+    const runId = snapshot.run?.id;
+    const real = snapshot.mode !== 'preview' && snapshot.mode !== 'demo';
+    const scoped = item => inConversation(item, snapshot) && (!item.runId || item.runId === runId);
+    const hostTasks = real ? list(snapshot.tasks).filter(task => scoped(task) && (task.runId || !runId)) : [];
+    const tasks = hostTasks.map(t => t.delegated === false ? {...t, parentTaskId:null} : t);
+    const native = new Map(), used = new Set(tasks.flatMap(t => [t.id,t.parentTaskId,...list(t.dependencies)]));
+    function addNative(key, task, records) {
+      let id = JSON.stringify(key);
+      while (used.has(id)) id = '_' + id;
+      used.add(id); native.set(id, records); tasks.push({...task, id});
+    }
+    // The checkpoint belongs to the conversation. It cannot identify a TaskManager request.
+    const study = !runId && inConversation(nativeView, snapshot) && inConversation(nativeView.study, snapshot) && nativeView.study;
+    if (study) {
+      for (const [stage, title] of Object.entries(stages)) {
+        const rows = list(study.tasks).filter(t => t?.stage === stage && positive(t.attempt)).sort((a,b) => a.attempt - b.attempt);
+        const active = list(study.active).includes(stage) && positive(study.attempt);
+        if (!active && !rows.length) continue;
+        const latest = rows.at(-1);
+        const status = active ? (study.status === 'running' && !nativeView.live ? 'interrupted' : study.status) : stageState(latest);
+        const attempts = rows.map(row => ({number:row.attempt, status:stageState(row), output:row.output}));
+        if (active && !attempts.some(a => a.number === study.attempt)) attempts.push({number:study.attempt, status});
+        const outputs = rows.flatMap(row => [...list(row.artifacts),
+          ...list(row.output?.records).map(record => ({...record?.edition, sourceTitle:record?.title}))]);
+        const output = !active && latest?.output;
+        const verdict = revision(output?.verdict) ? output.verdict : stage !== 'verify' || output?.failure ? null
+          : output?.reproduced === true ? 'verified' : output?.reproduced === false ? 'replay_mismatch' : null;
+        addNative(['study',stage], {title, status, role:stage === 'review' ? 'literature' : stage}, {attempts, outputs, verdict, events:[], tools:rows.flatMap(row => {
+          const py = row.output?.python_version || row.output?.replay_python_version;
+          return named(py) ? [{name:'Python ' + py, status:stageState(row), number:row.attempt}] : [];
+        })});
+      }
+    }
+    const groups = new Map();
+    for (const e of scopedEvents(nativeEvents, snapshot)) {
+      if (runId && e.executionId !== runId) continue;
+      const key = JSON.stringify([e.executionId, e.workerId]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
+    }
+    for (const events of groups.values()) {
+      const last = events.at(-1), verdict = eventVerdict(events.findLast(e => e.kind === 'verification.completed') || {});
+      const state = {'research.paused':'paused','research.cancelled':'cancelled','research.completed':'completed',
+        'tool.started':'running','tool.completed':'completed','experiment.started':'running','artifact.published':'published'}[last.kind];
+      addNative(['event', last.executionId, last.workerId], {
+        title:human(last.kind.replaceAll('.', ' ')), status:state, role:last.workerId
+      }, {attempts:[], events, outputs:[], verdict, tools:events.filter(e => ['tool.started','tool.completed'].includes(e.kind))
+        .map(e => ({name:e.payload?.toolName || e.payload?.tool || e.payload?.name || 'Tool',
+          status:e.kind === 'tool.started' ? 'running' : 'completed'}))});
+    }
+
+    // Use the shared SCC layout, missing-link diagnostics and dependency precedence.
+    const graph = window.AthenaWorkflowGraph.project({...snapshot, tasks, attempts:[], processes:[]});
+    for (const node of graph.nodes) {
+      const t = node.task, n = native.get(node.id);
+      const owns = (item, ids) => scoped(item) && (item.taskId ? item.taskId === t.id : list(ids).includes(item.id));
+      const records = (key, ids) => n ? [] : list(snapshot[key]).filter(item => owns(item, ids));
+      node.attempts = n?.attempts || records('attempts');
+      node.processes = records('processes');
+      node.tools = n?.tools || records('tools', t.toolIds);
+      node.artifacts = records('artifacts', t.artifactIds);
+      const currentAttempt = node.attempts.find(a => a.id && a.id === t.attemptId);
+      node.reviews = n ? [] : list(snapshot.reviews).filter(review => {
+        const r = review?.reviewer;
+        return review?.state === 'completed' && r && same(r,snapshot) && r.runId === t.runId && r.taskId === t.id
+          && named(r.attemptId) && (!t.agentSessionId || !r.agentSessionId || r.agentSessionId === t.agentSessionId);
+      });
+      const currentReview = node.reviews.findLast(review => review.reviewer.attemptId === t.attemptId);
+      const agent = records('agents').find(a => (!t.agentSessionId || a.agentSessionId === t.agentSessionId)
+        && (!a.attemptId || a.attemptId === t.attemptId));
+      const keys = [currentAttempt?.workerRole, t.role, agent?.role, t.operation, t.botId, t.agentName];
+      node.role = keys.map(key => named(key) && roles.get(key.toLowerCase())).find(Boolean)
+        || t.agentName || agent?.name || (node.childCount ? 'Coordinator' : 'Research Bot');
+      node.title = window.AthenaActivityLabels?.task(t, tasks) || t.title || 'Research task';
+      node.events = n?.events || [];
+      node.editions = [...(n?.outputs || list(t.editions)), ...node.artifacts.map(a => a.receipt)]
+        .filter(ref => edition(ref, snapshot.projectId));
+      for (const e of node.events) {
+        if (pin(e.artifact) && named(e.artifact.mediaType) && !node.editions.some(r => samePin(r, e.artifact))) {
+          node.editions.push({...e.artifact, project:snapshot.projectId, media_type:e.artifact.mediaType});
+        }
+      }
+      node.manuscripts = list(snapshot.manuscripts).filter(doc => doc?.projectId === snapshot.projectId
+        && node.artifacts.some(a => a.documentId === doc.documentId && String(a.documentVersion ?? a.version) === String(doc.version)));
+      const reviewedOutput = node.manuscripts.find(doc => doc.currentVersion === doc.version && revision(doc.assessment?.verdict)
+        && node.artifacts.some(a => a.documentId === doc.documentId && String(a.documentVersion ?? a.version) === String(doc.version)
+          && (!t.attemptId || a.attemptId === t.attemptId)));
+      node.verdict = currentReview?.verdict || reviewedOutput?.assessment.verdict || n?.verdict || t.verification?.verdict || t.assessment?.verdict || t.verdict || t.editorialStatus
+        || (revision(t.status) || t.status === 'verified' ? t.status : null);
+      node.revision = revision(node.verdict);
+      const outcome = n?.events?.length ? eventVerdict(node.events.at(-1)) : node.verdict;
+      node.status = revision(outcome) ? 'changes_required'
+        : ['verified','rejected','replay_mismatch'].includes(outcome) && !['running','failed','interrupted'].includes(t.status) ? outcome
+        : t.status || 'unreported';
+      const latestTool = [...node.tools, ...node.processes].findLast(item => !t.attemptId || item.attemptId === t.attemptId);
+      node.badge = latestTool ? toolName(latestTool) : '';
+    }
+    return graph;
+  }
+
+  function edgePath(edge, from, to, lane) {
+    const x = from.x + from.width / 2, y = from.y + from.height, end = to.x + to.width / 2;
+    if (from === to) {
+      const right = from.x + from.width, top = from.y + 32;
+      return 'M' + right + ' ' + top + 'c28 0 28 52 0 52';
+    }
+    if (edge.cyclic) {
+      const bottom = to.y + to.height, bend = Math.max(y, bottom) + (from.index < to.index ? 16 : 28);
+      return 'M' + x + ' ' + y + ' C' + x + ' ' + bend + ' ' + end + ' ' + bend + ' ' + end + ' ' + bottom;
+    }
+    if (lane != null) {
+      // Leave the row before entering the side channel so a long edge cannot disappear behind other cards.
+      const start = y + 12, endY = to.y - 12;
+      return 'M' + x + ' ' + y + ' V' + start + ' H' + lane + ' V' + endY + ' H' + end + ' V' + to.y;
+    }
+    const mid = (y + to.y) / 2;
+    return 'M' + x + ' ' + y + ' C' + x + ' ' + mid + ' ' + end + ' ' + mid + ' ' + end + ' ' + to.y;
+  }
+
+  function botCard(n, selected) {
+    const status = human(n.status), count = n.attempts.length;
+    const countLabel = count + (count === 1 ? ' attempt' : ' attempts');
+    const group = svg('g', {transform:'translate(' + n.x + ' ' + n.y + ')', class:'arl-bot', role:'button', tabindex:0,
+      'data-arl-node':n.id, 'data-role':n.role, 'data-status':n.status, 'aria-pressed':selected, 'aria-controls':'arl-inspector',
+      'aria-label':[n.role,n.title,status,countLabel,n.badge].filter(Boolean).join(' · ')});
+    group.append(svg('title',{}, group.getAttribute('aria-label')), svg('rect',{class:'arl-card', width:n.width, height:n.height, rx:10}));
+    const glyph = svg('g', {transform:'translate(12 12)', class:'arl-face', 'aria-hidden':true});
+    glyph.append(svg('rect',{width:27,height:27,rx:8}), svg('path',{d:'M13.5 5v3 M6 13q0-4 4-4h7q4 0 4 4v4q0 4-4 4h-7q-4 0-4-4z'}),
+      svg('circle',{cx:10.5,cy:14.5,r:1.3}), svg('circle',{cx:16.5,cy:14.5,r:1.3}));
+    group.append(glyph);
+    const label = (x,y,w,cls,value) => {
+      // A nested viewport clips variable-width host text without changing its accessible name.
+      const clip = svg('svg',{x,y,width:w,height:20,overflow:'hidden'});
+      clip.append(svg('text',{x:0,y:15,class:cls},value)); group.append(clip);
+    };
+    label(46,16,n.width-54,'arl-role',n.role);
+    label(12,44,n.width-24,'arl-task-title',n.title);
+    group.append(svg('circle',{cx:16,cy:77,r:3.5,class:'arl-dot'}));
+    label(25,66,n.width-35,'arl-state-label',(n.revision ? '↻ ' : '') + status);
+    label(12,88,87,'arl-meta',countLabel);
+    if (n.badge) {
+      group.append(svg('rect',{x:100,y:88,width:112,height:19,rx:5,class:'arl-tool-pill'}));
+      label(106,87,100,'arl-tool-label',n.badge);
+    }
+    return group;
+  }
+
+  function drawGraph(p) {
+    const {nodes,edges,width,height} = p.graph;
+    const defs = svg('defs',{}), arrow = svg('marker',{id:'arl-arrow',viewBox:'0 0 8 8',refX:7,refY:4,
+      markerWidth:7,markerHeight:7,orient:'auto'});
+    arrow.append(svg('path',{d:'M0 0 L8 4 L0 8 z'})); defs.append(arrow);
+    const byId = new Map(nodes.map(n => [n.id,n]));
+    const paths = [];
+    let lanes = 0;
+    for (const e of edges) {
+      const from = byId.get(e.source), to = byId.get(e.target);
+      const lane = !e.cyclic && to.y > from.y + from.height + 68 ? width - 12 + 8*(lanes++ % 6) : null;
+      const path = svg('path', {class:'arl-edge', 'data-arl-edge':e.kind, 'data-source':e.source, 'data-target':e.target,
+        d:edgePath(e,from,to,lane), 'aria-hidden':true});
+      if (e.kind === 'dependency') path.setAttribute('marker-end','url(#arl-arrow)');
+      else path.setAttribute('stroke-dasharray','2 5');
+      paths.push(path);
+    }
+    p.graph.width = width + Math.max(0,Math.min(lanes,6)-1)*8;
+    const chart = svg('svg', {viewBox:'0 0 ' + p.graph.width + ' ' + height, role:'group', 'aria-label':'Bot collaboration graph'});
+    chart.append(defs,...paths,...nodes.map(n => botCard(n,n.id === p.selected)));
+    p.viewport.replaceChildren(chart);
+    scaleGraph(p);
+  }
+
+  function scaleGraph(p) {
+    const chart = p.viewport.firstElementChild;
+    if (!p.graph?.nodes.length || !chart) return;
+    const {width,height} = p.graph;
+    if (p.fit && p.viewport.clientWidth > 0) {
+      p.scale = Math.min(1, p.viewport.clientWidth / width,
+        p.viewport.clientHeight > 0 ? p.viewport.clientHeight / height : 1);
+    }
+    chart.setAttribute('width',String(width*p.scale)); chart.setAttribute('height',String(height*p.scale));
+    p.percent.textContent = Math.round(100*p.scale) + '%';
+  }
+
+  function inspect(p) {
+    const node = p.graph.nodes.find(n => n.id === p.selected), box = p.inspector;
+    box.replaceChildren(); box.hidden = !node;
+    if (!node) return;
+    const head = el('header'), title = el('h3',node.title), dismiss = button('Close inspector',() => {
+      selectNode(p,null); [...p.viewport.querySelectorAll('[data-arl-node]')].find(b => b.dataset.arlNode === node.id)?.focus();
+    });
+    title.tabIndex = -1;
+    head.append(title,dismiss); box.append(el('small','Node inspector'),head,note(node.role + ' · ' + human(node.task.status)));
+    const fields = el('dl'); box.append(fields);
+    const row = (name, value) => fields.append(el('dt',name),el('dd',value));
+    const attemptLabel = item => {
+      if (item.number) return 'Attempt ' + item.number;
+      const i = node.attempts.findIndex(a => a.id === item.attemptId && a.id);
+      return i >= 0 ? 'Attempt ' + (i + 1) : '';
+    };
+    if (!node.attempts.length) row('Attempts','None recorded');
+    for (const [index, a] of node.attempts.entries()) {
+      row('Attempt ' + (a.number || index+1), [human(a.status),a.error || a.result || a.output?.failure?.message].filter(Boolean).join(' · '));
+      if (typeof a.output?.reproduced === 'boolean') {
+        row('Replay',a.output.reproduced ? 'Matched' : 'Mismatch');
+        if (typeof a.output.supported === 'boolean') row('Hypothesis',a.output.supported ? 'Supported' : 'Unsupported');
+      }
+    }
+    if (!node.tools.length && !node.processes.length) row('Tool receipts','None recorded');
+    for (const tool of node.tools) row('Tool', [toolName(tool),human(tool.status),attemptLabel(tool),
+      Number.isInteger(tool.exitCode) ? 'Exit ' + tool.exitCode : '',tool.errorCode].filter(Boolean).join(' · '));
+    for (const proc of node.processes) {
+      const job = proc.job || proc;
+      row('Process',[toolName(proc),human(proc.status),attemptLabel(proc),Number.isInteger(job.exitCode) ? 'Exit ' + job.exitCode : '',job.error].filter(Boolean).join(' · '));
+    }
+    row('Verification', node.verdict ? human(node.verdict) : 'No verdict recorded');
+    if (node.revision) row('Revision',node.verdict === 'insufficient_evidence' ? '↻ More evidence requested' : '↻ Changes requested');
+    for (const e of node.events) {
+      row('Activity', human(e.kind.replaceAll('.',' ')));
+      const v = eventVerdict(e);
+      if (v) row('Recorded verdict',human(v));
+      for (const line of verificationLines(e)) row('Check', line);
+    }
+    for (const review of node.reviews) {
+      if (review.reviewer.attemptId !== node.task.attemptId) {
+        row('Earlier review',[attemptLabel(review.reviewer),human(review.verdict)].filter(Boolean).join(' · '));
+      }
+      for (const finding of list(review.findings).filter(named)) row('Finding',finding);
+    }
+    const details = el('details',null,'arl-record-details'), ids = el('dl');
+    const ref = (label, value) => { if (named(value)) ids.append(el('dt',label),el('dd',value)); };
+    ref('Task ID',node.task.runId && node.id);
+    ref('Worker',node.events[0]?.workerId); ref('Execution',node.events[0]?.executionId);
+    for (const a of node.attempts) ref('Attempt ID',a.id);
+    for (const t of node.tools) ref('Tool call',t.id);
+    for (const proc of node.processes) { ref('Process ID',proc.id); ref('Server',proc.job?.mcp?.server); }
+    if (ids.childElementCount) { details.append(el('summary','Technical details'),ids); box.append(details); }
+    const links = el('div',null,'arl-outputs');
+    for (const item of node.artifacts) {
+      if (!named(item.id) || item.version == null) continue;
+      const label = (item.title || item.file?.name || item.name || 'Artifact') + ' · v' + item.version;
+      const open = button(label,() => {
+        if (!current(p) || !p.graph.nodes.includes(node)) return;
+        window.AthenaSideView?.close();
+        window.AthenaApp.openWorkspace('artifacts',{artifactId:item.id,version:item.version});
+      });
+      open.disabled = item.status === 'unavailable' || !window.AthenaApp?.openWorkspace;
+      links.append(open,el('code',item.id));
+      if (item.file?.sha256 || item.sha256) links.append(el('code','SHA-256 ' + (item.file?.sha256 || item.sha256)));
+      const review = item.review;
+      const doc = node.manuscripts.find(d => d.documentId === item.documentId && String(d.version) === String(item.documentVersion ?? item.version));
+      if (doc?.assessment?.verdict) {
+        links.append(note('Manuscript review · ' + human(doc.assessment.verdict)));
+        for (const finding of list(doc.assessment.findings).filter(named)) links.append(note(finding));
+      } else if (review?.version != null && String(review.version) === String(item.documentVersion ?? item.version)) {
+        links.append(note('Edition review · ' + human(review.verdict || review.status)));
+      }
+    }
+    for (const r of node.editions) {
+      const kind = r.media_type === 'application/x-athena-bundle' ? 'bundle' : r.sourceTitle ? 'source'
+        : r.media_type === 'text/markdown' || r.media_type === 'application/pdf' ? 'paper' : 'artifact';
+      const label = r.sourceTitle || r.name.replace(/^study-[a-f0-9]{64}-/i,'');
+      const open = button((kind === 'bundle' ? 'Save ' : 'Open ') + label + ' · v' + r.version, () => openEdition(p,r,kind,label));
+      open.disabled = !window.__TAURI__?.core?.invoke;
+      links.append(open, el('code','SHA-256 ' + r.sha256));
+    }
+    if (links.childElementCount) box.append(el('h4','Saved outputs'),links);
+    else row('Artifacts','None recorded');
+  }
+
+  function selectNode(p, id) {
+    if (!current(p)) return;
+    clearReader(p); p.selected = id;
+    for (const n of p.viewport.querySelectorAll('[data-arl-node]')) n.setAttribute('aria-pressed',String(n.dataset.arlNode === id));
+    inspect(p);
+  }
+
+  function workflowControls(p) {
+    const bar = el('div',null,'arl-toolbar'), zoom = el('div',null,'arl-zoom');
+    zoom.setAttribute('role','group'); zoom.setAttribute('aria-label','Graph zoom');
+    p.requests = el('select'); p.requests.setAttribute('aria-label','Workflow request');
+    p.requests.addEventListener('change', () => {
+      p.request = p.requests.value; void refresh(p);
+    });
+    function control(label, text, action) {
+      const b = button(text,action); b.setAttribute('aria-label',label); b.title = label; return b;
+    }
+    function zoomBy(delta) {
+      p.fit = false; p.scale = Math.min(3,Math.max(.1, Math.round((p.scale+delta)*100)/100)); scaleGraph(p);
+    }
+    p.percent = el('output','100%'); p.percent.setAttribute('aria-label','Graph zoom level');
+    zoom.append(control('Zoom out','−',()=>zoomBy(-.25)),p.percent,control('Zoom in','+',()=>zoomBy(.25)),
+      control('Fit graph','Fit',()=>{p.fit = true; scaleGraph(p);}),
+      control('Actual size','1:1',()=>{p.fit = false; p.scale = 1; scaleGraph(p);}));
+    p.controls = zoom; bar.append(p.requests,zoom);
+    p.viewport = el('div',null,'arl-viewport'); p.viewport.tabIndex = 0;
+    p.viewport.setAttribute('aria-label','Workflow graph. Scroll to explore, or select a bot to inspect its records.');
+    const activate = e => {
+      const target = e.target.closest?.('[data-arl-node]');
+      if (!target || e.type === 'keydown' && !['Enter',' '].includes(e.key)) return;
+      e.preventDefault(); selectNode(p,target.dataset.arlNode);
+    };
+    p.viewport.addEventListener('click',activate);
+    p.viewport.addEventListener('keydown',activate);
+    let pan;
+    p.viewport.addEventListener('pointerdown',e => {
+      if (e.button !== 0 || e.pointerType !== 'mouse' || e.target.closest('[data-arl-node]')) return;
+      pan = {x:e.clientX,y:e.clientY,left:p.viewport.scrollLeft,top:p.viewport.scrollTop};
+      p.viewport.setPointerCapture(e.pointerId);
+    });
+    p.viewport.addEventListener('pointermove',e => {
+      if (!pan) return;
+      p.viewport.scrollLeft = pan.left + pan.x - e.clientX; p.viewport.scrollTop = pan.top + pan.y - e.clientY;
+    });
+    p.viewport.addEventListener('lostpointercapture',()=>{pan = null;});
+    p.inspector = el('section',null,'arl-inspector'); p.inspector.id = 'arl-inspector'; p.inspector.hidden = true;
+    p.inspector.setAttribute('aria-label','Node inspector');
+    p.legend = el('div',null,'arl-legend'); p.legend.append(el('span','Dependency'),el('span','Delegation'));
+    p.warning = note(''); p.warning.setAttribute('role','status');
+    p.checkpoint = note(''); p.checkpoint.hidden = true;
+    p.shell.append(bar,p.checkpoint,p.warning,p.viewport,p.legend,p.inspector,p.reader);
+    if (typeof ResizeObserver === 'function') {
+      p.resize = new ResizeObserver(() => { if (p.fit) scaleGraph(p); });
+      p.resize.observe(p.viewport);
+    }
+  }
+
+  function render(p) {
+    if (!current(p)) return;
+    p.alert.textContent = p.errors.join(' · '); p.alert.hidden = !p.errors.length;
+    if (p.tab === 'canvas') { renderCanvas(p); return; }
+    const app = appState(), s = app.workspace || app;
+    const bound = p.scope.projectId && p.scope.sessionId && !['demo','preview'].includes(s.mode);
+    const tasks = bound ? list(s.tasks).filter(t => inConversation(t,p.scope)) : [];
+    const runs = new Map();
+    for (const t of tasks) if (t.runId && (!runs.has(t.runId) || !t.parentTaskId)) runs.set(t.runId,t.title);
+    if (bound && s.run?.id && !runs.has(s.run.id)) runs.set(s.run.id,s.run.goal);
+    for (const e of p.events) if (!runs.has(e.executionId)) runs.set(e.executionId,'Research activity');
+    const latest = bound && s.run?.id || [...runs.keys()].at(-1) || '';
+    if (p.view || tasks.some(t => !t.runId)) runs.set('',p.view?.study.goal || 'Recorded tasks');
+    if (!runs.has(p.request)) p.request = null;
+    const id = p.request ?? latest;
+    const choices = JSON.stringify([...runs]);
+    if (p.choices !== choices) {
+      p.choices = choices; p.requests.replaceChildren();
+      let index = 0;
+      for (const [key,label] of runs) {
+        const option = el('option',(key ? 'Request ' + (++index) : 'Study') + ' · ' + (label || 'Waiting for tasks'));
+        option.value = key; p.requests.append(option);
+      }
+    }
+    if (p.requests.value !== id) p.requests.value = id;
+    p.requests.hidden = runs.size < 2;
+    if (id !== p.shown) {
+      clearReader(p); p.selected = null; p.scale = 1; p.fit = false; p.shown = id;
+      p.viewport.scrollTop = p.viewport.scrollLeft = 0;
+    }
+    const view = id ? null : p.view;
+    p.checkpoint.hidden = !view;
+    if (view) {
+      const state = view.study.status === 'running' && !view.live ? 'Interrupted' : human(view.study.status);
+      p.checkpoint.textContent = [state,view.study.goal,view.study.reason].filter(Boolean).join(' · ');
+    }
+    const history = id ? p.events.filter(e => e.executionId === id) : [];
+    const snapshot = {...p.scope,run:{id},tasks,attempts:s.attempts,processes:s.processes,tools:s.tools,
+      agents:s.agents,artifacts:s.artifacts,reviews:p.reviews ?? s.reviews,manuscripts:p.manuscripts};
+    const signature = JSON.stringify([snapshot,view,history,Boolean(p.loading && !p.known),p.errors.length]);
+    if (signature === p.signature) return;
+    p.signature = signature;
+    const active = document.activeElement, focusId = active?.closest?.('[data-arl-node]')?.dataset.arlNode;
+    const restore = p.inspector.contains(active) ? [...p.inspector.querySelectorAll('button')].indexOf(active) : -1;
+    p.graph = project(snapshot,view,history);
+    const {nodes,edges,missing,duplicates,cyclicIds} = p.graph;
+    p.controls.hidden = !nodes.length; p.legend.hidden = !edges.length;
+    p.warning.textContent = [cyclicIds.length && 'Circular relationship detected. Tasks in the cycle share a level.',
+      missing.length && 'Some linked tasks are missing from this request.',
+      duplicates.length && 'Duplicate task records were received. Each task appears once.'].filter(Boolean).join(' ');
+    p.warning.hidden = !p.warning.textContent;
+    if (nodes.length) drawGraph(p);
+    else {
+      const empty = el('div',null,'arl-empty');
+      if (p.loading && !p.known) empty.append(el('strong','Loading workflow…'));
+      else if (p.errors.length) empty.append(el('strong','Workflow records unavailable'));
+      else empty.append(el('strong','No workflow tasks recorded'),
+        note('Ask Athena to research a topic in the main chat. Recorded work will appear here.'));
+      p.viewport.replaceChildren(empty);
+    }
+    if (p.selected != null && !nodes.some(n => n.id === p.selected)) { clearReader(p); p.selected = null; }
+    inspect(p);
+    if (focusId) [...p.viewport.querySelectorAll('[data-arl-node]')].find(n => n.dataset.arlNode === focusId)?.focus({preventScroll:true});
+    if (restore >= 0) p.inspector.querySelectorAll('button')[restore]?.focus({preventScroll:true});
+  }
+
+  async function refresh(p = panel) {
+    if (!p || !current(p)) return;
+    const args = p.scope, native = connected(p);
+    const app = appState(), s = app.workspace || app;
+    const hosted = p.tab === 'workflow' && window.AthenaHosted && s.mode === 'runtime' && args.sessionId
+      && list(s.projects).some(project => project.id === args.projectId && project.researchWorkflow);
+    if (!native && !hosted) { render(p); return; }
+    if (p.loading) { render(p); p.again = true; return; }
+    p.loading = true;
+    try {
+      render(p);
+      const reads = [];
+      if (native) {
+        reads.push(['Study',ipc('native_study_status',args).then(v => checkpoint(v,args)),v => {p.view = v;}],
+          ['Activity',ipc('native_study_events',{...args,afterSeq:0}).then(events => {
+            if (!Array.isArray(events)) throw Error('Invalid research history.');
+            return scopedEvents(events,args);
+          }),v => {p.events = v;}]);
+      }
+      if (hosted) {
+        // Use the same read-only RPCs as the research board and manuscript panel.
+        const read = async (method,params) => {
+          const response = await fetch('/api/rpc',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({method,args:params}),signal:p.abort.signal});
+          if (!response.ok) throw Error('Review records unavailable.');
+          return (await response.json()).result;
+        };
+        reads.push(['Reviews',read('getResearch',[args.projectId,args.sessionId])
+          .then(result => {
+            if (result?.schemaVersion !== 1 || result.projectId !== args.projectId || !inConversation(result,args)
+              || !Array.isArray(result.reviews)) throw Error('Invalid review records.');
+            return result.reviews;
+          }),v => {p.reviews = v;}]);
+        if (app.records?.capabilities?.getDocument && p.graph) {
+          const papers = new Map();
+          for (const node of p.graph.nodes) for (const a of node.artifacts) {
+            const version = a.documentVersion ?? a.version;
+            if (!named(a.documentId) || version == null) continue;
+            if (s.revision != null && list(p.manuscripts).some(d => d.documentId === a.documentId && d.version === version
+              && d.assessment?.verdict && d.revision === s.revision)) continue;
+            papers.set(JSON.stringify([a.documentId,version]),{...args,documentId:a.documentId,version});
+          }
+          for (const request of papers.values()) {
+            reads.push(['Manuscript',read('getDocument',[request]).then(doc => {
+              if (doc?.projectId !== args.projectId || doc.documentId !== request.documentId || doc.version !== request.version) {
+                throw Error('Manuscript review edition mismatch.');
+              }
+              const {projectId,documentId,version,currentVersion,assessment} = doc;
+              return {projectId,documentId,version,currentVersion,assessment,revision:s.revision};
+            }),doc => {
+              p.manuscripts = [...list(p.manuscripts).filter(d => d.documentId !== doc.documentId || d.version !== doc.version),doc];
+            }]);
+          }
+        }
+      }
+      const outcomes = await Promise.allSettled(reads.map(([,request]) => request));
+      if (!current(p)) return;
+      p.errors = []; p.known = true;
+      outcomes.forEach((result,i) => {
+        if (result.status === 'fulfilled') reads[i][2](result.value);
+        else p.errors.push(reads[i][0] + ' · ' + errorText(result.reason));
+      });
+      if (native && p.tab === 'canvas' && p.toolGoal !== (p.view?.study.goal || '')) {
+        p.toolGoal = p.view?.study.goal || '';
+        try {
+          p.tools = list(await ipc('native_study_discover_tools',{...args,...(p.toolGoal ? {goal:p.toolGoal} : {})}))
+            .filter(t => named(t?.name) && named(t.availability?.kind)); p.toolError = '';
+        } catch (e) { p.toolError = errorText(e); p.tools = []; }
+      }
+    } finally {
+      p.loading = false;
+      if (current(p)) {
+        render(p);
+        if (p.again) { p.again = false; void refresh(p); }
+      }
+    }
+  }
   function close(restore = true) {
     if (!panel) return;
     const p = panel; panel = null;
-    clearInterval(p.timer); p.unlisten?.(); p.hyra?.destroy();
-    clearReader(p); p.shell.remove();
-    if (restore && p.opener?.isConnected) {
-      if (p.opener.dataset?.arlEntry === 'home') window.AthenaSideView?.close();
-      p.opener.focus();
+    clearInterval(p.timer); p.abort.abort(); p.resize?.disconnect();
+    for (const off of p.unlisten) off();
+    p.hyra?.destroy(); clearReader(p); p.shell.remove();
+    if (restore) {
+      if (p.tab === 'workflow') window.AthenaSideView?.close();
+      else p.opener?.focus();
     }
+  }
+  function mount(tab, parent, opener) {
+    if (panel?.shell.parentNode === parent && current(panel)) return;
+    close(false);
+    const p = {tab,scope:scope(),opener,view:null,events:[],tools:[],errors:[],unlisten:[],
+      selected:null,request:null,readId:0,hyraTab:'board',abort:new AbortController()};
+    panel = p;
+    p.shell = el('section',null,'arl-panel arl-' + tab);
+    const header = el('header',null,'arl-heading');
+    p.heading = el('h2',tab === 'workflow' ? 'Agent workflow' : 'Study results'); p.heading.tabIndex = -1;
+    header.append(p.heading); p.shell.setAttribute('aria-label',p.heading.textContent);
+    p.alert = el('p',null,'arl-alert'); p.alert.setAttribute('role','status');
+    p.reader = el('section',null,'arl-reader'); p.reader.hidden = true;
+    p.shell.append(header,p.alert);
+    if (tab === 'workflow') workflowControls(p);
+    else {
+      header.append(button('Close results',()=>close())); p.body = el('div');
+      p.shell.append(p.reader,p.body);
+    }
+    parent.prepend(p.shell);
+    if (connected(p) && window.__TAURI__.event?.listen) {
+      const listen = (name, handler) => Promise.resolve(window.__TAURI__.event.listen(name,({payload}) => {
+        if (current(p) && handler(payload)) void refresh(p);
+      },{target:{kind:'WebviewWindow',label:'native'}})).then(off => {
+        if (p === panel) p.unlisten.push(off); else off();
+      }).catch(() => { /* Polling also covers hosts without event delivery. */ });
+      listen('athena-native-study',payload => payload && same(payload,p.scope));
+      listen('athena-native-event',payload => payload?.projectId === p.scope.projectId
+        && payload.event?.session_id === p.scope.sessionId && payload.event.kind === 'research.event');
+    }
+    p.timer = setInterval(() => { if (!document.hidden && current(p) && !p.loading) void refresh(p); },5000);
+    return refresh(p);
   }
   function open(tab = 'workflow', opener = document.activeElement) {
     if (tab !== 'canvas') tab = 'workflow';
-    const root = document.querySelector('#athena-codex');
-    if (!root) return;
     window.AthenaSideView?.open(tab);
-    const parent = root.querySelector('#sv-' + tab) || root;
-    if (panel && current(panel) && panel.shell.parentNode === parent) { panel.heading.focus(); return; }
-    close(false);
-    const selected = scope();
-    const p = {scope:selected, opener, view:null, tools:[], events:[], errors:[], message:'', known:false,
-      revision:0, readId:0, hyraTab:'board', pending:mutations.get(JSON.stringify(selected)) || '', listCount:null};
-    panel = p;
-    p.shell = el('section', null, 'arl-panel'); p.shell.setAttribute('aria-label','Autonomous Research Loop');
-    const header = el('header',null,'arl-heading');
-    p.heading = el('h2','Autonomous Research Loop'); p.heading.tabIndex = -1;
-    header.append(p.heading, button('Close loop', () => close()));
-    p.status = el('p',null,'arl-status'); p.status.setAttribute('role','status');
-    p.alert = el('p',null,'arl-alert'); p.alert.setAttribute('role','alert');
-    p.summary = el('p',null,'arl-goal'); p.reason = note('');
-    p.form = el('form',null,'arl-launch');
-    const goal = field('Goal','goal','',true), metric = field('Target metric','targetMetric','Balanced accuracy'),
-      constraints = field('Constraints','constraints','',true);
-    p.goal = goal.input; p.metric = metric.input; p.constraints = constraints.input;
-    p.goal.required = p.metric.required = true;
-    p.goal.placeholder = 'What should Athena investigate?';
-    p.constraints.placeholder = 'Data, methods or resource limits';
-    p.start = el('button','Start Autonomous Research','arl-primary'); p.start.type = 'submit';
-    p.form.append(goal.wrap, metric.wrap, constraints.wrap, note('The engine receives the target and constraints with your goal. Classification runs report balanced accuracy.'), p.start);
-    p.form.addEventListener('submit', e => { e.preventDefault(); void mutate(p,'start'); });
-    const actions = el('div',null,'arl-actions');
-    p.cancel = button('Cancel', () => mutate(p,'cancel')); actions.append(p.cancel);
-    const reload = button('Refresh', () => refresh(p)); reload.disabled = !connected(p); actions.append(reload);
-    p.reader = el('section',null,'arl-reader'); p.reader.hidden = true;
-    p.body = el('div');
-    p.shell.append(header,p.status,p.alert,p.summary,p.reason,p.form,actions,p.reader,p.body);
-    parent.prepend(p.shell); render(p); p.heading.focus({preventScroll:true});
-    if (connected(p)) {
-      const event = window.__TAURI__.event;
-      if (event?.listen) Promise.resolve(event.listen('athena-native-study', ({payload}) => {
-        if (current(p) && payload && same(payload,p.scope)) void refresh(p,false);
-      }, {target:{kind:'WebviewWindow',label:'native'}})).then(off => {
-        if (p === panel) p.unlisten = off; else off?.();
-      }).catch(() => { /* The checkpoint poll also covers hosts without event delivery. */ });
-      p.timer = setInterval(() => { if (!document.hidden && current(p) && !p.loading && !p.pending) void refresh(p,false); }, 5000);
-    }
-    return refresh(p);
+    const parent = document.querySelector('#athena-codex #sv-' + tab);
+    if (parent) return mount(tab,parent,opener);
   }
-
   function install() {
     const root = document.querySelector('#athena-codex');
-    if (!root) return;
-    const dock = root.querySelector('.ac-composer-dock'), places = [
-      [dock?.querySelector('.ac-chat-suggestions') || dock || root.querySelector('#ac-composer-slot'), 'workflow', 'home'],
-      [root.querySelector('#sv-workflow'), 'workflow', 'workflow'], [root.querySelector('#sv-canvas'), 'canvas', 'canvas'],
-    ];
-    for (const [host, tab, place] of places) {
-      if (!host) continue;
-      const old = root.querySelector('[data-arl-entry="' + place + '"]');
-      if (old?.parentNode === host) continue;
-      const b = old || button('Autonomous Research', e => { void open(tab,e.currentTarget); },'arl-entry');
-      b.dataset.arlEntry = place; host.prepend(b);
+    const canvas = root?.querySelector('#sv-canvas'), workflow = root?.querySelector('#sv-workflow');
+    if (canvas && !canvas.querySelector('[data-arl-entry="canvas"]')) {
+      const b = button('Study results',e => open('canvas',e.currentTarget),'arl-entry');
+      b.dataset.arlEntry = 'canvas'; canvas.prepend(b);
     }
-    if (panel && (!panel.shell.isConnected || !current(panel))) {
-      const tab = panel.shell.parentNode?.id === 'sv-canvas' ? 'canvas' : 'workflow';
-      const visible = panel.shell.isConnected && !panel.shell.closest('[hidden],[inert]');
-      const opener = panel.opener;
-      close(false); if (visible) void open(tab,opener);
-    } else if (panel?.shell.closest('#athena-side-view[inert], .sv-page[hidden]')) close(false);
+    if (panel && (!panel.shell.isConnected || panel.shell.closest('[hidden],[inert],[aria-hidden="true"]') || !current(panel))) {
+      const reopen = panel.tab === 'canvas' && panel.shell.parentNode === canvas && !canvas.closest('[hidden],[inert],[aria-hidden="true"]');
+      close(false);
+      if (reopen) void mount('canvas',canvas);
+    }
+    if (workflow && !workflow.closest('[hidden],[inert],[aria-hidden="true"]')) {
+      if (panel?.tab === 'workflow') render(panel);
+      else void mount('workflow',workflow);
+    }
   }
   let observer;
   function boot() {
     install();
     if (observer || !document.body) return;
-    const selector = '#athena-codex,.ac-composer-dock,.ac-chat-suggestions,#ac-composer-slot,#sv-workflow,#sv-canvas';
+    const selector = '#athena-codex,#athena-side-view,#sv-workflow,#sv-canvas';
     observer = new MutationObserver(records => {
-      if (records.some(m => m.type === 'attributes' || [...m.addedNodes,...m.removedNodes].some(n =>
-        n.nodeType === 1 && (n.matches(selector) || n.querySelector(selector))))) install();
+      if (records.some(m => m.type === 'attributes' ? m.target.matches(selector) :
+        [...m.addedNodes,...m.removedNodes].some(n => n.nodeType === 1 && (n.matches(selector) || n.querySelector(selector))))) install();
     });
-    observer.observe(document.body,{childList:true, subtree:true, attributes:true,
-      attributeFilter:['data-project-id','data-session-id','data-sv-open','data-open','hidden','inert']});
+    observer.observe(document.body,{childList:true,subtree:true,attributes:true,
+      attributeFilter:['data-project-id','data-session-id','data-session-bound','data-sv-open','data-open','hidden','inert']});
   }
-  window.AthenaAutonomousLoop = Object.freeze({open, close:() => close(), refresh:() => refresh(), project});
+  window.AthenaAutonomousLoop = Object.freeze({open,close:()=>close(),refresh:()=>refresh(),project,projectStudy});
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',boot,{once:true});
   else boot();
   window.addEventListener('athena:ready',boot);
@@ -15434,6 +15794,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       try {
         const cached = JSON.parse(storage?.getItem(keyFor(paper, language)) || 'null');
         if (cached?.source !== fingerprintPaper(paper) || !Array.isArray(cached.output) || cached.output.length !== paper.sections.length) return null;
+        if (cached.edition && cached.checksum !== fingerprintPaper([cached.edition, cached.source, cached.output])) return null;
         const translated = {...paper, sections: []};
         paper.sections.forEach((section, index) => {
           const value = paperTranslationPlan(paper, section, index).result(cached.output[index]);
@@ -15445,7 +15806,19 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         return null;
       }
     }
-    async function translate(paper, language, {onProgress, model, reasoningEffort, isCurrent} = {}) {
+    function cachedCover(record, edition) {
+      const paperId = record.paperId || recordKey(record);
+      try {
+        const value = storage?.getItem(keyFor({paperId}, 'ko'));
+        if (!value) return false;
+        if (edition && !hasText(record)) {
+          const cached = JSON.parse(value);
+          return cached.edition === edition && cached.checksum === fingerprintPaper([edition, cached.source, cached.output]);
+        }
+        return !!getCached(parsePaper(record, {paperId}), 'ko');
+      } catch { return false; }
+    }
+    async function translate(paper, language, {onProgress, model, reasoningEffort, isCurrent, edition} = {}) {
       const check = () => {
         if (isCurrent && !isCurrent()) {
           const error = new Error('Paper translation stopped.');
@@ -15509,14 +15882,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         }
         check();
         if (requests.get(key) === ticket) {
-          try { storage?.setItem(key, JSON.stringify({source: fingerprintPaper(paper), output})); } catch { /* The completed translation stays available in the reader. */ }
+          const source = fingerprintPaper(paper);
+          const checksum = edition && fingerprintPaper([edition, source, output]);
+          try { storage?.setItem(key, JSON.stringify({source, edition, checksum, output})); } catch { /* The completed translation stays available in the reader. */ }
         }
         return translated;
       } finally {
         if (requests.get(key) === ticket) requests.delete(key);
       }
     }
-    return {getAccount, getCached, translate};
+    return {getAccount, getCached, cachedCover, translate};
   }
 
   function salvageJatsExcerpt(xml) {
@@ -15666,7 +16041,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   function createPaperSources(invoke, { projectId, sessionId }, readPdf = extractPaperPdf) {
     const scope = { projectId, sessionId };
     const alwaysCurrent = () => true;
-    const savedPdfs = new Map();
+    const savedPdfs = new Map(), discoveryPages = new Map();
     const searchName = /^discovery-(?:arxiv|crossref|europe-pmc|openalex|pubmed|semantic-scholar|unpaywall)\.json$/;
     const arxivId = /^(?:\d{4}\.\d{4,5}|[a-z][a-z.-]{0,47}\/\d{7})(?:v[1-9]\d{0,5})?$/i;
     const list = value => Array.isArray(value) ? value : [];
@@ -15739,7 +16114,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const doi = doiKey(row.doi || reference?.doi);
       const title = string(row.title) || string(reference?.title);
       const id = string(row.id) || doi || title;
-      const authors = list(row.authors).map(author => string(author?.name ?? author)).filter(Boolean);
+      const authors = paperArray(row.authors).map(author => string(author?.name ?? author) ||
+        [string(author?.given), string(author?.family)].filter(Boolean).join(' ')).filter(Boolean);
       const url = [row.url, row.address, reference?.url, row.id, raw.URL,
         doi && 'https://doi.org/' + doi.split('/').map(encodeURIComponent).join('/'),
         /^PMC\d+$/.test(raw.pmcid) && `https://pmc.ncbi.nlm.nih.gov/articles/${raw.pmcid}/`,
@@ -15753,7 +16129,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         venue: string(row.venue) || string(row.journal) || string(raw.journalTitle) ||
           string(raw.journalInfo?.journal?.title) || string(list(raw['container-title'])[0]) ||
           string(raw.fulljournalname) || (provider === 'arxiv' ? 'arXiv' : ''),
-        edition, index, coverage: row.coverage || '',
+        edition, index, provider: provider || row.provider || reference?.provider || '', coverage: row.coverage || '',
+        excerpt: string(row.excerpt), takeaway: firstPaperText(row.takeaway, row.keyTakeaway, row.key_takeaway),
         pdf_available: (reference?.pdf_available ?? row.pdf_available ?? pdfCandidate(provider, row)) === true,
       };
     }
@@ -15763,7 +16140,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
           rows.some((row, index) => row?.index !== index || !string(row.title))) {
         throw Error('The desktop engine returned invalid saved references.');
       }
-      return rows.map(row => normalize(row, edition, row.index));
+      const provider = edition.name.slice('discovery-'.length, -'.json'.length);
+      return rows.map(row => normalize(row, edition, row.index, provider));
     }
     async function searchProvider(provider, query, isCurrent) {
       const input = { provider, query, limit: 10, cursor: null };
@@ -15812,17 +16190,42 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
     async function searchPage(attempt, isCurrent) {
       const edition = attempt.page;
-      if (searchName.test(edition.name)) return references(edition, isCurrent);
+      if (searchName.test(edition.name)) {
+        const key = JSON.stringify([edition.name, edition.version, edition.sha256]);
+        if (!discoveryPages.has(key)) {
+          const job = (async () => {
+            const refs = await references(edition, isCurrent);
+            if (!refs.length) return refs;
+            try {
+              const preview = await readPreview(edition, isCurrent);
+              if (!preview.truncated && preview.text) {
+                const page = JSON.parse(preview.text);
+                if (page.papers?.length === refs.length && refs.every((ref, i) => page.papers[i] && sameReference(page.papers[i], ref))) {
+                  return page.papers.map((row, i) => normalize(row, preview.receipt, i, refs[i].provider, refs[i]));
+                }
+              }
+            } catch { checkCurrent(isCurrent); } // The pinned reference list also works without a rich preview.
+            return refs;
+          })().catch(error => { discoveryPages.delete(key); throw error; });
+          discoveryPages.set(key, job);
+        }
+        return discoveryPages.get(key);
+      }
       const preview = await readPreview(edition, isCurrent);
       if (!preview.truncated && preview.text) {
         const page = JSON.parse(preview.text).search;
         if (!Array.isArray(page?.papers)) throw Error('The desktop engine returned an invalid saved literature page.');
-        return page.papers.map((row, index) => normalize(row, edition, index, page.provider));
+        return page.papers.map((row, index) => normalize(row, preview.receipt, index, page.provider));
       }
       const rows = [];
-      for (let index = 0; index < Math.min(attempt.records ?? 0, 20); index++) {
-        const row = await nativePaper('paper_details', { paper: { page: edition, index } }, isCurrent);
-        rows.push(normalize(row, edition, index, attempt.provider));
+      for (let index = 0; index < Math.min(attempt.records ?? 20, 20); index++) {
+        try {
+          const row = await nativePaper('paper_details', { paper: { page: preview.receipt, index } }, isCurrent);
+          rows.push(normalize(row, preview.receipt, index, attempt.provider));
+        } catch (error) {
+          if (attempt.records == null && errorMessage(error) === 'Unknown record index.') break;
+          throw error;
+        }
       }
       return rows;
     }
@@ -15849,7 +16252,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const pdf = row.pdfEdition ?? row.pdf ?? (isPdf(link) ? link : undefined);
       return {
         fulltextEdition: isPin(fulltext) ? fulltext : undefined,
-        pdfEdition: isPin(pdf) ? pdf : undefined,
+        pdfEdition: isPin(pdf) && isPdf(pdf) ? pdf : undefined,
       };
     }
     async function study(isCurrent = alwaysCurrent) {
@@ -15860,20 +16263,25 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const discoveries = list(state?.tasks).filter(task => task.stage === 'discovery').map(task => task.output);
       const registered = Array.isArray(registry) ? registry : registry?.records;
       if (Array.isArray(registered) && registered.length) discoveries.push({ records: registered });
-      const refsByEdition = new Map();
       const collected = new Map();
       for (const discovery of discoveries) {
         const attempts = list(discovery?.searches).filter(item => isPin(item?.page));
+        const records = list(discovery?.records);
+        if (!records.length) {
+          const pages = attempts.length ? attempts : list(discovery?.receipts)
+            .filter(pin => isPin(pin) && isSearch(pin)).map(page => ({page}));
+          for (const attempt of pages) {
+            for (const row of await searchPage(attempt, isCurrent)) collected.set(row.doi || titleKey(row.title), row);
+          }
+        }
         let general;
-        for (const row of list(discovery?.records)) {
-          if (!row || !string(row.title)) continue;
+        for (const row of records) {
+          if (!row || !string(row.title) || ![row, row.edition, row.pdfEdition, row.fulltextEdition, row.full_text].every(value => sameScope(value, scope))) continue;
           const edition = [row.edition, ...list(row.origins).map(origin => origin.edition)].find(pin => isPin(pin) && isSearch(pin));
           const index = indexOf(row.index);
           let ref;
           if (edition && searchName.test(edition.name)) {
-            const key = edition.name + ':' + edition.version + ':' + edition.sha256;
-            if (!refsByEdition.has(key)) refsByEdition.set(key, await references(edition, isCurrent));
-            const refs = refsByEdition.get(key);
+            const refs = await searchPage({page:edition}, isCurrent);
             ref = index === undefined ? matchReference(row, refs) : refs[index];
             if (index !== undefined && (!ref || !sameReference(row, ref))) {
               throw Error('The saved reference does not match the study record.');
@@ -15887,7 +16295,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
             ref = matchReference(row, general);
           }
           const item = normalize(row, ref?.edition ?? edition, ref?.index ?? index, null, ref);
-          for (const field of ['xml', 'text', 'markdown', 'sections', 'body', 'blocks', 'references']) {
+          for (const field of ['paperId', 'jats', 'xml', 'text', 'markdown', 'sections', 'body', 'blocks', 'references']) {
             if (row[field] != null) item[field] = row[field];
           }
           const links = linkedEditions(row);
@@ -15959,7 +16367,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       if (isPdf(edition)) return readPdfEdition(record, edition, isCurrent);
       const result = await readPreview(edition, isCurrent);
       const text = string(result.text);
-      const xml = /\.xml$/i.test(edition.name) || /^(?:application|text)\/xml$/.test(media(edition));
+      const xml = /\.(?:n?xml|jats)$/i.test(edition.name) || /xml|jats/.test(media(edition));
       if (result.truncated && xml) {
         const excerpt = salvageJatsExcerpt(text);
         if (excerpt) return {...record, fulltextEdition: edition, xml: excerpt, truncated: true,
@@ -16006,10 +16414,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       savedPdfs.set(paperKey(record), pdf);
       return readPdfEdition(record, pdf, isCurrent);
     }
-    return { search, study, references, load, acquire, verifiedPdf };
+    return { search, study, searchPage, isSearch, isPin, linkedEditions, load, acquire, verifiedPdf };
   }
 
-  const modes = {original: '원문 (Original)', translated: '번역 (Korean)', 'side-by-side': '나란히 보기 (Side-by-Side)'};
+  const modes = {original: '원문', translated: '번역', 'side-by-side': '나란히 보기'};
   const node = (tag, text, cls) => {
     const el = document.createElement(tag);
     if (text != null) el.textContent = text;
@@ -16108,10 +16516,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   let sequence = 0;
   function renderPaper(article, paper, translated, mode, id, pdfPages) {
     article.replaceChildren();
-    if (!paper) {
-      article.append(node('p', 'Search for a paper or open one from your study.', 'apr-empty'));
-      return;
-    }
+    if (!paper) return;
     const sides = mode === 'side-by-side' ? ['original', 'translated'] : [mode];
     const refs = new Set(paper.references.map(ref => ref.number));
     const row = (key, content) => {
@@ -16123,7 +16528,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         if (side === 'translated') cell.lang = 'ko';
         const doc = side === 'translated' ? translated : paper;
         if (doc) cell.append(content(doc, id + '-' + side + '-ref-'));
-        else if (key === 'header') cell.append(node('p', '한국어 번역을 보려면 Translate Paper (KR)를 선택하세요.', 'apr-empty'));
+        else if (key === 'header') cell.append(node('p', '번역을 선택하면 한국어로 읽을 수 있습니다.', 'apr-empty'));
         pair.append(cell);
       }
       article.append(pair);
@@ -16163,12 +16568,31 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return {projectId: snapshot.projectId ?? root?.dataset.projectId ?? null,
       sessionId: snapshot.sessionId ?? root?.dataset.sessionId ?? null};
   }
-  const sameScope = (record, scope) => (!record?.projectId || record.projectId === scope.projectId)
-    && (!record?.sessionId || record.sessionId === scope.sessionId);
-  const recordKey = record => String(record?.doi || record?.paperId || record?.id || record?.url ||
+  const sameScope = (record, scope) => [record?.projectId, record?.project_id, record?.project].every(id => !id || id === scope.projectId)
+    && [record?.sessionId, record?.session_id, record?.session].every(id => !id || id === scope.sessionId);
+  const recordKey = record => String(firstPaperText(record?.doi).replace(/^(?:doi:\s*|https?:\/\/(?:dx\.)?doi\.org\/)/i, '').toLowerCase() || record?.paperId || record?.id || record?.url ||
     (record?.edition && Number.isInteger(record.index) ? JSON.stringify([record.edition.sha256, record.index]) : record?.title) || '');
   const hasText = record => !!(record?.sections?.length || record?.blocks?.length || record?.body ||
-    record?.text || record?.markdown || record?.xml || record?.jats || record?.extractedText || record?.content || record?.fullText);
+    record?.text || record?.markdown || record?.xml || record?.jats || record?.extractedText || record?.content || record?.fullText || typeof record?.full_text === 'string');
+  const providerLabels = {arxiv: 'arXiv', pubmed: 'PubMed', 'europe-pmc': 'Europe PMC', crossref: 'Crossref', openalex: 'OpenAlex', 'semantic-scholar': 'Semantic Scholar', unpaywall: 'Unpaywall'};
+  function coverMetadata(record) {
+    const provider = firstPaperText(record.provider, record.origins?.[0]?.provider);
+    const venue = firstPaperText(record.venue, record.journal, record.publication);
+    const source = [venue, record.doi, record.url, record.id, provider].join(' ');
+    const domain = /\bIEEE\b|10\.1109\//i.test(source) ? 'ieee'
+      : /\bNature\b|10\.1038\//i.test(source) ? 'nature'
+      : /\barxiv\b/i.test(source) ? 'arxiv'
+      : /pubmed|europe[- ]pmc|ncbi\.nlm|\b(?:biology|biomedical|bioinformatics|biorxiv|medrxiv)\b/i.test(source) ? 'bio' : 'general';
+    const label = venue || (Object.hasOwn(providerLabels, provider) && providerLabels[provider]) ||
+      ({arxiv:'arXiv', ieee:'IEEE', nature:'Nature', general:'Paper', bio:'Life sciences'})[domain];
+    const authors = paperArray(record.authors).map(author => typeof author === 'string' ? author
+      : firstPaperText(author?.name, [author?.given, author?.family].filter(Boolean).join(' '))).filter(Boolean).join(', ');
+    const excerpt = firstPaperText(record.takeaway, record.keyTakeaway, record.key_takeaway, record.abstract, record.abstractText,
+      record.abstract_text, record.excerpt, paperArray(record.sections).find(s => /^(abstract|summary)$/i.test(s?.title))?.blocks?.[0]?.text);
+    return {domain, label, authors, excerpt: excerpt.replace(/<\/?(?:jats:)?(?:p|sec|abstract|title)\b[^>]*>/gi, ' ').replace(/\s+/g, ' ').trim()};
+  }
+  let pendingScope;
+  const pendingPapers = new Map(), pendingEditions = new Map();
   let activeReader;
   let selectedModel = {};
   window.addEventListener('athena:chatgpt-model-selected', event => { selectedModel = event.detail || {}; });
@@ -16189,49 +16613,64 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (storage === undefined) { try { storage = window.localStorage; } catch { /* Private browsing. */ } }
     const engine = createPaperTranslator(invoke, storage);
     const sources = createPaperSources(invoke, scope, options.readPdf);
-    const id = 'apr-' + ++sequence, catalog = new Map();
+    const id = 'apr-' + ++sequence, catalog = new Map(), editionJobs = new Map();
+    const coverCache = new WeakMap(), loadedBooks = new WeakMap();
     let paper, translation, selected, mode = 'original', generation = 0, searchId = 0, openId = 0;
-    let disposed = false, translating = false, loading = false, refreshed = false, refreshPromise;
+    let shelfScroll = 0, requestedMode;
+    let disposed = false, translating = false, loading = false, refreshed = false, refreshPromise, refreshAgain = false;
     let paintedPaper, paintedTranslation, paintedMode, releasePdf, pdfTicket = 0;
 
     const root = node('section', null, 'apr-reader');
     root.setAttribute('aria-label', 'Paper reader');
-    const top = node('header', null, 'apr-top');
-    top.append(node('h2', 'Paper reader'));
+    const top = node('header', null, 'apr-top'), count = node('span', '', 'apr-count');
+    top.append(node('h2', 'Paper library'), count);
+    const toolbar = node('div', null, 'apr-toolbar'), filterBox = node('label', null, 'apr-filter');
+    const filter = node('input');
+    filter.type = 'search'; filter.placeholder = 'Filter library'; filter.setAttribute('aria-label', 'Filter library');
+    filter.addEventListener('input', paintList);
+    filterBox.append(filter);
     const form = node('form', null, 'apr-search'), term = node('input');
     term.type = 'search'; term.placeholder = 'Keyword, DOI or arXiv ID'; term.required = true;
     term.setAttribute('aria-label', 'Find papers by keyword, DOI or arXiv ID');
     const submit = node('button', 'Search'); submit.type = 'submit';
     form.addEventListener('submit', e => { e.preventDefault(); void search(term.value); });
-    form.append(term, submit);
-    const shelf = node('details', null, 'apr-library'), summary = node('summary'), list = node('ul');
-    summary.append(node('span', 'Discovered papers'));
-    const count = node('span', '0', 'apr-count');
-    summary.append(count); shelf.append(summary, list); shelf.open = true;
+    form.id = id + '-search'; form.hidden = true; form.append(term, submit);
+    const addButton = action('Add paper', () => {
+      form.hidden = !form.hidden; addButton.setAttribute('aria-expanded', String(!form.hidden));
+      if (!form.hidden) term.focus();
+    }, 'apr-add');
+    addButton.setAttribute('aria-expanded', 'false'); addButton.setAttribute('aria-controls', form.id);
+    toolbar.append(filterBox, addButton);
+    const shelf = node('details', null, 'apr-library'), summary = node('summary', 'Discovered papers'), list = node('ul', null, 'apr-grid');
+    list.setAttribute('aria-label', 'Discovered papers');
+    shelf.append(summary, list); shelf.open = true;
+    const back = action('← Library', () => library(true), 'apr-back');
     const discoveryStatus = node('p', '', 'apr-feedback');
     discoveryStatus.setAttribute('role', 'status');
     const tools = node('div', null, 'apr-tools'), controls = node('div', null, 'apr-modes');
     controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', 'Reading mode');
     for (const [key, label] of Object.entries(modes)) {
-      const button = action(label, () => setMode(key));
+      const button = action(label, () => {
+        if (key === 'original' || translation) setMode(key);
+        else void translate(key);
+      });
       button.dataset.mode = key;
       controls.append(button);
     }
-    const translateButton = action('Translate Paper (KR)', () => void translate(), 'apr-primary');
     const acquireButton = action('Load full text', () => void acquire());
-    const actions = node('div', null, 'apr-actions');
-    actions.append(acquireButton, translateButton);
-    tools.append(controls, actions);
+    tools.append(controls, acquireButton);
     const coverage = node('p', '', 'apr-feedback');
     const status = node('p', '', 'apr-feedback');
     status.setAttribute('role', 'status');
     const article = node('article', null, 'apr-article');
     article.setAttribute('aria-label', 'Paper text'); article.tabIndex = 0;
-    root.append(top, form, discoveryStatus, shelf, tools, coverage, status, article);
+    const shelfHeader = node('div', null, 'apr-shelf-head');
+    shelfHeader.append(top, toolbar, form, discoveryStatus);
+    root.append(shelfHeader, back, shelf, tools, coverage, status, article);
     host.append(root);
 
     function live() {
-      if (disposed || !options.followScope) return !disposed;
+      if (disposed || (!options.followScope && host.id !== 'sv-reader')) return !disposed;
       const actual = currentScope();
       return actual.projectId === scope.projectId && actual.sessionId === scope.sessionId;
     }
@@ -16260,12 +16699,20 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       return details;
     }
     function update() {
+      const reading = !!selected;
+      root.dataset.view = reading ? 'reader' : 'library';
       root.dataset.mode = mode;
-      tools.hidden = !paper;
-      for (const button of controls.children) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+      shelfHeader.hidden = reading;
+      summary.hidden = !reading;
+      shelf.hidden = reading && !options.legacyCanvas;
+      back.hidden = article.hidden = !reading;
+      tools.hidden = !paper || !reading;
+      for (const button of controls.children) {
+        button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+        button.disabled = button.dataset.mode !== 'original' && (loading || !paper?.sections.some(s => s.blocks.length));
+      }
       acquireButton.hidden = !selected?.pdf_available || !!selected.pdfEdition || (hasText(selected) && !selected.truncated);
       acquireButton.disabled = loading;
-      translateButton.disabled = loading || translating || !!translation || !paper?.sections.some(s => s.blocks.length);
       if (paper !== paintedPaper || translation !== paintedTranslation || mode !== paintedMode) {
         let anchor, offset;
         if (paper && paper === paintedPaper && article.scrollTop) {
@@ -16290,35 +16737,99 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     }
     function setMode(key) {
       if (!live() || !Object.hasOwn(modes, key)) return;
-      mode = key; update();
+      requestedMode = mode = key; update();
+    }
+    function editionKey(record) {
+      const {pdfEdition, fulltextEdition} = sources.linkedEditions(record);
+      const pin = pdfEdition || fulltextEdition;
+      return pin && fingerprintPaper([pin.project, pin.name, pin.version, pin.sha256, record.title,
+        record.authors, record.venue, record.year, record.doi, record.url, record.abstract, record.references]);
     }
     function paintList() {
-      count.textContent = String(catalog.size);
-      list.replaceChildren();
-      if (!catalog.size) list.append(node('li', 'No papers discovered yet.', 'apr-list-empty'));
+      if (selected && !options.legacyCanvas) return;
+      const focusedKey = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+      const fragment = document.createDocumentFragment();
+      const query = selected ? '' : filter.value.trim().toLowerCase();
+      let total = 0;
       for (const [key, record] of catalog) {
+        const title = firstPaperText(record.title, key);
+        const {domain, label, authors, excerpt} = coverMetadata(record);
+        if (query && ![title, authors, label, record.year, record.doi, record.id, excerpt].join(' ').toLowerCase().includes(query)) continue;
+        total++;
         const li = node('li');
-        const button = action(record.title || key, () => void open(record));
+        const button = action(null, () => void open(record), 'apr-cover');
+        button.dataset.key = key; button.dataset.domain = domain;
+        button.setAttribute('aria-label', title); button.title = title;
         if (key === recordKey(selected)) button.setAttribute('aria-current', 'true');
-        const detail = [record.venue, record.year].filter(Boolean).join(' · ');
-        if (detail) button.append(node('small', detail));
-        li.append(button); list.append(li);
+        const imprint = node('span', null, 'apr-imprint');
+        imprint.append(node('span', label));
+        if (record.year) imprint.append(node('span', record.year, 'apr-year'));
+        const drawing = node('span', null, 'apr-engraving');
+        drawing.setAttribute('aria-hidden', 'true');
+        const footer = node('span', null, 'apr-cover-foot');
+        if (!coverCache.has(record)) coverCache.set(record, engine.cachedCover(record, editionKey(record)));
+        const badge = coverCache.get(record) ? '번역 캐시됨' : sources.linkedEditions(record).pdfEdition ? 'PDF 확보됨' : '원문';
+        if (excerpt) footer.append(node('span', excerpt, 'apr-excerpt'));
+        footer.append(node('span', badge, 'apr-badge'));
+        button.append(imprint, node('strong', title, 'apr-cover-title'));
+        if (authors) button.append(node('span', authors, 'apr-authors'));
+        button.append(drawing, footer);
+        button.setAttribute('aria-description', [authors, label, record.year, excerpt, badge].filter(Boolean).join(' · '));
+        li.append(button); fragment.append(li);
       }
+      count.textContent = (query ? total + ' / ' : '') + catalog.size + (catalog.size === 1 ? ' paper' : ' papers');
+      if (!total) fragment.append(node('li', query ? 'No papers match this filter.' :
+        refreshPromise ? 'Loading discovered papers…' : 'Papers from your research will appear here.', 'apr-list-empty'));
+      list.replaceChildren(fragment);
+      if (focusedKey) focusCover(focusedKey);
+    }
+    function focusCover(key) {
+      const button = list.querySelector('[data-key="' + CSS.escape(key) + '"]');
+      (button || filter).focus({preventScroll: true});
+    }
+    function library(restoreFocus = false) {
+      const key = recordKey(selected);
+      ++generation; ++openId;
+      selected = paper = translation = null;
+      loading = translating = false; mode = 'original'; shelf.open = true;
+      coverage.textContent = status.textContent = '';
+      update(); paintList(); shelf.scrollTop = shelfScroll;
+      if (restoreFocus) focusCover(key);
     }
     function add(record) {
       if (typeof record === 'string') {
         const parsed = parsePaper(record);
         record = {text:record, title:parsed.title, paperId:parsed.paperId};
       }
-      if (!record || !sameScope(record, scope)) return;
-      if ([record.edition, record.pdfEdition, record.fulltextEdition].some(ref =>
-        ref && ((ref.project && ref.project !== scope.projectId) || (ref.session && ref.session !== scope.sessionId)))) return;
+      if (!record || typeof record !== 'object' || !sameScope(record, scope)) return;
+      if (![record.edition, record.pdfEdition, record.pdf, record.fulltextEdition, record.full_text].every(ref => sameScope(ref, scope))) return;
       if (!recordKey(record) && hasText(record)) {
         const parsed = parsePaper(record);
         record = {...record, paperId:parsed.paperId, title:parsed.title};
       }
-      const key = recordKey(record);
+      let key = recordKey(record);
       if (!key) return;
+      let prior = catalog.get(key);
+      if (!prior) {
+        const id = firstPaperText(record.paperId, record.id), title = firstPaperText(record.title).toLowerCase();
+        prior = [...catalog.values()].find(row =>
+          !(record.doi && row.doi) && ((id && (id === row.paperId || id === row.id)) ||
+          (record.url && record.url === row.url) || (title && title === firstPaperText(row.title).toLowerCase() && (!id || !row.id || row.id === row.title))));
+      }
+      if (prior === record) return prior;
+      if (prior) {
+        const fields = Object.entries(record).filter(([, value]) => value != null && value !== '' && (!Array.isArray(value) || value.length));
+        const merged = {...prior};
+        if (hasText(record)) {
+          for (const field of ['sections','blocks','body','text','markdown','xml','jats','extractedText','content','fullText','full_text','format']) delete merged[field];
+        }
+        if (record.edition && record.edition.sha256 !== prior.edition?.sha256) {
+          delete merged.index; delete merged.pdf_available;
+        }
+        record = {...merged, ...Object.fromEntries(fields)};
+        key = recordKey(record);
+        if (key !== recordKey(prior)) catalog.delete(recordKey(prior));
+      }
       catalog.set(key, record);
       return record;
     }
@@ -16330,43 +16841,68 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         return found;
       } catch (err) { discoveryStatus.textContent = errorMessage(err); }
     }
+    function discoverEdition(edition) {
+      if (!live() || !sameScope(edition, scope) || !sources.isPin(edition) || !sources.isSearch(edition)) return;
+      const key = JSON.stringify([edition.name, edition.version, edition.sha256]);
+      if (!editionJobs.has(key)) {
+        const job = sources.searchPage({page:edition}, live).then(rows => {
+          if (live()) { rows.forEach(add); paintList(); }
+        }).catch(error => {
+          editionJobs.delete(key);
+          if (live()) discoveryStatus.textContent = errorMessage(error);
+        });
+        editionJobs.set(key, job);
+      }
+      return editionJobs.get(key);
+    }
     async function refresh() {
       if (!live() || !scope.projectId) return;
-      if (refreshPromise) return refreshPromise;
+      if (refreshPromise) { refreshAgain = true; return refreshPromise; }
       refreshed = true;
       refreshPromise = (async () => {
-        const editions = (workspaceSnapshot().artifacts || []).map(a => a.receipt || a)
-          .filter(a => /^discovery-.+\.json$/.test(a.name) && (!a.project || a.project === scope.projectId));
-        const jobs = [...(scope.sessionId ? [sources.study(live)] : []), ...editions.map(ref => sources.references(ref, live))];
+        const snapshot = workspaceSnapshot();
+        const editions = sameScope(snapshot, scope) ? paperArray(snapshot.artifacts)
+          .filter(item => sameScope(item, scope)).map(item => item?.receipt || item) : [];
+        const jobs = [...(scope.sessionId ? [sources.study(live)] : []), ...editions.map(discoverEdition)];
         const results = await Promise.allSettled(jobs);
         if (!live()) return;
-        for (const result of results) if (result.status === 'fulfilled') result.value.forEach(add);
+        for (const result of results) if (result.status === 'fulfilled') result.value?.forEach(add);
         const failed = results.find(r => r.status === 'rejected');
         if (failed && !searchId) discoveryStatus.textContent = errorMessage(failed.reason);
-        paintList();
-      })().finally(() => { refreshPromise = null; });
+      })().finally(() => {
+        refreshPromise = null;
+        if (!live()) return;
+        if (refreshAgain) { refreshAgain = false; void refresh(); }
+        else paintList();
+      });
+      paintList();
       return refreshPromise;
     }
     async function search(value) {
       if (!live() || !String(value || '').trim()) return;
       const version = ++searchId;
-      shelf.open = true;
       if (!scope.projectId) { discoveryStatus.textContent = 'Open a project to search its literature sources.'; return; }
       discoveryStatus.textContent = 'Searching literature…';
       try {
         const records = await sources.search(value.trim(), () => live() && version === searchId);
         if (!live() || version !== searchId) return;
-        records.forEach(add); paintList();
+        records.forEach(add);
+        if (records.length) filter.value = '';
+        paintList();
         discoveryStatus.textContent = records.length ? records.length + (records.length === 1 ? ' result' : ' results') + ' for “' + value.trim() + '”.' : 'No papers found for “' + value.trim() + '”.';
         return records;
       } catch (err) { if (live() && version === searchId) discoveryStatus.textContent = errorMessage(err); }
     }
-    async function show(record, version) {
+    function show(record, version, entry, verifiedSource = false) {
       if (!current(version)) return;
       const parsed = parsePaper(record, {paperId: record.paperId || recordKey(record)});
-      const cached = await engine.getCached(parsed, 'ko');
-      if (!current(version)) return;
-      paper = parsed; translation = cached || null; selected = add(record) || record;
+      const cached = engine.getCached(parsed, 'ko');
+      paper = parsed; translation = cached || null; selected = record;
+      if (entry && catalog.get(recordKey(entry)) === entry) {
+        if (record.pdfEdition && entry.pdfEdition !== record.pdfEdition) entry = add({...entry, pdfEdition:record.pdfEdition});
+        if (verifiedSource && editionKey(record) && hasText(record)) loadedBooks.set(entry, record);
+        coverCache.set(entry, !!cached);
+      }
       mode = cached ? 'side-by-side' : 'original';
       coverage.textContent = record.sourceNotice || (hasText(record) ? '' : record.abstract
         ? 'Abstract available.' : 'Bibliographic record only.');
@@ -16378,7 +16914,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       const request = ++openId;
       const ready = refreshed ? refreshPromise : refresh();
       if (!record) {
-        shelf.open = true; term.focus();
+        if (!options.legacyCanvas) { library(); return ready; }
         const version = generation;
         await ready;
         if (request !== openId || !current(version) || selected || !catalog.size) return;
@@ -16398,16 +16934,21 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       catch (error) { status.textContent = errorMessage(error); return; }
       if (!entry) return;
       const version = ++generation;
+      if (!selected) shelfScroll = shelf.scrollTop;
       translating = false; loading = true; shelf.open = false;
       mode = 'original'; translation = null; paper = null; selected = entry;
+      if (editionKey(entry)) {
+        try { paper = parsePaper(entry, {paperId:entry.paperId || recordKey(entry)}); } catch { /* Read the pinned edition below. */ }
+      }
       coverage.textContent = ''; status.textContent = 'Loading paper…'; update(); article.scrollTop = 0;
+      if (root.isConnected) back.focus({preventScroll:true});
       try {
-        const loaded = await sources.load(entry, () => current(version));
-        await show(loaded, version);
+        const loaded = loadedBooks.get(entry) || await sources.load(entry, () => current(version));
+        show(loaded, version, entry, true);
       } catch (err) {
         if (current(version)) {
           // Metadata remains readable when a pinned edition or its text layer is unavailable.
-          try { await show(entry, version); } catch { /* Parsing failure is reported below. */ }
+          try { show(entry, version, entry); } catch { /* Parsing failure is reported below. */ }
           if (current(version)) status.textContent = errorMessage(err);
         }
       } finally { if (current(version)) { loading = false; update(); } }
@@ -16415,59 +16956,61 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     async function acquire() {
       if (!live() || loading || !selected?.pdf_available) return;
       const version = ++generation;
+      const entry = catalog.get(recordKey(selected));
       loading = true; translating = false;
       status.textContent = 'Waiting for PDF approval and text extraction…'; update();
       try {
         const full = await sources.acquire(selected, () => current(version));
-        await show(full, version);
+        show(full, version, entry, true);
       } catch (err) { if (current(version)) status.textContent = errorMessage(err); }
       finally { if (current(version)) { loading = false; update(); } }
     }
-    async function translate() {
-      if (!live() || !paper || translation || translating || loading) return;
+    async function translate(targetMode = 'side-by-side') {
+      if (!live() || !paper || translation || loading) return;
+      requestedMode = targetMode;
+      if (translating) return;
       const version = generation;
       translating = true; status.textContent = 'Checking ChatGPT sign-in…'; update();
       try {
-        const output = await engine.translate(paper, 'ko', {...selectedModel, isCurrent:() => current(version),
+        const entry = catalog.get(recordKey(selected));
+        const edition = entry && loadedBooks.get(entry) === selected ? editionKey(entry) : undefined;
+        const output = await engine.translate(paper, 'ko', {...selectedModel, edition, isCurrent:() => current(version),
           onProgress:({completed, total}) => {
             if (current(version)) status.textContent = 'Translating sections · ' + completed + ' / ' + total;
           }});
         if (current(version)) {
           translation = output;
-          if (mode === 'original') mode = 'side-by-side';
+          if (entry) coverCache.delete(entry);
+          mode = requestedMode;
           status.textContent = 'Korean translation ready.';
         }
       } catch (err) { if (current(version)) status.textContent = errorMessage(err); }
       finally { if (current(version)) { translating = false; update(); } }
     }
     function dispose() { disposed = true; closePdf(); root.remove(); if (activeReader === api) activeReader = null; }
-    const api = {root, scope, open, discover, search, refresh, translate, acquire, setMode, dispose};
+    const api = {root, scope, open, discover, discoverEdition, search, refresh, translate, acquire, setMode, dispose};
     activeReader = api;
+    if (pendingScope?.projectId === scope.projectId && pendingScope?.sessionId === scope.sessionId) {
+      pendingPapers.forEach(add);
+      pendingEditions.forEach(discoverEdition);
+    }
+    pendingPapers.clear(); pendingEditions.clear(); pendingScope = null;
     paintList(); update();
+    queueMicrotask(() => {
+      if (!live() || refreshed || searchId) return;
+      if (options.paper) void open(options.paper);
+      else void refresh();
+    });
     return api;
   }
 
   let drawerReader, observedHost, observer, listening = false;
   function discardOldScope() {
     const scope = currentScope();
-    if (activeReader && activeReader === drawerReader &&
-        (scope.projectId !== drawerReader.scope.projectId || scope.sessionId !== drawerReader.scope.sessionId)) {
-      drawerReader.dispose(); drawerReader = null;
+    if (activeReader && (activeReader === drawerReader || activeReader.root.parentElement?.id === 'sv-reader') &&
+        (scope.projectId !== activeReader.scope.projectId || scope.sessionId !== activeReader.scope.sessionId)) {
+      activeReader.dispose(); drawerReader = null;
     }
-  }
-  function readerForEvent(openDrawer) {
-    discardOldScope();
-    if (activeReader && activeReader !== drawerReader) return activeReader;
-    if (!drawerReader || activeReader !== drawerReader) {
-      drawerReader = mount(node('div'), {followScope:true});
-    }
-    if (openDrawer) {
-      const workbench = window.AthenaSideView;
-      if (workbench) workbench.open('canvas');
-      const stage = document.querySelector('#sv-artifact') || document.querySelector('#sv-canvas');
-      if (stage && drawerReader.root.parentNode !== stage) stage.replaceChildren(drawerReader.root);
-    }
-    return drawerReader;
   }
   function eventScope(detail) {
     discardOldScope();
@@ -16477,17 +17020,55 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (!detail || !eventScope(detail)) return;
     const record = detail.paper ?? (detail.title || hasText(detail) ? detail : detail.paperId ? {paperId: detail.paperId} : null);
     if (!eventScope(record)) return;
-    const reader = readerForEvent(true);
-    return reader.open(record);
+    const workbench = window.AthenaSideView;
+    if (workbench && (document.querySelector('#sv-reader') || workbench.setTab)) workbench.open('paper');
+    else if (!activeReader || activeReader === drawerReader) workbench?.open('canvas');
+    if (!activeReader) {
+      const paperHost = document.querySelector('#sv-reader');
+      const host = paperHost || document.querySelector('#sv-artifact') || document.querySelector('#sv-canvas') || node('div');
+      drawerReader = mount(host, {followScope:true, legacyCanvas:!paperHost});
+    }
+    return activeReader.open(record);
   }
   window.addEventListener('athena:open-paper-reader', event => { void openReader(event.detail); }, true);
+  function queueDiscovery(value, edition = false) {
+    if (!value || !eventScope(value)) return;
+    if (activeReader) {
+      if (edition) void activeReader.discoverEdition(value);
+      else activeReader.discover(value);
+      return;
+    }
+    const scope = currentScope();
+    if (pendingScope?.projectId !== scope.projectId || pendingScope?.sessionId !== scope.sessionId) { pendingPapers.clear(); pendingEditions.clear(); }
+    pendingScope = scope;
+    if (edition) pendingEditions.set(JSON.stringify([value.name, value.version, value.sha256]), value);
+    else pendingPapers.set(recordKey(value), value);
+  }
   window.addEventListener('athena:paper-discovered', event => {
     const d = event.detail;
     if (!d || !eventScope(d)) return;
-    const reader = readerForEvent(false);
     const papers = d.papers || [d.paper ?? d];
-    if (Array.isArray(papers)) papers.forEach(reader.discover);
+    if (Array.isArray(papers)) papers.forEach(paper => queueDiscovery(paper));
   }, true);
+  function researchReceipt(detail) {
+    const envelope = detail?.event || detail;
+    const event = envelope?.kind === 'research.event' ? envelope.payload : envelope;
+    if (!event || ![detail, envelope, event, event.payload].every(eventScope)) return;
+    const pin = event.artifact || event.payload?.receipt || event.receipt;
+    if (!pin || !eventScope(pin) || pin.verificationState === 'rejected') return;
+    const scope = activeReader?.scope || currentScope();
+    const project = pin.project || event.projectId || detail.projectId || envelope.project_id;
+    if (!project || project !== scope.projectId) return;
+    const edition = {...pin, project};
+    if (/^(?:discovery-|literature-page-).+\.json$/.test(pin.name)) queueDiscovery(edition, true);
+    else if (pin.surface === 'paper_reader' && /\.(?:pdf|n?xml|jats)$/i.test(pin.name) &&
+        Number.isSafeInteger(pin.version) && pin.version > 0 && /^[0-9a-f]{64}$/.test(pin.sha256)) {
+      const metadata = event.payload?.paper;
+      queueDiscovery({...metadata, id: firstPaperText(metadata?.id, pin.name), title:firstPaperText(metadata?.title, pin.name),
+        edition});
+    }
+  }
+  window.addEventListener('athena:research-event', event => researchReceipt(event.detail), true);
 
   function attach() {
     const browser = document.querySelector('#sv-browser');
@@ -16504,9 +17085,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const events = window.__TAURI__?.event;
     if (!listening && events?.listen) {
       listening = true;
-      Promise.resolve(events.listen('athena-native-study', ({payload}) => {
+      Promise.all([events.listen('athena-native-study', ({payload}) => {
         if (activeReader && sameScope(payload, activeReader.scope)) void activeReader.refresh();
-      })).catch(() => { listening = false; });
+      }), events.listen('athena-native-event', ({payload}) => {
+        if (payload?.event?.kind === 'research.event') researchReceipt(payload);
+      })]).catch(() => { listening = false; });
     }
   }
   window.AthenaPaperReader = Object.freeze({mount, open:openReader, parsePaper, createPaperTranslator});
@@ -16841,6 +17424,963 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   }
 
   window.AthenaComputerUse = Object.freeze({status, resolveRoute, mountControls});
+})();
+
+;
+// Mount a dedicated slot in #sv-browser after the workbench mounts. Forward address opens
+// to the returned navigate(url), and call sync() when a workspace host allowlist changes.
+(() => {
+  'use strict';
+
+  let mounted, nextNavigation = 0, nativeQueue = Promise.resolve();
+  const invoke = (command, args = {}) => {
+    const core = window.__TAURI__?.core;
+    if (!core?.invoke) throw Error('Open Athena desktop to use the browser.');
+    return core.invoke(command, args);
+  };
+  const message = error => error?.message || String(error);
+
+  function address(raw, hosts) {
+    if (typeof raw !== 'string' || raw.length > 8192 || /[\s\\\u0000-\u001f\u007f]/u.test(raw)) return null;
+    const authority = /^https?:\/\/([^/?#]+)/i.exec(raw)?.[1];
+    if (!authority || authority.includes('@')) return null;
+    try {
+      const url = new URL(raw), host = url.hostname;
+      if (!host || url.href.length > 8192 || url.port === '0' || authority.endsWith(':') ||
+          ['ipc.localhost', 'tauri.localhost', 'asset.localhost'].includes(host.replace(/\.+$/, ''))) return null;
+      if (url.protocol === 'http:' && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(authority)) return null;
+      if (hosts != null && !hosts.includes(host)) return null;
+      return url.href;
+    } catch { return null; }
+  }
+
+  function element(tag, text, cls) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function select(name, entries) {
+    const field = element('select');
+    field.setAttribute('aria-label', name);
+    for (const [value, text] of entries) field.add(new Option(text, value));
+    return field;
+  }
+  function button(text) {
+    const node = element('button', text);
+    node.type = 'button';
+    return node;
+  }
+
+  function mount(host, options = {}) {
+    if (mounted?.host === host) return mounted;
+    const panel = host?.closest('#sv-browser'), drawer = panel?.closest('#athena-side-view');
+    if (!drawer) throw Error('Mount the embedded browser in the Side View Browser tab.');
+    mounted?.dispose();
+
+    const app = drawer.closest('#athena-codex');
+    const root = element('section');
+    root.setAttribute('aria-label', 'Embedded browser');
+    Object.assign(root.style, {display:'flex', flexDirection:'column', gap:'8px', height:'100%', minWidth:'0'});
+    const previousHeight = host.style.height;
+    host.style.height = '100%';
+    const mode = select('Browser mode', [
+      ['interactive', 'Interactive WebView'], ['ai', 'BrowserSkill (AI)'], ['cua', 'CUA Fallback']
+    ]);
+    const toolbar = element('div', null, 'sv-tools'), extract = button('Extract Paper → Paper Shelf');
+    toolbar.append(mode, extract);
+    const form = element('form', null, 'sv-row'), urlInput = element('input'), go = button('Open');
+    urlInput.setAttribute('aria-label', 'URL');
+    urlInput.placeholder = 'https://…';
+    urlInput.inputMode = 'url';
+    urlInput.spellcheck = false;
+    urlInput.autocomplete = 'off';
+    go.type = 'submit';
+    go.className = 'sv-primary';
+    form.append(urlInput, go);
+    const ai = element('div'), action = select('Action', [
+      ['navigate','Navigate'], ['screenshot','Screenshot'], ['click','Click'], ['type','Type']
+    ]);
+    const fields = element('div', null, 'sv-row'), selector = element('input'), textInput = element('input');
+    for (const [input, name, limit] of [[selector, 'CSS selector', 512], [textInput, 'Text to enter', 4096]]) {
+      input.setAttribute('aria-label', name);
+      input.placeholder = name;
+      input.maxLength = limit;
+      fields.append(input);
+    }
+    const aiTools = element('div', null, 'sv-tools'), run = button('Run action'), stream = button('Start live screenshots');
+    aiTools.append(action, run, stream);
+    ai.append(element('p', 'Each action opens a fresh Chromium page.', 'sv-note'), aiTools, fields);
+    const status = element('p', '', 'sv-note'), viewport = element('div'), cua = element('div');
+    status.setAttribute('role', 'status');
+    viewport.dataset.browserViewport = '';
+    Object.assign(viewport.style, {flex:'1 0 9rem', minWidth:'0', overflow:'auto', background:'var(--sv-soft)'});
+    root.append(toolbar, form, ai, status, viewport, cua);
+    host.append(root);
+
+    const events = new AbortController(), listen = (target, type, handler, capture = false) =>
+      target.addEventListener(type, handler, {signal:events.signal, capture});
+    const allowed = () => options.getAllowedHosts?.() ?? null;
+    function scope() {
+      const state = window.AthenaApp?.getState?.() || {}, ws = state.workspace || state;
+      const id = key => Object.hasOwn(ws, key) ? ws[key] : app?.dataset[key];
+      return {projectId:id('projectId') || null, sessionId:id('sessionId') || null};
+    }
+    const scopeId = () => { const s = scope(); return JSON.stringify([s.projectId, s.sessionId]); };
+    const policyKey = () => JSON.stringify(allowed());
+    let disposed = false, pageHidden = false, lastScope = scopeId(), lastPolicy = policyKey();
+    let pageUrl = '', navigationId = 0, lastSequence = 0;
+    let applied = null, scheduled = false, opening = false, earlyHide;
+    let generation = 0, pending = false, streaming = false, timer, unlisten, wasVisible = false;
+    const visible = () => !disposed && root.isConnected && !document.hidden && !pageHidden &&
+      drawer.dataset.open === 'true' && !drawer.inert && drawer.getAttribute('aria-hidden') !== 'true' && !panel.hidden;
+    const interactive = () => mode.value === 'interactive' && visible();
+    function bounds() {
+      const rect = viewport.getBoundingClientRect(), clip = panel.getBoundingClientRect();
+      const x = Math.max(0, rect.left, clip.left), y = Math.max(0, rect.top, clip.top);
+      const width = Math.min(innerWidth, rect.right, clip.right) - x, height = Math.min(innerHeight, rect.bottom, clip.bottom) - y;
+      return [x,y,width,height].every(Number.isFinite) && width >= 1 && height >= 1 ? {x,y,width,height} : null;
+    }
+
+    // Coalesce splitter updates and serialize commands across close, reopen, and remount.
+    function syncDock() {
+      if (opening && (!interactive() || !pageUrl) && !earlyHide) {
+        earlyHide = invoke('embedded_browser_hide').catch(() => {}); // Reconcile again once open finishes.
+      }
+      if (scheduled) return;
+      scheduled = true;
+      nativeQueue = nativeQueue.then(async () => {
+        scheduled = false;
+        if (earlyHide) {
+          await earlyHide;
+          earlyHide = null;
+          await invoke('embedded_browser_hide');
+          applied = null;
+        }
+        const sliding = drawer.getAnimations().some(animation => animation.transitionProperty === 'transform');
+        const box = interactive() && pageUrl && !sliding && bounds();
+        if (!box) {
+          if (applied) { await invoke('embedded_browser_hide'); applied = null; }
+          return;
+        }
+        const next = {navigationId, box, scope:lastScope, policy:lastPolicy};
+        if (!applied || applied.scope !== next.scope || applied.policy !== next.policy) {
+          next.navigationId = navigationId = ++nextNavigation;
+          lastSequence = 0;
+          opening = true;
+          try {
+            await invoke('embedded_browser_open', {url:pageUrl, bounds:box, scopeId:lastScope, navigationId, allowedHosts:allowed()});
+          } finally { opening = false; }
+        } else {
+          if (applied.navigationId !== navigationId) await invoke('embedded_browser_navigate', {url:pageUrl, navigationId});
+          if (Object.keys(box).some(key => box[key] !== applied.box[key])) await invoke('embedded_browser_resize', {bounds:box});
+        }
+        applied = next;
+      }).catch(error => { if (!disposed) status.textContent = message(error); });
+    }
+
+    function controls() {
+      const automation = mode.value === 'ai', fallback = mode.value === 'cua';
+      const desktop = typeof window.__TAURI__?.core?.invoke === 'function';
+      ai.hidden = !automation; cua.hidden = !fallback;
+      form.hidden = extract.hidden = viewport.hidden = fallback;
+      go.disabled = !desktop || pending || streaming;
+      extract.disabled = run.disabled = !desktop || pending || streaming;
+      stream.disabled = !desktop || (pending && !streaming);
+      selector.hidden = !['click','type'].includes(action.value);
+      textInput.hidden = action.value !== 'type';
+      fields.hidden = selector.hidden;
+      stream.textContent = streaming ? 'Stop live screenshots' : 'Start live screenshots';
+      stream.setAttribute('aria-pressed', String(streaming));
+    }
+
+    function invalidate() {
+      generation++;
+      pending = streaming = false;
+      clearTimeout(timer);
+      controls();
+    }
+    let cuaGeneration = -1;
+    async function connectCUA() {
+      const version = generation;
+      if (cuaGeneration === version) return;
+      cuaGeneration = version;
+      try {
+        const driver = window.AthenaComputerUse;
+        if (!driver?.mountControls) throw Error('Computer Use controls are unavailable.');
+        let route;
+        if (options.toolName) {
+          route = await driver.resolveRoute(options.toolName, options.installedPlugins || []);
+          if (generation !== version || !visible()) return;
+          if (route?.mode !== 'computer_use') {
+            status.textContent = route?.reason || 'Use the installed engineering plugin.';
+            return;
+          }
+        }
+        const card = driver.mountControls(cua);
+        const target = card?.querySelector?.('select[name="app"]');
+        if (route?.target_app && target) {
+          const primary = Array.from(target.options).some(item => item.value === route.target_app);
+          target.value = primary ? route.target_app : 'custom';
+          target.dispatchEvent(new Event('change'));
+          if (!primary) status.textContent = 'Select ' + route.target_app + ' under Custom approved app.';
+        }
+      } catch (error) { if (generation === version) status.textContent = message(error); }
+    }
+
+    function sync() {
+      const currentScope = scopeId(), policy = policyKey(), showing = visible();
+      if (lastScope !== currentScope || lastPolicy !== policy) {
+        lastScope = currentScope; lastPolicy = policy;
+        invalidate();
+        pageUrl = urlInput.value = selector.value = textInput.value = status.textContent = '';
+        viewport.replaceChildren(); cua.replaceChildren();
+      } else if (wasVisible && !showing) {
+        invalidate();
+        cua.replaceChildren();
+      }
+      wasVisible = showing;
+      if (showing && mode.value === 'cua') void connectCUA();
+      syncDock();
+    }
+    function fieldAddress(raw) {
+      const url = address(raw, allowed());
+      if (!url) status.textContent = 'Enter an HTTPS address or an allowed local HTTP address.';
+      return url;
+    }
+    function navigate(raw) {
+      sync();
+      if (!visible() || mode.value === 'cua') return;
+      const url = fieldAddress(raw);
+      if (!url) return;
+      urlInput.value = url;
+      if (mode.value === 'ai') return execute('navigate');
+      pageUrl = url;
+      navigationId = ++nextNavigation;
+      lastSequence = 0;
+      status.textContent = 'Opening page…';
+      syncDock();
+    }
+
+    async function execute(kind) {
+      const url = fieldAddress(urlInput.value);
+      if (!url || pending || !visible() || mode.value === 'cua') return false;
+      const request = {action:kind, url}, hosts = allowed();
+      if (hosts != null) request.allowedHosts = hosts;
+      if (kind === 'click' || kind === 'type') {
+        request.selector = selector.value.trim();
+        if (!request.selector) { status.textContent = 'Enter a CSS selector.'; selector.focus(); return false; }
+        if (kind === 'type') request.text = textInput.value;
+      }
+      const version = generation, project = scope(), key = lastScope, policy = lastPolicy;
+      const current = () => generation === version && key === scopeId() && policy === policyKey() && visible();
+      pending = true; controls();
+      status.textContent = kind === 'extract_paper' ? 'Extracting paper…' : 'Capturing in Chromium…';
+      try {
+        const result = await invoke('browser_use_execute_action', {request});
+        if (!current()) return false;
+        if (result?.ok !== true) throw Error(result?.error || result?.blocked || 'Browser action failed.');
+        const finalUrl = address(result.url, allowed());
+        if (!finalUrl) throw Error('Chromium returned a blocked address.');
+        if (kind === 'extract_paper') {
+          if (!result.paper || !address(result.paper.url, allowed())) throw Error('No paper was extracted.');
+          if (!window.AthenaPaperReader || !window.AthenaSideView) throw Error('The Paper Shelf is unavailable.');
+          window.AthenaSideView.open('paper');
+          window.dispatchEvent(new CustomEvent('athena:paper-discovered',
+            {detail:{...project, paper:{...result.paperMeta, ...result.paper}}}));
+        } else {
+          const png = result.screenshotBase64;
+          if (typeof png !== 'string' || png.length > 4 * 1024 * 1024 || !png.startsWith('iVBORw0KGgo') ||
+              png.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(png)) throw Error('Chromium returned an invalid PNG.');
+          const image = element('img');
+          image.alt = 'Chromium screenshot of ' + (result.title || finalUrl);
+          image.style.width = '100%';
+          image.src = 'data:image/png;base64,' + png;
+          viewport.replaceChildren(element('strong', result.title || finalUrl), image, element('p', result.textExcerpt));
+          pageUrl = finalUrl;
+          if (urlInput.value === url || address(urlInput.value, allowed()) === url) urlInput.value = finalUrl;
+        }
+        status.textContent = kind === 'extract_paper' ? 'Added to the Paper Shelf.' : 'Captured in Chromium.';
+        return true;
+      } catch (error) { if (current()) status.textContent = message(error); return false; }
+      finally { if (generation === version) { pending = false; controls(); } }
+    }
+
+    async function captureLoop(version) {
+      const success = await execute('screenshot');
+      if (generation !== version) return;
+      if (success && streaming && visible()) timer = setTimeout(() => captureLoop(version), 2000);
+      else { streaming = false; controls(); }
+    }
+
+    listen(form, 'submit', e => { e.preventDefault(); if (e.isTrusted) navigate(urlInput.value); });
+    listen(mode, 'change', () => {
+      invalidate();
+      status.textContent = '';
+      viewport.replaceChildren(); cua.replaceChildren();
+      sync();
+    });
+    listen(action, 'change', controls);
+    listen(run, 'click', e => { if (e.isTrusted) void execute(action.value); });
+    listen(extract, 'click', e => { if (e.isTrusted) void execute('extract_paper'); });
+    listen(stream, 'click', e => {
+      if (!e.isTrusted) return;
+      if (streaming) { invalidate(); return; }
+      if (!fieldAddress(urlInput.value)) return;
+      streaming = true; controls(); void captureLoop(generation);
+    });
+    listen(urlInput, 'input', () => { if (streaming || pending) invalidate(); });
+    const resize = new ResizeObserver(sync);
+    for (const node of [viewport, panel, drawer]) resize.observe(node);
+    const observer = new MutationObserver(sync);
+    observer.observe(panel, {attributes:true, attributeFilter:['hidden']});
+    observer.observe(drawer, {attributes:true, attributeFilter:['data-open','aria-hidden','inert','style']});
+    if (app) observer.observe(app, {attributes:true, attributeFilter:['data-project-id','data-session-id']});
+    listen(window, 'scroll', sync, true);
+    listen(window, 'resize', sync);
+    listen(drawer, 'transitionrun', sync);
+    listen(drawer, 'transitionend', sync);
+    listen(drawer, 'transitioncancel', sync);
+    listen(document, 'visibilitychange', sync);
+    listen(window, 'pagehide', () => { pageHidden = true; sync(); });
+    listen(window, 'pageshow', () => { pageHidden = false; sync(); });
+    const bus = window.__TAURI__?.event;
+    if (bus?.listen) Promise.resolve(bus.listen('athena-embedded-browser-location', ({payload}) => {
+      const url = address(payload?.url, allowed());
+      if (!interactive() || !pageUrl || !url || payload.scopeId !== scopeId() ||
+          payload.navigationId !== navigationId || !Number.isSafeInteger(payload.sequence) || payload.sequence <= lastSequence) return;
+      lastSequence = payload.sequence;
+      if (urlInput.value === pageUrl || document.activeElement !== urlInput) urlInput.value = url;
+      pageUrl = url;
+      status.textContent = '';
+    }, {target:{kind:'Webview', label:'native'}})).then(off => { if (disposed) off?.(); else unlisten = off; }).catch(error => {
+      if (!disposed) status.textContent = message(error);
+    });
+
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      invalidate(); syncDock();
+      events.abort(); resize.disconnect(); observer.disconnect(); unlisten?.();
+      root.remove(); host.style.height = previousHeight;
+      mounted = null;
+    }
+    controls();
+    if (!window.__TAURI__?.core?.invoke) status.textContent = 'Open Athena desktop to use the browser.';
+    mounted = Object.freeze({host, navigate, sync, dispose});
+    sync();
+    return mounted;
+  }
+  window.AthenaEmbeddedBrowser = Object.freeze({mount});
+  function autoMountNative() {
+    if (mounted) return;
+    const shell = document.getElementById('athena-codex');
+    if (!shell?.hasAttribute('data-native-desktop')) return;
+    const slot = document.querySelector('#athena-side-view #sv-browser');
+    if (slot) mount(slot);
+  }
+  window.addEventListener('athena:ready', autoMountNative);
+  window.addEventListener('athena:open-side-view', () => queueMicrotask(autoMountNative), true);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => queueMicrotask(autoMountNative), {once:true});
+  else queueMicrotask(autoMountNative);
+})();
+
+;
+// Local interactive shell. PTY bytes and agent records are independent input streams.
+(() => {
+  'use strict';
+  const node = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  const palette = ['#1e2026','#cd3131','#0dbc79','#e5b64c','#477bd1','#bc62c4','#11a8cd','#e5e5e5',
+    '#737780','#f14c4c','#37d88b','#f5df80','#76a8ff','#de8ae1','#47d5e9','#ffffff'];
+  function color(i) {
+    if (!Number.isInteger(i) || i < 0 || i > 255) return '';
+    if (i < 16) return palette[i];
+    if (i >= 232) { const n = 8 + (i - 232) * 10; return `rgb(${n},${n},${n})`; }
+    const cube = [0,95,135,175,215,255], n = i - 16;
+    return `rgb(${cube[Math.floor(n / 36)]},${cube[Math.floor(n / 6) % 6]},${cube[n % 6]})`;
+  }
+
+  // Rows keep their DOM nodes so typing at a prompt only repaints the changed line.
+  class Screen {
+    constructor(cols, rows) {
+      this.cols = cols;
+      this.rows = rows;
+      this.reset();
+    }
+    reset() {
+      this.lines = [];
+      this.x = this.y = this.base = 0;
+      this.style = {};
+      this.mode = this.sequence = '';
+      this.saved = null;
+      this.alternate = null;
+      this.bracketPaste = this.appCursor = false;
+      this.cursor = true;
+      this.line();
+    }
+    line() {
+      while (this.lines.length <= this.base + this.y) this.lines.push({cells: [], dirty: true});
+      return this.lines[this.base + this.y];
+    }
+    resize(cols, rows) {
+      const bottom = this.base + this.y;
+      this.base = Math.max(0, bottom - rows + 1, Math.min(this.base, this.lines.length - rows));
+      this.y = bottom - this.base;
+      if (cols !== this.cols) this.x = Math.min(this.x, cols - 1);
+      this.cols = cols;
+      this.rows = rows;
+    }
+    down() {
+      if (this.y < this.rows - 1) this.y++;
+      else if (++this.base > 1500) {
+        this.lines.splice(0, 250);
+        this.base -= 250;
+      }
+      this.line();
+    }
+    move(x, y) {
+      this.x = Math.max(0, Math.min(this.cols - 1, x));
+      this.y = Math.max(0, Math.min(this.rows - 1, y));
+    }
+    put(ch) {
+      const code = ch.codePointAt(0);
+      const width = /\p{Mark}/u.test(ch) || code === 0x200d ? 0 :
+        ((code >= 0x1100 && code <= 0x115f) || (code >= 0x2e80 && code <= 0xa4cf) ||
+        (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff) ||
+        (code >= 0xff01 && code <= 0xff60) || (code >= 0x1f300 && code <= 0x1faff) ||
+        (code >= 0x20000 && code <= 0x3fffd) ? 2 : 1);
+      if (width && this.x + width > this.cols) { this.x = 0; this.down(); }
+      const row = this.line(), cells = row.cells;
+      row.dirty = true;
+      if (!width) {
+        const prev = cells[this.x - 1]?.ch === '' ? cells[this.x - 2] : cells[this.x - 1];
+        if (prev) prev.ch += ch;
+        return;
+      }
+      if (cells[this.x]?.ch === '' && this.x > 0) delete cells[this.x - 1];
+      if (cells[this.x + width]?.ch === '') delete cells[this.x + width];
+      cells[this.x++] = {ch, style: this.style};
+      if (width === 2) cells[this.x++] = {ch:'', style:this.style};
+    }
+    sgr(args) {
+      let s = {...this.style};
+      for (let i = 0; i < args.length; i++) {
+        const n = args[i];
+        if (n === 0) s = {};
+        else if (n === 1) s.bold = true;
+        else if (n === 2) s.dim = true;
+        else if (n === 4) s.underline = true;
+        else if (n === 7) s.inverse = true;
+        else if (n === 22) s.bold = s.dim = false;
+        else if (n === 24) s.underline = false;
+        else if (n === 27) s.inverse = false;
+        else if (n === 39) delete s.fg;
+        else if (n === 49) delete s.bg;
+        else if (n >= 30 && n <= 37) s.fg = color(n - 30);
+        else if (n >= 40 && n <= 47) s.bg = color(n - 40);
+        else if (n >= 90 && n <= 97) s.fg = color(n - 82);
+        else if (n >= 100 && n <= 107) s.bg = color(n - 92);
+        else if (n === 38 || n === 48) {
+          const key = n === 38 ? 'fg' : 'bg', format = args[++i];
+          if (format === 5) s[key] = color(args[++i]);
+          if (format === 2) {
+            const rgb = args.slice(i + 1, i + 4);
+            if (rgb.length === 3 && rgb.every(n => n >= 0 && n <= 255)) s[key] = 'rgb(' + rgb.join(',') + ')';
+            i += 3;
+          }
+        }
+      }
+      this.style = s;
+    }
+    csi(op, raw) {
+      const params = raw.replace(/^\?/, '').split(';').map(n => Number(n) || 0);
+      const first = params[0], n = first || 1;
+      if (raw.startsWith('?')) {
+        if (op !== 'h' && op !== 'l') return;
+        const on = op === 'h';
+        for (const p of params) {
+          if (p === 1) this.appCursor = on;
+          if (p === 25) this.cursor = on;
+          if (p === 2004) this.bracketPaste = on;
+          if (p === 1049 && on && !this.alternate) {
+            this.alternate = {lines:this.lines, x:this.x, y:this.y, base:this.base, style:this.style, saved:this.saved};
+            this.lines = []; this.base = this.x = this.y = 0; this.style = {}; this.saved = null;
+          } else if (p === 1049 && !on && this.alternate) {
+            Object.assign(this, this.alternate); this.alternate = null;
+            this.resize(this.cols, this.rows);
+          }
+        }
+        return;
+      }
+      if (op === 'm') return this.sgr(params);
+      const row = this.line(), cells = row.cells;
+      switch (op) {
+        case 'A': this.move(this.x, this.y - n); break;
+        case 'B': this.move(this.x, this.y + n); break;
+        case 'C': this.move(this.x + n, this.y); break;
+        case 'D': this.move(this.x - n, this.y); break;
+        case 'E': this.move(0, this.y + n); break;
+        case 'F': this.move(0, this.y - n); break;
+        case 'G': this.move(n - 1, this.y); break;
+        case 'd': this.move(this.x, n - 1); break;
+        case 'f': case 'H': this.move((params[1] || 1) - 1, n - 1); break;
+        case 's': this.saved = [this.x, this.y]; break;
+        case 'u': if (this.saved) this.move(...this.saved); break;
+        case 'J':
+          if (first === 3) { this.lines.splice(0, this.base); this.base = 0; break; }
+          if (first === 0 || first === 2) this.lines.splice(this.base + this.y + 1);
+          if (first === 1 || first === 2) {
+            for (let i = this.base; i < this.base + this.y; i++) this.lines[i] = {cells: [], dirty:true};
+          }
+          // ED includes the corresponding part of the cursor line.
+        case 'K':
+          if (first === 0) cells.splice(this.x);
+          if (first === 1) cells.fill(undefined, 0, this.x + 1);
+          if (first === 2) cells.length = 0;
+          row.dirty = true; break;
+        case 'P': cells.splice(this.x, n); row.dirty = true; break;
+        case '@': cells.splice(this.x, 0, ...Array(Math.min(n, this.cols)).fill(undefined)); cells.length = Math.min(cells.length, this.cols); row.dirty = true; break;
+        case 'X': cells.fill(undefined, this.x, this.x + n); row.dirty = true; break;
+      }
+    }
+    feed(data) {
+      this.line().dirty = true;
+      for (const ch of data) {
+        if (this.mode === 'string' || this.mode === 'string-esc') {
+          if (ch === '\x07' || (this.mode === 'string-esc' && ch === '\\')) this.mode = '';
+          else this.mode = ch === '\x1b' ? 'string-esc' : 'string';
+        } else if (ch === '\x1b') this.mode = 'escape';
+        else if (this.mode === 'escape') {
+          this.mode = '';
+          if (ch === '[') { this.mode = 'csi'; this.sequence = ''; }
+          else if (']PX^_'.includes(ch)) this.mode = 'string';
+          else if ('()*+#%'.includes(ch)) this.mode = 'charset';
+          else if (ch === '7') this.saved = [this.x, this.y];
+          else if (ch === '8' && this.saved) this.move(...this.saved);
+          else if (ch === 'c') this.reset();
+          else if (ch === 'D') this.down();
+          else if (ch === 'M') this.move(this.x, this.y - 1);
+        } else if (this.mode === 'csi') {
+          if (ch >= '@' && ch <= '~') { this.csi(ch, this.sequence); this.mode = ''; }
+          else if (this.sequence.length < 128) this.sequence += ch;
+          else this.mode = 'discard-csi';
+        } else if (this.mode === 'discard-csi') {
+          if (ch >= '@' && ch <= '~') this.mode = '';
+        } else if (this.mode === 'charset') this.mode = '';
+        else if (ch === '\r') this.x = 0;
+        else if (ch === '\n' || ch === '\v' || ch === '\f') this.down();
+        else if (ch === '\b') this.x = Math.max(0, this.x - 1);
+        else if (ch === '\t') this.x = Math.min(this.cols - 1, (Math.floor(this.x / 8) + 1) * 8);
+        else if (ch >= ' ' && !(ch >= '\x7f' && ch <= '\x9f')) this.put(ch);
+      }
+      this.line().dirty = true;
+    }
+    paint(host, live) {
+      const cursor = this.cursor && live ? this.base + this.y : -1;
+      this.lines.forEach((row, i) => {
+        if (!row.el) row.el = node('div', 'apt-line');
+        if (row.dirty || row.hadCursor || i === cursor) {
+          row.el.replaceChildren();
+          const pos = i === cursor ? Math.min(this.x, this.cols - 1) : -1;
+          let last, run, text = '', at = 0;
+          for (let j = 0; j < Math.max(row.cells.length, pos + 1); j++) {
+            const cell = row.cells[j], style = cell?.style;
+            if (!run || style !== last || j === pos || at === pos) {
+              if (run) run.textContent = text;
+              run = node('span'); text = ''; at = j; last = style;
+              if (style) {
+                const {fg, bg, bold, dim, underline, inverse} = style;
+                if (fg || inverse) run.style.color = inverse ? bg || 'var(--apt-bg)' : fg;
+                if (bg || inverse) run.style.backgroundColor = inverse ? fg || 'var(--apt-fg)' : bg;
+                if (bold) run.classList.add('apt-bold');
+                if (dim) run.classList.add('apt-dim');
+                if (underline) run.classList.add('apt-underline');
+              }
+              if (j === pos) run.classList.add('apt-cursor');
+              row.el.append(run);
+            }
+            text += cell?.ch ?? ' ';
+          }
+          if (run) run.textContent = text;
+          row.hadCursor = i === cursor;
+          row.dirty = false;
+        }
+        if (host.children[i] !== row.el) host.insertBefore(row.el, host.children[i] || null);
+      });
+      while (host.children.length > this.lines.length) host.lastChild.remove();
+    }
+  }
+
+  function keyBytes(e, screen) {
+    if (e.metaKey || e.isComposing || e.key === 'Process') return null;
+    if (e.ctrlKey && !e.altKey && e.key.length === 1) {
+      const n = e.key.toUpperCase().charCodeAt(0);
+      if (n >= 64 && n <= 95) return String.fromCharCode(n - 64);
+      if (e.key === ' ') return '\x00';
+    }
+    // Shift+Tab leaves the terminal by keyboard; Tab completes the shell token.
+    if (e.key === 'Tab' && e.shiftKey) return null;
+    const basic = {Enter:'\r', Backspace:'\x7f', Tab:'\t', Escape:'\x1b', Delete:'\x1b[3~',
+      PageUp:'\x1b[5~', PageDown:'\x1b[6~', Insert:'\x1b[2~'};
+    if (basic[e.key]) return basic[e.key];
+    const cursorKey = {ArrowUp:'A', ArrowDown:'B', ArrowRight:'C', ArrowLeft:'D', Home:'H', End:'F'}[e.key];
+    if (cursorKey) return '\x1b' + (screen.appCursor ? 'O' : '[') + cursorKey;
+    if (e.altKey && !e.ctrlKey && e.key.length === 1) return '\x1b' + e.key;
+    return null;
+  }
+
+  let mounted, awaitingPanel;
+  function mount(container, options = {}) {
+    if (!container?.append) throw new TypeError('A terminal container is required.');
+    if (mounted?.container === container) return api;
+    mounted?.dispose();
+    awaitingPanel?.disconnect(); awaitingPanel = null;
+    const tauri = window.__TAURI__;
+    const invoke = options.invoke || tauri?.core?.invoke;
+    const listen = options.listen || tauri?.event?.listen;
+    const panel = container.closest('#athena-side-view #sv-terminal');
+    const drawer = panel?.closest('#athena-side-view');
+    const host = drawer?.closest('#athena-codex');
+    const terminal = node('div', 'apt');
+    const bar = node('div', 'apt-bar'), tabs = node('div', 'apt-tabs');
+    tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Shell sessions');
+    const actions = node('div', 'apt-actions');
+    const box = node('div', 'apt-box'), screen = node('div','apt-screen');
+    screen.setAttribute('role','log'); screen.setAttribute('aria-label','Shell output');
+    screen.setAttribute('aria-live','off');
+    const measure = node('span', 'apt-measure', 'M');
+    measure.setAttribute('aria-hidden','true');
+    const input = node('textarea','apt-input');
+    input.setAttribute('aria-label','Terminal input'); input.spellcheck = false;
+    input.setAttribute('autocapitalize','off'); input.setAttribute('autocomplete','off');
+    const status = node('div','apt-status');
+    status.setAttribute('role','status');
+    const agent = node('div', 'apt-agent');
+    agent.setAttribute('role','log'); agent.setAttribute('aria-label','Agent output');
+    bar.append(tabs, actions); box.append(screen, input, measure);
+    terminal.append(bar, box, status, agent); container.append(terminal);
+    container.classList.add('apt-host');
+    const legacyLog = panel?.querySelector('#sv-log');
+    if (legacyLog) legacyLog.setAttribute('aria-label','Agent command output');
+
+    const sessions = new Set(), byId = new Map(), early = new Map(), off = [];
+    const lastTab = new Map(), started = new Set(), toolRows = new Map();
+    let active, scope, currentProject, currentSession, cwd, scopeRevision = 0, ordinal = 0, disposed = false;
+    let frame, subscriptions, spawning = 0, cols = 80, rows = 24;
+    const visible = () => !panel || (!panel.hidden && drawer.dataset.open === 'true');
+    const canStart = !!(invoke && listen);
+    function button(text, title, action) {
+      const b = node('button','',text);
+      b.type = 'button'; b.title = title;
+      b.addEventListener('click', action); actions.append(b); return b;
+    }
+    const add = button('+ New','Open a shell', () => { void createTab().catch(() => {}); });
+    const clear = button('Clear','Clear terminal output', () => {
+      if (!active) return;
+      const view = active.screen;
+      view.lines = []; view.x = view.y = view.base = 0; view.line();
+      schedule();
+      input.focus();
+    });
+    const interrupt = button('Ctrl+C','Interrupt the foreground command', () => { write('\x03'); input.focus(); });
+    const close = button('×','Close terminal', () => { if (active) void closeSession(active).catch(() => {}); });
+    close.setAttribute('aria-label','Close terminal');
+    add.disabled = !canStart;
+    function controls() {
+      for (const s of sessions) {
+        const selected = s === active;
+        s.tab.hidden = s.scope !== scope;
+        s.tab.tabIndex = selected ? 0 : -1;
+        s.tab.setAttribute('aria-selected', String(selected));
+      }
+      clear.disabled = !active; close.disabled = !active;
+      interrupt.disabled = input.disabled = !active?.live;
+      status.textContent = active?.note || (active ? '' : canStart ? 'No open shells.' : 'Open Athena desktop to start a local shell.');
+      status.hidden = !status.textContent;
+      box.hidden = !active;
+    }
+    function select(s, focus) {
+      active = s; lastTab.set(scope, s);
+      screen.replaceChildren();
+      controls();
+      if (s) {
+        size();
+        s.screen.paint(screen, s.live);
+        screen.scrollTop = screen.scrollHeight;
+        if (focus && s.live) input.focus({preventScroll:true});
+      }
+    }
+    tabs.addEventListener('keydown', e => {
+      const all = [...sessions].filter(s => s.scope === scope), index = all.indexOf(active);
+      const step = {ArrowLeft:-1, ArrowRight:1}[e.key];
+      if (step && all.length) {
+        e.preventDefault();
+        const s = all[(index + step + all.length) % all.length];
+        select(s, false); s.tab.focus();
+      } else if (e.key === 'ArrowDown' && active?.live) { e.preventDefault(); input.focus(); }
+    });
+    function schedule() {
+      if (!frame && !disposed && visible()) frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!active || !visible()) return;
+        const bottom = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 24;
+        active.screen.paint(screen, active.live);
+        if (bottom) screen.scrollTop = screen.scrollHeight;
+      });
+    }
+    function enqueue(s, operation) {
+      // Serialize keystrokes, pastes and resizes even when IPC completion is delayed.
+      s.queue = s.queue.then(() => {
+        if (s.live && !s.closing && sessions.has(s)) return operation();
+      }).catch(error => { s.note = String(error); if (s === active) controls(); });
+    }
+    function sendSize(s, cols, rows) {
+      s.nativeCols = cols; s.nativeRows = rows;
+      enqueue(s, async () => {
+        try { await invoke('pty_resize', {sessionId:s.id, cols, rows}); }
+        catch (err) { s.nativeCols = s.nativeRows = null; throw err; }
+      });
+    }
+    function write(data) {
+      const s = active;
+      if (s?.live && data) enqueue(s, async () => {
+        // Keep IPC writes below the native message limit, including four-byte scalars.
+        for (let offset = 0; offset < data.length;) {
+          let end = Math.min(offset + 16384, data.length);
+          if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1])) end--;
+          if (!s.live || s.closing) break;
+          await invoke('pty_write', {sessionId:s.id, data:data.slice(offset, end)});
+          offset = end;
+        }
+      });
+    }
+    input.addEventListener('keydown', e => {
+      if (!active?.live) return;
+      const data = keyBytes(e, active.screen);
+      if (data != null) { e.preventDefault(); e.stopPropagation(); write(data); }
+    });
+    // The outer workbench closes on Escape during document capture. Editors need that key.
+    function shellEscape(e) {
+      if (e.target === input && e.key === 'Escape' && active?.live && !e.isComposing) {
+        e.preventDefault(); e.stopPropagation(); write('\x1b');
+      }
+    }
+    if (panel) window.addEventListener('keydown', shellEscape, true);
+    function flushInput() { if (input.value) { write(input.value); input.value = ''; } }
+    input.addEventListener('input', e => { if (!e.isComposing) flushInput(); });
+    input.addEventListener('compositionend', () => queueMicrotask(flushInput));
+    input.addEventListener('paste', e => {
+      if (!active?.live || !e.clipboardData) return;
+      e.preventDefault();
+      const paste = e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n');
+      write(active.screen.bracketPaste ? '\x1b[200~' + paste.replace(/\x1b/g,'') + '\x1b[201~' : paste.replace(/\n/g,'\r'));
+    });
+    box.addEventListener('click', () => {
+      if (active?.live && !window.getSelection()?.toString()) input.focus({preventScroll:true});
+    });
+    function size() {
+      const cell = measure.getBoundingClientRect();
+      if (!visible() || !cell.width || !cell.height || !screen.clientWidth || !screen.clientHeight) return;
+      cols = Math.max(2, Math.min(512, Math.floor(screen.clientWidth / cell.width)));
+      rows = Math.max(1, Math.min(256, Math.floor(screen.clientHeight / cell.height)));
+      if (!active) return;
+      if (active.screen.cols !== cols || active.screen.rows !== rows) {
+        active.screen.resize(cols, rows);
+        schedule();
+      }
+      if (active.live && (active.nativeCols !== cols || active.nativeRows !== rows)) sendSize(active, cols, rows);
+    }
+    const resize = new ResizeObserver(size); resize.observe(screen);
+
+    function deliver(type, payload) {
+      if (disposed || !payload?.sessionId) return;
+      const s = byId.get(payload.sessionId);
+      if (!s) {
+        // A prompt or exit can arrive between native spawn and its IPC response.
+        if (spawning) {
+          let buffer = early.get(payload.sessionId);
+          if (!buffer) early.set(payload.sessionId, buffer = new Screen(cols, rows));
+          if (type === 'output' && typeof payload.data === 'string') buffer.feed(payload.data);
+          if (type === 'exit') buffer.exitCode = payload.code;
+        }
+        return;
+      }
+      if (!s.live) return;
+      if (type === 'output' && typeof payload.data === 'string') s.screen.feed(payload.data);
+      if (type === 'exit') {
+        s.live = false; s.note = 'Shell exited (' + payload.code + ').';
+        if (s === active) controls();
+      }
+      if (s === active) schedule();
+    }
+    function subscribe() {
+      if (!subscriptions) subscriptions = (async () => {
+        const installed = [];
+        try {
+          for (const type of ['output','exit']) {
+            const stop = await listen('athena:pty-' + type, e => deliver(type, e.payload),
+              {target:{kind:'WebviewWindow', label:'native'}});
+            if (stop) installed.push(stop);
+          }
+          if (disposed) installed.forEach(fn => fn()); else off.push(...installed);
+        } catch (err) { installed.forEach(fn => fn()); subscriptions = null; throw err; }
+      })();
+      return subscriptions;
+    }
+    async function createTab(dir = cwd) {
+      if (!canStart || disposed) throw Error('Local PTY unavailable.');
+      const number = ++ordinal, tab = node('button','','Shell ' + number);
+      const revision = scopeRevision;
+      const staleCwd = () => dir == null && revision !== scopeRevision;
+      tab.type = 'button'; tab.setAttribute('role','tab');
+      const s = {scope, tab, screen:new Screen(cols, rows), note:'Starting shell…', queue:Promise.resolve(), live:false};
+      tabs.append(tab); sessions.add(s); started.add(scope);
+      tab.addEventListener('click', () => select(s, true));
+      select(s, false); spawning++;
+      try {
+        await subscribe();
+        if (disposed || !sessions.has(s)) return null;
+        if (staleCwd()) throw Error('The selected workspace changed during startup.');
+        const initial = {cols, rows};
+        const info = await invoke('pty_spawn', {cwd:dir ?? null, ...initial});
+        if (!info?.sessionId) throw Error('The host returned no PTY session ID.');
+        if (disposed || !sessions.has(s)) { await invoke('pty_kill', {sessionId:info.sessionId}); return null; }
+        if (staleCwd()) {
+          await invoke('pty_kill', {sessionId:info.sessionId});
+          throw Error('The selected workspace changed during startup.');
+        }
+        s.id = info.sessionId; s.live = true; s.note = ''; byId.set(s.id, s);
+        s.nativeCols = initial.cols; s.nativeRows = initial.rows;
+        s.tab.textContent = (info.shell?.split('/').pop() || 'shell') + ' ' + number;
+        s.tab.title = info.cwd || '';
+        const buffer = early.get(s.id);
+        if (buffer) {
+          s.screen = buffer; early.delete(s.id);
+          if (buffer.exitCode != null) deliver('exit', {sessionId:s.id, code:buffer.exitCode});
+        }
+        if (s === active) {
+          controls(); size(); schedule();
+          if (visible() && (!panel || panel.contains(document.activeElement) || document.activeElement?.id === 'sv-tab-terminal'))
+            input.focus({preventScroll:true});
+        }
+        return s.id;
+      } catch (err) {
+        s.note = 'Could not open shell. ' + String(err?.message || err);
+        if (s === active) controls();
+        throw err;
+      } finally { if (!--spawning) early.clear(); }
+    }
+    async function closeSession(s) {
+      if (s.closing) return;
+      s.closing = true;
+      if (s.live) {
+        try { await invoke('pty_kill', {sessionId:s.id}); }
+        catch (err) {
+          if (s.live) { s.closing = false; s.note = 'Could not close shell. ' + String(err); if (s === active) controls(); throw err; }
+        }
+      }
+      sessions.delete(s); byId.delete(s.id); s.tab.remove();
+      if (lastTab.get(s.scope) === s) lastTab.delete(s.scope);
+      if (s === active) select([...sessions].filter(other => other.scope === scope).at(-1), true);
+    }
+    function appendAgentOutput(entry) {
+      if (entry == null || (entry.projectId && entry.projectId !== currentProject) ||
+          (entry.sessionId && entry.sessionId !== currentSession)) return;
+      const record = (stream, text) => {
+        if (typeof text !== 'string' || !text.length) return;
+        if (legacyLog && window.AthenaSideView?.pushTerminalEntry) {
+          window.AthenaSideView.pushTerminalEntry({stream, text});
+        } else agentRow(stream).textContent = text;
+      };
+      const text = typeof entry === 'string' ? entry : entry.text ?? entry.data ?? entry.message;
+      if (text != null) record(entry.stream || 'stdout', text);
+      else {
+        record('command', entry.command);
+        record('stdout', entry.stdout ?? entry.output);
+        record('stderr', entry.stderr);
+      }
+      agent.scrollTop = agent.scrollHeight;
+    }
+    function agentRow(stream) {
+      const row = node('div','apt-record');
+      row.dataset.stream = stream; agent.append(row);
+      if (agent.children.length > 500) agent.firstChild.remove();
+      return row;
+    }
+    const matches = t => (!t.projectId || t.projectId === currentProject) && (!t.sessionId || t.sessionId === currentSession);
+    function refresh() {
+      const app = window.AthenaApp?.getState?.() || {}, w = app.workspace || app;
+      currentProject = Object.hasOwn(w,'projectId') ? w.projectId : host?.dataset.projectId;
+      currentSession = Object.hasOwn(w,'sessionId') ? w.sessionId : host?.dataset.sessionId;
+      const next = JSON.stringify([currentProject,currentSession]);
+      const pi = app.piRuntime?.session;
+      const project = w.projects?.find(p => p.id === currentProject);
+      cwd = options.cwd ?? project?.folder?.path ?? w.cwd ??
+        (pi && currentSession && (pi.sessionId || pi.id) === currentSession ? pi.cwd : null);
+      if (scope !== next) {
+        scope = next; scopeRevision++; toolRows.clear(); agent.replaceChildren();
+        select(lastTab.get(scope) || [...sessions].find(s => s.scope === scope), false);
+      }
+      if (!visible()) return;
+      if (canStart && !started.has(scope)) void createTab().catch(() => {});
+      // The workbench log owns process/receipt records. Pi exposes agent bash output as growing tool snapshots.
+      if (w.mode !== 'preview') for (const t of w.tools || []) {
+        if (!t.id || !matches(t) || (t.sdkToolName || t.name) !== 'bash') continue;
+        let row = toolRows.get(t.id);
+        if (!row) {
+          row = agentRow('stdout'); toolRows.set(t.id, row);
+          if (toolRows.size > 500) toolRows.delete(toolRows.keys().next().value);
+        }
+        const value = [t.command || t.args?.command, t.output ?? t.logs?.at(-1)?.text].filter(Boolean).join('\n');
+        if (row.textContent !== value) { row.textContent = value; agent.scrollTop = agent.scrollHeight; }
+      }
+      size(); schedule();
+    }
+    const observer = new MutationObserver(refresh);
+    if (panel) {
+      observer.observe(panel, {attributes:true, attributeFilter:['hidden']});
+      observer.observe(drawer, {attributes:true, attributeFilter:['data-open']});
+      if (host) observer.observe(host, {attributes:true, attributeFilter:['data-project-id','data-session-id','data-session-bound']});
+    }
+    function dispose() {
+      disposed = true; observer.disconnect(); resize.disconnect();
+      if (panel) window.removeEventListener('keydown', shellEscape, true);
+      if (frame) cancelAnimationFrame(frame);
+      for (const s of sessions) if (s.live) void invoke('pty_kill', {sessionId:s.id}).catch(() => {});
+      sessions.clear(); byId.clear(); early.clear(); off.splice(0).forEach(fn => fn());
+      terminal.remove(); container.classList.remove('apt-host');
+      if (legacyLog) legacyLog.setAttribute('aria-label','Terminal output');
+      mounted = null;
+    }
+    mounted = {container, createTab, closeTab: id => { const s = byId.get(id); return s ? closeSession(s) : Promise.resolve(); },
+      appendAgentOutput, dispose};
+    refresh(); return api;
+  }
+
+  function attach() {
+    if (mounted) return;
+    const panel = document.querySelector('#athena-side-view #sv-terminal');
+    if (panel) mount(panel);
+    else if (!awaitingPanel) {
+      awaitingPanel = new MutationObserver(attach);
+      awaitingPanel.observe(document.documentElement, {childList:true, subtree:true});
+    }
+  }
+  const api = Object.freeze({mount,
+    createTab: cwd => { attach(); return mounted ? mounted.createTab(cwd) : Promise.reject(Error('Mount a terminal first.')); },
+    closeTab: id => mounted?.closeTab(id),
+    appendAgentOutput: entry => { attach(); if (mounted) mounted.appendAgentOutput(entry); else window.AthenaSideView?.pushTerminalEntry(entry); }});
+  window.AthenaPtyTerminal = api;
+  window.addEventListener('athena:ready', attach);
+  window.addEventListener('athena:open-side-view', () => queueMicrotask(attach), true);
+  window.addEventListener('pagehide', e => { if (!e.persisted) mounted?.dispose(); });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => queueMicrotask(attach), {once:true});
+  else queueMicrotask(attach);
 })();
 
 ;

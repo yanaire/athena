@@ -343,4 +343,15 @@
     return mounted;
   }
   window.AthenaEmbeddedBrowser = Object.freeze({mount});
+  function autoMountNative() {
+    if (mounted) return;
+    const shell = document.getElementById('athena-codex');
+    if (!shell?.hasAttribute('data-native-desktop')) return;
+    const slot = document.querySelector('#athena-side-view #sv-browser');
+    if (slot) mount(slot);
+  }
+  window.addEventListener('athena:ready', autoMountNative);
+  window.addEventListener('athena:open-side-view', () => queueMicrotask(autoMountNative), true);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => queueMicrotask(autoMountNative), {once:true});
+  else queueMicrotask(autoMountNative);
 })();
