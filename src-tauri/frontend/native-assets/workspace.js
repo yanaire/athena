@@ -26500,11 +26500,13 @@ window.AthenaNativeChatControls = (() => {
     const fields = [label, input];
     let folderInput = null;
     if (creatingProject) {
-      const folderLabel = node('label', 'Local folder (auto-creates ~/Documents/AthenaProjects/<name>)', 'ac-field-label');
+      const folderLabel = node('label', 'Local folder (optional)', 'ac-field-label');
       const folderRow = node('div', '', 'ac-folder-pick-row');
       folderRow.style.cssText = 'display:flex;gap:6px;align-items:center;';
       folderInput = node('input', '', 'ac-select');
-      folderInput.placeholder = '~/Documents/AthenaProjects/<project name>';
+      folderInput.id = 'ac-native-folder';
+      folderLabel.htmlFor = folderInput.id;
+      folderInput.placeholder = '~/Documents/AthenaProjects';
       folderInput.style.flex = '1';
       const pickBtn = button('Choose…', 'ac-btn');
       pickBtn.onclick = async () => {
