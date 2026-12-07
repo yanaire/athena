@@ -228,7 +228,10 @@
     try {
       const result = await invoke('chatgpt_oauth_chat_turn', {prompt, model:turn.model, reasoningEffort:turn.reasoningEffort});
       if (result?.exit_code !== 0 || typeof result.reply !== 'string' || !result.reply.trim()) throw Error();
-      log.append(node('div', result.reply, 'ac-response'));
+      const replyNode = node('div', null, 'ac-response');
+      if (window.AthenaMarkdown?.render) replyNode.innerHTML = window.AthenaMarkdown.render(result.reply);
+      else replyNode.textContent = result.reply;
+      log.append(replyNode);
       history.push({role:'user', content:value}, {role:'assistant', content:result.reply});
       if (turn.scope === scope() && log.isConnected && composer.getValue() === value) composer.setValue('');
     } catch {

@@ -126,3 +126,7 @@
   #athena-side-view, #athena-codex .ac-stage > :is(.ac-workspace, .ac-product-workspace),
   #athena-codex > :is(.ac-main, .ac-workspace) { transition: none; }
 }
+
+#athena-codex[data-native-desktop="true"] #sv-browser:has([data-embedded-browser]) > :not([data-embedded-browser]) {
+  display: none;
+}

@@ -85,7 +85,7 @@
     const status = element('p', '', 'sv-note'), viewport = element('div'), cua = element('div');
     status.setAttribute('role', 'status');
     viewport.dataset.browserViewport = '';
-    Object.assign(viewport.style, {flex:'1 0 9rem', minWidth:'0', overflow:'auto', background:'var(--sv-soft)'});
+    Object.assign(viewport.style, {flex:'1 0 9rem', minWidth:'0', marginTop:'6px', overflow:'auto', background:'var(--sv-soft)'});
     root.append(toolbar, form, ai, status, viewport, cua);
     host.append(root);
 
@@ -108,7 +108,8 @@
     const interactive = () => mode.value === 'interactive' && visible();
     function bounds() {
       const rect = viewport.getBoundingClientRect(), clip = panel.getBoundingClientRect();
-      const x = Math.max(0, rect.left, clip.left), y = Math.max(0, rect.top, clip.top);
+      const formBottom = form.getBoundingClientRect().bottom;
+      const x = Math.max(0, rect.left, clip.left), y = Math.max(0, rect.top, clip.top, Number.isFinite(formBottom) ? Math.ceil(formBottom) + 6 : 0);
       const width = Math.min(innerWidth, rect.right, clip.right) - x, height = Math.min(innerHeight, rect.bottom, clip.bottom) - y;
       return [x,y,width,height].every(Number.isFinite) && width >= 1 && height >= 1 ? {x,y,width,height} : null;
     }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-ERJNgJYeM4IleFaP/4Hg68UJZ1OkLBAqO/icUPNPs2o=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-hvpuUZSeR7ynVZ+YCWIpZ1ZeIvnPH4i36wIL14k2nvM=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
 <title>Athena · Research workspace</title>
 <meta name="description" content="Athena research workspace with resizable panels, inline agent activity, tool execution, workflows, artifacts, model preferences, and project knowledge.">
 <script>
@@ -8168,6 +8168,10 @@ html[data-athena-theme="dark"], html[data-athena-theme="dark"] body { background
 @media (prefers-reduced-motion: reduce) {
   #athena-side-view, #athena-codex .ac-stage > :is(.ac-workspace, .ac-product-workspace),
   #athena-codex > :is(.ac-main, .ac-workspace) { transition: none; }
+}
+
+#athena-codex[data-native-desktop="true"] #sv-browser:has([data-embedded-browser]) > :not([data-embedded-browser]) {
+  display: none;
 }
 
 .agr-roster, .agr-thread {
@@ -35236,7 +35240,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const status = element('p', '', 'sv-note'), viewport = element('div'), cua = element('div');
     status.setAttribute('role', 'status');
     viewport.dataset.browserViewport = '';
-    Object.assign(viewport.style, {flex:'1 0 9rem', minWidth:'0', overflow:'auto', background:'var(--sv-soft)'});
+    Object.assign(viewport.style, {flex:'1 0 9rem', minWidth:'0', marginTop:'6px', overflow:'auto', background:'var(--sv-soft)'});
     root.append(toolbar, form, ai, status, viewport, cua);
     host.append(root);
 
@@ -35259,7 +35263,8 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const interactive = () => mode.value === 'interactive' && visible();
     function bounds() {
       const rect = viewport.getBoundingClientRect(), clip = panel.getBoundingClientRect();
-      const x = Math.max(0, rect.left, clip.left), y = Math.max(0, rect.top, clip.top);
+      const formBottom = form.getBoundingClientRect().bottom;
+      const x = Math.max(0, rect.left, clip.left), y = Math.max(0, rect.top, clip.top, Number.isFinite(formBottom) ? Math.ceil(formBottom) + 6 : 0);
       const width = Math.min(innerWidth, rect.right, clip.right) - x, height = Math.min(innerHeight, rect.bottom, clip.bottom) - y;
       return [x,y,width,height].every(Number.isFinite) && width >= 1 && height >= 1 ? {x,y,width,height} : null;
     }
@@ -36336,7 +36341,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     try {
       const result = await invoke('chatgpt_oauth_chat_turn', {prompt, model:turn.model, reasoningEffort:turn.reasoningEffort});
       if (result?.exit_code !== 0 || typeof result.reply !== 'string' || !result.reply.trim()) throw Error();
-      log.append(node('div', result.reply, 'ac-response'));
+      const replyNode = node('div', null, 'ac-response');
+      if (window.AthenaMarkdown?.render) replyNode.innerHTML = window.AthenaMarkdown.render(result.reply);
+      else replyNode.textContent = result.reply;
+      log.append(replyNode);
       history.push({role:'user', content:value}, {role:'assistant', content:result.reply});
       if (turn.scope === scope() && log.isConnected && composer.getValue() === value) composer.setValue('');
     } catch {

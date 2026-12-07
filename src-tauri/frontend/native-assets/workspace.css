@@ -8615,6 +8615,10 @@ html[data-athena-theme="dark"], html[data-athena-theme="dark"] body { background
   #athena-codex > :is(.ac-main, .ac-workspace) { transition: none; }
 }
 
+#athena-codex[data-native-desktop="true"] #sv-browser:has([data-embedded-browser]) > :not([data-embedded-browser]) {
+  display: none;
+}
+
 .agr-roster, .agr-thread {
   color: var(--ac-text, CanvasText);
   font: inherit;

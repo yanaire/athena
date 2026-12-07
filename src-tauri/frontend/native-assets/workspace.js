@@ -17514,7 +17514,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const status = element('p', '', 'sv-note'), viewport = element('div'), cua = element('div');
     status.setAttribute('role', 'status');
     viewport.dataset.browserViewport = '';
-    Object.assign(viewport.style, {flex:'1 0 9rem', minWidth:'0', overflow:'auto', background:'var(--sv-soft)'});
+    Object.assign(viewport.style, {flex:'1 0 9rem', minWidth:'0', marginTop:'6px', overflow:'auto', background:'var(--sv-soft)'});
     root.append(toolbar, form, ai, status, viewport, cua);
     host.append(root);
 
@@ -17537,7 +17537,8 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const interactive = () => mode.value === 'interactive' && visible();
     function bounds() {
       const rect = viewport.getBoundingClientRect(), clip = panel.getBoundingClientRect();
-      const x = Math.max(0, rect.left, clip.left), y = Math.max(0, rect.top, clip.top);
+      const formBottom = form.getBoundingClientRect().bottom;
+      const x = Math.max(0, rect.left, clip.left), y = Math.max(0, rect.top, clip.top, Number.isFinite(formBottom) ? Math.ceil(formBottom) + 6 : 0);
       const width = Math.min(innerWidth, rect.right, clip.right) - x, height = Math.min(innerHeight, rect.bottom, clip.bottom) - y;
       return [x,y,width,height].every(Number.isFinite) && width >= 1 && height >= 1 ? {x,y,width,height} : null;
     }
@@ -24948,7 +24949,10 @@ window.AthenaNativeChatControls = (() => {
     try {
       const result = await invoke('chatgpt_oauth_chat_turn', {prompt, model:turn.model, reasoningEffort:turn.reasoningEffort});
       if (result?.exit_code !== 0 || typeof result.reply !== 'string' || !result.reply.trim()) throw Error();
-      log.append(node('div', result.reply, 'ac-response'));
+      const replyNode = node('div', null, 'ac-response');
+      if (window.AthenaMarkdown?.render) replyNode.innerHTML = window.AthenaMarkdown.render(result.reply);
+      else replyNode.textContent = result.reply;
+      log.append(replyNode);
       history.push({role:'user', content:value}, {role:'assistant', content:result.reply});
       if (turn.scope === scope() && log.isConnected && composer.getValue() === value) composer.setValue('');
     } catch {
