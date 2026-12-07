@@ -1,4 +1,4 @@
-/* Conversation-scoped projection of native study checkpoints and their publication receipts. */
+/* Read-only Workflow projection and the Canvas readers for saved study editions. */
 (() => {
   'use strict';
   if (window.AthenaAutonomousLoop) return;
@@ -15,7 +15,6 @@
   const positive = value => Number.isSafeInteger(value) && value > 0;
   const accuracy = value => Number.isFinite(value) && value >= 0 && value <= 1;
   const errorText = e => e?.message || (typeof e === 'string' && e) || 'The desktop service did not respond.';
-  const terminal = status => ['cancelled', 'completed'].includes(status);
   const decisions = {keep: 'KEEP (NEW CHAMPION ↑)', discard: 'DISCARD'};
   function edition(value, projectId) {
     if (!named(projectId) || value?.project !== projectId || !named(value.name) || !named(value.media_type)
@@ -24,7 +23,7 @@
     return value;
   }
 
-  function project(view, projectId) {
+  function projectStudy(view, projectId) {
     const study = view?.study, tasks = list(study?.tasks).filter(t => t && positive(t.attempt));
     const rounds = new Map();
     for (const task of tasks) {
@@ -116,13 +115,6 @@
     b.addEventListener('click', action);
     return b;
   }
-  function field(label, name, value, multiline = false) {
-    const wrap = el('label', label), input = el(multiline ? 'textarea' : 'input');
-    input.name = name;
-    input.value = value;
-    wrap.append(input);
-    return {wrap, input};
-  }
   function section(parent, title) {
     const box = el('section', null, 'arl-section');
     box.append(el('h3', title));
@@ -169,30 +161,15 @@
   const appState = () => window.AthenaApp?.getState?.() || {};
   function scope() {
     const app = appState(), root = document.querySelector('#athena-codex');
-    const state = Object.hasOwn(app, 'projectId') ? app : app.workspace || root?.dataset || {};
+    const state = app.workspace || (Object.hasOwn(app,'projectId') ? app : root?.dataset) || {};
     return {projectId:state.projectId || null, sessionId:state.sessionId || null};
   }
   const same = (a, b) => a.projectId === b.projectId && a.sessionId === b.sessionId;
   const ipc = (command, args) => window.__TAURI__.core.invoke(command, args);
-  const mutations = new Map();
   let panel = null;
   const current = p => p === panel && same(p.scope, scope());
   const connected = p => Boolean(p.scope.projectId && p.scope.sessionId && window.__TAURI__?.core?.invoke
     && appState().capabilities?.autonomousStudy !== false);
-  // v0.6.0 stores one checkpoint per conversation and registers study_status.
-  const missingCommands = new Set();
-  async function optional(command, args, fallback) {
-    if (!missingCommands.has(command)) {
-      try { return await ipc(command, args); }
-      catch (e) {
-        const message = errorText(e);
-        if (message !== 'Command ' + command + ' not allowed by ACL' &&
-            !/(?:unknown command|command[^\n]*(?:not found|does not exist)|not implemented)/i.test(message)) throw e;
-        missingCommands.add(command);
-      }
-    }
-    return fallback();
-  }
   function checkpoint(result, args) {
     if (result === null) return null;
     if (!named(result?.study?.status) || !named(result.study.goal) || !Array.isArray(result.study.tasks)
@@ -202,89 +179,6 @@
     }
     return result;
   }
-  async function refresh(p = panel, forceTools = true) {
-    if (!p || !current(p) || !connected(p)) return;
-    if (p.pending || p.loading) { p.again = true; return; }
-    p.loading = true;
-    const revision = p.revision;
-    const valid = () => current(p) && p.revision === revision;
-    const args = p.scope;
-    try {
-      const [detail, history, index] = await Promise.allSettled([
-        optional('native_study_get', args, () => ipc('native_study_status', args)).then(v => checkpoint(v, args)),
-        ipc('native_study_events', {...args, afterSeq:0}),
-        optional('native_study_list', args, () => null),
-      ]);
-      if (!valid()) return;
-      p.errors = [];
-      p.known = detail.status === 'fulfilled';
-      if (p.known) p.view = detail.value;
-      else p.errors.push('Checkpoint · ' + errorText(detail.reason));
-      if (history.status === 'fulfilled' && Array.isArray(history.value)) {
-        p.events = history.value.filter(e => e?.schemaVersion === 1 && same(e, args) && named(e.kind));
-      } else p.errors.push('Event history · ' + errorText(history.reason));
-      if (index.status === 'rejected') p.errors.push('Study list · ' + errorText(index.reason));
-      else if (index.value != null) {
-        if (!Array.isArray(index.value)) p.errors.push('Invalid study list.');
-        else p.listCount = index.value.filter(v => {
-          try { return Boolean(checkpoint(v, args)); } catch { return false; }
-        }).length;
-      } else p.listCount = p.known ? Number(Boolean(p.view)) : null;
-      render(p);
-      const goal = p.view?.study.goal || p.goal.value.trim();
-      if (forceTools || goal !== p.toolGoal) {
-        try {
-          const items = await ipc('native_study_discover_tools', {...args, ...(goal ? {goal} : {})});
-          if (!valid()) return;
-          if (!Array.isArray(items)) throw Error('Invalid tool catalog.');
-          p.tools = items.filter(t => named(t?.name) && named(t.availability?.kind));
-          p.toolError = ''; p.toolGoal = goal;
-        } catch (e) { if (valid()) { p.tools = []; p.toolError = errorText(e); } }
-      }
-    } finally {
-      p.loading = false;
-      if (current(p)) {
-        render(p);
-        if (p.again && !p.pending) { p.again = false; void refresh(p, false); }
-      }
-    }
-  }
-
-  async function mutate(p, action) {
-    if (!current(p) || p.pending || !p.known || !connected(p)) return;
-    let args = p.scope;
-    if (action === 'start') {
-      if (p.view || !p.form.reportValidity()) return;
-      const goal = p.goal.value.trim(), metric = p.metric.value.trim(), constraints = p.constraints.value.trim();
-      if (!goal || !metric) { p.message = 'Enter a research goal and target metric.'; render(p); return; }
-      args = {...args, goal:goal + '\n\nTarget metric: ' + metric + (constraints ? '\nConstraints: ' + constraints : '')};
-      if (new TextEncoder().encode(args.goal).length > 16384) {
-        p.message = 'The combined research request exceeds 16,384 bytes.'; render(p); return;
-      }
-    } else if (!p.view || terminal(p.view.study.status) || p.stopping) return;
-    const scopeKey = JSON.stringify(p.scope);
-    if (mutations.has(scopeKey)) return;
-    mutations.set(scopeKey, action);
-    p.pending = action; p.revision++; p.message = ''; render(p);
-    let result, issue = '';
-    try {
-      result = checkpoint(await ipc('native_study_' + action, args), args);
-      if (!result) throw Error('Missing study checkpoint.');
-    } catch (e) { issue = errorText(e); }
-    finally {
-      mutations.delete(scopeKey);
-      const owner = panel;
-      if (owner && same(owner.scope,p.scope) && current(owner)) {
-        owner.pending = ''; owner.message = issue;
-        if (result) {
-          owner.view = result; owner.known = true;
-          owner.stopping = action === 'cancel' && result.live && !terminal(result.study.status);
-        }
-        render(owner); await refresh(owner);
-      }
-    }
-  }
-
   function clearReader(p) {
     p.readId++;
     p.disposeReader?.();
@@ -339,11 +233,11 @@
     controls.append(result); parent.append(controls);
   }
   async function openEdition(p, receipt, kind, title) {
-    if (!current(p) || !edition(receipt, p.scope.projectId)) return;
+    if (!current(p) || receipt.project !== p.scope.projectId || !pin(receipt) || !named(receipt.media_type)) return;
     clearReader(p);
     const id = p.readId, valid = () => current(p) && p.readId === id;
     const args = {projectId:p.scope.projectId, name:receipt.name, version:receipt.version, sha256:receipt.sha256};
-    const host = p.reader, heading = el('h3', kind === 'bundle' ? 'Research bundle' : kind === 'paper' ? 'Manuscript' : 'Paper Reader & Translator');
+    const host = p.reader, heading = el('h3', {bundle:'Research bundle',paper:'Manuscript',source:'Paper Reader & Translator',artifact:'Saved artifact'}[kind]);
     heading.tabIndex = -1;
     host.hidden = false;
     host.append(heading, button('Close edition', () => { clearReader(p); p.heading.focus(); }), el('p', title || receipt.name),
@@ -359,7 +253,7 @@
       if (!valid()) return;
       const r = edition(preview?.receipt, args.projectId);
       if (!r || r.name !== receipt.name || r.version !== receipt.version || r.sha256 !== receipt.sha256
-          || r.media_type !== receipt.media_type || r.size !== receipt.size) throw Error('Edition verification failed.');
+          || r.media_type !== receipt.media_type || (receipt.size != null && r.size !== receipt.size)) throw Error('Edition verification failed.');
       const body = el('div', null, 'arl-source-body'); host.append(body);
       if (r.media_type === 'application/pdf') {
         const raw = await ipc('native_publication_pdf', args);
@@ -383,41 +277,17 @@
     } catch (e) { if (valid()) { const alert = note(errorText(e)); alert.setAttribute('role','alert'); host.append(alert); } }
   }
 
-  function render(p) {
-    if (!current(p)) return;
-    const study = p.view?.study, model = project(p.view, p.scope.projectId);
+  function renderCanvas(p) {
+    const study = p.view?.study, model = projectStudy(p.view, p.scope.projectId);
     const latest = model.iterations.at(-1);
-    const status = study?.status;
-    const native = window.AthenaNativeStudy;
-    p.form.hidden = Boolean(study);
-    p.start.disabled = !connected(p) || !p.known || !!p.pending;
-    p.cancel.hidden = !study || terminal(status);
-    if (!p.view?.live || terminal(status)) p.stopping = false;
-    p.cancel.disabled = !p.known || !!p.pending || p.stopping;
-    let statusText = 'Ready to start';
-    if (!window.__TAURI__?.core?.invoke) statusText = 'Offline preview · native desktop required';
-    else if (appState().capabilities?.autonomousStudy === false) statusText = 'Autonomous studies are unavailable on this host.';
-    else if (!connected(p)) statusText = 'Select a project and conversation to start.';
-    else if (p.pending) statusText = p.pending === 'start' ? 'Starting study…' : 'Requesting cancellation…';
-    else if (p.stopping) statusText = 'Cancellation requested';
-    else if (!p.known) statusText = p.errors.length ? 'Checkpoint unavailable' : 'Loading checkpoint…';
-    else if (study) statusText = status === 'running' && !p.view.live ? 'Interrupted during dispatch'
-      : native?.statusLabel?.(status) || status.charAt(0).toUpperCase() + status.slice(1);
-    p.status.textContent = statusText;
-    p.alert.textContent = [...p.errors, p.message].filter(Boolean).join('\n');
-    p.alert.hidden = !p.alert.textContent;
-    p.summary.textContent = study?.goal || '';
-    p.summary.hidden = !study;
-    p.reason.textContent = study?.reason || '';
-    p.reason.hidden = !p.reason.textContent;
-    const signature = JSON.stringify([p.view, p.tools, p.toolError, p.toolGoal, p.events, p.listCount]);
+    const signature = JSON.stringify([p.view, p.events, p.tools, p.toolError]);
     if (p.signature === signature) return;
     p.signature = signature;
     const focus = document.activeElement, key = p.body.contains(focus) && focus.dataset.arlKey;
     const expanded = new Set([...p.body.querySelectorAll('details[open]')].map(d => d.dataset.arlKey));
     p.hyra?.destroy(); p.hyra = null;
     p.body.replaceChildren();
-    const pipelineBox = section(p.body, 'Hyra2 × Paper Orchestra Pipeline');
+    const pipelineBox = section(p.body, 'Research stages');
     const stages = el('ol', null, 'arl-pipeline'); pipelineBox.append(stages);
     const rows = model.stages.map(stage => {
       const item = el('li'), head = el('div', null, 'arl-stage-head'), details = el('div', null, 'arl-stage-body');
@@ -499,7 +369,7 @@
     if (study && window.AthenaHyraWorkspace?.mount) {
       const details = el('details', null, 'arl-section'); details.dataset.arlKey = 'hyra';
       const host = el('div');
-      details.append(el('summary','Hyra2 research workspace'),host); p.body.append(details);
+      details.append(el('summary','Research workspace'),host); p.body.append(details);
       const report = {plan:{objective:study.goal, stages:model.stages.filter(s => s.status !== 'Pending').map(s => s.title + ' · ' + s.status)},
         previousExperiments:model.iterations.map(r => ({number:r.attempt,decision:{instruction:r.hypothesis},
           verification:{verdict:r.verification}})),
@@ -514,10 +384,9 @@
       }
       p.hyra.setTab(p.hyraTab);
     }
-    if (p.events.length || p.listCount != null) {
+    if (p.events.length) {
       const log = el('details', null, 'arl-section'); log.dataset.arlKey = 'history';
       log.append(el('summary','Study activity'));
-      if (p.listCount != null) log.append(note('Studies in this conversation · ' + p.listCount));
       for (const e of p.events) log.append(note(e.kind + (named(e.workerId) ? ' · ' + e.workerId : '')));
       p.body.append(log);
     }
@@ -528,98 +397,589 @@
     if (key) [...p.body.querySelectorAll('[data-arl-key]')].find(n => n.dataset.arlKey === key)?.focus({preventScroll:true});
   }
 
+  const roleGroups = [
+    ['Coordinator', ['coordinator', 'chief', 'main', 'parent', 'mission', 'native-study-runner']],
+    ['Literature Bot', ['literature', 'researcher', 'discovery', 'literature_search', 'paper_literature']],
+    ['Experiment Bot', ['experiment', 'analyst', 'design', 'baseline', 'proposed', 'emg_analysis', 'paper_plot']],
+    ['Writer / Editor Bot', ['writer', 'editor', 'report', 'paper_outline', 'paper_draft', 'paper_refine', 'paper_revision']],
+    ['Independent Reviewer Bot', ['reviewer', 'review', 'verification', 'verify', 'paper_review', 'paper_review_revision']],
+  ];
+  const roles = new Map(roleGroups.flatMap(([label, keys]) => [...keys, label.toLowerCase()].map(key => [key, label])));
+  const stages = {discovery:'Literature search', review:'Evidence and topic selection', design:'Experiment design',
+    baseline:'Baseline experiment', proposed:'Proposed experiment', verify:'Independent verification', report:'Research outputs'};
+  const human = value => named(value) ? value.replaceAll('_', ' ').replace(/^./u, c => c.toUpperCase()) : 'Not reported';
+  const revision = verdict => ['changes_required', 'insufficient_evidence'].includes(verdict);
+  const inConversation = (item, s) => item && (!item.projectId || item.projectId === s.projectId)
+    && (!item.sessionId || item.sessionId === s.sessionId);
+  const pin = value => value && named(value.name) && positive(value.version) && /^[a-f0-9]{64}$/i.test(value.sha256);
+  const samePin = (a, b) => a.name === b.name && a.version === b.version && a.sha256 === b.sha256;
+  const stageState = row => row.output?.failure ? 'failed' : 'completed';
+  const toolName = item => item.name || item.toolName || item.sdkToolName || item.job?.mcp?.displayName
+    || item.job?.mcp?.tool || item.job?.program || item.program || 'Recorded tool';
+
+  function scopedEvents(events, s) {
+    return list(events).filter(e => e?.schemaVersion === 1 && same(e, s) && named(e.executionId)
+      && named(e.workerId) && named(e.kind));
+  }
+  function eventVerdict(e) {
+    if (e.kind !== 'verification.completed') return null;
+    if (revision(e.payload?.verdict)) return e.payload.verdict;
+    if (!pin(e.artifact)) return null;
+    if (e.artifact.verificationState === 'rejected') return 'rejected';
+    if (e.artifact.verificationState === 'independently_verified' && e.payload?.verified !== false) return 'verified';
+    return null;
+  }
+
+  function project(snapshot = {}, nativeView = null, nativeEvents = []) {
+    if (typeof nativeView === 'string') return projectStudy(snapshot,nativeView); // Existing Canvas projection API.
+    const runId = snapshot.run?.id;
+    const real = snapshot.mode !== 'preview' && snapshot.mode !== 'demo';
+    const scoped = item => inConversation(item, snapshot) && (!item.runId || item.runId === runId);
+    const hostTasks = real ? list(snapshot.tasks).filter(task => scoped(task) && (task.runId || !runId)) : [];
+    const tasks = hostTasks.map(t => t.delegated === false ? {...t, parentTaskId:null} : t);
+    const native = new Map(), used = new Set(tasks.flatMap(t => [t.id,t.parentTaskId,...list(t.dependencies)]));
+    function addNative(key, task, records) {
+      let id = JSON.stringify(key);
+      while (used.has(id)) id = '_' + id;
+      used.add(id); native.set(id, records); tasks.push({...task, id});
+    }
+    // The checkpoint belongs to the conversation. It cannot identify a TaskManager request.
+    const study = !runId && inConversation(nativeView, snapshot) && inConversation(nativeView.study, snapshot) && nativeView.study;
+    if (study) {
+      for (const [stage, title] of Object.entries(stages)) {
+        const rows = list(study.tasks).filter(t => t?.stage === stage && positive(t.attempt)).sort((a,b) => a.attempt - b.attempt);
+        const active = list(study.active).includes(stage) && positive(study.attempt);
+        if (!active && !rows.length) continue;
+        const latest = rows.at(-1);
+        const status = active ? (study.status === 'running' && !nativeView.live ? 'interrupted' : study.status) : stageState(latest);
+        const attempts = rows.map(row => ({number:row.attempt, status:stageState(row), output:row.output}));
+        if (active && !attempts.some(a => a.number === study.attempt)) attempts.push({number:study.attempt, status});
+        const outputs = rows.flatMap(row => [...list(row.artifacts),
+          ...list(row.output?.records).map(record => ({...record?.edition, sourceTitle:record?.title}))]);
+        const output = !active && latest?.output;
+        const verdict = revision(output?.verdict) ? output.verdict : stage !== 'verify' || output?.failure ? null
+          : output?.reproduced === true ? 'verified' : output?.reproduced === false ? 'replay_mismatch' : null;
+        addNative(['study',stage], {title, status, role:stage === 'review' ? 'literature' : stage}, {attempts, outputs, verdict, events:[], tools:rows.flatMap(row => {
+          const py = row.output?.python_version || row.output?.replay_python_version;
+          return named(py) ? [{name:'Python ' + py, status:stageState(row), number:row.attempt}] : [];
+        })});
+      }
+    }
+    const groups = new Map();
+    for (const e of scopedEvents(nativeEvents, snapshot)) {
+      if (runId && e.executionId !== runId) continue;
+      const key = JSON.stringify([e.executionId, e.workerId]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
+    }
+    for (const events of groups.values()) {
+      const last = events.at(-1), verdict = eventVerdict(events.findLast(e => e.kind === 'verification.completed') || {});
+      const state = {'research.paused':'paused','research.cancelled':'cancelled','research.completed':'completed',
+        'tool.started':'running','tool.completed':'completed','experiment.started':'running','artifact.published':'published'}[last.kind];
+      addNative(['event', last.executionId, last.workerId], {
+        title:human(last.kind.replaceAll('.', ' ')), status:state, role:last.workerId
+      }, {attempts:[], events, outputs:[], verdict, tools:events.filter(e => ['tool.started','tool.completed'].includes(e.kind))
+        .map(e => ({name:e.payload?.toolName || e.payload?.tool || e.payload?.name || 'Tool',
+          status:e.kind === 'tool.started' ? 'running' : 'completed'}))});
+    }
+
+    // Use the shared SCC layout, missing-link diagnostics and dependency precedence.
+    const graph = window.AthenaWorkflowGraph.project({...snapshot, tasks, attempts:[], processes:[]});
+    for (const node of graph.nodes) {
+      const t = node.task, n = native.get(node.id);
+      const owns = (item, ids) => scoped(item) && (item.taskId ? item.taskId === t.id : list(ids).includes(item.id));
+      const records = (key, ids) => n ? [] : list(snapshot[key]).filter(item => owns(item, ids));
+      node.attempts = n?.attempts || records('attempts');
+      node.processes = records('processes');
+      node.tools = n?.tools || records('tools', t.toolIds);
+      node.artifacts = records('artifacts', t.artifactIds);
+      const currentAttempt = node.attempts.find(a => a.id && a.id === t.attemptId);
+      node.reviews = n ? [] : list(snapshot.reviews).filter(review => {
+        const r = review?.reviewer;
+        return review?.state === 'completed' && r && same(r,snapshot) && r.runId === t.runId && r.taskId === t.id
+          && named(r.attemptId) && (!t.agentSessionId || !r.agentSessionId || r.agentSessionId === t.agentSessionId);
+      });
+      const currentReview = node.reviews.findLast(review => review.reviewer.attemptId === t.attemptId);
+      const agent = records('agents').find(a => (!t.agentSessionId || a.agentSessionId === t.agentSessionId)
+        && (!a.attemptId || a.attemptId === t.attemptId));
+      const keys = [currentAttempt?.workerRole, t.role, agent?.role, t.operation, t.botId, t.agentName];
+      node.role = keys.map(key => named(key) && roles.get(key.toLowerCase())).find(Boolean)
+        || t.agentName || agent?.name || (node.childCount ? 'Coordinator' : 'Research Bot');
+      node.title = window.AthenaActivityLabels?.task(t, tasks) || t.title || 'Research task';
+      node.events = n?.events || [];
+      node.editions = [...(n?.outputs || list(t.editions)), ...node.artifacts.map(a => a.receipt)]
+        .filter(ref => edition(ref, snapshot.projectId));
+      for (const e of node.events) {
+        if (pin(e.artifact) && named(e.artifact.mediaType) && !node.editions.some(r => samePin(r, e.artifact))) {
+          node.editions.push({...e.artifact, project:snapshot.projectId, media_type:e.artifact.mediaType});
+        }
+      }
+      node.manuscripts = list(snapshot.manuscripts).filter(doc => doc?.projectId === snapshot.projectId
+        && node.artifacts.some(a => a.documentId === doc.documentId && String(a.documentVersion ?? a.version) === String(doc.version)));
+      const reviewedOutput = node.manuscripts.find(doc => doc.currentVersion === doc.version && revision(doc.assessment?.verdict)
+        && node.artifacts.some(a => a.documentId === doc.documentId && String(a.documentVersion ?? a.version) === String(doc.version)
+          && (!t.attemptId || a.attemptId === t.attemptId)));
+      node.verdict = currentReview?.verdict || reviewedOutput?.assessment.verdict || n?.verdict || t.verification?.verdict || t.assessment?.verdict || t.verdict || t.editorialStatus
+        || (revision(t.status) || t.status === 'verified' ? t.status : null);
+      node.revision = revision(node.verdict);
+      const outcome = n?.events?.length ? eventVerdict(node.events.at(-1)) : node.verdict;
+      node.status = revision(outcome) ? 'changes_required'
+        : ['verified','rejected','replay_mismatch'].includes(outcome) && !['running','failed','interrupted'].includes(t.status) ? outcome
+        : t.status || 'unreported';
+      const latestTool = [...node.tools, ...node.processes].findLast(item => !t.attemptId || item.attemptId === t.attemptId);
+      node.badge = latestTool ? toolName(latestTool) : '';
+    }
+    return graph;
+  }
+
+  function edgePath(edge, from, to, lane) {
+    const x = from.x + from.width / 2, y = from.y + from.height, end = to.x + to.width / 2;
+    if (from === to) {
+      const right = from.x + from.width, top = from.y + 32;
+      return 'M' + right + ' ' + top + 'c28 0 28 52 0 52';
+    }
+    if (edge.cyclic) {
+      const bottom = to.y + to.height, bend = Math.max(y, bottom) + (from.index < to.index ? 16 : 28);
+      return 'M' + x + ' ' + y + ' C' + x + ' ' + bend + ' ' + end + ' ' + bend + ' ' + end + ' ' + bottom;
+    }
+    if (lane != null) {
+      // Leave the row before entering the side channel so a long edge cannot disappear behind other cards.
+      const start = y + 12, endY = to.y - 12;
+      return 'M' + x + ' ' + y + ' V' + start + ' H' + lane + ' V' + endY + ' H' + end + ' V' + to.y;
+    }
+    const mid = (y + to.y) / 2;
+    return 'M' + x + ' ' + y + ' C' + x + ' ' + mid + ' ' + end + ' ' + mid + ' ' + end + ' ' + to.y;
+  }
+
+  function botCard(n, selected) {
+    const status = human(n.status), count = n.attempts.length;
+    const countLabel = count + (count === 1 ? ' attempt' : ' attempts');
+    const group = svg('g', {transform:'translate(' + n.x + ' ' + n.y + ')', class:'arl-bot', role:'button', tabindex:0,
+      'data-arl-node':n.id, 'data-role':n.role, 'data-status':n.status, 'aria-pressed':selected, 'aria-controls':'arl-inspector',
+      'aria-label':[n.role,n.title,status,countLabel,n.badge].filter(Boolean).join(' · ')});
+    group.append(svg('title',{}, group.getAttribute('aria-label')), svg('rect',{class:'arl-card', width:n.width, height:n.height, rx:10}));
+    const glyph = svg('g', {transform:'translate(12 12)', class:'arl-face', 'aria-hidden':true});
+    glyph.append(svg('rect',{width:27,height:27,rx:8}), svg('path',{d:'M13.5 5v3 M6 13q0-4 4-4h7q4 0 4 4v4q0 4-4 4h-7q-4 0-4-4z'}),
+      svg('circle',{cx:10.5,cy:14.5,r:1.3}), svg('circle',{cx:16.5,cy:14.5,r:1.3}));
+    group.append(glyph);
+    const label = (x,y,w,cls,value) => {
+      // A nested viewport clips variable-width host text without changing its accessible name.
+      const clip = svg('svg',{x,y,width:w,height:20,overflow:'hidden'});
+      clip.append(svg('text',{x:0,y:15,class:cls},value)); group.append(clip);
+    };
+    label(46,16,n.width-54,'arl-role',n.role);
+    label(12,44,n.width-24,'arl-task-title',n.title);
+    group.append(svg('circle',{cx:16,cy:77,r:3.5,class:'arl-dot'}));
+    label(25,66,n.width-35,'arl-state-label',(n.revision ? '↻ ' : '') + status);
+    label(12,88,87,'arl-meta',countLabel);
+    if (n.badge) {
+      group.append(svg('rect',{x:100,y:88,width:112,height:19,rx:5,class:'arl-tool-pill'}));
+      label(106,87,100,'arl-tool-label',n.badge);
+    }
+    return group;
+  }
+
+  function drawGraph(p) {
+    const {nodes,edges,width,height} = p.graph;
+    const defs = svg('defs',{}), arrow = svg('marker',{id:'arl-arrow',viewBox:'0 0 8 8',refX:7,refY:4,
+      markerWidth:7,markerHeight:7,orient:'auto'});
+    arrow.append(svg('path',{d:'M0 0 L8 4 L0 8 z'})); defs.append(arrow);
+    const byId = new Map(nodes.map(n => [n.id,n]));
+    const paths = [];
+    let lanes = 0;
+    for (const e of edges) {
+      const from = byId.get(e.source), to = byId.get(e.target);
+      const lane = !e.cyclic && to.y > from.y + from.height + 68 ? width - 12 + 8*(lanes++ % 6) : null;
+      const path = svg('path', {class:'arl-edge', 'data-arl-edge':e.kind, 'data-source':e.source, 'data-target':e.target,
+        d:edgePath(e,from,to,lane), 'aria-hidden':true});
+      if (e.kind === 'dependency') path.setAttribute('marker-end','url(#arl-arrow)');
+      else path.setAttribute('stroke-dasharray','2 5');
+      paths.push(path);
+    }
+    p.graph.width = width + Math.max(0,Math.min(lanes,6)-1)*8;
+    const chart = svg('svg', {viewBox:'0 0 ' + p.graph.width + ' ' + height, role:'group', 'aria-label':'Bot collaboration graph'});
+    chart.append(defs,...paths,...nodes.map(n => botCard(n,n.id === p.selected)));
+    p.viewport.replaceChildren(chart);
+    scaleGraph(p);
+  }
+
+  function scaleGraph(p) {
+    const chart = p.viewport.firstElementChild;
+    if (!p.graph?.nodes.length || !chart) return;
+    const {width,height} = p.graph;
+    if (p.fit && p.viewport.clientWidth > 0) {
+      p.scale = Math.min(1, p.viewport.clientWidth / width,
+        p.viewport.clientHeight > 0 ? p.viewport.clientHeight / height : 1);
+    }
+    chart.setAttribute('width',String(width*p.scale)); chart.setAttribute('height',String(height*p.scale));
+    p.percent.textContent = Math.round(100*p.scale) + '%';
+  }
+
+  function inspect(p) {
+    const node = p.graph.nodes.find(n => n.id === p.selected), box = p.inspector;
+    box.replaceChildren(); box.hidden = !node;
+    if (!node) return;
+    const head = el('header'), title = el('h3',node.title), dismiss = button('Close inspector',() => {
+      selectNode(p,null); [...p.viewport.querySelectorAll('[data-arl-node]')].find(b => b.dataset.arlNode === node.id)?.focus();
+    });
+    title.tabIndex = -1;
+    head.append(title,dismiss); box.append(el('small','Node inspector'),head,note(node.role + ' · ' + human(node.task.status)));
+    const fields = el('dl'); box.append(fields);
+    const row = (name, value) => fields.append(el('dt',name),el('dd',value));
+    const attemptLabel = item => {
+      if (item.number) return 'Attempt ' + item.number;
+      const i = node.attempts.findIndex(a => a.id === item.attemptId && a.id);
+      return i >= 0 ? 'Attempt ' + (i + 1) : '';
+    };
+    if (!node.attempts.length) row('Attempts','None recorded');
+    for (const [index, a] of node.attempts.entries()) {
+      row('Attempt ' + (a.number || index+1), [human(a.status),a.error || a.result || a.output?.failure?.message].filter(Boolean).join(' · '));
+      if (typeof a.output?.reproduced === 'boolean') {
+        row('Replay',a.output.reproduced ? 'Matched' : 'Mismatch');
+        if (typeof a.output.supported === 'boolean') row('Hypothesis',a.output.supported ? 'Supported' : 'Unsupported');
+      }
+    }
+    if (!node.tools.length && !node.processes.length) row('Tool receipts','None recorded');
+    for (const tool of node.tools) row('Tool', [toolName(tool),human(tool.status),attemptLabel(tool),
+      Number.isInteger(tool.exitCode) ? 'Exit ' + tool.exitCode : '',tool.errorCode].filter(Boolean).join(' · '));
+    for (const proc of node.processes) {
+      const job = proc.job || proc;
+      row('Process',[toolName(proc),human(proc.status),attemptLabel(proc),Number.isInteger(job.exitCode) ? 'Exit ' + job.exitCode : '',job.error].filter(Boolean).join(' · '));
+    }
+    row('Verification', node.verdict ? human(node.verdict) : 'No verdict recorded');
+    if (node.revision) row('Revision',node.verdict === 'insufficient_evidence' ? '↻ More evidence requested' : '↻ Changes requested');
+    for (const e of node.events) {
+      row('Activity', human(e.kind.replaceAll('.',' ')));
+      const v = eventVerdict(e);
+      if (v) row('Recorded verdict',human(v));
+      for (const line of verificationLines(e)) row('Check', line);
+    }
+    for (const review of node.reviews) {
+      if (review.reviewer.attemptId !== node.task.attemptId) {
+        row('Earlier review',[attemptLabel(review.reviewer),human(review.verdict)].filter(Boolean).join(' · '));
+      }
+      for (const finding of list(review.findings).filter(named)) row('Finding',finding);
+    }
+    const details = el('details',null,'arl-record-details'), ids = el('dl');
+    const ref = (label, value) => { if (named(value)) ids.append(el('dt',label),el('dd',value)); };
+    ref('Task ID',node.task.runId && node.id);
+    ref('Worker',node.events[0]?.workerId); ref('Execution',node.events[0]?.executionId);
+    for (const a of node.attempts) ref('Attempt ID',a.id);
+    for (const t of node.tools) ref('Tool call',t.id);
+    for (const proc of node.processes) { ref('Process ID',proc.id); ref('Server',proc.job?.mcp?.server); }
+    if (ids.childElementCount) { details.append(el('summary','Technical details'),ids); box.append(details); }
+    const links = el('div',null,'arl-outputs');
+    for (const item of node.artifacts) {
+      if (!named(item.id) || item.version == null) continue;
+      const label = (item.title || item.file?.name || item.name || 'Artifact') + ' · v' + item.version;
+      const open = button(label,() => {
+        if (!current(p) || !p.graph.nodes.includes(node)) return;
+        window.AthenaSideView?.close();
+        window.AthenaApp.openWorkspace('artifacts',{artifactId:item.id,version:item.version});
+      });
+      open.disabled = item.status === 'unavailable' || !window.AthenaApp?.openWorkspace;
+      links.append(open,el('code',item.id));
+      if (item.file?.sha256 || item.sha256) links.append(el('code','SHA-256 ' + (item.file?.sha256 || item.sha256)));
+      const review = item.review;
+      const doc = node.manuscripts.find(d => d.documentId === item.documentId && String(d.version) === String(item.documentVersion ?? item.version));
+      if (doc?.assessment?.verdict) {
+        links.append(note('Manuscript review · ' + human(doc.assessment.verdict)));
+        for (const finding of list(doc.assessment.findings).filter(named)) links.append(note(finding));
+      } else if (review?.version != null && String(review.version) === String(item.documentVersion ?? item.version)) {
+        links.append(note('Edition review · ' + human(review.verdict || review.status)));
+      }
+    }
+    for (const r of node.editions) {
+      const kind = r.media_type === 'application/x-athena-bundle' ? 'bundle' : r.sourceTitle ? 'source'
+        : r.media_type === 'text/markdown' || r.media_type === 'application/pdf' ? 'paper' : 'artifact';
+      const label = r.sourceTitle || r.name.replace(/^study-[a-f0-9]{64}-/i,'');
+      const open = button((kind === 'bundle' ? 'Save ' : 'Open ') + label + ' · v' + r.version, () => openEdition(p,r,kind,label));
+      open.disabled = !window.__TAURI__?.core?.invoke;
+      links.append(open, el('code','SHA-256 ' + r.sha256));
+    }
+    if (links.childElementCount) box.append(el('h4','Saved outputs'),links);
+    else row('Artifacts','None recorded');
+  }
+
+  function selectNode(p, id) {
+    if (!current(p)) return;
+    clearReader(p); p.selected = id;
+    for (const n of p.viewport.querySelectorAll('[data-arl-node]')) n.setAttribute('aria-pressed',String(n.dataset.arlNode === id));
+    inspect(p);
+  }
+
+  function workflowControls(p) {
+    const bar = el('div',null,'arl-toolbar'), zoom = el('div',null,'arl-zoom');
+    zoom.setAttribute('role','group'); zoom.setAttribute('aria-label','Graph zoom');
+    p.requests = el('select'); p.requests.setAttribute('aria-label','Workflow request');
+    p.requests.addEventListener('change', () => {
+      p.request = p.requests.value; void refresh(p);
+    });
+    function control(label, text, action) {
+      const b = button(text,action); b.setAttribute('aria-label',label); b.title = label; return b;
+    }
+    function zoomBy(delta) {
+      p.fit = false; p.scale = Math.min(3,Math.max(.1, Math.round((p.scale+delta)*100)/100)); scaleGraph(p);
+    }
+    p.percent = el('output','100%'); p.percent.setAttribute('aria-label','Graph zoom level');
+    zoom.append(control('Zoom out','−',()=>zoomBy(-.25)),p.percent,control('Zoom in','+',()=>zoomBy(.25)),
+      control('Fit graph','Fit',()=>{p.fit = true; scaleGraph(p);}),
+      control('Actual size','1:1',()=>{p.fit = false; p.scale = 1; scaleGraph(p);}));
+    p.controls = zoom; bar.append(p.requests,zoom);
+    p.viewport = el('div',null,'arl-viewport'); p.viewport.tabIndex = 0;
+    p.viewport.setAttribute('aria-label','Workflow graph. Scroll to explore, or select a bot to inspect its records.');
+    const activate = e => {
+      const target = e.target.closest?.('[data-arl-node]');
+      if (!target || e.type === 'keydown' && !['Enter',' '].includes(e.key)) return;
+      e.preventDefault(); selectNode(p,target.dataset.arlNode);
+    };
+    p.viewport.addEventListener('click',activate);
+    p.viewport.addEventListener('keydown',activate);
+    let pan;
+    p.viewport.addEventListener('pointerdown',e => {
+      if (e.button !== 0 || e.pointerType !== 'mouse' || e.target.closest('[data-arl-node]')) return;
+      pan = {x:e.clientX,y:e.clientY,left:p.viewport.scrollLeft,top:p.viewport.scrollTop};
+      p.viewport.setPointerCapture(e.pointerId);
+    });
+    p.viewport.addEventListener('pointermove',e => {
+      if (!pan) return;
+      p.viewport.scrollLeft = pan.left + pan.x - e.clientX; p.viewport.scrollTop = pan.top + pan.y - e.clientY;
+    });
+    p.viewport.addEventListener('lostpointercapture',()=>{pan = null;});
+    p.inspector = el('section',null,'arl-inspector'); p.inspector.id = 'arl-inspector'; p.inspector.hidden = true;
+    p.inspector.setAttribute('aria-label','Node inspector');
+    p.legend = el('div',null,'arl-legend'); p.legend.append(el('span','Dependency'),el('span','Delegation'));
+    p.warning = note(''); p.warning.setAttribute('role','status');
+    p.checkpoint = note(''); p.checkpoint.hidden = true;
+    p.shell.append(bar,p.checkpoint,p.warning,p.viewport,p.legend,p.inspector,p.reader);
+    if (typeof ResizeObserver === 'function') {
+      p.resize = new ResizeObserver(() => { if (p.fit) scaleGraph(p); });
+      p.resize.observe(p.viewport);
+    }
+  }
+
+  function render(p) {
+    if (!current(p)) return;
+    p.alert.textContent = p.errors.join(' · '); p.alert.hidden = !p.errors.length;
+    if (p.tab === 'canvas') { renderCanvas(p); return; }
+    const app = appState(), s = app.workspace || app;
+    const bound = p.scope.projectId && p.scope.sessionId && !['demo','preview'].includes(s.mode);
+    const tasks = bound ? list(s.tasks).filter(t => inConversation(t,p.scope)) : [];
+    const runs = new Map();
+    for (const t of tasks) if (t.runId && (!runs.has(t.runId) || !t.parentTaskId)) runs.set(t.runId,t.title);
+    if (bound && s.run?.id && !runs.has(s.run.id)) runs.set(s.run.id,s.run.goal);
+    for (const e of p.events) if (!runs.has(e.executionId)) runs.set(e.executionId,'Research activity');
+    const latest = bound && s.run?.id || [...runs.keys()].at(-1) || '';
+    if (p.view || tasks.some(t => !t.runId)) runs.set('',p.view?.study.goal || 'Recorded tasks');
+    if (!runs.has(p.request)) p.request = null;
+    const id = p.request ?? latest;
+    const choices = JSON.stringify([...runs]);
+    if (p.choices !== choices) {
+      p.choices = choices; p.requests.replaceChildren();
+      let index = 0;
+      for (const [key,label] of runs) {
+        const option = el('option',(key ? 'Request ' + (++index) : 'Study') + ' · ' + (label || 'Waiting for tasks'));
+        option.value = key; p.requests.append(option);
+      }
+    }
+    if (p.requests.value !== id) p.requests.value = id;
+    p.requests.hidden = runs.size < 2;
+    if (id !== p.shown) {
+      clearReader(p); p.selected = null; p.scale = 1; p.fit = false; p.shown = id;
+      p.viewport.scrollTop = p.viewport.scrollLeft = 0;
+    }
+    const view = id ? null : p.view;
+    p.checkpoint.hidden = !view;
+    if (view) {
+      const state = view.study.status === 'running' && !view.live ? 'Interrupted' : human(view.study.status);
+      p.checkpoint.textContent = [state,view.study.goal,view.study.reason].filter(Boolean).join(' · ');
+    }
+    const history = id ? p.events.filter(e => e.executionId === id) : [];
+    const snapshot = {...p.scope,run:{id},tasks,attempts:s.attempts,processes:s.processes,tools:s.tools,
+      agents:s.agents,artifacts:s.artifacts,reviews:p.reviews ?? s.reviews,manuscripts:p.manuscripts};
+    const signature = JSON.stringify([snapshot,view,history,Boolean(p.loading && !p.known),p.errors.length]);
+    if (signature === p.signature) return;
+    p.signature = signature;
+    const active = document.activeElement, focusId = active?.closest?.('[data-arl-node]')?.dataset.arlNode;
+    const restore = p.inspector.contains(active) ? [...p.inspector.querySelectorAll('button')].indexOf(active) : -1;
+    p.graph = project(snapshot,view,history);
+    const {nodes,edges,missing,duplicates,cyclicIds} = p.graph;
+    p.controls.hidden = !nodes.length; p.legend.hidden = !edges.length;
+    p.warning.textContent = [cyclicIds.length && 'Circular relationship detected. Tasks in the cycle share a level.',
+      missing.length && 'Some linked tasks are missing from this request.',
+      duplicates.length && 'Duplicate task records were received. Each task appears once.'].filter(Boolean).join(' ');
+    p.warning.hidden = !p.warning.textContent;
+    if (nodes.length) drawGraph(p);
+    else {
+      const empty = el('div',null,'arl-empty');
+      if (p.loading && !p.known) empty.append(el('strong','Loading workflow…'));
+      else if (p.errors.length) empty.append(el('strong','Workflow records unavailable'));
+      else empty.append(el('strong','No workflow tasks recorded'),
+        note('Ask Athena to research a topic in the main chat. Recorded work will appear here.'));
+      p.viewport.replaceChildren(empty);
+    }
+    if (p.selected != null && !nodes.some(n => n.id === p.selected)) { clearReader(p); p.selected = null; }
+    inspect(p);
+    if (focusId) [...p.viewport.querySelectorAll('[data-arl-node]')].find(n => n.dataset.arlNode === focusId)?.focus({preventScroll:true});
+    if (restore >= 0) p.inspector.querySelectorAll('button')[restore]?.focus({preventScroll:true});
+  }
+
+  async function refresh(p = panel) {
+    if (!p || !current(p)) return;
+    const args = p.scope, native = connected(p);
+    const app = appState(), s = app.workspace || app;
+    const hosted = p.tab === 'workflow' && window.AthenaHosted && s.mode === 'runtime' && args.sessionId
+      && list(s.projects).some(project => project.id === args.projectId && project.researchWorkflow);
+    if (!native && !hosted) { render(p); return; }
+    if (p.loading) { render(p); p.again = true; return; }
+    p.loading = true;
+    try {
+      render(p);
+      const reads = [];
+      if (native) {
+        reads.push(['Study',ipc('native_study_status',args).then(v => checkpoint(v,args)),v => {p.view = v;}],
+          ['Activity',ipc('native_study_events',{...args,afterSeq:0}).then(events => {
+            if (!Array.isArray(events)) throw Error('Invalid research history.');
+            return scopedEvents(events,args);
+          }),v => {p.events = v;}]);
+      }
+      if (hosted) {
+        // Use the same read-only RPCs as the research board and manuscript panel.
+        const read = async (method,params) => {
+          const response = await fetch('/api/rpc',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({method,args:params}),signal:p.abort.signal});
+          if (!response.ok) throw Error('Review records unavailable.');
+          return (await response.json()).result;
+        };
+        reads.push(['Reviews',read('getResearch',[args.projectId,args.sessionId])
+          .then(result => {
+            if (result?.schemaVersion !== 1 || result.projectId !== args.projectId || !inConversation(result,args)
+              || !Array.isArray(result.reviews)) throw Error('Invalid review records.');
+            return result.reviews;
+          }),v => {p.reviews = v;}]);
+        if (app.records?.capabilities?.getDocument && p.graph) {
+          const papers = new Map();
+          for (const node of p.graph.nodes) for (const a of node.artifacts) {
+            const version = a.documentVersion ?? a.version;
+            if (!named(a.documentId) || version == null) continue;
+            if (s.revision != null && list(p.manuscripts).some(d => d.documentId === a.documentId && d.version === version
+              && d.assessment?.verdict && d.revision === s.revision)) continue;
+            papers.set(JSON.stringify([a.documentId,version]),{...args,documentId:a.documentId,version});
+          }
+          for (const request of papers.values()) {
+            reads.push(['Manuscript',read('getDocument',[request]).then(doc => {
+              if (doc?.projectId !== args.projectId || doc.documentId !== request.documentId || doc.version !== request.version) {
+                throw Error('Manuscript review edition mismatch.');
+              }
+              const {projectId,documentId,version,currentVersion,assessment} = doc;
+              return {projectId,documentId,version,currentVersion,assessment,revision:s.revision};
+            }),doc => {
+              p.manuscripts = [...list(p.manuscripts).filter(d => d.documentId !== doc.documentId || d.version !== doc.version),doc];
+            }]);
+          }
+        }
+      }
+      const outcomes = await Promise.allSettled(reads.map(([,request]) => request));
+      if (!current(p)) return;
+      p.errors = []; p.known = true;
+      outcomes.forEach((result,i) => {
+        if (result.status === 'fulfilled') reads[i][2](result.value);
+        else p.errors.push(reads[i][0] + ' · ' + errorText(result.reason));
+      });
+      if (native && p.tab === 'canvas' && p.toolGoal !== (p.view?.study.goal || '')) {
+        p.toolGoal = p.view?.study.goal || '';
+        try {
+          p.tools = list(await ipc('native_study_discover_tools',{...args,...(p.toolGoal ? {goal:p.toolGoal} : {})}))
+            .filter(t => named(t?.name) && named(t.availability?.kind)); p.toolError = '';
+        } catch (e) { p.toolError = errorText(e); p.tools = []; }
+      }
+    } finally {
+      p.loading = false;
+      if (current(p)) {
+        render(p);
+        if (p.again) { p.again = false; void refresh(p); }
+      }
+    }
+  }
   function close(restore = true) {
     if (!panel) return;
     const p = panel; panel = null;
-    clearInterval(p.timer); p.unlisten?.(); p.hyra?.destroy();
-    clearReader(p); p.shell.remove();
-    if (restore && p.opener?.isConnected) {
-      if (p.opener.dataset?.arlEntry === 'home') window.AthenaSideView?.close();
-      p.opener.focus();
+    clearInterval(p.timer); p.abort.abort(); p.resize?.disconnect();
+    for (const off of p.unlisten) off();
+    p.hyra?.destroy(); clearReader(p); p.shell.remove();
+    if (restore) {
+      if (p.tab === 'workflow') window.AthenaSideView?.close();
+      else p.opener?.focus();
     }
+  }
+  function mount(tab, parent, opener) {
+    if (panel?.shell.parentNode === parent && current(panel)) return;
+    close(false);
+    const p = {tab,scope:scope(),opener,view:null,events:[],tools:[],errors:[],unlisten:[],
+      selected:null,request:null,readId:0,hyraTab:'board',abort:new AbortController()};
+    panel = p;
+    p.shell = el('section',null,'arl-panel arl-' + tab);
+    const header = el('header',null,'arl-heading');
+    p.heading = el('h2',tab === 'workflow' ? 'Agent workflow' : 'Study results'); p.heading.tabIndex = -1;
+    header.append(p.heading); p.shell.setAttribute('aria-label',p.heading.textContent);
+    p.alert = el('p',null,'arl-alert'); p.alert.setAttribute('role','status');
+    p.reader = el('section',null,'arl-reader'); p.reader.hidden = true;
+    p.shell.append(header,p.alert);
+    if (tab === 'workflow') workflowControls(p);
+    else {
+      header.append(button('Close results',()=>close())); p.body = el('div');
+      p.shell.append(p.reader,p.body);
+    }
+    parent.prepend(p.shell);
+    if (connected(p) && window.__TAURI__.event?.listen) {
+      const listen = (name, handler) => Promise.resolve(window.__TAURI__.event.listen(name,({payload}) => {
+        if (current(p) && handler(payload)) void refresh(p);
+      },{target:{kind:'WebviewWindow',label:'native'}})).then(off => {
+        if (p === panel) p.unlisten.push(off); else off();
+      }).catch(() => { /* Polling also covers hosts without event delivery. */ });
+      listen('athena-native-study',payload => payload && same(payload,p.scope));
+      listen('athena-native-event',payload => payload?.projectId === p.scope.projectId
+        && payload.event?.session_id === p.scope.sessionId && payload.event.kind === 'research.event');
+    }
+    p.timer = setInterval(() => { if (!document.hidden && current(p) && !p.loading) void refresh(p); },5000);
+    return refresh(p);
   }
   function open(tab = 'workflow', opener = document.activeElement) {
     if (tab !== 'canvas') tab = 'workflow';
-    const root = document.querySelector('#athena-codex');
-    if (!root) return;
     window.AthenaSideView?.open(tab);
-    const parent = root.querySelector('#sv-' + tab) || root;
-    if (panel && current(panel) && panel.shell.parentNode === parent) { panel.heading.focus(); return; }
-    close(false);
-    const selected = scope();
-    const p = {scope:selected, opener, view:null, tools:[], events:[], errors:[], message:'', known:false,
-      revision:0, readId:0, hyraTab:'board', pending:mutations.get(JSON.stringify(selected)) || '', listCount:null};
-    panel = p;
-    p.shell = el('section', null, 'arl-panel'); p.shell.setAttribute('aria-label','Autonomous Research Loop');
-    const header = el('header',null,'arl-heading');
-    p.heading = el('h2','Autonomous Research Loop'); p.heading.tabIndex = -1;
-    header.append(p.heading, button('Close loop', () => close()));
-    p.status = el('p',null,'arl-status'); p.status.setAttribute('role','status');
-    p.alert = el('p',null,'arl-alert'); p.alert.setAttribute('role','alert');
-    p.summary = el('p',null,'arl-goal'); p.reason = note('');
-    p.form = el('form',null,'arl-launch');
-    const goal = field('Goal','goal','',true), metric = field('Target metric','targetMetric','Balanced accuracy'),
-      constraints = field('Constraints','constraints','',true);
-    p.goal = goal.input; p.metric = metric.input; p.constraints = constraints.input;
-    p.goal.required = p.metric.required = true;
-    p.goal.placeholder = 'What should Athena investigate?';
-    p.constraints.placeholder = 'Data, methods or resource limits';
-    p.start = el('button','Start Autonomous Research','arl-primary'); p.start.type = 'submit';
-    p.form.append(goal.wrap, metric.wrap, constraints.wrap, note('The engine receives the target and constraints with your goal. Classification runs report balanced accuracy.'), p.start);
-    p.form.addEventListener('submit', e => { e.preventDefault(); void mutate(p,'start'); });
-    const actions = el('div',null,'arl-actions');
-    p.cancel = button('Cancel', () => mutate(p,'cancel')); actions.append(p.cancel);
-    const reload = button('Refresh', () => refresh(p)); reload.disabled = !connected(p); actions.append(reload);
-    p.reader = el('section',null,'arl-reader'); p.reader.hidden = true;
-    p.body = el('div');
-    p.shell.append(header,p.status,p.alert,p.summary,p.reason,p.form,actions,p.reader,p.body);
-    parent.prepend(p.shell); render(p); p.heading.focus({preventScroll:true});
-    if (connected(p)) {
-      const event = window.__TAURI__.event;
-      if (event?.listen) Promise.resolve(event.listen('athena-native-study', ({payload}) => {
-        if (current(p) && payload && same(payload,p.scope)) void refresh(p,false);
-      }, {target:{kind:'WebviewWindow',label:'native'}})).then(off => {
-        if (p === panel) p.unlisten = off; else off?.();
-      }).catch(() => { /* The checkpoint poll also covers hosts without event delivery. */ });
-      p.timer = setInterval(() => { if (!document.hidden && current(p) && !p.loading && !p.pending) void refresh(p,false); }, 5000);
-    }
-    return refresh(p);
+    const parent = document.querySelector('#athena-codex #sv-' + tab);
+    if (parent) return mount(tab,parent,opener);
   }
-
   function install() {
     const root = document.querySelector('#athena-codex');
-    if (!root) return;
-    const dock = root.querySelector('.ac-composer-dock'), places = [
-      [dock?.querySelector('.ac-chat-suggestions') || dock || root.querySelector('#ac-composer-slot'), 'workflow', 'home'],
-      [root.querySelector('#sv-workflow'), 'workflow', 'workflow'], [root.querySelector('#sv-canvas'), 'canvas', 'canvas'],
-    ];
-    for (const [host, tab, place] of places) {
-      if (!host) continue;
-      const old = root.querySelector('[data-arl-entry="' + place + '"]');
-      if (old?.parentNode === host) continue;
-      const b = old || button('Autonomous Research', e => { void open(tab,e.currentTarget); },'arl-entry');
-      b.dataset.arlEntry = place; host.prepend(b);
+    const canvas = root?.querySelector('#sv-canvas'), workflow = root?.querySelector('#sv-workflow');
+    if (canvas && !canvas.querySelector('[data-arl-entry="canvas"]')) {
+      const b = button('Study results',e => open('canvas',e.currentTarget),'arl-entry');
+      b.dataset.arlEntry = 'canvas'; canvas.prepend(b);
     }
-    if (panel && (!panel.shell.isConnected || !current(panel))) {
-      const tab = panel.shell.parentNode?.id === 'sv-canvas' ? 'canvas' : 'workflow';
-      const visible = panel.shell.isConnected && !panel.shell.closest('[hidden],[inert]');
-      const opener = panel.opener;
-      close(false); if (visible) void open(tab,opener);
-    } else if (panel?.shell.closest('#athena-side-view[inert], .sv-page[hidden]')) close(false);
+    if (panel && (!panel.shell.isConnected || panel.shell.closest('[hidden],[inert],[aria-hidden="true"]') || !current(panel))) {
+      const reopen = panel.tab === 'canvas' && panel.shell.parentNode === canvas && !canvas.closest('[hidden],[inert],[aria-hidden="true"]');
+      close(false);
+      if (reopen) void mount('canvas',canvas);
+    }
+    if (workflow && !workflow.closest('[hidden],[inert],[aria-hidden="true"]')) {
+      if (panel?.tab === 'workflow') render(panel);
+      else void mount('workflow',workflow);
+    }
   }
   let observer;
   function boot() {
     install();
     if (observer || !document.body) return;
-    const selector = '#athena-codex,.ac-composer-dock,.ac-chat-suggestions,#ac-composer-slot,#sv-workflow,#sv-canvas';
+    const selector = '#athena-codex,#athena-side-view,#sv-workflow,#sv-canvas';
     observer = new MutationObserver(records => {
-      if (records.some(m => m.type === 'attributes' || [...m.addedNodes,...m.removedNodes].some(n =>
-        n.nodeType === 1 && (n.matches(selector) || n.querySelector(selector))))) install();
+      if (records.some(m => m.type === 'attributes' ? m.target.matches(selector) :
+        [...m.addedNodes,...m.removedNodes].some(n => n.nodeType === 1 && (n.matches(selector) || n.querySelector(selector))))) install();
     });
-    observer.observe(document.body,{childList:true, subtree:true, attributes:true,
-      attributeFilter:['data-project-id','data-session-id','data-sv-open','data-open','hidden','inert']});
+    observer.observe(document.body,{childList:true,subtree:true,attributes:true,
+      attributeFilter:['data-project-id','data-session-id','data-session-bound','data-sv-open','data-open','hidden','inert']});
   }
-  window.AthenaAutonomousLoop = Object.freeze({open, close:() => close(), refresh:() => refresh(), project});
+  window.AthenaAutonomousLoop = Object.freeze({open,close:()=>close(),refresh:()=>refresh(),project,projectStudy});
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',boot,{once:true});
   else boot();
   window.addEventListener('athena:ready',boot);
