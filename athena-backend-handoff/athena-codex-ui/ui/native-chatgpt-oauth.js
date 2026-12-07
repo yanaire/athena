@@ -233,6 +233,17 @@
       else replyNode.textContent = result.reply;
       log.append(replyNode);
       history.push({role:'user', content:value}, {role:'assistant', content:result.reply});
+      const rootEl = document.getElementById('athena-codex');
+      const pid = rootEl?.dataset?.projectId, sid = rootEl?.dataset?.sessionId;
+      if (pid && sid) {
+        const exportMsgs = history.map(m => ({
+          role: m.role,
+          content: m.content,
+          model: m.role === 'assistant' ? (turn.model || null) : null,
+          timestamp: new Date().toISOString(),
+        }));
+        void invoke('native_sync_chat_history', { projectId: pid, sessionId: sid, messages: exportMsgs }).catch(() => {});
+      }
       if (turn.scope === scope() && log.isConnected && composer.getValue() === value) composer.setValue('');
     } catch {
       message.remove();

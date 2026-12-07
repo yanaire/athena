@@ -36,6 +36,7 @@ pub(crate) mod browser;
 pub(crate) mod browser_use;
 pub(crate) mod computer_use;
 pub(crate) mod embedded_browser;
+pub(crate) mod local_workspace;
 pub(crate) mod pty_terminal;
 mod chat_approval;
 mod chat_browser;
@@ -909,16 +910,20 @@ pub async fn native_create_project(
     name: String,
     description: Option<String>,
     template: Option<ProjectTemplate>,
+    local_path: Option<String>,
 ) -> Result<Snapshot> {
+    let project_id = Uuid::new_v4().to_string();
     let starter_session = template.map(|ProjectTemplate::Research| Uuid::new_v4().to_string());
-    host(&app)?.change_selection(|store| {
+    let snapshot = host(&app)?.change_selection(|store| {
         store.create_project_with_setup(
-            &Uuid::new_v4().to_string(),
+            &project_id,
             &name,
             description.as_deref(),
             starter_session.as_deref().map(|id| (id, "Research notes")),
         )
-    })
+    })?;
+    let _ = local_workspace::ensure_project_dir(&app, &project_id, &name, local_path.as_deref());
+    Ok(snapshot)
 }
 
 #[tauri::command]

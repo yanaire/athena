@@ -256,3 +256,64 @@
   --auc-trace-1: var(--ac-plot);
 }
 #athena-codex .auc-card { --ac-accent: var(--ac-plot); }
+
+/* Sidebar project folder tree & hover delete/folder actions */
+#athena-codex .ac-project-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+#athena-codex .ac-project-row > .ac-project-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#athena-codex .ac-project-actions,
+#athena-codex .ac-session-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  opacity: 0.45;
+  transition: opacity 0.14s ease;
+}
+#athena-codex .ac-project-row:hover .ac-project-actions,
+#athena-codex .ac-project-row:focus-within .ac-project-actions,
+#athena-codex .ac-recent-row:hover .ac-session-actions,
+#athena-codex .ac-recent-row:focus-within .ac-session-actions {
+  opacity: 1;
+}
+#athena-codex .ac-project-threads {
+  margin-left: 14px;
+  padding-left: 8px;
+  border-left: 1px solid var(--ac-line);
+  margin-top: 2px;
+  margin-bottom: 6px;
+}
+
+/* Slim auto-collapsing chat composer (~52px) once a conversation has messages */
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .ac-composer-dock {
+  padding-top: 6px;
+  padding-bottom: 10px;
+}
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .ac-composer-dock :is(.ac-composer-caption, #ac-composer-caption, #ac-native-mode, #ac-native-status, .ac-native-status, .ac-home-pills) {
+  display: none !important;
+}
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .acm-box {
+  padding: 6px 10px;
+  min-height: 46px;
+  transition: padding 0.16s ease;
+}
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .acm-box:not(:focus-within) textarea {
+  min-height: 26px !important;
+  max-height: 30px !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+  overflow: hidden;
+}
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .acm-box:not(:focus-within) .acm-tools {
+  margin-top: 2px !important;
+}
+#athena-codex .ac-conversation:has(.ac-stream-message, .ac-message, .ac-response, .ac-user-bubble) .acm-box:focus-within textarea {
+  min-height: 48px;
+  max-height: 160px;
+}

@@ -460,6 +460,19 @@ fn launch(
             }
             let files = study.tasks.iter().filter(|stage| stage.stage == athena_research::autonomous::study::state::Stage::Report)
                 .flat_map(|stage| &stage.artifacts).collect::<Vec<_>>();
+            if !files.is_empty() {
+                if let Ok(sel) = owner.store.selection() {
+                    let project_name = sel.projects.iter().find(|p| p.id == project).map(|p| p.name.clone()).unwrap_or_else(|| "Research Project".into());
+                    let session_name = sel.sessions.iter().find(|s| s.id == session).map(|s| s.name.clone()).unwrap_or_else(|| "Conversation".into());
+                    let mut exported = Vec::new();
+                    for receipt in &files {
+                        if let Ok((_, bytes)) = owner.store.publication(&project, &receipt.name, receipt.version) {
+                            exported.push((receipt.name.clone(), bytes));
+                        }
+                    }
+                    let _ = super::local_workspace::sync_study_artifacts(&app, &project, &project_name, &session, &session_name, &exported);
+                }
+            }
             Ok(json!({"status":study.status,"files":files}))
         }.await;
         let _ = workflow::finish(&app, &project, &task, "Autonomous research", outcome);

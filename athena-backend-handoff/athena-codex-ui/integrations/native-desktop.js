@@ -1039,11 +1039,31 @@
     const label = node('label', creatingProject ? 'Project name' : 'Conversation name', 'ac-field-label');
     label.htmlFor = input.id;
     const projectOptions = creatingProject ? window.AthenaNativeWorkspaceBridge?.projectOptions?.(snapshot) : null;
-    const fields = projectOptions ? [label, input, projectOptions.node] : [label, input];
+    const fields = [label, input];
+    let folderInput = null;
+    if (creatingProject) {
+      const folderLabel = node('label', 'Local folder (auto-creates ~/Documents/AthenaProjects/<name>)', 'ac-field-label');
+      const folderRow = node('div', '', 'ac-folder-pick-row');
+      folderRow.style.cssText = 'display:flex;gap:6px;align-items:center;';
+      folderInput = node('input', '', 'ac-select');
+      folderInput.placeholder = '~/Documents/AthenaProjects/<project name>';
+      folderInput.style.flex = '1';
+      const pickBtn = button('Choose…', 'ac-btn');
+      pickBtn.onclick = async () => {
+        try {
+          const picked = await invoke('native_pick_project_folder', { defaultName: input.value.trim() || null });
+          if (picked) folderInput.value = picked;
+        } catch (_) {}
+      };
+      folderRow.append(folderInput, pickBtn);
+      fields.push(folderLabel, folderRow);
+    }
+    if (projectOptions) fields.push(projectOptions.node);
     openEditor(creatingProject ? 'New project' : 'New conversation', fields, 'Create', async () => {
       const name = input.value.trim();
       if (!name) return false;
-      return changeSelection(command, creatingProject ? { name, ...projectOptions?.values() } : { projectId: project.id, name });
+      const localPath = folderInput?.value.trim() || null;
+      return changeSelection(command, creatingProject ? { name, localPath, ...projectOptions?.values() } : { projectId: project.id, name });
     });
   }
 
@@ -1361,6 +1381,7 @@
     for (const item of snapshot?.projects || []) {
       const group = node('div', '', 'ac-live-project');
       const current = item.id === project?.id;
+      const projectRow = node('div', '', 'ac-project-row');
       const pick = button('', 'ac-project-label cursor-interaction' + (current ? ' ac-selected' : ''));
       pick.dataset.selectProject = item.id;
       if (current) pick.setAttribute('aria-current', 'true');
@@ -1368,9 +1389,30 @@
       pick.disabled = busy || !capabilities().projects;
       pick.innerHTML = '<i data-lucide="' + (current ? 'chevron-down' : 'chevron-right') + '" aria-hidden="true"></i><i data-lucide="folder" aria-hidden="true"></i><span></span>';
       pick.querySelector('span').textContent = item.name;
-      group.append(pick);
+      const folderActions = node('div', '', 'ac-project-actions');
+      const openFinder = navigationButton('Open local folder in Finder', 'folder-open', () => {
+        void invoke('native_open_project_folder', { projectId: item.id }).catch(() => {});
+      });
+      openFinder.title = 'Open local folder in Finder';
+      openFinder.disabled = busy;
+      const delProject = navigationButton('Delete project', 'trash-2', () => {
+        openEditor(
+          'Delete project',
+          [node('p', `Delete project "${item.name}" and move its local folder to Trash?`)],
+          'Delete',
+          () => changeSelection('delete_project', { projectId: item.id }),
+        );
+      });
+      delProject.title = 'Delete project';
+      delProject.disabled = busy;
+      folderActions.append(openFinder, delProject);
+      projectRow.append(pick, folderActions);
+      group.append(projectRow);
       if (current) {
-        const threads = node('div', '', 'ac-threads');
+        const threads = node('div', '', 'ac-threads ac-project-threads');
+        if (!snapshot.sessions?.length) {
+          threads.append(node('p', 'No conversations yet', 'ac-project-empty'));
+        }
         for (const session of snapshot.sessions) {
           const selected = session.id === binding?.sessionId;
           const select = button(session.name, 'ac-thread-item cursor-interaction' + (selected ? ' ac-selected' : ''));
@@ -1380,6 +1422,7 @@
           select.disabled = busy || !capabilities().sessions;
           const row = node('div','','ac-recent-row');
           row.append(select);
+          const rowActions = node('div', '', 'ac-session-actions');
           if (selected && !binding?.archive) {
             const rename = navigationButton('Rename conversation','pencil', () => {
               if (binding?.sessionId !== session.id) return;
@@ -1390,17 +1433,32 @@
             });
             rename.title='Rename conversation'; rename.setAttribute('aria-label',rename.title);
             rename.disabled = busy;
-            row.append(rename);
+            rowActions.append(rename);
           }
+          const delSession = navigationButton('Delete conversation', 'trash-2', () => {
+            openEditor(
+              'Delete conversation',
+              [node('p', `Delete "${session.name}" and move its local chat folder to Trash?`)],
+              'Delete',
+              () => changeSelection('delete_session', { projectId: project.id, sessionId: session.id }),
+            );
+          });
+          delSession.title = 'Delete conversation';
+          delSession.setAttribute('aria-label', delSession.title);
+          delSession.disabled = busy;
+          rowActions.append(delSession);
+          row.append(rowActions);
           threads.append(row);
         }
-        recent.append(threads);
+        group.append(threads);
       }
       list.append(group);
     }
+    const recentSection = recent.closest('.ac-sidebar-section') || recent.parentElement;
+    if (recentSection && recentSection !== list.parentElement) recentSection.hidden = true;
+    if (window.lucide?.createIcons) window.lucide.createIcons({ root: list });
     if (!busy && focused?.selectProject) list.querySelector('[data-select-project="' + CSS.escape(focused.selectProject) + '"]')?.focus({ preventScroll: true });
-    if (!snapshot?.sessions?.length) recent.append(node('p','No conversations yet','ac-project-empty'));
-    if (!busy && focused?.selectSession) recent.querySelector('[data-select-session="' + CSS.escape(focused.selectSession) + '"]')?.focus({ preventScroll: true });
+    if (!busy && focused?.selectSession) list.querySelector('[data-select-session="' + CSS.escape(focused.selectSession) + '"]')?.focus({ preventScroll: true });
   }
 
   function updateHeader(state) {
