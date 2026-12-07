@@ -4,46 +4,54 @@
     <img src="assets/icon-light.png" width="112" height="112" alt="Athena">
   </picture>
   <h1>Athena</h1>
-  <p><strong>내 컴퓨터에서 관리하는 AI 연구 작업 공간.</strong></p>
+  <p><strong>통합 채팅, 멀티봇 자율 연구, 5-탭 엔지니어링 워크벤치를 갖춘 로컬 퍼스트 AI 연구 작업 공간.</strong></p>
   <p><a href="README.md">English</a> · <strong>한국어</strong> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
+  <p>
+    <a href="docs/release/v0.6.0-developer-preview.md"><strong>v0.6.0 릴리스 노트</strong></a> ·
+    <a href="https://github.com/yanaire/athena/releases"><strong>다운로드</strong></a> ·
+    <a href="docs/native-engine/autonomous-study.md"><strong>자율 연구 흐름</strong></a> ·
+    <a href="docs/engineering/README.md"><strong>Engineering SDK</strong></a>
+  </p>
 </div>
 
-**Athena v0.5.0 — Developer Preview**의 유일한 데스크톱 런타임은 Native Rust Engine입니다. 데스크톱 패키지에는 Pi SDK와 Node.js 사이드카(`athena-node`)가 포함되지 않습니다.
+<p align="center">
+  <img src="assets/athena-v060-demo.gif" alt="로컬 프로젝트 폴더 트리, 인라인 SVG 검증 차트가 포함된 통합 채팅, 5-탭 엔지니어링 워크벤치 Side View를 보여주는 Athena v0.6.0 실제 작동 데모" width="100%">
+</p>
 
-- **모델과 네트워크.** OpenAI Chat Completions 및 Responses, Anthropic, Gemini, Azure, Ollama 등을 포함한 15개 어댑터를 지원합니다. Credential Broker는 OS 파일 권한으로 자격 증명 파일 접근을 제한합니다. 멀티모달 이미지 입력은 순수 Rust로 처리합니다. 모델 제공자와 HTTP MCP는 엔터프라이즈 프록시 및 사용자 지정 CA 인증서를 위한 네트워크 정책을 공유합니다. 원격 추론 입력은 선택한 제공자에게 전송됩니다.
-- **연구 흐름.** Research Bots에 수치 미션을 위임하고 Team에서 진행을 살펴보며 Research Inspector에서 측정값과 인용을 검토할 수 있습니다. 원고 편집기에서 초안을 열고 PDF.js로 PDF를 미리 봅니다.
-- **도구와 엔지니어링.** MCP stdio 또는 Streamable HTTP 서버를 연결하고 QuickJS 및 Python WASI Code Mode를 실행하며 Engineering Surfaces에서 결과를 검토할 수 있습니다. [Engineering SDK](docs/engineering/README.md)
+**Athena v0.6.0 — Developer Preview**는 Node.js 사이드카 없이 단일 **Native Rust Engine**(Tauri 데스크톱, `#![forbid(unsafe_code)]`, 엄격한 CSP `default-src 'none'`)으로 동작합니다. 프로젝트 폴더, 대화 기록, 문헌 근거, 재현 가능한 `.athena` 연구 번들이 모두 내 컴퓨터에 안전하게 저장됩니다.
 
-## 대화에서 연구 시작하기
+## Athena 작동 방식
 
-1. **Settings → Models & connections**에서 로컬 Ollama 모델을 연결하고 검증한 뒤 프로젝트 대화에서 해당 프로필을 선택하세요. **Research** 모드를 선택하거나 `/research`를 입력하세요.
-2. Signal Viewer에서 등록한 신호의 구간과 채널을 선택해 첨부하세요. 공개 문헌 검색어와 출처, 가설, 연구 계획을 검토한 뒤 실행할 도구의 입력과 데이터 판본을 확인하고 승인하세요.
-3. 선택한 신호에서는 채널별 RMS를 확인할 수 있습니다. 합성 분류 실험에서는 Scientific Notebook에서 Python으로 두 방법을 비교하고 새 커널에서 재실행합니다. 보고서에는 사전 기준과 결과, 독립 검증이 기록됩니다. Follow AI로 Workspace에서 인용된 판본을 열고, 체크포인트에서 중단·재개하거나 Research Bundle을 저장할 수 있습니다. [자율 연구 흐름](docs/native-engine/autonomous-study.md)
+1. **실제 로컬 프로젝트 폴더로 연구 정리.** `~/Documents/AthenaProjects/<project>` 또는 직접 고른 로컬 폴더에 프로젝트를 생성합니다. 모든 대화는 `chats/<session>/{chat.md, chat.json, artifacts/*}`로 자동 동기화되며, 휴지통 기반 안전 삭제와 백그라운드 대화 제목 자동 요약을 지원합니다.
+2. **통합 채팅 캔버스에서 바로 연구 실행.** **ChatGPT OAuth (`gpt-6-luna`)**, 로컬 **Ollama**, 그리고 OpenAI·Anthropic·Gemini·Azure 등 15개 모델 어댑터를 연결할 수 있습니다. 대화가 시작되면 입력창이 컴팩트하게 축소되어 대화 흐름과 **인라인 SVG 정량 검증 차트**(`verification_report.json`, `baseline.json`, `proposed.json`), **인라인 Markdown 논문 미리보기**를 한눈에 볼 수 있습니다.
+3. **사용자 승인 기반 5-봇 멀티 에이전트 자율 연구.** Research 모드에서는 5명의 전문 에이전트(`paper-explorer`, `chief`, `data-analyst`, `engineering-bot`, `research-verifier`)가 Crossref·Europe PMC 문헌 검색, 실험 프로토콜 고정, Python 비교 실험 및 새 커널 독립 재검증, 정량 표와 실제 DOI 참고문헌이 포함된 8개 섹션 학술 논문 작성까지 협업합니다. 모든 외부 검색과 도구 입력은 사용자의 명시적 승인을 거쳐 실행됩니다.
+4. **대화 옆에서 근거를 바로 확인하는 5-탭 Side View.** 상단 Side View 버튼(또는 `⌘\` / `Ctrl+\`)을 누르면 대화 화면을 벗어나지 않고 **엔지니어링 워크벤치**를 열 수 있습니다:
+   - **Browser Use**: 라이브 웹 세션과 승인된 문헌 출처 탐색.
+   - **Paper**: 논문 원문·번역 및 내장 PDF.js 페이지 열람.
+   - **Workflow**: 멀티봇 실행 DAG, 체크포인트, 실행 상태 추적.
+   - **Terminal**: 명령 실행 로그 및 새 Python 커널 재검증 출력 확인.
+   - **Canvas**: 3D CAD, SPICE 회로, 8채널 생체신호, 차트 아티팩트 정밀 검사.
 
-PR #86의 합성 분류 실험에서 균형 정확도 개선 폭은 최초 5.50%p, 재실험 3.41%p로 두 번 모두 사전 기준인 15%p에 미달했습니다. 실제 동작 라벨이 있는 실측 EMG의 분류 성능은 아직 검증되지 않았습니다. [통합 검증 기록](https://github.com/yanaire/athena/pull/86)
+<p align="center">
+  <img src="assets/athena-v060-workspace.png" alt="프로젝트 폴더 트리, 인라인 SVG 검증 차트, 5-탭 엔지니어링 워크벤치 Side View가 열린 Athena v0.6.0 작업 공간" width="100%">
+</p>
 
-## 연구·엔지니어링 도구
+## 핵심 기능
 
-- **Optimize.** 설정한 모델 제공자를 통해 자율 연구를 반복 실행합니다. 이전 측정값에 따라 다음 실험 조건을 조정하고, Athena를 다시 열면 저장된 체크포인트에서 연구를 이어갈 수 있습니다.
-- **크로스 플랫폼 엔지니어링.** 고정된 실행 정책에 따른 솔버 진단 결과를 확인하고, 지원되는 플랫폼에서 승인한 솔버를 격리 실행할 수 있습니다. Windows x64에서 외부 솔버 격리는 여전히 `unsupported`입니다. [Engineering 지원표](docs/engineering/support.md)
-- **과학 데이터와 뷰어.** 프로젝트 안에서 대용량 CSV를 탐색할 수 있습니다. 8채널 EMG/ECG/EEG/EDA 신호 뷰어는 최솟값·최댓값 피라미드를 사용해 배율을 바꿔도 신호의 극값을 보존합니다. 3D NIfTI 뷰어는 `.nii.gz`를 읽고 실제 복셀 간격을 반영하며 Single Slice, Slab MIP, 4× Overview, Oblique MPR 보기를 제공합니다.
-- **문헌과 로컬 근거 자료.** TLS 인증서를 엄격히 검증하는 문헌 클라이언트로 7개 제공처를 검색하고, PDF의 특정 구절을 근거로 인용하고, 참고문헌을 BibTeX 또는 CSL-JSON으로 내보낼 수 있습니다. 프로젝트별 SQLite FTS5 색인은 검색 결과를 BM25 관련도순으로 보여줍니다.
-
-프로젝트 Browser와 Paper Reader에서 승인한 자료를 Side View와 확장 Workspace로 열어 볼 수 있습니다. 물리 입력을 제어하는 Computer Use는 비활성 상태입니다. [연구 도구 권한](docs/native-engine/research-tool-execution.md) · [PR #64](https://github.com/yanaire/athena/pull/64)
-
-## Native 데스크톱 작업 공간
-
-![합성 EMG 연구 계획과 기록된 작업자·검토자 실행 내역을 보여주는 Native Research Inspector.](docs/integration/evidence/native-research-board.png)
-
-패키징된 Native 데스크톱 프런트엔드를 Chromium에서 실행해, 제어된 Tauri 응답으로 합성 EMG 연구 기록을 표시한 화면입니다. Research Inspector에서 연구 계획, 측정값, 검증 상태를 확인할 수 있습니다. 원고 편집기에는 인용 근거와 검토 결과가 표시되며, PDF.js로 생성된 PDF를 열 수 있습니다. [원고 편집기 캡처](docs/integration/evidence/native-manuscript-editor.png) · [캡처 증거](docs/integration/acceptance-report.md#browser-and-desktop-captures) · [설치 앱 인수 및 벤치마크 (v0.2.0)](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [보안 및 라이선스 검토 (v0.2.0)](docs/release/v0.2.0-security-license-clearance.md)
+- **멀티 모델 & 자격 증명 보안**: ChatGPT OAuth, OpenAI Responses/Chat Completions, Anthropic, Gemini, Azure, Ollama 등 15개 어댑터, OS 권한 기반 Credential Broker, 순수 Rust 멀티모달 이미지 처리, 기업 프록시/사용자 CA 공통 네트워크 정책 지원.
+- **재현 가능한 연구 번들**: 데이터셋 판본, SHA-256 해시, 사용자 승인 도구 영수증, 새 커널 검증 결과를 하나의 `project.athena` 번들로 봉인해 다른 환경에서도 그대로 검증할 수 있습니다.
+- **과학·엔지니어링 도구**:
+  - **문헌 & 로컬 근거**: 엄격한 TLS 검증으로 7개 학술 출처 검색, PDF 특정 구절 인용, BibTeX/CSL-JSON 내보내기, 프로젝트별 SQLite FTS5(BM25) 검색.
+  - **신호·영상·솔버**: 극값을 보존하는 8채널 EMG/ECG/EEG/EDA 신호 뷰어, 3D NIfTI(`.nii.gz`) 뷰어, `ngspice` 회로 시뮬레이션, 3D CAD 뷰어, Wasmtime 51.0.1 기반 WASI Code Mode(QuickJS + Python).
+  - **MCP·플러그인·스킬**: stdio 및 Streamable HTTP MCP 서버를 프로젝트 권한 범위 안에서 연결. [Engineering 지원표](docs/engineering/support.md)
 
 ## 빠른 시작
 
-### 옵션 A — 공개 후 설치 및 업데이트
+### 옵션 A — v0.6.0 공개 후 설치
 
-v0.5.0 후보를 빌드하려면 아래 소스 빌드 절차를 따르세요. GitHub Releases, npm, Homebrew를 통한 공개 설치는 각 경로의 검증을 기다리고 있습니다. 아래 명령은 해당 버전의 설치 파일과 패키지 또는 Cask가 공개되고 검증된 뒤 사용하세요. [GitHub Releases](https://github.com/yanaire/athena/releases) · [배포 준비와 현재 상태](docs/desktop-distribution.md)
+[GitHub Releases](https://github.com/yanaire/athena/releases)에서 공식 설치 파일을 받고 `SHA256SUMS.txt` 및 `release-manifest.json`으로 SHA-256 해시를 확인한 뒤 설치하세요. [배포 현황](docs/desktop-distribution.md)
 
-**Node.js 22 이상을 사용하는 macOS Apple Silicon 또는 Windows x64**
+**macOS Apple Silicon / Windows x64 (Node.js 22+)**
 
 ```sh
 npm install --global @yanaire/athena@preview
@@ -51,9 +59,7 @@ athena setup
 athena
 ```
 
-런처는 OS와 아키텍처를 감지하고 확인을 받은 뒤 릴리스 명세와 다운로드 파일의 해시를 대조합니다. 새 프리뷰가 공개되면 `npm install --global @yanaire/athena@preview`를 다시 실행한 다음 `athena update`로 런처와 관리 대상 앱을 업데이트하세요. 앱을 지우려면 `athena uninstall`을 실행하세요. 연구 데이터는 보존됩니다. 이어서 `npm uninstall --global @yanaire/athena`로 명령을 제거할 수 있습니다. 다른 경로로 설치한 앱은 해당 경로로 업데이트하고 제거하세요.
-
-**Homebrew를 사용하는 macOS Apple Silicon**
+**macOS Apple Silicon (Homebrew)**
 
 ```sh
 brew tap yanaire/tap
@@ -61,53 +67,47 @@ brew install --cask yanaire/tap/athena
 brew upgrade --cask yanaire/tap/athena
 ```
 
-앱을 지울 때는 `brew uninstall --cask yanaire/tap/athena`를 사용하세요. 앱 데이터를 보존하려면 `--zap`을 사용하지 마세요. 먼저 공식 Tap과 Cask가 공개되어야 합니다. Homebrew가 Cask 신뢰를 요구하면 소스를 확인한 뒤 `brew trust --cask yanaire/tap/athena`를 실행하세요.
-
 **직접 다운로드**
 
-macOS ARM64에서는 공식 릴리스에서 `Athena-aarch64-apple-darwin.dmg`와 `SHA256SUMS.txt`를 함께 받으세요. 터미널에서 다운로드 폴더로 이동해 `shasum -a 256 Athena-aarch64-apple-darwin.dmg`를 실행하고 출력된 해시를 `SHA256SUMS.txt`의 DMG 항목 및 릴리스 명세와 비교하세요. 그다음 DMG를 열어 Athena를 응용 프로그램 폴더에 복사합니다. Windows x64에서는 같은 릴리스의 `Athena-windows-x64-setup.exe`와 `release-manifest.json`을 받고 PowerShell에서 `Get-FileHash .\Athena-windows-x64-setup.exe -Algorithm SHA256`을 실행하세요. 결과를 명세의 `installers.windows-x64.sha256`과 비교한 뒤 설치 파일을 실행합니다. 앱을 교체해도 별도 작업 공간과 설정은 보존됩니다. 중요한 데이터는 업데이트 전에 백업하세요.
+- **macOS ARM64**: `Athena-aarch64-apple-darwin.dmg`와 `SHA256SUMS.txt`를 받아 `shasum -a 256 Athena-aarch64-apple-darwin.dmg`로 해시를 대조한 뒤 **Athena**를 응용 프로그램 폴더에 복사합니다.
+- **Windows x64**: `Athena-windows-x64-setup.exe`와 `release-manifest.json`을 받아 `Get-FileHash .\Athena-windows-x64-setup.exe -Algorithm SHA256`으로 해시를 확인한 뒤 설치합니다.
 
 ### 옵션 B — 소스 빌드
 
-대상 플랫폼에서 Node.js 24 이상, Python 3, Rust 및 플랫폼 도구를 준비하세요. macOS에는 Xcode Command Line Tools, Windows에는 Visual Studio C++ 빌드 도구와 Windows SDK가 필요합니다. Apple Silicon에서 다음 명령을 실행하세요.
+Node.js 24+, Python 3, Rust 및 플랫폼 빌드 도구(macOS: Xcode Command Line Tools / Windows: Visual Studio C++ Build Tools + Windows SDK)가 필요합니다.
 
 ```sh
+# macOS Apple Silicon
 npm ci --ignore-scripts && npm run desktop:build
 node scripts/check-macos-dmg.mjs
+
+# Windows x64
+npm ci --ignore-scripts && npm run desktop:build:windows
+
+# Native CLI
+cargo run -p athena-cli -- --help
 ```
 
-첫 명령은 `Athena.app`을 빌드하고 두 번째 명령은 소스 빌드 DMG를 생성하고 확인합니다. Windows x64에서는 `npm ci --ignore-scripts` 후 `npm run desktop:build:windows`를 실행하세요. Native CLI 도움말은 `cargo run -p athena-cli -- --help`로 확인할 수 있습니다.
-
-앱에서 **Settings → Models & connections**를 열고 제공자 프로필을 만든 뒤 모델 목록을 조회하세요. 프로젝트에 사용할 모델을 선택하고 짧은 메시지를 보내 응답을 확인하세요. [모델 연결 안내](docs/native-engine/provider-matrix.md)
+실행 후 **Settings → Models & connections**에서 ChatGPT OAuth 로그인 또는 로컬 Ollama를 연결하세요. [모델 연결 안내](docs/native-engine/provider-matrix.md)
 
 ## 플랫폼 지원
 
-| 플랫폼 | v0.5.0 Developer Preview 대상 |
+| 플랫폼 | v0.6.0 Developer Preview |
 | --- | --- |
-| macOS 13.5 이상 · Apple Silicon (ARM64) | DMG 대상. `npm run desktop:build`로 `Athena.app`을 만든 다음 로컬 DMG를 생성합니다. Intel Mac (x86_64)은 지원하지 않습니다. |
-| Windows 10/11 x64 | NSIS `-setup.exe` 대상. `npm run desktop:build:windows`로 빌드합니다. `.NET Framework 4.8` 이상과 WebView2가 필요합니다. |
-| Linux | Native CLI, Rust 워크스페이스 테스트와 브라우저 UI QA용 개발 플랫폼. 프리뷰의 Linux 데스크톱 의존성에는 [glib 0.18.5 보안 권고](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)가 남아 있으며 Linux 데스크톱 설치 파일은 배포 대상에서 제외합니다. |
+| **macOS 13.5+ · Apple Silicon (ARM64)** | DMG 설치 파일 (`npm run desktop:build`). Intel Mac(`x86_64`)은 미지원. |
+| **Windows 10/11 x64** | NSIS `-setup.exe` 설치 파일 (`npm run desktop:build:windows`). `.NET Framework 4.8+` 및 WebView2 필요. 외부 솔버 격리는 `unsupported`. |
+| **Linux** | Native CLI, Rust 워크스페이스 테스트 및 브라우저 UI QA용 개발 플랫폼. 상위 `glib 0.18.5` 권고([GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g))로 인해 데스크톱 설치 파일은 제외됩니다. |
 
-### 최초 실행 및 설치 파일 확인
+> **최초 실행 안내:** Developer Preview는 macOS ad hoc 서명(미공증) 및 Windows 미서명 설치본을 사용합니다. Gatekeeper와 SmartScreen을 켜 둔 상태에서 공식 릴리스 명세의 SHA-256 해시를 확인하고 신뢰하는 파일만 승인하세요. [Apple 안내](https://support.apple.com/ko-kr/102445) · [Microsoft SmartScreen 안내](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 
-Developer Preview의 macOS 앱은 ad hoc 서명을 사용하고 Apple 공증을 받지 않았으며 Windows 설치본은 미서명입니다. **Gatekeeper와 SmartScreen은 켜 둡니다.** macOS에서 검증한 다운로드를 신뢰하지만 실행이 차단됐다면, 실행을 한 번 시도한 후 **시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기**에서 해당 앱의 예외를 선택할 수 있습니다. Windows에서는 미서명 설치본에 **파일 열기 - 보안 경고**와 알 수 없는 게시자가 표시될 수 있습니다. 파일의 출처와 SHA-256을 확인하고 신뢰하는 경우에만 해당 파일의 실행을 승인하며 “이 파일을 열기 전에 항상 확인” 설정은 유지하세요. SmartScreen 경고가 표시되거나 Smart App Control 또는 조직 정책이 설치를 차단할 수도 있습니다. 패키지 관리자를 사용해도 OS 검사는 적용됩니다. [Apple 안내](https://support.apple.com/ko-kr/102445) · [Microsoft SmartScreen 안내](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [배포 안내](docs/desktop-distribution.md)
+## 데이터 저장 위치 & 이전
 
-## 프로젝트 데이터 저장 위치
+- **로컬 프로젝트 폴더**: 기본값 `~/Documents/AthenaProjects/<project>` (또는 직접 지정한 경로), 대화별 `chats/<session>/{chat.md, chat.json, artifacts/*}` 자동 저장.
+- **네이티브 앱 DB**: macOS `~/Library/Application Support/com.athena.desktop-native`, Windows `%LOCALAPPDATA%\com.athena.desktop-native` (`ATHENA_NATIVE_DATA_DIR`로 변경 가능).
+- **기존 작업 공간 이전**: **Settings → Files & Storage** 또는 CLI `athena-native migration` (`plan-workspace`, `import-workspace`, `verify-workspace`, `rollback-workspace`). [이전 안내](docs/native-engine/migration-plan.md#review-and-import-a-legacy-workspace)
 
-네이티브 앱은 프로젝트 데이터베이스(`athena-core.sqlite`)와 관련 파일을 macOS의 `~/Library/Application Support/com.athena.desktop-native`, Windows의 `%LOCALAPPDATA%\com.athena.desktop-native`에 저장합니다. 절대 경로로 `ATHENA_NATIVE_DATA_DIR`를 지정하면 해당 위치를 사용합니다. 데이터를 옮길 때는 앱을 종료한 뒤 전체 폴더를 백업하세요.
+## 릴리스 검증 자료 및 보안
 
-## 기존 작업 공간 이전
-
-이전은 선택 사항이며 원래 작업 공간을 그대로 보존합니다. Athena가 기존 데이터를 감지하면 **Settings → Files & history**에서 계획을 확인하고 승인한 뒤 가져오기를 시작할 수 있습니다. SQLite 백업에는 커밋된 WAL 데이터가 포함됩니다. 자격 증명과 비밀은 사용자 모르게 복사되지 않습니다. 모델 제공자에 다시 연결하고 이전된 권한은 별도로 승인하세요.
-
-CLI에서는 `athena-native migration`의 `plan-workspace`, `import-workspace`, `verify-workspace`를 사용하고, 조건을 충족하는 가져오기는 `rollback-workspace`로 되돌릴 수 있습니다. [이전 및 복구 명령](docs/native-engine/migration-plan.md#review-and-import-a-legacy-workspace)
-
-## 기여와 릴리스 검증 자료
-
-문제를 제보할 때는 운영체제, 소스 리비전과 재현 절차를 함께 알려 주세요. 코드 기여 및 보안 취약점 비공개 제보 방법은 각 안내에서 확인할 수 있습니다. [기여 안내](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
-
-
-- [v0.3.0 릴리스 후보](docs/release/v0.3.0-release-candidate.md) · [실기기 인수 테스트 점검표](docs/release/phase3-real-device-acceptance.md)
-- [macOS ARM64 CycloneDX SBOM](docs/release/sbom/athena-0.5.0-aarch64-apple-darwin.cdx.json) · [Windows x64 CycloneDX SBOM](docs/release/sbom/athena-0.5.0-x86_64-pc-windows-msvc.cdx.json)
-- v0.2.0 · [설치 앱 인수 및 벤치마크](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [보안 및 라이선스 검토](docs/release/v0.2.0-security-license-clearance.md) · [오픈 소스 프리뷰 현황](docs/oss-preview-status.md)
-- [제3자 고지](THIRD_PARTY_NOTICES.md) · [Apache-2.0 라이선스](LICENSE) · [개인정보 안내](PRIVACY.md)
+- [v0.6.0 Developer Preview 릴리스 노트](docs/release/v0.6.0-developer-preview.md) · [PR #91 검증 기록](https://github.com/yanaire/athena/pull/91)
+- [macOS ARM64 CycloneDX SBOM](docs/release/sbom/athena-0.6.0-aarch64-apple-darwin.cdx.json) · [Windows x64 CycloneDX SBOM](docs/release/sbom/athena-0.6.0-x86_64-pc-windows-msvc.cdx.json)
+- [기여 안내](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [제3자 고지](THIRD_PARTY_NOTICES.md) · [Apache-2.0 라이선스](LICENSE) · [개인정보 안내](PRIVACY.md)
