@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::{io::AsyncWriteExt, process::Command, sync::RwLock, time::timeout};
 
-const MODELS: &[&str] = &["gpt-6.2-astra", "gpt-5.4", "gpt-5.3-codex", "o3", "o4-mini"];
+const MODELS: &[&str] = &["gpt-6-luna", "gpt-6.2-astra", "gpt-5.4", "gpt-5.3-codex", "o3", "o4-mini"];
 const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
 const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
