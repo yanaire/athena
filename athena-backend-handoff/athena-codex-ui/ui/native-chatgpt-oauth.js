@@ -256,7 +256,8 @@
       composer = originalComposer.mount(slot, {...options,
         canSubmit: () => !pending.has(scope()) && (options.canSubmit() || Boolean(fallback())),
         onSubmit: (value, context) => {
-          if (fallback() && (selectedOAuthScope === scope() || !options.canSubmit())) return sendTurn(value);
+          const isResearchMode = root.querySelector('.ac-composer-dock select')?.value === 'research' || /^\/research\b/i.test(String(value || '').trim());
+          if (!isResearchMode && fallback() && (selectedOAuthScope === scope() || !options.canSubmit())) return sendTurn(value);
           return options.onSubmit(value, context);
         }
       });

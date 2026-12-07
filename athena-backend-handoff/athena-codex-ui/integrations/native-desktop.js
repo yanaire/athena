@@ -103,7 +103,7 @@
   const canSend = (prompt = q('#ac-prompt-input')?.value || '', workspaceTab = false) => {
     if (teamMode === 'optimize') return false;
     if (!capabilities().streaming || changing || connecting) return false;
-    if (!binding) return capabilities().sessions && (project || capabilities().projects) && models.includes(project?.model || pendingModel);
+    if (!binding) return capabilities().sessions && (project || capabilities().projects) && (models.includes(project?.model || pendingModel) || wantsStudy(prompt));
     if (binding.loading || binding.archive || binding.error) return false;
     if (wantsStudy(prompt)) return true;
     if (!actorSelectionValid()) return false;
@@ -2244,7 +2244,7 @@
   function focusResearch() {
     showWorkArea(false);
     executionMode.value = 'research';
-    if (!models.includes(project?.model || pendingModel)) openSettings('models');
+    if (!models.includes(project?.model || pendingModel) && !capabilities().autonomousStudy) openSettings('models');
     else composer.focus();
   }
 

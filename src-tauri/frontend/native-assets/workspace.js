@@ -24977,7 +24977,8 @@ window.AthenaNativeChatControls = (() => {
       composer = originalComposer.mount(slot, {...options,
         canSubmit: () => !pending.has(scope()) && (options.canSubmit() || Boolean(fallback())),
         onSubmit: (value, context) => {
-          if (fallback() && (selectedOAuthScope === scope() || !options.canSubmit())) return sendTurn(value);
+          const isResearchMode = root.querySelector('.ac-composer-dock select')?.value === 'research' || /^\/research\b/i.test(String(value || '').trim());
+          if (!isResearchMode && fallback() && (selectedOAuthScope === scope() || !options.canSubmit())) return sendTurn(value);
           return options.onSubmit(value, context);
         }
       });
@@ -25128,7 +25129,7 @@ window.AthenaNativeChatControls = (() => {
   const canSend = (prompt = q('#ac-prompt-input')?.value || '', workspaceTab = false) => {
     if (teamMode === 'optimize') return false;
     if (!capabilities().streaming || changing || connecting) return false;
-    if (!binding) return capabilities().sessions && (project || capabilities().projects) && models.includes(project?.model || pendingModel);
+    if (!binding) return capabilities().sessions && (project || capabilities().projects) && (models.includes(project?.model || pendingModel) || wantsStudy(prompt));
     if (binding.loading || binding.archive || binding.error) return false;
     if (wantsStudy(prompt)) return true;
     if (!actorSelectionValid()) return false;
@@ -27269,7 +27270,7 @@ window.AthenaNativeChatControls = (() => {
   function focusResearch() {
     showWorkArea(false);
     executionMode.value = 'research';
-    if (!models.includes(project?.model || pendingModel)) openSettings('models');
+    if (!models.includes(project?.model || pendingModel) && !capabilities().autonomousStudy) openSettings('models');
     else composer.focus();
   }
 
