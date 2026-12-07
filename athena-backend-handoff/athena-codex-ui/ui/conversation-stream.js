@@ -131,9 +131,28 @@
         button.type = 'button';
         button.dataset.streamEdition = entry.key;
         button.className = 'art-chip-btn cursor-interaction';
-        const displayName = String(entry.receipt.name || '')
+        const rawBase = String(entry.receipt.name || '')
           .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
           .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+        const rep = rawBase.match(/^replication-(\d+)-(.+)$/i);
+        const repPrefix = rep ? `Replication ${rep[1]} · ` : '';
+        const coreName = rep ? rep[2] : rawBase;
+        const friendlyNames = {
+          'manuscript.md': 'Research Manuscript',
+          'literature_review.md': 'Literature Review',
+          'research_gap.md': 'Research Gap Analysis',
+          'verification_report.json': 'Verification Comparison',
+          'experiment_results.csv': 'Classification Results Table',
+          'baseline.json': 'Baseline Experiment',
+          'proposed.json': 'Proposed Experiment',
+          'experiment_protocol.json': 'Experiment Protocol',
+          'hypothesis.json': 'Research Hypothesis',
+          'research_plan.json': 'Research Plan',
+          'references.bib': 'Bibliography',
+          'research_notebook.ipynb': 'Python Notebook',
+          'project.athena': 'Reproducible Study Bundle',
+        };
+        const displayName = repPrefix + (friendlyNames[coreName.toLowerCase()] || coreName);
         button.title = entry.receipt.name + ' · v' + entry.receipt.version;
         button.style.maxWidth = '100%';
         button.style.overflow = 'hidden';

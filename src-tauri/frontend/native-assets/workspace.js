@@ -3092,9 +3092,28 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         button.type = 'button';
         button.dataset.streamEdition = entry.key;
         button.className = 'art-chip-btn cursor-interaction';
-        const displayName = String(entry.receipt.name || '')
+        const rawBase = String(entry.receipt.name || '')
           .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
           .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+        const rep = rawBase.match(/^replication-(\d+)-(.+)$/i);
+        const repPrefix = rep ? `Replication ${rep[1]} · ` : '';
+        const coreName = rep ? rep[2] : rawBase;
+        const friendlyNames = {
+          'manuscript.md': 'Research Manuscript',
+          'literature_review.md': 'Literature Review',
+          'research_gap.md': 'Research Gap Analysis',
+          'verification_report.json': 'Verification Comparison',
+          'experiment_results.csv': 'Classification Results Table',
+          'baseline.json': 'Baseline Experiment',
+          'proposed.json': 'Proposed Experiment',
+          'experiment_protocol.json': 'Experiment Protocol',
+          'hypothesis.json': 'Research Hypothesis',
+          'research_plan.json': 'Research Plan',
+          'references.bib': 'Bibliography',
+          'research_notebook.ipynb': 'Python Notebook',
+          'project.athena': 'Reproducible Study Bundle',
+        };
+        const displayName = repPrefix + (friendlyNames[coreName.toLowerCase()] || coreName);
         button.title = entry.receipt.name + ' · v' + entry.receipt.version;
         button.style.maxWidth = '100%';
         button.style.overflow = 'hidden';
@@ -12062,9 +12081,37 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
   const kinds = new Set(['cad3d', 'mesh', 'matlab_plot', 'chart', 'scientific_signal', 'scientific_field', 'circuit', 'data_table', 'paper_preview']);
   const labels = {cad3d: 'CAD', mesh: 'Mesh', matlab_plot: 'MATLAB plot', chart: 'Chart',
     scientific_signal: 'Signal', scientific_field: 'Field', circuit: 'SPICE', data_table: 'Data table', paper_preview: 'Paper'};
-  const cleanTitle = name => String(name || '')
-    .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
-    .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+  const cleanTitle = (name, text) => {
+    const base = String(name || '')
+      .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+      .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+    const repMatch = base.match(/^replication-(\d+)-(.+)$/i);
+    const prefix = repMatch ? `Replication ${repMatch[1]} · ` : '';
+    const core = repMatch ? repMatch[2] : base;
+    if (/^manuscript\.md$/i.test(core)) {
+      const h1 = typeof text === 'string' && text.match(/^#\s+(.+)$/m);
+      return prefix + (h1 ? h1[1].trim() : 'Research Manuscript');
+    }
+    const friendlyMap = {
+      'literature_review.md': 'Literature Review',
+      'research_gap.md': 'Research Gap Analysis',
+      'verification_report.json': 'Baseline vs. Proposed Verification',
+      'study_python_verification.json': 'Fresh-Kernel Verification',
+      'experiment_results.csv': 'Classification Results Table',
+      'baseline.json': 'Baseline Experiment Metrics',
+      'proposed.json': 'Proposed Method Metrics',
+      'experiment_protocol.json': 'Preregistered Experiment Protocol',
+      'hypothesis.json': 'Research Hypothesis',
+      'research_plan.json': 'Research Plan',
+      'references.bib': 'Bibliography (BibTeX)',
+      'research_notebook.ipynb': 'Reproducible Python Notebook',
+      'project.athena': 'Reproducible Study Bundle',
+      'literature-search-page.json': 'Literature Search Results',
+    };
+    const mapped = friendlyMap[core.toLowerCase()];
+    if (mapped) return prefix + mapped;
+    return base;
+  };
   const streams = new WeakMap(), homes = new WeakMap(), figures = new WeakMap();
   const SVG = 'http://www.w3.org/2000/svg';
   const MAX_POINTS = 4096, MAX_ROWS = 120, MAX_SERIES = 16;
@@ -12373,11 +12420,11 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     if (!kind || !container) return null;
     const source = artifact.ref || artifact.pubRef || artifact;
     const rawTitle = String(artifact.title || source.name || labels[kind]);
-    const title = cleanTitle(rawTitle) || labels[kind];
     const ref = {artifactId: source.artifactId || artifact.id, name: source.name || rawTitle, version: source.version,
       mediaType: source.mediaType || source.media_type, verificationState: source.verificationState, resultKind: kind};
     const data = artifact.data ?? artifact.payload ?? artifact.structuredContent ?? artifact.execution?.structuredContent ?? artifact;
     const text = String(artifact.text ?? data.netlist ?? (typeof data === 'string' ? data : '')).slice(0, 1024 * 1024);
+    const title = cleanTitle(rawTitle, text) || labels[kind];
     const card = el('section', null, 'auc-card'), header = el('header'), stage = el('div', null, 'auc-preview');
     card.dataset.kind = kind;
     card.setAttribute('aria-label', title);
@@ -12460,6 +12507,22 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         pic.append(svg('text', { x: 8, y: h - 6, fill: 'currentColor', opacity: 0.72, 'font-size': 10.5 }, 'Δ ' + delta + ' · ' + status));
       }
       stage.append(pic);
+      const kpi = el('div', null, 'auc-kpi-footer');
+      kpi.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;padding:10px 12px 4px;border-top:1px solid var(--ac-line);margin-top:8px;';
+      const addKpi = (lbl, val) => {
+        const item = el('div');
+        const k = el('div', lbl);
+        k.style.cssText = 'font-size:11px;color:var(--ac-muted);';
+        const v = el('div', val);
+        v.style.cssText = 'font-size:14px;font-weight:650;color:var(--ac-text);margin-top:2px;';
+        item.append(k, v);
+        kpi.append(item);
+      };
+      if (typeof data.baseline_balanced_accuracy === 'number') addKpi('Baseline Accuracy', (data.baseline_balanced_accuracy * 100).toFixed(1) + '%');
+      if (typeof data.proposed_balanced_accuracy === 'number') addKpi('Proposed Accuracy', (data.proposed_balanced_accuracy * 100).toFixed(1) + '%');
+      if (typeof data.improvement === 'number') addKpi('Δ Improvement', (data.improvement >= 0 ? '+' : '') + (data.improvement * 100).toFixed(2) + '%p');
+      if (typeof data.reproduced === 'boolean') addKpi('Fresh-Kernel Replay', data.reproduced ? 'Verified' : 'Mismatch');
+      if (kpi.childElementCount) stage.append(kpi);
       rendered = true;
     }
     if (!rendered && (kind === 'cad3d' || kind === 'mesh')) {
@@ -14077,22 +14140,89 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       }
       form.append(node('strong', botById(botId).name));
       const provider = select('Provider', 'provider', providers);
-      const model = field('Model', 'model', node('input'));
+      const modelPicker = node('select', null, 'agr-model-picker');
+      modelPicker.setAttribute('data-agr-model-select', '');
+      const pickerWrap = node('label', 'Connected model');
+      pickerWrap.append(modelPicker);
+      form.append(pickerWrap);
+      const model = field('Model ID', 'model', node('input'));
       model.value = saved.model;
       model.maxLength = 160;
-      model.placeholder = 'Provider default or model ID';
+      model.placeholder = 'Provider default or custom model ID';
       const suggestions = node('datalist');
       suggestions.id = 'agr-model-options-' + (++nextModelListId);
       model.setAttribute('list', suggestions.id);
+      let connectedOpenAiModels = [];
+      let connectedLocalModels = [];
+      function availableModelsFor(prov) {
+        const seen = new Set();
+        const out = [];
+        const add = (mId, label) => {
+          if (!id(mId) || seen.has(mId)) return;
+          seen.add(mId);
+          out.push({ id: mId, label: label || mId });
+        };
+        if (prov === 'openai') {
+          for (const m of connectedOpenAiModels) add(m, m + ' (ChatGPT OAuth)');
+        } else if (prov === 'local') {
+          for (const m of connectedLocalModels) add(m, m + ' (Local)');
+        }
+        for (const item of rows(view.models).filter(m => m.provider === prov && id(m.id || m.modelId))) {
+          add(item.id || item.modelId, item.label || item.id || item.modelId);
+        }
+        if (prov === 'gemini' || prov === 'antigravity') {
+          for (const m of ['gemini-2.5-pro', 'gemini-2.5-flash']) add(m, m);
+        }
+        return out;
+      }
       function listModels() {
         suggestions.replaceChildren();
-        for (const item of rows(view.models).filter(m => m.provider === provider.value && id(m.id || m.modelId))) {
+        modelPicker.replaceChildren();
+        const list = availableModelsFor(provider.value);
+        const defOpt = node('option', list.length ? 'Select a connected model…' : 'No connected models detected');
+        defOpt.value = '';
+        modelPicker.append(defOpt);
+        for (const item of list) {
           const choice = node('option');
-          choice.value = item.id || item.modelId;
+          choice.value = item.id;
           suggestions.append(choice);
+          const opt = node('option', item.label);
+          opt.value = item.id;
+          if (item.id === model.value) opt.selected = true;
+          modelPicker.append(opt);
         }
+        pickerWrap.hidden = list.length === 0;
       }
+      modelPicker.addEventListener('change', () => {
+        if (modelPicker.value) model.value = modelPicker.value;
+      });
+      model.addEventListener('input', () => {
+        const match = [...modelPicker.options].find(o => o.value === model.value);
+        modelPicker.value = match ? match.value : '';
+      });
       listModels();
+      if (window.__TAURI__?.core?.invoke) {
+        Promise.resolve(window.__TAURI__.core.invoke('native_chatgpt_oauth_status'))
+          .then(status => {
+            if (signal.aborted || editing !== botId) return;
+            if (status?.logged_in && Array.isArray(status.models)) {
+              connectedOpenAiModels = status.models.filter(id);
+              if (provider.value === 'openai' && !model.value && status.default_model) {
+                model.value = status.default_model;
+              }
+              listModels();
+            }
+          })
+          .catch(() => {});
+        Promise.resolve(window.__TAURI__.core.invoke('native_list_models'))
+          .then(res => {
+            if (signal.aborted || editing !== botId) return;
+            const list = Array.isArray(res) ? res : (Array.isArray(res?.models) ? res.models : []);
+            connectedLocalModels = list.map(m => typeof m === 'string' ? m : (m?.id || m?.name)).filter(id);
+            if (provider.value === 'local') listModels();
+          })
+          .catch(() => {});
+      }
       provider.addEventListener('change', () => { model.value = ''; listModels(); });
       form.append(suggestions);
       const effort = select('Reasoning effort', 'reasoningEffort', efforts.map(value => [value, value]));

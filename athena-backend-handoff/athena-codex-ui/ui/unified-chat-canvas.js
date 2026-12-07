@@ -5,9 +5,37 @@
   const kinds = new Set(['cad3d', 'mesh', 'matlab_plot', 'chart', 'scientific_signal', 'scientific_field', 'circuit', 'data_table', 'paper_preview']);
   const labels = {cad3d: 'CAD', mesh: 'Mesh', matlab_plot: 'MATLAB plot', chart: 'Chart',
     scientific_signal: 'Signal', scientific_field: 'Field', circuit: 'SPICE', data_table: 'Data table', paper_preview: 'Paper'};
-  const cleanTitle = name => String(name || '')
-    .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
-    .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+  const cleanTitle = (name, text) => {
+    const base = String(name || '')
+      .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+      .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+    const repMatch = base.match(/^replication-(\d+)-(.+)$/i);
+    const prefix = repMatch ? `Replication ${repMatch[1]} · ` : '';
+    const core = repMatch ? repMatch[2] : base;
+    if (/^manuscript\.md$/i.test(core)) {
+      const h1 = typeof text === 'string' && text.match(/^#\s+(.+)$/m);
+      return prefix + (h1 ? h1[1].trim() : 'Research Manuscript');
+    }
+    const friendlyMap = {
+      'literature_review.md': 'Literature Review',
+      'research_gap.md': 'Research Gap Analysis',
+      'verification_report.json': 'Baseline vs. Proposed Verification',
+      'study_python_verification.json': 'Fresh-Kernel Verification',
+      'experiment_results.csv': 'Classification Results Table',
+      'baseline.json': 'Baseline Experiment Metrics',
+      'proposed.json': 'Proposed Method Metrics',
+      'experiment_protocol.json': 'Preregistered Experiment Protocol',
+      'hypothesis.json': 'Research Hypothesis',
+      'research_plan.json': 'Research Plan',
+      'references.bib': 'Bibliography (BibTeX)',
+      'research_notebook.ipynb': 'Reproducible Python Notebook',
+      'project.athena': 'Reproducible Study Bundle',
+      'literature-search-page.json': 'Literature Search Results',
+    };
+    const mapped = friendlyMap[core.toLowerCase()];
+    if (mapped) return prefix + mapped;
+    return base;
+  };
   const streams = new WeakMap(), homes = new WeakMap(), figures = new WeakMap();
   const SVG = 'http://www.w3.org/2000/svg';
   const MAX_POINTS = 4096, MAX_ROWS = 120, MAX_SERIES = 16;
@@ -316,11 +344,11 @@
     if (!kind || !container) return null;
     const source = artifact.ref || artifact.pubRef || artifact;
     const rawTitle = String(artifact.title || source.name || labels[kind]);
-    const title = cleanTitle(rawTitle) || labels[kind];
     const ref = {artifactId: source.artifactId || artifact.id, name: source.name || rawTitle, version: source.version,
       mediaType: source.mediaType || source.media_type, verificationState: source.verificationState, resultKind: kind};
     const data = artifact.data ?? artifact.payload ?? artifact.structuredContent ?? artifact.execution?.structuredContent ?? artifact;
     const text = String(artifact.text ?? data.netlist ?? (typeof data === 'string' ? data : '')).slice(0, 1024 * 1024);
+    const title = cleanTitle(rawTitle, text) || labels[kind];
     const card = el('section', null, 'auc-card'), header = el('header'), stage = el('div', null, 'auc-preview');
     card.dataset.kind = kind;
     card.setAttribute('aria-label', title);
@@ -403,6 +431,22 @@
         pic.append(svg('text', { x: 8, y: h - 6, fill: 'currentColor', opacity: 0.72, 'font-size': 10.5 }, 'Δ ' + delta + ' · ' + status));
       }
       stage.append(pic);
+      const kpi = el('div', null, 'auc-kpi-footer');
+      kpi.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;padding:10px 12px 4px;border-top:1px solid var(--ac-line);margin-top:8px;';
+      const addKpi = (lbl, val) => {
+        const item = el('div');
+        const k = el('div', lbl);
+        k.style.cssText = 'font-size:11px;color:var(--ac-muted);';
+        const v = el('div', val);
+        v.style.cssText = 'font-size:14px;font-weight:650;color:var(--ac-text);margin-top:2px;';
+        item.append(k, v);
+        kpi.append(item);
+      };
+      if (typeof data.baseline_balanced_accuracy === 'number') addKpi('Baseline Accuracy', (data.baseline_balanced_accuracy * 100).toFixed(1) + '%');
+      if (typeof data.proposed_balanced_accuracy === 'number') addKpi('Proposed Accuracy', (data.proposed_balanced_accuracy * 100).toFixed(1) + '%');
+      if (typeof data.improvement === 'number') addKpi('Δ Improvement', (data.improvement >= 0 ? '+' : '') + (data.improvement * 100).toFixed(2) + '%p');
+      if (typeof data.reproduced === 'boolean') addKpi('Fresh-Kernel Replay', data.reproduced ? 'Verified' : 'Mismatch');
+      if (kpi.childElementCount) stage.append(kpi);
       rendered = true;
     }
     if (!rendered && (kind === 'cad3d' || kind === 'mesh')) {

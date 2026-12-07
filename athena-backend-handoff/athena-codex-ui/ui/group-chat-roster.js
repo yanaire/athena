@@ -188,22 +188,89 @@
       }
       form.append(node('strong', botById(botId).name));
       const provider = select('Provider', 'provider', providers);
-      const model = field('Model', 'model', node('input'));
+      const modelPicker = node('select', null, 'agr-model-picker');
+      modelPicker.setAttribute('data-agr-model-select', '');
+      const pickerWrap = node('label', 'Connected model');
+      pickerWrap.append(modelPicker);
+      form.append(pickerWrap);
+      const model = field('Model ID', 'model', node('input'));
       model.value = saved.model;
       model.maxLength = 160;
-      model.placeholder = 'Provider default or model ID';
+      model.placeholder = 'Provider default or custom model ID';
       const suggestions = node('datalist');
       suggestions.id = 'agr-model-options-' + (++nextModelListId);
       model.setAttribute('list', suggestions.id);
+      let connectedOpenAiModels = [];
+      let connectedLocalModels = [];
+      function availableModelsFor(prov) {
+        const seen = new Set();
+        const out = [];
+        const add = (mId, label) => {
+          if (!id(mId) || seen.has(mId)) return;
+          seen.add(mId);
+          out.push({ id: mId, label: label || mId });
+        };
+        if (prov === 'openai') {
+          for (const m of connectedOpenAiModels) add(m, m + ' (ChatGPT OAuth)');
+        } else if (prov === 'local') {
+          for (const m of connectedLocalModels) add(m, m + ' (Local)');
+        }
+        for (const item of rows(view.models).filter(m => m.provider === prov && id(m.id || m.modelId))) {
+          add(item.id || item.modelId, item.label || item.id || item.modelId);
+        }
+        if (prov === 'gemini' || prov === 'antigravity') {
+          for (const m of ['gemini-2.5-pro', 'gemini-2.5-flash']) add(m, m);
+        }
+        return out;
+      }
       function listModels() {
         suggestions.replaceChildren();
-        for (const item of rows(view.models).filter(m => m.provider === provider.value && id(m.id || m.modelId))) {
+        modelPicker.replaceChildren();
+        const list = availableModelsFor(provider.value);
+        const defOpt = node('option', list.length ? 'Select a connected model…' : 'No connected models detected');
+        defOpt.value = '';
+        modelPicker.append(defOpt);
+        for (const item of list) {
           const choice = node('option');
-          choice.value = item.id || item.modelId;
+          choice.value = item.id;
           suggestions.append(choice);
+          const opt = node('option', item.label);
+          opt.value = item.id;
+          if (item.id === model.value) opt.selected = true;
+          modelPicker.append(opt);
         }
+        pickerWrap.hidden = list.length === 0;
       }
+      modelPicker.addEventListener('change', () => {
+        if (modelPicker.value) model.value = modelPicker.value;
+      });
+      model.addEventListener('input', () => {
+        const match = [...modelPicker.options].find(o => o.value === model.value);
+        modelPicker.value = match ? match.value : '';
+      });
       listModels();
+      if (window.__TAURI__?.core?.invoke) {
+        Promise.resolve(window.__TAURI__.core.invoke('native_chatgpt_oauth_status'))
+          .then(status => {
+            if (signal.aborted || editing !== botId) return;
+            if (status?.logged_in && Array.isArray(status.models)) {
+              connectedOpenAiModels = status.models.filter(id);
+              if (provider.value === 'openai' && !model.value && status.default_model) {
+                model.value = status.default_model;
+              }
+              listModels();
+            }
+          })
+          .catch(() => {});
+        Promise.resolve(window.__TAURI__.core.invoke('native_list_models'))
+          .then(res => {
+            if (signal.aborted || editing !== botId) return;
+            const list = Array.isArray(res) ? res : (Array.isArray(res?.models) ? res.models : []);
+            connectedLocalModels = list.map(m => typeof m === 'string' ? m : (m?.id || m?.name)).filter(id);
+            if (provider.value === 'local') listModels();
+          })
+          .catch(() => {});
+      }
       provider.addEventListener('change', () => { model.value = ''; listModels(); });
       form.append(suggestions);
       const effort = select('Reasoning effort', 'reasoningEffort', efforts.map(value => [value, value]));
