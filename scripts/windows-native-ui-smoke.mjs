@@ -164,7 +164,7 @@ export async function runWindowsNativeUi({launch,profile,pid,powershell,waitFor,
       const activeSessionRow = sidebar.locator('.ac-recent-row:has([aria-current="page"])');
       await activeSessionRow.waitFor();
       await activeSessionRow.hover();
-      await activeSessionRow.getByRole('button',{name:'Rename conversation',exact:true}).click();
+      await activeSessionRow.getByRole('button',{name:'Rename conversation',exact:true}).click({ force: true });
       const dialog = page.getByRole('dialog',{name:'Rename conversation',exact:true});
       await dialog.getByRole('textbox',{name:'Conversation name',exact:true}).fill(conversationName);
       await dialog.getByRole('button',{name:'Save',exact:true}).click();

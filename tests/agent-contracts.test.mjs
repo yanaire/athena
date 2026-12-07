@@ -122,7 +122,7 @@ test('inventory independently covers repository text and matches its sources and
         continue;
       }
       if (/^(`{3,}|~{3,})/.test(line)) { fenced = !fenced; continue; }
-      if (fenced || !line || /^#{1,6}(?:\s|$)/.test(line) || /^[\s|:*=\-_]+$/.test(line) || /^<!--.*-->$/.test(line) || /^!?\[[^\]]*\]\([^)]*\)$/.test(line) || (line.includes('|') && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[index + 1] || '') && /-/.test(lines[index + 1] || ''))) continue;
+      if (fenced || !line || /^#{1,6}(?:\s|$)/.test(line) || /^[\s|:*=\-_]+$/.test(line) || (line.startsWith('<!--') && line.endsWith('-->')) || /^!?\[[^\]]*\]\([^)]*\)$/.test(line) || (line.includes('|') && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[index + 1] || '') && /-/.test(lines[index + 1] || ''))) continue;
       const uncovered = lines[index].split('');
       for (const [start, end] of covered[index]) uncovered.fill(' ', start, end);
       assert.ok(!/[\p{L}\p{N}]/u.test(uncovered.join('')), `${file.path}:${index + 1}: uncovered prose`);

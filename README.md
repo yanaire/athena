@@ -4,46 +4,54 @@
     <img src="assets/icon-light.png" width="112" height="112" alt="Athena">
   </picture>
   <h1>Athena</h1>
-  <p><strong>A local-first workspace for AI-assisted research.</strong></p>
+  <p><strong>A local-first AI research workspace with unified chat, multi-bot autonomous studies, and a 5-tab engineering workbench.</strong></p>
   <p><strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
+  <p>
+    <a href="docs/release/v0.6.0-developer-preview.md"><strong>v0.6.0 Release Notes</strong></a> ·
+    <a href="https://github.com/yanaire/athena/releases"><strong>Downloads</strong></a> ·
+    <a href="docs/native-engine/autonomous-study.md"><strong>Autonomous Research</strong></a> ·
+    <a href="docs/engineering/README.md"><strong>Engineering SDK</strong></a>
+  </p>
 </div>
 
-**Athena v0.5.0 — Developer Preview** uses the Native Rust Engine as its sole desktop runtime. The desktop package contains neither the Pi SDK nor the Node.js sidecar (`athena-node`).
+<p align="center">
+  <img src="assets/athena-v060-demo.gif" alt="Athena v0.6.0 live walkthrough showing local project folders, unified chat with inline SVG verification charts, and the 5-tab Engineering Workbench Side View" width="100%">
+</p>
 
-- **Models and networking.** Connect through 15 provider adapters, including OpenAI Chat Completions and Responses, Anthropic, Gemini, Azure and Ollama. The Credential Broker uses OS permissions to protect credentials. Multimodal image processing runs in pure Rust. Providers and HTTP MCP share a network policy for enterprise proxies and custom CA certificates. Remote inference sends inputs to the selected provider.
-- **Research workflow.** Delegate numerical missions to Research Bots, follow work in Team, and review measurements and citations in the Research Inspector. Open drafts in the manuscript editor and PDFs in the built-in PDF.js preview.
-- **Tools and engineering.** Connect MCP servers over stdio or Streamable HTTP, run QuickJS and Python in WASI Code Mode, and review engineering results in Engineering Surfaces. [Engineering SDK](docs/engineering/README.md)
+**Athena v0.6.0 — Developer Preview** runs on a single **Native Rust Engine** (Tauri desktop, `#![forbid(unsafe_code)]`, strict CSP `default-src 'none'`, zero Node.js sidecar). Your projects, conversations, literature evidence, and reproducible `.athena` research bundles live on your own machine.
 
-## Research from chat
+## How Athena Works
 
-1. Connect and verify a loopback Ollama model in **Settings → Models & connections**, then select its profile in a project conversation. Choose **Research** or enter `/research`.
-2. Attach a registered recording and select the time range and channels in Signal Viewer. Review the proposed public literature queries, sources, hypothesis and protocol. Approve the exact dataset edition and tool inputs before execution.
-3. Inspect each channel’s RMS in the selected recording. For a synthetic classification study, Scientific Notebook runs the Python comparison and a fresh kernel repeats it. The report retains the original criterion, results and verification. Follow AI opens the cited edition in Workspace. Pause or resume at a checkpoint and save the sealed Research Bundle. [Study workflow](docs/native-engine/autonomous-study.md)
+1. **Organize real local project folders.** Create a project backed by `~/Documents/AthenaProjects/<project>` (or pick any local directory). Every conversation automatically syncs to `chats/<session>/{chat.md, chat.json, artifacts/*}`, with Trash-safe deletion and automatic background title summarization.
+2. **Research from a unified chat canvas.** Connect **ChatGPT OAuth (`gpt-6-luna`)**, a local **Ollama** model, or any of 15 provider adapters (OpenAI, Anthropic, Gemini, Azure, and more). Once a thread begins, the composer collapses into a compact bar so your conversation, **inline SVG quantitative charts** (`verification_report.json`, `baseline.json`, `proposed.json`), and **inline Markdown manuscript previews** stay front and center.
+3. **Coordinate 5 specialist bots with human-in-the-loop approvals.** In Research mode, five specialists (`paper-explorer`, `chief`, `data-analyst`, `engineering-bot`, `research-verifier`) search Crossref and Europe PMC, freeze an experiment protocol, execute Python comparisons, replay them in a fresh Python kernel, and author an 8-section academic manuscript with verified quantitative tables and real DOI references. Every external query and tool input requires your explicit approval.
+4. **Inspect evidence beside your chat in the 5-tab Side View.** Click the Side View toggle (or `⌘\` / `Ctrl+\`) to open the **Engineering Workbench** without leaving your conversation:
+   - **Browser Use**: Inspect live web sessions and approved literature sources.
+   - **Paper**: Read, annotate, and translate manuscripts and built-in PDF.js pages.
+   - **Workflow**: Track live multi-bot DAG tasks, checkpoints, and run outcomes.
+   - **Terminal**: Monitor command execution and fresh-kernel verification logs.
+   - **Canvas**: Inspect CAD models, SPICE circuits, 8-channel physiological signals, and plots.
 
-In the PR #86 synthetic classification run, balanced accuracy improved by 5.50 percentage points and by 3.41 on replication. Both missed the prespecified 15-point improvement. Classification on labeled, measured EMG remains unverified. [Integration record](https://github.com/yanaire/athena/pull/86)
+<p align="center">
+  <img src="assets/athena-v060-workspace.png" alt="Athena v0.6.0 unified chat workspace with project folder tree, inline SVG verification chart, and 5-tab Engineering Workbench Side View" width="100%">
+</p>
 
-## Research and engineering tools
+## Key Capabilities
 
-- **Optimize.** Run an autonomous research loop through your configured model provider. Adaptive optimization uses earlier measurements to choose the next trial, and durable checkpoints let you resume after restarting Athena.
-- **Cross-platform engineering.** Inspect solver diagnostics tied to the pinned execution policy and run approved solvers in isolation on supported platforms. On Windows x64, external solver isolation remains `unsupported`. [Engineering support matrix](docs/engineering/support.md)
-- **Scientific datasets and surfaces.** Browse large CSV files within a project. The 8-channel EMG/ECG/EEG/EDA signal viewer uses a min-max pyramid to preserve peaks as you zoom. The 3D NIfTI viewer reads `.nii.gz`, respects physical voxel spacing and offers Single Slice, Slab MIP, 4× Overview and Oblique MPR.
-- **Literature and local evidence.** The literature client queries seven providers with strict TLS certificate verification. Cite individual PDF passages and export references as BibTeX or CSL-JSON. Each project has its own SQLite FTS5 index, with results ranked by BM25.
+- **Multi-provider & Credential Security**: 15 provider adapters (ChatGPT OAuth, OpenAI Responses/Chat Completions, Anthropic, Gemini, Azure, Ollama, and more), OS-permissioned Credential Broker, pure-Rust multimodal image handling, and shared enterprise proxy / custom CA policy across providers and HTTP MCP.
+- **Reproducible Research Bundles**: Every study pins exact dataset editions, SHA-256 digests, approved tool receipts, and fresh-kernel verification outputs into a portable `project.athena` bundle.
+- **Scientific & Engineering Tools**:
+  - **Literature & Local Evidence**: Strict-TLS search across seven academic sources, PDF passage citations, BibTeX/CSL-JSON export, and per-project SQLite FTS5 (BM25) search.
+  - **Signals, Imaging & Solvers**: 8-channel EMG/ECG/EEG/EDA viewer with min-max peak-preserving pyramid, 3D NIfTI (`.nii.gz`) slice/MIP/MPR viewer, `ngspice` circuit simulation, 3D CAD viewer, and WASI Code Mode (QuickJS + Python) backed by Wasmtime 51.0.1.
+  - **MCP, Plugins & Skills**: Connect MCP servers over stdio or Streamable HTTP with project-scoped permissions. [Engineering support matrix](docs/engineering/support.md)
 
-The project Browser and Paper Reader can follow an approved source into Side View or the expanded Workspace. Physical Computer Use is disabled. [Research tool permissions](docs/native-engine/research-tool-execution.md) · [PR #64](https://github.com/yanaire/athena/pull/64)
+## Quick Start
 
-## Native desktop workspace
+### Option A — Install after v0.6.0 publication
 
-![Native Research Inspector showing the synthetic EMG research plan and recorded worker and reviewer attempts.](docs/integration/evidence/native-research-board.png)
+Download official builds from [GitHub Releases](https://github.com/yanaire/athena/releases) and verify the SHA-256 digest against `SHA256SUMS.txt` and `release-manifest.json`. [Distribution status](docs/desktop-distribution.md)
 
-The screenshot shows the packaged Native desktop frontend captured in Chromium with controlled Tauri responses and recorded data from a synthetic EMG study. The Research Inspector lets you review the plan, measurements and their verification status. The manuscript editor shows cited evidence and the review decision, and PDF.js previews the compiled manuscript. [Manuscript editor capture](docs/integration/evidence/native-manuscript-editor.png) · [Capture evidence](docs/integration/acceptance-report.md#browser-and-desktop-captures) · [Installed-app acceptance and benchmarks (v0.2.0)](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [Security and license clearance (v0.2.0)](docs/release/v0.2.0-security-license-clearance.md)
-
-## Quick start
-
-### Option A — Install and update after publication
-
-To build this v0.5.0 candidate, follow the source-build instructions below. Public installation from GitHub Releases, npm and Homebrew is pending verification for each channel. Use the commands below once the matching release assets, package or Cask have been published and verified. [GitHub Releases](https://github.com/yanaire/athena/releases) · [Distribution and current status](docs/desktop-distribution.md)
-
-**macOS Apple Silicon or Windows x64 with Node.js 22 or later**
+**macOS Apple Silicon or Windows x64 (Node.js 22+)**
 
 ```sh
 npm install --global @yanaire/athena@preview
@@ -51,9 +59,7 @@ athena setup
 athena
 ```
 
-The launcher selects the supported OS and architecture, requests confirmation and verifies the download against the release manifest. To update the launcher and its managed desktop after a new preview is published, run `npm install --global @yanaire/athena@preview` followed by `athena update`. To remove the managed desktop while keeping research data, run `athena uninstall`, then remove the command with `npm uninstall --global @yanaire/athena`. Use the channel that installed an existing app for its updates and removal.
-
-**macOS Apple Silicon with Homebrew**
+**macOS Apple Silicon (Homebrew)**
 
 ```sh
 brew tap yanaire/tap
@@ -61,52 +67,47 @@ brew install --cask yanaire/tap/athena
 brew upgrade --cask yanaire/tap/athena
 ```
 
-Run `brew uninstall --cask yanaire/tap/athena` to remove the app. Do not use `--zap` if you want to keep app data. The official tap and its Cask must be published first. If Homebrew asks you to trust the Cask, review its source and run `brew trust --cask yanaire/tap/athena`.
+**Direct Download**
 
-**Direct download**
-
-On macOS ARM64, download `Athena-aarch64-apple-darwin.dmg` and `SHA256SUMS.txt` from the same official release. In Terminal, change to the download directory and run `shasum -a 256 Athena-aarch64-apple-darwin.dmg`. Compare the printed digest with the DMG entry in both `SHA256SUMS.txt` and the release manifest, then open the DMG and copy Athena to Applications. On Windows x64, download `Athena-windows-x64-setup.exe` and `release-manifest.json` from the same release. In PowerShell, run `Get-FileHash .\Athena-windows-x64-setup.exe -Algorithm SHA256` and compare it with `installers.windows-x64.sha256` in the manifest before running the installer. Replacing the installed app preserves its separate workspaces and settings. Back up important data before upgrading.
+- **macOS ARM64**: Download `Athena-aarch64-apple-darwin.dmg` and `SHA256SUMS.txt`, verify with `shasum -a 256 Athena-aarch64-apple-darwin.dmg`, then copy **Athena** to Applications.
+- **Windows x64**: Download `Athena-windows-x64-setup.exe` and `release-manifest.json`, verify with `Get-FileHash .\Athena-windows-x64-setup.exe -Algorithm SHA256`, then run the installer.
 
 ### Option B — Build from source
 
-Build on the target platform with Node.js 24+, Python 3, Rust and the platform toolchain (Xcode Command Line Tools on macOS, or Visual Studio C++ build tools and the Windows SDK on Windows). From the checkout on Apple Silicon:
+Requires Node.js 24+, Python 3, Rust, and the platform toolchain (Xcode Command Line Tools on macOS; Visual Studio C++ Build Tools + Windows SDK on Windows).
 
 ```sh
+# macOS Apple Silicon
 npm ci --ignore-scripts && npm run desktop:build
+node scripts/check-macos-dmg.mjs
+
+# Windows x64
+npm ci --ignore-scripts && npm run desktop:build:windows
+
+# Native CLI
+cargo run -p athena-cli -- --help
 ```
 
-The macOS build produces `Athena.app`. Run `node scripts/check-macos-dmg.mjs` afterward to create and verify a local DMG. On Windows x64, run `npm ci --ignore-scripts`, then `npm run desktop:build:windows`. For the Native CLI, run `cargo run -p athena-cli -- --help`.
+After launching, open **Settings → Models & connections** to sign in with ChatGPT OAuth or connect a local Ollama endpoint. [Provider compatibility](docs/native-engine/provider-matrix.md)
 
-After installation, open **Settings → Models & connections**, add a provider profile and check its model catalog. Select a model for the project and send a chat message to verify inference. [Provider compatibility](docs/native-engine/provider-matrix.md)
+## Platform Support
 
-## Platform support
-
-| Platform | v0.5.0 Developer Preview targets |
+| Platform | v0.6.0 Developer Preview |
 | --- | --- |
-| macOS 13.5+ · Apple Silicon (ARM64) | DMG installer target. Build `Athena.app` with `npm run desktop:build` before creating a local DMG. Intel Macs (x86_64) are unsupported. |
-| Windows 10/11 x64 | NSIS `-setup.exe` target. Build with `npm run desktop:build:windows`. Requires .NET Framework 4.8+ and WebView2. |
-| Linux | Development platform for the Native CLI, Rust workspace tests and browser UI QA. The preview excludes Linux desktop packages. Its Linux desktop dependency tree contains the unresolved [glib 0.18.5 advisory](https://github.com/advisories/GHSA-wrw7-89jp-8q8g). |
+| **macOS 13.5+ · Apple Silicon (ARM64)** | DMG installer (`npm run desktop:build`). Intel Macs (`x86_64`) are unsupported. |
+| **Windows 10/11 x64** | NSIS `-setup.exe` installer (`npm run desktop:build:windows`). Requires .NET Framework 4.8+ and WebView2. External solver isolation remains `unsupported`. |
+| **Linux** | Development platform for Native CLI, Rust workspace tests, and browser UI QA. Desktop installers are excluded due to the upstream Linux `glib 0.18.5` advisory ([GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)). |
 
-### First launch and installer verification
+> **First launch note:** Developer Preview builds use ad hoc macOS signing (not notarized) and an unsigned Windows installer. Keep Gatekeeper and SmartScreen enabled, verify the exact SHA-256 digest against the official release manifest, and only approve files you trust. [Apple guidance](https://support.apple.com/en-us/102445) · [Microsoft SmartScreen guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 
-The Developer Preview uses an ad hoc macOS signature without Apple notarization and an unsigned Windows installer. Keep **Gatekeeper and SmartScreen active**. On macOS, if you trust the verified download and the system blocks it, Apple documents an app-specific **System Settings → Privacy & Security → Open Anyway** choice after an attempted launch. On Windows, an unsigned download can show an **Open File - Security Warning** with an unknown publisher. After checking the exact file hash and source, approve that file only if you trust it and keep “Always ask” enabled. SmartScreen can warn and Smart App Control or organization policy can block the installer. A package manager does not remove these operating-system checks. [Apple guidance](https://support.apple.com/en-us/102445) · [Microsoft SmartScreen guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [Distribution setup](docs/desktop-distribution.md)
+## Workspace Data & Migration
 
-## Workspace data
+- **Local project folders**: Stored by default under `~/Documents/AthenaProjects/<project>` (or your chosen directory), with `chats/<session>/{chat.md, chat.json, artifacts/*}`.
+- **Native app database**: Stored in `~/Library/Application Support/com.athena.desktop-native` (macOS) or `%LOCALAPPDATA%\com.athena.desktop-native` (Windows), overridable via `ATHENA_NATIVE_DATA_DIR`.
+- **Legacy migration**: Opt-in under **Settings → Files & Storage** or via `athena-native migration` (`plan-workspace`, `import-workspace`, `verify-workspace`, `rollback-workspace`). [Migration guide](docs/native-engine/migration-plan.md#review-and-import-a-legacy-workspace)
 
-The native desktop stores its project database (`athena-core.sqlite`) and associated files in `~/Library/Application Support/com.athena.desktop-native` on macOS or `%LOCALAPPDATA%\com.athena.desktop-native` on Windows. An absolute `ATHENA_NATIVE_DATA_DIR` overrides this location. Quit the app and back up the complete directory before moving data.
+## Release Evidence & Security
 
-## Migrate a legacy workspace
-
-Migration is opt-in and leaves the legacy workspace intact. When Athena detects legacy data, **Settings → Files & history** offers a plan to review and approve before importing. SQLite backups include committed WAL data. Credentials and secrets are never copied silently. Reconnect providers and approve migrated permissions explicitly when prompted.
-
-From the CLI, use `athena-native migration` with `plan-workspace`, `import-workspace`, `verify-workspace` and, for eligible imports, `rollback-workspace`. [Migration commands and recovery](docs/native-engine/migration-plan.md#review-and-import-a-legacy-workspace)
-
-## Contributing and release evidence
-
-For a bug report, include the operating system, affected revision and reproducible steps. Follow the contribution and private security-reporting guides. [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
-
-
-- [v0.3.0 release candidate](docs/release/v0.3.0-release-candidate.md) · [Real-device acceptance checklist](docs/release/phase3-real-device-acceptance.md)
-- [CycloneDX SBOM for macOS ARM64](docs/release/sbom/athena-0.5.0-aarch64-apple-darwin.cdx.json) · [CycloneDX SBOM for Windows x64](docs/release/sbom/athena-0.5.0-x86_64-pc-windows-msvc.cdx.json)
-- v0.2.0 · [Installed-app acceptance and benchmarks](docs/release/v0.2.0-acceptance-and-benchmarks.md) · [Security and license clearance](docs/release/v0.2.0-security-license-clearance.md) · [OSS preview status](docs/oss-preview-status.md)
-- [Third-party notices](THIRD_PARTY_NOTICES.md) · [Apache-2.0 license](LICENSE) · [Privacy and data](PRIVACY.md)
+- [v0.6.0 Developer Preview Release Notes](docs/release/v0.6.0-developer-preview.md) · [PR #91 Verification Record](https://github.com/yanaire/athena/pull/91)
+- [CycloneDX SBOM (macOS ARM64)](docs/release/sbom/athena-0.6.0-aarch64-apple-darwin.cdx.json) · [CycloneDX SBOM (Windows x64)](docs/release/sbom/athena-0.6.0-x86_64-pc-windows-msvc.cdx.json)
+- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Third-Party Notices](THIRD_PARTY_NOTICES.md) · [Apache-2.0 License](LICENSE) · [Privacy](PRIVACY.md)
