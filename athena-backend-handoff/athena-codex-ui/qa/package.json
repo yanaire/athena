@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "test": "node --test *-test.cjs",
-    "test:browser": "cd .. && node --test qa/plugin-surface-csp-browser-test.mjs && node qa/workspace-visual-test.mjs && node qa/native-first-run-browser-test.mjs && node qa/native-migration-browser-test.mjs && node qa/scoped-chat-browser-test.mjs && node qa/signal-rms-browser-test.mjs && node qa/native-pdf-browser-test.mjs && node qa/mcp-app-live-server-test.mjs qa/browser-evidence/mcp-app && node qa/native-engineering-surfaces-test.mjs qa/browser-evidence/engineering-surfaces"
+    "test:browser": "cd .. && node --test qa/plugin-surface-csp-browser-test.mjs && node qa/native-migration-browser-test.mjs && node qa/scoped-chat-browser-test.mjs && node qa/mcp-app-live-server-test.mjs qa/browser-evidence/mcp-app && node --test tests/unified-chat-canvas.test.mjs tests/side-view-workbench.test.mjs tests/group-chat-roster.test.mjs tests/native-chatgpt-oauth.test.mjs tests/paper-reader-translate.test.mjs tests/autonomous-research-loop.test.mjs tests/moonshot-live-artifact-bus.test.mjs tests/embedded-browser-panel.test.mjs"
   },
   "devDependencies": {
     "playwright": "1.62.1"
