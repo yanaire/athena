@@ -131,7 +131,15 @@
         button.type = 'button';
         button.dataset.streamEdition = entry.key;
         button.className = 'art-chip-btn cursor-interaction';
-        button.textContent = 'Open ' + entry.receipt.name + ' · v' + entry.receipt.version;
+        const displayName = String(entry.receipt.name || '')
+          .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+          .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+        button.title = entry.receipt.name + ' · v' + entry.receipt.version;
+        button.style.maxWidth = '100%';
+        button.style.overflow = 'hidden';
+        button.style.textOverflow = 'ellipsis';
+        button.style.whiteSpace = 'nowrap';
+        button.textContent = 'Open ' + displayName + ' · v' + entry.receipt.version;
         article.append(button);
         if (entry.actionLabel && options.onResearchStep) {
           const next = document.createElement('button');

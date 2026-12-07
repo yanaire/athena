@@ -180,7 +180,7 @@
 
   function headerHTML(pubRef, kindLabel, layout, opts = {}) {
     return '<header class="asr-surface-head">'
-      + '<div class="asr-surface-title"><h4>' + esc(pubRef?.name || kindLabel) + '</h4>'
+      + '<div class="asr-surface-title"><h4 title="' + esc(pubRef?.name || kindLabel) + '">' + esc(String(pubRef?.name || kindLabel).replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '').replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json')) + '</h4>'
       + '<span class="asr-version-pill" title="' + esc(pubRef?.version || '1') + '">' + esc(shortVer(pubRef?.version)) + '</span>'
       + '<span class="asr-boundary-pill">' + esc(kindLabel) + '</span>'
       + badgeHTML(pubRef?.verificationState) + '</div>'

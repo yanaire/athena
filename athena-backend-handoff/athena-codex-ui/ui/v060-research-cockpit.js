@@ -35,6 +35,12 @@
     'research-verifier': 'Research Verifier',
     'native-study-runner': 'Athena Orchestrator',
   };
+  function shortArtifactName(name) {
+    if (typeof name !== 'string') return '';
+    return name
+      .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+      .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+  }
   function formatEventSummary(event) {
     const p = event.payload || {};
     switch (event.kind) {
@@ -43,9 +49,9 @@
       case 'research.planned':
         return p.summary ? `${p.bot || workerLabels[event.workerId] || 'Agent'}: ${p.summary}` : 'Research stage planned';
       case 'artifact.published':
-        return event.artifact?.name ? `Published ${event.artifact.name} (v${event.artifact.version})` : 'Artifact published';
+        return event.artifact?.name ? `Published ${shortArtifactName(event.artifact.name)} (v${event.artifact.version})` : 'Artifact published';
       case 'evidence.opened':
-        return event.artifact?.name ? `Opened ${event.artifact.name}` : 'Evidence opened';
+        return event.artifact?.name ? `Opened ${shortArtifactName(event.artifact.name)}` : 'Evidence opened';
       case 'approval.requested':
         return 'Requested operator approval';
       case 'tool.started':
@@ -558,7 +564,10 @@
         tile.dataset.surface = a.surface;
         meta.append(node('code', 'v' + a.version), node('code', a.sha256.slice(0, 8)), node('span', verified[a.verificationState]));
         meta.lastChild.dataset.verification = a.verificationState;
-        info.append(node('small', surface), node('strong', a.name), meta);
+        const displayName = shortArtifactName(a.name);
+        const titleEl = node('strong', displayName);
+        titleEl.title = a.name;
+        info.append(node('small', surface), titleEl, meta);
         tile.append(icon(glyph), info, action);
         stack.append(tile);
       }

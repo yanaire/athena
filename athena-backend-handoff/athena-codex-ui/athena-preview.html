@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-PS3c37r+i0lUslURZ5f7zKOSvTisrCaBmMTTFkbPg2o=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-fT7RwGXLWcW+w6GeovL2bnyhmYNSV99bY3zu366v5T0=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
 <title>Athena · Research workspace</title>
 <meta name="description" content="Athena research workspace with resizable panels, inline agent activity, tool execution, workflows, artifacts, model preferences, and project knowledge.">
 <script>
@@ -17353,7 +17353,7 @@ window.AthenaResearchFlow={mount(root,options){
 
   function headerHTML(pubRef, kindLabel, layout, opts = {}) {
     return '<header class="asr-surface-head">'
-      + '<div class="asr-surface-title"><h4>' + esc(pubRef?.name || kindLabel) + '</h4>'
+      + '<div class="asr-surface-title"><h4 title="' + esc(pubRef?.name || kindLabel) + '">' + esc(String(pubRef?.name || kindLabel).replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '').replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json')) + '</h4>'
       + '<span class="asr-version-pill" title="' + esc(pubRef?.version || '1') + '">' + esc(shortVer(pubRef?.version)) + '</span>'
       + '<span class="asr-boundary-pill">' + esc(kindLabel) + '</span>'
       + badgeHTML(pubRef?.verificationState) + '</div>'
@@ -24863,7 +24863,15 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         button.type = 'button';
         button.dataset.streamEdition = entry.key;
         button.className = 'art-chip-btn cursor-interaction';
-        button.textContent = 'Open ' + entry.receipt.name + ' · v' + entry.receipt.version;
+        const displayName = String(entry.receipt.name || '')
+          .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+          .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+        button.title = entry.receipt.name + ' · v' + entry.receipt.version;
+        button.style.maxWidth = '100%';
+        button.style.overflow = 'hidden';
+        button.style.textOverflow = 'ellipsis';
+        button.style.whiteSpace = 'nowrap';
+        button.textContent = 'Open ' + displayName + ' · v' + entry.receipt.version;
         article.append(button);
         if (entry.actionLabel && options.onResearchStep) {
           const next = document.createElement('button');
@@ -29264,6 +29272,12 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     'research-verifier': 'Research Verifier',
     'native-study-runner': 'Athena Orchestrator',
   };
+  function shortArtifactName(name) {
+    if (typeof name !== 'string') return '';
+    return name
+      .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+      .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+  }
   function formatEventSummary(event) {
     const p = event.payload || {};
     switch (event.kind) {
@@ -29272,9 +29286,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       case 'research.planned':
         return p.summary ? `${p.bot || workerLabels[event.workerId] || 'Agent'}: ${p.summary}` : 'Research stage planned';
       case 'artifact.published':
-        return event.artifact?.name ? `Published ${event.artifact.name} (v${event.artifact.version})` : 'Artifact published';
+        return event.artifact?.name ? `Published ${shortArtifactName(event.artifact.name)} (v${event.artifact.version})` : 'Artifact published';
       case 'evidence.opened':
-        return event.artifact?.name ? `Opened ${event.artifact.name}` : 'Evidence opened';
+        return event.artifact?.name ? `Opened ${shortArtifactName(event.artifact.name)}` : 'Evidence opened';
       case 'approval.requested':
         return 'Requested operator approval';
       case 'tool.started':
@@ -29787,7 +29801,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         tile.dataset.surface = a.surface;
         meta.append(node('code', 'v' + a.version), node('code', a.sha256.slice(0, 8)), node('span', verified[a.verificationState]));
         meta.lastChild.dataset.verification = a.verificationState;
-        info.append(node('small', surface), node('strong', a.name), meta);
+        const displayName = shortArtifactName(a.name);
+        const titleEl = node('strong', displayName);
+        titleEl.title = a.name;
+        info.append(node('small', surface), titleEl, meta);
         tile.append(icon(glyph), info, action);
         stack.append(tile);
       }

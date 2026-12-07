@@ -3092,7 +3092,15 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         button.type = 'button';
         button.dataset.streamEdition = entry.key;
         button.className = 'art-chip-btn cursor-interaction';
-        button.textContent = 'Open ' + entry.receipt.name + ' · v' + entry.receipt.version;
+        const displayName = String(entry.receipt.name || '')
+          .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+          .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+        button.title = entry.receipt.name + ' · v' + entry.receipt.version;
+        button.style.maxWidth = '100%';
+        button.style.overflow = 'hidden';
+        button.style.textOverflow = 'ellipsis';
+        button.style.whiteSpace = 'nowrap';
+        button.textContent = 'Open ' + displayName + ' · v' + entry.receipt.version;
         article.append(button);
         if (entry.actionLabel && options.onResearchStep) {
           const next = document.createElement('button');
@@ -7660,7 +7668,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
 
   function headerHTML(pubRef, kindLabel, layout, opts = {}) {
     return '<header class="asr-surface-head">'
-      + '<div class="asr-surface-title"><h4>' + esc(pubRef?.name || kindLabel) + '</h4>'
+      + '<div class="asr-surface-title"><h4 title="' + esc(pubRef?.name || kindLabel) + '">' + esc(String(pubRef?.name || kindLabel).replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '').replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json')) + '</h4>'
       + '<span class="asr-version-pill" title="' + esc(pubRef?.version || '1') + '">' + esc(shortVer(pubRef?.version)) + '</span>'
       + '<span class="asr-boundary-pill">' + esc(kindLabel) + '</span>'
       + badgeHTML(pubRef?.verificationState) + '</div>'
@@ -11476,6 +11484,12 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     'research-verifier': 'Research Verifier',
     'native-study-runner': 'Athena Orchestrator',
   };
+  function shortArtifactName(name) {
+    if (typeof name !== 'string') return '';
+    return name
+      .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+      .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+  }
   function formatEventSummary(event) {
     const p = event.payload || {};
     switch (event.kind) {
@@ -11484,9 +11498,9 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       case 'research.planned':
         return p.summary ? `${p.bot || workerLabels[event.workerId] || 'Agent'}: ${p.summary}` : 'Research stage planned';
       case 'artifact.published':
-        return event.artifact?.name ? `Published ${event.artifact.name} (v${event.artifact.version})` : 'Artifact published';
+        return event.artifact?.name ? `Published ${shortArtifactName(event.artifact.name)} (v${event.artifact.version})` : 'Artifact published';
       case 'evidence.opened':
-        return event.artifact?.name ? `Opened ${event.artifact.name}` : 'Evidence opened';
+        return event.artifact?.name ? `Opened ${shortArtifactName(event.artifact.name)}` : 'Evidence opened';
       case 'approval.requested':
         return 'Requested operator approval';
       case 'tool.started':
@@ -11999,7 +12013,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         tile.dataset.surface = a.surface;
         meta.append(node('code', 'v' + a.version), node('code', a.sha256.slice(0, 8)), node('span', verified[a.verificationState]));
         meta.lastChild.dataset.verification = a.verificationState;
-        info.append(node('small', surface), node('strong', a.name), meta);
+        const displayName = shortArtifactName(a.name);
+        const titleEl = node('strong', displayName);
+        titleEl.title = a.name;
+        info.append(node('small', surface), titleEl, meta);
         tile.append(icon(glyph), info, action);
         stack.append(tile);
       }
@@ -19790,7 +19807,10 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     };
     const editionKey = edition => edition.name + '@' + edition.version;
     const editionArgs = edition => ({ projectId: edition.project, name: edition.name, version: edition.version, sha256: edition.sha256 });
-    const editionTitle = edition => edition.name + ' · v' + edition.version;
+    const shortEditionName = name => String(name || '')
+      .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+      .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
+    const editionTitle = edition => shortEditionName(edition.name) + ' · v' + edition.version;
 
     function mountDatasets(scope) {
       const { projectId, sessionId } = scope, C = window.AthenaSurfaceContract;
