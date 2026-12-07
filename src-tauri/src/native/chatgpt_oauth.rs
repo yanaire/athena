@@ -1,31 +1,51 @@
 //! Native bridge to the official Codex CLI's local account and one-turn chat.
 #![forbid(unsafe_code)]
 
-use athena_providers::antigravity::{
-    detect_antigravity_environment, AntigravityEnvironment, AntigravityRuntimeMode,
+use athena_core::{EngineError, ModelDelta, ModelRequest, Provider, Role, TurnEnd, Usage};
+use athena_providers::{
+    antigravity::{detect_antigravity_environment, AntigravityEnvironment, AntigravityRuntimeMode},
+    CompatibleCapabilities, ModelCapabilities, ProviderCapabilities,
 };
 use serde::Serialize;
 use std::{
     env, fs,
+    future::Future,
     io::{self, Read},
     path::PathBuf,
+    pin::Pin,
     process::{ExitStatus, Output, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
-use tokio::{io::AsyncWriteExt, process::Command, sync::RwLock, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    sync::RwLock,
+    time::timeout,
+};
 
-const MODELS: &[&str] = &["gpt-6-luna", "gpt-6.2-astra", "gpt-5.4", "gpt-5.3-codex", "o3", "o4-mini"];
+pub(super) const PROVIDER_ID: &str = "chatgpt_oauth";
+const MODELS: &[&str] = &[
+    "gpt-6-luna",
+    "gpt-6.2-astra",
+    "gpt-5.4",
+    "gpt-5.3-codex",
+    "o3",
+    "o4-mini",
+];
 const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
 const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 const TURN_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_REPLY_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_EVENTS_BYTES: u64 = 8 * 1024 * 1024;
 const CHATGPT_ONLY: &str = r#"forced_login_method="chatgpt""#;
 const API_KEY_ONLY: &str = r#"forced_login_method="api""#;
 const FILE_STORE: &str = r#"cli_auth_credentials_store="file""#;
 const KEYRING_STORE: &str = r#"cli_auth_credentials_store="keyring""#;
 const CODEX_MISSING: &str = "Install the Codex CLI to connect a ChatGPT account.";
 static ACCOUNT: RwLock<()> = RwLock::const_new(());
+static CHATGPT_READY: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +64,8 @@ pub(crate) struct ChatGptOAuthStatus {
     models: &'static [&'static str],
     default_model: Option<&'static str>,
     reasoning_efforts: &'static [&'static str],
+    #[serde(skip)]
+    study_model: Result<Option<&'static str>, String>,
 }
 
 impl ChatGptOAuthStatus {
@@ -57,8 +79,204 @@ impl ChatGptOAuthStatus {
             models: if logged_in { MODELS } else { &[] },
             default_model: logged_in.then_some(MODELS[0]),
             reasoning_efforts: if logged_in { EFFORTS } else { &[] },
+            study_model: Ok(None),
         }
     }
+
+    pub(super) fn chatgpt_model(&self) -> Option<&'static str> {
+        self.study_model.as_ref().ok().copied().flatten()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ChatGptCodexProvider {
+    #[cfg(test)]
+    cli: Option<CodexCli>,
+}
+
+impl ChatGptCodexProvider {
+    pub(super) async fn models(&self) -> Result<Vec<String>, EngineError> {
+        let _account = ACCOUNT.read().await;
+        self.signed_in_cli()
+            .await?
+            .credential_store(AccountMode::Chatgpt)
+            .await
+            .map_err(|error| EngineError::new("invalid_credentials", error))?;
+        Ok(MODELS.iter().map(|model| (*model).to_owned()).collect())
+    }
+
+    pub(super) fn negotiated_capabilities(
+        &self,
+        model: &str,
+    ) -> Result<ProviderCapabilities, EngineError> {
+        validate_model(model)?;
+        Ok(ProviderCapabilities::Compatible(CompatibleCapabilities {
+            model_capabilities_verified: false,
+            adapter: ModelCapabilities {
+                model: model.to_owned(),
+                streaming: true,
+                tools: false,
+                system_messages: true,
+                multi_turn: true,
+                token_usage: true,
+                structured_output: false,
+                image_input: false,
+                reasoning_effort: false,
+                reasoning_efforts: vec![],
+                cost_tracking: false,
+                model_context_window: None,
+            },
+        }))
+    }
+
+    async fn signed_in_cli(&self) -> Result<CodexCli, EngineError> {
+        #[cfg(test)]
+        let cli = self.cli.clone().or_else(CodexCli::discover);
+        #[cfg(not(test))]
+        let cli = CodexCli::discover();
+        let cli = cli.ok_or_else(|| EngineError::new("provider_unavailable", CODEX_MISSING))?;
+        let status = cli
+            .status()
+            .await
+            .map_err(|error| EngineError::new("provider_unavailable", error))?;
+        if status.account_mode != AccountMode::Chatgpt {
+            return Err(EngineError::new(
+                "invalid_credentials",
+                "Sign in to the Codex CLI with a ChatGPT account to run this study.",
+            ));
+        }
+        Ok(cli)
+    }
+}
+
+impl Provider for ChatGptCodexProvider {
+    fn id(&self) -> &str {
+        PROVIDER_ID
+    }
+
+    fn stream<'a, 'b, 'c, 'async_trait>(
+        &'a self,
+        request: &'b ModelRequest,
+        emit: &'c mut (dyn FnMut(ModelDelta) -> Result<(), EngineError> + Send),
+    ) -> Pin<Box<dyn Future<Output = Result<TurnEnd, EngineError>> + Send + 'async_trait>>
+    where
+        'a: 'async_trait,
+        'b: 'async_trait,
+        'c: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            validate_model(&request.model)?;
+            if !request.tools.is_empty()
+                || request.messages.iter().any(|message| {
+                    message.role == Role::Tool
+                        || !message.tool_calls.is_empty()
+                        || message.tool_name.is_some()
+                        || message.tool_call_id.is_some()
+                })
+            {
+                return Err(EngineError::new(
+                    "unsupported_capability",
+                    "ChatGPT study turns only accept text messages.",
+                ));
+            }
+            if !request
+                .messages
+                .iter()
+                .any(|message| !message.content.trim().is_empty())
+            {
+                return Err(EngineError::new(
+                    "invalid_request",
+                    "Enter a prompt to start a ChatGPT study turn.",
+                ));
+            }
+            let conversation = serde_json::to_string(&request.messages).map_err(|_| {
+                EngineError::new("invalid_request", "Could not encode the conversation.")
+            })?;
+            let prompt = format!(
+                "Continue this conversation. Respect the message roles and produce only the next assistant response.\n\n{conversation}"
+            );
+            let _account = ACCOUNT.read().await;
+            let cli = self.signed_in_cli().await?;
+            let (reply, events) = cli
+                .exec_turn(
+                    AccountMode::Chatgpt,
+                    prompt,
+                    Some(request.model.clone()),
+                    None,
+                    true,
+                )
+                .await
+                .map_err(|error| EngineError::new("provider_error", error))?;
+            let usage = verified_usage(&events)?;
+            emit(ModelDelta::Text(reply.reply))?;
+            Ok(TurnEnd {
+                tool_calls: Vec::new(),
+                usage,
+            })
+        })
+    }
+}
+
+fn validate_model(model: &str) -> Result<(), EngineError> {
+    if !MODELS.contains(&model) {
+        return Err(EngineError::new(
+            "model_not_found",
+            "Select a model from the ChatGPT account catalog.",
+        ));
+    }
+    Ok(())
+}
+
+fn verified_usage(events: &[u8]) -> Result<Usage, EngineError> {
+    let missing_usage = || {
+        EngineError::new(
+            "usage_unavailable",
+            "Codex CLI did not report complete token usage for one finished turn.",
+        )
+    };
+    let mut usage = None;
+    for line in events.split(|byte| *byte == b'\n') {
+        let Ok(event) = serde_json::from_slice::<serde_json::Value>(line) else {
+            continue;
+        };
+        match event["type"].as_str() {
+            Some("turn.completed") => {
+                if usage.is_some() {
+                    return Err(missing_usage());
+                }
+                let tokens = |name: &str| {
+                    event["usage"][name]
+                        .as_u64()
+                        .filter(|count| *count > 0)
+                        .ok_or_else(missing_usage)
+                };
+                usage = Some(Usage {
+                    input_tokens: Some(tokens("input_tokens")?),
+                    output_tokens: Some(tokens("output_tokens")?),
+                });
+            }
+            Some("turn.failed" | "error") => {
+                return Err(EngineError::new(
+                    "provider_error",
+                    "Codex CLI did not finish the turn.",
+                ));
+            }
+            Some("item.completed")
+                if event["item"]["type"].as_str() == Some("error")
+                    && event["item"]["message"]
+                        .as_str()
+                        .is_some_and(|message| message.starts_with("model rerouted:")) =>
+            {
+                return Err(EngineError::new(
+                    "model_not_found",
+                    "Codex CLI rerouted the requested model during the study turn.",
+                ));
+            }
+            _ => {}
+        }
+    }
+    usage.ok_or_else(missing_usage)
 }
 
 #[derive(Debug, Serialize)]
@@ -113,6 +331,7 @@ impl From<AntigravityEnvironment> for AntigravityEnvView {
     }
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct CodexCli {
     executable: PathBuf,
     npm_entrypoint: Option<PathBuf>,
@@ -314,13 +533,14 @@ impl CodexCli {
             command.arg("logout");
             CHECK_TIMEOUT
         };
-        let exit_status = run(command, None, limit)
-            .await
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => CODEX_MISSING.to_owned(),
-                io::ErrorKind::TimedOut => format!("Codex CLI {operation} timed out."),
-                _ => format!("Could not finish Codex CLI {operation}."),
-            })?;
+        let (exit_status, _) =
+            run(command, None, limit)
+                .await
+                .map_err(|error| match error.kind() {
+                    io::ErrorKind::NotFound => CODEX_MISSING.to_owned(),
+                    io::ErrorKind::TimedOut => format!("Codex CLI {operation} timed out."),
+                    _ => format!("Could not finish Codex CLI {operation}."),
+                })?;
         let status = self.status().await?;
         let expected = if login {
             AccountMode::Chatgpt
@@ -340,6 +560,19 @@ impl CodexCli {
         model: Option<String>,
         reasoning_effort: Option<String>,
     ) -> Result<ChatGptTurnReply, String> {
+        self.exec_turn(mode, prompt, model, reasoning_effort, false)
+            .await
+            .map(|(reply, _)| reply)
+    }
+
+    async fn exec_turn(
+        &self,
+        mode: AccountMode,
+        prompt: String,
+        model: Option<String>,
+        reasoning_effort: Option<String>,
+        collect_events: bool,
+    ) -> Result<(ChatGptTurnReply, Vec<u8>), String> {
         let login_method = match mode {
             AccountMode::Chatgpt => CHATGPT_ONLY,
             AccountMode::ApiKey => API_KEY_ONLY,
@@ -395,6 +628,9 @@ impl CodexCli {
                 "--output-last-message",
             ])
             .arg(&reply_path);
+        if collect_events {
+            command.arg("--json").stdout(Stdio::piped());
+        }
         if let Some(model) = &model {
             command.arg(format!("--model={model}"));
         }
@@ -402,11 +638,12 @@ impl CodexCli {
             command.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
         }
         command.arg("-");
-        let status =
+        let (status, events) =
             run(command, Some(&prompt), TURN_TIMEOUT)
                 .await
                 .map_err(|error| match error.kind() {
                     io::ErrorKind::TimedOut => "Codex CLI chat timed out.",
+                    io::ErrorKind::InvalidData => "Codex CLI event output exceeded its size limit.",
                     _ => "Could not run Codex CLI chat.",
                 })?;
         if !status.success() {
@@ -419,12 +656,15 @@ impl CodexCli {
         if reply.len() as u64 > MAX_REPLY_BYTES || reply.trim().is_empty() {
             return Err("Codex CLI returned an empty or oversized reply.".into());
         }
-        Ok(ChatGptTurnReply {
-            reply,
-            model,
-            reasoning_effort,
-            exit_code: status.code().unwrap_or_default(),
-        })
+        Ok((
+            ChatGptTurnReply {
+                reply,
+                model,
+                reasoning_effort,
+                exit_code: status.code().unwrap_or_default(),
+            },
+            events,
+        ))
     }
 }
 
@@ -432,36 +672,67 @@ async fn run(
     mut command: Command,
     prompt: Option<&str>,
     limit: Duration,
-) -> io::Result<ExitStatus> {
+) -> io::Result<(ExitStatus, Vec<u8>)> {
     #[cfg(unix)]
     command.process_group(0);
     if prompt.is_some() {
         command.stdin(Stdio::piped());
     }
     let mut child = command.spawn()?;
+    #[cfg(unix)]
+    let mut group = CodexProcessGroup(child.id());
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
     let result = timeout(limit, async {
-        if let Some(prompt) = prompt {
-            let mut stdin = child.stdin.take().expect("stdin was configured as a pipe");
-            stdin.write_all(prompt.as_bytes()).await?;
-        }
-        child.wait().await
+        let write_prompt = async {
+            if let Some(prompt) = prompt {
+                let mut stdin = stdin.expect("stdin was configured as a pipe");
+                stdin.write_all(prompt.as_bytes()).await?;
+            }
+            io::Result::Ok(())
+        };
+        let read_events = async {
+            let mut events = Vec::new();
+            if let Some(stdout) = stdout {
+                stdout
+                    .take(MAX_EVENTS_BYTES + 1)
+                    .read_to_end(&mut events)
+                    .await?;
+                if events.len() as u64 > MAX_EVENTS_BYTES {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+            Ok(events)
+        };
+        let (_, events) = tokio::try_join!(write_prompt, read_events)?;
+        Ok((child.wait().await?, events))
     })
     .await
     .map_err(io::Error::from)
     .and_then(|result| result);
-    if result.is_err() {
-        // An older npm launcher can wrap a separate native CLI process.
-        #[cfg(unix)]
-        if let Some(pid) = child.id() {
-            let _ = Command::new("/bin/kill")
-                .args(["-KILL", "--", &format!("-{pid}")])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
-        }
+    #[cfg(unix)]
+    if result.is_ok() {
+        group.0 = None;
     }
     result
+}
+
+#[cfg(unix)]
+struct CodexProcessGroup(Option<u32>);
+
+#[cfg(unix)]
+impl Drop for CodexProcessGroup {
+    fn drop(&mut self) {
+        // Cancelling a study must also stop the native CLI under an npm launcher.
+        if let Some(pid) = self.0 {
+            let _ = std::process::Command::new("/bin/kill")
+                .args(["-KILL", "--", &format!("-{pid}")])
+                .env_clear()
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
 }
 
 fn parse_account_mode(stdout: &[u8], stderr: &[u8]) -> Option<AccountMode> {
@@ -470,9 +741,11 @@ fn parse_account_mode(stdout: &[u8], stderr: &[u8]) -> Option<AccountMode> {
     let contains = |phrase: &str| stdout.contains(phrase) || stderr.contains(phrase);
     if contains("not logged in") {
         Some(AccountMode::None)
+    } else if contains("logged in using an api key") || contains("api key configured") {
+        Some(AccountMode::ApiKey)
     } else if contains("logged in") && contains("chatgpt") {
         Some(AccountMode::Chatgpt)
-    } else if contains("logged in") || contains("api key configured") {
+    } else if contains("logged in") {
         Some(AccountMode::ApiKey)
     } else {
         None
@@ -486,30 +759,85 @@ fn valid_option(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
-#[tauri::command]
-pub(crate) async fn chatgpt_oauth_status() -> Result<ChatGptOAuthStatus, String> {
-    match CodexCli::discover() {
+pub(super) async fn current_status() -> Result<ChatGptOAuthStatus, String> {
+    let _account = ACCOUNT.read().await;
+    let cli = CodexCli::discover();
+    let status = match &cli {
         Some(cli) => cli.status().await,
         None => Ok(ChatGptOAuthStatus::new(false, None, AccountMode::None)),
+    };
+    remember_status(cli.as_ref(), status).await
+}
+
+pub(super) async fn current_model() -> Result<Option<&'static str>, String> {
+    current_status().await?.study_model
+}
+
+pub(super) fn last_known_chatgpt_ready() -> bool {
+    CHATGPT_READY.load(Ordering::Relaxed)
+}
+
+async fn remember_status(
+    cli: Option<&CodexCli>,
+    mut status: Result<ChatGptOAuthStatus, String>,
+) -> Result<ChatGptOAuthStatus, String> {
+    if let (Some(cli), Ok(status)) = (cli, &mut status) {
+        if status.account_mode == AccountMode::Chatgpt {
+            status.study_model = cli
+                .credential_store(AccountMode::Chatgpt)
+                .await
+                .map(|_| status.default_model);
+        }
     }
+    let ready = status
+        .as_ref()
+        .is_ok_and(|status| status.chatgpt_model().is_some());
+    CHATGPT_READY.store(ready, Ordering::Relaxed);
+    status
+}
+
+async fn update_sign_in(login: bool) -> Result<ChatGptOAuthStatus, String> {
+    let _account = ACCOUNT.write().await;
+    CHATGPT_READY.store(false, Ordering::Relaxed);
+    let cli = CodexCli::discover().ok_or(CODEX_MISSING)?;
+    let status = cli.authenticate(login).await;
+    remember_status(Some(&cli), status).await
 }
 
 #[tauri::command]
-pub(crate) async fn chatgpt_oauth_login() -> Result<ChatGptOAuthStatus, String> {
-    let _account = ACCOUNT.write().await;
-    CodexCli::discover()
-        .ok_or(CODEX_MISSING)?
-        .authenticate(true)
-        .await
+pub(crate) async fn chatgpt_oauth_status(
+    app: tauri::AppHandle,
+) -> Result<ChatGptOAuthStatus, String> {
+    let status = current_status().await;
+    publish_study_readiness(&app);
+    status
 }
 
 #[tauri::command]
-pub(crate) async fn chatgpt_oauth_logout() -> Result<ChatGptOAuthStatus, String> {
-    let _account = ACCOUNT.write().await;
-    CodexCli::discover()
-        .ok_or(CODEX_MISSING)?
-        .authenticate(false)
-        .await
+pub(crate) async fn chatgpt_oauth_login(
+    app: tauri::AppHandle,
+) -> Result<ChatGptOAuthStatus, String> {
+    let status = update_sign_in(true).await;
+    publish_study_readiness(&app);
+    status
+}
+
+#[tauri::command]
+pub(crate) async fn chatgpt_oauth_logout(
+    app: tauri::AppHandle,
+) -> Result<ChatGptOAuthStatus, String> {
+    let status = update_sign_in(false).await;
+    publish_study_readiness(&app);
+    status
+}
+
+fn publish_study_readiness(app: &tauri::AppHandle) {
+    use tauri::Emitter;
+    let _ = app.emit_to(
+        tauri::EventTarget::webview_window(super::WINDOW),
+        "athena-native-study-account",
+        last_known_chatgpt_ready(),
+    );
 }
 
 #[tauri::command]
@@ -553,6 +881,13 @@ mod tests {
         );
         assert_eq!(
             parse_account_mode(b"Logged in using an API key - ignored", b""),
+            Some(AccountMode::ApiKey)
+        );
+        assert_eq!(
+            parse_account_mode(
+                b"Logged in using an API key - ignored",
+                b"Warning: Try signing in with a ChatGPT account",
+            ),
             Some(AccountMode::ApiKey)
         );
         assert_eq!(
@@ -622,6 +957,37 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unverified_turn_usage() {
+        let completed =
+            r#"{"type":"turn.completed","usage":{"input_tokens":210,"output_tokens":14}}"#;
+        for fixture in [
+            "stdout diagnostic".to_owned(),
+            r#"{"type":"turn.completed","usage":{"input_tokens":210}}"#.to_owned(),
+            r#"{"type":"turn.completed","usage":{"input_tokens":0,"output_tokens":0}}"#.to_owned(),
+            r#"{"type":"turn.completed","usage":{"input_tokens":-3,"output_tokens":14}}"#
+                .to_owned(),
+            format!("{completed}\n{completed}"),
+        ] {
+            assert_eq!(
+                verified_usage(fixture.as_bytes()).unwrap_err().code,
+                "usage_unavailable"
+            );
+        }
+        let failed = format!("{{\"type\":\"turn.failed\"}}\n{completed}");
+        assert_eq!(
+            verified_usage(failed.as_bytes()).unwrap_err().code,
+            "provider_error"
+        );
+        let reroute = r#"{"type":"item.completed","item":{"type":"error","message":"model rerouted: o3 -> o4-mini"}}"#;
+        assert_eq!(
+            verified_usage(format!("{reroute}\n{completed}").as_bytes())
+                .unwrap_err()
+                .code,
+            "model_not_found"
+        );
+    }
+
+    #[test]
     fn recommends_an_available_antigravity_mode() {
         let mut environment = AntigravityEnvironment::default();
         let unavailable = AntigravityEnvView::from(environment.clone());
@@ -648,12 +1014,10 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn mock_cli_rechecks_auth_and_keeps_stdout_out_of_replies() {
+    fn mock_codex(dir: &std::path::Path) -> CodexCli {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = tempfile::tempdir().unwrap();
-        let executable = dir.path().join("mock-codex");
+        let executable = dir.join("mock-codex");
         fs::write(
             &executable,
             r#"#!/bin/sh
@@ -689,6 +1053,7 @@ fi
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --output-last-message) shift; output="$1" ;;
+        --json) json=yes ;;
         --model=*) model="$1" ;;
         model_reasoning_effort=*) effort="$1" ;;
         forced_login_method=*) mode="$1" ;;
@@ -708,25 +1073,141 @@ done
 [ "$readonly:$isolated:$stdin:$shell_disabled:$exec_disabled" = yes:yes:yes:yes:yes ] || exit 3
 printf 'stdout diagnostic\n'
 printf 'stderr diagnostic\n' >&2
-printf '%s\n%s\n%s\n%s\n' "$mode" "$store" "${model-none}" "${effort-none}" > "$output"
-/bin/cat >> "$output"
+if [ "$json" = yes ] && [ -f "$state.reply" ]; then
+    /bin/cat > /dev/null
+    /bin/cat "$state.reply" > "$output"
+else
+    printf '%s\n%s\n%s\n%s\n' "$mode" "$store" "${model-none}" "${effort-none}" > "$output"
+    /bin/cat >> "$output"
+fi
+if [ "$json" = yes ]; then
+    case "$(/bin/cat "$state.events" 2>/dev/null)" in
+        missing) exit ;;
+        oversized) /usr/bin/head -c 8388609 /dev/zero; exit ;;
+    esac
+    printf '%s\n' '{"type":"item.completed","item":{"type":"reasoning","text":"internal diagnostic"}}'
+    printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":210,"cached_input_tokens":50,"output_tokens":14}}'
+fi
 "#,
         )
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let cli = CodexCli {
+        CodexCli {
             executable,
             npm_entrypoint: None,
             path: Vec::new(),
-        };
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mock_cli_rechecks_auth_and_keeps_stdout_out_of_replies() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = mock_codex(dir.path());
         tauri::async_runtime::block_on(async {
             let file = dir.path().join("mock-codex.status.file");
             let keyring = dir.path().join("mock-codex.status.keyring");
             let keyring_unavailable = dir.path().join("mock-codex.status.keyring-unavailable");
             assert!(!cli.status().await.unwrap().logged_in);
-            let logged_in = cli.authenticate(true).await.unwrap();
+            let logged_in = {
+                let _account = ACCOUNT.write().await;
+                let host = crate::native::NativeHost::open(
+                    &dir.path().join("private/workspace.sqlite"),
+                    None,
+                    "http://127.0.0.1:1",
+                )
+                .unwrap();
+                host.store.create_project("p", "Project").unwrap();
+                host.store.select_model("p", "local-model", false).unwrap();
+                let study_available = || {
+                    host.snapshot(host.store.selection().unwrap())
+                        .unwrap()
+                        .capabilities
+                        .autonomous_study
+                };
+                let status = remember_status(Some(&cli), cli.authenticate(true).await)
+                    .await
+                    .unwrap();
+                assert!(last_known_chatgpt_ready());
+                assert!(study_available());
+                let error = remember_status(Some(&cli), Err("status unavailable".to_owned()))
+                    .await
+                    .unwrap_err();
+                assert_eq!(error, "status unavailable");
+                assert!(!last_known_chatgpt_ready());
+                assert!(!study_available());
+                let route = host.active_provider().unwrap();
+                host.checked_models(&route, Ok(vec!["local-model".into()]))
+                    .unwrap();
+                assert!(study_available());
+                host.checked_models(&route, Ok(vec!["different-model".into()]))
+                    .unwrap();
+                assert!(!study_available());
+                status
+            };
             assert_eq!(logged_in.version.as_deref(), Some("0.172.0"));
             assert_eq!(logged_in.models, MODELS);
+            assert_eq!(logged_in.chatgpt_model(), Some(MODELS[0]));
+            let provider = ChatGptCodexProvider {
+                cli: Some(cli.clone()),
+            };
+            let caps = provider.negotiated_capabilities("o3").unwrap();
+            assert!(caps.streaming());
+            assert!(!caps.model_tools_verified());
+            assert!(!caps.model_structured_output_verified());
+            assert!(!caps.model_image_input_verified());
+            assert!(provider.negotiated_capabilities("external-model").is_err());
+            assert_eq!(provider.models().await.unwrap(), MODELS);
+            let study: &dyn Provider = &provider;
+            assert_eq!(study.id(), PROVIDER_ID);
+            let request = ModelRequest {
+                model: "o3".into(),
+                messages: vec![
+                    athena_core::Message::text(Role::System, "Return JSON"),
+                    athena_core::Message::text(Role::Assistant, "Prior reply"),
+                    athena_core::Message::text(Role::User, "다음 응답"),
+                ],
+                tools: vec![],
+            };
+            let mut deltas = Vec::new();
+            let end = study
+                .stream(&request, &mut |delta| {
+                    deltas.push(delta);
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            assert!(end.tool_calls.is_empty());
+            assert_eq!(
+                end.usage,
+                Usage {
+                    input_tokens: Some(210),
+                    output_tokens: Some(14)
+                }
+            );
+            let [ModelDelta::Text(text)] = deltas.as_slice() else {
+                panic!("expected one verified reply");
+            };
+            assert!(text.starts_with("forced_login_method=\"chatgpt\"\ncli_auth_credentials_store=\"file\"\n--model=o3\nnone\n"));
+            assert!(!text.contains("diagnostic"));
+            let (_, messages) = text.split_once("\n\n").unwrap();
+            assert_eq!(
+                serde_json::from_str::<Vec<athena_core::Message>>(messages).unwrap(),
+                request.messages
+            );
+            let events_mode = dir.path().join("mock-codex.status.events");
+            for (fixture, error) in [
+                ("missing", "usage_unavailable"),
+                ("oversized", "provider_error"),
+            ] {
+                fs::write(&events_mode, fixture).unwrap();
+                let error_result = study
+                    .stream(&request, &mut |_| panic!("unverified reply was emitted"))
+                    .await
+                    .unwrap_err();
+                assert_eq!(error_result.code, error);
+            }
+            fs::remove_file(events_mode).unwrap();
             let reply = cli
                 .turn(
                     logged_in.account_mode,
@@ -747,20 +1228,47 @@ printf '%s\n%s\n%s\n%s\n' "$mode" "$store" "${model-none}" "${effort-none}" > "$
             );
             fs::remove_file(keyring_unavailable).unwrap();
             fs::copy(&file, &keyring).unwrap();
-            assert!(cli
-                .credential_store(AccountMode::Chatgpt)
+            let duplicate = {
+                let _account = ACCOUNT.write().await;
+                let status = remember_status(Some(&cli), cli.status().await)
+                    .await
+                    .unwrap();
+                assert!(!last_known_chatgpt_ready());
+                status
+            };
+            assert!(duplicate.logged_in);
+            assert_eq!(duplicate.chatgpt_model(), None);
+            assert!(duplicate
+                .study_model
+                .unwrap_err()
+                .contains("both credential stores"));
+            assert!(provider
+                .models()
                 .await
                 .unwrap_err()
+                .message
                 .contains("both credential stores"));
             fs::remove_file(file).unwrap();
             fs::write(&keyring, "API key configured - ignored\n").unwrap();
-            assert!(cli
-                .credential_store(AccountMode::Chatgpt)
+            assert!(provider
+                .models()
                 .await
                 .unwrap_err()
+                .message
                 .contains("Neither"));
             fs::copy(&keyring, dir.path().join("mock-codex.status")).unwrap();
-            let mode = cli.status().await.unwrap().account_mode;
+            let api_key_status = cli.status().await.unwrap();
+            assert_eq!(api_key_status.chatgpt_model(), None);
+            assert_eq!(
+                provider.models().await.unwrap_err().code,
+                "invalid_credentials"
+            );
+            let error = study
+                .stream(&request, &mut |_| panic!("API-key reply was emitted"))
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "invalid_credentials");
+            let mode = api_key_status.account_mode;
             let reply = cli.turn(mode, "hello".into(), None, None).await.unwrap();
             assert_eq!(
                 reply.reply,
@@ -772,6 +1280,119 @@ printf '%s\n%s\n%s\n%s\n' "$mode" "$store" "${model-none}" "${effort-none}" > "$
             let logged_out = cli.authenticate(false).await.unwrap();
             assert_eq!(logged_out.account_mode, AccountMode::None);
             assert!(logged_out.models.is_empty());
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn study_wave_records_chatgpt_usage_when_public_queries_are_declined() {
+        use crate::native::{provider_settings::StudyRoute, BoundModel, NativeHost};
+        use athena_research::{
+            autonomous::study::{
+                state::{Limits, Status, Study},
+                Runner,
+            },
+            intelligence::live::LiveClient,
+        };
+        use athena_runtime::chat_tools::approval::{
+            ApprovalBroker, ApprovalFuture, ApprovalRequest,
+        };
+        use std::{future::ready, sync::Arc};
+
+        struct UnusedToolApproval;
+        impl ApprovalBroker for UnusedToolApproval {
+            fn decide<'a>(&'a self, _: &'a ApprovalRequest) -> ApprovalFuture<'a> {
+                panic!("discovery must stop before tool approval");
+            }
+        }
+
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let cli = mock_codex(dir.path());
+            cli.authenticate(true).await.unwrap();
+            fs::write(
+                dir.path().join("mock-codex.status.reply"),
+                r#"{"queries":["surface electromyography fatigue","muscle activation signal analysis"]}"#,
+            )
+            .unwrap();
+            let selected = BoundModel {
+                model: "gpt-6-luna".into(),
+                tools: false,
+                reasoning_level: None,
+            };
+            let route = StudyRoute::ChatGptOAuth {
+                default_model: selected.model.clone(),
+                provider: Arc::new(ChatGptCodexProvider { cli: Some(cli) }),
+            };
+            let owner = NativeHost::with_launcher(
+                &dir.path().join("private/workspace.sqlite"),
+                None,
+                Err(EngineError::new(
+                    "provider_unavailable",
+                    "Fixture launcher unavailable.",
+                )),
+            )
+            .unwrap();
+            let store = &owner.store;
+            store.create_project("lab", "Lab").unwrap();
+            store.create_session("lab", "study", "Study").unwrap();
+            let reservation = route
+                .reserve(&owner, "lab", "study", &selected)
+                .await
+                .unwrap();
+            let limits = Limits::default();
+            let mut study = Study::create(
+                store,
+                "lab",
+                "study",
+                "Study muscle fatigue",
+                route.binding(),
+                &selected.model,
+                limits,
+            )
+            .unwrap();
+            let literature = LiveClient::loopback("127.0.0.1:1".parse().unwrap()).unwrap();
+            let runner = Runner {
+                store,
+                provider: route.adapter(),
+                literature: &literature,
+                run_id: &reservation.run,
+                approval: Arc::new(UnusedToolApproval),
+                blobs: None,
+                observe_tool: &|_| panic!("discovery must stop before tool dispatch"),
+            };
+            let result = runner
+                .advance(
+                    &mut study,
+                    &reservation.cancel,
+                    |queries| {
+                        assert_eq!(
+                            queries,
+                            [
+                                "surface electromyography fatigue",
+                                "muscle activation signal analysis"
+                            ]
+                        );
+                        ready(Err(EngineError::new(
+                            "approval_declined",
+                            "Public search declined.",
+                        )))
+                    },
+                    |_| {},
+                )
+                .await;
+            assert_eq!(result.unwrap_err().code, "approval_declined");
+
+            let checkpoint = Study::load(store, "lab", "study").unwrap().unwrap();
+            assert_eq!(checkpoint.status, Status::Blocked);
+            assert_eq!(
+                checkpoint.reason.as_deref(),
+                Some("Public search declined.")
+            );
+            assert_eq!(checkpoint.tokens_used, 224);
+            assert_eq!(checkpoint.remaining_tokens(), limits.tokens - 224);
+            assert!(checkpoint.active.is_empty());
+            assert!(checkpoint.tasks.is_empty());
         });
     }
 }
