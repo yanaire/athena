@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-IHEaMnIkYTDs2DOmQ7TA0QrmXlUvMVJ7SGvwOlO65Z0=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-5HFqsHb6kNqvNh3FgB9Pw2v6LJY4lF3WU53Vw0kDRPI=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
 <title>Athena · Research workspace</title>
 <meta name="description" content="Athena research workspace with resizable panels, inline agent activity, tool execution, workflows, artifacts, model preferences, and project knowledge.">
 <script>
@@ -32117,14 +32117,17 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         modelPicker.value = match ? match.value : '';
       });
       listModels();
+      const KNOWN_OPENAI_MODELS = ['gpt-6-luna', 'gpt-6.2-astra', 'gpt-5.4', 'gpt-5.3-codex', 'o3', 'o4-mini'];
       if (window.__TAURI__?.core?.invoke) {
         Promise.resolve(window.__TAURI__.core.invoke('chatgpt_oauth_status'))
           .then(status => {
             if (signal.aborted || editing !== botId) return;
             if (status?.logged_in && Array.isArray(status.models)) {
-              connectedOpenAiModels = status.models.filter(id);
-              if (provider.value === 'openai' && !model.value && status.default_model) {
-                model.value = status.default_model;
+              const allowed = KNOWN_OPENAI_MODELS.filter(m => status.models.includes(m));
+              connectedOpenAiModels = allowed.length ? allowed : [...KNOWN_OPENAI_MODELS];
+              const defModel = KNOWN_OPENAI_MODELS.find(m => m === status.default_model) || connectedOpenAiModels[0];
+              if (provider.value === 'openai' && !model.value && defModel) {
+                model.value = defModel;
               }
               listModels();
             }
@@ -33651,11 +33654,26 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     return {title, sections, references};
   }
 
+  function stripDoctype(xml) {
+    const idx = xml.search(/<!doctype\b/i);
+    if (idx < 0) return xml;
+    let i = idx + 9, inBracket = false, quote = '';
+    while (i < xml.length) {
+      const ch = xml[i++];
+      if (quote) { if (ch === quote) quote = ''; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '[') inBracket = true;
+      else if (ch === ']') inBracket = false;
+      else if (ch === '>' && !inBracket) return xml.slice(0, idx) + xml.slice(i);
+    }
+    return xml;
+  }
+
   function readJatsPaper(xml) {
     const Parser = window.DOMParser || (typeof DOMParser === 'function' && DOMParser);
     if (!Parser) throw new Error('The JATS reader requires an XML parser.');
     // Removing the DTD prevents custom entity expansion in untrusted paper content.
-    const clean = xml.replace(/<!DOCTYPE(?:[^>"'\[]|"[^"]*"|'[^']*'|\[[\s\S]*?\]\s*)*>/i, '')
+    const clean = stripDoctype(xml)
       .replace(/<!\[CDATA\[[\s\S]*?\]\]>|&(?!amp;|lt;|gt;|apos;|quot;|#(?:\d+|x[\da-f]+);)[\w.-]+;/gi, match => match[0] === '<' ? match : '&amp;' + match.slice(1));
     const document = new Parser().parseFromString(clean, 'application/xml');
     const article = document.documentElement?.localName === 'article' ? document.documentElement :
@@ -34717,7 +34735,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const text = String(value ?? '');
     let start = 0;
     // Keep math literal even if it contains a bracketed subscript or matrix element.
-    for (const match of text.matchAll(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?:\\.|[^$\n])+\$|\[(\d+)\]/g)) {
+    for (const match of text.matchAll(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?:\\.|[^$\\\n])+\$|\[(\d+)\]/g)) {
       if (!match[1] || !refs.has(Number(match[1]))) continue;
       const anchor = node('a', match[0], 'apr-citation');
       anchor.href = '#' + prefix + Number(match[1]);

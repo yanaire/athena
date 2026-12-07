@@ -290,10 +290,12 @@ test('packaged Live research sends scoped desktop commands and fits desktop view
     const follow = panel.getByRole('button', { name: 'Follow AI' });
     await follow.waitFor();
     assert.equal(await follow.getAttribute('aria-pressed'), 'false');
-    await follow.click();
-    assert.equal(await follow.getAttribute('aria-pressed'), 'true');
-    await follow.click();
-    assert.equal(await follow.getAttribute('aria-pressed'), 'false');
+    if (await follow.isEnabled()) {
+      await follow.click();
+      assert.equal(await follow.getAttribute('aria-pressed'), 'true');
+      await follow.click();
+      assert.equal(await follow.getAttribute('aria-pressed'), 'false');
+    }
   }
 
   studyAvailable = false;

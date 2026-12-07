@@ -259,14 +259,17 @@
         modelPicker.value = match ? match.value : '';
       });
       listModels();
+      const KNOWN_OPENAI_MODELS = ['gpt-6-luna', 'gpt-6.2-astra', 'gpt-5.4', 'gpt-5.3-codex', 'o3', 'o4-mini'];
       if (window.__TAURI__?.core?.invoke) {
         Promise.resolve(window.__TAURI__.core.invoke('chatgpt_oauth_status'))
           .then(status => {
             if (signal.aborted || editing !== botId) return;
             if (status?.logged_in && Array.isArray(status.models)) {
-              connectedOpenAiModels = status.models.filter(id);
-              if (provider.value === 'openai' && !model.value && status.default_model) {
-                model.value = status.default_model;
+              const allowed = KNOWN_OPENAI_MODELS.filter(m => status.models.includes(m));
+              connectedOpenAiModels = allowed.length ? allowed : [...KNOWN_OPENAI_MODELS];
+              const defModel = KNOWN_OPENAI_MODELS.find(m => m === status.default_model) || connectedOpenAiModels[0];
+              if (provider.value === 'openai' && !model.value && defModel) {
+                model.value = defModel;
               }
               listModels();
             }

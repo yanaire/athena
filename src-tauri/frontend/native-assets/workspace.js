@@ -14214,14 +14214,17 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
         modelPicker.value = match ? match.value : '';
       });
       listModels();
+      const KNOWN_OPENAI_MODELS = ['gpt-6-luna', 'gpt-6.2-astra', 'gpt-5.4', 'gpt-5.3-codex', 'o3', 'o4-mini'];
       if (window.__TAURI__?.core?.invoke) {
         Promise.resolve(window.__TAURI__.core.invoke('chatgpt_oauth_status'))
           .then(status => {
             if (signal.aborted || editing !== botId) return;
             if (status?.logged_in && Array.isArray(status.models)) {
-              connectedOpenAiModels = status.models.filter(id);
-              if (provider.value === 'openai' && !model.value && status.default_model) {
-                model.value = status.default_model;
+              const allowed = KNOWN_OPENAI_MODELS.filter(m => status.models.includes(m));
+              connectedOpenAiModels = allowed.length ? allowed : [...KNOWN_OPENAI_MODELS];
+              const defModel = KNOWN_OPENAI_MODELS.find(m => m === status.default_model) || connectedOpenAiModels[0];
+              if (provider.value === 'openai' && !model.value && defModel) {
+                model.value = defModel;
               }
               listModels();
             }
@@ -15748,11 +15751,26 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     return {title, sections, references};
   }
 
+  function stripDoctype(xml) {
+    const idx = xml.search(/<!doctype\b/i);
+    if (idx < 0) return xml;
+    let i = idx + 9, inBracket = false, quote = '';
+    while (i < xml.length) {
+      const ch = xml[i++];
+      if (quote) { if (ch === quote) quote = ''; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '[') inBracket = true;
+      else if (ch === ']') inBracket = false;
+      else if (ch === '>' && !inBracket) return xml.slice(0, idx) + xml.slice(i);
+    }
+    return xml;
+  }
+
   function readJatsPaper(xml) {
     const Parser = window.DOMParser || (typeof DOMParser === 'function' && DOMParser);
     if (!Parser) throw new Error('The JATS reader requires an XML parser.');
     // Removing the DTD prevents custom entity expansion in untrusted paper content.
-    const clean = xml.replace(/<!DOCTYPE(?:[^>"'\[]|"[^"]*"|'[^']*'|\[[\s\S]*?\]\s*)*>/i, '')
+    const clean = stripDoctype(xml)
       .replace(/<!\[CDATA\[[\s\S]*?\]\]>|&(?!amp;|lt;|gt;|apos;|quot;|#(?:\d+|x[\da-f]+);)[\w.-]+;/gi, match => match[0] === '<' ? match : '&amp;' + match.slice(1));
     const document = new Parser().parseFromString(clean, 'application/xml');
     const article = document.documentElement?.localName === 'article' ? document.documentElement :
@@ -16814,7 +16832,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
     const text = String(value ?? '');
     let start = 0;
     // Keep math literal even if it contains a bracketed subscript or matrix element.
-    for (const match of text.matchAll(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?:\\.|[^$\n])+\$|\[(\d+)\]/g)) {
+    for (const match of text.matchAll(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?:\\.|[^$\\\n])+\$|\[(\d+)\]/g)) {
       if (!match[1] || !refs.has(Number(match[1]))) continue;
       const anchor = node('a', match[0], 'apr-citation');
       anchor.href = '#' + prefix + Number(match[1]);

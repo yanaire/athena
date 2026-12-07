@@ -351,7 +351,7 @@ function rustCode(source) {
 function withoutRustTests(source) {
   const code = rustCode(source);
   let result = source;
-  for (const match of code.matchAll(/^\s*#\[cfg\((?:test|all\(\s*test\s*,[^\n]+\))\)\]\s*(?:#\[[^\n]*\]\s*)*(?:(?:pub(?:\([^)]*\))?\s+)?(?:mod|fn|async\s+fn|struct|impl|const|use)\b)([^;{]*)([;{])/gm)) {
+  for (const match of code.matchAll(/^\s*#\[cfg\((?:test|all\(\s*test\s*,[^\n]+\))\)\]\s*(?:#\[[^\]\n]*\]\s*)*(?:(?:pub(?:\([^)]*\))?\s+)?(?:mod|fn|async\s+fn|struct|impl|const|use)\b)([^;{]*)([;{])/gm)) {
     let end = match.index + match[0].length;
     if (match[2] === '{') {
       let depth = 1;

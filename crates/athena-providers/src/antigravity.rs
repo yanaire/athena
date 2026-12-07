@@ -170,11 +170,15 @@ fn find_python_sdk(
     let python_prefixes = path_dirs.iter().filter_map(|dir| {
         #[cfg(windows)]
         {
-            executable(&dir.join("python.exe")).then(|| {
-                dir.parent()
-                    .filter(|_| dir.ends_with("Scripts"))
-                    .unwrap_or(dir)
-            })
+            if executable(&dir.join("python.exe")) {
+                Some(
+                    dir.parent()
+                        .filter(|_| dir.ends_with("Scripts"))
+                        .unwrap_or(dir),
+                )
+            } else {
+                None
+            }
         }
         #[cfg(not(windows))]
         {
