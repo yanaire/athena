@@ -301,7 +301,7 @@ test('packaged Live research sends scoped desktop commands and fits desktop view
   studyAvailable = false;
   await page.reload();
   await page.getByRole('button', { name: 'Settings', exact: true }).waitFor();
-  await page.getByText('Fixture chat', { exact: true }).first().waitFor();
+  await page.locator('.ac-header').getByText('Fixture chat', { exact: true }).waitFor();
   assert.equal(await mode.count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Start research', exact: true }).count(), 0);
   assert.deepEqual(errors, []);
