@@ -753,7 +753,7 @@
     p.checkpoint = note(''); p.checkpoint.hidden = true;
     p.shell.append(bar,p.checkpoint,p.warning,p.viewport,p.legend,p.inspector,p.reader);
     if (typeof ResizeObserver === 'function') {
-      p.resize = new ResizeObserver(() => { if (p.fit) scaleGraph(p); });
+      p.resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (p.fit) scaleGraph(p); }) : { observe() {}, disconnect() {} };
       p.resize.observe(p.viewport);
     }
   }
@@ -970,7 +970,7 @@
   let observer;
   function boot() {
     install();
-    if (observer || !document.body) return;
+    if (observer || !document.body || typeof MutationObserver !== 'function') return;
     const selector = '#athena-codex,#athena-side-view,#sv-workflow,#sv-canvas';
     observer = new MutationObserver(records => {
       if (records.some(m => m.type === 'attributes' ? m.target.matches(selector) :

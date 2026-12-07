@@ -407,7 +407,7 @@
       }
       if (active.live && (active.nativeCols !== cols || active.nativeRows !== rows)) sendSize(active, cols, rows);
     }
-    const resize = new ResizeObserver(size); resize.observe(screen);
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(size) : { observe() {}, disconnect() {} }; resize.observe(screen);
 
     function deliver(type, payload) {
       if (disposed || !payload?.sessionId) return;
@@ -553,7 +553,7 @@
       }
       size(); schedule();
     }
-    const observer = new MutationObserver(refresh);
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(refresh) : { observe() {}, disconnect() {} };
     if (panel) {
       observer.observe(panel, {attributes:true, attributeFilter:['hidden']});
       observer.observe(drawer, {attributes:true, attributeFilter:['data-open']});
@@ -578,7 +578,7 @@
     if (mounted) return;
     const panel = document.querySelector('#athena-side-view #sv-terminal');
     if (panel) mount(panel);
-    else if (!awaitingPanel) {
+    else if (!awaitingPanel && typeof MutationObserver === 'function') {
       awaitingPanel = new MutationObserver(attach);
       awaitingPanel.observe(document.documentElement, {childList:true, subtree:true});
     }
@@ -589,8 +589,8 @@
     appendAgentOutput: entry => { attach(); if (mounted) mounted.appendAgentOutput(entry); else window.AthenaSideView?.pushTerminalEntry(entry); }});
   window.AthenaPtyTerminal = api;
   window.addEventListener('athena:ready', attach);
-  window.addEventListener('athena:open-side-view', () => queueMicrotask(attach), true);
+  window.addEventListener('athena:open-side-view', () => Promise.resolve().then(attach), true);
   window.addEventListener('pagehide', e => { if (!e.persisted) mounted?.dispose(); });
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => queueMicrotask(attach), {once:true});
-  else queueMicrotask(attach);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => Promise.resolve().then(attach), {once:true});
+  else Promise.resolve().then(attach);
 })();

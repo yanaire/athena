@@ -317,14 +317,32 @@ fn record_wave_outcome(
     result
 }
 
-fn stage_bot(stage: athena_research::autonomous::study::state::Stage) -> (&'static str, &'static str, &'static str) {
+fn stage_bot(
+    stage: athena_research::autonomous::study::state::Stage,
+) -> (&'static str, &'static str, &'static str) {
     use athena_research::autonomous::study::state::Stage;
     match stage {
-        Stage::Discovery => ("paper-explorer", "Paper Explorer", "Public literature discovery"),
+        Stage::Discovery => (
+            "paper-explorer",
+            "Paper Explorer",
+            "Public literature discovery",
+        ),
         Stage::Review => ("chief", "Chief", "Evidence synthesis & gap selection"),
-        Stage::Design => ("engineering-bot", "Engineering Bot", "Preregistered protocol design"),
-        Stage::Baseline | Stage::Proposed => ("data-analyst", "Data Analyst", "Local Python experiment execution"),
-        Stage::Verify => ("research-verifier", "Research Verifier", "Fresh-kernel independent verification"),
+        Stage::Design => (
+            "engineering-bot",
+            "Engineering Bot",
+            "Preregistered protocol design",
+        ),
+        Stage::Baseline | Stage::Proposed => (
+            "data-analyst",
+            "Data Analyst",
+            "Local Python experiment execution",
+        ),
+        Stage::Verify => (
+            "research-verifier",
+            "Research Verifier",
+            "Fresh-kernel independent verification",
+        ),
         Stage::Report => ("chief", "Chief", "Full academic manuscript synthesis"),
     }
 }

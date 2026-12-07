@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-yuK5WnDQ8GSdzthxgXpoh26pLDv7ORQrHY5N+TDkvag=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-IHEaMnIkYTDs2DOmQ7TA0QrmXlUvMVJ7SGvwOlO65Z0=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
 <title>Athena · Research workspace</title>
 <meta name="description" content="Athena research workspace with resizable panels, inline agent activity, tool execution, workflows, artifacts, model preferences, and project knowledge.">
 <script>
@@ -30679,13 +30679,15 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         n.nodeType === 1 && (n.matches(streamNodes) || n.querySelector(streamNodes))))) return;
       discover(); reconcile();
     };
-    const observer = new MutationObserver(onChange);
-    observer.observe(stream, {childList:true,subtree:true,attributes:true,attributeFilter:['data-run-id','data-stream-key','data-role']});
-    if (root !== stream) observer.observe(root, {attributes:true,attributeFilter:['data-project-id','data-session-id']});
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onChange) : null;
+    if (observer) {
+      observer.observe(stream, {childList:true,subtree:true,attributes:true,attributeFilter:['data-run-id','data-stream-key','data-role']});
+      if (root !== stream) observer.observe(root, {attributes:true,attributeFilter:['data-project-id','data-session-id']});
+    }
     const targets = [stream,document,window], events = ['athena:research-event','athena:artifact-created'];
     for (const target of targets) for (const type of events) target.addEventListener(type,receive);
     const handle = {destroy() {
-      disposed = true; observer.disconnect();
+      disposed = true; observer?.disconnect();
       for (const target of targets) for (const type of events) target.removeEventListener(type,receive);
       clearCards(); streams.delete(stream);
     }};
@@ -30839,17 +30841,17 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       if (event.target.closest?.('#ac-panel-toggle, [data-chat-target]')) close(false);
     };
     root.addEventListener('click',nativePanel,true);
-    const observer = new MutationObserver(changes => {
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(changes => {
       if (changes.some(m => m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].some(n =>
         n.nodeType === 1 && (n.matches('.ac-product-workspace,#ac-pi-transcript,.ac-primary-nav button,[data-workspace-tab],[data-bundle-action],[data-athena-action]') ||
         n.querySelector('[data-bundle-action],[data-athena-action],#ac-pi-transcript,.ac-primary-nav button,[data-workspace-tab]'))))) sync();
-    });
-    observer.observe(root,{childList:true,subtree:true});
+    }) : null;
+    observer?.observe(root,{childList:true,subtree:true});
     // Observe root state separately so changes to an edition or a control do not re-scan navigation.
-    const stateObserver = new MutationObserver(sync);
-    stateObserver.observe(root,{attributes:true,attributeFilter:['data-project-id','data-session-id','data-desktop-view']});
+    const stateObserver = typeof MutationObserver === 'function' ? new MutationObserver(sync) : null;
+    stateObserver?.observe(root,{attributes:true,attributeFilter:['data-project-id','data-session-id','data-desktop-view']});
     const handle = {destroy() {
-      closed = true; observer.disconnect(); stateObserver.disconnect(); attached?.destroy(); close(false);
+      closed = true; observer?.disconnect(); stateObserver?.disconnect(); attached?.destroy(); close(false);
       root.removeEventListener('athena:open-side-view',openCanvas); root.removeEventListener('keydown',escape);
       root.removeEventListener('click',nativePanel,true);
       for (const tab of root.querySelectorAll('[data-auc-absorbed]')) delete tab.dataset.aucAbsorbed;
@@ -30938,6 +30940,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
 
   function observeWorkspace() {
     scopeObserver?.disconnect();
+    if (typeof MutationObserver !== 'function') return;
     scopeObserver = new MutationObserver(() => {
       const app = hostState(), old = state, s = syncScope(app);
       if (!visible) return;
@@ -31161,7 +31164,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   function observeLayout() {
     layoutObserver?.disconnect();
     const stage = root.querySelector(':scope > .ac-stage');
-    if (stage) {
+    if (stage && typeof ResizeObserver === 'function') {
       layoutObserver = new ResizeObserver(() => { if (!drag) setWidth(preferred); });
       layoutObserver.observe(stage);
     }
@@ -32513,12 +32516,14 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           if (frame != null) return;
           frame = window.requestAnimationFrame(() => { frame = null; update(getSnapshot()); });
         };
-        const observer = new MutationObserver(scheduleUpdate);
-        for (const host of [team, transcript, projects]) if (host) {
-          observer.observe(host, { childList: true, subtree: true, characterData: true });
+        const observer = typeof MutationObserver === 'function' ? new MutationObserver(scheduleUpdate) : null;
+        if (observer) {
+          for (const host of [team, transcript, projects]) if (host) {
+            observer.observe(host, { childList: true, subtree: true, characterData: true });
+          }
+          // Session changes invalidate the old transcript before its next paint.
+          observer.observe(root, { attributes: true, attributeFilter: ['data-session-id','data-project-id'] });
         }
-        // Session changes invalidate the old transcript before its next paint.
-        observer.observe(root, { attributes: true, attributeFilter: ['data-session-id','data-project-id'] });
         const onStudyBot = event => {
           const next = event?.detail?.status === 'running' ? (event.detail.activeBotId || null) : null;
           if (next !== activeStudyBotId) {
@@ -32528,7 +32533,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
         };
         window.addEventListener('athena:study-bot-stage', onStudyBot);
         return () => {
-          observer.disconnect();
+          observer?.disconnect();
           window.removeEventListener('athena:study-bot-stage', onStudyBot);
           if (frame != null) window.cancelAnimationFrame(frame);
         };
@@ -33296,7 +33301,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     p.checkpoint = note(''); p.checkpoint.hidden = true;
     p.shell.append(bar,p.checkpoint,p.warning,p.viewport,p.legend,p.inspector,p.reader);
     if (typeof ResizeObserver === 'function') {
-      p.resize = new ResizeObserver(() => { if (p.fit) scaleGraph(p); });
+      p.resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (p.fit) scaleGraph(p); }) : { observe() {}, disconnect() {} };
       p.resize.observe(p.viewport);
     }
   }
@@ -33513,7 +33518,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   let observer;
   function boot() {
     install();
-    if (observer || !document.body) return;
+    if (observer || !document.body || typeof MutationObserver !== 'function') return;
     const selector = '#athena-codex,#athena-side-view,#sv-workflow,#sv-canvas';
     observer = new MutationObserver(records => {
       if (records.some(m => m.type === 'attributes' ? m.target.matches(selector) :
@@ -35343,7 +35348,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     const host = document.querySelector('#athena-codex');
     if (host && host !== observedHost) {
       observedHost = host; observer?.disconnect();
-      observer = new MutationObserver(discardOldScope);
+      observer = typeof MutationObserver === 'function' ? new MutationObserver(discardOldScope) : { observe() {}, disconnect() {} };
       observer.observe(host, {attributes:true, attributeFilter:['data-project-id', 'data-session-id']});
     }
     const events = window.__TAURI__?.event;
@@ -35361,7 +35366,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   else attach();
   window.addEventListener('athena:ready', attach);
   window.addEventListener('load', attach, {once:true});
-  window.addEventListener('athena:open-side-view', () => queueMicrotask(attach), true);
+  window.addEventListener('athena:open-side-view', () => Promise.resolve().then(attach), true);
 })();
 
 ;
@@ -35727,7 +35732,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   function select(name, entries) {
     const field = element('select');
     field.setAttribute('aria-label', name);
-    for (const [value, text] of entries) field.add(new Option(text, value));
+    for (const [value, text] of entries) { const opt = document.createElement('option'); opt.value = value; opt.textContent = text; field.append(opt); }
     return field;
   }
   function button(text) {
@@ -35995,9 +36000,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       streaming = true; controls(); void captureLoop(generation);
     });
     listen(urlInput, 'input', () => { if (streaming || pending) invalidate(); });
-    const resize = new ResizeObserver(sync);
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(sync) : { observe() {}, disconnect() {} };
     for (const node of [viewport, panel, drawer]) resize.observe(node);
-    const observer = new MutationObserver(sync);
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(sync) : { observe() {}, disconnect() {} };
     observer.observe(panel, {attributes:true, attributeFilter:['hidden']});
     observer.observe(drawer, {attributes:true, attributeFilter:['data-open','aria-hidden','inert','style']});
     if (app) observer.observe(app, {attributes:true, attributeFilter:['data-project-id','data-session-id']});
@@ -36045,9 +36050,9 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     if (slot) mount(slot);
   }
   window.addEventListener('athena:ready', autoMountNative);
-  window.addEventListener('athena:open-side-view', () => queueMicrotask(autoMountNative), true);
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => queueMicrotask(autoMountNative), {once:true});
-  else queueMicrotask(autoMountNative);
+  window.addEventListener('athena:open-side-view', () => Promise.resolve().then(autoMountNative), true);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => Promise.resolve().then(autoMountNative), {once:true});
+  else Promise.resolve().then(autoMountNative);
 })();
 
 ;
@@ -36460,7 +36465,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       }
       if (active.live && (active.nativeCols !== cols || active.nativeRows !== rows)) sendSize(active, cols, rows);
     }
-    const resize = new ResizeObserver(size); resize.observe(screen);
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(size) : { observe() {}, disconnect() {} }; resize.observe(screen);
 
     function deliver(type, payload) {
       if (disposed || !payload?.sessionId) return;
@@ -36606,7 +36611,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       }
       size(); schedule();
     }
-    const observer = new MutationObserver(refresh);
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(refresh) : { observe() {}, disconnect() {} };
     if (panel) {
       observer.observe(panel, {attributes:true, attributeFilter:['hidden']});
       observer.observe(drawer, {attributes:true, attributeFilter:['data-open']});
@@ -36631,7 +36636,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     if (mounted) return;
     const panel = document.querySelector('#athena-side-view #sv-terminal');
     if (panel) mount(panel);
-    else if (!awaitingPanel) {
+    else if (!awaitingPanel && typeof MutationObserver === 'function') {
       awaitingPanel = new MutationObserver(attach);
       awaitingPanel.observe(document.documentElement, {childList:true, subtree:true});
     }
@@ -36642,10 +36647,10 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
     appendAgentOutput: entry => { attach(); if (mounted) mounted.appendAgentOutput(entry); else window.AthenaSideView?.pushTerminalEntry(entry); }});
   window.AthenaPtyTerminal = api;
   window.addEventListener('athena:ready', attach);
-  window.addEventListener('athena:open-side-view', () => queueMicrotask(attach), true);
+  window.addEventListener('athena:open-side-view', () => Promise.resolve().then(attach), true);
   window.addEventListener('pagehide', e => { if (!e.persisted) mounted?.dispose(); });
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => queueMicrotask(attach), {once:true});
-  else queueMicrotask(attach);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => Promise.resolve().then(attach), {once:true});
+  else Promise.resolve().then(attach);
 })();
 
 ;
@@ -36980,7 +36985,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
   else {
     mountSettings();
-    if (!accountCard && root && (invoke || root.hasAttribute('data-native-desktop'))) {
+    if (!accountCard && root && (invoke || root.hasAttribute('data-native-desktop')) && typeof MutationObserver === 'function') {
       const observer = new MutationObserver(() => { mountSettings(); if (accountCard) observer.disconnect(); });
       observer.observe(root, {childList:true, subtree:true});
     }

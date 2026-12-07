@@ -329,7 +329,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
   else {
     mountSettings();
-    if (!accountCard && root && (invoke || root.hasAttribute('data-native-desktop'))) {
+    if (!accountCard && root && (invoke || root.hasAttribute('data-native-desktop')) && typeof MutationObserver === 'function') {
       const observer = new MutationObserver(() => { mountSettings(); if (accountCard) observer.disconnect(); });
       observer.observe(root, {childList:true, subtree:true});
     }

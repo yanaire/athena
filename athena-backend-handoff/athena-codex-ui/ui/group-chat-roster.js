@@ -658,12 +658,14 @@
           if (frame != null) return;
           frame = window.requestAnimationFrame(() => { frame = null; update(getSnapshot()); });
         };
-        const observer = new MutationObserver(scheduleUpdate);
-        for (const host of [team, transcript, projects]) if (host) {
-          observer.observe(host, { childList: true, subtree: true, characterData: true });
+        const observer = typeof MutationObserver === 'function' ? new MutationObserver(scheduleUpdate) : null;
+        if (observer) {
+          for (const host of [team, transcript, projects]) if (host) {
+            observer.observe(host, { childList: true, subtree: true, characterData: true });
+          }
+          // Session changes invalidate the old transcript before its next paint.
+          observer.observe(root, { attributes: true, attributeFilter: ['data-session-id','data-project-id'] });
         }
-        // Session changes invalidate the old transcript before its next paint.
-        observer.observe(root, { attributes: true, attributeFilter: ['data-session-id','data-project-id'] });
         const onStudyBot = event => {
           const next = event?.detail?.status === 'running' ? (event.detail.activeBotId || null) : null;
           if (next !== activeStudyBotId) {
@@ -673,7 +675,7 @@
         };
         window.addEventListener('athena:study-bot-stage', onStudyBot);
         return () => {
-          observer.disconnect();
+          observer?.disconnect();
           window.removeEventListener('athena:study-bot-stage', onStudyBot);
           if (frame != null) window.cancelAnimationFrame(frame);
         };

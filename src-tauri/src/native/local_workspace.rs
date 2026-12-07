@@ -38,8 +38,9 @@ fn registry_path(app: &AppHandle) -> Result<PathBuf> {
         .path()
         .app_data_dir()
         .map_err(|_| EngineError::new("local_workspace", "App data directory is unavailable."))?;
-    fs::create_dir_all(&dir)
-        .map_err(|_| EngineError::new("local_workspace", "Could not prepare app data directory."))?;
+    fs::create_dir_all(&dir).map_err(|_| {
+        EngineError::new("local_workspace", "Could not prepare app data directory.")
+    })?;
     Ok(dir.join("project_folders.json"))
 }
 
@@ -132,8 +133,9 @@ pub(super) fn ensure_project_dir(
             candidate
         }
     };
-    fs::create_dir_all(target.join("chats"))
-        .map_err(|_| EngineError::new("local_workspace", "Could not create local project folder."))?;
+    fs::create_dir_all(target.join("chats")).map_err(|_| {
+        EngineError::new("local_workspace", "Could not create local project folder.")
+    })?;
     reg.projects
         .insert(project_id.to_owned(), target.to_string_lossy().into_owned());
     save_registry(&reg_path, &reg)?;
@@ -161,7 +163,10 @@ fn ensure_session_dir(
         project_dir.join("chats").join(format!("{slug}-{short_id}"))
     };
     fs::create_dir_all(session_dir.join("artifacts")).map_err(|_| {
-        EngineError::new("local_workspace", "Could not create local conversation folder.")
+        EngineError::new(
+            "local_workspace",
+            "Could not create local conversation folder.",
+        )
     })?;
     reg.sessions.insert(
         session_id.to_owned(),
@@ -304,9 +309,7 @@ pub(crate) async fn native_pick_project_folder(
 }
 
 #[tauri::command]
-pub(crate) async fn native_get_project_folders(
-    app: AppHandle,
-) -> Result<BTreeMap<String, String>> {
+pub(crate) async fn native_get_project_folders(app: AppHandle) -> Result<BTreeMap<String, String>> {
     let owner = host(&app)?;
     let selection = owner.store.selection()?;
     let mut out = BTreeMap::new();
@@ -400,10 +403,8 @@ pub(super) fn rename_session_dir(
         }
     }
     if target.exists() {
-        reg.sessions.insert(
-            session_id.to_owned(),
-            target.to_string_lossy().into_owned(),
-        );
+        reg.sessions
+            .insert(session_id.to_owned(), target.to_string_lossy().into_owned());
         let _ = save_registry(&reg_path, &reg);
     }
     Ok(())
@@ -425,7 +426,8 @@ pub(crate) async fn native_delete_session(
         let _ = save_registry(&reg_path, &reg);
         dir
     };
-    let snapshot = host(&app)?.change_selection(|store| store.delete_session(&project_id, &session_id))?;
+    let snapshot =
+        host(&app)?.change_selection(|store| store.delete_session(&project_id, &session_id))?;
     if let Some(dir) = session_dir {
         let _ = move_path_to_trash(&dir);
     }
@@ -433,10 +435,7 @@ pub(crate) async fn native_delete_session(
 }
 
 #[tauri::command]
-pub(crate) async fn native_delete_project(
-    app: AppHandle,
-    project_id: String,
-) -> Result<Snapshot> {
+pub(crate) async fn native_delete_project(app: AppHandle, project_id: String) -> Result<Snapshot> {
     let reg_path = registry_path(&app)?;
     let project_dir = {
         let _guard = REGISTRY_LOCK
@@ -445,7 +444,8 @@ pub(crate) async fn native_delete_project(
         let mut reg = load_registry(&reg_path);
         let dir = reg.projects.remove(&project_id).map(PathBuf::from);
         if let Some(ref pdir) = dir {
-            reg.sessions.retain(|_, sp| !Path::new(sp).starts_with(pdir));
+            reg.sessions
+                .retain(|_, sp| !Path::new(sp).starts_with(pdir));
         }
         let _ = save_registry(&reg_path, &reg);
         dir
@@ -463,7 +463,10 @@ mod tests {
 
     #[test]
     fn sanitizes_names_and_strips_study_hash_prefixes() {
-        assert_eq!(sanitize_folder_name("EMG / Study: 01", "fallback"), "EMG - Study- 01");
+        assert_eq!(
+            sanitize_folder_name("EMG / Study: 01", "fallback"),
+            "EMG - Study- 01"
+        );
         assert_eq!(
             clean_artifact_filename("study-06f586eab587d342473145c11dd25df60517271ef366e4546e3fcf60987e09db-manuscript.md"),
             "manuscript.md"

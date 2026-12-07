@@ -498,17 +498,13 @@ impl Worker<'_, '_> {
                 let review: Review = task_output(study, Stage::Review)?;
                 let authored = if study.remaining_tokens() >= 4_000 && !cancel.is_cancelled() {
                     let prompt = report::manuscript_prompt(study, &discovery, &review);
-                    match self
-                        .ask_validated(
-                            "chief manuscript author and research synthesizer",
-                            prompt,
-                            |draft: &mut report::AuthoredManuscript| draft.validate(),
-                        )
-                        .await
-                    {
-                        Ok(draft) => Some(draft),
-                        Err(_) => None,
-                    }
+                    self.ask_validated(
+                        "chief manuscript author and research synthesizer",
+                        prompt,
+                        |draft: &mut report::AuthoredManuscript| draft.validate(),
+                    )
+                    .await
+                    .ok()
                 } else {
                     None
                 };

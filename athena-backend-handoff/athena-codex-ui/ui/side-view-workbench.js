@@ -69,6 +69,7 @@
 
   function observeWorkspace() {
     scopeObserver?.disconnect();
+    if (typeof MutationObserver !== 'function') return;
     scopeObserver = new MutationObserver(() => {
       const app = hostState(), old = state, s = syncScope(app);
       if (!visible) return;
@@ -292,7 +293,7 @@
   function observeLayout() {
     layoutObserver?.disconnect();
     const stage = root.querySelector(':scope > .ac-stage');
-    if (stage) {
+    if (stage && typeof ResizeObserver === 'function') {
       layoutObserver = new ResizeObserver(() => { if (!drag) setWidth(preferred); });
       layoutObserver.observe(stage);
     }

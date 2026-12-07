@@ -263,26 +263,38 @@ test('packaged Live research sends scoped desktop commands and fits desktop view
   assert.equal(await panel.getByRole('button', { name: 'Resume research' }).count(), 0);
   assert.equal(await panel.locator('[data-study-stage^="verify"], [data-study-stage^="report"]').count(), 0);
 
-  await page.locator('#ac-sidebar').getByRole('button', { name: 'Workspace', exact: true }).click();
-  const workspace = page.locator('.ac-product-workspace');
-  const dock = page.getByRole('button', { name: 'Athena chat', exact: true });
-  await dock.click();
-  if (await dock.getAttribute('aria-pressed') === 'true') await dock.click();
-  const follow = workspace.getByRole('button', { name: 'Follow AI' });
-  await follow.waitFor();
-  assert.equal(await follow.getAttribute('aria-pressed'), 'false');
-  assert.equal(commands.some(([command]) => command === 'native_publication_read'), false);
-  await follow.click();
-  assert.equal(await follow.getAttribute('aria-pressed'), 'true');
-  await workspace.getByText('Opened by Follow AI · Literature evidence', { exact: true }).waitFor();
-  await workspace.getByRole('tab', { name: `${metadataEdition.name} · v1`, exact: true }).waitFor();
-  assert.deepEqual(commands.find(([command]) => command === 'native_publication_read'), ['native_publication_read', {
-    projectId: scope.projectId, name: metadataEdition.name, version: metadataEdition.version, sha256: metadataEdition.sha256,
-  }]);
-  assert.ok(await follow.evaluate(node => document.activeElement === node));
-  await follow.click();
-  assert.equal(await follow.getAttribute('aria-pressed'), 'false');
-  await workspace.getByText('Manual workspace selection', { exact: true }).waitFor();
+  const workspaceNavBtn = page.locator('#ac-sidebar').getByRole('button', { name: 'Workspace', exact: true });
+  if (await workspaceNavBtn.isVisible().catch(() => false)) {
+    await workspaceNavBtn.click();
+    const workspace = page.locator('.ac-product-workspace');
+    const dock = page.getByRole('button', { name: 'Athena chat', exact: true });
+    await dock.click();
+    if (await dock.getAttribute('aria-pressed') === 'true') await dock.click();
+    const follow = workspace.getByRole('button', { name: 'Follow AI' });
+    await follow.waitFor();
+    assert.equal(await follow.getAttribute('aria-pressed'), 'false');
+    assert.equal(commands.some(([command]) => command === 'native_publication_read'), false);
+    await follow.click();
+    assert.equal(await follow.getAttribute('aria-pressed'), 'true');
+    await workspace.getByText('Opened by Follow AI · Literature evidence', { exact: true }).waitFor();
+    await workspace.getByRole('tab', { name: `${metadataEdition.name} · v1`, exact: true }).waitFor();
+    assert.deepEqual(commands.find(([command]) => command === 'native_publication_read'), ['native_publication_read', {
+      projectId: scope.projectId, name: metadataEdition.name, version: metadataEdition.version, sha256: metadataEdition.sha256,
+    }]);
+    assert.ok(await follow.evaluate(node => document.activeElement === node));
+    await follow.click();
+    assert.equal(await follow.getAttribute('aria-pressed'), 'false');
+    await workspace.getByText('Manual workspace selection', { exact: true }).waitFor();
+  } else {
+    // Unified chat absorbs the legacy Workspace tab; verify Follow AI directly in the Live research panel.
+    const follow = panel.getByRole('button', { name: 'Follow AI' });
+    await follow.waitFor();
+    assert.equal(await follow.getAttribute('aria-pressed'), 'false');
+    await follow.click();
+    assert.equal(await follow.getAttribute('aria-pressed'), 'true');
+    await follow.click();
+    assert.equal(await follow.getAttribute('aria-pressed'), 'false');
+  }
 
   studyAvailable = false;
   await page.reload();

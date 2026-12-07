@@ -700,13 +700,15 @@
         n.nodeType === 1 && (n.matches(streamNodes) || n.querySelector(streamNodes))))) return;
       discover(); reconcile();
     };
-    const observer = new MutationObserver(onChange);
-    observer.observe(stream, {childList:true,subtree:true,attributes:true,attributeFilter:['data-run-id','data-stream-key','data-role']});
-    if (root !== stream) observer.observe(root, {attributes:true,attributeFilter:['data-project-id','data-session-id']});
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onChange) : null;
+    if (observer) {
+      observer.observe(stream, {childList:true,subtree:true,attributes:true,attributeFilter:['data-run-id','data-stream-key','data-role']});
+      if (root !== stream) observer.observe(root, {attributes:true,attributeFilter:['data-project-id','data-session-id']});
+    }
     const targets = [stream,document,window], events = ['athena:research-event','athena:artifact-created'];
     for (const target of targets) for (const type of events) target.addEventListener(type,receive);
     const handle = {destroy() {
-      disposed = true; observer.disconnect();
+      disposed = true; observer?.disconnect();
       for (const target of targets) for (const type of events) target.removeEventListener(type,receive);
       clearCards(); streams.delete(stream);
     }};
@@ -860,17 +862,17 @@
       if (event.target.closest?.('#ac-panel-toggle, [data-chat-target]')) close(false);
     };
     root.addEventListener('click',nativePanel,true);
-    const observer = new MutationObserver(changes => {
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(changes => {
       if (changes.some(m => m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].some(n =>
         n.nodeType === 1 && (n.matches('.ac-product-workspace,#ac-pi-transcript,.ac-primary-nav button,[data-workspace-tab],[data-bundle-action],[data-athena-action]') ||
         n.querySelector('[data-bundle-action],[data-athena-action],#ac-pi-transcript,.ac-primary-nav button,[data-workspace-tab]'))))) sync();
-    });
-    observer.observe(root,{childList:true,subtree:true});
+    }) : null;
+    observer?.observe(root,{childList:true,subtree:true});
     // Observe root state separately so changes to an edition or a control do not re-scan navigation.
-    const stateObserver = new MutationObserver(sync);
-    stateObserver.observe(root,{attributes:true,attributeFilter:['data-project-id','data-session-id','data-desktop-view']});
+    const stateObserver = typeof MutationObserver === 'function' ? new MutationObserver(sync) : null;
+    stateObserver?.observe(root,{attributes:true,attributeFilter:['data-project-id','data-session-id','data-desktop-view']});
     const handle = {destroy() {
-      closed = true; observer.disconnect(); stateObserver.disconnect(); attached?.destroy(); close(false);
+      closed = true; observer?.disconnect(); stateObserver?.disconnect(); attached?.destroy(); close(false);
       root.removeEventListener('athena:open-side-view',openCanvas); root.removeEventListener('keydown',escape);
       root.removeEventListener('click',nativePanel,true);
       for (const tab of root.querySelectorAll('[data-auc-absorbed]')) delete tab.dataset.aucAbsorbed;

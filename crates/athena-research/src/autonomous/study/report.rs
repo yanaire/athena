@@ -93,7 +93,12 @@ pub(super) fn manuscript_prompt(study: &Study, discovery: &Discovery, review: &R
     let experiments: Vec<_> = study
         .tasks
         .iter()
-        .filter(|t| matches!(t.stage, Stage::Design | Stage::Baseline | Stage::Proposed | Stage::Verify))
+        .filter(|t| {
+            matches!(
+                t.stage,
+                Stage::Design | Stage::Baseline | Stage::Proposed | Stage::Verify
+            )
+        })
         .map(|t| json!({"stage": t.stage, "attempt": t.attempt, "output": t.output}))
         .collect();
     format!(
@@ -462,7 +467,12 @@ pub(super) fn publish(
         let authors = if rec.authors.is_empty() {
             "Unknown authors".to_owned()
         } else {
-            rec.authors.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+            rec.authors
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         let year = rec.year.map_or("n.d.".to_owned(), |y| y.to_string());
         let locator = rec
@@ -481,7 +491,8 @@ pub(super) fn publish(
         ));
     }
     if references_md.is_empty() {
-        references_md.push_str("No external literature records were retrieved during this study.\n");
+        references_md
+            .push_str("No external literature records were retrieved during this study.\n");
     }
 
     let manuscript_body = if let Some(draft) = authored {
@@ -745,9 +756,17 @@ mod tests {
         let cancel = CancellationToken::new();
         let deadline = Instant::now() + Duration::from_secs(10);
         assert_eq!(
-            publish(&store, &study, &discovery, &review, None, &cancel, Instant::now())
-                .unwrap_err()
-                .code,
+            publish(
+                &store,
+                &study,
+                &discovery,
+                &review,
+                None,
+                &cancel,
+                Instant::now()
+            )
+            .unwrap_err()
+            .code,
             "timeout"
         );
         assert_eq!(
@@ -762,7 +781,8 @@ mod tests {
         );
 
         review.candidates[0].title = "Synthetic signal comparison".into();
-        let mut receipts = publish(&store, &study, &discovery, &review, None, &cancel, deadline).unwrap();
+        let mut receipts =
+            publish(&store, &study, &discovery, &review, None, &cancel, deadline).unwrap();
         let archive = receipts.pop().unwrap();
         let (_, bytes) = store
             .publication("project", &archive.name, archive.version)
@@ -804,9 +824,23 @@ mod tests {
             conclusion: "Multi-bot orchestration paired with fresh-kernel replay yields auditable scientific manuscripts.".into(),
         };
         authored.validate().unwrap();
-        let authored_receipts = publish(&store, &study, &discovery, &review, Some(&authored), &cancel, deadline).unwrap();
-        let authored_ms = authored_receipts.iter().find(|r| r.name == manuscript_name).unwrap();
-        let (_, authored_bytes) = store.publication("project", &authored_ms.name, authored_ms.version).unwrap();
+        let authored_receipts = publish(
+            &store,
+            &study,
+            &discovery,
+            &review,
+            Some(&authored),
+            &cancel,
+            deadline,
+        )
+        .unwrap();
+        let authored_ms = authored_receipts
+            .iter()
+            .find(|r| r.name == manuscript_name)
+            .unwrap();
+        let (_, authored_bytes) = store
+            .publication("project", &authored_ms.name, authored_ms.version)
+            .unwrap();
         let authored_md = String::from_utf8(authored_bytes).unwrap();
         for heading in [
             "## Abstract",

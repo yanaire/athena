@@ -34,7 +34,7 @@
   function select(name, entries) {
     const field = element('select');
     field.setAttribute('aria-label', name);
-    for (const [value, text] of entries) field.add(new Option(text, value));
+    for (const [value, text] of entries) { const opt = document.createElement('option'); opt.value = value; opt.textContent = text; field.append(opt); }
     return field;
   }
   function button(text) {
@@ -302,9 +302,9 @@
       streaming = true; controls(); void captureLoop(generation);
     });
     listen(urlInput, 'input', () => { if (streaming || pending) invalidate(); });
-    const resize = new ResizeObserver(sync);
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(sync) : { observe() {}, disconnect() {} };
     for (const node of [viewport, panel, drawer]) resize.observe(node);
-    const observer = new MutationObserver(sync);
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(sync) : { observe() {}, disconnect() {} };
     observer.observe(panel, {attributes:true, attributeFilter:['hidden']});
     observer.observe(drawer, {attributes:true, attributeFilter:['data-open','aria-hidden','inert','style']});
     if (app) observer.observe(app, {attributes:true, attributeFilter:['data-project-id','data-session-id']});
@@ -352,7 +352,7 @@
     if (slot) mount(slot);
   }
   window.addEventListener('athena:ready', autoMountNative);
-  window.addEventListener('athena:open-side-view', () => queueMicrotask(autoMountNative), true);
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => queueMicrotask(autoMountNative), {once:true});
-  else queueMicrotask(autoMountNative);
+  window.addEventListener('athena:open-side-view', () => Promise.resolve().then(autoMountNative), true);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => Promise.resolve().then(autoMountNative), {once:true});
+  else Promise.resolve().then(autoMountNative);
 })();

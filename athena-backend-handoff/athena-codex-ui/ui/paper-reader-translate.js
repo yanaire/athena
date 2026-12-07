@@ -1812,7 +1812,7 @@
     const host = document.querySelector('#athena-codex');
     if (host && host !== observedHost) {
       observedHost = host; observer?.disconnect();
-      observer = new MutationObserver(discardOldScope);
+      observer = typeof MutationObserver === 'function' ? new MutationObserver(discardOldScope) : { observe() {}, disconnect() {} };
       observer.observe(host, {attributes:true, attributeFilter:['data-project-id', 'data-session-id']});
     }
     const events = window.__TAURI__?.event;
@@ -1830,5 +1830,5 @@
   else attach();
   window.addEventListener('athena:ready', attach);
   window.addEventListener('load', attach, {once:true});
-  window.addEventListener('athena:open-side-view', () => queueMicrotask(attach), true);
+  window.addEventListener('athena:open-side-view', () => Promise.resolve().then(attach), true);
 })();

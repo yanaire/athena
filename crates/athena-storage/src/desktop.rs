@@ -300,7 +300,12 @@ impl DesktopStore {
         })
     }
 
-    pub fn rename_session_any(&self, project: &str, session: &str, name: &str) -> Result<Selection> {
+    pub fn rename_session_any(
+        &self,
+        project: &str,
+        session: &str,
+        name: &str,
+    ) -> Result<Selection> {
         let name = checked_name(name)?;
         self.change(|tx| {
             require_visible_session(tx, project, session)?;
