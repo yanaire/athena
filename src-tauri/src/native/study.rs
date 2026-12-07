@@ -454,6 +454,14 @@ pub(crate) async fn native_study_start(
     let task = route
         .reserve(&owner, &project_id, &session_id, &selected)
         .await?;
+    let limits = match &route {
+        StudyRoute::ChatGptOAuth { .. } => Limits {
+            seconds: 900,
+            tokens: 150_000,
+            experiments: 4,
+        },
+        StudyRoute::Ollama(_) => Limits::default(),
+    };
     let study = Study::create_with_selection(
         &owner.store,
         &project_id,
@@ -461,7 +469,7 @@ pub(crate) async fn native_study_start(
         &goal,
         route.binding(),
         &selected.model,
-        Limits::default(),
+        limits,
         selection,
     )?;
     launch(app, owner, route, task, study, client, false)

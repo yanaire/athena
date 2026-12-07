@@ -203,7 +203,7 @@ impl Provider for ChatGptCodexProvider {
                     AccountMode::Chatgpt,
                     prompt,
                     Some(request.model.clone()),
-                    None,
+                    Some("medium".to_owned()),
                     true,
                 )
                 .await
@@ -1188,7 +1188,7 @@ fi
             let [ModelDelta::Text(text)] = deltas.as_slice() else {
                 panic!("expected one verified reply");
             };
-            assert!(text.starts_with("forced_login_method=\"chatgpt\"\ncli_auth_credentials_store=\"file\"\n--model=o3\nnone\n"));
+            assert!(text.starts_with("forced_login_method=\"chatgpt\"\ncli_auth_credentials_store=\"file\"\n--model=o3\nmodel_reasoning_effort=\"medium\"\n"));
             assert!(!text.contains("diagnostic"));
             let (_, messages) = text.split_once("\n\n").unwrap();
             assert_eq!(
