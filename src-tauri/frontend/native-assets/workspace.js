@@ -14154,6 +14154,16 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       model.setAttribute('list', suggestions.id);
       let connectedOpenAiModels = [];
       let connectedLocalModels = [];
+      const cachedAuth = window.AthenaChatGptOAuth?.getState?.();
+      if (cachedAuth?.logged_in && Array.isArray(cachedAuth.models)) {
+        connectedOpenAiModels = cachedAuth.models.filter(id);
+        if (provider.value === 'openai' && !model.value && cachedAuth.default_model) {
+          model.value = cachedAuth.default_model;
+        }
+      } else if (root.hasAttribute('data-native-desktop') && provider.value === 'openai') {
+        connectedOpenAiModels = ['gpt-6-luna', 'gpt-6.2-astra', 'gpt-5.4', 'gpt-5.3-codex', 'o3', 'o4-mini'];
+        if (!model.value) model.value = 'gpt-6-luna';
+      }
       function availableModelsFor(prov) {
         const seen = new Set();
         const out = [];
@@ -14202,7 +14212,7 @@ lucide.createIcons({icons});\``);if(typeof c>"u")throw new Error("`createIcons()
       });
       listModels();
       if (window.__TAURI__?.core?.invoke) {
-        Promise.resolve(window.__TAURI__.core.invoke('native_chatgpt_oauth_status'))
+        Promise.resolve(window.__TAURI__.core.invoke('chatgpt_oauth_status'))
           .then(status => {
             if (signal.aborted || editing !== botId) return;
             if (status?.logged_in && Array.isArray(status.models)) {

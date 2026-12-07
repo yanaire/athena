@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-NWfox6QNNz3xpQnXmERKy24KkEW6cHnPXbAkCrv2bXY=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-jHQmkC0XsKtwL+REoROAMxucC3irgpO+NCWaD+dD1ss=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
 <title>Athena · Research workspace</title>
 <meta name="description" content="Athena research workspace with resizable panels, inline agent activity, tool execution, workflows, artifacts, model preferences, and project knowledge.">
 <script>
@@ -31942,6 +31942,16 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       model.setAttribute('list', suggestions.id);
       let connectedOpenAiModels = [];
       let connectedLocalModels = [];
+      const cachedAuth = window.AthenaChatGptOAuth?.getState?.();
+      if (cachedAuth?.logged_in && Array.isArray(cachedAuth.models)) {
+        connectedOpenAiModels = cachedAuth.models.filter(id);
+        if (provider.value === 'openai' && !model.value && cachedAuth.default_model) {
+          model.value = cachedAuth.default_model;
+        }
+      } else if (root.hasAttribute('data-native-desktop') && provider.value === 'openai') {
+        connectedOpenAiModels = ['gpt-6-luna', 'gpt-6.2-astra', 'gpt-5.4', 'gpt-5.3-codex', 'o3', 'o4-mini'];
+        if (!model.value) model.value = 'gpt-6-luna';
+      }
       function availableModelsFor(prov) {
         const seen = new Set();
         const out = [];
@@ -31990,7 +32000,7 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
       });
       listModels();
       if (window.__TAURI__?.core?.invoke) {
-        Promise.resolve(window.__TAURI__.core.invoke('native_chatgpt_oauth_status'))
+        Promise.resolve(window.__TAURI__.core.invoke('chatgpt_oauth_status'))
           .then(status => {
             if (signal.aborted || editing !== botId) return;
             if (status?.logged_in && Array.isArray(status.models)) {
