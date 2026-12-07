@@ -41,8 +41,18 @@ window.AthenaNativeChatControls = (() => {
     add.id = 'ac-chat-add';
     const addMenu = menu(root,add,'Attachments and tools');
     const mcpAction = button('Run an MCP tool','ac-menu-item');
-    const useTools = icon('Tools & plugins','sliders-horizontal');
-    useTools.onclick = tools;
+    const useTools = icon('Side View (Workflow & Tools)','sliders-horizontal');
+    useTools.onclick = () => {
+      if (window.AthenaSideView?.toggle) {
+        window.AthenaSideView.toggle('workflow');
+        return;
+      }
+      if (window.AthenaSideView?.open) {
+        window.AthenaSideView.open('workflow');
+        return;
+      }
+      window.dispatchEvent(new CustomEvent('athena:open-side-view', { detail: { tab: 'workflow' } }));
+    };
     mcpAction.onclick = mcp;
     for (const action of [attach,removeAttachment,mcpAction,limits]) {
       action.classList.add('ac-menu-item');

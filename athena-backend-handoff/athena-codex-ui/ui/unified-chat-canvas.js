@@ -2,9 +2,12 @@
 (() => {
   'use strict';
 
-  const kinds = new Set(['cad3d', 'mesh', 'matlab_plot', 'chart', 'scientific_signal', 'scientific_field', 'circuit', 'data_table']);
+  const kinds = new Set(['cad3d', 'mesh', 'matlab_plot', 'chart', 'scientific_signal', 'scientific_field', 'circuit', 'data_table', 'paper_preview']);
   const labels = {cad3d: 'CAD', mesh: 'Mesh', matlab_plot: 'MATLAB plot', chart: 'Chart',
-    scientific_signal: 'Signal', scientific_field: 'Field', circuit: 'SPICE', data_table: 'Data table'};
+    scientific_signal: 'Signal', scientific_field: 'Field', circuit: 'SPICE', data_table: 'Data table', paper_preview: 'Paper'};
+  const cleanTitle = name => String(name || '')
+    .replace(/^study-[a-f0-9]{16,64}-(?:live-\d+-)?/i, '')
+    .replace(/^literature-page-[a-f0-9]{16,64}\.json$/i, 'literature-search-page.json');
   const streams = new WeakMap(), homes = new WeakMap(), figures = new WeakMap();
   const SVG = 'http://www.w3.org/2000/svg';
   const MAX_POINTS = 4096, MAX_ROWS = 120, MAX_SERIES = 16;
@@ -51,6 +54,14 @@
     if (media === 'image/png' || media === 'image/svg+xml') return 'chart';
     if (media === 'text/csv' || name.endsWith('.csv')) return /bode/.test(name) ? 'circuit'
       : /matlab|octave/.test(name) ? 'matlab_plot' : /signal|emg|transient/.test(name) ? 'scientific_signal' : 'data_table';
+    if ((media === 'application/json' || name.endsWith('.json'))
+      && (/(verification_report|baseline|proposed|study_python_verification)\.json$/.test(name)
+        || (a.data && (typeof a.data.baseline_balanced_accuracy === 'number' || typeof a.data.metrics?.balanced_accuracy === 'number')))) {
+      return 'chart';
+    }
+    if ((media === 'text/markdown' || name.endsWith('.md')) && /(manuscript|literature_review|research_gap)\.md$/.test(name)) {
+      return 'paper_preview';
+    }
     return null;
   }
 
@@ -304,8 +315,9 @@
     const kind = kindOf(artifact);
     if (!kind || !container) return null;
     const source = artifact.ref || artifact.pubRef || artifact;
-    const title = String(artifact.title || source.name || labels[kind]);
-    const ref = {artifactId: source.artifactId || artifact.id, name: source.name || title, version: source.version,
+    const rawTitle = String(artifact.title || source.name || labels[kind]);
+    const title = cleanTitle(rawTitle) || labels[kind];
+    const ref = {artifactId: source.artifactId || artifact.id, name: source.name || rawTitle, version: source.version,
       mediaType: source.mediaType || source.media_type, verificationState: source.verificationState, resultKind: kind};
     const data = artifact.data ?? artifact.payload ?? artifact.structuredContent ?? artifact.execution?.structuredContent ?? artifact;
     const text = String(artifact.text ?? data.netlist ?? (typeof data === 'string' ? data : '')).slice(0, 1024 * 1024);
@@ -313,10 +325,13 @@
     card.dataset.kind = kind;
     card.setAttribute('aria-label', title);
     const identity = el('div', null, 'auc-identity');
-    identity.append(el('span', labels[kind] + (ref.version != null ? ' · v' + ref.version : ''), 'auc-type'), el('h3', title));
+    const titleEl = el('h3', title);
+    titleEl.title = rawTitle;
+    identity.append(el('span', labels[kind] + (ref.version != null ? ' · v' + ref.version : ''), 'auc-type'), titleEl);
     header.append(identity);
+    const targetTab = kind === 'paper_preview' ? 'paper' : 'canvas';
     if (!expanded) button(header, 'expand', '크게 보기', e => e.currentTarget.dispatchEvent(
-      new CustomEvent('athena:open-side-view', {bubbles:true, detail:{tab:'canvas', artifact}})));
+      new CustomEvent('athena:open-side-view', {bubbles:true, detail:{tab:targetTab, artifact}})));
     const controls = el('div', null, 'auc-controls');
     controls.setAttribute('role', 'group');
     controls.setAttribute('aria-label', title + ' view controls');
@@ -350,6 +365,45 @@
     }
     if (!rendered && figures.has(artifact)) {
       showFigure(stage); rendered = true;
+    }
+    if (!rendered && kind === 'paper_preview' && text) {
+      const box = el('div', null, 'auc-paper-preview');
+      box.style.cssText = 'max-height:240px;overflow:auto;padding:10px 12px;font-size:12.5px;line-height:1.55;color:var(--ac-text);';
+      if (window.AthenaMarkdown?.render) {
+        box.innerHTML = window.AthenaMarkdown.render(text.slice(0, 4000));
+      } else {
+        box.textContent = text.slice(0, 1400);
+      }
+      stage.append(box);
+      rendered = true;
+    }
+    if (!rendered && kind === 'chart' && data && (typeof data.baseline_balanced_accuracy === 'number' || typeof data.metrics?.balanced_accuracy === 'number')) {
+      const bars = [];
+      if (typeof data.baseline_balanced_accuracy === 'number') bars.push({ label: 'Baseline', value: data.baseline_balanced_accuracy, color: 'var(--auc-trace-1)' });
+      if (typeof data.proposed_balanced_accuracy === 'number') bars.push({ label: 'Proposed', value: data.proposed_balanced_accuracy, color: 'var(--auc-trace-2)' });
+      if (!bars.length && typeof data.metrics?.balanced_accuracy === 'number') {
+        bars.push({ label: data.method_label || data.method || 'Model', value: data.metrics.balanced_accuracy, color: 'var(--auc-trace-1)' });
+      }
+      const h = bars.length * 42 + 28;
+      const pic = svg('svg', { viewBox: '0 0 420 ' + h, role: 'img', 'aria-label': title + ' balanced accuracy bar chart' });
+      bars.forEach((bar, i) => {
+        const y = 16 + i * 42;
+        const pct = Math.max(0, Math.min(1, bar.value));
+        const w = Math.max(4, Math.round(pct * 220));
+        pic.append(
+          svg('text', { x: 8, y: y + 16, fill: 'currentColor', 'font-size': 11.5 }, bar.label.slice(0, 18)),
+          svg('rect', { x: 120, y: y + 3, width: 220, height: 18, rx: 4, fill: 'var(--auc-grid, rgba(128,128,128,0.16))' }),
+          svg('rect', { x: 120, y: y + 3, width: w, height: 18, rx: 4, fill: bar.color }),
+          svg('text', { x: 348, y: y + 16, fill: 'currentColor', 'font-size': 11.5, 'font-family': 'var(--ac-mono, monospace)' }, (pct * 100).toFixed(1) + '%')
+        );
+      });
+      if (typeof data.improvement === 'number') {
+        const delta = (data.improvement >= 0 ? '+' : '') + (data.improvement * 100).toFixed(2) + '%p';
+        const status = data.reproduced ? (data.supported ? 'Reproduced · Supported' : 'Reproduced · Below threshold') : 'Replay check';
+        pic.append(svg('text', { x: 8, y: h - 6, fill: 'currentColor', opacity: 0.72, 'font-size': 10.5 }, 'Δ ' + delta + ' · ' + status));
+      }
+      stage.append(pic);
+      rendered = true;
     }
     if (!rendered && (kind === 'cad3d' || kind === 'mesh')) {
       const model = geom(data, text);
