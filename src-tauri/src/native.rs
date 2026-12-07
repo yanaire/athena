@@ -94,6 +94,7 @@ pub struct NativeHost {
     launcher: Result<ConfiguredProvider>,
     launcher_id: String,
     provider_edit: Mutex<()>,
+    study_ollama_catalog: Mutex<Option<(String, Vec<String>)>>,
     chat_mcp_approval: tokio::sync::Mutex<()>,
     notebook_kernels: notebook::ProjectKernels,
     activity: Mutex<Activity>,
@@ -178,6 +179,7 @@ fn native_snapshot(
     provider_id: String,
     active_provider_profile_id: Option<String>,
     provider_ready: bool,
+    study_ready: bool,
     managed_storage_path: String,
 ) -> Snapshot {
     let research_ready =
@@ -201,7 +203,7 @@ fn native_snapshot(
             scoped_routing: true,
             engineering_runs: true,
             attachment_import: true,
-            autonomous_study: cfg!(unix),
+            autonomous_study: cfg!(unix) && study_ready,
             emg_analysis: true,
             numeric_mission: research_ready,
             paper_writing: research_ready,
@@ -304,6 +306,7 @@ impl NativeHost {
             launcher,
             launcher_id,
             provider_edit: Mutex::default(),
+            study_ollama_catalog: Mutex::default(),
             chat_mcp_approval: tokio::sync::Mutex::default(),
             notebook_kernels: notebook::ProjectKernels::default(),
             windows_storage_helper: helper.clone(),
@@ -328,11 +331,30 @@ impl NativeHost {
                 project.reasoning_level = None;
             }
         }
+        let local_catalog = self
+            .study_ollama_catalog
+            .lock()
+            .map_err(|_| unavailable())?;
+        let ollama_ready = provider_id == "ollama"
+            && ready
+            && local_catalog
+                .as_ref()
+                .is_some_and(|(catalog_binding, models)| {
+                    binding.as_ref() == Some(catalog_binding)
+                        && selection.projects.iter().any(|project| {
+                            Some(&project.id) == selection.selected_project_id.as_ref()
+                                && project
+                                    .model
+                                    .as_ref()
+                                    .is_some_and(|model| models.contains(model))
+                        })
+                });
         Ok(native_snapshot(
             selection,
             provider_id,
             profile_id,
             ready,
+            ollama_ready || chatgpt_oauth::last_known_chatgpt_ready(),
             self.store
                 .storage_directory()
                 .to_string_lossy()
@@ -857,6 +879,27 @@ pub(crate) fn require_selected_project(store: &DesktopStore, project_id: &str) -
 #[tauri::command]
 pub async fn native_bootstrap(app: AppHandle) -> Result<Snapshot> {
     let owner = host(&app)?;
+    if cfg!(unix) {
+        let local = async {
+            if let Ok(route) = owner.active_provider() {
+                if route.is_ollama() {
+                    let models = tokio::time::timeout(
+                        provider_settings::STUDY_PROBE_TIMEOUT,
+                        route.models(),
+                    )
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(EngineError::new(
+                            "provider_timeout",
+                            "Ollama model catalog check timed out.",
+                        ))
+                    });
+                    let _ = owner.checked_models(&route, models);
+                }
+            }
+        };
+        let _ = tokio::join!(local, chatgpt_oauth::current_model());
+    }
     owner.snapshot(owner.store.selection()?)
 }
 

@@ -1,4 +1,7 @@
-use super::{host, unavailable, BoundModel, NativeHost, Result};
+use super::{
+    chatgpt_oauth::{ChatGptCodexProvider, PROVIDER_ID},
+    host, unavailable, BoundModel, NativeHost, Result,
+};
 use athena_core::desktop::{providers::*, Snapshot};
 use athena_core::EngineError;
 use athena_providers::{ConfiguredProvider, ProviderCapabilities, ProviderKind, ReasoningEffort};
@@ -8,12 +11,18 @@ use athena_storage::{
 };
 use serde::{de::DeserializeOwned, Deserialize};
 use sha2::{Digest, Sha256};
-use std::{env, sync::MutexGuard};
+use std::{
+    env,
+    sync::{Arc, MutexGuard},
+};
 use tauri::{
     ipc::{InvokeBody, Request},
     AppHandle,
 };
 use url::Url;
+
+// Study admission only needs local metadata, even when the server has stalled.
+pub(super) const STUDY_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -309,7 +318,46 @@ pub(super) struct ProviderRoute {
     binding: String,
 }
 
+// Study fallback is scoped to this run. It must not replace the desktop chat profile.
+pub(super) enum StudyRoute {
+    Ollama(ProviderRoute),
+    ChatGptOAuth {
+        provider: Arc<ChatGptCodexProvider>,
+        default_model: String,
+    },
+}
+
+impl StudyRoute {
+    pub(super) async fn model_capabilities(&self, model: &str) -> Result<ProviderCapabilities> {
+        match self {
+            Self::Ollama(route) => route.model_capabilities(model).await,
+            Self::ChatGptOAuth { provider, .. } => provider.negotiated_capabilities(model),
+        }
+    }
+
+    pub(super) fn binding(&self) -> &str {
+        match self {
+            Self::Ollama(route) => route.binding(),
+            Self::ChatGptOAuth { .. } => PROVIDER_ID,
+        }
+    }
+
+    pub(super) fn adapter(&self) -> &dyn athena_core::Provider {
+        match self {
+            Self::Ollama(route) => route.provider().adapter(),
+            Self::ChatGptOAuth { provider, .. } => provider.as_ref(),
+        }
+    }
+}
+
 impl ProviderRoute {
+    pub(super) fn chatgpt_oauth(model: &str) -> StudyRoute {
+        StudyRoute::ChatGptOAuth {
+            provider: Arc::new(ChatGptCodexProvider::default()),
+            default_model: model.to_owned(),
+        }
+    }
+
     pub(super) fn is_ollama(&self) -> bool {
         matches!(self.provider, ConfiguredProvider::Ollama(_))
     }
@@ -338,7 +386,7 @@ impl ProviderRoute {
         self.profile.is_none() && self.is_ollama()
     }
 
-    async fn models(&self) -> Result<Vec<String>> {
+    pub(super) async fn models(&self) -> Result<Vec<String>> {
         let mut models = self.provider.models().await?;
         models.sort_unstable();
         models.dedup();
@@ -346,7 +394,16 @@ impl ProviderRoute {
     }
 
     pub(super) async fn model_capabilities(&self, model: &str) -> Result<ProviderCapabilities> {
-        if !self.models().await?.iter().any(|tag| tag == model) {
+        self.catalog_capabilities(model, &self.models().await?)
+            .await
+    }
+
+    async fn catalog_capabilities(
+        &self,
+        model: &str,
+        catalog: &[String],
+    ) -> Result<ProviderCapabilities> {
+        if !catalog.iter().any(|tag| tag == model) {
             return Err(EngineError::new(
                 "model_not_found",
                 "Select a model from the configured provider's catalog.",
@@ -715,9 +772,26 @@ impl NativeHost {
 
     pub(super) async fn models(&self) -> Result<Vec<String>> {
         let route = self.active_provider()?;
-        let models = route.models().await?;
-        self.require_provider_request(&route)?;
-        Ok(models)
+        self.checked_models(&route, route.models().await)
+    }
+
+    pub(super) fn checked_models(
+        &self,
+        route: &ProviderRoute,
+        models: Result<Vec<String>>,
+    ) -> Result<Vec<String>> {
+        let _edit = self.provider_edit()?;
+        self.require_active_provider(route)?;
+        if route.is_ollama() {
+            *self
+                .study_ollama_catalog
+                .lock()
+                .map_err(|_| unavailable())? = models
+                .as_ref()
+                .ok()
+                .map(|models| (route.binding().to_owned(), models.clone()));
+        }
+        models
     }
 
     pub(super) async fn select_model(&self, project: &str, model: &str) -> Result<Selection> {
@@ -743,7 +817,8 @@ impl NativeHost {
         reasoning: Option<&str>,
     ) -> Result<Selection> {
         self.store.require_project(project)?;
-        let caps = route.model_capabilities(model).await?;
+        let models = self.checked_models(route, route.models().await)?;
+        let caps = route.catalog_capabilities(model, &models).await?;
         if let Some(reasoning) = reasoning {
             if !caps
                 .reasoning_efforts()
@@ -817,6 +892,7 @@ pub(crate) fn native_remove_provider_profile(
         .remove_provider_profile(&pin.profile_id, pin.revision);
     owner.cancel_changed_profile_runs(&pin.profile_id, &removed);
     removed?;
+    drop(_edit);
     owner.snapshot(owner.store.selection()?)
 }
 
@@ -831,6 +907,7 @@ pub(crate) fn native_activate_provider_profile(
     owner
         .store
         .activate_provider_profile(&pin.profile_id, pin.revision)?;
+    drop(_edit);
     owner.snapshot(owner.store.selection()?)
 }
 
@@ -939,6 +1016,19 @@ mod tests {
     use super::*;
     use crate::native::test_storage_helper;
     use serde_json::json;
+
+    #[test]
+    fn chatgpt_oauth_route_exposes_the_subscription_binding_and_text_capabilities() {
+        tauri::async_runtime::block_on(async {
+            let route = ProviderRoute::chatgpt_oauth("gpt-6-luna");
+            assert_eq!(route.binding(), "chatgpt_oauth");
+            assert_eq!(route.adapter().id(), route.binding());
+            let caps = route.model_capabilities("gpt-6-luna").await.unwrap();
+            assert!(caps.streaming());
+            assert!(!caps.model_tools_verified());
+            assert!(route.model_capabilities("other-model").await.is_err());
+        });
+    }
 
     fn input(kind: &str, auth_mode: ProviderAuthMode) -> ProviderProfileInput {
         ProviderProfileInput {

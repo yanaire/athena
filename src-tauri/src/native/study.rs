@@ -1,7 +1,11 @@
 //! Chat-scoped admission and lifecycle for the native research scheduler.
 use super::{
-    blobs::scientific_store, chat_approval::DesktopApproval, emit_to_native, host,
-    research_api::workflow, unavailable, NativeHost, ProviderRoute, Reservation, Result, WINDOW,
+    blobs::scientific_store,
+    chat_approval::DesktopApproval,
+    chatgpt_oauth, emit_to_native, host,
+    provider_settings::{StudyRoute, STUDY_PROBE_TIMEOUT},
+    research_api::workflow,
+    unavailable, NativeHost, ProviderRoute, Reservation, Result, WINDOW,
 };
 use athena_core::{
     network::NetworkPolicy,
@@ -93,7 +97,9 @@ fn view(study: &Study, running: Option<&Running>) -> StudyView {
         })
         .collect::<Vec<_>>();
     StudyView {
-        study: json!({"goal":study.goal,"selection":study.selection(),"model":study.model,"status":study.status,"active":study.active,
+        study: json!({"goal":study.goal,"selection":study.selection(),"model":study.model,
+            "provider":if study.provider == chatgpt_oauth::PROVIDER_ID { chatgpt_oauth::PROVIDER_ID } else { "ollama" },
+            "budget":{"max_cost_usd":0},"status":study.status,"active":study.active,
             "reason":study.reason,"tasks":tasks,"limits":study.limits,"tokens_used":study.tokens_used,
             "experiments_used":study.experiments_used,"remaining_seconds":study.remaining_seconds(),"attempt":study.attempt()}),
         live: running.is_some(),
@@ -177,24 +183,118 @@ pub(crate) async fn native_study_inspect_tool(
     Ok(catalog.inspect(&tool_name)?.clone())
 }
 
-async fn prepare(
+async fn prepare_ollama(
     owner: &NativeHost,
     project: &str,
     session: &str,
 ) -> Result<(ProviderRoute, BoundModel)> {
-    workflow::require_selection(&owner.store, project, session)?;
-    owner.store.require_session_lead(project, session, None)?;
     let mut route = owner.active_provider()?;
     if !route.is_ollama() {
         return Err(EngineError::new(
             "research_local_model_required",
-            "Select a locally served Ollama model for autonomous research. This workflow has a zero external inference cost budget.",
+            "Select a locally served Ollama model or sign in to ChatGPT to start autonomous research.",
         ));
     }
     let selected = owner.session_model(&route, project, session)?;
-    route.model_capabilities(&selected.model).await?;
-    route.prepare_model(&selected).await?;
+    tokio::time::timeout(STUDY_PROBE_TIMEOUT, async {
+        route.model_capabilities(&selected.model).await?;
+        route.prepare_model(&selected).await
+    })
+    .await
+    .map_err(|_| EngineError::new("provider_timeout", "Ollama model check timed out."))??;
     Ok((route, selected))
+}
+
+async fn prepare(
+    owner: &NativeHost,
+    project: &str,
+    session: &str,
+    checkpoint: Option<&Study>,
+    account: impl std::future::Future<Output = std::result::Result<Option<&'static str>, String>>,
+) -> Result<(StudyRoute, BoundModel)> {
+    workflow::require_selection(&owner.store, project, session)?;
+    owner.store.require_session_lead(project, session, None)?;
+    let unavailable =
+        if checkpoint.is_some_and(|study| study.provider == chatgpt_oauth::PROVIDER_ID) {
+            EngineError::new(
+                "chatgpt_oauth_required",
+                "Sign in to ChatGPT to resume this study.",
+            )
+        } else {
+            match prepare_ollama(owner, project, session).await {
+                Ok((route, selected)) => {
+                    if checkpoint.is_some_and(|study| {
+                        study.provider != route.binding() || study.model != selected.model
+                    }) {
+                        return Err(binding_changed());
+                    }
+                    return Ok((StudyRoute::Ollama(route), selected));
+                }
+                Err(err)
+                    if checkpoint.is_some()
+                        || matches!(err.code, "storage_error" | "native_unavailable") =>
+                {
+                    return Err(err)
+                }
+                Err(err) => err,
+            }
+        };
+    let default_model = account
+        .await
+        .map_err(|message| EngineError::new("chatgpt_oauth_status", message))?
+        .ok_or(unavailable)?;
+    let model = checkpoint.map_or(default_model, |study| study.model.as_str());
+    let route = ProviderRoute::chatgpt_oauth(model);
+    let caps = route.model_capabilities(model).await?;
+    let selected = BoundModel {
+        model: model.to_owned(),
+        tools: caps.model_tools_verified(),
+        reasoning_level: None,
+    };
+    Ok((route, selected))
+}
+
+fn binding_changed() -> EngineError {
+    EngineError::new(
+        "model_binding_changed",
+        "Select the original model profile to continue this study.",
+    )
+}
+
+impl StudyRoute {
+    fn inference_notice(&self) -> String {
+        match self {
+            Self::Ollama(_) => "Athena uses a local Ollama model.".into(),
+            Self::ChatGptOAuth { default_model, .. } => format!(
+                "Athena uses your signed-in ChatGPT account ({default_model}). Study prompts, literature excerpts and analysis summaries will be sent to ChatGPT."
+            ),
+        }
+    }
+
+    pub(super) async fn reserve(
+        &self,
+        owner: &Arc<NativeHost>,
+        project: &str,
+        session: &str,
+        selected: &BoundModel,
+    ) -> Result<Reservation> {
+        if let Self::ChatGptOAuth { provider, .. } = self {
+            if !provider.models().await?.contains(&selected.model) {
+                return Err(EngineError::new(
+                    "chatgpt_oauth_required",
+                    "Check your ChatGPT sign-in and study model.",
+                ));
+            }
+        }
+        workflow::require_selection(&owner.store, project, session)?;
+        owner.store.require_session_lead(project, session, None)?;
+        match self {
+            Self::Ollama(route) => {
+                owner.reserve_for_provider(route, session, 2, Some((project, selected)))
+            }
+            Self::ChatGptOAuth { .. } => owner.reserve_with_slots(session, 2),
+        }
+    }
 }
 
 fn record_wave_outcome(
@@ -220,7 +320,7 @@ fn record_wave_outcome(
 fn launch(
     app: AppHandle,
     owner: Arc<NativeHost>,
-    route: ProviderRoute,
+    route: StudyRoute,
     task: Reservation,
     mut study: Study,
     client: LiveClient,
@@ -270,7 +370,7 @@ fn launch(
             |event: &athena_core::Event| emit_to_native(app.clone())(&project, event);
         let runner = Runner {
             store: &owner.store,
-            provider: route.provider().adapter(),
+            provider: route.adapter(),
             literature: &client,
             run_id: &task.run,
             approval: Arc::new(DesktopApproval(app.clone())),
@@ -329,7 +429,14 @@ pub(crate) async fn native_study_start(
     selection: Option<SelectionContext>,
 ) -> Result<StudyView> {
     let owner = host(&app)?;
-    let (route, selected) = prepare(&owner, &project_id, &session_id).await?;
+    let (route, selected) = prepare(
+        &owner,
+        &project_id,
+        &session_id,
+        None,
+        chatgpt_oauth::current_model(),
+    )
+    .await?;
     if Study::load(&owner.store, &project_id, &session_id)?.is_some() {
         return Err(EngineError::new(
             "study_exists",
@@ -342,11 +449,11 @@ pub(crate) async fn native_study_start(
     } else {
         "Start with synthetic data? No recording was selected. Classification results will apply to the generated data only."
     };
-    workflow::confirm(&app, format!("{policy} Athena uses a local Ollama model and will separately ask before sending search phrases to public providers.")).await?;
-    workflow::require_selection(&owner.store, &project_id, &session_id)?;
+    workflow::confirm(&app, format!("{policy} {} Athena will separately ask before sending search phrases to public providers.", route.inference_notice())).await?;
     let client = LiveClient::new(&NetworkPolicy::from_env()?)?;
-    let task =
-        owner.reserve_for_provider(&route, &session_id, 2, Some((&project_id, &selected)))?;
+    let task = route
+        .reserve(&owner, &project_id, &session_id, &selected)
+        .await?;
     let study = Study::create_with_selection(
         &owner.store,
         &project_id,
@@ -367,24 +474,28 @@ pub(crate) async fn native_study_resume(
     session_id: String,
 ) -> Result<StudyView> {
     let owner = host(&app)?;
-    let (route, selected) = prepare(&owner, &project_id, &session_id).await?;
     let checkpoint = require_study(&owner, &project_id, &session_id)?;
+    let (route, selected) = prepare(
+        &owner,
+        &project_id,
+        &session_id,
+        Some(&checkpoint),
+        chatgpt_oauth::current_model(),
+    )
+    .await?;
     let message = if checkpoint.active.is_empty() {
-        "Continue this checkpoint with the original data and the selected local model?"
+        "Continue this checkpoint with the original data and model?"
     } else {
         "Retry the interrupted research task using the original data? The prior task may have run. Existing artifacts and budget charges are retained."
     };
-    workflow::confirm(&app, message.into()).await?;
-    workflow::require_selection(&owner.store, &project_id, &session_id)?;
+    workflow::confirm(&app, format!("{message} {}", route.inference_notice())).await?;
     let client = LiveClient::new(&NetworkPolicy::from_env()?)?;
-    let task =
-        owner.reserve_for_provider(&route, &session_id, 2, Some((&project_id, &selected)))?;
+    let task = route
+        .reserve(&owner, &project_id, &session_id, &selected)
+        .await?;
     let study = require_study(&owner, &project_id, &session_id)?;
     if study.provider != route.binding() || study.model != selected.model {
-        return Err(EngineError::new(
-            "model_binding_changed",
-            "Select the original model profile to continue this study.",
-        ));
+        return Err(binding_changed());
     }
     launch(app, owner, route, task, study, client, true)
 }
@@ -433,6 +544,75 @@ pub(crate) async fn native_study_cancel(
 mod tests {
     use super::*;
     use athena_research::autonomous::study::cancelled;
+
+    #[test]
+    fn chatgpt_oauth_fallback_keeps_project_pins_and_resumes_the_checkpoint_model() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let owner = NativeHost::open(
+                &dir.path().join("private/workspace.sqlite"),
+                super::super::test_storage_helper(),
+                "http://127.0.0.1:1",
+            )
+            .unwrap();
+            owner.store.create_project("p", "Project").unwrap();
+            owner.store.create_session("p", "s", "Study").unwrap();
+            let account = || std::future::ready(Ok(Some("gpt-6-luna")));
+
+            // Start with no project model, then with an unreachable local model.
+            let (route, model) = prepare(&owner, "p", "s", None, account()).await.unwrap();
+            assert_eq!(route.binding(), "chatgpt_oauth");
+            assert_eq!(model.model, "gpt-6-luna");
+            assert!(route
+                .inference_notice()
+                .contains("signed-in ChatGPT account (gpt-6-luna)"));
+            owner.store.select_model("p", "local-model", false).unwrap();
+            let (route, _) = prepare(&owner, "p", "s", None, account()).await.unwrap();
+            assert_eq!(route.binding(), "chatgpt_oauth");
+            assert_eq!(
+                owner.store.session_model("p", "s").unwrap().0,
+                "local-model"
+            );
+            assert!(
+                prepare(&owner, "p", "s", None, std::future::ready(Ok(None)))
+                    .await
+                    .is_err()
+            );
+
+            let checkpoint = Study::create(
+                &owner.store,
+                "p",
+                "s",
+                "Test",
+                route.binding(),
+                "o3",
+                Limits::default(),
+            )
+            .unwrap();
+            let (_, model) = prepare(&owner, "p", "s", Some(&checkpoint), account())
+                .await
+                .unwrap();
+            assert_eq!(model.model, "o3");
+            let signed_out = prepare(
+                &owner,
+                "p",
+                "s",
+                Some(&checkpoint),
+                std::future::ready(Ok(None)),
+            )
+            .await
+            .err()
+            .unwrap();
+            assert_eq!(signed_out.code, "chatgpt_oauth_required");
+
+            owner.store.create_session("p", "other", "Other").unwrap();
+            let error = prepare(&owner, "p", "s", None, account())
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(error.code, "research_selection_changed");
+        });
+    }
 
     #[test]
     fn cancellation_before_or_during_dispatch_records_one_committed_transition() {
