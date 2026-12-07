@@ -527,6 +527,7 @@
       try {
         const cached = JSON.parse(storage?.getItem(keyFor(paper, language)) || 'null');
         if (cached?.source !== fingerprintPaper(paper) || !Array.isArray(cached.output) || cached.output.length !== paper.sections.length) return null;
+        if (cached.edition && cached.checksum !== fingerprintPaper([cached.edition, cached.source, cached.output])) return null;
         const translated = {...paper, sections: []};
         paper.sections.forEach((section, index) => {
           const value = paperTranslationPlan(paper, section, index).result(cached.output[index]);
@@ -538,7 +539,19 @@
         return null;
       }
     }
-    async function translate(paper, language, {onProgress, model, reasoningEffort, isCurrent} = {}) {
+    function cachedCover(record, edition) {
+      const paperId = record.paperId || recordKey(record);
+      try {
+        const value = storage?.getItem(keyFor({paperId}, 'ko'));
+        if (!value) return false;
+        if (edition && !hasText(record)) {
+          const cached = JSON.parse(value);
+          return cached.edition === edition && cached.checksum === fingerprintPaper([edition, cached.source, cached.output]);
+        }
+        return !!getCached(parsePaper(record, {paperId}), 'ko');
+      } catch { return false; }
+    }
+    async function translate(paper, language, {onProgress, model, reasoningEffort, isCurrent, edition} = {}) {
       const check = () => {
         if (isCurrent && !isCurrent()) {
           const error = new Error('Paper translation stopped.');
@@ -602,14 +615,16 @@
         }
         check();
         if (requests.get(key) === ticket) {
-          try { storage?.setItem(key, JSON.stringify({source: fingerprintPaper(paper), output})); } catch { /* The completed translation stays available in the reader. */ }
+          const source = fingerprintPaper(paper);
+          const checksum = edition && fingerprintPaper([edition, source, output]);
+          try { storage?.setItem(key, JSON.stringify({source, edition, checksum, output})); } catch { /* The completed translation stays available in the reader. */ }
         }
         return translated;
       } finally {
         if (requests.get(key) === ticket) requests.delete(key);
       }
     }
-    return {getAccount, getCached, translate};
+    return {getAccount, getCached, cachedCover, translate};
   }
 
   function salvageJatsExcerpt(xml) {
@@ -759,7 +774,7 @@
   function createPaperSources(invoke, { projectId, sessionId }, readPdf = extractPaperPdf) {
     const scope = { projectId, sessionId };
     const alwaysCurrent = () => true;
-    const savedPdfs = new Map();
+    const savedPdfs = new Map(), discoveryPages = new Map();
     const searchName = /^discovery-(?:arxiv|crossref|europe-pmc|openalex|pubmed|semantic-scholar|unpaywall)\.json$/;
     const arxivId = /^(?:\d{4}\.\d{4,5}|[a-z][a-z.-]{0,47}\/\d{7})(?:v[1-9]\d{0,5})?$/i;
     const list = value => Array.isArray(value) ? value : [];
@@ -832,7 +847,8 @@
       const doi = doiKey(row.doi || reference?.doi);
       const title = string(row.title) || string(reference?.title);
       const id = string(row.id) || doi || title;
-      const authors = list(row.authors).map(author => string(author?.name ?? author)).filter(Boolean);
+      const authors = paperArray(row.authors).map(author => string(author?.name ?? author) ||
+        [string(author?.given), string(author?.family)].filter(Boolean).join(' ')).filter(Boolean);
       const url = [row.url, row.address, reference?.url, row.id, raw.URL,
         doi && 'https://doi.org/' + doi.split('/').map(encodeURIComponent).join('/'),
         /^PMC\d+$/.test(raw.pmcid) && `https://pmc.ncbi.nlm.nih.gov/articles/${raw.pmcid}/`,
@@ -846,7 +862,8 @@
         venue: string(row.venue) || string(row.journal) || string(raw.journalTitle) ||
           string(raw.journalInfo?.journal?.title) || string(list(raw['container-title'])[0]) ||
           string(raw.fulljournalname) || (provider === 'arxiv' ? 'arXiv' : ''),
-        edition, index, coverage: row.coverage || '',
+        edition, index, provider: provider || row.provider || reference?.provider || '', coverage: row.coverage || '',
+        excerpt: string(row.excerpt), takeaway: firstPaperText(row.takeaway, row.keyTakeaway, row.key_takeaway),
         pdf_available: (reference?.pdf_available ?? row.pdf_available ?? pdfCandidate(provider, row)) === true,
       };
     }
@@ -856,7 +873,8 @@
           rows.some((row, index) => row?.index !== index || !string(row.title))) {
         throw Error('The desktop engine returned invalid saved references.');
       }
-      return rows.map(row => normalize(row, edition, row.index));
+      const provider = edition.name.slice('discovery-'.length, -'.json'.length);
+      return rows.map(row => normalize(row, edition, row.index, provider));
     }
     async function searchProvider(provider, query, isCurrent) {
       const input = { provider, query, limit: 10, cursor: null };
@@ -905,17 +923,42 @@
     }
     async function searchPage(attempt, isCurrent) {
       const edition = attempt.page;
-      if (searchName.test(edition.name)) return references(edition, isCurrent);
+      if (searchName.test(edition.name)) {
+        const key = JSON.stringify([edition.name, edition.version, edition.sha256]);
+        if (!discoveryPages.has(key)) {
+          const job = (async () => {
+            const refs = await references(edition, isCurrent);
+            if (!refs.length) return refs;
+            try {
+              const preview = await readPreview(edition, isCurrent);
+              if (!preview.truncated && preview.text) {
+                const page = JSON.parse(preview.text);
+                if (page.papers?.length === refs.length && refs.every((ref, i) => page.papers[i] && sameReference(page.papers[i], ref))) {
+                  return page.papers.map((row, i) => normalize(row, preview.receipt, i, refs[i].provider, refs[i]));
+                }
+              }
+            } catch { checkCurrent(isCurrent); } // The pinned reference list also works without a rich preview.
+            return refs;
+          })().catch(error => { discoveryPages.delete(key); throw error; });
+          discoveryPages.set(key, job);
+        }
+        return discoveryPages.get(key);
+      }
       const preview = await readPreview(edition, isCurrent);
       if (!preview.truncated && preview.text) {
         const page = JSON.parse(preview.text).search;
         if (!Array.isArray(page?.papers)) throw Error('The desktop engine returned an invalid saved literature page.');
-        return page.papers.map((row, index) => normalize(row, edition, index, page.provider));
+        return page.papers.map((row, index) => normalize(row, preview.receipt, index, page.provider));
       }
       const rows = [];
-      for (let index = 0; index < Math.min(attempt.records ?? 0, 20); index++) {
-        const row = await nativePaper('paper_details', { paper: { page: edition, index } }, isCurrent);
-        rows.push(normalize(row, edition, index, attempt.provider));
+      for (let index = 0; index < Math.min(attempt.records ?? 20, 20); index++) {
+        try {
+          const row = await nativePaper('paper_details', { paper: { page: preview.receipt, index } }, isCurrent);
+          rows.push(normalize(row, preview.receipt, index, attempt.provider));
+        } catch (error) {
+          if (attempt.records == null && errorMessage(error) === 'Unknown record index.') break;
+          throw error;
+        }
       }
       return rows;
     }
@@ -942,7 +985,7 @@
       const pdf = row.pdfEdition ?? row.pdf ?? (isPdf(link) ? link : undefined);
       return {
         fulltextEdition: isPin(fulltext) ? fulltext : undefined,
-        pdfEdition: isPin(pdf) ? pdf : undefined,
+        pdfEdition: isPin(pdf) && isPdf(pdf) ? pdf : undefined,
       };
     }
     async function study(isCurrent = alwaysCurrent) {
@@ -953,20 +996,25 @@
       const discoveries = list(state?.tasks).filter(task => task.stage === 'discovery').map(task => task.output);
       const registered = Array.isArray(registry) ? registry : registry?.records;
       if (Array.isArray(registered) && registered.length) discoveries.push({ records: registered });
-      const refsByEdition = new Map();
       const collected = new Map();
       for (const discovery of discoveries) {
         const attempts = list(discovery?.searches).filter(item => isPin(item?.page));
+        const records = list(discovery?.records);
+        if (!records.length) {
+          const pages = attempts.length ? attempts : list(discovery?.receipts)
+            .filter(pin => isPin(pin) && isSearch(pin)).map(page => ({page}));
+          for (const attempt of pages) {
+            for (const row of await searchPage(attempt, isCurrent)) collected.set(row.doi || titleKey(row.title), row);
+          }
+        }
         let general;
-        for (const row of list(discovery?.records)) {
-          if (!row || !string(row.title)) continue;
+        for (const row of records) {
+          if (!row || !string(row.title) || ![row, row.edition, row.pdfEdition, row.fulltextEdition, row.full_text].every(value => sameScope(value, scope))) continue;
           const edition = [row.edition, ...list(row.origins).map(origin => origin.edition)].find(pin => isPin(pin) && isSearch(pin));
           const index = indexOf(row.index);
           let ref;
           if (edition && searchName.test(edition.name)) {
-            const key = edition.name + ':' + edition.version + ':' + edition.sha256;
-            if (!refsByEdition.has(key)) refsByEdition.set(key, await references(edition, isCurrent));
-            const refs = refsByEdition.get(key);
+            const refs = await searchPage({page:edition}, isCurrent);
             ref = index === undefined ? matchReference(row, refs) : refs[index];
             if (index !== undefined && (!ref || !sameReference(row, ref))) {
               throw Error('The saved reference does not match the study record.');
@@ -980,7 +1028,7 @@
             ref = matchReference(row, general);
           }
           const item = normalize(row, ref?.edition ?? edition, ref?.index ?? index, null, ref);
-          for (const field of ['xml', 'text', 'markdown', 'sections', 'body', 'blocks', 'references']) {
+          for (const field of ['paperId', 'jats', 'xml', 'text', 'markdown', 'sections', 'body', 'blocks', 'references']) {
             if (row[field] != null) item[field] = row[field];
           }
           const links = linkedEditions(row);
@@ -1052,7 +1100,7 @@
       if (isPdf(edition)) return readPdfEdition(record, edition, isCurrent);
       const result = await readPreview(edition, isCurrent);
       const text = string(result.text);
-      const xml = /\.xml$/i.test(edition.name) || /^(?:application|text)\/xml$/.test(media(edition));
+      const xml = /\.(?:n?xml|jats)$/i.test(edition.name) || /xml|jats/.test(media(edition));
       if (result.truncated && xml) {
         const excerpt = salvageJatsExcerpt(text);
         if (excerpt) return {...record, fulltextEdition: edition, xml: excerpt, truncated: true,
@@ -1099,10 +1147,10 @@
       savedPdfs.set(paperKey(record), pdf);
       return readPdfEdition(record, pdf, isCurrent);
     }
-    return { search, study, references, load, acquire, verifiedPdf };
+    return { search, study, searchPage, isSearch, isPin, linkedEditions, load, acquire, verifiedPdf };
   }
 
-  const modes = {original: '원문 (Original)', translated: '번역 (Korean)', 'side-by-side': '나란히 보기 (Side-by-Side)'};
+  const modes = {original: '원문', translated: '번역', 'side-by-side': '나란히 보기'};
   const node = (tag, text, cls) => {
     const el = document.createElement(tag);
     if (text != null) el.textContent = text;
@@ -1201,10 +1249,7 @@
   let sequence = 0;
   function renderPaper(article, paper, translated, mode, id, pdfPages) {
     article.replaceChildren();
-    if (!paper) {
-      article.append(node('p', 'Search for a paper or open one from your study.', 'apr-empty'));
-      return;
-    }
+    if (!paper) return;
     const sides = mode === 'side-by-side' ? ['original', 'translated'] : [mode];
     const refs = new Set(paper.references.map(ref => ref.number));
     const row = (key, content) => {
@@ -1216,7 +1261,7 @@
         if (side === 'translated') cell.lang = 'ko';
         const doc = side === 'translated' ? translated : paper;
         if (doc) cell.append(content(doc, id + '-' + side + '-ref-'));
-        else if (key === 'header') cell.append(node('p', '한국어 번역을 보려면 Translate Paper (KR)를 선택하세요.', 'apr-empty'));
+        else if (key === 'header') cell.append(node('p', '번역을 선택하면 한국어로 읽을 수 있습니다.', 'apr-empty'));
         pair.append(cell);
       }
       article.append(pair);
@@ -1256,12 +1301,31 @@
     return {projectId: snapshot.projectId ?? root?.dataset.projectId ?? null,
       sessionId: snapshot.sessionId ?? root?.dataset.sessionId ?? null};
   }
-  const sameScope = (record, scope) => (!record?.projectId || record.projectId === scope.projectId)
-    && (!record?.sessionId || record.sessionId === scope.sessionId);
-  const recordKey = record => String(record?.doi || record?.paperId || record?.id || record?.url ||
+  const sameScope = (record, scope) => [record?.projectId, record?.project_id, record?.project].every(id => !id || id === scope.projectId)
+    && [record?.sessionId, record?.session_id, record?.session].every(id => !id || id === scope.sessionId);
+  const recordKey = record => String(firstPaperText(record?.doi).replace(/^(?:doi:\s*|https?:\/\/(?:dx\.)?doi\.org\/)/i, '').toLowerCase() || record?.paperId || record?.id || record?.url ||
     (record?.edition && Number.isInteger(record.index) ? JSON.stringify([record.edition.sha256, record.index]) : record?.title) || '');
   const hasText = record => !!(record?.sections?.length || record?.blocks?.length || record?.body ||
-    record?.text || record?.markdown || record?.xml || record?.jats || record?.extractedText || record?.content || record?.fullText);
+    record?.text || record?.markdown || record?.xml || record?.jats || record?.extractedText || record?.content || record?.fullText || typeof record?.full_text === 'string');
+  const providerLabels = {arxiv: 'arXiv', pubmed: 'PubMed', 'europe-pmc': 'Europe PMC', crossref: 'Crossref', openalex: 'OpenAlex', 'semantic-scholar': 'Semantic Scholar', unpaywall: 'Unpaywall'};
+  function coverMetadata(record) {
+    const provider = firstPaperText(record.provider, record.origins?.[0]?.provider);
+    const venue = firstPaperText(record.venue, record.journal, record.publication);
+    const source = [venue, record.doi, record.url, record.id, provider].join(' ');
+    const domain = /\bIEEE\b|10\.1109\//i.test(source) ? 'ieee'
+      : /\bNature\b|10\.1038\//i.test(source) ? 'nature'
+      : /\barxiv\b/i.test(source) ? 'arxiv'
+      : /pubmed|europe[- ]pmc|ncbi\.nlm|\b(?:biology|biomedical|bioinformatics|biorxiv|medrxiv)\b/i.test(source) ? 'bio' : 'general';
+    const label = venue || (Object.hasOwn(providerLabels, provider) && providerLabels[provider]) ||
+      ({arxiv:'arXiv', ieee:'IEEE', nature:'Nature', general:'Paper', bio:'Life sciences'})[domain];
+    const authors = paperArray(record.authors).map(author => typeof author === 'string' ? author
+      : firstPaperText(author?.name, [author?.given, author?.family].filter(Boolean).join(' '))).filter(Boolean).join(', ');
+    const excerpt = firstPaperText(record.takeaway, record.keyTakeaway, record.key_takeaway, record.abstract, record.abstractText,
+      record.abstract_text, record.excerpt, paperArray(record.sections).find(s => /^(abstract|summary)$/i.test(s?.title))?.blocks?.[0]?.text);
+    return {domain, label, authors, excerpt: excerpt.replace(/<\/?(?:jats:)?(?:p|sec|abstract|title)\b[^>]*>/gi, ' ').replace(/\s+/g, ' ').trim()};
+  }
+  let pendingScope;
+  const pendingPapers = new Map(), pendingEditions = new Map();
   let activeReader;
   let selectedModel = {};
   window.addEventListener('athena:chatgpt-model-selected', event => { selectedModel = event.detail || {}; });
@@ -1282,49 +1346,64 @@
     if (storage === undefined) { try { storage = window.localStorage; } catch { /* Private browsing. */ } }
     const engine = createPaperTranslator(invoke, storage);
     const sources = createPaperSources(invoke, scope, options.readPdf);
-    const id = 'apr-' + ++sequence, catalog = new Map();
+    const id = 'apr-' + ++sequence, catalog = new Map(), editionJobs = new Map();
+    const coverCache = new WeakMap(), loadedBooks = new WeakMap();
     let paper, translation, selected, mode = 'original', generation = 0, searchId = 0, openId = 0;
-    let disposed = false, translating = false, loading = false, refreshed = false, refreshPromise;
+    let shelfScroll = 0, requestedMode;
+    let disposed = false, translating = false, loading = false, refreshed = false, refreshPromise, refreshAgain = false;
     let paintedPaper, paintedTranslation, paintedMode, releasePdf, pdfTicket = 0;
 
     const root = node('section', null, 'apr-reader');
     root.setAttribute('aria-label', 'Paper reader');
-    const top = node('header', null, 'apr-top');
-    top.append(node('h2', 'Paper reader'));
+    const top = node('header', null, 'apr-top'), count = node('span', '', 'apr-count');
+    top.append(node('h2', 'Paper library'), count);
+    const toolbar = node('div', null, 'apr-toolbar'), filterBox = node('label', null, 'apr-filter');
+    const filter = node('input');
+    filter.type = 'search'; filter.placeholder = 'Filter library'; filter.setAttribute('aria-label', 'Filter library');
+    filter.addEventListener('input', paintList);
+    filterBox.append(filter);
     const form = node('form', null, 'apr-search'), term = node('input');
     term.type = 'search'; term.placeholder = 'Keyword, DOI or arXiv ID'; term.required = true;
     term.setAttribute('aria-label', 'Find papers by keyword, DOI or arXiv ID');
     const submit = node('button', 'Search'); submit.type = 'submit';
     form.addEventListener('submit', e => { e.preventDefault(); void search(term.value); });
-    form.append(term, submit);
-    const shelf = node('details', null, 'apr-library'), summary = node('summary'), list = node('ul');
-    summary.append(node('span', 'Discovered papers'));
-    const count = node('span', '0', 'apr-count');
-    summary.append(count); shelf.append(summary, list); shelf.open = true;
+    form.id = id + '-search'; form.hidden = true; form.append(term, submit);
+    const addButton = action('Add paper', () => {
+      form.hidden = !form.hidden; addButton.setAttribute('aria-expanded', String(!form.hidden));
+      if (!form.hidden) term.focus();
+    }, 'apr-add');
+    addButton.setAttribute('aria-expanded', 'false'); addButton.setAttribute('aria-controls', form.id);
+    toolbar.append(filterBox, addButton);
+    const shelf = node('details', null, 'apr-library'), summary = node('summary', 'Discovered papers'), list = node('ul', null, 'apr-grid');
+    list.setAttribute('aria-label', 'Discovered papers');
+    shelf.append(summary, list); shelf.open = true;
+    const back = action('← Library', () => library(true), 'apr-back');
     const discoveryStatus = node('p', '', 'apr-feedback');
     discoveryStatus.setAttribute('role', 'status');
     const tools = node('div', null, 'apr-tools'), controls = node('div', null, 'apr-modes');
     controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', 'Reading mode');
     for (const [key, label] of Object.entries(modes)) {
-      const button = action(label, () => setMode(key));
+      const button = action(label, () => {
+        if (key === 'original' || translation) setMode(key);
+        else void translate(key);
+      });
       button.dataset.mode = key;
       controls.append(button);
     }
-    const translateButton = action('Translate Paper (KR)', () => void translate(), 'apr-primary');
     const acquireButton = action('Load full text', () => void acquire());
-    const actions = node('div', null, 'apr-actions');
-    actions.append(acquireButton, translateButton);
-    tools.append(controls, actions);
+    tools.append(controls, acquireButton);
     const coverage = node('p', '', 'apr-feedback');
     const status = node('p', '', 'apr-feedback');
     status.setAttribute('role', 'status');
     const article = node('article', null, 'apr-article');
     article.setAttribute('aria-label', 'Paper text'); article.tabIndex = 0;
-    root.append(top, form, discoveryStatus, shelf, tools, coverage, status, article);
+    const shelfHeader = node('div', null, 'apr-shelf-head');
+    shelfHeader.append(top, toolbar, form, discoveryStatus);
+    root.append(shelfHeader, back, shelf, tools, coverage, status, article);
     host.append(root);
 
     function live() {
-      if (disposed || !options.followScope) return !disposed;
+      if (disposed || (!options.followScope && host.id !== 'sv-reader')) return !disposed;
       const actual = currentScope();
       return actual.projectId === scope.projectId && actual.sessionId === scope.sessionId;
     }
@@ -1353,12 +1432,20 @@
       return details;
     }
     function update() {
+      const reading = !!selected;
+      root.dataset.view = reading ? 'reader' : 'library';
       root.dataset.mode = mode;
-      tools.hidden = !paper;
-      for (const button of controls.children) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+      shelfHeader.hidden = reading;
+      summary.hidden = !reading;
+      shelf.hidden = reading && !options.legacyCanvas;
+      back.hidden = article.hidden = !reading;
+      tools.hidden = !paper || !reading;
+      for (const button of controls.children) {
+        button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+        button.disabled = button.dataset.mode !== 'original' && (loading || !paper?.sections.some(s => s.blocks.length));
+      }
       acquireButton.hidden = !selected?.pdf_available || !!selected.pdfEdition || (hasText(selected) && !selected.truncated);
       acquireButton.disabled = loading;
-      translateButton.disabled = loading || translating || !!translation || !paper?.sections.some(s => s.blocks.length);
       if (paper !== paintedPaper || translation !== paintedTranslation || mode !== paintedMode) {
         let anchor, offset;
         if (paper && paper === paintedPaper && article.scrollTop) {
@@ -1383,35 +1470,99 @@
     }
     function setMode(key) {
       if (!live() || !Object.hasOwn(modes, key)) return;
-      mode = key; update();
+      requestedMode = mode = key; update();
+    }
+    function editionKey(record) {
+      const {pdfEdition, fulltextEdition} = sources.linkedEditions(record);
+      const pin = pdfEdition || fulltextEdition;
+      return pin && fingerprintPaper([pin.project, pin.name, pin.version, pin.sha256, record.title,
+        record.authors, record.venue, record.year, record.doi, record.url, record.abstract, record.references]);
     }
     function paintList() {
-      count.textContent = String(catalog.size);
-      list.replaceChildren();
-      if (!catalog.size) list.append(node('li', 'No papers discovered yet.', 'apr-list-empty'));
+      if (selected && !options.legacyCanvas) return;
+      const focusedKey = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+      const fragment = document.createDocumentFragment();
+      const query = selected ? '' : filter.value.trim().toLowerCase();
+      let total = 0;
       for (const [key, record] of catalog) {
+        const title = firstPaperText(record.title, key);
+        const {domain, label, authors, excerpt} = coverMetadata(record);
+        if (query && ![title, authors, label, record.year, record.doi, record.id, excerpt].join(' ').toLowerCase().includes(query)) continue;
+        total++;
         const li = node('li');
-        const button = action(record.title || key, () => void open(record));
+        const button = action(null, () => void open(record), 'apr-cover');
+        button.dataset.key = key; button.dataset.domain = domain;
+        button.setAttribute('aria-label', title); button.title = title;
         if (key === recordKey(selected)) button.setAttribute('aria-current', 'true');
-        const detail = [record.venue, record.year].filter(Boolean).join(' · ');
-        if (detail) button.append(node('small', detail));
-        li.append(button); list.append(li);
+        const imprint = node('span', null, 'apr-imprint');
+        imprint.append(node('span', label));
+        if (record.year) imprint.append(node('span', record.year, 'apr-year'));
+        const drawing = node('span', null, 'apr-engraving');
+        drawing.setAttribute('aria-hidden', 'true');
+        const footer = node('span', null, 'apr-cover-foot');
+        if (!coverCache.has(record)) coverCache.set(record, engine.cachedCover(record, editionKey(record)));
+        const badge = coverCache.get(record) ? '번역 캐시됨' : sources.linkedEditions(record).pdfEdition ? 'PDF 확보됨' : '원문';
+        if (excerpt) footer.append(node('span', excerpt, 'apr-excerpt'));
+        footer.append(node('span', badge, 'apr-badge'));
+        button.append(imprint, node('strong', title, 'apr-cover-title'));
+        if (authors) button.append(node('span', authors, 'apr-authors'));
+        button.append(drawing, footer);
+        button.setAttribute('aria-description', [authors, label, record.year, excerpt, badge].filter(Boolean).join(' · '));
+        li.append(button); fragment.append(li);
       }
+      count.textContent = (query ? total + ' / ' : '') + catalog.size + (catalog.size === 1 ? ' paper' : ' papers');
+      if (!total) fragment.append(node('li', query ? 'No papers match this filter.' :
+        refreshPromise ? 'Loading discovered papers…' : 'Papers from your research will appear here.', 'apr-list-empty'));
+      list.replaceChildren(fragment);
+      if (focusedKey) focusCover(focusedKey);
+    }
+    function focusCover(key) {
+      const button = list.querySelector('[data-key="' + CSS.escape(key) + '"]');
+      (button || filter).focus({preventScroll: true});
+    }
+    function library(restoreFocus = false) {
+      const key = recordKey(selected);
+      ++generation; ++openId;
+      selected = paper = translation = null;
+      loading = translating = false; mode = 'original'; shelf.open = true;
+      coverage.textContent = status.textContent = '';
+      update(); paintList(); shelf.scrollTop = shelfScroll;
+      if (restoreFocus) focusCover(key);
     }
     function add(record) {
       if (typeof record === 'string') {
         const parsed = parsePaper(record);
         record = {text:record, title:parsed.title, paperId:parsed.paperId};
       }
-      if (!record || !sameScope(record, scope)) return;
-      if ([record.edition, record.pdfEdition, record.fulltextEdition].some(ref =>
-        ref && ((ref.project && ref.project !== scope.projectId) || (ref.session && ref.session !== scope.sessionId)))) return;
+      if (!record || typeof record !== 'object' || !sameScope(record, scope)) return;
+      if (![record.edition, record.pdfEdition, record.pdf, record.fulltextEdition, record.full_text].every(ref => sameScope(ref, scope))) return;
       if (!recordKey(record) && hasText(record)) {
         const parsed = parsePaper(record);
         record = {...record, paperId:parsed.paperId, title:parsed.title};
       }
-      const key = recordKey(record);
+      let key = recordKey(record);
       if (!key) return;
+      let prior = catalog.get(key);
+      if (!prior) {
+        const id = firstPaperText(record.paperId, record.id), title = firstPaperText(record.title).toLowerCase();
+        prior = [...catalog.values()].find(row =>
+          !(record.doi && row.doi) && ((id && (id === row.paperId || id === row.id)) ||
+          (record.url && record.url === row.url) || (title && title === firstPaperText(row.title).toLowerCase() && (!id || !row.id || row.id === row.title))));
+      }
+      if (prior === record) return prior;
+      if (prior) {
+        const fields = Object.entries(record).filter(([, value]) => value != null && value !== '' && (!Array.isArray(value) || value.length));
+        const merged = {...prior};
+        if (hasText(record)) {
+          for (const field of ['sections','blocks','body','text','markdown','xml','jats','extractedText','content','fullText','full_text','format']) delete merged[field];
+        }
+        if (record.edition && record.edition.sha256 !== prior.edition?.sha256) {
+          delete merged.index; delete merged.pdf_available;
+        }
+        record = {...merged, ...Object.fromEntries(fields)};
+        key = recordKey(record);
+        if (key !== recordKey(prior)) catalog.delete(recordKey(prior));
+      }
       catalog.set(key, record);
       return record;
     }
@@ -1423,43 +1574,68 @@
         return found;
       } catch (err) { discoveryStatus.textContent = errorMessage(err); }
     }
+    function discoverEdition(edition) {
+      if (!live() || !sameScope(edition, scope) || !sources.isPin(edition) || !sources.isSearch(edition)) return;
+      const key = JSON.stringify([edition.name, edition.version, edition.sha256]);
+      if (!editionJobs.has(key)) {
+        const job = sources.searchPage({page:edition}, live).then(rows => {
+          if (live()) { rows.forEach(add); paintList(); }
+        }).catch(error => {
+          editionJobs.delete(key);
+          if (live()) discoveryStatus.textContent = errorMessage(error);
+        });
+        editionJobs.set(key, job);
+      }
+      return editionJobs.get(key);
+    }
     async function refresh() {
       if (!live() || !scope.projectId) return;
-      if (refreshPromise) return refreshPromise;
+      if (refreshPromise) { refreshAgain = true; return refreshPromise; }
       refreshed = true;
       refreshPromise = (async () => {
-        const editions = (workspaceSnapshot().artifacts || []).map(a => a.receipt || a)
-          .filter(a => /^discovery-.+\.json$/.test(a.name) && (!a.project || a.project === scope.projectId));
-        const jobs = [...(scope.sessionId ? [sources.study(live)] : []), ...editions.map(ref => sources.references(ref, live))];
+        const snapshot = workspaceSnapshot();
+        const editions = sameScope(snapshot, scope) ? paperArray(snapshot.artifacts)
+          .filter(item => sameScope(item, scope)).map(item => item?.receipt || item) : [];
+        const jobs = [...(scope.sessionId ? [sources.study(live)] : []), ...editions.map(discoverEdition)];
         const results = await Promise.allSettled(jobs);
         if (!live()) return;
-        for (const result of results) if (result.status === 'fulfilled') result.value.forEach(add);
+        for (const result of results) if (result.status === 'fulfilled') result.value?.forEach(add);
         const failed = results.find(r => r.status === 'rejected');
         if (failed && !searchId) discoveryStatus.textContent = errorMessage(failed.reason);
-        paintList();
-      })().finally(() => { refreshPromise = null; });
+      })().finally(() => {
+        refreshPromise = null;
+        if (!live()) return;
+        if (refreshAgain) { refreshAgain = false; void refresh(); }
+        else paintList();
+      });
+      paintList();
       return refreshPromise;
     }
     async function search(value) {
       if (!live() || !String(value || '').trim()) return;
       const version = ++searchId;
-      shelf.open = true;
       if (!scope.projectId) { discoveryStatus.textContent = 'Open a project to search its literature sources.'; return; }
       discoveryStatus.textContent = 'Searching literature…';
       try {
         const records = await sources.search(value.trim(), () => live() && version === searchId);
         if (!live() || version !== searchId) return;
-        records.forEach(add); paintList();
+        records.forEach(add);
+        if (records.length) filter.value = '';
+        paintList();
         discoveryStatus.textContent = records.length ? records.length + (records.length === 1 ? ' result' : ' results') + ' for “' + value.trim() + '”.' : 'No papers found for “' + value.trim() + '”.';
         return records;
       } catch (err) { if (live() && version === searchId) discoveryStatus.textContent = errorMessage(err); }
     }
-    async function show(record, version) {
+    function show(record, version, entry, verifiedSource = false) {
       if (!current(version)) return;
       const parsed = parsePaper(record, {paperId: record.paperId || recordKey(record)});
-      const cached = await engine.getCached(parsed, 'ko');
-      if (!current(version)) return;
-      paper = parsed; translation = cached || null; selected = add(record) || record;
+      const cached = engine.getCached(parsed, 'ko');
+      paper = parsed; translation = cached || null; selected = record;
+      if (entry && catalog.get(recordKey(entry)) === entry) {
+        if (record.pdfEdition && entry.pdfEdition !== record.pdfEdition) entry = add({...entry, pdfEdition:record.pdfEdition});
+        if (verifiedSource && editionKey(record) && hasText(record)) loadedBooks.set(entry, record);
+        coverCache.set(entry, !!cached);
+      }
       mode = cached ? 'side-by-side' : 'original';
       coverage.textContent = record.sourceNotice || (hasText(record) ? '' : record.abstract
         ? 'Abstract available.' : 'Bibliographic record only.');
@@ -1471,7 +1647,7 @@
       const request = ++openId;
       const ready = refreshed ? refreshPromise : refresh();
       if (!record) {
-        shelf.open = true; term.focus();
+        if (!options.legacyCanvas) { library(); return ready; }
         const version = generation;
         await ready;
         if (request !== openId || !current(version) || selected || !catalog.size) return;
@@ -1491,16 +1667,21 @@
       catch (error) { status.textContent = errorMessage(error); return; }
       if (!entry) return;
       const version = ++generation;
+      if (!selected) shelfScroll = shelf.scrollTop;
       translating = false; loading = true; shelf.open = false;
       mode = 'original'; translation = null; paper = null; selected = entry;
+      if (editionKey(entry)) {
+        try { paper = parsePaper(entry, {paperId:entry.paperId || recordKey(entry)}); } catch { /* Read the pinned edition below. */ }
+      }
       coverage.textContent = ''; status.textContent = 'Loading paper…'; update(); article.scrollTop = 0;
+      if (root.isConnected) back.focus({preventScroll:true});
       try {
-        const loaded = await sources.load(entry, () => current(version));
-        await show(loaded, version);
+        const loaded = loadedBooks.get(entry) || await sources.load(entry, () => current(version));
+        show(loaded, version, entry, true);
       } catch (err) {
         if (current(version)) {
           // Metadata remains readable when a pinned edition or its text layer is unavailable.
-          try { await show(entry, version); } catch { /* Parsing failure is reported below. */ }
+          try { show(entry, version, entry); } catch { /* Parsing failure is reported below. */ }
           if (current(version)) status.textContent = errorMessage(err);
         }
       } finally { if (current(version)) { loading = false; update(); } }
@@ -1508,59 +1689,61 @@
     async function acquire() {
       if (!live() || loading || !selected?.pdf_available) return;
       const version = ++generation;
+      const entry = catalog.get(recordKey(selected));
       loading = true; translating = false;
       status.textContent = 'Waiting for PDF approval and text extraction…'; update();
       try {
         const full = await sources.acquire(selected, () => current(version));
-        await show(full, version);
+        show(full, version, entry, true);
       } catch (err) { if (current(version)) status.textContent = errorMessage(err); }
       finally { if (current(version)) { loading = false; update(); } }
     }
-    async function translate() {
-      if (!live() || !paper || translation || translating || loading) return;
+    async function translate(targetMode = 'side-by-side') {
+      if (!live() || !paper || translation || loading) return;
+      requestedMode = targetMode;
+      if (translating) return;
       const version = generation;
       translating = true; status.textContent = 'Checking ChatGPT sign-in…'; update();
       try {
-        const output = await engine.translate(paper, 'ko', {...selectedModel, isCurrent:() => current(version),
+        const entry = catalog.get(recordKey(selected));
+        const edition = entry && loadedBooks.get(entry) === selected ? editionKey(entry) : undefined;
+        const output = await engine.translate(paper, 'ko', {...selectedModel, edition, isCurrent:() => current(version),
           onProgress:({completed, total}) => {
             if (current(version)) status.textContent = 'Translating sections · ' + completed + ' / ' + total;
           }});
         if (current(version)) {
           translation = output;
-          if (mode === 'original') mode = 'side-by-side';
+          if (entry) coverCache.delete(entry);
+          mode = requestedMode;
           status.textContent = 'Korean translation ready.';
         }
       } catch (err) { if (current(version)) status.textContent = errorMessage(err); }
       finally { if (current(version)) { translating = false; update(); } }
     }
     function dispose() { disposed = true; closePdf(); root.remove(); if (activeReader === api) activeReader = null; }
-    const api = {root, scope, open, discover, search, refresh, translate, acquire, setMode, dispose};
+    const api = {root, scope, open, discover, discoverEdition, search, refresh, translate, acquire, setMode, dispose};
     activeReader = api;
+    if (pendingScope?.projectId === scope.projectId && pendingScope?.sessionId === scope.sessionId) {
+      pendingPapers.forEach(add);
+      pendingEditions.forEach(discoverEdition);
+    }
+    pendingPapers.clear(); pendingEditions.clear(); pendingScope = null;
     paintList(); update();
+    queueMicrotask(() => {
+      if (!live() || refreshed || searchId) return;
+      if (options.paper) void open(options.paper);
+      else void refresh();
+    });
     return api;
   }
 
   let drawerReader, observedHost, observer, listening = false;
   function discardOldScope() {
     const scope = currentScope();
-    if (activeReader && activeReader === drawerReader &&
-        (scope.projectId !== drawerReader.scope.projectId || scope.sessionId !== drawerReader.scope.sessionId)) {
-      drawerReader.dispose(); drawerReader = null;
+    if (activeReader && (activeReader === drawerReader || activeReader.root.parentElement?.id === 'sv-reader') &&
+        (scope.projectId !== activeReader.scope.projectId || scope.sessionId !== activeReader.scope.sessionId)) {
+      activeReader.dispose(); drawerReader = null;
     }
-  }
-  function readerForEvent(openDrawer) {
-    discardOldScope();
-    if (activeReader && activeReader !== drawerReader) return activeReader;
-    if (!drawerReader || activeReader !== drawerReader) {
-      drawerReader = mount(node('div'), {followScope:true});
-    }
-    if (openDrawer) {
-      const workbench = window.AthenaSideView;
-      if (workbench) workbench.open('canvas');
-      const stage = document.querySelector('#sv-artifact') || document.querySelector('#sv-canvas');
-      if (stage && drawerReader.root.parentNode !== stage) stage.replaceChildren(drawerReader.root);
-    }
-    return drawerReader;
   }
   function eventScope(detail) {
     discardOldScope();
@@ -1570,17 +1753,55 @@
     if (!detail || !eventScope(detail)) return;
     const record = detail.paper ?? (detail.title || hasText(detail) ? detail : detail.paperId ? {paperId: detail.paperId} : null);
     if (!eventScope(record)) return;
-    const reader = readerForEvent(true);
-    return reader.open(record);
+    const workbench = window.AthenaSideView;
+    if (workbench && (document.querySelector('#sv-reader') || workbench.setTab)) workbench.open('paper');
+    else if (!activeReader || activeReader === drawerReader) workbench?.open('canvas');
+    if (!activeReader) {
+      const paperHost = document.querySelector('#sv-reader');
+      const host = paperHost || document.querySelector('#sv-artifact') || document.querySelector('#sv-canvas') || node('div');
+      drawerReader = mount(host, {followScope:true, legacyCanvas:!paperHost});
+    }
+    return activeReader.open(record);
   }
   window.addEventListener('athena:open-paper-reader', event => { void openReader(event.detail); }, true);
+  function queueDiscovery(value, edition = false) {
+    if (!value || !eventScope(value)) return;
+    if (activeReader) {
+      if (edition) void activeReader.discoverEdition(value);
+      else activeReader.discover(value);
+      return;
+    }
+    const scope = currentScope();
+    if (pendingScope?.projectId !== scope.projectId || pendingScope?.sessionId !== scope.sessionId) { pendingPapers.clear(); pendingEditions.clear(); }
+    pendingScope = scope;
+    if (edition) pendingEditions.set(JSON.stringify([value.name, value.version, value.sha256]), value);
+    else pendingPapers.set(recordKey(value), value);
+  }
   window.addEventListener('athena:paper-discovered', event => {
     const d = event.detail;
     if (!d || !eventScope(d)) return;
-    const reader = readerForEvent(false);
     const papers = d.papers || [d.paper ?? d];
-    if (Array.isArray(papers)) papers.forEach(reader.discover);
+    if (Array.isArray(papers)) papers.forEach(paper => queueDiscovery(paper));
   }, true);
+  function researchReceipt(detail) {
+    const envelope = detail?.event || detail;
+    const event = envelope?.kind === 'research.event' ? envelope.payload : envelope;
+    if (!event || ![detail, envelope, event, event.payload].every(eventScope)) return;
+    const pin = event.artifact || event.payload?.receipt || event.receipt;
+    if (!pin || !eventScope(pin) || pin.verificationState === 'rejected') return;
+    const scope = activeReader?.scope || currentScope();
+    const project = pin.project || event.projectId || detail.projectId || envelope.project_id;
+    if (!project || project !== scope.projectId) return;
+    const edition = {...pin, project};
+    if (/^(?:discovery-|literature-page-).+\.json$/.test(pin.name)) queueDiscovery(edition, true);
+    else if (pin.surface === 'paper_reader' && /\.(?:pdf|n?xml|jats)$/i.test(pin.name) &&
+        Number.isSafeInteger(pin.version) && pin.version > 0 && /^[0-9a-f]{64}$/.test(pin.sha256)) {
+      const metadata = event.payload?.paper;
+      queueDiscovery({...metadata, id: firstPaperText(metadata?.id, pin.name), title:firstPaperText(metadata?.title, pin.name),
+        edition});
+    }
+  }
+  window.addEventListener('athena:research-event', event => researchReceipt(event.detail), true);
 
   function attach() {
     const browser = document.querySelector('#sv-browser');
@@ -1597,9 +1818,11 @@
     const events = window.__TAURI__?.event;
     if (!listening && events?.listen) {
       listening = true;
-      Promise.resolve(events.listen('athena-native-study', ({payload}) => {
+      Promise.all([events.listen('athena-native-study', ({payload}) => {
         if (activeReader && sameScope(payload, activeReader.scope)) void activeReader.refresh();
-      })).catch(() => { listening = false; });
+      }), events.listen('athena-native-event', ({payload}) => {
+        if (payload?.event?.kind === 'research.event') researchReceipt(payload);
+      })]).catch(() => { listening = false; });
     }
   }
   window.AthenaPaperReader = Object.freeze({mount, open:openReader, parsePaper, createPaperTranslator});
