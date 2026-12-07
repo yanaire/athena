@@ -12,6 +12,9 @@ const policy = 'browser_sandboxed_only';
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const ui = new URL('../athena-backend-handoff/athena-codex-ui/', import.meta.url);
 const qaRequire = createRequire(new URL('qa/package.json', ui));
+let playwrightAvailable = true;
+try { qaRequire.resolve('playwright'); } catch { playwrightAvailable = false; }
+const needsPlaywright = !playwrightAvailable && 'Playwright is not installed in this job';
 const scope = { projectId: 'browser-project', sessionId: 'browser-session' };
 const paper = {
   title: 'Fixture study on browser isolation',
@@ -141,7 +144,7 @@ async function verifyActions(origin, runAction, requests) {
   assert.deepEqual(Buffer.from(capture.screenshotBase64, 'base64').subarray(0, 8), pngSignature);
 }
 
-test('loopback worker navigates, extracts academic data, clicks, types and captures PNG', { timeout: 165_000 }, async t => {
+test('loopback worker navigates, extracts academic data, clicks, types and captures PNG', { skip: needsPlaywright, timeout: 165_000 }, async t => {
   const requests = [];
   const origin = await serve(t, (req, res) => {
     requests.push(req.url);
@@ -152,7 +155,7 @@ test('loopback worker navigates, extracts academic data, clicks, types and captu
   await verifyActions(origin, runWorker, requests);
 });
 
-test('loopback worker confines subresources and redirects and stops at a CAPTCHA', { timeout: 165_000 }, async t => {
+test('loopback worker confines subresources and redirects and stops at a CAPTCHA', { skip: needsPlaywright, timeout: 165_000 }, async t => {
   const outsideRequests = [];
   const localRequests = [];
   const outside = await serve(t, (req, res) => {
@@ -214,7 +217,7 @@ function launchFixtureChromium() {
   });
 }
 
-test('Chromium worker executes browser actions and enforces page policies with routed fixtures', { timeout: 30_000 }, async () => {
+test('Chromium worker executes browser actions and enforces page policies with routed fixtures', { skip: needsPlaywright, timeout: 30_000 }, async () => {
   const { executeInContext } = await import('../scripts/browser-use-agent.mjs');
   const origin = 'http://127.0.0.1:4319';
   const outside = 'http://127.0.0.1:4320';
@@ -255,7 +258,7 @@ test('Chromium worker executes browser actions and enforces page policies with r
   assert.equal(requests.some(url => url.startsWith(outside)), false);
 });
 
-test('side-view runs scoped browser controls and hands extracted papers to the reader', { timeout: 30_000 }, async t => {
+test('side-view runs scoped browser controls and hands extracted papers to the reader', { skip: needsPlaywright, timeout: 30_000 }, async t => {
   const browser = await launchFixtureChromium();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
