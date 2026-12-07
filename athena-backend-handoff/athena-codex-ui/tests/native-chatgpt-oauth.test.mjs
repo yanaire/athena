@@ -151,6 +151,8 @@ async function fixture(t, {
         case 'native_discover_provider_models': return activeProfile ? [{ id: nativeProject.model }] : [];
         case 'native_send': return acceptRun(args.prompt);
         case 'native_sync_chat_history': return '/tmp/test-chat';
+        case 'native_list_all_project_sessions': return { [nativeProject.id]: snapshot.sessions };
+        case 'native_rename_session': return snapshot;
         case commandName.status: return status();
         case commandName.login: mode = 'chatgpt'; return status();
         case commandName.logout: mode = 'none'; return status();

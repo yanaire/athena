@@ -371,6 +371,45 @@ pub(crate) async fn native_sync_chat_history(
 }
 
 #[tauri::command]
+pub(crate) async fn native_list_all_project_sessions(
+    app: AppHandle,
+) -> Result<BTreeMap<String, Vec<athena_core::desktop::Session>>> {
+    host(&app)?.store.all_visible_sessions()
+}
+
+pub(super) fn rename_session_dir(
+    app: &AppHandle,
+    project_id: &str,
+    project_name: &str,
+    session_id: &str,
+    new_name: &str,
+) -> Result<()> {
+    let project_dir = ensure_project_dir(app, project_id, project_name, None)?;
+    let reg_path = registry_path(app)?;
+    let _guard = REGISTRY_LOCK
+        .lock()
+        .map_err(|_| EngineError::new("local_workspace", "Folder registry lock poisoned."))?;
+    let mut reg = load_registry(&reg_path);
+    let slug = sanitize_folder_name(new_name, "Conversation");
+    let short_id = &session_id[..session_id.len().min(6)];
+    let target = project_dir.join("chats").join(format!("{slug}-{short_id}"));
+    if let Some(old_str) = reg.sessions.get(session_id) {
+        let old = PathBuf::from(old_str);
+        if old != target && old.exists() && !target.exists() {
+            let _ = fs::rename(&old, &target);
+        }
+    }
+    if target.exists() {
+        reg.sessions.insert(
+            session_id.to_owned(),
+            target.to_string_lossy().into_owned(),
+        );
+        let _ = save_registry(&reg_path, &reg);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub(crate) async fn native_delete_session(
     app: AppHandle,
     project_id: String,

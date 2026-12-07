@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-tpmHR58q3bjaw0Gw424n8YPSlJ3RBYodUcgT+76VxEk=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-24i6LqT5lQvXGnE/jqcOd24/87qlG9h9sRjELUUSYug=' 'sha256-bpSsQ9vjAtDwFUhJDIEpC7WmtTA/eLbu3EP0dwtOheM=' 'sha256-yuK5WnDQ8GSdzthxgXpoh26pLDv7ORQrHY5N+TDkvag=' 'sha256-0Lh9j8ICQdh0Q9iIFPnMobBRtXjLMNcKnMgU9h5MXCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src data: blob:; frame-src 'none'; child-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none';">
 <title>Athena · Research workspace</title>
 <meta name="description" content="Athena research workspace with resizable panels, inline agent activity, tool execution, workflows, artifacts, model preferences, and project knowledge.">
 <script>
@@ -8647,23 +8647,42 @@ html[data-athena-theme="dark"], html[data-athena-theme="dark"] body { background
 }
 #athena-codex .auc-card { --ac-accent: var(--ac-plot); }
 
-/* Sidebar project folder tree & hover delete/folder actions */
-#athena-codex .ac-project-row {
+/* Sidebar project folder tree & hover delete/folder actions (ChatGPT reference style) */
+#athena-codex .ac-project-row,
+#athena-codex .ac-recent-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
 }
-#athena-codex .ac-project-row > .ac-project-label {
+#athena-codex .ac-project-row > .ac-project-label,
+#athena-codex .ac-recent-row > .ac-thread-item {
   flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#athena-codex .ac-project-row > .ac-project-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 #athena-codex .ac-project-actions,
 #athena-codex .ac-session-actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  flex: none;
-  opacity: 0.45;
+  padding: 2px 3px;
+  border-radius: 6px;
+  background: var(--ac-sidebar);
+  opacity: 0;
+  pointer-events: none;
   transition: opacity 0.14s ease;
 }
 #athena-codex .ac-project-row:hover .ac-project-actions,
@@ -8671,13 +8690,48 @@ html[data-athena-theme="dark"], html[data-athena-theme="dark"] body { background
 #athena-codex .ac-recent-row:hover .ac-session-actions,
 #athena-codex .ac-recent-row:focus-within .ac-session-actions {
   opacity: 1;
+  pointer-events: auto;
+}
+#athena-codex .ac-icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ac-text-secondary);
+}
+#athena-codex .ac-icon-action:hover:not(:disabled) {
+  background: var(--ac-surface-hover);
+  color: var(--ac-text);
+}
+#athena-codex .ac-icon-action svg {
+  width: 13px;
+  height: 13px;
 }
 #athena-codex .ac-project-threads {
-  margin-left: 14px;
-  padding-left: 8px;
-  border-left: 1px solid var(--ac-line);
-  margin-top: 2px;
-  margin-bottom: 6px;
+  margin-left: 16px;
+  padding-left: 6px;
+  margin-top: 1px;
+  margin-bottom: 8px;
+  display: grid;
+  gap: 1px;
+}
+#athena-codex .ac-more-threads {
+  border: 0;
+  background: transparent;
+  color: var(--ac-muted);
+  font-size: 12px;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+#athena-codex .ac-more-threads:hover {
+  color: var(--ac-text);
+  background: var(--ac-surface-hover);
 }
 
 /* Slim auto-collapsing chat composer (~52px) once a conversation has messages */
@@ -36840,6 +36894,30 @@ assert abs(gain_db(fc, R_OHM, C_FARAD) + 3.01029995664) < 1e-9
           timestamp: new Date().toISOString(),
         }));
         void invoke('native_sync_chat_history', { projectId: pid, sessionId: sid, messages: exportMsgs }).catch(() => {});
+        // Auto-summarize session title on the first turn using the user's selected model.
+        if (history.length === 2) {
+          const currentLabel = document.querySelector(`[data-select-session="${CSS.escape(sid)}"]`)?.textContent?.trim() || '';
+          if (!currentLabel || /^(new conversation|research notes)$/i.test(currentLabel)) {
+            const cleanPrompt = value.replace(/^\/research\s+/i, '').trim().replace(/\s+/g, ' ');
+            const provisional = cleanPrompt.slice(0, 26) + (cleanPrompt.length > 26 ? '…' : '');
+            if (provisional) {
+              void invoke('native_rename_session', { projectId: pid, sessionId: sid, name: provisional })
+                .then(snap => { window.dispatchEvent(new CustomEvent('athena:session-renamed', { detail: { snapshot: snap } })); })
+                .catch(() => {});
+            }
+            const titlePrompt = `Summarize this user request into one concise sidebar conversation title (8 to 20 characters, same language as the request, no quotes, no trailing period, title only):\n\n${cleanPrompt.slice(0, 400)}`;
+            void invoke('chatgpt_oauth_chat_turn', { prompt: titlePrompt, model: turn.model, reasoningEffort: 'low' })
+              .then(res => {
+                const raw = String(res?.reply || '').split(/\r?\n/)[0].replace(/^["'`#\-\s]+|["'`.\s]+$/g, '').trim();
+                const summary = raw.slice(0, 48);
+                if (summary.length >= 2) {
+                  return invoke('native_rename_session', { projectId: pid, sessionId: sid, name: summary })
+                    .then(snap => { window.dispatchEvent(new CustomEvent('athena:session-renamed', { detail: { snapshot: snap } })); });
+                }
+              })
+              .catch(() => {});
+          }
+        }
       }
       if (turn.scope === scope() && log.isConnected && composer.getValue() === value) composer.setValue('');
     } catch {

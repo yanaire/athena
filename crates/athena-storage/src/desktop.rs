@@ -300,6 +300,53 @@ impl DesktopStore {
         })
     }
 
+    pub fn rename_session_any(&self, project: &str, session: &str, name: &str) -> Result<Selection> {
+        let name = checked_name(name)?;
+        self.change(|tx| {
+            require_visible_session(tx, project, session)?;
+            super::migration::pi_archive::require_writable(tx, session)?;
+            tx.execute(
+                "UPDATE desktop_sessions SET name=?3 WHERE project=?1 AND session=?2",
+                params![project, session, name],
+            )
+            .map_err(sql_error)?;
+            Ok(())
+        })
+    }
+
+    pub fn all_visible_sessions(&self) -> Result<std::collections::BTreeMap<String, Vec<Session>>> {
+        let state = self.0.state()?;
+        let mut stmt = state
+            .db
+            .prepare(
+                "SELECT project, session, name FROM desktop_sessions
+                 WHERE session NOT IN (SELECT session FROM desktop_internal_sessions)
+                 ORDER BY seq DESC",
+            )
+            .map_err(sql_error)?;
+        let mut map: std::collections::BTreeMap<String, Vec<Session>> =
+            std::collections::BTreeMap::new();
+        let rows = stmt
+            .query_map([], |row| {
+                let project: String = row.get(0)?;
+                Ok((
+                    project.clone(),
+                    Session {
+                        id: row.get(1)?,
+                        project_id: project,
+                        name: row.get(2)?,
+                        bot_id: None,
+                    },
+                ))
+            })
+            .map_err(sql_error)?;
+        for row in rows {
+            let (project, session) = row.map_err(sql_error)?;
+            map.entry(project).or_default().push(session);
+        }
+        Ok(map)
+    }
+
     pub fn delete_session(&self, project: &str, session: &str) -> Result<Selection> {
         self.change(|tx| {
             require_visible_session(tx, project, session)?;

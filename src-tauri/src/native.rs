@@ -974,11 +974,19 @@ pub async fn native_rename_session(
     name: String,
 ) -> Result<Snapshot> {
     let owner = host(&app)?;
-    owner.snapshot(
-        owner
-            .store
-            .rename_session(&project_id, &session_id, &name)?,
-    )
+    let selection = owner
+        .store
+        .rename_session_any(&project_id, &session_id, &name)?;
+    if let Some(project) = selection.projects.iter().find(|p| p.id == project_id) {
+        let _ = local_workspace::rename_session_dir(
+            &app,
+            &project_id,
+            &project.name,
+            &session_id,
+            &name,
+        );
+    }
+    owner.snapshot(selection)
 }
 
 #[tauri::command]

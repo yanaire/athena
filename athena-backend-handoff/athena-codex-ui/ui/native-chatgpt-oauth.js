@@ -243,6 +243,30 @@
           timestamp: new Date().toISOString(),
         }));
         void invoke('native_sync_chat_history', { projectId: pid, sessionId: sid, messages: exportMsgs }).catch(() => {});
+        // Auto-summarize session title on the first turn using the user's selected model.
+        if (history.length === 2) {
+          const currentLabel = document.querySelector(`[data-select-session="${CSS.escape(sid)}"]`)?.textContent?.trim() || '';
+          if (!currentLabel || /^(new conversation|research notes)$/i.test(currentLabel)) {
+            const cleanPrompt = value.replace(/^\/research\s+/i, '').trim().replace(/\s+/g, ' ');
+            const provisional = cleanPrompt.slice(0, 26) + (cleanPrompt.length > 26 ? '…' : '');
+            if (provisional) {
+              void invoke('native_rename_session', { projectId: pid, sessionId: sid, name: provisional })
+                .then(snap => { window.dispatchEvent(new CustomEvent('athena:session-renamed', { detail: { snapshot: snap } })); })
+                .catch(() => {});
+            }
+            const titlePrompt = `Summarize this user request into one concise sidebar conversation title (8 to 20 characters, same language as the request, no quotes, no trailing period, title only):\n\n${cleanPrompt.slice(0, 400)}`;
+            void invoke('chatgpt_oauth_chat_turn', { prompt: titlePrompt, model: turn.model, reasoningEffort: 'low' })
+              .then(res => {
+                const raw = String(res?.reply || '').split(/\r?\n/)[0].replace(/^["'`#\-\s]+|["'`.\s]+$/g, '').trim();
+                const summary = raw.slice(0, 48);
+                if (summary.length >= 2) {
+                  return invoke('native_rename_session', { projectId: pid, sessionId: sid, name: summary })
+                    .then(snap => { window.dispatchEvent(new CustomEvent('athena:session-renamed', { detail: { snapshot: snap } })); });
+                }
+              })
+              .catch(() => {});
+          }
+        }
       }
       if (turn.scope === scope() && log.isConnected && composer.getValue() === value) composer.setValue('');
     } catch {

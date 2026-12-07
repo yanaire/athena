@@ -257,6 +257,7 @@ fn main() -> Result<()> {
             native::local_workspace::native_get_project_folders,
             native::local_workspace::native_open_project_folder,
             native::local_workspace::native_sync_chat_history,
+            native::local_workspace::native_list_all_project_sessions,
             native::local_workspace::native_delete_session,
             native::local_workspace::native_delete_project,
             native::migration::native_migration_detect,
