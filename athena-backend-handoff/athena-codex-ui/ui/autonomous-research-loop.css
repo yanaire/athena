@@ -47,11 +47,6 @@
 #athena-codex .arl-panel .arl-status { margin-block: 7px 12px; }
 #athena-codex .arl-panel .arl-goal { white-space: pre-wrap; font-weight: 550; }
 #athena-codex .arl-alert { color: var(--arl-discard); white-space: pre-line; }
-#athena-codex .arl-launch {
-  display: grid; gap: 12px; margin-block: 14px 8px; padding: 14px;
-  background: var(--arl-soft); border: 1px solid var(--arl-line); border-radius: 9px;
-}
-#athena-codex .arl-launch label { display: grid; gap: 4px; font-size: 12px; font-weight: 580; }
 #athena-codex .arl-panel :is(input,textarea,select) {
   color: var(--arl-fg); background: var(--arl-bg); border: 1px solid var(--arl-line);
   border-radius: 6px; padding: 7px 9px; font: inherit; min-width: 0; box-sizing: border-box;
@@ -117,5 +112,71 @@
 @media (max-width: 420px) {
   #athena-codex .arl-panel { padding: 10px; }
   #athena-codex .arl-heading h2 { font-size: 18px; }
-  #athena-codex .arl-launch { padding: 9px; }
 }
+
+/* The workbench keeps these legacy hosts mounted for its other tab handlers. */
+#athena-codex #sv-workflow > .arl-workflow ~ :is(h3,#sv-workflow-status,#sv-graph,#sv-inspect) { display: none; }
+#athena-codex .arl-workflow {
+  --arl-accent: var(--arl-good-text);
+  --arl-running: #3676af;
+  --arl-revision: #965e09;
+  width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0;
+}
+#athena-codex[data-theme="dark"] .arl-workflow { --arl-running: #89c4f1; --arl-revision: #efc06f; }
+#athena-codex .arl-workflow .arl-heading h2 { font-size: 19px; margin: 2px 0 10px; }
+#athena-codex .arl-toolbar, #athena-codex .arl-legend, #athena-codex .arl-inspector header {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 7px;
+}
+#athena-codex .arl-toolbar { margin-bottom: 8px; }
+#athena-codex .arl-toolbar select { flex: 1 1 130px; min-width: 0; max-width: 100%; width: 0; text-overflow: ellipsis; }
+#athena-codex .arl-zoom {
+  display: inline-flex; align-items: center; max-width: 100%; flex-wrap: wrap;
+  border: 1px solid var(--arl-line); border-radius: 8px; padding: 2px;
+}
+#athena-codex .arl-zoom .arl-button { border: 0; border-radius: 5px; min-width: 30px; padding-inline: 6px; }
+#athena-codex .arl-zoom output { color: var(--arl-muted); font-size: 11px; font-variant-numeric: tabular-nums; min-width: 4ch; text-align: center; }
+#athena-codex .arl-workflow .arl-note[role="status"]:not([hidden]) { color: var(--arl-revision); margin-block: 6px; }
+#athena-codex .arl-viewport {
+  width: 100%; height: clamp(186px, 45vh, 480px); overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--arl-line); border-radius: 10px; background-color: var(--arl-soft);
+  background-image: radial-gradient(var(--arl-line) 0.8px, transparent 0.8px); background-size: 14px 14px;
+  cursor: grab;
+}
+#athena-codex .arl-viewport:active { cursor: grabbing; }
+#athena-codex .arl-viewport > svg { display: block; max-width: none; margin-inline: auto; user-select: none; }
+#athena-codex .arl-empty { display: grid; align-content: center; min-height: 100%; gap: 5px; text-align: center; padding: 16px; }
+#athena-codex .arl-edge { fill: none; stroke: var(--arl-muted); stroke-width: 1.5; stroke-linecap: round; }
+#athena-codex #arl-arrow { fill: var(--arl-muted); }
+#athena-codex .arl-bot { cursor: pointer; outline: none; --arl-dot: var(--arl-muted); }
+#athena-codex .arl-card { fill: var(--arl-bg); stroke: var(--arl-line); stroke-width: 1.3; }
+#athena-codex .arl-bot:hover .arl-card { stroke: var(--arl-muted); }
+#athena-codex .arl-bot:focus-visible .arl-card, #athena-codex .arl-bot[aria-pressed="true"] .arl-card {
+  stroke: var(--arl-accent); stroke-width: 2.5;
+}
+#athena-codex .arl-face rect, #athena-codex .arl-tool-pill { fill: var(--arl-soft); stroke: var(--arl-line); }
+#athena-codex .arl-bot[data-role="Literature Bot"] { --arl-ink: #7d6299; }
+#athena-codex .arl-bot[data-role="Experiment Bot"] { --arl-ink: var(--arl-running); }
+#athena-codex .arl-bot[data-role="Writer / Editor Bot"] { --arl-ink: var(--arl-revision); }
+#athena-codex .arl-bot[data-role="Independent Reviewer Bot"] { --arl-ink: var(--arl-discard); }
+#athena-codex .arl-face path { fill: none; stroke: var(--arl-ink,var(--arl-accent)); stroke-width: 1.5; }
+#athena-codex .arl-face circle { fill: var(--arl-ink,var(--arl-accent)); }
+#athena-codex .arl-bot text { fill: var(--arl-fg); font-family: var(--ac-font-sans,system-ui,sans-serif); }
+#athena-codex .arl-bot .arl-role { font-size: 12px; font-weight: 600; }
+#athena-codex .arl-task-title { font-size: 15px; font-weight: 650; }
+#athena-codex .arl-bot :is(.arl-meta,.arl-tool-label,.arl-state-label) { fill: var(--arl-muted); font-size: 11px; }
+#athena-codex .arl-bot[data-status="running"] { --arl-dot: var(--arl-running); }
+#athena-codex .arl-bot[data-status="verified"] { --arl-dot: var(--arl-accent); }
+#athena-codex .arl-bot[data-status="changes_required"] { --arl-dot: var(--arl-revision); }
+#athena-codex .arl-bot:is([data-status="failed"],[data-status="interrupted"],[data-status="timed_out"],[data-status="rejected"],[data-status="replay_mismatch"]) { --arl-dot: var(--arl-discard); }
+#athena-codex .arl-dot { fill: var(--arl-dot); }
+#athena-codex .arl-legend { justify-content: flex-start; gap: 16px; padding: 7px 2px; color: var(--arl-muted); font-size: 11px; }
+#athena-codex .arl-legend span::before { content: ''; display: inline-block; width: 18px; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
+#athena-codex .arl-legend span + span::before { border-top-style: dotted; }
+#athena-codex .arl-inspector { border-top: 1px solid var(--arl-line); padding: 12px 0 2px; margin-top: 6px; }
+#athena-codex .arl-inspector > small { color: var(--arl-muted); font-size: 11px; }
+#athena-codex .arl-inspector header h3 { margin: 2px 0; flex: 1 1 140px; }
+#athena-codex .arl-inspector h4 { margin: 10px 0 4px; }
+#athena-codex .arl-inspector dl { display: grid; grid-template-columns: minmax(65px,auto) 1fr; gap: 4px 12px; margin: 9px 0; }
+#athena-codex .arl-inspector dt { color: var(--arl-muted); }
+#athena-codex .arl-outputs { display: grid; justify-items: start; gap: 3px; }
+#athena-codex .arl-outputs code { max-width: 100%; color: var(--arl-muted); }
