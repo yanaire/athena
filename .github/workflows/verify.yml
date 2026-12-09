@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24.22.3'
       - run: node --test tests/release-distribution.test.mjs tests/native-desktop-payload.test.mjs
@@ -102,7 +102,7 @@ jobs:
           PY
       - name: Preserve the candidate scan for review
         if: always() && hashFiles('codeql-results/*.sarif') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: candidate-codeql-${{ matrix.language }}
           path: codeql-results/*.sarif
@@ -153,7 +153,7 @@ jobs:
           persist-credentials: false
       - name: Require the native Mac architecture
         run: test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24.22.3'
           cache: npm
@@ -194,7 +194,7 @@ jobs:
         run: python3 athena-backend-handoff/athena-codex-ui/build.py --check-native
       - name: Build and verify the Mac app bundle
         run: npm run desktop:build
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
       - name: Install locked notebook QA packages
@@ -217,7 +217,7 @@ jobs:
         id: receipt
         run: node scripts/record-release-candidate.mjs
       - name: Upload the verified release candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: athena-${{ steps.receipt.outputs.version }}-mac-arm64-${{ github.sha }}
           path: release-evidence/
@@ -230,7 +230,7 @@ jobs:
 
       - name: Retain screenshots from an incomplete installed-app check
         if: failure() && hashFiles('release-evidence/*.png', 'release-evidence/*.json') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: desktop-diagnostics-mac-arm64-${{ github.sha }}
           path: |
@@ -246,7 +246,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24.22.3'
           cache: npm
@@ -260,7 +260,7 @@ jobs:
       - name: Install Chromium for isolated application tests
         working-directory: athena-backend-handoff/athena-codex-ui/qa
         run: npx --no-install playwright install --with-deps chromium
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
       - name: Install native DOM test prerequisites
@@ -291,7 +291,7 @@ jobs:
         run: npm --prefix qa run test:browser
       - name: Preserve synthetic browser verification evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: browser-chat-evidence
           path: athena-backend-handoff/athena-codex-ui/qa/browser-evidence/
@@ -321,7 +321,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24.22.3'
           cache: npm
@@ -402,7 +402,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24.22.3'
           cache: npm
@@ -443,7 +443,7 @@ jobs:
         id: receipt
         run: node scripts/record-release-candidate.mjs
       - name: Upload the verified release candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: athena-${{ steps.receipt.outputs.version }}-${{ matrix.name }}-${{ github.sha }}
           path: release-evidence/
@@ -457,7 +457,7 @@ jobs:
 
       - name: Retain diagnostics from an incomplete installed-app check
         if: failure() && hashFiles('release-evidence/*.png', 'release-evidence/*.json') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: desktop-diagnostics-${{ matrix.name }}-${{ github.sha }}
           path: |
@@ -549,7 +549,7 @@ jobs:
         run: bash scripts/ci-native-emg.sh
       - name: Upload the available synthetic study receipts and manuscript
         if: always() && env.RUN_LIVE_EMG == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: native-emg-research-${{ github.sha }}
           path: emg-acceptance/
