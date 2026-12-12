@@ -1,0 +1,85 @@
+name: Verify T3 Rust parity
+
+on:
+  push:
+    branches: [rust/t3-code-parity]
+    paths:
+      - 'native/t3-code/**'
+      - '.github/workflows/verify-t3-rust-parity.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: t3-rust-parity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Rust checks and policy host (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: native/t3-code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+      - run: cargo +1.100.1 fmt --all -- --check
+      - name: Test policy parsing, authorization, and local host restart
+        run: cargo +1.100.1 test --locked -p t3-server --lib --test policy_cli --all-features
+      - name: Test native application widgets
+        run: cargo +1.100.1 test --locked -p t3-code --bin t3-code --all-features
+
+  macos-parity:
+    name: macOS web, original client, and desktop smoke
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: native/t3-code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26.14.0'
+      - run: rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+      - name: Prepare pinned upstream source without starting its server
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          git clone --quiet --depth 1 --branch v0.1.15 https://github.com/pingdotgg/t3code.git "$RUNNER_TEMP/t3-upstream"
+          test "$(git -C "$RUNNER_TEMP/t3-upstream" rev-parse HEAD)" = 4a68c84103da3859d8b363a009216590b1b795ed
+          npm install --global pnpm@12.26.0
+          pnpm --dir "$RUNNER_TEMP/t3-upstream" install --frozen-lockfile
+      - name: Build and check actual Rust web client
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          T3_SOURCE: ${{ runner.temp }}/t3-upstream
+        run: |
+          scripts/check-contracts
+          scripts/build-web
+          node web/tests/managed-policy.mjs
+          node server/tests/voice-reader-web.mjs
+      - name: Test the pinned upstream client against an isolated Rust host
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          T3_SOURCE: ${{ runner.temp }}/t3-upstream
+          T3_TEST_WEB: '1'
+        run: |
+          cargo build --locked -p t3-server --bins
+          node server/tests/client.mjs
+      - name: Render native desktop fixture
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+        run: scripts/smoke-native
