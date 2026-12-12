@@ -1,0 +1,27 @@
+# The sole dependency on the separate Rust fork. Optional for normal builds.
+[workspace]
+resolver = "3"
+
+[package]
+name = "athena-native-host"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+athena-t3-native = { path = "..", features = ["viewers"] }
+athena-panel = { path = "../../engine", default-features = false }
+athena-storage = { path = "../../../crates/athena-storage" }
+t3-server = { path = "../../../target/athena-t3/native/t3-code/server" }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+[dev-dependencies]
+uuid = { version = "1", features = ["v4"] }
+egui = "0.33"
+

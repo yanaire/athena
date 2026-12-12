@@ -82,6 +82,34 @@ impl Bracket {
     }
 }
 
+/// Parse and validate the same geometry before a host asks for approval and at dispatch.
+pub fn validate_input(tool: &str, arguments: &Value) -> Result<Model, EngineError> {
+    if !matches!(tool, MODEL | BRACKET) {
+        return Err(EngineError::new(
+            "invalid_cad_model",
+            "Unknown CAD operation.",
+        ));
+    }
+    let model = if tool == BRACKET {
+        let bracket: Bracket = serde_json::from_value(arguments.clone()).map_err(|_| {
+            EngineError::new(
+                "invalid_cad_model",
+                "Provide the L-bracket dimensions in millimetres.",
+            )
+        })?;
+        bracket.model()?
+    } else {
+        serde_json::from_value(arguments.clone()).map_err(|_| {
+            EngineError::new(
+                "invalid_cad_model",
+                "Provide stock boxes and circular through-holes in millimetres.",
+            )
+        })?
+    };
+    freecad::validate_model(&model)?;
+    Ok(model)
+}
+
 impl Tool for FreeCad {
     fn definition(&self) -> ToolDefinition {
         if self.bracket {
@@ -131,24 +159,8 @@ impl Tool for FreeCad {
             scope
                 .store
                 .require_writable_session(scope.project, scope.session)?;
-            let (name, model) = if self.bracket {
-                let bracket: Bracket = serde_json::from_value(arguments.clone()).map_err(|_| {
-                    EngineError::new(
-                        "invalid_cad_model",
-                        "Provide the L-bracket dimensions in millimetres.",
-                    )
-                })?;
-                (BRACKET, bracket.model()?)
-            } else {
-                let model = serde_json::from_value(arguments.clone()).map_err(|_| {
-                    EngineError::new(
-                        "invalid_cad_model",
-                        "Provide stock boxes and circular through-holes in millimetres.",
-                    )
-                })?;
-                (MODEL, model)
-            };
-            freecad::validate_model(&model)?;
+            let name = if self.bracket { BRACKET } else { MODEL };
+            let model = validate_input(name, arguments)?;
             let policy = freecad::process_policy(std::env::consts::OS);
             freecad::require_installation()?;
             scope.approve(

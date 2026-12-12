@@ -1022,7 +1022,7 @@ fn verify_signal(input: SignalInput, e: &Evidence) -> Result<Value, EngineError>
     )
 }
 
-fn verify_box(input: CadInput, bytes: &[u8]) -> Result<Value, EngineError> {
+pub fn verify_box(input: CadInput, bytes: &[u8]) -> Result<Value, EngineError> {
     let dims = input.millimeters()?;
     let m = super::stl_verify::verify(bytes, 12).map_err(rejected)?;
     check(

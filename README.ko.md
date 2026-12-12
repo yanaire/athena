@@ -20,6 +20,8 @@
 
 **Athena v0.6.0 — Developer Preview**는 Node.js 사이드카 없이 단일 **Native Rust Engine**(Tauri 데스크톱, `#![forbid(unsafe_code)]`, 엄격한 CSP `default-src 'none'`)으로 동작합니다. 프로젝트 폴더, 대화 기록, 문헌 근거, 재현 가능한 `.athena` 연구 번들이 모두 내 컴퓨터에 안전하게 저장됩니다.
 
+**[아테나 내장 T3 채팅](athena-t3/README.md)**은 저장소 루트에서 `npm run athena:t3`로 실행합니다. 채팅에 연구 주제를 적으면 현재 모델이 문헌 검토와 실험을 진행하고, 논문·CAD 모델·실험 차트를 우측 결과물 탭에 저장합니다. Rust 데스크톱은 [별도 빌드와 프로젝트 이전 안내](athena-t3/native/README.md)를 참고하세요.
+
 ## Athena 작동 방식
 
 1. **실제 로컬 프로젝트 폴더로 연구 정리.** `~/Documents/AthenaProjects/<project>` 또는 직접 고른 로컬 폴더에 프로젝트를 생성합니다. 모든 대화는 `chats/<session>/{chat.md, chat.json, artifacts/*}`로 자동 동기화되며, 휴지통 기반 안전 삭제와 백그라운드 대화 제목 자동 요약을 지원합니다.

@@ -5,6 +5,11 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": {
+    "athena:t3": "node athena-t3/run.mjs start",
+    "athena:t3:build": "node athena-t3/run.mjs build",
+    "athena:t3:test": "node athena-t3/run.mjs test",
+    "athena:t3:rust-test": "node athena-t3/run.mjs rust-test",
+    "athena:t3:native-test": "node athena-t3/run.mjs native-test",
     "windows:prepare": "node scripts/prepare-windows-storage.mjs",
     "check": "tsc --noEmit",
     "pretest": "node scripts/prepare-windows-storage.mjs",

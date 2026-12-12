@@ -395,7 +395,33 @@ fn citation_url(ids: &BTreeSet<String>, paper: &Paper) -> Option<String> {
     })
 }
 
-fn body_excerpt(xml: &[u8], expected: &str) -> Option<String> {
+/// Read a project-local open article without another network request. Check the
+/// stored edition and provider accession before exposing the text to a reader.
+pub fn open_article_body(
+    store: &DesktopStore,
+    project: &str,
+    record: &EvidenceRecord,
+) -> Result<Option<String>> {
+    if record.coverage != Coverage::OpenFullText {
+        return Ok(None);
+    }
+    let changed = || invalid("The open article no longer matches its source record.");
+    let article = record.full_text.as_ref().ok_or_else(changed)?;
+    let source = record.text_source.as_ref().ok_or_else(changed)?;
+    let paper = live::paper_details(store, project, source)?;
+    let expected = paper.raw["pmcid"]
+        .as_str()
+        .and_then(pmcid)
+        .ok_or_else(changed)?;
+    let (receipt, xml) = store.publication(project, &article.name, article.version)?;
+    if paper.raw["isOpenAccess"] != "Y" || receipt != *article {
+        return Err(changed());
+    }
+    let body = article_text(&xml, &expected).ok_or_else(changed)?;
+    Ok(Some(body))
+}
+
+fn article_text(xml: &[u8], expected: &str) -> Option<String> {
     let mut reader = Reader::from_str(std::str::from_utf8(xml).ok()?);
     let mut depth = 0usize;
     let mut article = None;
@@ -432,7 +458,7 @@ fn body_excerpt(xml: &[u8], expected: &str) -> Option<String> {
                             accession.clear();
                         }
                     }
-                    "p" | "title" if body.is_some() => body_text.push(' '),
+                    "p" | "title" if body.is_some() => body_text.push_str("\n\n"),
                     _ => (),
                 }
             }
@@ -478,8 +504,15 @@ fn body_excerpt(xml: &[u8], expected: &str) -> Option<String> {
             _ => (),
         }
     }
-    let body_text = compact(&body_text, MAX_XML_BYTES);
-    if !identified || body_text.is_empty() {
+    if !identified || body_text.trim().is_empty() {
+        return None;
+    }
+    Some(body_text)
+}
+
+fn body_excerpt(xml: &[u8], expected: &str) -> Option<String> {
+    let body_text = compact(&article_text(xml, expected)?, MAX_XML_BYTES);
+    if body_text.is_empty() {
         return None;
     }
     if body_text.len() <= 1100 {

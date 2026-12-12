@@ -131,6 +131,15 @@ impl Plugin {
             })
     }
 
+    /// Let an interactive host bind its registration prompt to the exact local
+    /// candidate. Managed runtimes must be selected separately by the host.
+    pub fn system_candidate(&self) -> Option<std::path::PathBuf> {
+        match self.adapter {
+            Adapter::Local(program) => program.system_executable(),
+            Adapter::Python(_) => None,
+        }
+    }
+
     pub fn supported(&self) -> bool {
         if !self
             .manifest

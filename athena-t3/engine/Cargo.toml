@@ -1,0 +1,34 @@
+[workspace]
+
+[package]
+name = "athena-panel"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["node"]
+node = ["dep:napi", "dep:napi-derive", "dep:napi-build"]
+
+[dependencies]
+athena-core = { path = "../../crates/athena-core" }
+athena-research = { path = "../../crates/athena-research" }
+athena-runtime = { path = "../../crates/athena-runtime" }
+athena-storage = { path = "../../crates/athena-storage" }
+athena-tooling = { path = "../../crates/athena-tooling" }
+tempfile = "3"
+base64 = "0.22"
+napi = { optional = true, version = "3", default-features = false, features = ["napi8", "tokio_rt"] }
+napi-derive = { version = "3", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["sync", "time", "rt-multi-thread", "macros"] }
+uuid = { version = "1", features = ["v4"] }
+
+[build-dependencies]
+napi-build = { version = "2", optional = true }

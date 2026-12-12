@@ -20,6 +20,8 @@
 
 **Athena v0.6.0 — Developer Preview** runs on a single **Native Rust Engine** (Tauri desktop, `#![forbid(unsafe_code)]`, strict CSP `default-src 'none'`, zero Node.js sidecar). Your projects, conversations, literature evidence, and reproducible `.athena` research bundles live on your own machine.
 
+Run `npm run athena:t3` from the repository root to try [Athena in T3 chat](athena-t3/README.md). Describe a research topic in the normal composer. The active chat model coordinates literature review and experiments, with papers, CAD models and charts in the Outputs tab. The [native T3 guide](athena-t3/native/README.md) covers the separate Rust build, testing and project migration.
+
 ## How Athena Works
 
 1. **Organize real local project folders.** Create a project backed by `~/Documents/AthenaProjects/<project>` (or pick any local directory). Every conversation automatically syncs to `chats/<session>/{chat.md, chat.json, artifacts/*}`, with Trash-safe deletion and automatic background title summarization.

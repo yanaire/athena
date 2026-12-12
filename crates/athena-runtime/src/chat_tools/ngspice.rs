@@ -42,7 +42,7 @@ pub fn definition() -> ToolDefinition {
     }
 }
 
-fn parameters(arguments: &Value) -> Result<RcAnalysisInput, EngineError> {
+pub fn parameters(arguments: &Value) -> Result<RcAnalysisInput, EngineError> {
     let invalid = || {
         EngineError::new(
             "invalid_rc_parameters",
