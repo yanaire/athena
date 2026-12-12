@@ -1,5 +1,5 @@
-//! v0.1.15 runtimeLayer.test.ts: preserve unclaimed prompts until explicitly
-//! resumed. Real local dispatch, startup recovery, claims and callbacks; no
+//! v0.1.15 runtimeLayer.test.ts: prompt recovery and local project moves.
+//! Real local dispatch, startup recovery, claims and callbacks; no
 //! listener, account, provider executable or schedule service.
 use super::*;
 use crate::{Options, Workspace, auth, server};
@@ -325,5 +325,144 @@ async fn restart_between_claims_keeps_manual_order_and_edits() -> Result<()> {
     assert_eq!(done["messages"][4]["text"], "echo:C (edited)");
     assert_eq!(done["messages"][5]["text"], "echo:B");
     assert!(ui.0.pending()?.is_empty());
+    Ok(())
+}
+
+// v0.1.15 ThreadWorkspaceService.moveWorkspace and docs/user/thread-sidebar.md.
+// Both folders are inside the fixture's already selected local workspace.
+fn project_target(ui: &Workspace, thread: &str) -> Result<(Value, PathBuf)> {
+    let destination = ui.0.roots.project.join("destination");
+    std::fs::create_dir(&destination)?;
+    let project =
+        ui.0.database
+            .ensure_project(&destination, Some("Destination"))?;
+    let request =
+        json!({"threadId":thread,"target":{"type":"project","projectId":project["projectId"]}});
+    Ok((request, destination))
+}
+
+#[tokio::test]
+async fn project_move_keeps_the_conversation_and_account_after_restart() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let ui = open(root.path())?;
+    let thread = required(&ui.initial(), "bootstrapThreadId")?.to_owned();
+    let source = ui.0.roots.project.clone();
+    let (target, destination) = project_target(&ui, &thread)?;
+    let project = target["target"]["projectId"].clone();
+    let account = json!({"driver":"codex","displayName":"Same label"});
+    ui.call(
+        "server.updateSettings",
+        json!({"patch":{"providerInstances":{
+            "team_a":account,"team_b":account
+        }}}),
+    )
+    .await?;
+    let updated = ui
+        .call(
+            "projects.mutate",
+            json!({"type":"project.update","commandId":id(),"projectId":project,
+                "defaultModelSelection":{"instanceId":"team_b","model":"same"}}),
+        )
+        .await?;
+    assert_eq!(updated["defaultModelSelection"]["instanceId"], "team_b");
+    let selected =
+        json!({"instanceId":"team_a","model":"same","options":{"reasoningEffort":"high"}});
+    let file = source.join("note.txt");
+    std::fs::write(&file, b"original file")?;
+    let attachment = ui.attach_file(file.clone()).await?;
+    let mut first = send(&thread, "First", "start_immediately");
+    first["modelSelection"] = selected.clone();
+    first["attachments"] = json!([attachment]);
+    dispatch(&ui, first).await?;
+    let sent = projection(&ui, &thread).await?;
+    let run = required(&sent["runs"][0], "id")?;
+    let turn = ui.0.claim(&thread, run)?.context("claim")?;
+    assert_eq!(turn.cwd, source);
+    turn.bind("fixture-session").await?;
+    assert!(
+        ui.call("threads.moveWorkspace", target.clone())
+            .await
+            .is_err()
+    );
+    turn.assistant(&id(), "Original response".into(), false)
+        .await?;
+    ui.0.finish_turn(&thread, run, "completed", None)?;
+    drop(turn);
+    let before = projection(&ui, &thread).await?;
+    assert!(before["thread"]["activeProviderThreadId"].is_string());
+    assert_eq!(before["messages"][0]["attachments"], json!([attachment]));
+    // Native window_state keeps unsent drafts by thread ID, not in provider history.
+    let draft = json!({"drafts":{(thread.clone()):{"text":"not sent","attachments":[attachment]}}});
+    ui.save_window_state(draft.clone())?;
+    let moved = ui.call("threads.moveWorkspace", target).await?;
+    assert_eq!(moved, json!({"projectId":project,"cwd":destination}));
+    let ui = restart(root.path(), ui).await?;
+    let after = projection(&ui, &thread).await?;
+    assert_eq!(after["thread"]["id"], thread);
+    assert_eq!(after["thread"]["projectId"], project);
+    assert_eq!(after["thread"]["providerInstanceId"], "team_a");
+    assert_eq!(after["thread"]["modelSelection"], selected);
+    assert!(after["thread"]["worktreePath"].is_null());
+    assert!(after["thread"]["activeProviderThreadId"].is_null());
+    for key in ["messages", "turnItems", "visibleTurnItems", "runs"] {
+        assert_eq!(after[key], before[key]);
+    }
+    assert_eq!(ui.window_state()?, draft);
+    let (bytes, metadata) = ui.0.attachment(required(&attachment, "id")?)?;
+    assert_eq!(metadata, attachment);
+    assert_eq!(std::fs::read(bytes)?, b"original file");
+    assert_eq!(std::fs::read(file)?, b"original file");
+    assert!(!destination.join("note.txt").exists());
+    dispatch(&ui, send(&thread, "Next", "start_immediately")).await?;
+    let sent = projection(&ui, &thread).await?;
+    let run = required(&sent["runs"][1], "id")?;
+    let turn = ui.0.claim(&thread, run)?.context("claim")?;
+    assert_eq!(turn.cwd, destination);
+    assert_eq!(turn.provider, "team_a");
+    assert_eq!(turn.selection, selected);
+    assert!(turn.session.is_none());
+    let history = turn.handoff()?.context("history")?;
+    assert!(history.contains("First") && history.contains("Original response"));
+    assert!(!history.contains("note.txt"));
+    assert!(!history.contains("not sent"));
+    ui.0.finish_turn(&thread, run, "completed", None)?;
+    let previous = &before["thread"]["projectId"];
+    let back = ui
+        .call(
+            "threads.moveWorkspace",
+            json!({"threadId":thread,"target":{"type":"project","projectId":previous}}),
+        )
+        .await?;
+    assert_eq!(back, json!({"projectId":previous,"cwd":source}));
+    assert_eq!(ui.window_state()?, draft);
+    Ok(())
+}
+
+#[tokio::test]
+async fn project_move_refuses_archived_threads_until_restored() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let ui = open(root.path())?;
+    let thread = required(&ui.initial(), "bootstrapThreadId")?.to_owned();
+    let (target, destination) = project_target(&ui, &thread)?;
+    let command = |kind: &str| json!({"type":kind,"threadId":thread,"commandId":id()});
+    dispatch(&ui, send(&thread, "Earlier", "start_immediately")).await?;
+    let queued = projection(&ui, &thread).await?;
+    echo_next(&ui, &thread, required(&queued["runs"][0], "id")?).await?;
+    dispatch(&ui, command("thread.archive")).await?;
+    let ui = restart(root.path(), ui).await?;
+    let archived = projection(&ui, &thread).await?;
+    assert!(archived["thread"]["archivedAt"].is_string());
+    let revision = *ui.revisions().borrow();
+    let result = ui.call("threads.moveWorkspace", target.clone()).await;
+    assert_eq!(result.unwrap_err().to_string(), "Thread is unavailable.");
+    assert_eq!(projection(&ui, &thread).await?, archived);
+    assert_eq!(*ui.revisions().borrow(), revision);
+    dispatch(&ui, command("thread.unarchive")).await?;
+    let moved = ui.call("threads.moveWorkspace", target).await?;
+    assert_eq!(moved["cwd"], json!(destination));
+    assert_eq!(
+        projection(&ui, &thread).await?["messages"],
+        archived["messages"]
+    );
     Ok(())
 }

@@ -1287,6 +1287,38 @@ button.selected:hover {
   max-height: 145px;
   padding: 8px 10px;
 }
+.queue:has(.queue-preview) {
+  max-height: min(40vh, 340px);
+}
+.queue button.queue-read {
+  flex: 1;
+  text-align: left;
+  padding: 4px;
+  color: var(--link);
+  background: transparent;
+  border: none;
+}
+.queue-preview {
+  margin: 5px 0;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--sub);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.queue-preview p,
+.queue-preview ul {
+  margin: 0 0 6px;
+  white-space: pre-wrap;
+}
+.queue-preview ul {
+  color: var(--muted);
+  padding-left: 16px;
+}
+.queue-preview textarea {
+  width: 100%;
+  min-height: 4em;
+}
 .queue-status {
   padding: 2px 6px 5px;
   font-size: 12px;

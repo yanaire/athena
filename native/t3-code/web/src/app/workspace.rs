@@ -7,6 +7,7 @@ mod files;
 mod home;
 mod picker;
 mod prompt;
+mod queue;
 mod stash;
 mod tools;
 pub(super) fn init_theme() {

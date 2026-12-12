@@ -12,6 +12,7 @@ pub mod model_preferences;
 pub mod prompt_history;
 #[path = "../../common/prompt_stash.rs"]
 pub mod prompt_stash;
+pub mod queue_detail;
 pub mod queue_resume;
 #[path = "../../common/send_shortcut.rs"]
 pub mod shortcut;

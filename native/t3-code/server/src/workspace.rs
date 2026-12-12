@@ -280,6 +280,10 @@ impl Host {
         }
         self.database.transaction(|db,_|{
             let mut p=Projection::load(db,thread)?;
+            // Another window may have archived the thread since the initial read.
+            if kind == "project" {
+                ensure!(p.0["thread"]["archivedAt"].is_null(), "Thread is unavailable.");
+            }
             ensure!(p.0["thread"]["projectId"]==source&&p.0["thread"]["worktreePath"]==before["worktreePath"],"Workspace changed in another window");
             let mut ids=vec![thread.to_owned()];
             let mut project=db::project(db,&destination)?;

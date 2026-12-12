@@ -41,6 +41,7 @@ pub(super) struct Chat {
     stash: stash::Drawer,
     waiting: bool,
     resume_refresh: Option<(i64, Timeout)>,
+    queued: queue::Reader,
     dictating: bool,
     viewport: NodeRef,
     follow: bool,
@@ -63,6 +64,7 @@ pub(super) enum Action {
     Upload(Vec<web_sys::File>),
     Uploaded(Result<Vec<Value>, String>),
     Command(Value),
+    Queue(queue::Command),
     ResumeQueue,
     Resumed(Reply),
     ResumeRefreshTimeout(i64),
@@ -129,6 +131,7 @@ impl Chat {
             || self.stash.open
             || self.draft.picker.open()
             || answer::pending(projection).is_some()
+            || self.queued.editing()
             || !queue_resume::available(projection, &p.thread)
         {
             prompt::Resume::Hidden
@@ -144,6 +147,7 @@ impl Chat {
         if !props.session.operate() || props.thread.is_empty() || self.waiting {
             return;
         }
+        self.queued.clear();
         self.draft.picker.cancel();
         self.waiting = true;
         let api = props.session.bus.clone();
@@ -319,6 +323,7 @@ impl Component for Chat {
             stash: stash::Drawer::new(ctx),
             waiting: false,
             resume_refresh: None,
+            queued: queue::Reader::default(),
             dictating: false,
             viewport: NodeRef::default(),
             follow: true,
@@ -334,6 +339,9 @@ impl Component for Chat {
         }
     }
     fn changed(&mut self, ctx: &Context<Self>, old: &Props) -> bool {
+        if old.session.bus != ctx.props().session.bus {
+            self.queued.clear();
+        }
         if old.config != ctx.props().config {
             crate::model_preferences::reconcile(
                 &ctx.props().config,
@@ -344,6 +352,7 @@ impl Component for Chat {
                 .picker
                 .reconcile(&ctx.props().config, &self.draft.runtime);
         }
+        self.queued.retain(ctx.props(), &self.timeline);
         self.sync_suggestions(ctx);
         true
     }
@@ -378,6 +387,7 @@ impl Component for Chat {
                 }
                 self.draft.plan = thread["interactionMode"] == "plan";
                 self.timeline.snapshot(&snapshot);
+                self.queued.retain(props, &self.timeline);
                 if self
                     .resume_refresh
                     .as_ref()
@@ -463,7 +473,10 @@ impl Component for Chat {
                         .dismiss(&props.thread, &hint.run),
                 }
             }
-            Action::Event(Err(msg)) => props.error.emit(msg),
+            Action::Event(Err(msg)) => {
+                self.queued.clear();
+                props.error.emit(msg);
+            }
             Action::Dictating(value) => {
                 self.stash.cancel();
                 self.draft.picker.cancel();
@@ -517,6 +530,7 @@ impl Component for Chat {
                     return false;
                 }
                 self.waiting = true;
+                self.queued.clear();
                 self.pending_recall = None;
                 self.recall.reset();
                 self.stash.cancel();
@@ -542,12 +556,23 @@ impl Component for Chat {
                     Err(msg) => props.error.emit(msg),
                 }
             }
+            Action::Queue(command) => {
+                if (self.waiting || self.resume_refresh.is_some())
+                    && !matches!(command, queue::Command::Close | queue::Command::Loaded(..))
+                {
+                    return false;
+                }
+                if let Some(edit) = self.queued.update(ctx, &self.timeline, command) {
+                    self.act(ctx, edit);
+                }
+            }
             Action::ResumeQueue => {
                 // Only a fresh activation of the explicit button may release
                 // the whole queue. Empty composer submits never enter here.
                 if self.resume_control(props) != prompt::Resume::Ready {
                     return false;
                 }
+                self.queued.clear();
                 self.waiting = true;
                 let api = props.session.bus.clone();
                 let thread = props.thread.clone();
@@ -670,6 +695,7 @@ impl Component for Chat {
         true
     }
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
+        self.queued.rendered();
         self.stash.rendered();
         self.draft.picker.rendered(&self.stash.field);
         if let Some(v) = self.viewport.cast::<HtmlElement>() {
@@ -726,7 +752,7 @@ impl Component for Chat {
                             <answer::RequestCard key={s(item,"id").to_owned()} item={item.clone()} thread={props.thread.clone()}
                               waiting={self.waiting} action={link.callback(|v|v)}/>
                         }else{
-                            {prompt::queue(p,ctx.link(),self.waiting||self.resume_refresh.is_some())}
+                            {prompt::queue(ctx,&self.timeline,&self.queued,self.waiting||self.resume_refresh.is_some())}
                             {self.stash.view(ctx,self.waiting||self.dictating||self.draft.uploading)}
                             {self.draft.picker.view(ctx,&self.draft.selection)}
                             {self.draft.view(ctx,p,prompt::Controls{

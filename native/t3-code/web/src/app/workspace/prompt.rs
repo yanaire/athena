@@ -4,7 +4,6 @@ use crate::prompt_history::Direction;
 use crate::suggestion::Decision;
 use chat::{Action, Chat, Hint, Props};
 use web_sys::{File, FileList};
-use yew::html::Scope;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Resume {
@@ -526,7 +525,14 @@ fn running(projection: &Value) -> Option<&Value> {
         .iter()
         .find(|r| r["completedAt"].is_null() && r["status"] != "queued" && r["queueHeld"] != true)
 }
-pub(super) fn queue(p: &Value, link: &Scope<Chat>, waiting: bool) -> Html {
+pub(super) fn queue(
+    ctx: &Context<Chat>,
+    timeline: &Timeline,
+    reader: &queue::Reader,
+    waiting: bool,
+) -> Html {
+    let p = &timeline.current;
+    let link = ctx.link();
     let queue = rows(p, "runs")
         .iter()
         .filter(|r| queue_resume::queued(r))
@@ -535,6 +541,7 @@ pub(super) fn queue(p: &Value, link: &Scope<Chat>, waiting: bool) -> Html {
         return Html::default();
     }
     let held = queue.iter().filter(|r| r["queueHeld"] == true).count();
+    let blocked = waiting || reader.editing();
     html! {<div class="queue">
         if held>0 {
             <div class="queue-status" role="status">{format!("대기열 {}개 · {}개 보류 중",queue.len(),held)}</div>
@@ -544,21 +551,27 @@ pub(super) fn queue(p: &Value, link: &Scope<Chat>, waiting: bool) -> Html {
             let run=r["id"].clone();
             let act=|label:&'static str,kind:&'static str|{
                 let data=json!({"type":kind,"runId":run});
-                html!{<button class="subtle" disabled={waiting} onclick={link.callback(move|_|Action::Command(data.clone()))}>{label}</button>}
+                html!{<button class="subtle" disabled={blocked} onclick={link.callback(move|_|Action::Command(data.clone()))}>{label}</button>}
             };
             let text=s(msg,"text").to_owned();
             let copy=text.clone();let edit_id=run.clone();
-            html!{<div class="bar">
+            html!{<><div class="bar">
                 <span class={classes!("tag",(r["queueHeld"]==true).then_some("pending"))}>{if r["queueHeld"]==true{"보류"}else{"대기"}}</span>
-                <span class="cut">{text}</span>
-                if msg["context"]["guest"].is_null(){
-                    <button class="subtle" disabled={waiting} onclick={link.batch_callback(move|_|{
+                if msg.is_null(){
+                    {reader.missing(ctx,timeline,r,blocked)}
+                }else{
+                    <span class="cut">{text}</span>
+                }
+                if msg.is_object() && msg["context"]["guest"].is_null(){
+                    <button class="subtle" disabled={blocked} onclick={link.batch_callback(move|_|{
                         window().prompt_with_message_and_default("대기 메시지 수정",&copy).ok().flatten().map(|value|
                             Action::Command(json!({"type":"queued-run.edit","runId":edit_id,"text":value})))
                     })}>{"수정"}</button>
                 }
                 {act("시작","queued-run.start")} {act("취소","queued-run.cancel")}
-            </div>}
+            </div>
+            {reader.preview(ctx,r,waiting)}
+            </>}
         })}
     </div>}
 }

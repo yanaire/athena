@@ -6,6 +6,7 @@ import { testChatLayout } from "./chat-layout.mjs";
 import { testFavorites } from "./model-favorites.mjs";
 import { testPreferences } from "./model-preferences.mjs";
 import { testPicker } from "./model-picker.mjs";
+import { testQueueDetail } from "./queue-detail.mjs";
 import { testQueueResume } from "./queue-resume.mjs";
 import { testStash } from "./stash.mjs";
 import { testSidebarSearch } from "./sidebar-search.mjs";
@@ -55,7 +56,7 @@ const writes = [];
 const saves = [];
 const grants = [];
 const proposals = [];
-const queue = { runs: [], messages: [], runtimeRequests: [] };
+const queue = { runs: [], messages: [], runtimeRequests: [], method: "browser-session-cookie" };
 
 // Keyboard layouts vary. In particular, macOS/WebKit may clear isComposing
 // before the confirming Enter but still mark it as an IME key (229).
@@ -94,7 +95,7 @@ try {
     if (["/", "/guest"].includes(url.pathname) || url.pathname.startsWith("/thread/"))
       return route.fulfill({ path: join(web, "index.html"), contentType: "text/html" });
     if (url.pathname === "/api/auth/session" || url.pathname === "/api/guest/session")
-      return route.fulfill({ json: { authenticated: true, sessionId: "owner", permissions } });
+      return route.fulfill({ json: { authenticated: true, sessionId: "owner", permissions, sessionMethod: queue.method } });
     if (url.pathname === "/api/auth/websocket-ticket/rpc")
       return route.fulfill({ json: { ticket: "offline" } });
     if (url.pathname === "/api/orchestration/threads/thread/history") {
@@ -128,9 +129,10 @@ try {
       const resume = tag === "orchestration.dispatchCommand" && payload.type === "queue.resume";
       if (tag === "orchestration.dispatchCommand" && payload.type?.startsWith("queued-run."))
         events.emit("queue-item", payload);
-      if (tag === "server.updateSettings" || resume) {
+      const detail = tag === "orchestration.getThreadProjection";
+      if (tag === "server.updateSettings" || resume || detail) {
         const finish = (exit) => ws.send(JSON.stringify({ _tag: "Exit", requestId, exit }));
-        return events.emit(resume ? "queue-resume" : "favorite", {
+        return events.emit(detail ? "queue-detail" : resume ? "queue-resume" : "favorite", {
           payload,
           ok: (value) => finish({ _tag: "Success", value }),
           fail: () => finish({ _tag: "Failure", cause: [{error:{message:"rejected"}}] }),
@@ -275,6 +277,14 @@ try {
   await testQueueResume({
     page, origin, composer, thread, queue, streams, events, next, key, requests, messages, permissions,
     sequence: () => sequence,
+  });
+  await testQueueDetail({
+    page, composer, thread, queue, streams, next, requests, messages, permissions, config, pages, grants,
+    show: async (rows) => {
+      visible = rows ?? savedVisible;
+      historyCursor = rows ? "earlier-queue" : null;
+      await streams.detail();
+    },
   });
   const before = [...messages];
   const waitHint = (text) => page.waitForFunction(
