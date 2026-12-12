@@ -89,7 +89,24 @@ jobs:
           cargo build --locked -p t3-server --bins
           node server/tests/client.mjs
       - name: Render native desktop fixture
+        id: native_smoke
         if: ${{ !cancelled() }}
         env:
           RUSTUP_TOOLCHAIN: '1.100.1'
         run: scripts/smoke-native
+      - name: Collect synthetic native screenshots
+        if: ${{ !cancelled() && steps.native_smoke.outcome == 'success' }}
+        run: |
+          set -- target/desktop-smoke.*/out/chat.png
+          test "$#" -eq 1 && test -s "$1"
+          src=$(dirname "$1")
+          mkdir -p target/parity-artifact
+          cp "$src/chat.png" "$src/settings.png" "$src/inline_html.png" target/parity-artifact/
+      - name: Upload synthetic Rust native screenshots
+        if: ${{ !cancelled() && steps.native_smoke.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rust-native-fixture-macos
+          path: native/t3-code/target/parity-artifact/*.png
+          if-no-files-found: error
+          retention-days: 14

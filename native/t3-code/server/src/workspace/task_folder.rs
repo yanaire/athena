@@ -38,7 +38,7 @@ fn checkout(source: &Path, dest: &Path, branch: &str, base: &str, primary: bool)
         parent.canonicalize()? == parent && !dest.is_symlink(),
         "Worktree destination contains a symbolic link"
     );
-    let path = key(dest)?;
+    let path = crate::git::local_path_arg(dest)?;
     if let Err(error) = repo.run(&["worktree", "add", "-b", branch, "--", path, &commit]) {
         return Err(error.context(format!("Cannot check out {branch} in {}", source.display())));
     }
@@ -46,7 +46,7 @@ fn checkout(source: &Path, dest: &Path, branch: &str, base: &str, primary: bool)
 }
 
 fn unlink_checkout(source: &Path, dest: &Path, branch: &str, oid: &str) {
-    if let Some(path) = dest.to_str() {
+    if let Ok(path) = crate::git::local_path_arg(dest) {
         let repo = Repo::new(source);
         let removed = repo.run(&["worktree", "remove", "--", path]);
         if removed.is_ok() {

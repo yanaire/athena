@@ -91,4 +91,5 @@ nix = { version = "0.28", features = ["signal", "process", "user"] }
 plist = "1.8"
 
 [target.'cfg(windows)'.dependencies]
+dunce = "1.0.5"
 winreg = "0.56"

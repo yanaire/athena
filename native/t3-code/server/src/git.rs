@@ -23,6 +23,26 @@ pub(crate) struct Repo<'a> {
     pub index: Option<&'a Path>,
 }
 
+/// Format validated local paths for Git, without changing the Rust path used
+/// for containment and identity. Git for Windows rejects its slash-normalized
+/// form of the extended-length prefix when opening files or linked worktrees.
+pub(crate) fn local_path_arg(path: &Path) -> Result<&str> {
+    #[cfg(windows)]
+    let path = dunce::simplified(path);
+    path.to_str().context("Expected a UTF-8 Git path")
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn git_local_paths_simplify_only_equivalent_windows_paths() {
+    assert_eq!(
+        local_path_arg(Path::new(r"\\?\C:\Users\Runner\new Worktree")).unwrap(),
+        r"C:\Users\Runner\new Worktree"
+    );
+    let special = r"\\?\C:\Users\end-with-space ";
+    assert_eq!(local_path_arg(Path::new(special)).unwrap(), special);
+}
+
 impl<'a> Repo<'a> {
     pub fn new(cwd: &'a Path) -> Self {
         Self { cwd, index: None }

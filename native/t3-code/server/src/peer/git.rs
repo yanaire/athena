@@ -2,7 +2,7 @@
 //! working tree become separate commits on the same tip, in a temporary
 //! bundle. The destination restores both in a new managed worktree.
 use super::*;
-use crate::git::Repo;
+use crate::git::{Repo, local_path_arg};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -181,7 +181,7 @@ fn package(root: &Path, id: &str) -> Result<Package> {
         &[
             "bundle",
             "create",
-            text(&bundle)?,
+            local_path_arg(&bundle)?,
             &snap_ref,
             &index_ref,
             "--not",
@@ -261,7 +261,7 @@ impl Drop for Landing {
     fn drop(&mut self) {
         if !self.keep {
             let repo = Repo::new(&self.root);
-            if let Ok(path) = text(&self.path)
+            if let Ok(path) = local_path_arg(&self.path)
                 && run(&repo, &["worktree", "remove", "--force", "--", path]).is_ok()
             {
                 let _ = run(
@@ -307,7 +307,7 @@ pub(super) fn unpack(
         md.is_file() && md.len() <= LIMIT,
         "Missing or oversized Git bundle"
     );
-    let bundle = text(file)?;
+    let bundle = local_path_arg(file)?;
     let heads = run(&repo, &["bundle", "list-heads", bundle])?;
     let head = |name: &str| {
         heads
@@ -389,7 +389,7 @@ pub(super) fn unpack(
             "-b",
             &branch,
             "--",
-            text(&path)?,
+            local_path_arg(&path)?,
             tip,
         ],
     )?;
