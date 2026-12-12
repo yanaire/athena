@@ -1,0 +1,105 @@
+//! The native client uses the workspace library directly. No browser, IPC
+//! bridge, localhost server, Node package or compiled web asset is needed.
+#![forbid(unsafe_code)]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod chat;
+mod commands;
+mod forge;
+mod inbox;
+mod jobs;
+mod mark;
+mod markdown;
+mod panels;
+mod settings;
+#[cfg(feature = "smoke")]
+mod smoke;
+mod theme;
+mod voice;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use std::{env, path::PathBuf, sync::Arc};
+use t3_server::{NativeHost, Options};
+
+#[derive(Parser)]
+#[command(version, about = "Unofficial Rust client based on T3 Code")]
+struct Args {
+    project: Option<PathBuf>,
+    #[arg(long)]
+    base_dir: Option<PathBuf>,
+    #[arg(long)]
+    allow_root: Vec<PathBuf>,
+    #[arg(long)]
+    import_t3: Option<PathBuf>,
+    #[cfg(feature = "smoke")]
+    #[arg(long)]
+    smoke: Option<PathBuf>,
+}
+
+fn main() -> Result<()> {
+    if t3_server::device_command_selected() {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(t3_server::run_device_command());
+    }
+    if t3_server::bridge::selected() {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(t3_server::bridge::run());
+    }
+    let args = Args::parse();
+    #[cfg(feature = "smoke")]
+    if args.smoke.is_some() && (args.project.is_none() || args.base_dir.is_none()) {
+        anyhow::bail!("Select an isolated test folder and profile");
+    }
+    let state = args
+        .base_dir
+        .or_else(|| env::home_dir().map(|p| p.join(".t3-rust")))
+        .context("Use --base-dir to select a profile")?;
+    t3_server::launch_selected_release(&state)?;
+    let update_profile = state.clone();
+    let project = if let Some(p) = args.project {
+        p
+    } else {
+        NativeHost::default_project(&state)?
+    };
+    let mut opts = Options::new(project, state);
+    opts.roots = args.allow_root;
+    opts.import_t3 = args.import_t3;
+    let runtime = tokio::runtime::Runtime::new()?;
+    let service = runtime.block_on(NativeHost::start(opts))?;
+    let workspace = service.workspace();
+    let handle = runtime.handle().clone();
+    let icon = mark::icon(192);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1360., 880.])
+            .with_min_inner_size([840., 560.])
+            .with_icon(Arc::new(icon))
+            .with_app_id("local.t3code.rust"),
+        centered: true,
+        persist_window: false,
+        ..Default::default()
+    };
+    let result = eframe::run_native(
+        "Code · Rust  |  비공식 T3 Code 포크",
+        options,
+        Box::new(move |cc| {
+            let app = app::App::new(&cc.egui_ctx, workspace, handle);
+            #[cfg(feature = "smoke")]
+            let app = app.with_smoke(args.smoke);
+            Ok(Box::new(app))
+        }),
+    );
+    let restart = service.workspace().restart_ready();
+    runtime.block_on(service.stop())?;
+    drop(runtime);
+    if restart {
+        t3_server::launch_selected_release(&update_profile)?;
+    }
+    result.map_err(|e| anyhow::anyhow!("Native window failed: {e}"))
+}

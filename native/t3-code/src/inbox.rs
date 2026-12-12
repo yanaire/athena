@@ -1,0 +1,586 @@
+//! One model for the thread list, its menus, read receipts and window
+//! attention. Never show message bodies or command lines in the window title.
+use crate::{
+    app::{App, id, rows, s, title_of},
+    jobs::Job,
+    theme::*,
+};
+use chrono::{TimeDelta, Utc};
+use egui::{Color32, Context, RichText, Ui, UserAttentionType, ViewportCommand, vec2};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
+use t3_server::awareness::{self, Phase};
+
+#[derive(Default, PartialEq, Clone, Copy)]
+enum View {
+    #[default]
+    All,
+    Active,
+    Requests,
+    Unread,
+    Snoozed,
+    Settled,
+    Tagged,
+}
+const VIEWS: [(View, &str); 7] = [
+    (View::All, "모든 대화"),
+    (View::Active, "진행 중"),
+    (View::Requests, "응답 필요"),
+    (View::Unread, "읽지 않음"),
+    (View::Snoozed, "나중에 보기"),
+    (View::Settled, "정리됨"),
+    (View::Tagged, "태그 있음"),
+];
+#[derive(Default)]
+pub struct Inbox {
+    view: View,
+    filter: String,
+    pub collapsed: HashSet<String>,
+    tags: Option<(String, String)>,
+    history: HashMap<String, String>,
+    initialized: bool,
+    attention: bool,
+    raised: bool,
+    visit: Option<(String, String)>,
+    suppressed: Option<String>,
+    child: HashMap<String, Phase>,
+    defer: HashMap<String, Instant>,
+}
+fn guest(t: &Value) -> bool {
+    t["pendingGuestMessageCount"].as_u64().unwrap_or(0) > 0
+}
+fn listed(t: &Value) -> bool {
+    let lineage = &t["lineage"];
+    lineage["sideChat"] != true
+        && lineage["workflowStep"] != true
+        && lineage["relationshipToParent"] != "subagent"
+}
+fn clock() -> i64 {
+    Utc::now().timestamp_millis()
+}
+impl Inbox {
+    pub fn switched(&mut self) {
+        self.visit = None;
+        self.suppressed = None;
+    }
+    pub fn observe(&mut self, shell: &Value, archived: bool) {
+        if archived {
+            return;
+        }
+        let all = rows(shell, "threads");
+        let child = awareness::child_waits(all.iter());
+        self.child.clear();
+        let mut next = HashMap::new();
+        let now = clock();
+        for row in all.iter().filter(|t| listed(t)) {
+            let key = s(row, "id");
+            let waiter = child.get(key).copied();
+            let phase = awareness::phase(row, waiter);
+            if let (Some(_), Some(status)) = (waiter, phase) {
+                self.child.insert(key.to_owned(), status);
+            }
+            if awareness::snoozed(row, now) {
+                continue;
+            }
+            let alert = if guest(row) {
+                format!("guest:{}", row["pendingGuestMessageCount"])
+            } else if let Some(p) =
+                phase.filter(|p| p.waiting() || p.finished() && awareness::unread(row))
+            {
+                let req = waiter.unwrap_or(row);
+                format!(
+                    "{}:{}:{}",
+                    p.key(),
+                    s(row, "latestRunId"),
+                    s(&req["pendingRuntimeRequest"], "id")
+                )
+            } else {
+                continue;
+            };
+            if self.initialized && self.history.get(key) != Some(&alert) {
+                if phase == Some(Phase::Completed) && !guest(row) {
+                    self.defer
+                        .insert(key.to_owned(), Instant::now() + Duration::from_secs(5));
+                } else {
+                    self.defer.remove(key);
+                    self.attention = true;
+                }
+            }
+            next.insert(key.to_owned(), alert);
+        }
+        self.defer.retain(|key, _| next.contains_key(key));
+        self.history = next;
+        self.initialized = true;
+    }
+    fn phase(&self, t: &Value) -> Option<Phase> {
+        self.child
+            .get(s(t, "id"))
+            .copied()
+            .or_else(|| awareness::phase(t, None))
+    }
+    fn pending(&self, t: &Value) -> bool {
+        guest(t) || self.phase(t).is_some_and(Phase::waiting)
+    }
+    pub fn filtered(&self) -> bool {
+        self.view != View::All || !self.filter.is_empty()
+    }
+    pub fn visible(&self, t: &Value, archived: bool, query: &str, now: i64) -> bool {
+        if !listed(t) {
+            return false;
+        }
+        if archived || !query.is_empty() {
+            return true;
+        }
+        let later = awareness::snoozed(t, now);
+        let tagged = rows(t, "tags");
+        if !self.filter.is_empty() && !tagged.iter().any(|tag| tag == &self.filter) {
+            return false;
+        }
+        match self.view {
+            View::All => true,
+            View::Requests => self.pending(t) && !later,
+            View::Unread => awareness::unread(t),
+            View::Snoozed => later,
+            View::Settled => awareness::settled(t) && !self.pending(t),
+            View::Tagged => !tagged.is_empty(),
+            View::Active => !later && (!awareness::settled(t) || self.pending(t)),
+        }
+    }
+    pub fn sort(&self, group: &mut [&Value], now: i64) {
+        group.sort_by(|a, b| {
+            let bucket = |t: &Value| {
+                if !t["pinnedAt"].is_null() {
+                    0
+                } else if awareness::snoozed(t, now) {
+                    4
+                } else if self.pending(t) {
+                    1
+                } else if awareness::settled(t) {
+                    3
+                } else {
+                    2
+                }
+            };
+            let order = |t: &Value| {
+                if !t["pinnedAt"].is_null() {
+                    "pinOrderKey"
+                } else {
+                    "activeOrderKey"
+                }
+            };
+            bucket(a)
+                .cmp(&bucket(b))
+                .then_with(|| s(a, order(a)).cmp(s(b, order(b))))
+        });
+    }
+
+    pub fn filters(&mut self, ui: &mut Ui, shell: &Value) {
+        let count = rows(shell, "threads")
+            .iter()
+            .filter(|t| listed(t) && self.pending(t) && !awareness::snoozed(t, clock()))
+            .count();
+        let label = if self.filter.is_empty() {
+            VIEWS
+                .iter()
+                .find(|v| v.0 == self.view)
+                .map_or("대화", |v| v.1)
+                .to_owned()
+        } else {
+            format!("#{}", self.filter)
+        };
+        let menu = ui.add(
+            egui::Button::new(
+                RichText::new(format!(
+                    "{}     ",
+                    label.chars().take(9).collect::<String>()
+                ))
+                .size(12.)
+                .color(muted()),
+            )
+            .frame(false),
+        );
+        let p = menu.rect.right_center() - vec2(9., 0.);
+        ui.painter().add(egui::Shape::line(
+            vec![p - vec2(3.5, 1.5), p + vec2(0., 2.), p + vec2(3.5, -1.5)],
+            egui::Stroke::new(1.2_f32, muted()),
+        ));
+        egui::Popup::menu(&menu).show(|ui| {
+            ui.set_min_width(156.);
+            for (view, name) in VIEWS {
+                if ui
+                    .selectable_label(self.view == view && self.filter.is_empty(), name)
+                    .clicked()
+                {
+                    self.view = view;
+                    self.filter.clear();
+                    ui.close();
+                }
+            }
+            let tags = rows(shell, "threads")
+                .iter()
+                .flat_map(|v| rows(v, "tags"))
+                .filter_map(Value::as_str)
+                .collect::<std::collections::BTreeSet<_>>();
+            if !tags.is_empty() {
+                ui.separator();
+                caption(ui, "태그로 찾기");
+                egui::ScrollArea::vertical()
+                    .max_height(170.)
+                    .show(ui, |ui| {
+                        for tag in tags {
+                            if ui.selectable_label(self.filter == tag, tag).clicked() {
+                                self.filter = tag.into();
+                                self.view = View::All;
+                                ui.close();
+                            }
+                        }
+                    });
+            }
+        });
+        if count > 0
+            && ui
+                .small_button(RichText::new(count.to_string()).color(accent()))
+                .on_hover_text("응답이 필요한 대화")
+                .clicked()
+        {
+            self.view = View::Requests;
+            self.filter.clear();
+        }
+    }
+    fn badge(&self, t: &Value, active: bool) -> (Icon, Option<Color32>, String) {
+        let mut ic = if !t["pinnedAt"].is_null() {
+            Icon::Pin
+        } else if awareness::settled(t) {
+            Icon::Check
+        } else {
+            Icon::Chat
+        };
+        let (dot, caption) = if awareness::snoozed(t, clock()) {
+            ic = Icon::Clock;
+            (None, "나중에 보기")
+        } else if guest(t) {
+            (Some(accent()), "게스트 메시지 확인")
+        } else if let Some(stage) = self
+            .phase(t)
+            .filter(|p| !p.finished() || awareness::unread(t))
+        {
+            let dot = match stage {
+                Phase::Approval | Phase::Input => Color32::from_rgb(217, 148, 45),
+                Phase::Failed => error_color(),
+                Phase::Completed => accent(),
+                _ => success(),
+            };
+            (Some(dot), stage.label())
+        } else if !active && awareness::unread(t) {
+            (Some(accent()), "읽지 않음")
+        } else if awareness::settled(t) {
+            (None, "정리됨")
+        } else {
+            (None, "")
+        };
+        let tags = rows(t, "tags")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|v| format!("#{v}"))
+            .collect::<Vec<_>>()
+            .join("  ");
+        let tip = [s(t, "title"), caption, &tags]
+            .into_iter()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        (ic, dot, tip)
+    }
+}
+
+impl App {
+    pub(crate) fn inbox_tick(&mut self, ctx: &Context) {
+        let now = Instant::now();
+        let focused = ctx.input(|i| i.focused);
+        if self.inbox.defer.values().any(|time| *time <= now) {
+            self.inbox.defer.retain(|_, time| *time > now);
+            self.inbox.attention = true;
+        }
+        let enabled = self.settings.prefs.notifications;
+        if (focused || !enabled) && self.inbox.raised {
+            ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                UserAttentionType::Reset,
+            ));
+            ctx.send_viewport_cmd(ViewportCommand::Title(
+                "Code · Rust  |  비공식 T3 Code 포크".into(),
+            ));
+            self.inbox.raised = false;
+        }
+        if std::mem::take(&mut self.inbox.attention) && enabled && !focused {
+            ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                UserAttentionType::Informational,
+            ));
+            ctx.send_viewport_cmd(ViewportCommand::Title("● Code · Rust · 새 활동".into()));
+            self.inbox.raised = true;
+        }
+        if !focused
+            || self.jobs.busy(Job::Visit)
+            || self.archived
+            || self.settings.visible
+            || self.forge.open()
+        {
+            return;
+        }
+        let Some(t) = rows(&self.shell, "threads")
+            .iter()
+            .find(|v| v["id"] == self.thread)
+        else {
+            return;
+        };
+        if self.detail["thread"]["id"] != self.thread {
+            return;
+        }
+        let run = s(t, "latestRunCompletedAt").to_owned();
+        let opened = self
+            .inbox
+            .visit
+            .as_ref()
+            .is_none_or(|(id, _)| id != &self.thread);
+        if !opened
+            && self
+                .inbox
+                .visit
+                .as_ref()
+                .is_some_and(|(_, last)| last == &run)
+        {
+            return;
+        }
+        self.inbox.visit = Some((self.thread.clone(), run.clone()));
+        if !opened && (!awareness::unread(t) || self.inbox.suppressed.as_deref() == Some(&run)) {
+            return;
+        }
+        let mut fields = json!({"type":"thread.visit","opened":opened,"visitedAt":Utc::now()});
+        if opened && !self.query.trim().is_empty() {
+            fields["searchQuery"] = json!(self.query.chars().take(100).collect::<String>());
+        }
+        self.command(Job::Visit, fields);
+    }
+
+    pub(crate) fn inbox_row(&mut self, ui: &mut Ui, t: &Value) {
+        let tid = s(t, "id");
+        let active = tid == self.thread;
+        let (ic, dot, tooltip) = self.inbox.badge(t, active);
+        let r = thread_row(ui, ic, title_of(t), active, dot);
+        r.context_menu(|ui| self.inbox_menu(ui, t, true));
+        if r.on_hover_text(tooltip).clicked() {
+            self.switch(s(t, "projectId").into(), tid.into());
+        }
+    }
+
+    fn organize_thread(&mut self, tid: &str, mut input: Value) {
+        input["threadId"] = json!(tid);
+        input["commandId"] = json!(id());
+        self.load(Job::Mutate, "orchestration.dispatchCommand", input);
+    }
+    pub(crate) fn inbox_menu(&mut self, ui: &mut Ui, t: &Value, context: bool) {
+        let tid = s(t, "id");
+        if tid.is_empty() {
+            return;
+        }
+        ui.set_min_width(158.);
+        let running = t["activeRunId"].is_string();
+        let mut action = None;
+        if t["archivedAt"].is_null() {
+            if context {
+                let pinned = t["pinnedAt"].is_string();
+                if ui
+                    .button(if pinned {
+                        "고정 해제"
+                    } else {
+                        "대화 고정"
+                    })
+                    .clicked()
+                {
+                    action = Some(json!({"type":if pinned{"thread.unpin"}else{"thread.pin"}}));
+                }
+            }
+            if t["latestRunCompletedAt"].is_string() {
+                if awareness::unread(t) {
+                    if ui.button("읽음으로 표시").clicked() {
+                        action = Some(json!({"type":"thread.visit","visitedAt":Utc::now()}));
+                    }
+                } else if ui.button("읽지 않음으로 표시").clicked() {
+                    if tid == self.thread {
+                        self.inbox.suppressed = Some(s(t, "latestRunCompletedAt").to_owned());
+                    }
+                    action = Some(json!({"type":"thread.mark-unread"}));
+                }
+            }
+            if awareness::snoozed(t, clock()) && ui.button("나중에 보기 해제").clicked() {
+                action = Some(json!({"type":"thread.unsnooze","reason":"user"}));
+            }
+            ui.menu_button("나중에 보기",|ui|{
+                for (minutes,label) in [(30,"30분 후"),(60,"1시간 후"),(180,"3시간 후"),(1440,"하루 뒤"),(7*1440,"일주일 뒤")]{
+                    if ui.button(label).clicked(){
+                        action=Some(json!({"type":"thread.snooze","snoozedUntil":Utc::now()+TimeDelta::minutes(minutes)}));
+                    }
+                }
+            });
+            if t["settledOverride"] == "settled" {
+                if ui.button("진행 중으로 되돌리기").clicked() {
+                    action = Some(json!({"type":"thread.unsettle","reason":"user"}));
+                }
+            } else if ui
+                .add_enabled(!running, egui::Button::new("대화 정리"))
+                .on_hover_text("진행 중 목록에서 빼고 정리됨에 표시합니다.")
+                .clicked()
+            {
+                let mut a = json!({"type":"thread.settle"});
+                if !t["latestRunId"].is_null() {
+                    a["expectedLatestRunId"] = t["latestRunId"].clone();
+                }
+                action = Some(a);
+            }
+            let mut enabled = t["autoSettleDisabledAt"].is_null();
+            if ui.checkbox(&mut enabled, "자동 정리 허용").changed() {
+                action = Some(json!({"type":"thread.auto-settle.set","enabled":enabled}));
+            }
+            if ui.button("태그 편집…").clicked() {
+                self.inbox.tags = Some((tid.to_owned(), String::new()));
+                ui.close();
+            }
+        }
+        if context {
+            ui.separator();
+            if ui.button("대화 ID 복사").clicked() {
+                ui.ctx().copy_text(tid.into());
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    !running,
+                    egui::Button::new(if t["archivedAt"].is_null() {
+                        "보관함으로 이동"
+                    } else {
+                        "보관함에서 꺼내기"
+                    }),
+                )
+                .clicked()
+            {
+                action = Some(
+                    json!({"type":if t["archivedAt"].is_null(){"thread.archive"}else{"thread.unarchive"}}),
+                );
+            }
+        }
+        if let Some(input) = action {
+            self.organize_thread(tid, input);
+            ui.close();
+        }
+    }
+    pub(crate) fn tag_window(&mut self, ctx: &Context) {
+        let Some((key, mut entry)) = self.inbox.tags.take() else {
+            return;
+        };
+        let Some(t) = rows(&self.shell, "threads")
+            .iter()
+            .find(|row| row["id"] == key)
+        else {
+            return;
+        };
+        let mut show = true;
+        let mut edit = None;
+        egui::Window::new("대화 태그")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(360.)
+            .anchor(egui::Align2::CENTER_CENTER, vec2(0., -38.))
+            .open(&mut show)
+            .show(ctx, |ui| {
+                ui.add(egui::Label::new(RichText::new(title_of(t)).color(muted())).truncate());
+                ui.add_space(8.);
+                let existing = rows(t, "tags");
+                if !existing.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for tag in existing.iter().filter_map(Value::as_str) {
+                            if ui
+                                .button(RichText::new(format!("#{tag}   ×")).color(accent()))
+                                .on_hover_text("태그 삭제")
+                                .clicked()
+                            {
+                                edit = Some((tag.to_owned(), false));
+                            }
+                        }
+                    });
+                    ui.add_space(9.);
+                }
+                ui.horizontal(|ui| {
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut entry)
+                            .desired_width(270.)
+                            .hint_text("새 태그 입력")
+                            .char_limit(64),
+                    );
+                    let valid = !entry.trim().is_empty()
+                        && entry.trim().encode_utf16().count() <= 64
+                        && !existing.iter().any(|v| v == entry.trim());
+                    if ui.add_enabled(valid, egui::Button::new("추가")).clicked()
+                        || valid
+                            && field.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    {
+                        edit = Some((entry.trim().to_owned(), true));
+                        entry.clear();
+                        field.request_focus();
+                    }
+                });
+                let other = rows(&self.shell, "threads")
+                    .iter()
+                    .flat_map(|v| rows(v, "tags"))
+                    .filter(|v| !existing.contains(v))
+                    .filter_map(Value::as_str)
+                    .filter(|tag| tag.contains(entry.trim()))
+                    .collect::<std::collections::BTreeSet<_>>();
+                if !other.is_empty() {
+                    ui.add_space(10.);
+                    caption(ui, "다른 대화의 태그");
+                    ui.horizontal_wrapped(|ui| {
+                        for tag in other.into_iter().take(12) {
+                            if ui.button(format!("+ {tag}")).clicked() {
+                                edit = Some((tag.to_owned(), true));
+                            }
+                        }
+                    });
+                }
+            });
+        if let Some((tag, tagged)) = edit {
+            self.organize_thread(
+                &key,
+                json!({"type":"thread.tag.set","tag":tag,"tagged":tagged}),
+            );
+        }
+        if show && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.inbox.tags = Some((key, entry));
+        }
+    }
+
+    #[cfg(feature = "smoke")]
+    pub(crate) fn inbox_smoke(&mut self, stage: usize) {
+        self.settings.visible = false;
+        self.hidden = false;
+        self.tools.panel = crate::panels::Panel::None;
+        self.close_forge();
+        self.commands.maximized = false;
+        if stage == 67 {
+            self.inbox.tags = Some((self.thread.clone(), "테스트".to_string()));
+            self.command(
+                Job::Mutate,
+                json!({"type":"thread.tag.set","tagged":true,"tag":"검토"}),
+            );
+        } else {
+            self.inbox.tags = None;
+            self.inbox.view = View::Snoozed;
+            self.command(
+                Job::Mutate,
+                json!({"type":"thread.snooze","snoozedUntil":Utc::now()+TimeDelta::minutes(60)}),
+            );
+        }
+    }
+}

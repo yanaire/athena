@@ -1,0 +1,94 @@
+[package]
+name = "t3-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+percent-encoding = "2"
+url = "2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+pulldown-cmark = { version = "0.13", default-features = false }
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+yew = { version = "0.21", features = ["csr"] }
+gloo-net = { version = "0.6", default-features = false, features = [
+  "json",
+  "http",
+  "eventsource",
+  "websocket",
+  "io-util",
+] }
+gloo-events = "0.2"
+vt100 = "0.16"
+gloo-timers = { version = "0.3", features = ["futures"] }
+futures-channel = "0.3"
+futures-util = { version = "0.3", features = ["sink"] }
+web-sys = { version = "0.3", features = [
+  "MediaDevices",
+  "MediaStream",
+  "MediaStreamTrack",
+  "MediaStreamConstraints",
+  "AudioContext",
+  "AudioContextOptions",
+  "BaseAudioContext",
+  "AudioBuffer",
+  "AudioNode",
+  "AudioProcessingEvent",
+  "AudioDestinationNode",
+  "MediaStreamAudioSourceNode",
+  "ScriptProcessorNode",
+  "GainNode",
+  "AudioParam",
+  "HtmlAudioElement",
+  "HtmlMediaElement",
+  "SpeechSynthesis",
+  "SpeechSynthesisUtterance",
+  "SpeechSynthesisEvent",
+  "HtmlAnchorElement",
+  "Window",
+  "Navigator",
+  "Document",
+  "History",
+  "Location",
+  "HtmlElement",
+  "HtmlInputElement",
+  "HtmlFormElement",
+  "HtmlTextAreaElement",
+  "HtmlSelectElement",
+  "Element",
+  "Node",
+  "FileList",
+  "File",
+  "Blob",
+  "FormData",
+  "Clipboard",
+  "Event",
+  "KeyboardEvent",
+  "DataTransfer",
+  "DragEvent",
+  "ClipboardEvent",
+  "InputEvent",
+  "SubmitEvent",
+  "EventSource",
+  "MessageEvent",
+  "CloseEvent",
+  "EventTarget",
+  "Headers",
+  "Url",
+  "UrlSearchParams",
+  "WebSocket",
+  "DomRect",
+  "ScrollToOptions",
+  "Storage",
+  "Crypto",
+  "VisibilityState",
+] }

@@ -1,0 +1,746 @@
+use super::*;
+use crate::awareness::Phase;
+use std::collections::HashMap;
+fn now() -> i64 {
+    js_sys::Date::now() as i64
+}
+fn request(row: &Value, phase: Option<Phase>) -> bool {
+    phase.is_some_and(Phase::waiting)
+        || row["pendingGuestMessageCount"].as_u64().unwrap_or_default() > 0
+}
+fn normal(row: &Value) -> bool {
+    let l = &row["lineage"];
+    l["sideChat"] != true && l["workflowStep"] != true && l["relationshipToParent"] != "subagent"
+}
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(super) enum Panel {
+    #[default]
+    Closed,
+    Files,
+    Changes,
+    Terminal,
+}
+pub(super) struct Home {
+    filter: String,
+    waiters: HashMap<String, Phase>,
+    visited: Option<(String, String)>,
+    _opened: EventListener,
+    _clock: gloo_timers::callback::Interval,
+    shell: Value,
+    config: Value,
+    archived: Value,
+    archive: bool,
+    project: String,
+    thread: String,
+    search: String,
+    hits: Value,
+    error: String,
+    menu: bool,
+    mobile: bool,
+    hidden: bool,
+    fresh: bool,
+    initial: bool,
+    settings: bool,
+    panel: Panel,
+    undo: Option<String>,
+    timer: Option<Timeout>,
+    _streams: Vec<Subscription>,
+    _navigation: EventListener,
+    _keys: EventListener,
+}
+pub(super) enum Msg {
+    Shell(Reply),
+    Config(Reply),
+    Pick(String, String),
+    New(String),
+    History,
+    SelectPanel(Panel),
+    Settings,
+    Visit,
+    Clock,
+    Filter(String),
+    AddTag,
+    Search(String),
+    Find,
+    Results(String, Reply),
+    Menu,
+    Close,
+    Mobile,
+    Toggle,
+    Archive,
+    Archived(Reply),
+    Act(String, Value),
+    Done(String, String, Reply),
+    Rename,
+    Delete,
+    Error(String),
+    Clear,
+}
+fn direct_thread() -> String {
+    let path = window().location().pathname().unwrap_or_default();
+    let Some(raw) = path.strip_prefix("/thread/").or_else(|| {
+        path.strip_prefix("/threads/")?
+            .split_once('/')
+            .map(|(_, id)| id)
+    }) else {
+        return String::new();
+    };
+    percent_encoding::percent_decode_str(raw)
+        .decode_utf8_lossy()
+        .into_owned()
+}
+fn phone() -> bool {
+    window()
+        .inner_width()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .is_some_and(|w| w < 801.)
+}
+impl Home {
+    fn selected(&self) -> &Value {
+        let current = record(&self.shell, "threads", &self.thread);
+        if !current.is_null() {
+            current
+        } else {
+            record(&self.archived, "threads", &self.thread)
+        }
+    }
+    fn navigate(&mut self, project: String, thread: String, push: bool) {
+        self.project = project;
+        self.thread = thread;
+        self.menu = false;
+        self.mobile = false;
+        self.fresh = self.thread.is_empty();
+        self.error.clear();
+        self.settings = false;
+        if phone() {
+            self.panel = Panel::Closed;
+        }
+        let path = if self.fresh {
+            "/".into()
+        } else {
+            format!(
+                "/thread/{}",
+                url::form_urlencoded::byte_serialize(self.thread.as_bytes()).collect::<String>()
+            )
+        };
+        if push && window().location().pathname().as_deref() != Ok(&path) {
+            let _ = window()
+                .history()
+                .and_then(|h| h.push_state_with_url(&JsValue::NULL, "", Some(&path)));
+        }
+        self.title();
+    }
+    fn title(&self) {
+        let name = s(self.selected(), "title");
+        document().set_title(if name.is_empty() {
+            "Code · Rust"
+        } else {
+            name
+        });
+    }
+    fn pick_initial(&mut self) {
+        let current = self.selected();
+        if current.is_object() {
+            self.project = s(current, "projectId").to_string();
+            self.title();
+            return;
+        }
+        if self.project.is_empty() {
+            self.project = rows(&self.shell, "projects")
+                .first()
+                .map(|v| s(v, "id").to_owned())
+                .unwrap_or_default();
+        }
+        if !self.fresh
+            && let Some(item) = rows(&self.shell, "threads")
+                .iter()
+                .find(|v| v["projectId"] == self.project)
+        {
+            let thread = s(item, "id").to_owned();
+            self.navigate(self.project.clone(), thread, false);
+        } else {
+            self.thread.clear();
+        }
+    }
+    fn archives(&self, ctx: &Context<Self>) {
+        let api = ctx.props().bus.clone();
+        ctx.link().send_future(async move {
+            Msg::Archived(
+                api.request("orchestration.getArchivedShellSnapshot", json!({}))
+                    .await,
+            )
+        });
+    }
+    fn command(&self, ctx: &Context<Self>, key: String, input: Value) {
+        if key.is_empty() {
+            return;
+        }
+        let bus = ctx.props().bus.clone();
+        let event = s(&input, "type").to_string();
+        ctx.link().send_future(async move {
+            let reply = bus.command(&key, input).await;
+            Msg::Done(key, event, reply)
+        });
+    }
+    fn phase(&self, t: &Value) -> Option<Phase> {
+        self.waiters
+            .get(s(t, "id"))
+            .copied()
+            .or_else(|| awareness::phase(t, None))
+    }
+    fn visible(&self, t: &Value) -> bool {
+        if !normal(t) {
+            return false;
+        }
+        if self.archive || !self.search.is_empty() {
+            return true;
+        }
+        let later = awareness::snoozed(t, now());
+        let pending = request(t, self.phase(t));
+        match self.filter.as_str() {
+            "active" => !later && (!awareness::settled(t) || pending),
+            "requests" => !later && pending,
+            "unread" => awareness::unread(t),
+            "snoozed" => later,
+            "settled" => !pending && awareness::settled(t),
+            value if value.starts_with("tag:") => {
+                rows(t, "tags").iter().any(|tag| tag == &value[4..])
+            }
+            _ => true,
+        }
+    }
+    fn visit(&mut self, ctx: &Context<Self>) {
+        let t = self.selected();
+        if !ctx.props().operate()
+            || self.settings
+            || self.thread.is_empty()
+            || !t.is_object()
+            || !t["archivedAt"].is_null()
+            || document().hidden()
+        {
+            return;
+        }
+        let stamp = (self.thread.clone(), s(t, "latestRunCompletedAt").to_owned());
+        if self.visited.as_ref() == Some(&stamp) {
+            return;
+        }
+        let opened = self
+            .visited
+            .as_ref()
+            .is_none_or(|(id, _)| id != &self.thread);
+        let unread = awareness::unread(t);
+        self.visited = Some(stamp);
+        if !opened && !unread {
+            return;
+        }
+        let mut data = json!({"type":"thread.visit","visitedAt":date(0.),"opened":opened});
+        if opened && !self.search.is_empty() {
+            data["searchQuery"] = json!(self.search.chars().take(100).collect::<String>());
+        }
+        self.command(ctx, self.thread.clone(), data);
+    }
+    fn row(&self, ctx: &Context<Self>, t: &Value) -> Html {
+        let key = s(t, "id").to_owned();
+        let current = self.thread == key;
+        let project = s(t, "projectId").to_owned();
+        let target = key.clone();
+        let label = s(t, "title");
+        let stage = self.phase(t);
+        let later = awareness::snoozed(t, now());
+        let state = if later {
+            "later"
+        } else if request(t, stage) {
+            "waiting"
+        } else if stage.is_some_and(|p| !p.finished()) {
+            "running"
+        } else if awareness::settled(t) {
+            "settled"
+        } else if awareness::unread(t) {
+            "unread"
+        } else {
+            "seen"
+        };
+        let guest = rows(&t["guestShare"], "messages")
+            .iter()
+            .filter(|m| m["status"] == "pending")
+            .count();
+        html! {<button class={classes!("nav-row",current.then_some("selected"))}
+            key={key} title={label.to_owned()} onclick={ctx.link().callback(move|_|Msg::Pick(project.clone(),target.clone()))}>
+            <span class={classes!("dot",state)}></span>
+            <span class="cut">{label}</span>
+            if guest>0{<span class="tag pending">{guest}</span>}
+            else if later{<small>{"나중에"}</small>}
+            else if let Some(p)=stage.filter(|p|p.waiting()){<small>{p.label()}</small>}
+            else if t["pinnedAt"].is_string(){<small>{"고정"}</small>}
+            else{<time>{time(s(t,"updatedAt")).get(..5).unwrap_or_default()}</time>}
+        </button>}
+    }
+    fn sidebar(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let data = if !self.search.is_empty() {
+            &self.hits
+        } else if self.archive {
+            &self.archived
+        } else {
+            &self.shell
+        };
+        let current = self.project.clone();
+        let tags = rows(&self.shell, "threads")
+            .iter()
+            .flat_map(|v| rows(v, "tags"))
+            .filter_map(Value::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        html! {<aside class="navigation" aria-label="대화 목록">
+            <div class="nav-head">{logo()}
+                <button class="mobile-only" onclick={link.callback(|_|Msg::Mobile)}>{"닫기"}</button>
+            </div>
+            if ctx.props().operate(){
+                <button class="primary new" onclick={link.callback(move|_|Msg::New(current.clone()))}>{"+ 새 대화"}</button>
+            }
+            <input class="search" value={self.search.clone()} type="search" aria-label="대화 검색" placeholder="대화 검색" oninput={link.callback(|e|Msg::Search(field(e)))}/>
+            <div class="bar section-head">
+                if self.archive{<strong>{"보관함"}</strong>}
+                else if !self.search.is_empty(){<strong>{"검색 결과"}</strong>}
+                else{
+                    <select aria-label="대화 필터" onchange={link.callback(|e|Msg::Filter(select(e)))}>
+                        {for [("","모든 대화"),("active","진행 중"),("requests","응답 필요"),("unread","읽지 않음"),("snoozed","나중에 보기"),("settled","정리됨")].into_iter().map(|(value,label)|
+                            html!{<option {value} selected={self.filter==value}>{label}</option>})}
+                        {for tags.into_iter().map(|tag|{
+                            let value=format!("tag:{tag}");
+                            let selected=self.filter==value;
+                            html!{<option {selected} {value}>{format!("#{tag}")}</option>}
+                        })}
+                    </select>
+                }
+                <button class="subtle" onclick={link.callback(|_|Msg::Archive)}>{if self.archive{"돌아가기"}else{"보관함"}}</button>
+            </div>
+            <div class="project-list">
+                {for rows(&self.shell,"projects").iter().map(|project|{
+                    let key=s(project,"id").to_owned();
+                    let mut items=rows(data,"threads").iter().filter(|v|v["projectId"]==key&&self.visible(v)).collect::<Vec<_>>();
+                    if items.is_empty()&&(!self.search.is_empty()||self.archive||!self.filter.is_empty()){return Html::default();}
+                    if self.search.is_empty(){
+                        items.sort_by_key(|v|(v["pinnedAt"].is_null(),awareness::snoozed(v,now()),!request(v,self.phase(v)),awareness::settled(v)));
+                    }
+                    let preferred=items.first().map(|v|s(v,"id").to_owned()).unwrap_or_default();
+                    let select=key.clone();let add=key.clone();
+                    let pick=link.callback(move|_|Msg::Pick(select.clone(),preferred.clone()));
+                    html!{<section class="project" key={key}>
+                        <div class="project-name"><button class="cut" onclick={pick} title={s(project,"workspaceRoot").to_string()}>
+                            <span class="folder"></span><span class="cut">{s(project,"title")}</span></button>
+                            if ctx.props().operate(){<button class="subtle" aria-label="프로젝트에 대화 추가" onclick={link.callback(move|_|Msg::New(add.clone()))}>{"+"}</button>}
+                        </div>
+                        {for items.iter().map(|t|self.row(ctx,t))}
+                    </section>}
+                })}
+                if (self.archive||!self.search.is_empty()||!self.filter.is_empty())&&!rows(data,"threads").iter().any(|t|self.visible(t)){<p class="empty">{"대화가 없습니다."}</p>}
+            </div>
+            <div class="nav-bottom">
+                <button class="subtle" onclick={link.callback(|_|Msg::Settings)}>{"설정"}</button>
+                <span class="status live">{"연결됨"}</span>
+            </div>
+        </aside>}
+    }
+    fn menu(&self, ctx: &Context<Self>, t: &Value) -> Html {
+        let act = |label: &str, kind: &str| {
+            let thread = self.thread.clone();
+            let data = match kind {
+                "thread.unsettle" | "thread.unsnooze" => json!({"type":kind,"reason":"user"}),
+                "thread.visit" => json!({"type":kind,"visitedAt":date(0.)}),
+                "thread.auto-settle.set" => {
+                    json!({"type":kind,"enabled":!t["autoSettleDisabledAt"].is_null()})
+                }
+                "thread.pin" => json!({"type":kind,"orderKey":date(0.)}),
+                "thread.snooze" => json!({"type":kind,"snoozedUntil":date(3_600_000.)}),
+                _ => json!({"type":kind}),
+            };
+            html! {<button onclick={ctx.link().callback(move|_|Msg::Act(thread.clone(),data.clone()))}>{label}</button>}
+        };
+        html! {<>
+            <div class="backdrop" onclick={ctx.link().callback(|_|Msg::Close)}></div>
+            <div class="popover" role="menu">
+                if t["archivedAt"].is_string(){
+                    {act("보관함에서 꺼내기","thread.unarchive")}
+                }else{
+                    <button onclick={ctx.link().callback(|_|Msg::Rename)}>{"이름 변경"}</button>
+                    {if t["pinnedAt"].is_null(){act("대화 고정","thread.pin")}else{act("고정 해제","thread.unpin")}}
+                    {if t["settledAt"].is_null(){act("처리 완료","thread.settle")}else{act("다시 열기","thread.unsettle")}}
+                    {if !awareness::snoozed(t,now()){act("한 시간 후에 알림","thread.snooze")}else{act("나중에 보기 해제","thread.unsnooze")}}
+                    if t["latestRunCompletedAt"].is_string(){
+                        {if awareness::unread(t){act("읽음으로 표시","thread.visit")}else{act("읽지 않음으로 표시","thread.mark-unread")}}
+                    }
+                    {act(if t["autoSettleDisabledAt"].is_null(){"자동 정리 끄기"}else{"자동 정리 허용"},"thread.auto-settle.set")}
+                    <button onclick={ctx.link().callback(|_|Msg::AddTag)}>{"태그 추가…"}</button>
+                    {for rows(t,"tags").iter().filter_map(Value::as_str).map(|name|{
+                        let dest=self.thread.clone();let tag=name.to_owned();
+                        html!{<button onclick={ctx.link().callback(move|_|Msg::Act(dest.clone(),json!({"type":"thread.tag.set","tag":tag,"tagged":false})))}>
+                            {format!("#{} 삭제",name)}</button>}
+                    })}
+                    {act("보관함으로 이동","thread.archive")}
+                }
+                <button class="failed" onclick={ctx.link().callback(|_|Msg::Delete)}>{"영구 삭제…"}</button>
+            </div>
+        </>}
+    }
+}
+
+impl Component for Home {
+    type Message = Msg;
+    type Properties = Session;
+    fn create(ctx: &Context<Self>) -> Self {
+        let link = ctx.link();
+        let api = &ctx.props().bus;
+        let shell = api.subscribe(
+            "orchestration.subscribeShell",
+            json!({}),
+            link.callback(Msg::Shell),
+        );
+        let config = api.subscribe(
+            "subscribeServerConfig",
+            json!({}),
+            link.callback(Msg::Config),
+        );
+        let back = link.callback(|_| Msg::History);
+        let navigation = EventListener::new(&window(), "popstate", move |_| back.emit(()));
+        let control = link.clone();
+        let keys = EventListener::new(&window(), "keydown", move |event| {
+            if let Some(e) = event.dyn_ref::<KeyboardEvent>() {
+                if e.key() == "Escape" {
+                    control.send_message(Msg::Close);
+                }
+                if e.meta_key() || e.ctrl_key() {
+                    match e.key().as_str() {
+                        "b" => {
+                            e.prevent_default();
+                            control.send_message(Msg::Toggle);
+                        }
+                        "," => {
+                            e.prevent_default();
+                            control.send_message(Msg::Settings);
+                        }
+                        "\x60" => {
+                            e.prevent_default();
+                            control.send_message(Msg::SelectPanel(Panel::Terminal));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        });
+        let visible = link.callback(|_| Msg::Visit);
+        let opened = EventListener::new(&document(), "visibilitychange", move |_| visible.emit(()));
+        let clock = link.callback(|_| Msg::Clock);
+        let clock = gloo_timers::callback::Interval::new(30_000, move || clock.emit(()));
+        Self {
+            _opened: opened,
+            _clock: clock,
+            filter: String::new(),
+            visited: None,
+            waiters: HashMap::new(),
+            shell: Value::Null,
+            config: Value::Null,
+            project: String::new(),
+            thread: direct_thread(),
+            search: String::new(),
+            hits: Value::Null,
+            archived: Value::Null,
+            error: String::new(),
+            menu: false,
+            mobile: false,
+            archive: false,
+            hidden: false,
+            fresh: false,
+            initial: true,
+            settings: window().location().pathname().ok().as_deref() == Some("/settings"),
+            panel: Panel::Closed,
+            undo: None,
+            timer: None,
+            _streams: [shell, config].into_iter().flatten().collect(),
+            _navigation: navigation,
+            _keys: keys,
+        }
+    }
+    fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
+        match msg {
+            Msg::Shell(Ok(data)) => {
+                self.shell = data["snapshot"].clone();
+                let all = rows(&self.shell, "threads");
+                let children = awareness::child_waits(all.iter());
+                self.waiters = all
+                    .iter()
+                    .filter_map(|v| {
+                        let key = s(v, "id");
+                        Some((
+                            key.to_owned(),
+                            awareness::phase(v, Some(*children.get(key)?))?,
+                        ))
+                    })
+                    .collect();
+                if let Some(tag) = self.filter.strip_prefix("tag:")
+                    && !all.iter().any(|v| rows(v, "tags").iter().any(|t| t == tag))
+                {
+                    self.filter.clear();
+                }
+                let was_initial = std::mem::take(&mut self.initial);
+                if self.thread.is_empty() || !self.selected().is_null() {
+                    self.pick_initial();
+                } else if was_initial {
+                    self.archives(ctx);
+                } else if !self.archive && !self.fresh {
+                    self.pick_initial();
+                }
+                if !self.search.is_empty() {
+                    ctx.link().send_message(Msg::Find);
+                }
+            }
+            Msg::Config(Ok(data)) => self.config = data["config"].clone(),
+            Msg::Config(Err(msg))
+            | Msg::Shell(Err(msg))
+            | Msg::Archived(Err(msg))
+            | Msg::Error(msg) => self.error = msg,
+            Msg::History => {
+                self.thread = direct_thread();
+                self.fresh = self.thread.is_empty();
+                self.pick_initial();
+                self.mobile = false;
+            }
+            Msg::New(project) => {
+                self.archive = false;
+                self.search.clear();
+                self.navigate(project, String::new(), true);
+            }
+            Msg::Pick(project, thread) => {
+                self.navigate(project, thread, true);
+                self.visited = None;
+            }
+            Msg::Filter(value) => self.filter = value,
+            Msg::Visit => {
+                self.visit(ctx);
+                return false;
+            }
+            Msg::Clock => {
+                if !rows(&self.shell, "threads")
+                    .iter()
+                    .any(|v| !v["snoozedUntil"].is_null())
+                {
+                    return false;
+                }
+            }
+            Msg::AddTag => {
+                self.menu = false;
+                if let Ok(Some(input)) = window().prompt_with_message("새 태그를 입력하세요.")
+                    && !input.trim().is_empty()
+                {
+                    if input.encode_utf16().count() > 64 || input.chars().any(char::is_control) {
+                        self.error = "태그는 한 줄, 64자 이내로 입력하세요.".into();
+                    } else {
+                        self.command(
+                            ctx,
+                            self.thread.clone(),
+                            json!({"type":"thread.tag.set","tag":input.trim(),"tagged":true}),
+                        );
+                    }
+                }
+            }
+            Msg::Search(query) => {
+                self.search = query;
+                let search = ctx.link().callback(|_| Msg::Find);
+                self.hits = Value::Null;
+                self.timer = Some(Timeout::new(220, move || search.emit(())));
+            }
+            Msg::Find if !self.search.trim().is_empty() => {
+                let api = ctx.props().bus.clone();
+                let query = self.search.clone();
+                ctx.link().send_future(async move {
+                    let result = api
+                        .request(
+                            "orchestration.searchThreads",
+                            json!({"query":query,"limit":100}),
+                        )
+                        .await;
+                    Msg::Results(query, result)
+                });
+            }
+            Msg::Results(text, result) if text == self.search => match result {
+                Ok(items) => self.hits = items,
+                Err(err) => self.error = err,
+            },
+            Msg::Find | Msg::Results(..) => return false,
+            Msg::Menu => self.menu = !self.menu,
+            Msg::Close => {
+                if self.settings {
+                    self.settings = false;
+                } else if self.menu {
+                    self.menu = false;
+                } else if self.mobile {
+                    self.mobile = false;
+                } else {
+                    self.panel = Panel::Closed;
+                }
+            }
+            Msg::Toggle => {
+                if phone() {
+                    self.mobile = !self.mobile
+                } else {
+                    self.hidden = !self.hidden
+                }
+            }
+            Msg::Mobile => self.mobile = !self.mobile,
+            Msg::Settings => {
+                self.settings = !self.settings;
+                self.mobile = false;
+            }
+            Msg::SelectPanel(panel) => {
+                self.panel = if self.panel == panel {
+                    Panel::Closed
+                } else {
+                    panel
+                }
+            }
+            Msg::Archive => {
+                self.archive = !self.archive;
+                self.search.clear();
+                if self.archive {
+                    self.archives(ctx);
+                }
+            }
+            Msg::Archived(Ok(data)) => {
+                self.archived = data;
+                self.pick_initial();
+            }
+            Msg::Act(thread, input) => {
+                self.menu = false;
+                self.command(ctx, thread, input);
+            }
+            Msg::Rename => {
+                self.menu = false;
+                let title = s(self.selected(), "title");
+                if let Ok(Some(new)) = window().prompt_with_message_and_default("대화 이름", title)
+                    && !new.trim().is_empty()
+                    && new.trim() != title
+                {
+                    self.command(
+                        ctx,
+                        self.thread.clone(),
+                        json!({"type":"thread.metadata.update","title":new.trim()}),
+                    );
+                }
+            }
+            Msg::Delete => {
+                self.menu = false;
+                if window()
+                    .confirm_with_message("이 대화와 기록을 영구 삭제할까요?")
+                    .unwrap_or_default()
+                {
+                    self.command(ctx, self.thread.clone(), json!({"type":"thread.delete"}));
+                }
+            }
+            Msg::Done(key, kind, Ok(_)) => {
+                if kind == "thread.archive" {
+                    self.undo = Some(key.clone());
+                }
+                if matches!(kind.as_str(), "thread.delete" | "thread.archive") && key == self.thread
+                {
+                    self.thread.clear();
+                    self.fresh = false;
+                    self.pick_initial();
+                }
+                if kind == "thread.unarchive" {
+                    self.undo = None;
+                    self.archive = false;
+                    let project = s(record(&self.archived, "threads", &key), "projectId");
+                    self.navigate(
+                        if project.is_empty() {
+                            self.project.clone()
+                        } else {
+                            project.into()
+                        },
+                        key,
+                        true,
+                    );
+                }
+                if matches!(
+                    kind.as_str(),
+                    "thread.delete" | "thread.archive" | "thread.unarchive"
+                ) {
+                    self.archives(ctx);
+                }
+            }
+            Msg::Done(_, _, Err(reason)) => self.error = reason,
+            Msg::Clear => {
+                self.undo = None;
+                self.error.clear();
+            }
+        }
+        self.visit(ctx);
+        true
+    }
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let session = ctx.props();
+        let link = ctx.link();
+        let t = self.selected();
+        let project = record(&self.shell, "projects", &self.project);
+        let cwd = t["worktreePath"]
+            .as_str()
+            .unwrap_or_else(|| s(project, "workspaceRoot"));
+        let title = t["title"].as_str().unwrap_or("새 대화");
+        let status = !self.error.is_empty() || self.undo.is_some();
+        let locked = !session.operate();
+        let open = self.panel != Panel::Closed;
+        let tools = |panel, label: &'static str| {
+            let selected = self.panel == panel;
+            html! {<button class={classes!(selected.then_some("selected"))} aria-pressed={selected.to_string()}
+            onclick={link.callback(move|_|Msg::SelectPanel(panel))}>{label}</button>}
+        };
+        html! {<div class={classes!("home",self.mobile.then_some("nav-open"),self.hidden.then_some("nav-hidden"),open.then_some("panel-open"))}>
+            if self.mobile{<div class="sidebar-shadow" onclick={link.callback(|_|Msg::Mobile)}></div>}
+            {self.sidebar(ctx)}
+            <div class="work">
+                <header>
+                    <button class="subtle side-toggle" aria-label="사이드바 전환" onclick={link.callback(|_|Msg::Toggle)}>{"☰"}</button>
+                    <span class="cut project-title">{s(project,"title")}</span>
+                    <span class="cut title">{title}</span>
+                    if locked{<span class="tag">{"읽기 전용"}</span>}
+                    if !locked&&!self.thread.is_empty(){
+                        <div class="menu-parent">
+                            <button aria-label="대화 메뉴" class="subtle" onclick={link.callback(|_|Msg::Menu)}>{"•••"}</button>
+                            if self.menu{ {self.menu(ctx,t)} }
+                        </div>
+                    }
+                    <div class="modes">
+                        if session.permits("filesystem:read"){ {tools(Panel::Files,"파일")} {tools(Panel::Changes,"변경")} }
+                        if session.permits("terminal:operate"){ {tools(Panel::Terminal,"터미널")} }
+                    </div>
+                </header>
+                if status{
+                    <div class="notice">
+                        if self.error.is_empty(){
+                            <span>{"대화를 보관했습니다."}</span>
+                            if let Some(key)=self.undo.clone(){
+                                <button class="subtle" onclick={link.callback(move|_|Msg::Act(key.clone(),json!({"type":"thread.unarchive"})))}>{"되돌리기"}</button>
+                            }
+                        }else{<span role="alert">{&self.error}</span>}
+                        <button class="subtle" aria-label="알림 닫기" onclick={link.callback(|_|Msg::Clear)}>{"×"}</button>
+                    </div>
+                }
+                <div class="stage">
+                    if self.shell.is_null()||self.config.is_null(){<div class="loading">{busy()}</div>}
+                    else if project.is_null(){<div class="loading">{"사용할 프로젝트를 열어 주세요."}</div>}
+                    else{
+                        <chat::Chat key={format!("{}|{}",self.project,self.thread)} session={session.clone()} project={project.clone()}
+                            config={self.config.clone()} thread={self.thread.clone()} onpick={link.callback(|(p,t)|Msg::Pick(p,t))} error={link.callback(Msg::Error)}/>
+                        if open{
+                            <files::Side session={session.clone()} panel={self.panel} cwd={cwd.to_owned()}
+                                thread={self.thread.clone()} project={self.project.clone()} close={link.callback(|_|Msg::Close)} error={link.callback(Msg::Error)}/>
+                        }
+                    }
+                </div>
+            </div>
+            if self.settings{
+                <tools::Settings session={session.clone()} config={self.config.clone()} close={link.callback(|_|Msg::Close)}/>
+            }
+        </div>}
+    }
+}

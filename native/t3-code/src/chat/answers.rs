@@ -1,0 +1,88 @@
+use super::*;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct Answers {
+    pub(super) private: super::private::Secret,
+    request: String,
+    typed: HashMap<String, String>,
+    selected: HashMap<String, Vec<String>>,
+}
+
+impl Answers {
+    pub(super) fn draw(&mut self, ui: &mut Ui, item: &Value) -> Option<Value> {
+        let req = s(item, "id");
+        if req != self.request {
+            *self = Self {
+                request: req.into(),
+                ..Self::default()
+            };
+            for q in rows(item, "questions") {
+                if let Some(initial) = q["initialAnswer"].as_str() {
+                    self.typed.insert(s(q, "id").into(), initial.into());
+                }
+            }
+        }
+        let mut result = None;
+        card().show(ui,|ui|{
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui|{
+                chip(ui,"응답 필요",accent());
+                caption(ui,s(item,"requestKind"));
+                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                    if button(ui,Icon::Stop,"중지",false).clicked(){result=Some(json!({"type":"thread.stop"}));}
+                });
+            });
+            egui::ScrollArea::vertical().id_salt(req).max_height(210.).show(ui,|ui|{
+                if item["type"]=="user_input_request"{
+                    let mut answers=json!({});
+                    let mut complete=true;
+                    for q in rows(item,"questions"){
+                        let key=s(q,"id");
+                        let multi=q["multiSelect"]==true;
+                        ui.push_id(key,|ui|{
+                            if let Some(title)=q["header"].as_str(){caption(ui,title);}
+                            ui.label(s(q,"question"));
+                            let answer=self.typed.entry(key.into()).or_default();
+                            let chosen=self.selected.entry(key.into()).or_default();
+                            for option in rows(q,"options"){
+                                let label=s(option,"label");
+                                let value=option["value"].as_str().unwrap_or(label);
+                                let hint=s(option,"description");
+                                if multi{
+                                    let mut marked=chosen.iter().any(|s|s==value);
+                                    if ui.checkbox(&mut marked,label).on_hover_text(hint).changed(){
+                                        if marked{chosen.push(value.to_owned());}else{chosen.retain(|v|v!=value);}
+                                    }
+                                }else{ui.radio_value(answer,value.to_owned(),label).on_hover_text(hint);}
+                            }
+                            if q["allowCustomAnswer"]==true||rows(q,"options").is_empty(){
+                                ui.add(egui::TextEdit::singleline(answer).hint_text("직접 입력").desired_width(f32::INFINITY));
+                            }
+                            let mut all=chosen.clone();
+                            if !answer.trim().is_empty(){all.push(answer.trim().to_string());}
+                            let min=q["minSelections"].as_u64().unwrap_or(1) as usize;
+                            if (q["required"]!=false||!all.is_empty())&&all.len()<min{complete=false;}
+                            answers[key]=if multi{json!(all)}else{json!(answer.trim())};
+                        });
+                    }
+                    if ui.add_enabled(complete,egui::Button::new("답변 보내기")).clicked(){
+                        result=Some(json!({"type":"runtime-request.respond","requestId":req,"answers":answers}));
+                    }
+                }else{
+                    ui.monospace(s(item,"prompt"));
+                    ui.horizontal_wrapped(|ui|{
+                        for option in rows(item,"options"){
+                            let choice=s(option,"decision");
+                            let label=match choice{"decline"=>"거절","accept"=>"한 번 허용","acceptForSession"=>"세션 동안 허용","cancel"=>"취소",_=>s(option,"label")};
+                            if button(ui,if choice.starts_with("accept"){Icon::Check}else{Icon::Close},label,choice=="accept").clicked(){
+                                result=Some(json!({"type":"runtime-request.respond","requestId":req,"decision":choice}));
+                            }
+                        }
+                    });
+                }
+            });
+        });
+        result
+    }
+}

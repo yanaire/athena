@@ -1,0 +1,231 @@
+use super::*;
+use axum::response::{
+    IntoResponse, Response, Sse,
+    sse::{Event, KeepAlive},
+};
+use std::{convert::Infallible, time::Duration as StdDuration};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+pub(super) fn item<'a>(p: &'a Projection, id: &str) -> Result<&'a Value> {
+    p.rows("visibleTurnItems")
+        .iter()
+        .map(|row| &row["item"])
+        .find(|v| v["id"] == id)
+        .context("unavailable")
+}
+pub(super) fn hide_body(row: &mut Value) {
+    if row["type"] == "file_change"
+        && let Some(data) = row.as_object_mut()
+    {
+        for key in ["diffStr", "newStr", "oldStr", "patch", "diff"] {
+            data.remove(key);
+        }
+    }
+    if row["type"] == "dynamic_tool"
+        && let Some(name) = row["toolName"].as_str()
+        && (name.ends_with("request_secret") || name.ends_with("request_input"))
+        && let Some(data) = row.as_object_mut()
+    {
+        data.remove("input");
+        data.remove("output");
+    }
+}
+fn hide_rows(items: &mut Value) {
+    if let Some(items) = items.as_array_mut() {
+        for row in items {
+            hide_body(&mut row["item"]);
+        }
+    }
+}
+pub(super) fn history(host: &Host, guest: &Guest, cursor: &str) -> Result<Value> {
+    let mut data = host
+        .database
+        .history_page(&guest.thread, cursor)
+        .context("unavailable")?;
+    guest.read(host)?;
+    hide_rows(&mut data["items"]);
+    Ok(data)
+}
+fn model(host: &Host, t: &Value) -> Value {
+    let selection = &t["modelSelection"];
+    let mut label = json!({"name":selection["model"],"driver":null});
+    if let Some(provider) = host
+        .providers()
+        .unwrap_or_default()
+        .iter()
+        .find(|v| v["instanceId"] == selection["instanceId"])
+    {
+        label["driver"] = provider["driver"].clone();
+        if let Some(model) = rows(provider, "models")
+            .iter()
+            .find(|m| m["slug"] == selection["model"])
+        {
+            for field in ["name", "shortName", "subProvider"] {
+                if !s(model, field).is_empty() {
+                    label[field] = model[field].clone();
+                }
+            }
+        }
+    }
+    label
+}
+struct Feed {
+    host: Shared,
+    guest: Guest,
+    stop: CancellationToken,
+    command: Option<String>,
+    last_view: Value,
+    last_hash: String,
+    selection: Value,
+    label: Value,
+    until: OffsetDateTime,
+}
+impl Feed {
+    fn frames(&mut self) -> Result<Vec<Value>> {
+        let Self { host, guest, .. } = self;
+        if let Some(key) = self.command.as_deref() {
+            let p = guest.read(host)?;
+            let item = item(&p, key)?;
+            ensure!(item["type"] == "command_execution", "unavailable");
+            let frame = json!({"kind":"replace","text":s(item,"output"),"truncated":item["truncated"]==true,
+                "running":item["completedAt"].is_null()});
+            if self.last_view == frame {
+                return Ok(vec![]);
+            }
+            self.last_view = frame.clone();
+            return Ok(vec![frame]);
+        }
+        let mut window = host.database.window(&guest.thread, 600, 20)?;
+        let projection = &mut window["projection"];
+        let thread = &projection["thread"];
+        let share = &thread["guestShare"];
+        ensure!(
+            host.database.read(enabled)? && share["guestName"].is_string(),
+            "inactive"
+        );
+        guest.authorize(host, thread)?;
+        let mut frames = Vec::new();
+        if self.selection != thread["modelSelection"] {
+            self.selection = thread["modelSelection"].clone();
+            self.label = model(host, thread);
+        }
+        let view = json!({"shareId":guest.share,"guestName":share["guestName"],"messages":share["messages"],
+            "title":thread["title"],"expiresAt":share["expiresAt"],"model":self.label});
+        if self.last_view != view {
+            self.last_view = view.clone();
+            frames.push(json!({"type":"view","view":view}));
+        }
+        if let Some(items) = projection["turnItems"].as_array_mut() {
+            for row in items {
+                hide_body(row);
+            }
+        }
+        hide_rows(&mut projection["visibleTurnItems"]);
+        let hash = crate::digest(projection.to_string());
+        if self.last_hash != hash {
+            self.last_hash = hash;
+            frames.push(json!({"type":"thread","item":window}));
+        }
+        Ok(frames)
+    }
+    async fn run(
+        mut self,
+        tx: mpsc::Sender<Event>,
+        mut changes: tokio::sync::watch::Receiver<i64>,
+        initial: Vec<Value>,
+    ) {
+        let mut settings = self.host.database.config_changes.subscribe();
+        let mut facts = self.host.connect.facts();
+        let mut opening = Some(initial);
+        loop {
+            let frames = if let Some(data) = opening.take() {
+                data
+            } else {
+                let remaining = (self.until - OffsetDateTime::now_utc())
+                    .as_seconds_f64()
+                    .clamp(0., 30.);
+                tokio::select! {
+                    _=tx.closed()=>return,
+                    _=self.host.shutdown.cancelled()=>return,
+                    _=self.stop.cancelled()=>return,
+                    _=changes.changed()=>{},
+                    _=settings.changed()=>{},
+                    _=facts.changed()=>{},
+                    _=tokio::time::sleep(StdDuration::from_secs_f64(remaining))=>{}
+                }
+                let Ok(data) = self.frames() else {
+                    break;
+                };
+                data
+            };
+            for item in frames {
+                let Ok(data) = Event::default().json_data(item) else {
+                    return;
+                };
+                if !matches!(
+                    tokio::time::timeout(StdDuration::from_secs(10), tx.send(data)).await,
+                    Ok(Ok(()))
+                ) {
+                    return;
+                }
+            }
+            if self.command.is_some() && self.last_view["running"] == false {
+                return;
+            }
+        }
+        if self.command.is_none() {
+            let _ = tx.try_send(Event::default().data(r#"{"type":"ended"}"#));
+        }
+    }
+}
+pub(super) fn stream(
+    host: Shared,
+    guest: Guest,
+    stop: CancellationToken,
+    p: &Projection,
+    command: Option<String>,
+) -> Result<Response> {
+    let changes = host.database.changes.subscribe();
+    let until = OffsetDateTime::parse(
+        required(&p.0["thread"]["guestShare"], "expiresAt")?,
+        &Rfc3339,
+    )?;
+    let mut feed = Feed {
+        host,
+        guest,
+        command,
+        stop,
+        until,
+        last_hash: String::new(),
+        last_view: Value::Null,
+        selection: Value::Null,
+        label: Value::Null,
+    };
+    let initial = feed.frames()?;
+    let (tx, rx) = mpsc::channel(4);
+    tokio::spawn(feed.run(tx, changes, initial));
+    let output = futures_util::stream::unfold(rx, |mut rx| async move {
+        let frame = rx.recv().await?;
+        Some((Ok::<_, Infallible>(frame), rx))
+    });
+    Ok(Sse::new(output)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(StdDuration::from_secs(15))
+                .text("ping"),
+        )
+        .into_response())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn diffs_excluded_from_both_item_forms() {
+        let mut item = json!({"type":"file_change","diffStr":"text","oldStr":"secret","newStr":"after","fileName":"src/main.rs"});
+        let mut visible = json!([{"item":item}]);
+        hide_body(&mut item);
+        hide_rows(&mut visible);
+        assert_eq!(item, json!({"type":"file_change","fileName":"src/main.rs"}));
+        assert_eq!(visible[0]["item"], item);
+    }
+}

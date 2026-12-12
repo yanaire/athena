@@ -1,0 +1,20 @@
+#!/bin/sh
+# Read the pinned source checkout. Do not regenerate or modify any snapshots.
+set -eu
+: "${T3_SOURCE:?Set T3_SOURCE to the T3 Code v0.1.15 source directory with dependencies installed}"
+T3_SOURCE=$(cd "$T3_SOURCE" && pwd -P)
+export T3_SOURCE
+cd "$(dirname "$0")/.."
+for name in generate mcp voice relay policy; do
+    node "server/contracts/$name.mjs" --check
+done
+for file in server/contracts/graphql/*.graphql; do
+    case "$file" in
+        */LinearApi.graphql) package=issue-tracker-linear ;;
+        *) package=source-control-github ;;
+    esac
+    cmp "$file" "$T3_SOURCE/packages/$package/src/server/${file##*/}"
+done
+cmp server/contracts/expo.graphql "$T3_SOURCE/apps/server/src/device/ExpoApi.graphql"
+cmp server/contracts/workflows.md "$T3_SOURCE/docs/user/workflows.md"
+printf '%s\n' 'Verified Expo, Linear and GitHub GraphQL documents and the workflow guide'

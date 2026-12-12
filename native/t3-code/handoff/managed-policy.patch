@@ -1,0 +1,255 @@
+diff --git a/native/t3-code/server/src/policy.rs b/native/t3-code/server/src/policy.rs
+new file mode 100644
+--- /dev/null
++++ b/native/t3-code/server/src/policy.rs
+@@ -0,0 +1,106 @@
++//! Administration policy is validated once, before starting a host. Overrides
++//! are applied to live values, never written back as user preferences.
++use anyhow::{Context,Result,ensure,bail};
++use serde_json::{Value,json};
++use std::{env,fs,path::{Path,PathBuf},sync::LazyLock};
++mod providers;
++mod settings;
++mod platform;
++mod tools;
++pub use tools::{inspect,templates};
++pub(crate) use providers::{check_driver,driver_allowed,apply_profile};
++
++static SCHEMAS:LazyLock<Value>=LazyLock::new(||serde_json::from_str(include_str!("../contracts/policy.json")).expect("Checked-in policy schemas"));
++static MACHINE:LazyLock<std::result::Result<Policy,String>>=LazyLock::new(||platform::load().map_err(|e|e.to_string()));
++
++pub(crate) struct Policy{
++    pub path:PathBuf,
++    pub document:Value,
++    pub summary:Value,
++}
++fn s<'a>(data:&'a Value,key:&str)->&'a str{data[key].as_str().unwrap_or("")}
++fn object(data:&Value)->impl Iterator<Item=(&String,&Value)>{data.as_object().into_iter().flatten()}
++fn items(data:&Value)->impl Iterator<Item=&Value>{data.as_array().into_iter().flatten()}
++fn validate(name:&str,data:&Value)->Result<()>{
++    let validator=jsonschema::validator_for(&SCHEMAS[name]).context("Invalid embedded policy schema")?;
++    if let Err(error)=validator.validate(data){
++        bail!("Invalid {name} at {}. Check the types and remove unknown fields.",error.instance_path());
++    }
++    Ok(())
++}
++fn url(raw:&Value,https:bool)->Result<()>{
++    if raw.is_null(){return Ok(());}
++    let url=url::Url::parse(raw.as_str().unwrap_or_default()).context("Invalid policy URL")?;
++    ensure!(url.has_host()&&url.username().is_empty()&&url.password().is_none()&&
++        (url.scheme()=="https"||!https&&url.scheme()=="http"),"Invalid policy URL");
++    Ok(())
++}
++impl Policy{
++    fn read(path:PathBuf,doc:Value)->Result<Self>{
++        validate("policy",&doc)?;
++        let name=s(&doc,"organization").trim();
++        ensure!(!name.is_empty()&&!name.chars().any(char::is_control),"Invalid policy organization");
++        url(&doc["supportUrl"],false)?;
++        let mut summary=json!({"organization":name,"lockedSettings":[]});
++        if doc["supportUrl"].is_string(){summary["supportUrl"]=doc["supportUrl"].clone();}
++        let mut limits=doc["limits"].clone();
++        if limits.is_object(){
++            if limits["updates"].is_object(){
++                url(&limits["updates"]["feedUrl"],true)?;
++                limits["updates"].as_object_mut().unwrap().remove("feedUrl");
++            }
++            if limits["clients"].is_array()&&!items(&limits["clients"]).any(|v|v=="remote"){limits["connect"]=json!(false);}
++            if let Some(data)=providers::validate_limits(&doc["limits"])?{limits["providers"]=data;}
++            summary["limits"]=limits;
++        }
++        let mut result=Self{path,document:doc,summary};
++        result.validate_settings()?;
++        Ok(result)
++    }
++    pub fn denied(&self,capability:&str)->String{format!("{} policy does not allow {capability}",s(&self.summary,"organization"))}
++    pub fn allows(&self,key:&str)->bool{self.summary["limits"][key]!=false}
++    fn client(&self,kind:&str)->bool{
++        let allowed=&self.summary["limits"]["clients"];
++        !allowed.is_array()||items(allowed).any(|v|v==kind)
++    }
++    fn mode(&self,mode:&str)->bool{
++        let Some(max)=self.summary["limits"]["maxRuntimeMode"].as_str()else{return true};
++        let level=|key:&str|["approval-required","auto-accept-edits","auto","full-access"].iter().position(|v|*v==key);
++        level(mode).zip(level(max)).is_some_and(|(a,b)|a<=b)
++    }
++}
++pub(crate) fn current()->Result<&'static Policy>{
++    MACHINE.as_ref().map_err(|error|anyhow::anyhow!("Invalid managed policy. {error}"))
++}
++pub(crate) fn active()->Option<&'static Policy>{current().ok().filter(|p|p.document.is_object())}
++pub(crate) fn allowed(key:&str)->bool{current().is_ok_and(|p|p.allows(key))}
++pub(crate) fn require(key:&str)->Result<()>{
++    let policy=current()?;
++    ensure!(policy.allows(key),policy.denied(key));
++    Ok(())
++}
++pub(crate) fn client(kind:&str)->bool{current().is_ok_and(|p|p.client(kind))}
++pub(crate) fn check_client(kind:&str)->Result<()>{
++    let policy=current()?;
++    ensure!(policy.client(kind),policy.denied(kind));
++    Ok(())
++}
++pub(crate) fn mode_allowed(mode:&str)->bool{current().is_ok_and(|p|p.mode(mode))}
++pub(crate) fn check_mode(mode:&str)->Result<()>{
++    let policy=current()?;
++    ensure!(policy.mode(mode),policy.denied(mode));
++    Ok(())
++}
++pub(crate) fn apply(settings:&mut Value)->Result<()>{
++    let policy=current()?;
++    if policy.document.is_object(){policy.apply_settings(settings)?;}
++    Ok(())
++}
++pub(crate) fn changes(before:&Value,after:&mut Value)->Result<()>{
++    let policy=current()?;
++    if policy.document.is_object(){
++        policy.check_changes(before,after)?;
++        providers::check_changes(policy,before,after)?;
++    }
++    Ok(())
++}
+diff --git a/native/t3-code/server/src/policy/settings.rs b/native/t3-code/server/src/policy/settings.rs
+new file mode 100644
+--- /dev/null
++++ b/native/t3-code/server/src/policy/settings.rs
+@@ -0,0 +1,139 @@
++use super::*;
++
++fn get<'a>(data:&'a Value,key:&str)->Option<&'a Value>{
++    key.split('.').try_fold(data,|value,key|value.get(key))
++}
++fn put(data:&mut Value,key:&str,value:Option<&Value>){
++    let mut parts=key.split('.').peekable();
++    let mut target=data;
++    while let Some(name)=parts.next(){
++        if !target.is_object(){
++            if value.is_none(){return;}
++            *target=json!({});
++        }
++        let map=target.as_object_mut().unwrap();
++        if parts.peek().is_none(){
++            if let Some(v)=value{map.insert(name.to_owned(),v.clone());}else{map.remove(name);}
++            return
++        }
++        if value.is_none()&&!map.contains_key(name){return;}
++        target=map.entry(name).or_insert_with(||json!({}));
++    }
++}
++fn credential(value:&Value)->bool{
++    if value["sensitive"]==true&&!s(value,"value").is_empty()&&value["valueRedacted"]!=true{return true;}
++    items(value).any(credential)||object(value).any(|(key,data)|{
++        (matches!(key.as_str(),"apiKey"|"password"|"privateKey"|"accessToken"|"refreshToken")&&data.as_str().is_some_and(|s|!s.is_empty()))||credential(data)
++    })
++}
++fn known_key(path:&str)->bool{
++    let head=path.split('.').next().unwrap_or_default();
++    let defaults=&SCHEMAS["defaults"];
++    if !path.split('.').all(|name|!name.is_empty()&&!matches!(name,"__proto__"|"prototype"|"constructor")){return false;}
++    if defaults.get(path).is_some()||object(defaults).any(|(key,_)|key.starts_with(&format!("{path}."))){return true;}
++    // Open maps may be managed at an entry boundary but cannot be walked
++    // through arrays, optional primitives, or provider-specific internals.
++    let key=&SCHEMAS["settings"]["properties"][head];
++    defaults.get(head).is_some()&&path.split('.').count()==2&&
++        (items(&key["anyOf"]).any(|v|v["additionalProperties"].is_object())||key["additionalProperties"].is_object())
++}
++fn defaults(target:&mut Value,value:&Value){
++    if let Some(owner)=target.as_object_mut()&&let Some(entries)=value.as_object(){
++        for (key,default) in entries{
++            if let Some(saved)=owner.get_mut(key){defaults(saved,default);}
++            else{owner.insert(key.to_string(),default.clone());}
++        }
++    }
++}
++
++impl Policy{
++    pub(super) fn validate_settings(&mut self)->Result<()>{
++        let entries=&self.document["settings"];
++        let mut checked=json!({});
++        let mut locks=vec![];
++        for (key,setting) in object(entries){
++            ensure!(known_key(key),"Unknown or unmanageable setting {key}");
++            ensure!(!object(entries).any(|(other,_)|other.starts_with(&format!("{key}."))),"Overlapping managed setting {key}");
++            let item=&setting["value"];
++            ensure!(!credential(item),"Credentials cannot be deployed in a managed setting");
++            if key=="defaultRuntimeMode"&&let Some(mode)=item.as_str(){ensure!(self.mode(mode),"Default runtime mode exceeds the allowed maximum");}
++            if setting["locked"]==true{
++                if key.starts_with("storageCleanup.worktree")||key=="storageCleanup"{
++                    ensure!(entries["worktreeCleanup"]["locked"]==true,"Lock worktreeCleanup together with storage cleanup rules");
++                }
++                locks.push(key.clone());
++            }else if let Some(map)=item.as_object(){
++                let built_in=&SCHEMAS["defaults"][key];
++                if built_in.is_object(){
++                    ensure!(map.keys().all(|id|built_in.get(id).is_some()),"Lock {key} to add a managed entry");
++                }else{
++                    ensure!(object(&SCHEMAS["defaults"]).any(|(p,_)|p.starts_with(&format!("{key}."))),"Lock {key} to add a managed entry");
++                }
++            }
++            put(&mut checked,key,Some(item));
++        }
++        if !checked.as_object().unwrap().is_empty(){validate("settings",&checked)?;}
++        self.summary["lockedSettings"]=json!(locks);
++        Ok(())
++    }
++    fn project_override(key:&str)->bool{
++        let head=key.split('.').next().unwrap_or_default();
++        items(&SCHEMAS["overrides"]).any(|key|key==head)
++    }
++    pub(super) fn apply_settings(&self,settings:&mut Value)->Result<()>{
++        ensure!(settings.is_object(),"Expected settings map");
++        for (key,rule) in object(&self.document["settings"]){
++            let locked=rule["locked"]==true;
++            if locked||get(settings,key).is_none(){
++                put(settings,key,Some(&rule["value"]));
++            }else if let Some(saved)=get(settings,key){
++                let mut next=saved.clone();
++                defaults(&mut next,&rule["value"]);
++                put(settings,key,Some(&next));
++            }
++            if locked{
++                if Self::project_override(key)&&let Some(projects)=settings.get_mut("projectSettingsOverrides").and_then(Value::as_object_mut){
++                    for project in projects.values_mut(){put(project,key,None);}
++                }
++                let overrides=match key.as_str(){
++                    "enableAgentBrowserAccess"=>Some("projectAgentBrowserAccessOverrides"),
++                    "defaultAutoPull"=>Some("projectAutoPullOverrides"),
++                    "defaultProjectScripts"=>Some("projectScriptOverrides"),
++                    _=>None,
++                };
++                if let Some(key)=overrides{settings[key]=json!({});}
++            }
++        }
++        if let Some(mode)=settings["defaultRuntimeMode"].as_str()&&!self.mode(mode){
++            settings["defaultRuntimeMode"]=self.summary["limits"]["maxRuntimeMode"].clone();
++        }
++        if !self.allows("previewTunnel"){settings["enablePreviewTunnel"]=json!(false);}
++        if !self.allows("telemetry"){settings["observability"]=json!({});}
++        Ok(())
++    }
++    pub(super) fn check_changes(&self,before:&Value,after:&mut Value)->Result<()>{
++        for (key,rule) in object(&self.document["settings"]).filter(|(_,v)|v["locked"]==true){
++            let previous=get(before,key);
++            if previous!=get(after,key){
++                ensure!(get(after,key)==Some(&rule["value"]),self.denied(key));
++                put(after,key,previous);
++            }
++            if Self::project_override(key){
++                for (id,project) in object(&after["projectSettingsOverrides"]){
++                    let changed=get(project,key);
++                    ensure!(changed.is_none()||get(&before["projectSettingsOverrides"][id],key)==changed,self.denied(key));
++                }
++            }
++            if let Some(name)=match key.as_str(){
++                "enableAgentBrowserAccess"=>Some("projectAgentBrowserAccessOverrides"),
++                "defaultAutoPull"=>Some("projectAutoPullOverrides"),
++                "defaultProjectScripts"=>Some("projectScriptOverrides"),_=>None,
++            }{ensure!(after[name]==before[name],self.denied(key));}
++        }
++        if before["defaultRuntimeMode"]!=after["defaultRuntimeMode"]&&let Some(mode)=after["defaultRuntimeMode"].as_str(){
++            ensure!(self.mode(mode),self.denied(mode));
++        }
++        if !self.allows("previewTunnel"){ensure!(after["enablePreviewTunnel"]!=true||before["enablePreviewTunnel"]==true,self.denied("preview tunnel"));}
++        Ok(())
++    }
++}

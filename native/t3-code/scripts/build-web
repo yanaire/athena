@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+target=$(pwd)/target
+tools=$target/web-tools
+version=0.2.130
+bindgen=$tools/bin/wasm-bindgen
+if [ "$(wasm-bindgen --version 2>/dev/null || true)" = "wasm-bindgen $version" ]; then
+    bindgen=wasm-bindgen
+elif [ "$("$bindgen" --version 2>/dev/null || true)" != "wasm-bindgen $version" ]; then
+    cargo install --locked --root "$tools" --target-dir "$tools/build" --version "=$version" wasm-bindgen-cli
+fi
+if ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
+    rustup target add wasm32-unknown-unknown
+fi
+mkdir -p "$target"
+stage=$(mktemp -d "$target/web-build.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+cargo build --target-dir "$target" --locked -p t3-web --profile web --target wasm32-unknown-unknown
+"$bindgen" --target web --no-typescript --out-name t3 --out-dir "$stage" "$target/wasm32-unknown-unknown/web/t3_web.wasm"
+# All application behavior and the entry point live in Rust. Start the
+# generated Wasm loader as soon as the module is evaluated.
+grep -q 'function __wbg_init' "$stage/t3.js"
+printf '\nawait __wbg_init();\n' >> "$stage/t3.js"
+mkdir -p "$target/web-dist"
+mv "$stage/t3.js" "$stage/t3_bg.wasm" "$target/web-dist/"

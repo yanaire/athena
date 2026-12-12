@@ -1,0 +1,495 @@
+use super::*;
+use crate::app::id;
+
+fn collection(kind: &str) -> &'static str {
+    match kind {
+        "ssh" => "deviceHosts",
+        "eas" => "easDeviceHosts",
+        _ => "simlockDeviceHosts",
+    }
+}
+fn label(kind: &str) -> &'static str {
+    match kind {
+        "ssh" => "SSH",
+        "eas" => "Expo Simulators",
+        "simlock" => "Simlock",
+        _ => "로컬",
+    }
+}
+pub(super) struct Editor {
+    host: Value,
+    check: Value,
+    token: String,
+    clear: bool,
+    remove: bool,
+    key: &'static str,
+    existing: bool,
+}
+impl Editor {
+    pub(super) fn new(config: Option<&Value>, kind: &str) -> Self {
+        let mut host = config
+            .cloned()
+            .unwrap_or_else(|| json!({"kind":kind,"label":label(kind),"id":id()}));
+        host["kind"] = json!(kind);
+        Self {
+            host,
+            token: String::new(),
+            check: Value::Null,
+            clear: false,
+            remove: false,
+            key: if kind == "eas" {
+                "accessToken"
+            } else {
+                "agentToken"
+            },
+            existing: config.is_some(),
+        }
+    }
+    pub(super) fn receive(&mut self, v: Value) {
+        self.check = v;
+    }
+    fn token_field(&mut self, ui: &mut Ui) {
+        let saved = self.host[self.key].is_object() || !s(&self.host, self.key).is_empty();
+        ui.label(if self.key == "agentToken" {
+            "에이전트 토큰"
+        } else {
+            "Expo 액세스 토큰"
+        });
+        let hint = if saved {
+            "저장된 토큰 유지"
+        } else if self.key == "agentToken" {
+            "같은 주소의 환경 변수 사용"
+        } else {
+            "EXPO_TOKEN 또는 eas login 사용"
+        };
+        ui.add_enabled(
+            !self.clear,
+            egui::TextEdit::singleline(&mut self.token)
+                .password(true)
+                .hint_text(hint)
+                .desired_width(f32::INFINITY),
+        );
+        if saved
+            && ui
+                .checkbox(&mut self.clear, "저장한 인증 정보 지우기")
+                .changed()
+        {
+            self.token.clear();
+        }
+        if self.clear {
+            self.check = Value::Null;
+        }
+    }
+    fn test(&self) -> (&'static str, Value) {
+        if self.host["kind"] == "ssh" {
+            return ("device.testHost", self.host.clone());
+        }
+        let mut input = json!({});
+        if !self.clear && self.existing {
+            input["hostId"] = self.host["id"].clone();
+        }
+        if !self.token.trim().is_empty() {
+            input[self.key] = json!(self.token.trim());
+        }
+        if self.host["kind"] == "eas" {
+            ("device.easAccount", input)
+        } else {
+            input["gatewayUrl"] = self.host["gatewayUrl"].clone();
+            ("device.simlockIdentity", input)
+        }
+    }
+    fn patch(&self, settings: &Value) -> Value {
+        let list = collection(s(&self.host, "kind"));
+        let mut entries = rows(settings, list).to_vec();
+        let mut value = self.host.clone();
+        if self.clear || !self.token.is_empty() {
+            value[self.key] = json!(self.token.trim());
+        }
+        if self.remove {
+            entries.retain(|v| v["id"] != value["id"]);
+        } else if let Some(old) = entries.iter_mut().find(|v| v["id"] == value["id"]) {
+            *old = value;
+        } else {
+            entries.push(value);
+        }
+        let mut patch = json!({(list):entries});
+        if self.host["kind"] == "simlock" && !self.remove {
+            patch["simlockDeviceHostsEnabled"] = json!(true);
+        }
+        patch
+    }
+    fn ui(&mut self, ui: &mut Ui) -> Decision {
+        let kind = s(&self.host, "kind").to_string();
+        let old = self.host.clone();
+        let token = self.token.clone();
+        let mut decision = Decision::None;
+        ui.horizontal_wrapped(|ui| {
+            if button(ui, Icon::Back, "호스트 목록", false).clicked() {
+                decision = Decision::Back;
+            }
+            ui.strong(label(&kind));
+        });
+        ui.add_space(8.);
+        entry(ui, &mut self.host, "label", "표시 이름", "호스트 이름");
+        match kind.as_str() {
+            "ssh" => {
+                entry(
+                    ui,
+                    &mut self.host,
+                    "target",
+                    "SSH 주소",
+                    "user@host 또는 SSH 별칭",
+                );
+                entry(
+                    ui,
+                    &mut self.host,
+                    "identityFile",
+                    "키 파일 경로",
+                    "기본 SSH 설정 사용",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    let mut custom = self.host["port"].is_number();
+                    if ui.checkbox(&mut custom, "포트 지정").changed() {
+                        if custom {
+                            self.host["port"] = json!(22);
+                        } else {
+                            self.host.as_object_mut().unwrap().remove("port");
+                        }
+                    }
+                    if custom {
+                        number(ui, &mut self.host, "port", "포트", 22, 1, 65535);
+                    }
+                });
+                caption(
+                    ui,
+                    "서버에 등록한 SSH 호스트 키와 비대화형 인증을 사용합니다. 원격 컴퓨터에 SDK가 설치되어 있어야 합니다.",
+                );
+            }
+            "eas" => {
+                self.token_field(ui);
+                entry(
+                    ui,
+                    &mut self.host,
+                    "appId",
+                    "기본 Expo 프로젝트 ID",
+                    "프로젝트의 app.json에서 자동 감지",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    let minutes = number(
+                        ui,
+                        &mut self.host,
+                        "maxSessionMinutes",
+                        "최대 실행 시간(분)",
+                        30,
+                        2,
+                        115,
+                    );
+                    number(
+                        ui,
+                        &mut self.host,
+                        "idleMinutes",
+                        "유휴 제한(분)",
+                        10,
+                        1,
+                        (minutes - 1).min(60),
+                    );
+                    number(
+                        ui,
+                        &mut self.host,
+                        "maxConcurrentSessions",
+                        "동시 실행",
+                        2,
+                        1,
+                        20,
+                    );
+                });
+                caption(
+                    ui,
+                    "기기를 시작하면 Expo 사용료가 발생할 수 있습니다. 계정 조회와 기기 목록 확인으로 세션을 시작하지 않습니다.",
+                );
+            }
+            _ => {
+                entry(
+                    ui,
+                    &mut self.host,
+                    "gatewayUrl",
+                    "게이트웨이 주소",
+                    "https://gateway.example.net",
+                );
+                self.token_field(ui);
+                ui.horizontal_wrapped(|ui| {
+                    number(
+                        ui,
+                        &mut self.host,
+                        "maxLeaseMinutes",
+                        "최대 임대 시간(분)",
+                        60,
+                        5,
+                        240,
+                    );
+                    number(ui, &mut self.host, "maxLeases", "동시 임대", 2, 1, 20);
+                });
+                caption(
+                    ui,
+                    "직접 운영하는 게이트웨이의 agent 역할 토큰이 필요합니다. 저장 시 Simlock 호스트를 활성화합니다.",
+                );
+            }
+        }
+        if old != self.host || token != self.token {
+            self.check = Value::Null;
+        }
+        ui.add_space(8.);
+        if let Some(name) = self.check["signedInAs"].as_str() {
+            ui.horizontal(|ui| {
+                chip(ui, "인증됨", success());
+                ui.strong(name);
+            });
+            if self.check["apps"].is_array() {
+                egui::ScrollArea::vertical()
+                    .id_salt("expo-projects")
+                    .max_height(128.)
+                    .show(ui, |ui| {
+                        for app in rows(&self.check, "apps") {
+                            if ui
+                                .selectable_label(
+                                    self.host["appId"] == app["id"],
+                                    s(app, "fullName"),
+                                )
+                                .clicked()
+                            {
+                                self.host["appId"] = app["id"].clone();
+                            }
+                        }
+                    });
+            }
+        } else if self.check["platforms"].is_array() {
+            ui.horizontal_wrapped(|ui| {
+                chip(ui, "SSH 연결됨", success());
+                for p in rows(&self.check, "platforms") {
+                    chip(
+                        ui,
+                        platform(p),
+                        if p["available"] == true {
+                            success()
+                        } else {
+                            muted()
+                        },
+                    );
+                }
+            });
+        }
+        ui.add_space(10.);
+        if self.remove {
+            ui.label("호스트와 저장된 인증 정보를 삭제할까요?");
+            ui.horizontal(|ui| {
+                if ui.button("취소").clicked() {
+                    self.remove = false;
+                }
+                if ui
+                    .button(RichText::new("삭제 확인").color(error_color()))
+                    .clicked()
+                {
+                    decision = Decision::Save;
+                }
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                if button(
+                    ui,
+                    Icon::Refresh,
+                    if kind == "ssh" {
+                        "연결 테스트"
+                    } else {
+                        "계정 확인"
+                    },
+                    false,
+                )
+                .clicked()
+                {
+                    decision = Decision::Verify;
+                }
+                if primary(ui, Icon::Check, "저장").clicked() {
+                    decision = Decision::Save;
+                }
+                if self.existing && ui.button("호스트 삭제").clicked() {
+                    self.remove = true;
+                }
+            });
+        }
+        decision
+    }
+}
+fn number(
+    ui: &mut Ui,
+    v: &mut Value,
+    key: &str,
+    label: &str,
+    default: u64,
+    low: u64,
+    high: u64,
+) -> u64 {
+    let mut n = v[key].as_u64().unwrap_or(default).clamp(low, high);
+    ui.label(label);
+    ui.add(egui::DragValue::new(&mut n).range(low..=high));
+    v[key] = json!(n);
+    n
+}
+fn entry(ui: &mut Ui, row: &mut Value, key: &str, label: &str, hint: &str) {
+    ui.label(label);
+    let mut text = s(row, key).to_owned();
+    if ui
+        .add(
+            egui::TextEdit::singleline(&mut text)
+                .hint_text(hint)
+                .desired_width(f32::INFINITY),
+        )
+        .changed()
+    {
+        if text.is_empty() {
+            row.as_object_mut().unwrap().remove(key);
+        } else {
+            row[key] = json!(text);
+        }
+    }
+}
+enum Decision {
+    None,
+    Back,
+    Save,
+    Verify,
+}
+
+impl App {
+    pub(crate) fn leave_device_settings(&mut self) {
+        self.tools.device.editor = None;
+    }
+    pub(crate) fn device_options(&mut self, ui: &mut Ui) {
+        let busy = self.device_busy();
+        let settings = &self.config["settings"];
+        let page = &mut self.tools.device;
+        page.error(ui);
+        if busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(if page.tool.is_empty() {
+                    "기기를 확인하고 있습니다."
+                } else {
+                    "기기 도구를 설치하고 있습니다."
+                });
+            });
+        }
+        if let Some(editor) = &mut page.editor {
+            let decision = ui.add_enabled_ui(!busy, |ui| editor.ui(ui)).inner;
+            match decision {
+                Decision::None => {}
+                Decision::Back => {
+                    page.editor = None;
+                }
+                Decision::Verify => {
+                    let (method, input) = editor.test();
+                    self.device_job(Verify, method, input);
+                }
+                Decision::Save => {
+                    let patch = editor.patch(settings);
+                    self.device_job(Save, "server.updateSettings", json!({"patch":patch}));
+                }
+            }
+            return;
+        }
+        let mut job = None;
+        let mut opening = false;
+        let mut enabled = settings["enableDeviceSupport"] == true;
+        let mut agents = settings["enableAgentDeviceAccess"] == true;
+        ui.add_enabled_ui(!busy,|ui|{
+            ui.horizontal_wrapped(|ui|{
+                ui.heading("기기");
+                if enabled&&button(ui,Icon::Device,"패널 열기",false).clicked(){opening=true;}
+            });
+            if ui.checkbox(&mut enabled,"기기 기능 사용").changed(){
+                job=Some((Setup,"device.configure",json!({"enabled":enabled,"onboardingCompleted":enabled})));
+            }
+            ui.add_enabled_ui(enabled,|ui|{
+                if ui.checkbox(&mut agents,"에이전트의 기기 조회와 제어 허용").changed(){
+                    job=Some((Setup,"device.configure",json!({"agentAccessEnabled":agents})));
+                }
+                if !self.project.is_empty(){
+                    let mut mode=settings["projectSettingsOverrides"][&self.project]["enableAgentDeviceAccess"].as_bool();
+                    let before=mode;
+                    ui.horizontal_wrapped(|ui|{
+                        ui.label("현재 프로젝트");
+                        for (choice,title) in [(None,"기본 설정"),(Some(true),"허용"),(Some(false),"차단")]{ui.selectable_value(&mut mode,choice,title);}
+                    });
+                    if before!=mode{
+                        let mut data=settings["projectSettingsOverrides"][&self.project].clone();
+                        if mode.is_none(){if let Some(v)=data.as_object_mut(){v.remove("enableAgentDeviceAccess");}}else{data["enableAgentDeviceAccess"]=json!(mode);}
+                        job=Some((Save,"server.updateSettings",json!({"patch":{"projectSettingsOverrides":{(&self.project):data}}})));
+                    }
+                }
+            });
+            caption(ui,"허용하면 에이전트가 화면을 읽고 앱을 제어할 수 있습니다. 유료 원격 세션은 기기 패널에서 먼저 시작하세요.");
+            ui.add_space(9.);ui.separator();
+            ui.horizontal_wrapped(|ui|{
+                ui.strong("기기 호스트");
+                if button(ui,Icon::Refresh,"확인",false).clicked(){job=Some((Inspect,"device.list",json!({"inspectOnly":true})));}
+                for kind in ["ssh","eas","simlock"]{
+                    if button(ui,Icon::Plus,label(kind),false).clicked(){page.editor=Some(Editor::new(None,kind));}
+                }
+            });
+            let mut simlock=settings["simlockDeviceHostsEnabled"]==true;
+            if !rows(settings,"simlockDeviceHosts").is_empty()&&ui.checkbox(&mut simlock,"Simlock 호스트 사용").changed(){
+                job=Some((Save,"server.updateSettings",json!({"patch":{"simlockDeviceHostsEnabled":simlock}})));
+            }
+            let local=json!({"kind":"local","id":"local","label":"이 컴퓨터"});
+            for host in std::iter::once(&local).chain(["deviceHosts","easDeviceHosts","simlockDeviceHosts"].into_iter().flat_map(|k|rows(settings,k))){
+                let kind=host["kind"].as_str().unwrap_or("ssh");
+                let info=hosts(&page.data).find(|v|v["id"]==host["id"]).cloned().unwrap_or_default();
+                let state=&page.data["hostStatuses"][s(host,"id")];
+                ui.push_id(s(host,"id"),|ui|{
+                    Frame::new().fill(side()).inner_margin(10).corner_radius(8).show(ui,|ui|{
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui|{
+                            ui.strong(host_name(host));
+                            caption(ui,label(kind));
+                            for p in rows(&info,"platforms"){
+                                chip(ui,platform(p),if p["available"]==true{success()}else{muted()});
+                            }
+                            if state["status"]!="idle"{
+                                let (name,color)=status(state);chip(ui,name,color);
+                            }
+                            if kind!="local"&&ui.button("편집").clicked(){page.editor=Some(Editor::new(Some(host),kind));}
+                            if enabled&&ui.button("다시 연결").clicked(){job=Some((List,"device.list",json!({"retryHostId":host["id"]})));}
+                        });
+                        if let Some(detail)=state["detail"].as_str(){caption(ui,detail);}
+                        if kind!="local"{return;}
+                        for (key,name) in [("agent","agent-device"),("hub","expo-device-hub")]{
+                            let tool=&info["tools"][key];
+                            if tool.is_null(){continue;}
+                            let installed=rows(tool,"installedVersions").iter().filter_map(Value::as_str).collect::<Vec<_>>();
+                            ui.horizontal_wrapped(|ui|{
+                                ui.monospace(name);
+                                caption(ui,if installed.is_empty(){"미설치"}else{installed[0]});
+                                if !installed.contains(&s(tool,"requiredVersion")){
+                                    let text=format!("{} 설치",s(tool,"requiredVersion"));
+                                    if ui.add_enabled(enabled,egui::Button::new(text)).on_hover_text("npm을 통해 이 프로필에만 설치합니다.").clicked(){
+                                        page.tool=key;
+                                        job=Some((Tool,"device.list",json!({"updateTool":key,"retryHostId":"local"})));
+                                    }
+                                }
+                            });
+                        }
+                    });
+                });
+                ui.add_space(5.);
+            }
+            caption(ui,"로컬 iOS는 Xcode, Android는 SDK가 필요합니다. agent-device는 에이전트와 iOS 입력에, expo-device-hub는 원격 웹 클라이언트의 실시간 보기에 사용됩니다.");
+        });
+        if let Some((op, method, params)) = job {
+            self.device_job(op, method, params);
+        }
+        if opening {
+            self.settings.visible = false;
+            self.tools.panel = Panel::Device;
+            self.load_devices();
+        }
+    }
+}

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Launch only the synthetic profile and the local fixture provider. A real
+# desktop session is required. Captures and temporary data stay under target.
+set -eu
+cd "$(dirname "$0")/.."
+command -v node >/dev/null
+command -v git >/dev/null
+cargo build --workspace --features smoke --locked
+out=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd -P)
+mkdir -p target
+trial=$(mktemp -d "$PWD/target/desktop-smoke.XXXXXX")
+project="$trial/Sample Project"
+home="$trial/home"
+bin="$trial/bin"
+mkdir -p "$project/src" "$project/figures" "$project/tests" "$home/.codex/sessions/2026/12/12" "$bin"
+printf 'Smoke output in %s/out\n' "$trial"
+git -C "$project" init -q -b main
+printf '# 개발 노트\n' > "$project/README.md"
+git -C "$project" add README.md
+git -C "$project" -c core.hooksPath=/dev/null -c commit.gpgSign=false \
+    -c user.name=Tester -c user.email=user@example.invalid commit -qm first
+printf '데이터 검증을 진행합니다.\n' >> "$project/README.md"
+printf 'fn main() {}\n' > "$project/src/main.rs"
+git -C "$project" remote add origin https://github.com/sample/test.git
+touch "$bin/fixture-device"
+for tool in xcrun adb emulator agent-device expo-device-hub; do
+    cp server/tests/device-peer.mjs "$bin/$tool"
+    chmod 700 "$bin/$tool"
+done
+ln -s "$out/t3-offline-provider" "$bin/codex"
+cp server/tests/forge-peer.mjs "$bin/gh"
+chmod 700 "$bin/gh"
+printf '{"type":"module"}\n' > "$bin/package.json"
+node -e 'console.log(JSON.stringify({type:"session_meta",payload:{cwd:require("node:fs").realpathSync(process.argv[1]),id:"test-workspace"}}))' \
+    "$project" > "$home/.codex/sessions/2026/12/12/rollout-demo.jsonl"
+# Optional synthetic speech fixture. Never record from an actual microphone.
+set --
+if [ -n "${T3_TEST_VOICE_CACHE:-}" ]; then
+    test -s "$T3_TEST_VOICE_CACHE/phrase.raw"
+    set -- "T3_VOICE_CACHE=$T3_TEST_VOICE_CACHE"
+fi
+env -i HOME="$home" SHELL=/bin/sh PATH="$bin:$PATH" LANG="${LANG:-en_US.UTF-8}" \
+    TMPDIR="${TMPDIR:-/tmp}" DISPLAY="${DISPLAY:-}" WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" \
+    XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" XAUTHORITY="${XAUTHORITY:-}" \
+    GIT_ALLOW_PROTOCOL=file GIT_CONFIG_NOSYSTEM=1 \
+    CODEX_HOME="$home/.codex" CLAUDE_CONFIG_DIR="$home/.claude" \
+    T3_TEST_FORGE=1 T3_TEST_PROVIDER="$bin" T3_TEST_DEVICES="$bin" "$@" \
+    "$out/t3-code" "$project" --base-dir "$trial/state" --smoke "$trial/out"
+for file in chat approval settings workflow handoff browser device guest voice thread_later; do
+    test -s "$trial/out/$file.png"
+done
+if [ -n "${T3_TEST_VOICE_CACHE:-}" ]; then test -s "$trial/out/voice_text.png"; fi
+printf 'Rendered %s smoke states\n' "$(find "$trial/out" -name '*.png' | wc -l | tr -d ' ')"

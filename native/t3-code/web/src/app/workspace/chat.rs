@@ -1,0 +1,397 @@
+use super::*;
+use prompt::{Draft, Edit};
+use web_sys::HtmlElement;
+
+#[derive(Properties, Clone, PartialEq)]
+pub(super) struct Props {
+    pub session: Session,
+    pub thread: String,
+    pub project: Value,
+    pub config: Value,
+    pub onpick: Callback<(String, String)>,
+    pub error: Callback<String>,
+}
+pub(super) struct Chat {
+    _subscription: Option<Subscription>,
+    timeline: Timeline,
+    draft: Draft,
+    waiting: bool,
+    dictating: bool,
+    viewport: NodeRef,
+    follow: bool,
+    history: bool,
+    offset: Option<i32>,
+    key: String,
+    show_guest: bool,
+    invite: Option<(String, String)>,
+    suggestion: Option<Subscription>,
+    hint: String,
+}
+pub(super) enum Action {
+    Event(Reply),
+    Dictating(bool),
+    Edit(Edit),
+    Send,
+    Sent(Reply),
+    Upload(Vec<web_sys::File>),
+    Uploaded(Result<Vec<Value>, String>),
+    Command(Value),
+    Direct(&'static str, Value),
+    Reply(Reply),
+    Follow,
+    History,
+    Earlier(String, Reply),
+    Guest,
+    CreateInvite,
+    Invite(Reply),
+    Suggestion(Reply),
+}
+impl Chat {
+    fn act(&mut self, ctx: &Context<Self>, input: Value) {
+        let props = ctx.props();
+        if !props.session.operate() || props.thread.is_empty() || self.waiting {
+            return;
+        }
+        self.waiting = true;
+        let api = props.session.bus.clone();
+        let target = props.thread.clone();
+        ctx.link()
+            .send_future(async move { Action::Reply(api.command(&target, input).await) });
+    }
+    fn earlier(&mut self, ctx: &Context<Self>) {
+        if self.history {
+            return;
+        }
+        let Some(cursor) = self.timeline.cursor.clone() else {
+            return;
+        };
+        self.history = true;
+        let thread =
+            url::form_urlencoded::byte_serialize(ctx.props().thread.as_bytes()).collect::<String>();
+        let endpoint = query(
+            &format!("/api/orchestration/threads/{thread}/history"),
+            &[("cursor", &cursor)],
+        );
+        ctx.link()
+            .send_future(async move { Action::Earlier(cursor, get(&endpoint).await) });
+    }
+    fn guest(&self, ctx: &Context<Self>) -> Html {
+        let share = &self.timeline.current["thread"]["guestShare"];
+        let link = ctx.link();
+        let admin = ctx.props().session.permits("access:write");
+        let count = rows(share, "messages")
+            .iter()
+            .filter(|m| m["status"] == "pending")
+            .count();
+        let can_create = admin && ctx.props().config["settings"]["guestSharingEnabled"] == true;
+        if !share.is_object() && !can_create {
+            return Html::default();
+        }
+        let close = link.batch_callback(|_| {
+            window()
+                .confirm_with_message("초대를 취소하고 모든 게스트 접속을 종료할까요?")
+                .unwrap_or(false)
+                .then(|| Action::Command(json!({"type":"thread.guest-share.close"})))
+        });
+        html! {<div class="guest-controls">
+            <button class="subtle" onclick={link.callback(|_|Action::Guest)}>
+                {if count>0{format!("검토할 제안 {count}개")}else if share.is_object(){"게스트 공유 관리".into()}else{"게스트 초대".into()}}
+            </button>
+            if self.show_guest{
+                <section class="review">
+                    if let Some(name)=share["guestName"].as_str(){<strong>{format!("{name} · 게스트")}</strong>}
+                    if share.is_object(){<small>{format!("{} 만료",time(s(share,"expiresAt")))}</small>}
+                    if can_create{
+                        if let Some((key,value))=&self.invite&&share["id"]==*key&&share["guestName"].is_null(){
+                            <button onclick={{let value=value.clone(); Callback::from(move|_|{let _=window().navigator().clipboard().write_text(&value);})}}>{"초대 링크 복사"}</button>
+                        }
+                        if count==0{
+                            <button disabled={self.waiting} onclick={link.callback(|_|Action::CreateInvite)}>
+                                {if share.is_object(){"링크 교체"}else{"24시간 초대 링크 만들기"}}
+                            </button>
+                        }
+                    }
+                    if share.is_object()&&ctx.props().session.operate(){<button onclick={close}>{"공유 종료"}</button>}
+                    {for rows(share,"messages").iter().filter(|m|m["status"]=="pending").map(|m|{
+                        let key=m["id"].clone();
+                        let send=json!({"type":"message.dispatch","guestMessageId":key,"messageId":id(),"text":"","createdBy":"user","creationSource":"web","attachments":[],
+                            "dispatchMode":{"type":"queue_after_active"}});
+                        html!{<div class="review-row">
+                            <div class="prompt">{s(m,"text")}</div>
+                            {for rows(m,"attachments").iter().map(|f|thread::attachment(f,""))}
+                            <div class="bar">
+                                <button disabled={self.waiting} onclick={link.callback(move|_|Action::Command(send.clone()))}>{"승인하고 전송"}</button>
+                                <button disabled={self.waiting} onclick={link.callback(move|_|Action::Command(json!({"type":"thread.guest-message.dismiss","guestMessageId":key})))}>{"거절"}</button>
+                            </div>
+                        </div>}
+                    })}
+                </section>
+            }
+        </div>}
+    }
+}
+impl Component for Chat {
+    type Properties = Props;
+    type Message = Action;
+    fn create(ctx: &Context<Self>) -> Self {
+        let p = ctx.props();
+        let key = format!(
+            "t3/draft/{}/{}/{}",
+            s(&p.session.auth, "sessionId"),
+            s(&p.project, "id"),
+            p.thread
+        );
+        let draft = Draft::load(&key, p);
+        let subscription = (!p.thread.is_empty())
+            .then(|| {
+                p.session.bus.subscribe(
+                    "orchestration.subscribeThread",
+                    json!({"threadId":p.thread,"acceptBoundedSnapshot":true}),
+                    ctx.link().callback(Action::Event),
+                )
+            })
+            .flatten();
+        Self {
+            _subscription: subscription,
+            timeline: Timeline::default(),
+            draft,
+            waiting: false,
+            dictating: false,
+            viewport: NodeRef::default(),
+            follow: true,
+            offset: None,
+            history: false,
+            key,
+            show_guest: false,
+            invite: None,
+            suggestion: None,
+            hint: String::new(),
+        }
+    }
+    fn update(&mut self, ctx: &Context<Self>, msg: Action) -> bool {
+        let props = ctx.props();
+        let link = ctx.link();
+        match msg {
+            Action::Event(Ok(snapshot)) => {
+                let prev = &self.timeline.current["thread"];
+                let thread = &snapshot["projection"]["thread"];
+                let share = &thread["guestShare"];
+                if share["guestName"].is_string()
+                    || self
+                        .invite
+                        .as_ref()
+                        .is_some_and(|(id, _)| share["id"] != *id)
+                {
+                    self.invite = None;
+                }
+                if prev["modelSelection"] != thread["modelSelection"] {
+                    self.draft.selection = thread["modelSelection"].clone();
+                }
+                if prev["runtimeMode"] != thread["runtimeMode"] {
+                    self.draft.runtime = s(thread, "runtimeMode").to_owned();
+                }
+                self.draft.plan = thread["interactionMode"] == "plan";
+                self.timeline.snapshot(&snapshot);
+                if props.config["settings"]["promptSuggestionsEnabled"] == true
+                    && self.suggestion.is_none()
+                {
+                    self.suggestion = props.session.bus.subscribe(
+                        "orchestration.subscribePromptSuggestion",
+                        json!({"threadId":props.thread}),
+                        link.callback(Action::Suggestion),
+                    );
+                }
+            }
+            Action::Suggestion(Ok(hint)) => self.hint = s(&hint, "text").to_owned(),
+            Action::Suggestion(Err(_)) => self.hint.clear(),
+            Action::Event(Err(msg)) => props.error.emit(msg),
+            Action::Dictating(value) => self.dictating = value,
+            Action::Edit(edit) => {
+                let update = self.draft.edit(edit, props);
+                self.draft.store(&self.key);
+                if let Some(command) = update {
+                    self.act(ctx, command);
+                }
+            }
+            Action::Upload(files) => {
+                if self.draft.uploading || self.waiting || !props.session.operate() {
+                    return false;
+                }
+                if files.len() + self.draft.files.len() > 32 {
+                    props.error.emit("첨부는 32개까지 가능합니다.".into());
+                    return false;
+                }
+                self.draft.uploading = true;
+                let api = props.session.bus.clone();
+                link.send_future(
+                    async move { Action::Uploaded(prompt::upload(&api, files).await) },
+                );
+            }
+            Action::Uploaded(files) => {
+                self.draft.uploading = false;
+                match files {
+                    Ok(files) => {
+                        self.draft.files.extend(files);
+                        self.draft.store(&self.key);
+                    }
+                    Err(e) => props.error.emit(e),
+                }
+            }
+            Action::Send => {
+                if self.waiting || self.dictating || !props.session.operate() || !self.draft.ready()
+                {
+                    return false;
+                }
+                self.waiting = true;
+                self.follow = true;
+                let (op, request) = self.draft.request(props, &self.timeline.current);
+                let api = props.session.bus.clone();
+                link.send_future(async move { Action::Sent(api.request(op, request).await) });
+            }
+            Action::Sent(reply) => {
+                self.waiting = false;
+                match reply {
+                    Ok(value) => {
+                        self.draft.clear();
+                        self.draft.store(&self.key);
+                        self.hint.clear();
+                        if let Some(key) = value["threadId"].as_str() {
+                            props
+                                .onpick
+                                .emit((s(&props.project, "id").into(), key.to_owned()));
+                        }
+                    }
+                    Err(msg) => props.error.emit(msg),
+                }
+            }
+            Action::Command(value) => self.act(ctx, value),
+            Action::Direct(method, input) => {
+                if self.waiting {
+                    return false;
+                }
+                self.waiting = true;
+                let api = props.session.bus.clone();
+                link.send_future(async move { Action::Reply(api.request(method, input).await) });
+            }
+            Action::Reply(value) => {
+                self.waiting = false;
+                if let Err(msg) = value {
+                    props.error.emit(msg);
+                }
+            }
+            Action::History => self.earlier(ctx),
+            Action::Earlier(cursor, result) => {
+                self.history = false;
+                self.follow = false;
+                self.offset = self
+                    .viewport
+                    .cast::<HtmlElement>()
+                    .map(|v| v.scroll_height() - v.scroll_top());
+                match result {
+                    Ok(data) => self.timeline.prepend(&cursor, data),
+                    Err(msg) => props.error.emit(msg),
+                }
+            }
+            Action::Follow => {
+                if let Some(v) = self.viewport.cast::<HtmlElement>() {
+                    self.follow = v.scroll_height() - v.scroll_top() - v.client_height() < 60;
+                }
+                return false;
+            }
+            Action::Guest => {
+                self.show_guest = !self.show_guest;
+                if !self.show_guest {
+                    self.invite = None;
+                }
+            }
+            Action::CreateInvite => {
+                if !window().confirm_with_message("게스트에게 이전 대화와 새 답변, 도구 실행 내역과 첨부파일을 공유할까요? 기존 초대는 취소됩니다.").unwrap_or(false){return false;}
+                let api = props.session.bus.clone();
+                let data = json!({"threadId":props.thread});
+                self.waiting = true;
+                link.send_future(async move {
+                    Action::Invite(api.request("guestShare.create", data).await)
+                });
+            }
+            Action::Invite(result) => {
+                self.waiting = false;
+                match result {
+                    Ok(value) => {
+                        self.invite =
+                            Some((s(&value["share"], "id").into(), s(&value, "url").into()))
+                    }
+                    Err(e) => props.error.emit(e),
+                }
+            }
+        }
+        true
+    }
+    fn rendered(&mut self, _: &Context<Self>, _: bool) {
+        if let Some(v) = self.viewport.cast::<HtmlElement>() {
+            if let Some(offset) = self.offset.take() {
+                v.set_scroll_top(v.scroll_height() - offset);
+            } else if self.follow {
+                v.set_scroll_top(v.scroll_height());
+            }
+        }
+    }
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let props = ctx.props();
+        let link = ctx.link();
+        let p = &self.timeline.current;
+        let t = &p["thread"];
+        let new = props.thread.is_empty();
+        let archived = t["archivedAt"].is_string();
+        let operable = props.session.operate();
+        let pending = answer::pending(p);
+        if !new && t.is_null() {
+            return html! {<div class="conversation loading">{busy()}</div>};
+        }
+        html! {<div class="conversation">
+            <ContextProvider<asset::Thread> context={asset::Thread(props.thread.clone())}>
+            <div class="timeline" ref={self.viewport.clone()} onscroll={link.callback(|_|Action::Follow)}>
+                <div class="column">
+                    if self.timeline.cursor.is_some(){
+                        <button class="subtle earlier" disabled={self.history} onclick={link.callback(|_|Action::History)}>{"이전 대화 불러오기"}</button>
+                    }
+                    if new||rows(p,"visibleTurnItems").is_empty(){
+                        <div class="welcome"><span class="logo">{"</>"}</span>
+                            <h1>{s(&props.project,"title")}</h1>
+                            <p>{if operable{"무엇을 도와드릴까요?"}else{"읽을 대화를 선택하세요."}}</p>
+                        </div>
+                    }
+                    {for self.timeline.items().filter(|v|{
+                        let run=record(p,"runs",s(v,"runId"));
+                        !(v["inputIntent"]=="queued_turn"&&run["completedAt"].is_null())
+                    }).map(|item|{
+                        let run=record(p,"runs",s(item,"runId"));
+                        html!{<thread::Row key={s(item,"id").to_string()} data={item.clone()} speak={operable} status={s(run,"status").to_string()}/>}
+                    })}
+                </div>
+            </div>
+            </ContextProvider<asset::Thread>>
+            <div class="compose-wrap">
+                <div class="column">
+                    if archived{
+                        <div class="bar">{"보관된 대화"}
+                            if operable{<button onclick={link.callback(|_|Action::Command(json!({"type":"thread.unarchive"})))}>{"보관함에서 꺼내기"}</button>}
+                        </div>
+                    }else if operable{
+                        if let Some(item)=pending{
+                            <answer::RequestCard key={s(item,"id").to_owned()} item={item.clone()} thread={props.thread.clone()}
+                              waiting={self.waiting} action={link.callback(|v|v)}/>
+                        }else{
+                            {prompt::queue(p,ctx.link(),self.waiting)}
+                            {self.draft.view(ctx,p,self.waiting||self.dictating,&self.hint)}
+                        }
+                        <div class="bar foot">
+                            <small class="cut">{t["branch"].as_str().unwrap_or("로컬")}</small>
+                            if !new{ {self.guest(ctx)} }
+                            <small class="send-hint">{"⌘ / Ctrl + Enter 전송"}</small>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>}
+    }
+}

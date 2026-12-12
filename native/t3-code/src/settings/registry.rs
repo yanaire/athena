@@ -1,0 +1,797 @@
+//! ACP catalog, account-specific session history and backend configuration.
+use super::*;
+use forms::{card, date};
+use zeroize::Zeroize;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub(crate) enum Operation {
+    Search,
+    Prepare,
+    Register,
+    Uninstall,
+    List,
+    Delete,
+    Import,
+    Providers,
+    Save,
+    Disable,
+}
+use Operation::*;
+impl Operation {
+    fn method(self) -> &'static str {
+        match self {
+            Search => "server.searchAcpRegistry",
+            Prepare => "server.prepareAcpRegistryAgent",
+            Register => "server.updateSettings",
+            Uninstall => "server.uninstallAcpRegistryManagedBinary",
+            List => "server.listAcpRegistrySessions",
+            Import => "server.importAcpRegistrySession",
+            Delete => "server.deleteAcpRegistrySession",
+            Providers => "server.listAcpRegistryProviders",
+            Save => "server.setAcpRegistryProvider",
+            Disable => "server.disableAcpRegistryProvider",
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct View {
+    open: bool,
+    query: String,
+    results: Value,
+    selected: Value,
+    instance: String,
+    name: String,
+    agent_id: String,
+    project: String,
+    sessions: Value,
+    pages: Vec<Value>,
+    backends: Value,
+    edit: Option<Backend>,
+    settings: bool,
+    busy: Option<Operation>,
+    error: String,
+    message: String,
+    confirm: String,
+}
+struct Backend {
+    id: String,
+    base: String,
+    protocol: String,
+    supported: Vec<String>,
+    headers: Vec<(String, String)>,
+}
+
+impl Drop for Backend {
+    fn drop(&mut self) {
+        for (_, v) in &mut self.headers {
+            v.zeroize();
+        }
+    }
+}
+
+enum Event {
+    Send(Operation, Value),
+    Open(String),
+    Login,
+    Edit(Value),
+    Next(Value),
+    Prev,
+}
+
+fn field(ui: &mut Ui, name: &str, value: &mut String) {
+    ui.label(name);
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .desired_width(f32::INFINITY)
+            .margin(egui::Margin::symmetric(10, 7)),
+    );
+}
+
+impl Backend {
+    fn new(v: &Value) -> Self {
+        let supported = rows(v, "supported")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let protocol = v["current"]["apiType"]
+            .as_str()
+            .or(supported.first().map(String::as_str))
+            .unwrap_or_default()
+            .to_owned();
+        Self {
+            id: s(v, "providerId").into(),
+            base: s(&v["current"], "baseUrl").into(),
+            protocol,
+            supported,
+            headers: vec![],
+        }
+    }
+    fn show(&mut self, ui: &mut Ui, input: &mut Value) -> (bool, bool) {
+        let mut done = (false, false);
+        card(ui, |ui| {
+            ui.strong(format!("{} 연결 설정", self.id));
+            ui.horizontal_wrapped(|ui| {
+                ui.label("API 방식");
+                for protocol in &self.supported {
+                    ui.selectable_value(&mut self.protocol, protocol.clone(), protocol);
+                }
+            });
+            field(ui, "기본 주소", &mut self.base);
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("요청 헤더");
+                if self.headers.len() < 64 && button(ui, Icon::Plus, "추가", false).clicked() {
+                    self.headers.push(Default::default());
+                }
+            });
+            let mut remove = None;
+            for (idx, (key, value)) in self.headers.iter_mut().enumerate() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(key)
+                            .desired_width(154.)
+                            .hint_text("Authorization")
+                            .char_limit(128),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(value)
+                            .desired_width((ui.available_width() - 63.).max(110.))
+                            .hint_text("Bearer …")
+                            .password(true)
+                            .char_limit(8192),
+                    );
+                    if ui.button("삭제").clicked() {
+                        remove = Some(idx);
+                    }
+                });
+            }
+            if let Some(i) = remove {
+                let mut removed = self.headers.remove(i);
+                removed.1.zeroize();
+            }
+            caption(
+                ui,
+                "헤더는 에이전트에 전달됩니다. 기존에 저장된 값은 읽어 오지 않습니다.",
+            );
+            let valid = !self.protocol.is_empty()
+                && !self.base.trim().is_empty()
+                && self
+                    .headers
+                    .iter()
+                    .all(|(k, v)| !k.trim().is_empty() && !v.is_empty());
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled_ui(valid, |ui| primary(ui, Icon::Check, "저장"))
+                    .inner
+                    .clicked()
+                {
+                    input["providerId"] = json!(self.id);
+                    input["apiType"] = json!(self.protocol);
+                    input["baseUrl"] = json!(self.base.trim());
+                    if !self.headers.is_empty() {
+                        input["headers"] = json!({});
+                        for (k, v) in &self.headers {
+                            input["headers"][k.trim()] = json!(v);
+                        }
+                    }
+                    done.0 = true;
+                }
+                done.1 = ui.button("취소").clicked();
+            });
+        });
+        done
+    }
+}
+
+impl View {
+    fn base(&self) -> Value {
+        json!({"instanceId":self.instance,"projectId":self.project})
+    }
+    fn register(&self) -> Value {
+        json!({"patch":{},"providerInstanceMutation":{"instanceId":self.instance.trim(),"operation":"create",
+            "instance":{"driver":"acpRegistry","displayName":self.name.trim(),"enabled":true,"config":{
+                "source":"registry","agentId":self.selected["id"],"distribution":"auto","commandArgs":[]}}}})
+    }
+
+    fn search(&mut self, ui: &mut Ui, config: &Value) -> Option<Event> {
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            let width = (ui.available_width() - 102.).max(110.);
+            let entry = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .desired_width(width)
+                    .hint_text("에이전트 이름, 제작자 또는 설명 검색")
+                    .margin(egui::Margin::symmetric(10, 8))
+                    .char_limit(120),
+            );
+            if button(ui, Icon::Search, "검색", false).clicked()
+                || entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            {
+                action = Some(Event::Send(
+                    Search,
+                    json!({"query":self.query.trim(),"limit":512}),
+                ));
+            }
+        });
+        if self.selected.is_object() {
+            let row = &self.selected;
+            card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(s(row, "name"));
+                    chip(ui, s(row, "version"), muted());
+                    chip(ui, s(row, "distribution"), muted());
+                    if row["integrity"] == "sha256" {
+                        chip(ui, "SHA-256", success());
+                    }
+                });
+                ui.label(s(row, "description"));
+                ui.horizontal_wrapped(|ui| {
+                    for (k, label) in [("website", "웹사이트"), ("repository", "저장소")] {
+                        if let Some(link) = row[k].as_str() {
+                            ui.hyperlink_to(label, link);
+                        }
+                    }
+                    if let Some(license) = row["license"].as_str() {
+                        caption(ui, license);
+                    }
+                });
+                field(ui, "표시 이름", &mut self.name);
+                field(ui, "제공자 ID", &mut self.instance);
+                let key = self.instance.trim();
+                let valid = key.len() <= 64
+                    && key.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && key
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+                    && !rows(config, "providers")
+                        .iter()
+                        .any(|p| p["instanceId"] == key);
+                if !valid {
+                    ui.colored_label(error_color(),"사용하지 않은 ID가 필요합니다. 영문자로 시작하고 영문, 숫자, -와 _를 사용할 수 있습니다.");
+                }
+                caption(
+                    ui,
+                    "설치하면 외부 제작자의 프로그램이 이 컴퓨터에서 실행됩니다. 출처와 버전을 확인하세요. 앱 전용 폴더에 저장됩니다.",
+                );
+                ui.horizontal_wrapped(|ui|{
+                    if ui.add_enabled_ui(valid&&!self.name.trim().is_empty(),|ui|primary(ui,Icon::Plus,"설치하고 추가")).inner.clicked(){
+                        action=Some(Event::Send(Prepare,json!({"agentId":row["id"],"expectedVersion":row["version"],"expectedDistribution":row["distribution"]})));
+                    }
+                    if ui.button("목록으로").clicked(){action=Some(Event::Edit(Value::Null));}
+                });
+            });
+            return action;
+        }
+        let results = rows(&self.results, "agents");
+        if self.results.is_null() {
+            caption(
+                ui,
+                "검색을 누르면 공식 ACP 레지스트리에서 이 컴퓨터와 호환되는 에이전트를 조회합니다.",
+            );
+        } else if results.is_empty() {
+            caption(ui, "일치하는 에이전트가 없습니다.");
+        } else {
+            caption(
+                ui,
+                &format!("이 컴퓨터에서 사용할 수 있는 에이전트 {}개", results.len()),
+            );
+        }
+        for row in results {
+            ui.push_id(s(row, "id"), |ui| {
+                card(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(s(row, "name"));
+                        caption(ui, s(row, "version"));
+                        chip(ui, s(row, "distribution"), muted());
+                        if row["integrity"] == "sha256" {
+                            chip(ui, "SHA-256", success());
+                        }
+                        if button(ui, Icon::Plus, "추가", false).clicked() {
+                            action = Some(Event::Edit(row.clone()));
+                        }
+                    });
+                    ui.label(s(row, "description"));
+                    let authors = rows(row, "authors")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if !authors.is_empty() {
+                        caption(ui, &authors);
+                    }
+                })
+            });
+        }
+        action
+    }
+
+    fn session_page(&mut self, ui: &mut Ui) -> Option<Event> {
+        let mut action = None;
+        let page = &self.sessions;
+        if page.is_null() {
+            return None;
+        }
+        let copy = page["canLoad"] == true;
+        let resume = copy || page["canResume"] == true;
+        if !copy && resume {
+            caption(
+                ui,
+                "이 에이전트는 과거 메시지 없이 이어서 대화할 수 있습니다.",
+            );
+        }
+        if !resume {
+            caption(ui, "이 에이전트는 저장된 세션을 이어서 사용할 수 없습니다.");
+        }
+        if rows(page, "sessions").is_empty() {
+            caption(ui, "이 프로젝트에서 시작한 세션이 없습니다.");
+        }
+        for row in rows(page, "sessions") {
+            let id = s(row, "sessionId");
+            let mut input = self.base();
+            input["sessionId"] = json!(id);
+            ui.push_id(id, |ui| {
+                card(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(row["title"].as_str().unwrap_or("제목 없는 대화"));
+                        caption(ui, &date(&row["updatedAt"]));
+                        let existing = row["importedThreadId"].as_str();
+                        if let Some(thread) = existing
+                            && button(ui, Icon::Chat, "열기", false).clicked()
+                        {
+                            action = Some(Event::Open(thread.into()));
+                        }
+                        if resume
+                            && (existing.is_none() || copy && row["nativeHistoryPending"] == true)
+                            && button(
+                                ui,
+                                Icon::Arrow,
+                                if copy {
+                                    "기록 가져오기"
+                                } else {
+                                    "이어서 대화"
+                                },
+                                false,
+                            )
+                            .clicked()
+                        {
+                            action = Some(Event::Send(Import, input.clone()));
+                        }
+                        if existing.is_none() && page["canDelete"] == true {
+                            if self.confirm == format!("delete:{id}") {
+                                if ui
+                                    .button(RichText::new("원본 삭제 확인").color(error_color()))
+                                    .clicked()
+                                {
+                                    action = Some(Event::Send(Delete, input));
+                                }
+                                if ui.button("취소").clicked() {
+                                    self.confirm.clear();
+                                }
+                            } else if ui.button("삭제").clicked() {
+                                self.confirm = format!("delete:{id}");
+                            }
+                        }
+                    });
+                    caption(ui, id);
+                })
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            if !self.pages.is_empty() && button(ui, Icon::Back, "이전", false).clicked() {
+                action = Some(Event::Prev);
+            }
+            if let Some(next) = page["longNextCursor"]
+                .as_str()
+                .or(page["nextCursor"].as_str())
+                && button(ui, Icon::Arrow, "다음", false).clicked()
+            {
+                action = Some(Event::Next(json!(next)));
+            }
+        });
+        action
+    }
+
+    fn provider_page(&mut self, ui: &mut Ui) -> Option<Event> {
+        let mut action = None;
+        let mut input = self.base();
+        if let Some(editor) = &mut self.edit {
+            let (save, close) = editor.show(ui, &mut input);
+            if save {
+                return Some(Event::Send(Save, input));
+            }
+            if close {
+                self.edit = None;
+            }
+            return None;
+        }
+        if self.backends.is_object() && rows(&self.backends, "providers").is_empty() {
+            caption(ui, "이 에이전트에 설정 가능한 연결이 없습니다.");
+        }
+        for row in rows(&self.backends, "providers") {
+            let id = s(row, "providerId");
+            ui.push_id(id, |ui| {
+                card(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(id);
+                        if row["required"] == true {
+                            chip(ui, "필수", muted());
+                        }
+                        if row["current"].is_object() {
+                            chip(ui, s(&row["current"], "apiType"), success());
+                        }
+                        if ui.button("편집").clicked() {
+                            self.edit = Some(Backend::new(row));
+                        }
+                        if row["required"] != true && row["current"].is_object() {
+                            let confirm = self.confirm == format!("disable:{id}");
+                            if ui
+                                .button(if confirm {
+                                    "연결 해제 확인"
+                                } else {
+                                    "연결 해제"
+                                })
+                                .clicked()
+                            {
+                                if confirm {
+                                    let mut data = input.clone();
+                                    data["providerId"] = json!(id);
+                                    action = Some(Event::Send(Disable, data));
+                                } else {
+                                    self.confirm = format!("disable:{id}");
+                                }
+                            }
+                        }
+                    });
+                    if let Some(url) = row["current"]["baseUrl"].as_str() {
+                        caption(ui, url);
+                    }
+                })
+            });
+        }
+        action
+    }
+
+    fn manage(&mut self, ui: &mut Ui, shell: &Value, config: &Value) -> Option<Event> {
+        let mut action = None;
+        let ready = rows(config, "providers").iter().any(|p| {
+            p["instanceId"] == self.instance && p["enabled"] == true && p["installed"] == true
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ready && ui.button("계정 관리").clicked() {
+                action = Some(Event::Login);
+            }
+            if !self.agent_id.is_empty() {
+                if ui
+                    .button(if ready {
+                        "버전 업데이트"
+                    } else {
+                        "설치"
+                    })
+                    .clicked()
+                {
+                    self.confirm = "update".into();
+                }
+                if ready && ui.button("관리 버전 삭제").clicked() {
+                    self.confirm = "uninstall".into();
+                }
+            }
+        });
+        if matches!(self.confirm.as_str(), "update" | "uninstall") {
+            let update = self.confirm == "update";
+            card(ui, |ui| {
+                ui.strong(&self.agent_id);
+                ui.label(if update{"공식 ACP 레지스트리에 등록된 최신 프로그램을 설치합니다."}else{"이 에이전트를 사용하는 모든 인스턴스에서 앱이 관리하는 실행 파일이 삭제됩니다. 대화와 설정은 유지됩니다."});
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button(if update {
+                            "설치 확인"
+                        } else {
+                            "삭제 확인"
+                        })
+                        .clicked()
+                    {
+                        action = Some(Event::Send(
+                            if update { Prepare } else { Uninstall },
+                            json!({"agentId":self.agent_id}),
+                        ));
+                    }
+                    if ui.button("취소").clicked() {
+                        self.confirm.clear();
+                    }
+                });
+            });
+            return action;
+        }
+        if !ready {
+            caption(ui, "세션을 보려면 에이전트를 설치하고 활성화하세요.");
+            return action;
+        }
+        let before = self.project.clone();
+        ui.horizontal_wrapped(|ui| {
+            let projects = rows(shell, "projects");
+            let title = |p: &Value| {
+                p["name"]
+                    .as_str()
+                    .or(p["title"].as_str())
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let label = projects
+                .iter()
+                .find(|p| p["id"] == self.project)
+                .map(title)
+                .unwrap_or_else(|| "프로젝트 선택".into());
+            egui::ComboBox::from_id_salt("acp-project")
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for p in projects {
+                        ui.selectable_value(&mut self.project, s(p, "id").into(), title(p))
+                            .on_hover_text(s(p, "workspaceRoot"));
+                    }
+                });
+            for (tab, label) in [(false, "저장된 대화"), (true, "API 연결")] {
+                if ui.selectable_label(self.settings == tab, label).clicked() {
+                    self.settings = tab;
+                    self.edit = None;
+                    self.pages.clear();
+                    action = Some(Event::Send(if tab { Providers } else { List }, self.base()));
+                }
+            }
+            if button(ui, Icon::Refresh, "다시 읽기", false).clicked() || before != self.project
+            {
+                self.edit = None;
+                self.sessions = Value::Null;
+                self.backends = Value::Null;
+                self.pages.clear();
+                action = Some(Event::Send(
+                    if self.settings { Providers } else { List },
+                    self.base(),
+                ));
+            }
+        });
+        if action.is_some() {
+            return action;
+        }
+        if self.settings {
+            self.provider_page(ui)
+        } else {
+            self.session_page(ui)
+        }
+    }
+}
+
+impl App {
+    pub(super) fn open_registry(&mut self, provider: Option<&Value>) {
+        if self.settings.registry.busy.is_some() {
+            self.settings.registry.open = true;
+            return;
+        }
+        let mut view = View {
+            open: true,
+            project: self.project.clone(),
+            ..Default::default()
+        };
+        let mut list = false;
+        if let Some(p) = provider {
+            view.instance = s(p, "instanceId").into();
+            view.name = s(p, "displayName").into();
+            let cfg = &self.config["settings"]["providerInstances"][&view.instance]["config"];
+            if cfg["source"] != "local" {
+                view.agent_id = s(cfg, "agentId").into();
+            }
+            list = p["installed"] == true && p["enabled"] == true;
+        }
+        self.settings.registry = view;
+        if list {
+            self.registry_send(List, self.settings.registry.base());
+        }
+    }
+    fn registry_send(&mut self, op: Operation, mut request: Value) {
+        if op == Prepare && self.settings.registry.selected.is_object() {
+            self.settings.registry.instance = self.settings.registry.instance.trim().to_owned();
+        }
+        if op == Search {
+            request["limit"] = json!(512);
+        }
+        let view = &mut self.settings.registry;
+        view.busy = Some(op);
+        view.error.clear();
+        view.message.clear();
+        view.confirm.clear();
+        self.load(Job::Registry(op), op.method(), request);
+    }
+    pub(crate) fn registry_result(&mut self, op: Operation, result: Result<Value, String>) {
+        let view = &mut self.settings.registry;
+        if view.busy != Some(op) {
+            return;
+        }
+        view.busy = None;
+        let data = match result {
+            Ok(v) => v,
+            Err(e) => {
+                view.error = e;
+                return;
+            }
+        };
+        match op {
+            Search => {
+                view.results = data;
+                view.selected = Value::Null;
+            }
+            Prepare if view.selected.is_object() => {
+                let request = view.register();
+                self.registry_send(Register, request);
+            }
+            Register => {
+                view.selected = Value::Null;
+                view.agent_id = s(
+                    &data["providerInstances"][&view.instance]["config"],
+                    "agentId",
+                )
+                .into();
+                view.message = "설치했습니다. 계정을 연결한 뒤 저장된 대화를 불러오세요.".into();
+                self.config["settings"] = data;
+                self.load(Job::Config, "server.getConfig", json!({}));
+            }
+            Prepare | Uninstall => {
+                view.message = if op == Uninstall {
+                    "관리 버전을 삭제했습니다."
+                } else {
+                    "설치했습니다."
+                }
+                .into();
+                self.load(Job::Config, "server.getConfig", json!({}));
+            }
+            List => view.sessions = data,
+            Providers => view.backends = data,
+            Save | Disable | Delete => {
+                view.edit = None;
+                let input = view.base();
+                view.pages.clear();
+                self.registry_send(if op == Delete { List } else { Providers }, input);
+            }
+            Import => {
+                let project = view.project.clone();
+                self.settings.registry = Default::default();
+                self.settings.visible = false;
+                self.archived = false;
+                self.switch(project, s(&data, "threadId").into());
+            }
+        }
+    }
+    pub(super) fn registry_screen(&mut self, ui: &mut Ui) -> bool {
+        let view = &mut self.settings.registry;
+        if !view.open {
+            return false;
+        }
+        let catalog = view.instance.is_empty() || view.selected.is_object();
+        let back = ui
+            .horizontal_wrapped(|ui| {
+                let back = button(ui, Icon::Back, "제공자", false).clicked();
+                ui.strong(if catalog {
+                    "ACP 레지스트리"
+                } else {
+                    &view.name
+                });
+                if !catalog {
+                    caption(ui, &view.instance);
+                }
+                back
+            })
+            .inner;
+        if let Some(op) = view.busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(match op {
+                    Prepare => "에이전트를 설치하는 중",
+                    Register => "제공자를 등록하는 중",
+                    Import => "대화를 가져오는 중",
+                    _ => "응답을 기다리는 중",
+                });
+            });
+            if back {
+                view.open = false;
+            }
+            return true;
+        }
+        if back {
+            self.settings.registry = View::default();
+            return true;
+        }
+        if !view.error.is_empty() {
+            ui.colored_label(error_color(), &view.error);
+        }
+        if !view.message.is_empty() {
+            ui.colored_label(success(), &view.message);
+        }
+        let event = if catalog {
+            view.search(ui, &self.config)
+        } else {
+            view.manage(ui, &self.shell, &self.config)
+        };
+        match event {
+            Some(Event::Send(op, request)) => self.registry_send(op, request),
+            Some(Event::Edit(row)) => {
+                if row.is_null() {
+                    view.instance.clear();
+                    view.name.clear();
+                } else {
+                    let stem = format!(
+                        "acp_{}",
+                        s(&row, "id")
+                            .replace('.', "_")
+                            .chars()
+                            .take(52)
+                            .collect::<String>()
+                    );
+                    view.instance = stem.clone();
+                    for n in 2..=130 {
+                        if !rows(&self.config, "providers")
+                            .iter()
+                            .any(|p| p["instanceId"] == view.instance)
+                        {
+                            break;
+                        }
+                        view.instance = format!("{stem}_{n}");
+                    }
+                    view.name = s(&row, "name").into();
+                }
+                view.error.clear();
+                view.selected = row;
+            }
+            Some(Event::Login) => {
+                let provider = rows(&self.config, "providers")
+                    .iter()
+                    .find(|p| p["instanceId"] == view.instance)
+                    .cloned();
+                if let Some(p) = provider {
+                    self.open_provider_setup(&p);
+                }
+            }
+            Some(Event::Open(thread)) => {
+                let project = view.project.clone();
+                self.settings.registry = Default::default();
+                self.settings.visible = false;
+                self.archived = false;
+                self.switch(project, thread);
+            }
+            Some(event @ (Event::Next(_) | Event::Prev)) => {
+                if let Event::Next(value) = event {
+                    view.pages.push(value);
+                } else {
+                    view.pages.pop();
+                }
+                let mut input = view.base();
+                if let Some(cursor) = view.pages.last() {
+                    input["cursor"] = cursor.clone();
+                }
+                self.registry_send(List, input);
+            }
+            None => {}
+        }
+        true
+    }
+}
+
+#[cfg(feature = "smoke")]
+impl App {
+    pub(crate) fn test_registry(&mut self, stage: usize) {
+        self.open_settings(2);
+        self.settings.provider_setup = None;
+        let mut view = View {
+            open: true,
+            project: self.project.clone(),
+            ..Default::default()
+        };
+        let sample = json!({"id":"sample","name":"Local ACP","version":"1.2.0","description":"프로젝트의 코드를 탐색하고 수정하는 로컬 에이전트입니다.",
+            "authors":["Example"],"distribution":"binary","integrity":"sha256","license":"MIT"});
+        view.results = json!({"agents":[sample,{"id":"second","name":"Offline Assistant","version":"0.3.0","description":"테스트용 에이전트","authors":["Sample"],"distribution":"npx"}]});
+        if stage > 0 {
+            view.name = "Local ACP".into();
+            view.instance = "acp_sample".into();
+            view.selected = sample;
+        }
+        self.settings.registry = view;
+    }
+}

@@ -1,0 +1,397 @@
+use super::*;
+pub(super) struct Editor {
+    original: Option<String>,
+    name: String,
+    value: Value,
+    remove: bool,
+}
+const MISSING: &str = "새 값을 입력하거나 저장된 값을 유지하세요";
+fn clear(v: &mut Value) {
+    match v {
+        Value::String(s) => s.zeroize(),
+        Value::Array(a) => a.iter_mut().for_each(clear),
+        Value::Object(m) => m.values_mut().for_each(clear),
+        _ => {}
+    }
+}
+impl Drop for Editor {
+    fn drop(&mut self) {
+        clear(&mut self.value);
+    }
+}
+fn transport(http: bool) -> Value {
+    if http {
+        json!({"type":"http","url":"","headers":[]})
+    } else {
+        json!({"type":"stdio","command":"","args":[],"env":[]})
+    }
+}
+impl Editor {
+    pub(super) fn new(name: Option<&str>, value: Option<Value>) -> Self {
+        let mut value =
+            value.unwrap_or_else(|| json!({"enabled":true,"transport":transport(true)}));
+        let t = &mut value["transport"];
+        if let Some(old) = name {
+            for kind in ["headers", "env"] {
+                if let Some(vars) = t.get_mut(kind).and_then(Value::as_array_mut) {
+                    for v in vars.iter_mut().filter(|v| v["valueRedacted"] == true) {
+                        v["storedAs"] = json!({"server":old,"variable":v["name"]});
+                    }
+                }
+            }
+            if t["oauth"]["clientSecret"]["valueRedacted"] == true {
+                t["oauth"]["clientSecret"]["storedAs"] = json!({"server":old});
+            }
+        }
+        Self {
+            original: name.map(String::from),
+            name: name.unwrap_or("").to_string(),
+            value,
+            remove: false,
+        }
+    }
+    fn patch(&self, scope: &Value) -> Result<Value, String> {
+        let mut entries = json!({});
+        if let Some(original) = &self.original {
+            entries[original] = Value::Null;
+            if self.remove {
+                return Ok(json!({"mcpServers":entries}));
+            }
+        }
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err("서버 이름을 입력하세요.".into());
+        }
+        if self.original.as_deref() != Some(name)
+            && scope["mcpServers"][name]["transport"].is_object()
+        {
+            return Err("같은 이름의 서버가 있습니다.".into());
+        }
+        let mut config = self.value.clone();
+        let t = &mut config["transport"];
+        if let Some(client) = t.get_mut("oauth") {
+            for k in ["issuer", "tokenEndpoint"] {
+                if s(client, k).trim().is_empty() {
+                    client.as_object_mut().unwrap().remove(k);
+                }
+            }
+            if client["clientSecret"]["valueRedacted"] != true
+                && s(&client["clientSecret"], "value").is_empty()
+            {
+                client.as_object_mut().unwrap().remove("clientSecret");
+            }
+        }
+        entries[name] = config;
+        Ok(json!({"mcpServers":entries}))
+    }
+}
+fn secret(ui: &mut Ui, field: &mut Value, hint: &str) {
+    let w = ui.available_width();
+    let protected = field["sensitive"] == true;
+    let saved = field["valueRedacted"] == true;
+    if !field["value"].is_string() {
+        field["value"] = json!("");
+    }
+    if let Value::String(v) = &mut field["value"] {
+        let mut out = egui::TextEdit::singleline(v)
+            .password(protected)
+            .hint_text(if saved { MISSING } else { hint })
+            .margin(egui::Margin::symmetric(8, 6))
+            .desired_width(w)
+            .char_limit(65536)
+            .show(ui);
+        if protected {
+            out.state.clear_undoer();
+            out.state.store(ui.ctx(), out.response.id);
+        }
+    }
+    if saved && ui.small_button("저장된 값 지우기").clicked() {
+        field["valueRedacted"] = json!(false);
+        field.as_object_mut().unwrap().remove("storedAs");
+    }
+}
+fn variables(ui: &mut Ui, t: &mut Value, http: bool) {
+    let key = if http { "headers" } else { "env" };
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(if http { "HTTP 헤더" } else { "환경 변수" });
+        if button(ui, Icon::Plus, "항목 추가", false).clicked() {
+            if !t[key].is_array() {
+                t[key] = json!([]);
+            }
+            t[key]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"name":"","sensitive":true,"value":""}));
+        }
+    });
+    let mut delete = None;
+    let Some(fields) = t.get_mut(key).and_then(Value::as_array_mut) else {
+        return;
+    };
+    for (i, field) in fields.iter_mut().enumerate() {
+        ui.push_id((key, i), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                text(
+                    ui,
+                    field,
+                    "name",
+                    if http { "Authorization" } else { "API_KEY" },
+                    192.,
+                );
+                let name = s(field, "name").to_lowercase();
+                let required = http
+                    && matches!(
+                        name.as_str(),
+                        "authorization" | "cookie" | "x-api-key" | "api-key"
+                    );
+                if required {
+                    field["sensitive"] = json!(true);
+                }
+                ui.add_enabled_ui(!required && field["valueRedacted"] != true, |ui| {
+                    forms::checkbox(ui, field, "sensitive", "암호화")
+                });
+                if button(ui, Icon::Close, "삭제", false).clicked() {
+                    delete = Some(i);
+                }
+            });
+            secret(ui, field, "값 또는 환경 변수 참조");
+            ui.add_space(6.);
+        });
+    }
+    if let Some(i) = delete {
+        clear(&mut fields.remove(i));
+    }
+}
+fn endpoint(ui: &mut Ui, t: &mut Value) {
+    text(ui, t, "url", "https://example.com/mcp", f32::INFINITY);
+    ui.add_space(5.);
+    variables(ui, t, true);
+    ui.separator();
+    let mut oauth = t["oauth"].is_object();
+    if ui
+        .checkbox(&mut oauth, "등록된 OAuth 클라이언트 사용")
+        .changed()
+    {
+        if oauth {
+            t["oauth"] = json!({"clientId":"","clientSecret":{"value":"","sensitive":true}});
+        } else if let Some(mut old) = t.as_object_mut().unwrap().remove("oauth") {
+            clear(&mut old);
+        }
+    }
+    if oauth {
+        let auth = &mut t["oauth"];
+        text(ui, auth, "clientId", "클라이언트 ID", f32::INFINITY);
+        auth["clientSecret"]["sensitive"] = json!(true);
+        secret(ui, &mut auth["clientSecret"], "클라이언트 시크릿 (선택)");
+        text(ui, auth, "issuer", "발급자 URL (선택)", f32::INFINITY);
+        text(
+            ui,
+            auth,
+            "tokenEndpoint",
+            "토큰 엔드포인트 URL (선택)",
+            f32::INFINITY,
+        );
+        caption(
+            ui,
+            "시크릿을 다른 출처로 보낼 때는 신뢰하는 발급자와 토큰 주소를 직접 지정하세요.",
+        );
+    }
+}
+fn process(ui: &mut Ui, t: &mut Value) {
+    caption(
+        ui,
+        "이 프로그램은 컴퓨터에서 실행됩니다. 신뢰하는 명령과 인수만 저장하세요.",
+    );
+    text(ui, t, "command", "실행 파일 또는 절대 경로", f32::INFINITY);
+    if !t["args"].is_array() {
+        t["args"] = json!([]);
+    }
+    let args = t["args"].as_array_mut().unwrap();
+    let mut delete = None;
+    for (i, arg) in args.iter_mut().enumerate() {
+        if let Value::String(v) = arg {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(v)
+                        .hint_text("인수")
+                        .desired_width((ui.available_width() - 80.).max(60.)),
+                );
+                if button(ui, Icon::Close, "", false).clicked() {
+                    delete = Some(i);
+                }
+            });
+        }
+    }
+    if let Some(i) = delete {
+        args.remove(i);
+    }
+    if button(ui, Icon::Plus, "인수 추가", false).clicked() {
+        args.push(json!(""));
+    }
+    variables(ui, t, false);
+}
+
+impl App {
+    pub(in crate::settings::agents) fn server_editor(&mut self, ui: &mut Ui, busy: bool) {
+        let state = &mut self.settings.agents;
+        let edit = state.editor.as_mut().unwrap();
+        let mut close = false;
+        let mut save = false;
+        ui.add_enabled_ui(!busy,|ui|{
+            ui.horizontal_wrapped(|ui|{
+                if button(ui,Icon::Back,"목록",false).clicked(){close=true;}
+                ui.strong(if edit.original.is_some(){"MCP 서버 편집"}else{"MCP 서버 추가"});
+                chip(ui,if state.scope==Scope::All{"전체"}else{"이 프로젝트"},muted());
+            });
+            card(ui,|ui|{
+                ui.horizontal_wrapped(|ui|{
+                    ui.add(egui::TextEdit::singleline(&mut edit.name).hint_text("서버 이름").char_limit(48).desired_width(205.));
+                    forms::checkbox(ui,&mut edit.value,"enabled","사용");
+                });
+                caption(ui,"영문 소문자로 시작하는 이름을 사용하세요. 숫자, 하이픈, 밑줄을 포함할 수 있습니다.");
+                let t=&mut edit.value["transport"];
+                let original=t["type"]=="http";
+                let mut http=original;
+                ui.horizontal_wrapped(|ui|{
+                    ui.selectable_value(&mut http,true,"HTTP");
+                    ui.selectable_value(&mut http,false,"로컬 명령 (stdio)");
+                });
+                if http!=original{clear(t);*t=transport(http);}
+                ui.add_space(4.);
+                if http{endpoint(ui,t);}else{process(ui,t);}
+                caption(ui,"환경 변수 참조는 \x24{NAME} 형식으로 작성하세요. 비밀 값은 암호화한 항목에만 넣으세요.");
+            });
+            ui.horizontal_wrapped(|ui|{
+                if edit.remove{
+                    ui.colored_label(error_color(),"이 서버와 저장된 값을 삭제할까요?");
+                    if ui.button("서버 삭제").clicked(){save=true;}
+                    if ui.button("취소").clicked(){edit.remove=false;}
+                }else{
+                    if primary(ui,Icon::Check,"저장").clicked(){save=true;}
+                    if button(ui,Icon::Back,"취소",false).clicked(){close=true;}
+                    if edit.original.is_some()&&ui.button("삭제").clicked(){edit.remove=true;}
+                }
+            });
+        });
+        if close {
+            state.editor = None;
+            state.error.clear();
+            return;
+        }
+        if save {
+            let scope = scoped(&self.config["settings"], &self.project, state.scope);
+            match edit.patch(&scope) {
+                Err(e) => state.error = e,
+                Ok(patch) => {
+                    state.candidates = false;
+                    self.save_agent_patch(patch);
+                }
+            }
+        }
+    }
+    pub(in crate::settings::agents) fn import_servers(&mut self, ui: &mut Ui) {
+        let t = &mut self.settings.agents;
+        caption(
+            ui,
+            "제공자 설정에서 찾은 서버입니다. 기존 비밀 값은 가져오지 않습니다. 저장하기 전에 설정을 확인하세요.",
+        );
+        if self.jobs.busy(Job::Agent(Scan)) {
+            ui.spinner();
+            return;
+        }
+        if rows(&t.scan, "servers").is_empty() {
+            ui.label("가져올 서버가 없습니다.");
+        }
+        for (index, item) in rows(&t.scan, "servers").iter().enumerate() {
+            let name = s(item, "name");
+            if !name.to_lowercase().contains(&t.query.to_lowercase()) {
+                continue;
+            }
+            ui.push_id(index, |ui| {
+                card(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(name);
+                        for entry in rows(item, "sources") {
+                            chip(ui, s(entry, "driver"), muted());
+                        }
+                        if item["transport"].is_object() {
+                            if button(ui, Icon::Plus, "검토", false).clicked() {
+                                let mut edit = Editor::new(
+                                    None,
+                                    Some(json!({"enabled":false,"transport":item["transport"]})),
+                                );
+                                edit.name = name.to_owned();
+                                t.editor = Some(edit);
+                            }
+                        } else {
+                            ui.label("지원되지 않는 전송 방식");
+                        }
+                    });
+                    let transport = &item["transport"];
+                    ui.monospace(if transport["type"] == "http" {
+                        s(transport, "url")
+                    } else {
+                        s(transport, "command")
+                    });
+                    if !rows(item, "valuesToEnter").is_empty() {
+                        ui.label(format!(
+                            "직접 입력할 값  {}",
+                            rows(item, "valuesToEnter")
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
+                    if !rows(item, "dropped").is_empty() {
+                        ui.label(format!("가져오지 않는 설정  {}", item["dropped"]));
+                    }
+                })
+            });
+        }
+    }
+    #[cfg(feature = "smoke")]
+    pub(crate) fn test_mcp_form(&mut self) {
+        self.settings.agents.editor = Some(Editor::new(
+            None,
+            Some(json!({"enabled":false,
+            "transport":{"type":"http","url":"https://example.org/mcp","headers":[{"name":"Authorization","value":"","sensitive":true}]}})),
+        ));
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preserves_redacted_credentials_when_renaming() {
+        let mut edit = Editor::new(
+            Some("old"),
+            Some(
+                json!({"enabled":true,"transport":{"type":"stdio","command":"fixture","args":[],
+            "env":[{"name":"KEY","value":"","valueRedacted":true,"sensitive":true}]}}),
+            ),
+        );
+        edit.name = "new".into();
+        edit.value["transport"]["env"][0]["name"] = json!("KEY2");
+        let patch = edit.patch(&Value::Null).unwrap();
+        assert_eq!(
+            patch["mcpServers"]["new"]["transport"]["env"][0]["storedAs"],
+            json!({"server":"old","variable":"KEY"})
+        );
+        assert_eq!(patch["mcpServers"]["old"], Value::Null);
+    }
+    #[test]
+    fn only_changes_selected_project() {
+        let config = json!({"projectSettingsOverrides":{"a":{"mcpServers":{"one":{"enabled":true}},"x":4},"b":{"x":3}}});
+        let patch = project_patch(
+            &config,
+            "a",
+            Scope::Project,
+            json!({"mcpServers":{"one":null,"new":{"enabled":true}}}),
+        );
+        assert_eq!(
+            patch,
+            json!({"projectSettingsOverrides":{"a":{"mcpServers":{"new":{"enabled":true}},"x":4}}})
+        );
+    }
+}
