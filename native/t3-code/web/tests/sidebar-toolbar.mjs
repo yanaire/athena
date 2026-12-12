@@ -11,7 +11,7 @@ export async function testSidebarToolbar({
   await composer.fill(draft);
   const start = requests.length;
   const button = (name) => page.getByRole("button", { name, exact: true });
-  const search = page.getByRole("searchbox", { name: "대화 검색" });
+  const search = page.getByRole("combobox", { name: "대화 검색" });
   const create = button("+ 새 대화");
   const clear = button("검색어 지우기");
   const row = page.locator('.nav-row[title="Fixture"]');
@@ -33,7 +33,7 @@ export async function testSidebarToolbar({
   const [[hit]] = await Promise.all([next("searchThreads"), search.fill("Other")]);
   assert.equal(hit.query, "Other");
   hit.reply([other]);
-  await button(second.title).waitFor();
+  await page.getByRole("option", { name: /Other conversation.*Second project/ }).waitFor();
   assert.equal(await row.count(), 0);
   await clear.click();
   await row.waitFor();

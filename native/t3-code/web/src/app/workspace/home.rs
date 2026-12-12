@@ -1,7 +1,9 @@
 use super::*;
 mod activity;
+mod search;
 use crate::awareness::Phase;
 use crate::shortcut::SendShortcut;
+use crate::sidebar_search::{Results, normal};
 use crate::{
     model_favorites::{self, Completion, Edits},
     model_picker::Catalog,
@@ -14,11 +16,6 @@ fn request(row: &Value, phase: Option<Phase>) -> bool {
     phase.is_some_and(Phase::waiting)
         || row["pendingGuestMessageCount"].as_u64().unwrap_or_default() > 0
 }
-fn normal(row: &Value) -> bool {
-    let l = &row["lineage"];
-    l["sideChat"] != true && l["workflowStep"] != true && l["relationshipToParent"] != "subagent"
-}
-
 fn subagent_badge(thread: &Value) -> Html {
     let workers = crate::running_subagents(thread);
     if workers == 0 {
@@ -56,7 +53,7 @@ pub(super) struct Home {
     thread: String,
     search: String,
     search_field: NodeRef,
-    hits: Value,
+    hits: Results,
     error: String,
     menu: bool,
     mobile: bool,
@@ -91,7 +88,10 @@ pub(super) enum Msg {
     AddTag,
     Search(String),
     Find,
-    Results(String, Reply),
+    Results(u64, Reply),
+    SearchStep(bool),
+    SearchHover(String),
+    SearchOpen,
     Menu,
     Close,
     Mobile,
@@ -244,7 +244,7 @@ impl Home {
         if !normal(t) {
             return false;
         }
-        if self.archive || !self.search.is_empty() {
+        if self.archive {
             return true;
         }
         let later = awareness::snoozed(t, now());
@@ -286,12 +286,12 @@ impl Home {
             return;
         }
         let mut data = json!({"type":"thread.visit","visitedAt":date(0.),"opened":opened});
-        if opened && !self.search.is_empty() {
+        if opened && !self.search.trim().is_empty() {
             data["searchQuery"] = json!(self.search.chars().take(100).collect::<String>());
         }
         self.command(ctx, self.thread.clone(), data);
     }
-    fn row(&self, ctx: &Context<Self>, t: &Value) -> Html {
+    fn row(&self, ctx: &Context<Self>, t: &Value, result: Option<usize>) -> Html {
         let key = s(t, "id").to_owned();
         let current = self.thread == key;
         let project = s(t, "projectId").to_owned();
@@ -316,10 +316,25 @@ impl Home {
             .iter()
             .filter(|m| m["status"] == "pending")
             .count();
+        let highlighted = result.map(|i| self.hits.active() == Some(i));
+        let onmousemove = result.map(|_| {
+            let id = key.clone();
+            ctx.link().callback(move |_| Msg::SearchHover(id.clone()))
+        });
+        // Like the original, don't move DOM focus away from the combobox.
+        let onpointerdown = result.map(|_| Callback::from(|e: PointerEvent| e.prevent_default()));
+        let project_title = result.map(|_| s(record(&self.shell, "projects", &project), "title"));
         html! {<button class={classes!("nav-row",current.then_some("selected"))}
+            id={result.map(search::result_id)} role={result.map(|_|"option")} tabindex={result.map(|_|"-1")}
+            aria-selected={highlighted.map(|selected|selected.to_string())} aria-current={current.then_some("page")}
+            {onmousemove} {onpointerdown}
             key={key} title={label.to_owned()} onclick={ctx.link().callback(move|_|Msg::Pick(project.clone(),target.clone()))}>
             <span class={classes!("dot",state)}></span>
-            <span class="cut">{label}</span>
+            if let Some(name)=project_title {
+                <span class="result-text"><span class="cut">{label}</span><small class="cut">{name}</small></span>
+            } else {
+                <span class="cut">{label}</span>
+            }
             {subagent_badge(t)}
             if guest>0{<span class="tag pending">{guest}</span>}
             else if later{<small>{"나중에"}</small>}
@@ -338,22 +353,8 @@ impl Home {
             }
             Msg::Search(String::new())
         });
-        // Escape belongs to a pending composition first, then the query,
-        // and only then to the mobile drawer or the workspace panel.
-        let onkeydown = link.batch_callback(|event: KeyboardEvent| {
-            if event.key() == "Escape"
-                && !keyboard::reserved(&event)
-                && event
-                    .target_dyn_into::<HtmlInputElement>()
-                    .is_some_and(|el| !el.value().is_empty())
-            {
-                event.prevent_default();
-                event.stop_propagation();
-                Some(Msg::Search(String::new()))
-            } else {
-                None
-            }
-        });
+        let onkeydown = self.search_keyboard(ctx);
+        let active = self.hits.active();
         html! {<div class="nav-tools">
             <div class="thread-search">
                 <label>
@@ -361,6 +362,8 @@ impl Home {
                         <circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>
                     </svg>
                     <input ref={self.search_field.clone()} class="search" type="search" aria-label="대화 검색"
+                        role="combobox" aria-autocomplete="list" aria-expanded={active.is_some().to_string()}
+                        aria-controls={active.map(|_|search::LIST_ID)} aria-activedescendant={active.map(search::result_id)}
                         placeholder="대화 검색" value={self.search.clone()} {onkeydown} oninput={link.callback(|e|Msg::Search(field(e)))}/>
                 </label>
                 if !self.search.is_empty(){
@@ -383,9 +386,7 @@ impl Home {
     }
     fn sidebar(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
-        let data = if !self.search.is_empty() {
-            &self.hits
-        } else if self.archive {
+        let data = if self.archive {
             &self.archived
         } else {
             &self.shell
@@ -401,8 +402,8 @@ impl Home {
             </div>
             {self.sidebar_tools(ctx)}
             <div class="bar section-head">
-                if self.archive{<strong>{"보관함"}</strong>}
-                else if !self.search.is_empty(){<strong>{"검색 결과"}</strong>}
+                if !self.search.trim().is_empty(){<strong>{"검색 결과"}</strong>}
+                else if self.archive{<strong>{"보관함"}</strong>}
                 else{
                     <select aria-label="대화 필터" onchange={link.callback(|e|Msg::Filter(select(e)))}>
                         {for [("","모든 대화"),("active","진행 중"),("requests","응답 필요"),("unread","읽지 않음"),("snoozed","나중에 보기"),("settled","정리됨")].into_iter().map(|(value,label)|
@@ -416,27 +417,31 @@ impl Home {
                 }
                 <button class="subtle" onclick={link.callback(|_|Msg::Archive)}>{if self.archive{"돌아가기"}else{"보관함"}}</button>
             </div>
-            <activity::Clock><div class="project-list">
-                {for rows(&self.shell,"projects").iter().map(|project|{
-                    let key=s(project,"id").to_owned();
-                    let mut items=rows(data,"threads").iter().filter(|v|v["projectId"]==key&&self.visible(v)).collect::<Vec<_>>();
-                    if items.is_empty()&&(!self.search.is_empty()||self.archive||!self.filter.is_empty()){return Html::default();}
-                    if self.search.is_empty(){
+            <activity::Clock>
+            if !self.search.trim().is_empty() {
+                {self.result_list(ctx)}
+            } else {
+                <div class="project-list">
+                    {for rows(&self.shell,"projects").iter().map(|project|{
+                        let key=s(project,"id").to_owned();
+                        let mut items=rows(data,"threads").iter().filter(|v|v["projectId"]==key&&self.visible(v)).collect::<Vec<_>>();
+                        if items.is_empty()&&(self.archive||!self.filter.is_empty()){return Html::default();}
                         items.sort_by_key(|v|(v["pinnedAt"].is_null(),awareness::snoozed(v,now()),!request(v,self.phase(v)),awareness::settled(v)));
-                    }
-                    let preferred=items.first().map(|v|s(v,"id").to_owned()).unwrap_or_default();
-                    let select=key.clone();let add=key.clone();
-                    let pick=link.callback(move|_|Msg::Pick(select.clone(),preferred.clone()));
-                    html!{<section class="project" key={key}>
-                        <div class="project-name"><button class="cut" onclick={pick} title={s(project,"workspaceRoot").to_string()}>
-                            <span class="folder"></span><span class="cut">{s(project,"title")}</span></button>
-                            if ctx.props().operate(){<button class="subtle" aria-label="프로젝트에 대화 추가" onclick={link.callback(move|_|Msg::New(add.clone()))}>{"+"}</button>}
-                        </div>
-                        {for items.iter().map(|t|self.row(ctx,t))}
-                    </section>}
-                })}
-                if (self.archive||!self.search.is_empty()||!self.filter.is_empty())&&!rows(data,"threads").iter().any(|t|self.visible(t)){<p class="empty">{"대화가 없습니다."}</p>}
-            </div></activity::Clock>
+                        let preferred=items.first().map(|v|s(v,"id").to_owned()).unwrap_or_default();
+                        let select=key.clone();let add=key.clone();
+                        let pick=link.callback(move|_|Msg::Pick(select.clone(),preferred.clone()));
+                        html!{<section class="project" key={key}>
+                            <div class="project-name"><button class="cut" onclick={pick} title={s(project,"workspaceRoot").to_string()}>
+                                <span class="folder"></span><span class="cut">{s(project,"title")}</span></button>
+                                if ctx.props().operate(){<button class="subtle" aria-label="프로젝트에 대화 추가" onclick={link.callback(move|_|Msg::New(add.clone()))}>{"+"}</button>}
+                            </div>
+                            {for items.iter().map(|t|self.row(ctx,t,None))}
+                        </section>}
+                    })}
+                    if (self.archive||!self.filter.is_empty())&&!rows(data,"threads").iter().any(|t|self.visible(t)){<p class="empty">{"대화가 없습니다."}</p>}
+                </div>
+            }
+            </activity::Clock>
             <div class="nav-bottom">
                 <button class="subtle" onclick={link.callback(|_|Msg::Settings)}>{"설정"}</button>
                 <span class="status live">{"연결됨"}</span>
@@ -553,7 +558,7 @@ impl Component for Home {
             thread: direct_thread(),
             search: String::new(),
             search_field: NodeRef::default(),
-            hits: Value::Null,
+            hits: Results::default(),
             archived: Value::Null,
             error: String::new(),
             menu: false,
@@ -577,8 +582,12 @@ impl Component for Home {
     fn changed(&mut self, ctx: &Context<Self>, old: &Session) -> bool {
         if ctx.props().bus != old.bus || ctx.props().auth["sessionId"] != old.auth["sessionId"] {
             self.favorites.clear();
+            self.clear_search();
         }
         true
+    }
+    fn rendered(&mut self, _: &Context<Self>, _: bool) {
+        self.reveal_result();
     }
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         match msg {
@@ -609,8 +618,9 @@ impl Component for Home {
                 } else if !self.archive && !self.fresh {
                     self.pick_initial();
                 }
-                if !self.search.is_empty() {
-                    ctx.link().send_message(Msg::Find);
+                if !self.search.trim().is_empty() {
+                    self.hits.retain_scope(&self.shell);
+                    self.find(ctx);
                 }
             }
             Msg::Config(Ok(data)) => {
@@ -618,6 +628,9 @@ impl Component for Home {
                     != data["config"]["environment"]["environmentId"]
                 {
                     self.favorites.clear();
+                    if !self.config["environment"]["environmentId"].is_null() {
+                        self.clear_search();
+                    }
                 }
                 self.config = data["config"].clone();
                 self.favorites.sync(&self.config);
@@ -666,10 +679,11 @@ impl Component for Home {
             }
             Msg::New(project) => {
                 self.archive = false;
-                self.search.clear();
+                self.clear_search();
                 self.navigate(project, String::new(), true);
             }
             Msg::Pick(project, thread) => {
+                self.hits.select(&thread);
                 self.navigate(project, thread, true);
                 self.visited = None;
             }
@@ -705,27 +719,31 @@ impl Component for Home {
             Msg::Search(query) => {
                 self.search = query;
                 let search = ctx.link().callback(|_| Msg::Find);
-                self.hits = Value::Null;
+                self.hits.clear();
                 self.timer = (!self.search.trim().is_empty())
                     .then(|| Timeout::new(220, move || search.emit(())));
             }
-            Msg::Find if !self.search.trim().is_empty() => {
-                let api = ctx.props().bus.clone();
-                let query = self.search.clone();
-                ctx.link().send_future(async move {
-                    let result = api
-                        .request(
-                            "orchestration.searchThreads",
-                            json!({"query":query,"limit":100}),
-                        )
-                        .await;
-                    Msg::Results(query, result)
-                });
-            }
-            Msg::Results(text, result) if text == self.search => match result {
-                Ok(items) => self.hits = items,
-                Err(err) => self.error = err,
+            Msg::Find if !self.search.trim().is_empty() => self.find(ctx),
+            Msg::Results(ticket, result) if self.hits.accepts(ticket) => match result {
+                Ok(items) => self.hits.update(items, &self.shell),
+                Err(err) => {
+                    self.hits.clear();
+                    self.error = err;
+                }
             },
+            Msg::SearchStep(down) => self.hits.step(down),
+            Msg::SearchHover(id) => return self.hits.select(&id),
+            Msg::SearchOpen => {
+                let Some(row) = self.hits.current() else {
+                    return false;
+                };
+                let project = s(row, "projectId");
+                if record(&self.shell, "projects", project).is_null() {
+                    return false;
+                }
+                self.navigate(project.to_owned(), s(row, "id").to_owned(), true);
+                self.visited = None;
+            }
             Msg::Find | Msg::Results(..) => return false,
             Msg::Menu => self.menu = !self.menu,
             Msg::Close => {
@@ -764,7 +782,7 @@ impl Component for Home {
             }
             Msg::Archive => {
                 self.archive = !self.archive;
-                self.search.clear();
+                self.clear_search();
                 if self.archive {
                     self.archives(ctx);
                 }

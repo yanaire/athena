@@ -862,6 +862,21 @@ pre {
 .nav-row .cut {
   flex: 1;
 }
+.search-results .result-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+.search-results .result-text small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.search-results .nav-row[aria-selected="true"] {
+  background: var(--tint);
+  color: var(--ink);
+  outline: 1px solid var(--link);
+  outline-offset: -1px;
+}
 .nav-row .subagents {
   display: inline-flex;
   align-items: center;
@@ -1272,7 +1287,17 @@ button.selected:hover {
   max-height: 145px;
   padding: 8px 10px;
 }
+.queue-status {
+  padding: 2px 6px 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.queue .tag, .queue button {
+  flex: none;
+}
 .queue .cut {
+  min-width: 0;
   flex: 1;
 }
 .side-panel {

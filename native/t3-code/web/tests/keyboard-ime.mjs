@@ -6,7 +6,9 @@ import { testChatLayout } from "./chat-layout.mjs";
 import { testFavorites } from "./model-favorites.mjs";
 import { testPreferences } from "./model-preferences.mjs";
 import { testPicker } from "./model-picker.mjs";
+import { testQueueResume } from "./queue-resume.mjs";
 import { testStash } from "./stash.mjs";
+import { testSidebarSearch } from "./sidebar-search.mjs";
 import { testSidebarTime } from "./sidebar-time.mjs";
 import { testSidebarToolbar } from "./sidebar-toolbar.mjs";
 import { testSubagents } from "./subagents.mjs";
@@ -53,6 +55,7 @@ const writes = [];
 const saves = [];
 const grants = [];
 const proposals = [];
+const queue = { runs: [], messages: [], runtimeRequests: [] };
 
 // Keyboard layouts vary. In particular, macOS/WebKit may clear isComposing
 // before the confirming Enter but still mark it as an IME key (229).
@@ -122,9 +125,12 @@ try {
       if (_tag === "Ack") return events.emit("ack:" + packet.requestId);
       if (_tag !== "Request") return;
       requests.push({ tag, type: payload?.type });
-      if (tag === "server.updateSettings") {
+      const resume = tag === "orchestration.dispatchCommand" && payload.type === "queue.resume";
+      if (tag === "orchestration.dispatchCommand" && payload.type?.startsWith("queued-run."))
+        events.emit("queue-item", payload);
+      if (tag === "server.updateSettings" || resume) {
         const finish = (exit) => ws.send(JSON.stringify({ _tag: "Exit", requestId, exit }));
-        return events.emit("favorite", {
+        return events.emit(resume ? "queue-resume" : "favorite", {
           payload,
           ok: (value) => finish({ _tag: "Success", value }),
           fail: () => finish({ _tag: "Failure", cause: [{error:{message:"rejected"}}] }),
@@ -157,7 +163,10 @@ try {
         const t = payload.threadId === "thread" ? thread : other;
         const detail = () => ({ snapshotSequence: ++sequence, historyCursor: t === thread ? historyCursor : null,
           projection: { thread: t, visibleTurnItems: t === thread ? visible : [],
-          runs: [{ id: t.latestRunId, status: t.status, completedAt: t.status === "completed" ? "2026-01-01T00:00:00Z" : null }] } });
+          messages: t === thread ? queue.messages : [],
+          runtimeRequests: t === thread ? queue.runtimeRequests : [],
+          runs: [{ id: t.latestRunId, status: t.status, completedAt: t.status === "completed" ? "2026-01-01T00:00:00Z" : null },
+            ...(t === thread ? queue.runs : [])] } });
         streams.detail = () => publish(detail());
         return chunk(detail());
       }
@@ -254,12 +263,19 @@ try {
 
   await testSubagents({ page, thread, other, streams, messages });
   await testSidebarToolbar({ page, composer, other, projects, streams, key, messages, requests, permissions, next });
+  await testSidebarSearch({
+    page, origin, composer, thread, other, next, key, streams, requests, permissions, messages, config, projects,
+  });
   const savedVisible = visible;
   await testChatLayout({ page, composer, messages, next, events, preedit, commit, key, historyRow,
     show: async (rows) => { visible = rows; await streams.detail(); },
   });
   visible = savedVisible;
   await streams.detail();
+  await testQueueResume({
+    page, origin, composer, thread, queue, streams, events, next, key, requests, messages, permissions,
+    sequence: () => sequence,
+  });
   const before = [...messages];
   const waitHint = (text) => page.waitForFunction(
     (value) => document.querySelector(".compose.owner textarea")?.placeholder.startsWith(value),

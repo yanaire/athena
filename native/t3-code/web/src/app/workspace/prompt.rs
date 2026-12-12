@@ -6,6 +6,20 @@ use chat::{Action, Chat, Hint, Props};
 use web_sys::{File, FileList};
 use yew::html::Scope;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Resume {
+    Hidden,
+    Ready,
+    Busy,
+}
+
+pub(super) struct Controls<'a> {
+    pub waiting: bool,
+    pub hint: Option<&'a Hint>,
+    pub can_recall: bool,
+    pub resume: Resume,
+}
+
 pub(super) struct Draft {
     pub(super) text: String,
     pub files: Vec<Value>,
@@ -302,11 +316,15 @@ impl Draft {
         &self,
         ctx: &Context<Chat>,
         projection: &Value,
-        waiting: bool,
-        hint: Option<&Hint>,
-        can_recall: bool,
+        controls: Controls<'_>,
         stash: &stash::Drawer,
     ) -> Html {
+        let Controls {
+            waiting,
+            hint,
+            can_recall,
+            resume,
+        } = controls;
         let link = ctx.link();
         let p = ctx.props();
         let new = p.thread.is_empty();
@@ -475,6 +493,21 @@ impl Draft {
                     edit={link.callback(|text|Action::Edit(Edit::Text(text)))}/>
                 if waiting||self.uploading{ {busy()} }
                 if run.is_some(){<button class="stop failed" type="button" onclick={link.callback(|_|Action::Command(json!({"type":"thread.stop"})))}>{"중지"}</button>}
+                if resume != Resume::Hidden {
+                    <button key="queue-resume" class="primary send-arrow" type="button"
+                        aria-label="보류한 대기열 전체 재개" title="보류한 대기열 전체 재개"
+                        disabled={resume==Resume::Busy} aria-busy={(resume==Resume::Busy).to_string()}
+                        onkeydown={Callback::from(|e:KeyboardEvent|{
+                            if matches!(e.key().as_str(),"Enter"|" ") && (keyboard::reserved(&e) || e.repeat()) {
+                                e.prevent_default();
+                            }
+                        })}
+                        onclick={link.callback(|_|Action::ResumeQueue)}>
+                        <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+                            <path d="M7 4v16l13-8z"/>
+                        </svg>
+                    </button>
+                }else{
                 <button class={classes!("primary",(label=="전송").then_some("send-arrow"))} type="submit"
                     aria-label={label} title={if label=="전송"{shortcut}else{label}} disabled={!self.ready()||waiting}>
                     if label=="전송"{
@@ -483,6 +516,7 @@ impl Draft {
                         </svg>
                     }else{{label}}
                 </button>
+                }
             </div>
         </form>}
     }
@@ -495,14 +529,16 @@ fn running(projection: &Value) -> Option<&Value> {
 pub(super) fn queue(p: &Value, link: &Scope<Chat>, waiting: bool) -> Html {
     let queue = rows(p, "runs")
         .iter()
-        .filter(|r| {
-            r["completedAt"].is_null() && (r["status"] == "queued" || r["queueHeld"] == true)
-        })
+        .filter(|r| queue_resume::queued(r))
         .collect::<Vec<_>>();
     if queue.is_empty() {
         return Html::default();
     }
+    let held = queue.iter().filter(|r| r["queueHeld"] == true).count();
     html! {<div class="queue">
+        if held>0 {
+            <div class="queue-status" role="status">{format!("대기열 {}개 · {}개 보류 중",queue.len(),held)}</div>
+        }
         {for queue.into_iter().map(|r|{
             let msg=record(p,"messages",s(r,"userMessageId"));
             let run=r["id"].clone();
@@ -513,7 +549,7 @@ pub(super) fn queue(p: &Value, link: &Scope<Chat>, waiting: bool) -> Html {
             let text=s(msg,"text").to_owned();
             let copy=text.clone();let edit_id=run.clone();
             html!{<div class="bar">
-                <span class="tag">{if r["queueHeld"]==true{"보류"}else{"대기"}}</span>
+                <span class={classes!("tag",(r["queueHeld"]==true).then_some("pending"))}>{if r["queueHeld"]==true{"보류"}else{"대기"}}</span>
                 <span class="cut">{text}</span>
                 if msg["context"]["guest"].is_null(){
                     <button class="subtle" disabled={waiting} onclick={link.batch_callback(move|_|{

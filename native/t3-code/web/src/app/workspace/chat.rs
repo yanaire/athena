@@ -40,6 +40,7 @@ pub(super) struct Chat {
     draft: Draft,
     stash: stash::Drawer,
     waiting: bool,
+    resume_refresh: Option<(i64, Timeout)>,
     dictating: bool,
     viewport: NodeRef,
     follow: bool,
@@ -62,6 +63,9 @@ pub(super) enum Action {
     Upload(Vec<web_sys::File>),
     Uploaded(Result<Vec<Value>, String>),
     Command(Value),
+    ResumeQueue,
+    Resumed(Reply),
+    ResumeRefreshTimeout(i64),
     Direct(&'static str, Value),
     Reply(Reply),
     Follow,
@@ -114,6 +118,25 @@ impl Chat {
             .borrow()
             .offered_run(&p.thread, &p.summary, projection)?;
         (hint.run == run).then_some(hint)
+    }
+
+    fn resume_control(&self, p: &Props) -> prompt::Resume {
+        let projection = &self.timeline.current;
+        if !p.session.operate()
+            || !self.draft.text.trim().is_empty()
+            || !self.draft.files.is_empty()
+            || self.draft.uploading
+            || self.stash.open
+            || self.draft.picker.open()
+            || answer::pending(projection).is_some()
+            || !queue_resume::available(projection, &p.thread)
+        {
+            prompt::Resume::Hidden
+        } else if self.waiting || self.dictating || self.resume_refresh.is_some() {
+            prompt::Resume::Busy
+        } else {
+            prompt::Resume::Ready
+        }
     }
 
     fn act(&mut self, ctx: &Context<Self>, input: Value) {
@@ -295,6 +318,7 @@ impl Component for Chat {
             draft,
             stash: stash::Drawer::new(ctx),
             waiting: false,
+            resume_refresh: None,
             dictating: false,
             viewport: NodeRef::default(),
             follow: true,
@@ -354,6 +378,13 @@ impl Component for Chat {
                 }
                 self.draft.plan = thread["interactionMode"] == "plan";
                 self.timeline.snapshot(&snapshot);
+                if self
+                    .resume_refresh
+                    .as_ref()
+                    .is_some_and(|(revision, _)| self.timeline.sequence >= Some(*revision))
+                {
+                    self.resume_refresh = None;
+                }
                 if answer::pending(&self.timeline.current).is_some()
                     || self.timeline.current["thread"]["archivedAt"].is_string()
                 {
@@ -511,6 +542,53 @@ impl Component for Chat {
                     Err(msg) => props.error.emit(msg),
                 }
             }
+            Action::ResumeQueue => {
+                // Only a fresh activation of the explicit button may release
+                // the whole queue. Empty composer submits never enter here.
+                if self.resume_control(props) != prompt::Resume::Ready {
+                    return false;
+                }
+                self.waiting = true;
+                let api = props.session.bus.clone();
+                let thread = props.thread.clone();
+                link.send_future(async move {
+                    Action::Resumed(api.command(&thread, json!({"type":"queue.resume"})).await)
+                });
+            }
+            Action::Resumed(reply) => {
+                self.waiting = false;
+                match reply {
+                    Err(msg) => props.error.emit(msg),
+                    Ok(value) => {
+                        // Commit acknowledgement can precede the projection.
+                        // Debounce the old button, not the draft. Never retry a
+                        // write on timeout or silently lock a stale subscription.
+                        let revision = value["sequence"].as_i64().unwrap_or_else(|| {
+                            self.timeline.sequence.unwrap_or_default().saturating_add(1)
+                        });
+                        if self.timeline.sequence < Some(revision) {
+                            let expired =
+                                link.callback(move |_| Action::ResumeRefreshTimeout(revision));
+                            self.resume_refresh =
+                                Some((revision, Timeout::new(8_000, move || expired.emit(()))));
+                        }
+                    }
+                }
+            }
+            Action::ResumeRefreshTimeout(revision) => {
+                if self
+                    .resume_refresh
+                    .as_ref()
+                    .is_none_or(|(r, _)| *r != revision)
+                {
+                    return false;
+                }
+                self.resume_refresh = None;
+                props.error.emit(
+                    "재개 후 대기열을 확인하지 못했어요. 다시 시도하기 전에 대화를 새로고침하세요."
+                        .into(),
+                );
+            }
             Action::Command(value) => self.act(ctx, value),
             Action::Direct(method, input) => {
                 if self.waiting {
@@ -648,10 +726,13 @@ impl Component for Chat {
                             <answer::RequestCard key={s(item,"id").to_owned()} item={item.clone()} thread={props.thread.clone()}
                               waiting={self.waiting} action={link.callback(|v|v)}/>
                         }else{
-                            {prompt::queue(p,ctx.link(),self.waiting)}
+                            {prompt::queue(p,ctx.link(),self.waiting||self.resume_refresh.is_some())}
                             {self.stash.view(ctx,self.waiting||self.dictating||self.draft.uploading)}
                             {self.draft.picker.view(ctx,&self.draft.selection)}
-                            {self.draft.view(ctx,p,self.waiting||self.dictating,self.offered_hint(props),self.can_recall(props),&self.stash)}
+                            {self.draft.view(ctx,p,prompt::Controls{
+                                waiting:self.waiting||self.dictating, hint:self.offered_hint(props),
+                                can_recall:self.can_recall(props), resume:self.resume_control(props),
+                            },&self.stash)}
                         }
                         if !new{ {self.guest(ctx)} }
                     }
