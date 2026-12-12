@@ -1,0 +1,334 @@
+//! Local-only fixtures. No provider process or listener, including on restart.
+use super::*;
+use crate::{Options, Workspace, auth, server};
+
+fn open(root: &Path) -> Result<Workspace> {
+    let work = root.join("project");
+    std::fs::create_dir_all(&work)?;
+    Ok(Workspace(server::open_control(
+        Options::new(work, root.join("profile")),
+        String::new(),
+        &auth::secret(),
+        0,
+        Default::default(),
+    )?))
+}
+
+async fn reopen(root: &Path, ui: Workspace) -> Result<Workspace> {
+    let former = std::sync::Arc::downgrade(&ui.0);
+    drop(ui);
+    crate::test_support::reopen_workspace(former, || open(root)).await
+}
+
+async fn settings(ui: &Workspace, patch: Value) -> Result<()> {
+    ui.call("server.updateSettings", json!({"patch":patch}))
+        .await?;
+    Ok(())
+}
+
+// The actual dispatch path inherits the selected account. No provider is started.
+async fn defer(ui: &Workspace, thread: &Value) -> Result<()> {
+    ui.call(
+        "orchestration.dispatchCommand",
+        json!({"commandId":id(),"type":"message.dispatch","threadId":thread,
+            "messageId":id(),"text":"fixture","dispatchMode":{"type":"defer_start"}}),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn archive(ui: &Workspace) -> Result<()> {
+    ui.call(
+        "orchestration.dispatchCommand",
+        json!({"commandId":id(),"type":"thread.archive",
+        "threadId":ui.initial()["bootstrapThreadId"]}),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn detail(ui: &Workspace, thread: &Value) -> Result<Value> {
+    ui.call(
+        "orchestration.getThreadProjection",
+        json!({"threadId":thread}),
+    )
+    .await
+}
+
+async fn project_default(ui: &Workspace, selection: &Value) -> Result<()> {
+    ui.call(
+        "projects.mutate",
+        json!({"type":"project.update","commandId":id(),
+        "projectId":ui.initial()["bootstrapProjectId"],"defaultModelSelection":selection}),
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn bootstrap_model_only_applies_to_new_threads() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let ui = open(root.path())?;
+    let thread = ui.initial()["bootstrapThreadId"].clone();
+    let project = required(&ui.initial(), "bootstrapProjectId")?.to_owned();
+    let saved = json!({"instanceId":"team_a","model":"same","options":{"reasoningEffort":"medium","fast":false}});
+    let choice = json!({"instanceId":"team_b","model":"same","options":{"reasoningEffort":"high","fast":true}});
+    let env = json!({"instanceId":"codex","model":"environment"});
+    settings(
+        &ui,
+        json!({"providerInstances":{"team_a":{"driver":"codex"},"team_b":{"driver":"codex"}}}),
+    )
+    .await?;
+    ui.call(
+        "orchestration.dispatchCommand",
+        json!({"commandId":id(),"type":"thread.model-selection.set",
+        "threadId":thread,"modelSelection":saved}),
+    )
+    .await?;
+    defer(&ui, &thread).await?;
+    ui.call(
+        "orchestration.dispatchCommand",
+        json!({"commandId":id(),"type":"thread.stop","threadId":thread}),
+    )
+    .await?;
+    ui.save_window_state(json!({"thread":thread}))?;
+    let before = detail(&ui, &thread).await?;
+    assert_eq!(before["thread"]["modelSelection"], saved);
+    assert_eq!(before["runs"][0]["modelSelection"], saved);
+    project_default(&ui, &json!({"instanceId":"codex","model":"legacy"})).await?;
+    settings(
+        &ui,
+        json!({"defaultModelSelection":env,
+        "providerInstances":{"team_a":{"driver":"codex","enabled":false},"team_b":{"driver":"codex"}},
+        "projectSettingsOverrides":{(project.as_str()):{"defaultModelSelection":choice},
+            "unrelated":{"providerInstances":{"team_b":{"enabled":false}}}},
+        "providerModelPreferences":{"team_a":{"hiddenModels":["same"]}}}),
+    )
+    .await?;
+    let ui = reopen(root.path(), ui).await?;
+    assert_eq!(ui.initial()["bootstrapThreadId"], thread);
+    assert_eq!(ui.initial()["bootstrapThreadCreated"], false);
+    assert_eq!(detail(&ui, &thread).await?, before);
+    archive(&ui).await?;
+    let ui = reopen(root.path(), ui).await?;
+    let fresh = ui.initial()["bootstrapThreadId"].clone();
+    assert_ne!(fresh, thread);
+    assert_eq!(ui.initial()["bootstrapThreadCreated"], true);
+    assert_eq!(ui.0.lifecycle()[0]["payload"]["bootstrapThreadId"], fresh);
+    let projection = detail(&ui, &fresh).await?;
+    assert_eq!(projection["thread"]["modelSelection"], choice);
+    assert_eq!(projection["thread"]["providerInstanceId"], "team_b");
+    assert_eq!(projection["thread"]["runtimeMode"], "approval-required");
+    assert_eq!(projection["runs"], json!([]));
+    assert_eq!(
+        detail(&ui, &thread).await?["thread"]["modelSelection"],
+        saved
+    );
+    let shell = ui.call("orchestration.subscribeShell", json!({})).await?;
+    assert_eq!(shell["snapshot"]["threads"][0]["modelSelection"], choice);
+    defer(&ui, &fresh).await?;
+    let run = detail(&ui, &fresh).await?["runs"][0].clone();
+    assert_eq!(run["modelSelection"], choice);
+    assert_eq!(run["providerInstanceId"], "team_b");
+    Ok(())
+}
+
+#[tokio::test]
+async fn bootstrap_model_ignores_legacy_defaults_after_folding() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let ui = open(root.path())?;
+    let legacy = json!({"instanceId":"codex","model":"legacy"});
+    let env = json!({"instanceId":"codex","model":"environment"});
+    project_default(&ui, &legacy).await?;
+    settings(&ui, json!({"defaultModelSelection":env})).await?;
+    archive(&ui).await?;
+    let ui = reopen(root.path(), ui).await?;
+    assert_eq!(
+        detail(&ui, &ui.initial()["bootstrapThreadId"]).await?["thread"]["modelSelection"],
+        legacy
+    );
+    settings(&ui, json!({"projectSettingsFolded":true})).await?;
+    archive(&ui).await?;
+    let ui = reopen(root.path(), ui).await?;
+    assert_eq!(
+        detail(&ui, &ui.initial()["bootstrapThreadId"]).await?["thread"]["modelSelection"],
+        env
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn bootstrap_model_does_not_replace_a_disabled_environment_account() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let ui = open(root.path())?;
+    let project = ui.initial()["bootstrapProjectId"].clone();
+    let choice = json!({"instanceId":"exact","model":"same"});
+    settings(
+        &ui,
+        json!({"defaultModelSelection":choice,"providerInstances":{
+            "exact":{"driver":"codex","enabled":false},"another":{"driver":"codex","enabled":true}
+        }}),
+    )
+    .await?;
+    archive(&ui).await?;
+    let ui = reopen(root.path(), ui).await?;
+    for info in [ui.initial(), ui.0.lifecycle()[0]["payload"].clone()] {
+        assert_eq!(info["bootstrapProjectId"], project);
+        assert!(info.get("bootstrapThreadId").is_none());
+        assert!(info.get("bootstrapThreadCreated").is_none());
+    }
+    let shell = ui.call("orchestration.subscribeShell", json!({})).await?;
+    assert_eq!(shell["snapshot"]["threads"], json!([]));
+    settings(
+        &ui,
+        json!({"providerInstances":{"exact":{"driver":"codex","enabled":true}}}),
+    )
+    .await?;
+    let ui = reopen(root.path(), ui).await?;
+    assert_eq!(
+        detail(&ui, &ui.initial()["bootstrapThreadId"]).await?["thread"]["modelSelection"],
+        choice
+    );
+    Ok(())
+}
+
+#[test]
+fn bootstrap_model_hidden_defaults_apply_only_within_the_chosen_instance() {
+    // Upstream shared/projectSettings.test.ts #17556: keep the environment
+    // model when the project selection is hidden. A user-defined slug wins.
+    let project = json!({"id":"p"});
+    let env = json!({"instanceId":"env","model":"env-choice"});
+    let choice = json!({"instanceId":"team","model":"same"});
+    let mut settings = json!({
+        "defaultModelSelection":env,
+        "projectSettingsOverrides":{"p":{"defaultModelSelection":choice}},
+        "providerInstances":{"env":{"driver":"codex","config":{"customModels":["same"]}},
+            "team":{"driver":"codex","config":{}}},
+        "providerModelPreferences":{"team":{"hiddenModels":["same"]},"env":{"hiddenModels":["env-choice"]}}
+    });
+    let select = |s: &Value| bootstrap::model(s, &project, &Value::Null);
+    assert_eq!(select(&settings), Some(env.clone()));
+    for custom in [json!(["same"]), json!([{"slug":" same ","name":"custom"}])] {
+        settings["providerInstances"]["team"]["config"]["customModels"] = custom;
+        assert_eq!(select(&settings), Some(choice.clone()));
+    }
+    settings["providerInstances"]["team"]["config"]["customModels"] = json!([]);
+    settings["providerModelPreferences"]["team"]["hiddenModels"] = json!(["Same"]);
+    assert_eq!(select(&settings), Some(choice));
+    for entry in [
+        json!({"driver":"codex","enabled":false}),
+        json!({"driver":"codex","config":{"enabled":false}}),
+        Value::Null,
+    ] {
+        settings["providerInstances"]["team"] = entry;
+        assert_eq!(select(&settings), Some(env.clone()));
+    }
+    settings["providerInstances"]["team"] = json!({"driver":"codex","enabled":true});
+    settings["projectSettingsOverrides"]["p"]["providerInstances"]["team"]["enabled"] =
+        json!(false);
+    assert_eq!(select(&settings), Some(env.clone()));
+    // A scope cannot turn on an account denied by this host.
+    settings["projectSettingsOverrides"]["p"]["providerInstances"]["team"]["enabled"] = json!(true);
+    settings["providerInstances"]["team"]["enabled"] = json!(false);
+    assert_eq!(select(&settings), Some(env));
+}
+
+#[test]
+fn bootstrap_model_preserves_the_named_instance_and_only_its_option_values() {
+    let p = json!({"id":"p"});
+    let base = json!({"instanceId":"codex","model":"fallback"});
+    let mut s = json!({"providerInstances":{"team":{"driver":"codex"}}, "defaultModelSelection":{
+        "provider":"codex","instanceId":"team","model":"same",
+        "options":[{"id":"reasoningEffort","value":"high"},{"id":"fast","value":false}]}});
+    assert_eq!(
+        bootstrap::model(&s, &p, &base),
+        Some(json!({"instanceId":"team","model":"same",
+        "options":{"reasoningEffort":"high","fast":false}}))
+    );
+    s["defaultModelSelection"] = json!({"provider":"team","model":"legacy"});
+    assert_eq!(
+        bootstrap::model(&s, &p, &base),
+        Some(json!({"instanceId":"team","model":"legacy"}))
+    );
+    for id in ["removed", "not valid", ""] {
+        s["defaultModelSelection"]["instanceId"] = json!(id);
+        assert_eq!(bootstrap::model(&s, &p, &base), None);
+    }
+    s["defaultModelSelection"] = Value::Null;
+    assert_eq!(bootstrap::model(&s, &p, &base), Some(base.clone()));
+    s["providerInstances"]["codex"] = json!({"driver":"codex","enabled":false});
+    assert_eq!(bootstrap::model(&s, &p, &base), None);
+}
+
+// A child test isolates the managed policy singleton from other workspaces.
+#[cfg(all(debug_assertions, t3_dev_policy))]
+#[tokio::test]
+async fn bootstrap_model_respects_managed_defaults() -> Result<()> {
+    const CHILD: &str = "T3_TEST_BOOTSTRAP_MANAGED";
+    let root = tempfile::tempdir()?;
+    let managed = json!({"instanceId":"codex","model":"managed"});
+    if std::env::var_os(CHILD).is_none() {
+        let file = root.path().join("policy.json");
+        std::fs::write(
+            &file,
+            json!({"schemaVersion":1,"organization":"Fixture",
+            "settings":{"defaultModelSelection":{"value":managed,"locked":true}},
+            "limits":{"providers":{"allowedDrivers":["codex"]}}})
+            .to_string(),
+        )?;
+        let name = "db::bootstrap_tests::bootstrap_model_respects_managed_defaults";
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, "1")
+            .env("T3CODE_DEV_MANAGED_POLICY_PATH", file)
+            .env("HOME", root.path())
+            .env("USERPROFILE", root.path())
+            .output()?;
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return Ok(());
+    }
+    let ui = open(root.path())?;
+    project_default(&ui, &json!({"instanceId":"codex","model":"legacy"})).await?;
+    archive(&ui).await?;
+    let ui = reopen(root.path(), ui).await?;
+    let current = detail(&ui, &ui.initial()["bootstrapThreadId"]).await?;
+    assert_eq!(current["thread"]["modelSelection"], managed);
+    assert!(
+        bootstrap::model(
+            &json!({"defaultModelSelection":{"instanceId":"claudeAgent","model":"else"}}),
+            &json!({"id":"p"}),
+            &Value::Null
+        )
+        .is_none()
+    );
+    Ok(())
+}
+
+// Host discovery is the pre-existing fallback on a fresh Rust install. It
+// is not a replacement for an explicitly selected but disabled account.
+#[test]
+fn bootstrap_model_keeps_a_fresh_install_default_but_honours_explicit_denials() {
+    let project = json!({"id":"p"});
+    let installed = json!({"instanceId":"antigravity","model":"fixture"});
+    assert_eq!(
+        bootstrap::model(&json!({}), &project, &installed),
+        Some(installed.clone())
+    );
+    for setting in [
+        json!({"providers":{"antigravity":{"enabled":false}}}),
+        json!({"providerInstances":{"antigravity":{"driver":"antigravity","enabled":false}}}),
+        json!({"projectSettingsOverrides":{"p":{"providerInstances":{"antigravity":{"enabled":false}}}}}),
+    ] {
+        assert_eq!(bootstrap::model(&setting, &project, &installed), None);
+    }
+    let saved =
+        json!({"defaultModelSelection":{"instanceId":"\u{feff}codex","model":"  saved\u{feff}"}});
+    assert_eq!(
+        bootstrap::model(&saved, &project, &installed),
+        Some(json!({"instanceId":"codex","model":"saved"}))
+    );
+}

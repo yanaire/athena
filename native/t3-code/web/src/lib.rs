@@ -28,6 +28,18 @@ pub fn rows<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     v[key].as_array().map_or(&[], Vec::as_slice)
 }
 
+/// v0.1.15 client-runtime/state/models.ts. An explicit zero means the
+/// worker finished, even while an older task still awaits delivery.
+pub fn running_subagents(thread: &Value) -> u64 {
+    match &thread["runningSubagentCount"] {
+        Value::Null => rows(thread, "pendingBackgroundTasks")
+            .iter()
+            .filter(|task| task["kind"] == "subagent")
+            .count() as u64,
+        count => count.as_u64().unwrap_or_default(),
+    }
+}
+
 pub fn query(path: &str, fields: &[(&str, &str)]) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(fields)
@@ -139,6 +151,30 @@ impl Timeline {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn running_subagents_prefer_the_server_count_even_when_the_queue_disagrees() {
+        let mut row = json!({"pendingBackgroundTasks":[
+            {"kind":"command"},{"kind":"subagent"},{"kind":"monitor"},{"kind":"subagent"}
+        ]});
+        assert_eq!(running_subagents(&row), 2);
+        row["runningSubagentCount"] = Value::Null;
+        assert_eq!(running_subagents(&row), 2);
+        row["runningSubagentCount"] = json!(0);
+        assert_eq!(running_subagents(&row), 0);
+        row["pendingBackgroundTasks"] = json!([]);
+        row["runningSubagentCount"] = json!(4);
+        assert_eq!(running_subagents(&row), 4);
+        assert_eq!(running_subagents(&json!({})), 0);
+    }
+
+    #[test]
+    fn malformed_counts_do_not_render_arbitrary_values_or_fall_back_to_stale_tasks() {
+        for invalid in [json!(-1), json!("id"), json!(1.5), json!(false), json!({})] {
+            let row = json!({"runningSubagentCount":invalid, "pendingBackgroundTasks":[{"kind":"subagent"}]});
+            assert_eq!(running_subagents(&row), 0);
+        }
+    }
+
     #[test]
     fn invite_is_not_taken_from_query_as_a_credential() {
         let segment = "ABcdEFGHijklMNOPQRST_f";

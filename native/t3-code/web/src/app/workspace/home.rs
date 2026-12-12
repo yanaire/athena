@@ -18,6 +18,21 @@ fn normal(row: &Value) -> bool {
     l["sideChat"] != true && l["workflowStep"] != true && l["relationshipToParent"] != "subagent"
 }
 
+fn subagent_badge(thread: &Value) -> Html {
+    let workers = crate::running_subagents(thread);
+    if workers == 0 {
+        return Html::default();
+    }
+    let description = format!("서브에이전트 {workers}개 실행 중");
+    html! {<span class="subagents" role="img" aria-label={description.clone()} title={description}>
+        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <rect x="4" y="7" width="16" height="13" rx="3"/>
+            <path d="M12 7V3H9M2 12v3m20-3v3M9 12v3m6-3v3"/>
+        </svg>
+        {workers}
+    </span>}
+}
+
 #[derive(Clone, Copy, PartialEq, Default)]
 pub(super) enum Panel {
     #[default]
@@ -39,6 +54,7 @@ pub(super) struct Home {
     project: String,
     thread: String,
     search: String,
+    search_field: NodeRef,
     hits: Value,
     error: String,
     menu: bool,
@@ -303,12 +319,66 @@ impl Home {
             key={key} title={label.to_owned()} onclick={ctx.link().callback(move|_|Msg::Pick(project.clone(),target.clone()))}>
             <span class={classes!("dot",state)}></span>
             <span class="cut">{label}</span>
+            {subagent_badge(t)}
             if guest>0{<span class="tag pending">{guest}</span>}
             else if later{<small>{"나중에"}</small>}
             else if let Some(p)=stage.filter(|p|p.waiting()){<small>{p.label()}</small>}
             else if t["pinnedAt"].is_string(){<small>{"고정"}</small>}
             else{<time>{time(s(t,"updatedAt")).get(..5).unwrap_or_default()}</time>}
         </button>}
+    }
+    fn sidebar_tools(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let current = self.project.clone();
+        let field_ref = self.search_field.clone();
+        let clear = link.callback(move |_| {
+            if let Some(input) = field_ref.cast::<HtmlInputElement>() {
+                let _ = input.focus();
+            }
+            Msg::Search(String::new())
+        });
+        // Escape belongs to a pending composition first, then the query,
+        // and only then to the mobile drawer or the workspace panel.
+        let onkeydown = link.batch_callback(|event: KeyboardEvent| {
+            if event.key() == "Escape"
+                && !keyboard::reserved(&event)
+                && event
+                    .target_dyn_into::<HtmlInputElement>()
+                    .is_some_and(|el| !el.value().is_empty())
+            {
+                event.prevent_default();
+                event.stop_propagation();
+                Some(Msg::Search(String::new()))
+            } else {
+                None
+            }
+        });
+        html! {<div class="nav-tools">
+            <div class="thread-search">
+                <label>
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>
+                    </svg>
+                    <input ref={self.search_field.clone()} class="search" type="search" aria-label="대화 검색"
+                        placeholder="대화 검색" value={self.search.clone()} {onkeydown} oninput={link.callback(|e|Msg::Search(field(e)))}/>
+                </label>
+                if !self.search.is_empty(){
+                    <button class="subtle" type="button" aria-label="검색어 지우기" title="검색어 지우기" onclick={clear}>
+                        <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                            <path d="m6 6 12 12M18 6 6 18"/>
+                        </svg>
+                    </button>
+                }
+            </div>
+            if ctx.props().operate(){
+                <button class="subtle new" type="button" aria-label="+ 새 대화" title="현재 프로젝트에 새 대화"
+                    onclick={link.callback(move|_|Msg::New(current.clone()))}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M18 3a2.12 2.12 0 0 1 3 3L11 16l-4 1 1-4Z"/>
+                    </svg>
+                </button>
+            }
+        </div>}
     }
     fn sidebar(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
@@ -319,7 +389,6 @@ impl Home {
         } else {
             &self.shell
         };
-        let current = self.project.clone();
         let tags = rows(&self.shell, "threads")
             .iter()
             .flat_map(|v| rows(v, "tags"))
@@ -329,10 +398,7 @@ impl Home {
             <div class="nav-head">{logo()}
                 <button class="mobile-only" onclick={link.callback(|_|Msg::Mobile)}>{"닫기"}</button>
             </div>
-            if ctx.props().operate(){
-                <button class="primary new" onclick={link.callback(move|_|Msg::New(current.clone()))}>{"+ 새 대화"}</button>
-            }
-            <input class="search" value={self.search.clone()} type="search" aria-label="대화 검색" placeholder="대화 검색" oninput={link.callback(|e|Msg::Search(field(e)))}/>
+            {self.sidebar_tools(ctx)}
             <div class="bar section-head">
                 if self.archive{<strong>{"보관함"}</strong>}
                 else if !self.search.is_empty(){<strong>{"검색 결과"}</strong>}
@@ -485,6 +551,7 @@ impl Component for Home {
             project: String::new(),
             thread: direct_thread(),
             search: String::new(),
+            search_field: NodeRef::default(),
             hits: Value::Null,
             archived: Value::Null,
             error: String::new(),
@@ -638,7 +705,8 @@ impl Component for Home {
                 self.search = query;
                 let search = ctx.link().callback(|_| Msg::Find);
                 self.hits = Value::Null;
-                self.timer = Some(Timeout::new(220, move || search.emit(())));
+                self.timer = (!self.search.trim().is_empty())
+                    .then(|| Timeout::new(220, move || search.emit(())));
             }
             Msg::Find if !self.search.trim().is_empty() => {
                 let api = ctx.props().bus.clone();

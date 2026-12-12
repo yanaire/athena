@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::{fs::File, path::Path, sync::Mutex};
 use tokio::sync::watch;
 
+mod bootstrap;
 mod composer;
 mod favorites;
 mod fork;
@@ -146,9 +147,15 @@ impl Database {
         };
         let thread:Option<String>=tx.query_row("SELECT id FROM threads WHERE project=? AND summary->>'deletedAt' IS NULL
             AND summary->>'archivedAt' IS NULL AND coalesce(summary->'lineage'->>'workflowStep',0)=0 ORDER BY summary->>'updatedAt' DESC LIMIT 1",[&project_id],|row|row.get(0)).optional()?;
-        let new_thread = thread.is_none();
-        let thread_id = thread.unwrap_or_else(id);
-        if new_thread {
+        let mut initial = json!({"cwd":cwd,"projectName":p["title"],"bootstrapProjectId":project_id,
+            "bootstrapProjectCreated":created});
+        let mut changed = created;
+        if let Some(thread_id) = thread {
+            initial["bootstrapThreadId"] = json!(thread_id);
+            initial["bootstrapThreadCreated"] = json!(false);
+        } else if let Some(selection) = bootstrap::model(&Self::settings_from(&tx)?, &p, selection)
+        {
+            let thread_id = id();
             let projection = Projection::new(
                 &thread_id,
                 &project_id,
@@ -158,10 +165,15 @@ impl Database {
                 }),
             )?;
             projection.insert(&tx)?;
+            initial["bootstrapThreadId"] = json!(thread_id);
+            initial["bootstrapThreadCreated"] = json!(true);
+            changed = true;
+        }
+        // A disabled default can leave a newly registered project without
+        // a bootstrap thread. Publish the project, not a substitute account.
+        if changed {
             advance(&tx)?;
         }
-        let initial = json!({"cwd":cwd,"projectName":p["title"],"bootstrapProjectId":project_id,
-            "bootstrapThreadId":thread_id,"bootstrapProjectCreated":created,"bootstrapThreadCreated":new_thread});
         let seq = sequence(&tx)?;
         tx.commit()?;
         Ok(Self {
@@ -488,3 +500,6 @@ impl Database {
 
 #[cfg(test)]
 mod favorite_tests;
+
+#[cfg(test)]
+mod bootstrap_tests;

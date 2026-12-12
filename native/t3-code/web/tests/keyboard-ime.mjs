@@ -7,6 +7,8 @@ import { testFavorites } from "./model-favorites.mjs";
 import { testPreferences } from "./model-preferences.mjs";
 import { testPicker } from "./model-picker.mjs";
 import { testStash } from "./stash.mjs";
+import { testSidebarToolbar } from "./sidebar-toolbar.mjs";
+import { testSubagents } from "./subagents.mjs";
 import { EventEmitter, once } from "node:events";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +27,7 @@ const permissions = ["orchestration:read", "orchestration:operate", "terminal:op
 const thread = { id: "thread", projectId: "p", title: "Fixture", status: "completed", latestRunId: "one",
   modelSelection: { instanceId: "demo", model: "offline" } };
 const other = { ...thread, id: "other", title: "Other conversation", latestRunId: "other:1" };
+const projects = [{ id: "p", title: "Fixture" }];
 const streams = {};
 let sequence = 0;
 const config = { environment: { environmentId: "env-a" }, settings: { defaultRuntimeMode: "approval-required" },
@@ -139,9 +142,15 @@ try {
         return chunk({ config });
       }
       if (tag === "orchestration.subscribeShell") {
-        const shell = () => ({ snapshot: { projects: [{ id: "p", title: "Fixture" }], threads: [thread, other] } });
+        const shell = () => ({ snapshot: { projects, threads: [thread, other] } });
         streams.shell = () => publish(shell());
         return chunk(shell());
+      }
+      if (tag === "orchestration.searchThreads") {
+        const reply = (threads) => ws.send(JSON.stringify({
+          _tag: "Exit", requestId, exit: { _tag: "Success", value: { threads } },
+        }));
+        return events.emit("searchThreads", { query: payload.query, reply });
       }
       if (tag === "orchestration.subscribeThread") {
         const t = payload.threadId === "thread" ? thread : other;
@@ -242,6 +251,8 @@ try {
 
   await testPreferences({ page, composer, config, streams, thread, requests, messages, selections, next });
 
+  await testSubagents({ page, thread, other, streams, messages });
+  await testSidebarToolbar({ page, composer, other, projects, streams, key, messages, requests, permissions, next });
   const savedVisible = visible;
   await testChatLayout({ page, composer, messages, next, events, preedit, commit, key, historyRow,
     show: async (rows) => { visible = rows; await streams.detail(); },
