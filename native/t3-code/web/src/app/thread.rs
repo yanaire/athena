@@ -156,7 +156,10 @@ pub(super) fn row(props: &Props) -> Html {
                 "소유자".to_string()
             };
             let text = from["text"].as_str().unwrap_or_else(|| s(item, "text"));
-            html! {<article class="user message">
+            // Other participants retain their visible identity, including a
+            // guest whose message was approved by the workspace owner.
+            let own = key.is_empty() && !from.is_object() && item["createdBy"] == "user";
+            html! {<article class={classes!("user","message",own.then_some("own"))}>
                 <div class="byline"><strong>{label}</strong>
                     if props.status=="cancelled"{<small>{"취소됨"}</small>}
                     else if item["inputIntent"]=="queued_turn"&&props.status=="queued"{<small>{"대기"}</small>}

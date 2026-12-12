@@ -653,11 +653,7 @@ impl Component for Chat {
                             {self.draft.picker.view(ctx,&self.draft.selection)}
                             {self.draft.view(ctx,p,self.waiting||self.dictating,self.offered_hint(props),self.can_recall(props),&self.stash)}
                         }
-                        <div class="bar foot">
-                            <small class="cut">{t["branch"].as_str().unwrap_or("로컬")}</small>
-                            if !new{ {self.guest(ctx)} }
-                            <small class="send-hint">{if self.draft.needs_modifier(props){"⌘ / Ctrl + Enter 전송"}else{"Enter 전송 · Shift + Enter 줄바꿈"}}</small>
-                        </div>
+                        if !new{ {self.guest(ctx)} }
                     }
                 </div>
             </div>

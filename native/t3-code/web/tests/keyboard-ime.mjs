@@ -2,6 +2,7 @@
 // The built Rust/WASM UI is real. HTTP, WS, PTY and guest event-stream responses
 // are in-memory fixtures; no host profile, terminal or model is started.
 import assert from "node:assert/strict";
+import { testChatLayout } from "./chat-layout.mjs";
 import { testFavorites } from "./model-favorites.mjs";
 import { testPreferences } from "./model-preferences.mjs";
 import { testPicker } from "./model-picker.mjs";
@@ -159,7 +160,7 @@ try {
       if (tag === "orchestration.dispatchCommand" && payload.type === "message.dispatch") {
         messages.push(payload.text);
         selections.push(payload.modelSelection);
-        events.emit("message");
+        events.emit("message", payload);
       }
       if (tag === "assets.createUrl") {
         grants.push(payload.resource);
@@ -241,6 +242,12 @@ try {
 
   await testPreferences({ page, composer, config, streams, thread, requests, messages, selections, next });
 
+  const savedVisible = visible;
+  await testChatLayout({ page, composer, messages, next, events, preedit, commit, key, historyRow,
+    show: async (rows) => { visible = rows; await streams.detail(); },
+  });
+  visible = savedVisible;
+  await streams.detail();
   const before = [...messages];
   const waitHint = (text) => page.waitForFunction(
     (value) => document.querySelector(".compose.owner textarea")?.placeholder.startsWith(value),

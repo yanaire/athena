@@ -1,5 +1,7 @@
 use super::*;
 
+mod working;
+
 // Field names are the V2 on-disk / wire schema. Historical rows retain fields
 // added by clients newer than this host when unrelated metadata changes.
 pub(crate) struct Projection(pub Value);
@@ -160,7 +162,18 @@ impl Projection {
             "pendingRuntimeRequest":pending,"latestVisibleMessage":last_message,"latestUserMessageAt":last_user,
             "latestUserAuthoredMessageAt":last_user,"hasActionableProposedPlan":items("plans").iter().any(|p|p["status"]=="draft"&&latest.is_some_and(|r|p["runId"]==r["id"])),
             "itemCount":items("turnItems").len(),"visibleItemCount":items("visibleTurnItems").len()});
+        let running = working::running_subagents(&self.0, latest);
+        let pending_subagent = row["pendingBackgroundTasks"]
+            .as_array()
+            .is_some_and(|tasks| tasks.iter().any(|task| task["kind"] == "subagent"));
         let fields = row.as_object_mut().unwrap();
+        // Older clients count pending subagents when the field is absent.
+        // A pending delivery without active work therefore needs an explicit zero.
+        if running > 0 || pending_subagent {
+            fields.insert("runningSubagentCount".into(), json!(running));
+        } else {
+            fields.remove("runningSubagentCount");
+        }
         // The full projection retains [] after removal; the shell omits empty tags.
         if fields
             .get("tags")
@@ -173,3 +186,6 @@ impl Projection {
         row
     }
 }
+
+#[cfg(test)]
+mod working_tests;

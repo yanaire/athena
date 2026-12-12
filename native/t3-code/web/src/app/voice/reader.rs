@@ -294,7 +294,7 @@ impl Component for Read {
         let active = self.speech.is_some() || self.abort.is_some();
         let seq = self.generation;
         html! {<>
-            <button class="subtle speak" onclick={ctx.link().callback(move|_|if active{Msg::Stop}else{Msg::Start})}>{if active{"중지"}else{"읽기"}}</button>
+            <button class="subtle speak" data-active={active.to_string()} onclick={ctx.link().callback(move|_|if active{Msg::Stop}else{Msg::Start})}>{if active{"중지"}else{"읽기"}}</button>
             if let Some(src)=&self.url{
                 <audio src={src.clone()} controls=true autoplay=true ref={self.player.clone()} ontimeupdate={ctx.link().callback(|_|Msg::Tick)}
                     onended={ctx.link().callback(move|_|Msg::Finished(seq))}

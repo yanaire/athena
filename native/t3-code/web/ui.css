@@ -700,7 +700,7 @@ pre {
   flex: 1;
 }
 .navigation {
-  width: 258px;
+  width: 256px;
   flex-shrink: 0;
   background: var(--sub);
   border-right: 1px solid var(--edge);
@@ -839,7 +839,8 @@ button.selected:hover {
 }
 .work > header {
   gap: 10px;
-  height: 58px;
+  height: 52px;
+  border-bottom: 0;
   flex-shrink: 0;
   padding: 0 16px;
 }
@@ -932,9 +933,138 @@ button.selected:hover {
   color: var(--muted);
   margin: 10px 0 22px;
 }
+/* The owner timeline and composer share a centered lane. Public and
+   guest views retain their authorship labels and separate dimensions. */
+.home .conversation .column {
+  width: min(100%, 736px);
+}
+.home .timeline {
+  scrollbar-gutter: auto;
+  scrollbar-width: thin;
+}
+.home .message:is(.user, .assistant) {
+  font: 1rem/1.625 system-ui, sans-serif;
+}
+.home .message.user.own {
+  position: relative;
+  width: fit-content;
+  max-width: 80%;
+  margin: 0 0 44px auto;
+  padding: 12px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--ink) 7%, var(--bg));
+}
+.home .message.user.own .byline:not(:has(small)) {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  width: max-content;
+  margin: 0;
+}
+.home .message.assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+.home .assistant .byline {
+  order: 1;
+  min-height: 28px;
+  margin: 0;
+}
+.home .assistant .byline .logo {
+  display: none;
+}
+.home .assistant .markdown > :is(p, ul, ol, blockquote, pre, .table) {
+  margin: 0.75em 0;
+}
+.home .assistant .markdown > :first-child {
+  margin-top: 0;
+}
+.home .assistant .markdown > :last-child {
+  margin-bottom: 0;
+}
+.home .assistant .markdown :is(ul, ol) {
+  padding-left: 1.43em;
+}
+.home .assistant .markdown li + li {
+  margin-top: 0.25em;
+}
+.home .assistant .markdown :not(pre) > code {
+  font-size: 0.875em;
+  background: color-mix(in srgb, var(--ink) 10%, var(--bg));
+  border-radius: 4px;
+}
+@media (hover: hover) and (pointer: fine) {
+  /* Keep real keyboard targets, status text and active audio controls. */
+  .home .message.user.own:not(:hover, :focus-within) .byline:not(:has(small)),
+  .home .message.assistant:not(:hover, :focus-within) .byline:not(:has([role="status"], [data-active="true"], small, audio)) {
+    opacity: 0;
+  }
+}
+.home .compose-wrap {
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+}
+.compose.owner {
+  padding: 12px 8px 8px;
+  box-shadow: 0 1px 2px #0000000a;
+}
 .owner .bar {
-  gap: 5px;
+  gap: 8px;
   flex-wrap: wrap;
+}
+.owner .options {
+  margin-top: 4px;
+  min-height: 32px;
+}
+.owner .options .model-trigger {
+  margin-left: auto;
+  font-size: 14px;
+  padding-block: 3px;
+}
+.owner .options :is(.file-add, .mic:not(.recording), .model-trigger) {
+  border-color: transparent;
+}
+.owner .file-add:has(+ input:focus-visible) {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+.owner .file-add:has(+ input:disabled) {
+  cursor: default;
+  opacity: 0.55;
+}
+.owner .options :is(.file-add, .mic) {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex: none;
+  color: var(--muted);
+}
+.owner .options .mic.recording {
+  color: var(--bad);
+}
+.owner .options .primary {
+  margin-left: 0;
+}
+.owner .options .primary.send-arrow {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  background: linear-gradient(125deg, var(--action), #4387e7);
+}
+.owner .options .primary.send-arrow:disabled {
+  background: linear-gradient(125deg, #5c7af4, #8acaff);
+  opacity: 1;
+}
+.owner .options .primary.send-arrow:enabled:hover {
+  background: var(--action);
+}
+.owner .attachments:not(:empty) {
+  margin: 0 8px 8px;
+}
+.owner .attachments .file {
+  max-width: 100%;
 }
 .owner select {
   font-size: 12px;
@@ -943,10 +1073,6 @@ button.selected:hover {
   color: var(--muted);
   max-width: 150px;
 }
-.owner .file-add {
-  font-size: 19px;
-  padding: 1px 8px;
-}
 .owner .primary {
   flex-shrink: 0;
 }
@@ -954,14 +1080,35 @@ button.selected:hover {
   border-color: var(--bad);
 }
 .owner textarea {
-  height: 82px;
+  display: block;
+  width: calc(100% - 8px);
+  height: 54px;
+  min-height: 54px;
+  margin: 0 4px;
+  padding: 4px;
+  font-size: 14px;
+  line-height: 1.625;
 }
-.foot {
-  margin: 8px 0 0;
-  font-size: 12px;
+@supports (field-sizing: content) {
+  .owner textarea {
+    field-sizing: content;
+    height: auto;
+    resize: none;
+  }
+}
+.guest-controls {
+  margin-top: 8px;
+}
+.branch-info,
+.send-hint {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.branch-info {
+  margin-bottom: 8px;
 }
 .send-hint {
-  margin-left: auto;
+  margin-top: 8px;
 }
 .extras summary {
   cursor: pointer;
@@ -992,7 +1139,7 @@ button.selected:hover {
   padding: 6px 0;
 }
 .review {
-  left: -45px;
+  left: 0;
   width: min(420px, 86vw);
 }
 .review > * {
@@ -1211,13 +1358,14 @@ button.selected:hover {
   .nav-hidden .navigation {
     display: none;
   }
+  .owner .option-card {
+    right: auto;
+    left: 0;
+  }
   .panel-open .timeline,
   .panel-open .compose-wrap {
     padding-left: 16px;
     padding-right: 16px;
-  }
-  .panel-open .send-hint {
-    display: none;
   }
 }
 @media (min-width: 801px) and (max-width: 1050px) {
@@ -1247,10 +1395,8 @@ button.selected:hover {
   .work > header {
     padding: 0 8px;
     gap: 4px;
-    height: 51px;
   }
-  .home .project-title,
-  .home .send-hint {
+  .home .project-title {
     display: none;
   }
   .work .modes button {
@@ -1268,6 +1414,30 @@ button.selected:hover {
     position: fixed;
     top: 50px;
     right: 12px;
+  }
+  .home .timeline {
+    padding: 24px 12px 4px;
+  }
+  .home .message.user.own {
+    margin-bottom: 48px;
+  }
+  .home .compose-wrap {
+    padding: 7px 12px max(16px, env(safe-area-inset-bottom));
+  }
+  .compose.owner {
+    padding-bottom: 6px;
+  }
+  .owner textarea {
+    font-size: 16px;
+    line-height: 1.43;
+  }
+  .owner .options :is(.mic, .file-add) {
+    width: 32px;
+    height: 32px;
+  }
+  .owner .options .primary.send-arrow {
+    width: 36px;
+    height: 36px;
   }
   .owner .options select {
     max-width: 112px;
@@ -1432,13 +1602,6 @@ button.selected:hover {
   }
   .owner .bar.options .stop + .primary {
     margin-left: 0;
-  }
-  .owner .bar.options .mic {
-    padding: 5px;
-  }
-  .owner .bar.options .file-add {
-    padding-left: 5px;
-    padding-right: 5px;
   }
 }
 

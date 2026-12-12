@@ -315,6 +315,11 @@ impl Draft {
         let policy = Policy::from_config(&p.config);
         let run = running(projection);
         let can_steer = current["driver"] == "codex" && !self.fresh;
+        let shortcut = if self.needs_modifier(p) {
+            "⌘ / Ctrl + Enter 전송"
+        } else {
+            "Enter 전송 · Shift + Enter 줄바꿈"
+        };
         let label = if self.delivery == "defer_start" {
             "보류"
         } else if run.is_none() {
@@ -420,16 +425,18 @@ impl Draft {
                 oninput={link.callback(|e|Action::Edit(Edit::Text(textarea(e))))}
                 onblur={link.callback(|_|Action::CancelRecall)} onkeydown={keydown} onpaste={mimes}/>
             <div class="bar options">
-                <voice::Mic disabled={waiting} draft={self.text.clone()} busy={link.callback(Action::Dictating)}
-                    edit={link.callback(|text|Action::Edit(Edit::Text(text)))}/>
-                <label class="button file-add" for="attachments" title="파일 첨부">{"+"}</label>
-                <input id="attachments" class="hidden" type="file" multiple=true onchange={choose} disabled={waiting||self.uploading}/>
-                {self.picker.trigger(ctx,current,&self.selection,waiting,model_keys)}
+                <label class="button file-add" for="attachments" title="파일 첨부">
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true">
+                        <path d="M20 11 11 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L14 6"/>
+                    </svg>
+                </label>
+                <input id="attachments" class="hidden" type="file" aria-label="파일 첨부" multiple=true onchange={choose} disabled={waiting||self.uploading}/>
                 <button type="button" class={classes!("subtle",self.plan.then_some("selected"))} disabled={waiting}
                     aria-pressed={self.plan.to_string()} onclick={link.callback(|_|Action::Edit(Edit::Plan))}>{"계획"}</button>
                 <details class="extras">
                     <summary aria-label="전송 옵션">{"•••"}</summary>
                     <div class="option-card">
+                        <small class="branch-info">{format!("브랜치 · {}",projection["thread"]["branch"].as_str().unwrap_or("로컬"))}</small>
                         <button type="button" disabled={waiting||self.uploading}
                             title="⌘ / Ctrl + S" onclick={link.callback(|e:MouseEvent| {
                                 if let Some(details)=e.target_dyn_into::<web_sys::Element>().and_then(|el|el.closest("details").ok().flatten()){
@@ -460,11 +467,22 @@ impl Draft {
                             </label>
                             <label><input type="checkbox" checked={self.fresh} onchange={link.callback(|_|Action::Edit(Edit::Fresh))}/>{"새 컨텍스트로 시작"}</label>
                         }
+                        <small class="send-hint">{shortcut}</small>
                     </div>
                 </details>
+                {self.picker.trigger(ctx,current,&self.selection,waiting,model_keys)}
+                <voice::Mic disabled={waiting} draft={self.text.clone()} busy={link.callback(Action::Dictating)}
+                    edit={link.callback(|text|Action::Edit(Edit::Text(text)))}/>
                 if waiting||self.uploading{ {busy()} }
                 if run.is_some(){<button class="stop failed" type="button" onclick={link.callback(|_|Action::Command(json!({"type":"thread.stop"})))}>{"중지"}</button>}
-                <button class="primary" type="submit" disabled={!self.ready()||waiting}>{label}</button>
+                <button class={classes!("primary",(label=="전송").then_some("send-arrow"))} type="submit"
+                    aria-label={label} title={if label=="전송"{shortcut}else{label}} disabled={!self.ready()||waiting}>
+                    if label=="전송"{
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true">
+                            <path d="M12 19V5m-6 6 6-6 6 6"/>
+                        </svg>
+                    }else{{label}}
+                </button>
             </div>
         </form>}
     }
