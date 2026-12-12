@@ -48,12 +48,35 @@ export async function testStash({ page, composer, key, grants, events, next, con
   await page.evaluate(() => { Storage.prototype.setItem = window.realSetItem; delete window.realSetItem; });
   console.log("OK  Stash saves only focused text, keeps indentation after reload, survives quota failure and respects IME");
 
+  // 1 MiB + 1 byte in UTF-8, far fewer in character count. This must never
+  // turn into a saved entry that exceeds the restore / send limit.
+  await composer.evaluate(el => {
+    el.value = "한".repeat(349525) + "aa";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await modS();
+  assert.equal(await composer.evaluate(el => el.value === "한".repeat(349525) + "aa"), true);
+  assert.equal(await badge.count(), 0);
+  await page.getByRole("alert").filter({ hasText: /1 MiB/ }).waitFor();
+  await closeNotice();
+  await composer.fill(sample);
+  console.log("OK  Stash rejects oversized UTF-8 drafts before clearing text");
+
   await modS();
   await composer.fill("newer");
   await modS();
   await modS();
   await panel.waitFor();
   assert.match(await restore.first().innerText(), /newer/);
+  // Ignoring modified Enter is insufficient on a native button: the browser
+  // will synthesize a click unless the default action is canceled.
+  await restore.first().focus();
+  for (const chord of ["Shift+Enter", "Alt+Enter", "Control+Enter", "Meta+Enter"]) {
+    await page.keyboard.press(chord);
+    assert.equal(await restore.count(), 2, chord);
+    await expectDraft("");
+  }
+  await composer.focus();
   await composer.press("ArrowDown");
   await composer.press("Enter");
   await expectDraft(sample);

@@ -36,7 +36,7 @@ impl Keys {
     // Only dispatch from the focused composer, its badge and its drawer. A
     // file editor, terminal, modifier chord or IME owns its own key sequence.
     pub fn handle(&self, e: &KeyboardEvent) -> Option<Action> {
-        if keyboard::reserved(e) || e.shift_key() || e.alt_key() {
+        if keyboard::reserved(e) {
             return None;
         }
         let target = e.target_dyn_into::<Element>()?;
@@ -45,6 +45,19 @@ impl Keys {
         }
         let editor = target.is_instance_of::<HtmlTextAreaElement>();
         let modified = e.ctrl_key() || e.meta_key();
+        // A focused button would synthesize a click even if we simply
+        // ignored modified Enter. Keep ordinary Enter on Delete/Close native.
+        if self.open
+            && e.key() == "Enter"
+            && (modified || e.shift_key() || e.alt_key())
+            && target.has_attribute("data-stash-restore")
+        {
+            e.prevent_default();
+            return None;
+        }
+        if e.shift_key() || e.alt_key() {
+            return None;
+        }
         let command = match e.key().as_str() {
             "s" | "S" if editor && (e.ctrl_key() ^ e.meta_key()) => Command::Save,
             _ if !self.open => return None,
@@ -231,8 +244,7 @@ impl Drawer {
         let mut verified = false;
         let id = match command {
             Command::Save => {
-                match prompt_stash::plan(&draft.text, !draft.files.is_empty(), book.entries.len())?
-                {
+                match prompt_stash::plan(&draft.text, draft.files.len(), book.entries.len())? {
                     Plan::Save(text) => {
                         book.entries.insert(
                             0,

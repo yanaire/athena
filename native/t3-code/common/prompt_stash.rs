@@ -2,6 +2,15 @@
 use serde_json::Value;
 
 pub const MAX_ENTRIES: usize = 100;
+const MAX_TEXT_BYTES: usize = 1024 * 1024;
+const MAX_FILES: usize = 32;
+
+// Match the queue's UTF-8 byte limit before taking ownership of a draft.
+// Otherwise a successful stash can produce an entry that cannot be restored.
+fn fits(text: &str, files: usize) -> bool {
+    text.len() <= MAX_TEXT_BYTES && files <= MAX_FILES
+}
+
 pub const FULL: &str = "보관함에 메시지가 100개 있습니다. 먼저 일부를 복원하거나 삭제하세요.";
 
 #[derive(Debug, PartialEq)]
@@ -11,9 +20,9 @@ pub enum Plan<'a> {
     Toggle,
 }
 
-pub fn plan(text: &str, has_files: bool, count: usize) -> Result<Plan<'_>, &'static str> {
+pub fn plan(text: &str, files: usize, count: usize) -> Result<Plan<'_>, &'static str> {
     let prompt = text.trim_end(); // Indentation on the first line can be code.
-    if prompt.is_empty() && !has_files {
+    if prompt.is_empty() && files == 0 {
         return Ok(if count == 1 {
             Plan::RestoreOne
         } else {
@@ -22,6 +31,9 @@ pub fn plan(text: &str, has_files: bool, count: usize) -> Result<Plan<'_>, &'sta
     }
     if count >= MAX_ENTRIES {
         return Err(FULL);
+    }
+    if !fits(prompt, files) {
+        return Err("메시지는 최대 1 MiB, 첨부는 최대 32개까지 보관할 수 있습니다.");
     }
     Ok(Plan::Save(prompt))
 }
@@ -45,7 +57,7 @@ pub fn merged(
             combined.push(file.clone());
         }
     }
-    if text.len() > 1024 * 1024 || combined.len() > 32 {
+    if !fits(&text, combined.len()) {
         return Err("메시지가 너무 길거나 첨부가 32개를 넘습니다. 초안을 비운 뒤 복원하세요.");
     }
     Ok((text, combined))
@@ -59,14 +71,28 @@ mod tests {
     #[test]
     fn stash_trims_only_the_end_and_never_evicts_unsent_work() {
         assert_eq!(
-            plan("    if ready:\n        code()  \n", false, 0),
+            plan("    if ready:\n        code()  \n", 0, 0),
             Ok(Save("    if ready:\n        code()"))
         );
-        assert_eq!(plan(" ", true, 1), Ok(Save("")));
-        assert_eq!(plan(" ", false, 1), Ok(RestoreOne));
-        assert_eq!(plan("", false, 0), Ok(Toggle));
-        assert_eq!(plan("", false, MAX_ENTRIES), Ok(Toggle));
-        assert_eq!(plan("keep me", false, MAX_ENTRIES), Err(FULL));
+        assert_eq!(plan(" ", 1, 1), Ok(Save("")));
+        assert_eq!(plan(" ", 0, 1), Ok(RestoreOne));
+        assert_eq!(plan("", 0, 0), Ok(Toggle));
+        assert_eq!(plan("", 0, MAX_ENTRIES), Ok(Toggle));
+        assert_eq!(plan("keep me", 0, MAX_ENTRIES), Err(FULL));
+    }
+
+    #[test]
+    fn stash_accepts_exactly_the_restore_limits_and_counts_utf8_bytes() {
+        let mut text = "한".repeat(MAX_TEXT_BYTES / 3);
+        text.push('a');
+        assert_eq!(text.len(), MAX_TEXT_BYTES);
+        assert_eq!(plan(&text, 32, 0), Ok(Save(&text)));
+        assert!(plan("", 33, 0).is_err());
+        text.push(' ');
+        assert_eq!(plan(&text, 0, 0), Ok(Save(text.trim_end())));
+        text.pop();
+        text.push('b');
+        assert!(plan(&text, 0, 0).is_err());
     }
 
     #[test]

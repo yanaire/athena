@@ -48,11 +48,7 @@ impl App {
             return;
         }
         let stash = &mut self.settings.prefs.stash;
-        match prompt_stash::plan(
-            &self.draft.text,
-            !self.draft.attachments.is_empty(),
-            stash.len(),
-        ) {
+        match prompt_stash::plan(&self.draft.text, self.draft.attachments.len(), stash.len()) {
             Ok(Plan::Save(prompt)) => {
                 self.draft.text.truncate(prompt.len());
                 stash.push(std::mem::take(&mut self.draft));
