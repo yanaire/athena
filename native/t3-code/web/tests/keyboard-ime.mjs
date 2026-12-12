@@ -28,6 +28,15 @@ const config = { settings: { defaultRuntimeMode: "approval-required" },
 const { browser, page, check } = await openPage(origin);
 const events = new EventEmitter();
 const next = (name) => once(events, name, { signal: AbortSignal.timeout(10_000) });
+function historyRow(id, text, fields = {}) {
+  return { sourceThreadId: thread.id, sourceItemId: id, visibility: "local", item: {
+    id, messageId: id, threadId: thread.id, createdBy: "user", creationSource: "web",
+    type: "user_message", text, ...fields,
+  } };
+}
+let historyCursor = null;
+let visible = [historyRow("initial", "처음")];
+const pages = [];
 const messages = [];
 const writes = [];
 const saves = [];
@@ -73,6 +82,14 @@ try {
       return route.fulfill({ json: { authenticated: true, permissions } });
     if (url.pathname === "/api/auth/websocket-ticket/rpc")
       return route.fulfill({ json: { ticket: "offline" } });
+    if (url.pathname === "/api/orchestration/threads/thread/history") {
+      const cursor = url.searchParams.get("cursor");
+      pages.push(cursor);
+      const reply = next("finish-page:" + cursor);
+      events.emit("loading:" + cursor);
+      const [body] = await reply;
+      return route.fulfill({ json: body });
+    }
     if (url.pathname === "/api/attachments/upload/fixture") {
       const finish = next("finish-upload");
       events.emit("uploading");
@@ -111,7 +128,8 @@ try {
       }
       if (tag === "orchestration.subscribeThread") {
         const t = payload.threadId === "thread" ? thread : other;
-        const detail = () => ({ snapshotSequence: ++sequence, projection: { thread: t, visibleTurnItems: [],
+        const detail = () => ({ snapshotSequence: ++sequence, historyCursor: t === thread ? historyCursor : null,
+          projection: { thread: t, visibleTurnItems: t === thread ? visible : [],
           runs: [{ id: t.latestRunId, status: t.status, completedAt: t.status === "completed" ? "2026-01-01T00:00:00Z" : null }] } });
         streams.detail = () => publish(detail());
         return chunk(detail());
@@ -235,12 +253,14 @@ try {
   await waitHint(null);
   await composer.focus();
   assert.equal(await key(composer, { key: "Tab" }), false);
+  assert.equal(await key(composer, { key: "ArrowUp" }), false);
   events.emit("finish-upload");
   const file = page.getByRole("button", { name: /notes[.]txt/ });
   await file.waitFor();
   await waitHint(null);
   assert.equal(await key(composer, { key: "ArrowRight" }), false);
   assert.equal(await composer.inputValue(), "");
+  assert.equal(await key(composer, { key: "ArrowUp" }), false);
   await file.click();
   await waitHint("점검 one");
   await composer.press("Escape");
@@ -282,6 +302,126 @@ try {
   assert.equal(await composer.inputValue(), "");
   assert.deepEqual(messages, before);
   console.log("OK  Prompt suggestions: Tab/Right, Escape across navigation, focus, IME, stale streams, live settings");
+
+  const up = () => composer.press("ArrowUp");
+  const down = () => composer.press("ArrowDown");
+  const expectDraft = async text => assert.equal(await composer.inputValue(), text);
+  const select = (a, b = a) => composer.evaluate((el, [a, b]) => el.setSelectionRange(a, b), [a, b]);
+  const multiline = "둘째 🙂\n다음 줄";
+  visible = [
+    historyRow("first", "처음"), historyRow("multi", multiline),
+    historyRow("dup", "최근"), historyRow("reply", "answer", { type: "assistant_message" }),
+    historyRow("chip", "최근 [private](t3-context://v1/thread/thread_X)", {
+      context: { records: [{ contextId: "thread_X", title: "private" }] },
+    }),
+    historyRow("auto", "bot", { createdBy: "agent" }),
+    historyRow("guest", "guest", { context: { guest: { text: "guest" } } }),
+    historyRow("schedule", "clock", { scheduledTaskId: "scheduled" }),
+    historyRow("foreign", "elsewhere", { threadId: other.id }),
+    historyRow("empty", "  "),
+  ];
+  await streams.detail();
+  await page.getByLabel("대화 검색").focus();
+  assert.equal(await key(composer, { key: "ArrowUp" }), false);
+  await composer.focus();
+  for (const which of ["ArrowUp", "ArrowDown"]) {
+    for (const option of ["ctrlKey", "metaKey", "shiftKey", "altKey", "isComposing", "repeat", "keyCode"]) {
+      assert.equal(await key(composer, { key: which, [option]: option === "keyCode" ? 229 : true }),
+        false, which + ":" + option);
+    }
+  }
+  await up();
+  await expectDraft("최근");
+  await select(0, 1);
+  assert.equal(await key(composer, { key: "ArrowUp" }), false);
+  await select(0);
+  await up();
+  await expectDraft(multiline);
+  assert.equal(await key(composer, { key: "ArrowUp" }), false);
+  await up(); // First move the caret within the editor.
+  await expectDraft(multiline);
+  await up();
+  await expectDraft("처음");
+  await down();
+  await expectDraft(multiline);
+  await down();
+  await expectDraft("최근");
+  await down();
+  await expectDraft("");
+  await up();
+  await page.keyboard.insertText(" 수정");
+  await up();
+  await down();
+  await expectDraft("최근 수정");
+  await composer.fill("");
+  await up();
+  await page.getByTitle("Other conversation", { exact: true }).click();
+  await page.locator(".conversation .welcome").waitFor();
+  await expectDraft("");
+  await composer.fill("최근");
+  await down();
+  await expectDraft("최근");
+  await page.locator('.nav-row[title="Fixture"]').click();
+  await page.getByText("처음", { exact: true }).waitFor();
+  await down(); // Restored drafts are not active history positions.
+  await expectDraft("최근");
+  await composer.fill("");
+  const wrapped = "줄바꿈 없이 긴 글 ".repeat(50).trim();
+  visible.push(historyRow("wrap", wrapped));
+  await streams.detail();
+  await up();
+  await expectDraft(wrapped);
+  assert.equal(await key(composer, { key: "ArrowUp" }), false);
+  await select(0);
+  assert.equal(await key(composer, { key: "ArrowDown" }), false);
+  await up();
+  await expectDraft("최근");
+  await composer.fill("");
+  assert.deepEqual(messages, before);
+  console.log("OK  Prompt history: direct text, deduplication, IME, selection, wrapped rows, edits and thread switches");
+
+  visible = [historyRow("active", "페이지 시작")];
+  historyCursor = "p1";
+  await streams.detail();
+  await page.getByText("페이지 시작", { exact: true }).waitFor();
+  await up();
+  const request = async cursor => Promise.all([next("loading:" + cursor), up()]);
+  const reply = async (cursor, text, nextCursor, extra) => {
+    events.emit("finish-page:" + cursor, { items: [historyRow(cursor, text, extra)], nextCursor });
+    await page.getByText(text, { exact: true }).waitFor();
+  };
+  await request("p1");
+  await up(); // Ignore extra presses while a page is in flight.
+  await reply("p1", "도구", "p2", { createdBy: "system" });
+  await expectDraft("페이지 시작");
+  assert.deepEqual(pages, ["p1"]); // No automatic scan past a page without a typed prompt.
+  await request("p2");
+  await page.keyboard.insertText(" 수정");
+  await reply("p2", "이전 둘", "p3");
+  await expectDraft("페이지 시작 수정");
+  await composer.fill("");
+  await up();
+  await up();
+  await expectDraft("이전 둘");
+  await request("p3");
+  await down(); // Cancel automatic recall but still render the earlier messages.
+  await reply("p3", "이전 셋", "p4");
+  await expectDraft("페이지 시작");
+  await up();
+  await up();
+  await request("p4");
+  await page.getByLabel("대화 검색").focus();
+  await composer.focus();
+  await reply("p4", "이전 넷", "p5");
+  await expectDraft("이전 셋");
+  await up();
+  await request("p5");
+  await reply("p5", "이전 다섯", null);
+  await expectDraft("이전 다섯");
+  assert.deepEqual(pages, ["p1", "p2", "p3", "p4", "p5"]);
+  assert.deepEqual(messages, before);
+  await composer.fill("");
+  console.log("OK  Prompt history pages: one page per press, fresh entry, no overwrite after editing, Down or blur");
 
   await page.getByRole("button", { name: "파일", exact: true }).click();
   await page.getByText("ime.txt", { exact: true }).click();

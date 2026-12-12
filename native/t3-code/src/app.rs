@@ -259,6 +259,7 @@ impl App {
         }
         self.drafts
             .insert(self.thread.clone(), std::mem::take(&mut self.draft));
+        self.commands.recall = Default::default();
         self.draft = self.drafts.remove(&thread).unwrap_or_default();
         self.generation += 1;
         self.inbox.switched();

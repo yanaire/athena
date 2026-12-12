@@ -505,10 +505,8 @@ impl App {
             && !self.voice.busy()
     }
 
-    fn prompt_suggestion(&mut self, ui: &mut Ui, input_id: egui::Id) {
-        if self.config["settings"]["promptSuggestionsEnabled"] != true
-            || !self.draft.text.is_empty()
-            || !self.draft.attachments.is_empty()
+    fn composer_completion(&mut self, ui: &mut Ui, input_id: egui::Id, running: bool) {
+        if !self.draft.attachments.is_empty()
             || self.sending.is_some()
             || self.jobs.busy(Job::Attachment)
             || self.voice.busy()
@@ -518,6 +516,22 @@ impl App {
             || self.rename.is_some()
             || self.stash_open
             || egui::Popup::is_any_open(ui.ctx())
+        {
+            return;
+        }
+        if self.detail["thread"]["id"] == self.thread
+            && self.commands.recall.navigate(
+                ui.ctx(),
+                &self.thread,
+                &mut self.draft.text,
+                rows(&self.detail, "visibleTurnItems"),
+            )
+        {
+            return;
+        }
+        if running
+            || !self.draft.text.is_empty()
+            || self.config["settings"]["promptSuggestionsEnabled"] != true
         {
             return;
         }
@@ -590,7 +604,7 @@ impl App {
                     self.load(Job::Mutate,"attachments.delete",json!({"attachmentId":a["id"]}));
                 }
             }
-            if !running {self.prompt_suggestion(ui,input_id);}
+            self.composer_completion(ui,input_id,running);
             let shortcut=take_send(ui.ctx(),input_id,self.settings.prefs.send_shortcut,&self.draft.text);
             let mut output=egui::ScrollArea::vertical().max_height(137.).id_salt("draft").show(ui,|ui|{
                 egui::TextEdit::multiline(&mut self.draft.text).id(input_id).desired_rows(3)
@@ -598,6 +612,7 @@ impl App {
                     .hint_text(if running{"다음 메시지를 대기열에 추가하세요"}else{"질문하거나 작업을 요청하세요"}).show(ui)
             }).inner;
             self.voice.selected(&mut output);
+            self.commands.recall.observe(&output);
             let response=output.response;
             if self.focus{response.request_focus();self.focus=false;}
             self.commands.composer_focus=response.has_focus();
@@ -744,6 +759,7 @@ impl App {
             self.error = Some("선택한 제공자의 CLI를 먼저 설치하고 로그인해 주세요.".into());
             return;
         }
+        self.commands.recall = Default::default();
         let draft = std::mem::take(&mut self.draft);
         let mut mode = self.delivery_mode(running);
         if !running && let Some(strategy) = self.worktree_strategy() {

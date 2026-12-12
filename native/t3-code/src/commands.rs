@@ -79,6 +79,7 @@ pub struct Commands {
     pub palette: bool,
     pub models: bool,
     pub composer_focus: bool,
+    pub recall: keyboard::Recall,
     ime_owner: Option<egui::Id>,
     pub search_focus: bool,
     pub find: bool,

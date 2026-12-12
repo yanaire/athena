@@ -3,6 +3,84 @@ use super::Commands;
 use crate::{settings::SendShortcut, suggestion::Decision};
 use egui::{Context, Event, Id, ImeEvent, Key, Modifiers};
 
+use crate::prompt_history::{Direction, History, Step};
+use serde_json::Value;
+
+#[derive(Default)]
+pub(crate) struct Recall {
+    history: History,
+    first: bool,
+    last: bool,
+}
+
+impl Recall {
+    // TextEdit provides the actual wrapped galley and selection for its next
+    // keyboard frame. No guessing from byte offsets or newline counts.
+    pub fn observe(&mut self, output: &egui::text_edit::TextEditOutput) {
+        if output.response.changed() {
+            self.history.reset();
+        }
+        let row = output
+            .cursor_range
+            .filter(|r| r.is_empty())
+            .map(|r| output.galley.layout_from_cursor(r.primary).row);
+        self.first = row == Some(0);
+        self.last = row.is_some_and(|n| n + 1 == output.galley.rows.len());
+    }
+
+    pub fn navigate(
+        &mut self,
+        ctx: &Context,
+        thread: &str,
+        draft: &mut String,
+        rows: &[Value],
+    ) -> bool {
+        let id = composer_id(thread);
+        if !ctx.memory(|m| m.has_focus(id)) {
+            return false;
+        }
+        // Other edits in this frame have not reached TextEdit yet. Do not
+        // replace them, combine a recall with Enter, or act on key repeats.
+        let key = ctx.input(|input| {
+            let mut actions = input.events.iter().filter(|e| {
+                matches!(
+                    e,
+                    Event::Key { pressed: true, .. }
+                        | Event::Text(_)
+                        | Event::Paste(_)
+                        | Event::Cut
+                        | Event::PointerButton { pressed: true, .. }
+                )
+            });
+            let Event::Key {
+                key,
+                modifiers,
+                repeat: false,
+                ..
+            } = actions.next()?
+            else {
+                return None;
+            };
+            (input.focused && *modifiers == Modifiers::NONE && actions.next().is_none())
+                .then_some(*key)
+        });
+        let (key, direction) = match key {
+            Some(Key::ArrowUp) if draft.is_empty() || self.first => {
+                (Key::ArrowUp, Direction::Backward)
+            }
+            Some(Key::ArrowDown) if self.last => (Key::ArrowDown, Direction::Forward),
+            _ => return false,
+        };
+        let Step::Replace(text) = self.history.step(direction, thread, draft, rows) else {
+            return false;
+        };
+        take_press(ctx, id, key, |m| m == Modifiers::NONE);
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        replace_draft(ctx, id, draft, text);
+        true
+    }
+}
+
 pub(crate) fn composer_id(thread: &str) -> Id {
     Id::new(("t3-composer", thread))
 }
@@ -103,6 +181,10 @@ pub(crate) fn insert_suggestion(ctx: &Context, id: Id, draft: &mut String, text:
     if !draft.is_empty() {
         return;
     }
+    replace_draft(ctx, id, draft, text);
+}
+
+fn replace_draft(ctx: &Context, id: Id, draft: &mut String, text: String) {
     *draft = text;
     let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
     let end = egui::text::CCursor::new(draft.chars().count());
@@ -178,6 +260,7 @@ mod tests {
         commands: Commands,
         text: String,
         dismissed: bool,
+        rows: Vec<Value>,
     }
 
     impl Editor {
@@ -193,6 +276,9 @@ mod tests {
                 |ctx| {
                     self.commands.begin_keyboard_frame(ctx, "thread");
                     CentralPanel::default().show(ctx, |ui| {
+                        self.commands
+                            .recall
+                            .navigate(ctx, "thread", &mut self.text, &self.rows);
                         if self.text.is_empty() && !self.dismissed {
                             match take_suggestion(ctx, id) {
                                 Some(Decision::Accept) => {
@@ -204,7 +290,9 @@ mod tests {
                             }
                         }
                         actions.0 |= take_send(ctx, id, mode, &self.text);
-                        let field = ui.add(TextEdit::multiline(&mut self.text).id(id));
+                        let output = TextEdit::multiline(&mut self.text).id(id).show(ui);
+                        self.commands.recall.observe(&output);
+                        let field = output.response;
                         if ctx.cumulative_frame_nr() == 0 {
                             field.request_focus();
                         }
@@ -213,6 +301,82 @@ mod tests {
                 },
             );
             actions
+        }
+    }
+
+    fn editor_with_history() -> Editor {
+        let rows = ["처음 🙂", "둘째\n세 번째", "최근"]
+            .iter()
+            .enumerate()
+            .map(|(i, text)| {
+                serde_json::json!({"sourceThreadId":"thread","visibility":"local","item":{
+                    "threadId":"thread","type":"user_message","createdBy":"user",
+                    "messageId":i.to_string(),"text":text,"creationSource":"web"
+                }})
+            })
+            .collect();
+        let mut editor = Editor {
+            rows,
+            ..Default::default()
+        };
+        editor.frame(vec![], SendShortcut::Enter);
+        editor
+    }
+
+    #[test]
+    fn history_arrows_recall_without_sending_and_leave_edited_text_alone() {
+        use SendShortcut::Enter;
+        let mut editor = editor_with_history();
+        let keypress = |k, m| vec![key(k, m, true), key(k, m, false)];
+        let plain = |k| keypress(k, Modifiers::NONE);
+        editor.frame(keypress(Key::ArrowUp, Modifiers::SHIFT), Enter);
+        assert_eq!(editor.text, "");
+        assert_eq!(editor.frame(plain(Key::ArrowUp), Enter), (false, false));
+        assert_eq!(editor.text, "최근");
+        editor.frame(plain(Key::ArrowUp), Enter);
+        assert_eq!(editor.text, "둘째\n세 번째");
+        editor.frame(plain(Key::ArrowUp), Enter); // normal motion to first visual row
+        assert_eq!(editor.text, "둘째\n세 번째");
+        editor.frame(plain(Key::ArrowUp), Enter);
+        assert_eq!(editor.text, "처음 🙂");
+        editor.frame(plain(Key::ArrowDown), Enter);
+        assert_eq!(editor.text, "둘째\n세 번째");
+        editor.frame(plain(Key::ArrowDown), Enter);
+        assert_eq!(editor.text, "최근");
+        editor.frame(plain(Key::ArrowDown), Enter);
+        assert_eq!(editor.text, "");
+        editor.frame(plain(Key::ArrowUp), Enter);
+        editor.frame(vec![Event::Text("!".into())], Enter);
+        editor.frame(plain(Key::ArrowDown), Enter);
+        assert_eq!(editor.text, "최근!");
+    }
+
+    #[test]
+    fn history_requires_focus_and_respects_paste_and_ime_frames() {
+        use SendShortcut::Enter;
+        for action in [
+            Event::Paste("초안".into()),
+            Event::Ime(ImeEvent::Commit("초안".into())),
+        ] {
+            let mut editor = editor_with_history();
+            let press = || {
+                vec![
+                    key(Key::ArrowUp, Modifiers::NONE, true),
+                    key(Key::ArrowUp, Modifiers::NONE, false),
+                ]
+            };
+            editor
+                .ctx
+                .memory_mut(|m| m.surrender_focus(composer_id("thread")));
+            editor.frame(press(), Enter);
+            assert!(editor.text.is_empty());
+            editor
+                .ctx
+                .memory_mut(|m| m.request_focus(composer_id("thread")));
+            let mut events = press();
+            events.push(action);
+            editor.frame(events, Enter);
+            assert!(!editor.text.contains("최근"));
         }
     }
 

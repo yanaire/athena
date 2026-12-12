@@ -12,6 +12,8 @@ mod jobs;
 mod mark;
 mod markdown;
 mod panels;
+#[path = "../common/prompt_history.rs"]
+mod prompt_history;
 mod settings;
 #[cfg(feature = "smoke")]
 mod smoke;

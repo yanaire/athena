@@ -1,12 +1,13 @@
 use super::*;
 use crate::managed_ui::Policy;
+use crate::prompt_history::Direction;
 use crate::suggestion::Decision;
 use chat::{Action, Chat, Hint, Props};
 use web_sys::{File, FileList};
 use yew::html::Scope;
 
 pub(super) struct Draft {
-    text: String,
+    pub(super) text: String,
     pub files: Vec<Value>,
     pub uploading: bool,
     pub selection: Value,
@@ -93,6 +94,62 @@ pub(super) async fn upload(api: &Bus, files: Vec<File>) -> Result<Vec<Value>, St
     }
     Ok(records)
 }
+// Textarea offsets count UTF-16 units. Measure the prefix with the browser's
+// own wrapping and font metrics in a hidden, non-interactive sibling. Never
+// change the real editor's selection, scroll offset, focus or undo stack.
+pub(super) fn at_edge(field: &HtmlTextAreaElement, direction: Direction) -> bool {
+    let Some(start) = field.selection_start().ok().flatten() else {
+        return false;
+    };
+    if field.selection_end().ok().flatten() != Some(start) {
+        return false;
+    }
+    let value = field.value();
+    let caret = start as usize;
+    if value.is_empty()
+        || (direction == Direction::Backward && caret == 0)
+        || (direction == Direction::Forward && caret == value.encode_utf16().count())
+    {
+        return true;
+    }
+    let prefix = value.encode_utf16().take(caret).collect::<Vec<_>>();
+    let Ok(prefix) = String::from_utf16(&prefix) else {
+        return false;
+    };
+    if (direction == Direction::Backward && prefix.contains('\n'))
+        || (direction == Direction::Forward && value[prefix.len()..].contains('\n'))
+    {
+        return false;
+    }
+    let Some(parent) = field.parent_element() else {
+        return false;
+    };
+    let Some(probe) = document()
+        .create_element("textarea")
+        .ok()
+        .and_then(|el| el.dyn_into::<HtmlTextAreaElement>().ok())
+    else {
+        return false;
+    };
+    let style = format!(
+        "position:absolute;visibility:hidden;overflow:hidden;height:0;min-height:0;width:{}px",
+        field.client_width()
+    );
+    if probe.set_attribute("style", &style).is_err() || parent.append_child(&probe).is_err() {
+        return false;
+    }
+    probe.set_value(if direction == Direction::Backward {
+        "x"
+    } else {
+        &value
+    });
+    let target_height = probe.scroll_height();
+    probe.set_value(&prefix);
+    let matches = target_height > 0 && probe.scroll_height() == target_height;
+    probe.remove();
+    matches
+}
+
 impl Draft {
     pub fn load(key: &str, p: &Props) -> Self {
         let candidates = rows(&p.config, "providers");
@@ -245,6 +302,7 @@ impl Draft {
         projection: &Value,
         waiting: bool,
         hint: Option<&Hint>,
+        can_recall: bool,
     ) -> Html {
         let link = ctx.link();
         let p = ctx.props();
@@ -277,18 +335,11 @@ impl Draft {
         );
         let ghost = hint.cloned();
         let needs_modifier = self.needs_modifier(p);
+        let draft_at_render = can_recall.then(|| self.text.clone());
         let keydown = link.batch_callback(move |e: KeyboardEvent| {
             if keyboard::send(&e, needs_modifier) {
                 return Some(Action::Send);
             }
-            let hint = ghost.as_ref()?;
-            let decision = match e.key().as_str() {
-                "Tab" | "ArrowRight" => Decision::Accept,
-                "Escape" => Decision::Dismiss,
-                _ => return None,
-            };
-            // Check the actual textarea too: a browser edit may land before
-            // Yew applies its input message and removes the placeholder.
             let field = e.target_dyn_into::<HtmlTextAreaElement>()?;
             if keyboard::reserved(&e)
                 || e.repeat()
@@ -296,14 +347,37 @@ impl Draft {
                 || e.meta_key()
                 || e.ctrl_key()
                 || e.alt_key()
-                || !field.value().is_empty()
                 || !field.matches(":focus").unwrap_or(false)
             {
                 return None;
             }
+            // Prevent default synchronously, before Yew schedules its update.
+            // A pending browser edit can be newer than the rendered draft.
+            let action = match e.key().as_str() {
+                "ArrowUp" | "ArrowDown" => {
+                    let direction = if e.key() == "ArrowUp" {
+                        Direction::Backward
+                    } else {
+                        Direction::Forward
+                    };
+                    if field.value() != *draft_at_render.as_ref()? || !at_edge(&field, direction) {
+                        return None;
+                    }
+                    Action::Recall(direction, field)
+                }
+                "Tab" | "ArrowRight" | "Escape" if field.value().is_empty() => {
+                    let decision = if e.key() == "Escape" {
+                        Decision::Dismiss
+                    } else {
+                        Decision::Accept
+                    };
+                    Action::ChooseHint(ghost.as_ref()?.clone(), decision)
+                }
+                _ => return None,
+            };
             e.prevent_default();
             e.stop_propagation();
-            Some(Action::ChooseHint(hint.clone(), decision))
+            Some(action)
         });
         let choose = link.callback(|e: Event| {
             let target = e.target_unchecked_into::<HtmlInputElement>();
@@ -338,7 +412,7 @@ impl Draft {
             <textarea value={self.text.clone()} aria-label="메시지" disabled={waiting}
                 {placeholder}
                 oninput={link.callback(|e|Action::Edit(Edit::Text(textarea(e))))}
-                onkeydown={keydown} onpaste={mimes}/>
+                onblur={link.callback(|_|Action::CancelRecall)} onkeydown={keydown} onpaste={mimes}/>
             <div class="bar options">
                 <voice::Mic disabled={waiting} draft={self.text.clone()} busy={link.callback(Action::Dictating)}
                     edit={link.callback(|text|Action::Edit(Edit::Text(text)))}/>

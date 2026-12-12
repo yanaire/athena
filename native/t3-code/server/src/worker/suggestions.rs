@@ -18,6 +18,37 @@ fn eligible(thread: &Value) -> bool {
         && thread["lineage"]["workflowStep"] != true
         && !crate::mcp::remote::fenced(thread)
 }
+// Match announcedRun/latestExecutedRun: only an unstarted cancellation
+// permits looking back. Rank actual executions before checking success;
+// a newer failure, interruption or active run must hide any old prediction.
+fn suggestion_run(p: &Projection) -> Option<&Value> {
+    let thread = &p.0["thread"];
+    if !eligible(thread) {
+        return None;
+    }
+    let runs = p.rows("runs");
+    let latest = runs.last()?;
+    let skipped =
+        |r: &Value| r["status"] == "cancelled" && r.get("startedAt") == Some(&Value::Null);
+    let run = if skipped(latest) {
+        // Held items may finish in a different order than they were queued.
+        runs.iter()
+            .filter(|r| r["status"] != "queued" && !skipped(r))
+            .max_by_key(|r| {
+                (
+                    r["completedAt"].is_null(),
+                    r["completedAt"]
+                        .as_str()
+                        .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+                        .map(|v| v.timestamp_millis()),
+                    r["ordinal"].as_u64(),
+                )
+            })?
+    } else {
+        latest
+    };
+    (run["threadId"] == thread["id"]).then_some(run)
+}
 fn cleaned(message: &Value, suggestion: &str) -> Option<String> {
     let text = suggestion.trim();
     if text.is_empty()
@@ -42,32 +73,38 @@ fn cleaned(message: &Value, suggestion: &str) -> Option<String> {
     Some(text.into())
 }
 impl Turn {
+    fn accepts_prediction(&self, db: &Connection) -> Result<bool> {
+        if self.external.is_some()
+            || !self.intent["continuation"].is_null()
+            || crate::db::Database::settings_from(db)?["promptSuggestionsEnabled"] != true
+        {
+            return Ok(false);
+        }
+        let p = Projection::load(db, &self.thread)?;
+        Ok(suggestion_run(&p).is_some_and(|r| {
+            r["id"] == self.run && matches!(r["status"].as_str(), Some("running" | "completed"))
+        }))
+    }
     pub(super) fn suggestions_enabled(&self) -> bool {
-        self.external.is_none()
-            && self.intent["continuation"].is_null()
-            && self
-                .host
-                .database
-                .settings()
-                .is_ok_and(|v| v["promptSuggestionsEnabled"] == true)
-            && self
-                .host
-                .database
-                .read(|db| {
-                    let p = Projection::load(db, &self.thread)?;
-                    Ok(eligible(&p.0["thread"])
-                        && p.rows("runs").last().is_some_and(|r| r["id"] == self.run))
-                })
-                .unwrap_or(false)
+        self.host
+            .database
+            .read(|db| self.accepts_prediction(db))
+            .unwrap_or(false)
     }
     pub(super) fn suggest(&self, suggestion: &str) {
-        if let Some(text) = cleaned(&self.message, suggestion)
-            && self.suggestions_enabled()
-        {
-            self.host
-                .suggestions
-                .store(&self.thread, Some(json!({"runId":self.run,"text":text})));
-        }
+        let Some(text) = cleaned(&self.message, suggestion) else {
+            return;
+        };
+        // Recheck the exact run and settings under one lock before storing
+        // a late provider result. A disabled or superseded turn is discarded.
+        let _ = self.host.database.read(|db| {
+            if self.accepts_prediction(db)? {
+                self.host
+                    .suggestions
+                    .store(&self.thread, Some(json!({"runId":self.run,"text":text})));
+            }
+            Ok(())
+        });
     }
 }
 impl Suggestions {
@@ -112,10 +149,10 @@ impl Suggestions {
             config.borrow_and_update();
             let value = host.database.read(|db| {
                 let p = Projection::load(db, thread)?;
-                if !eligible(&p.0["thread"]) {
+                if crate::db::Database::settings_from(db)?["promptSuggestionsEnabled"] != true {
                     return Ok(Value::Null);
                 }
-                let Some(run) = p.rows("runs").last().filter(|r| r["status"] == "completed") else {
+                let Some(run) = suggestion_run(&p).filter(|r| r["status"] == "completed") else {
                     return Ok(Value::Null);
                 };
                 Ok(self
@@ -162,3 +199,6 @@ mod tests {
         assert!(store.lookup("chat", "next").is_none());
     }
 }
+
+#[cfg(test)]
+mod queue_tests;

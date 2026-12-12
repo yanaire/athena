@@ -1,4 +1,5 @@
 use super::*;
+use crate::prompt_history::{Direction, History, Step};
 use crate::suggestion::{Decision, Suggestions};
 use prompt::{Draft, Edit};
 use std::{cell::RefCell, rc::Rc};
@@ -26,6 +27,12 @@ pub(super) struct Props {
     pub onpick: Callback<(String, String)>,
     pub error: Callback<String>,
 }
+struct PendingRecall {
+    field: HtmlTextAreaElement,
+    caret: u32,
+    _ime: EventListener,
+}
+
 pub(super) struct Chat {
     _subscription: Option<Subscription>,
     timeline: Timeline,
@@ -35,6 +42,8 @@ pub(super) struct Chat {
     viewport: NodeRef,
     follow: bool,
     history: bool,
+    recall: History,
+    pending_recall: Option<PendingRecall>,
     offset: Option<i32>,
     key: String,
     show_guest: bool,
@@ -55,6 +64,8 @@ pub(super) enum Action {
     Reply(Reply),
     Follow,
     History,
+    Recall(Direction, HtmlTextAreaElement),
+    CancelRecall,
     Earlier(String, Reply),
     Guest,
     CreateInvite,
@@ -110,6 +121,69 @@ impl Chat {
         ctx.link()
             .send_future(async move { Action::Reply(api.command(&target, input).await) });
     }
+    fn can_recall(&self, p: &Props) -> bool {
+        !self.waiting
+            && !self.dictating
+            && !self.draft.uploading
+            && self.draft.files.is_empty()
+            && p.session.operate()
+            && self.timeline.current["thread"]["id"] == p.thread
+            && !self.timeline.current["thread"]["archivedAt"].is_string()
+            && answer::pending(&self.timeline.current).is_none()
+            && self.recall.eligible(&p.thread, &self.draft.text)
+            && (self.timeline.cursor.is_some() || self.timeline.items().next().is_some())
+    }
+
+    fn navigate(
+        &mut self,
+        ctx: &Context<Self>,
+        direction: Direction,
+        field: HtmlTextAreaElement,
+        load: bool,
+    ) -> bool {
+        let props = ctx.props();
+        if !self.can_recall(props)
+            || field.value() != self.draft.text
+            || !field.matches(":focus").unwrap_or(false)
+        {
+            return false;
+        }
+        if direction == Direction::Forward {
+            self.pending_recall = None;
+        } else if self.pending_recall.is_some() {
+            return false;
+        }
+        match self.recall.step(
+            direction,
+            &props.thread,
+            &self.draft.text,
+            self.timeline.visible_rows(),
+        ) {
+            Step::Replace(text) => {
+                self.draft.edit(Edit::Text(text), props);
+                self.draft.store(&self.key);
+                true
+            }
+            Step::Earlier if load && !self.history && self.timeline.cursor.is_some() => {
+                let Some(caret) = field.selection_start().ok().flatten() else {
+                    return false;
+                };
+                let link = ctx.link().clone();
+                let ime = EventListener::new(&field, "compositionstart", move |_| {
+                    link.send_message(Action::CancelRecall)
+                });
+                self.pending_recall = Some(PendingRecall {
+                    field,
+                    caret,
+                    _ime: ime,
+                });
+                self.earlier(ctx);
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn earlier(&mut self, ctx: &Context<Self>) {
         if self.history {
             return;
@@ -213,6 +287,8 @@ impl Component for Chat {
             follow: true,
             offset: None,
             history: false,
+            recall: History::default(),
+            pending_recall: None,
             key,
             show_guest: false,
             invite: None,
@@ -261,6 +337,7 @@ impl Component for Chat {
                 });
             }
             Action::ChooseHint(hint, decision) => {
+                self.pending_recall = None;
                 // A late key event may race a draft edit or a newer run.
                 if self.offered_hint(props) != Some(&hint) {
                     return false;
@@ -277,8 +354,15 @@ impl Component for Chat {
                 }
             }
             Action::Event(Err(msg)) => props.error.emit(msg),
-            Action::Dictating(value) => self.dictating = value,
+            Action::Dictating(value) => {
+                self.pending_recall = None;
+                self.dictating = value;
+            }
             Action::Edit(edit) => {
+                self.pending_recall = None;
+                if matches!(edit, Edit::Text(_)) {
+                    self.recall.reset();
+                }
                 let update = self.draft.edit(edit, props);
                 self.draft.store(&self.key);
                 if let Some(command) = update {
@@ -293,6 +377,8 @@ impl Component for Chat {
                     props.error.emit("첨부는 32개까지 가능합니다.".into());
                     return false;
                 }
+                self.pending_recall = None;
+                self.recall.reset();
                 self.draft.uploading = true;
                 let api = props.session.bus.clone();
                 link.send_future(
@@ -315,6 +401,8 @@ impl Component for Chat {
                     return false;
                 }
                 self.waiting = true;
+                self.pending_recall = None;
+                self.recall.reset();
                 self.follow = true;
                 let (op, request) = self.draft.request(props, &self.timeline.current);
                 let api = props.session.bus.clone();
@@ -352,6 +440,11 @@ impl Component for Chat {
                 }
             }
             Action::History => self.earlier(ctx),
+            Action::Recall(direction, field) => return self.navigate(ctx, direction, field, true),
+            Action::CancelRecall => {
+                self.pending_recall = None;
+                return false;
+            }
             Action::Earlier(cursor, result) => {
                 self.history = false;
                 self.follow = false;
@@ -360,9 +453,22 @@ impl Component for Chat {
                     .cast::<HtmlElement>()
                     .map(|v| v.scroll_height() - v.scroll_top());
                 match result {
-                    Ok(data) => self.timeline.prepend(&cursor, data),
+                    Ok(data) => {
+                        let current = self.timeline.cursor.as_deref() == Some(&cursor);
+                        self.timeline.prepend(&cursor, data);
+                        // One page per press. Loading history must not replace a newer edit,
+                        // a moved cursor, or the draft of a different (remounted) chat.
+                        if current
+                            && let Some(request) = self.pending_recall.take()
+                            && request.field.selection_start().ok().flatten() == Some(request.caret)
+                            && prompt::at_edge(&request.field, Direction::Backward)
+                        {
+                            self.navigate(ctx, Direction::Backward, request.field, false);
+                        }
+                    }
                     Err(msg) => props.error.emit(msg),
                 }
+                self.pending_recall = None;
             }
             Action::Follow => {
                 if let Some(v) = self.viewport.cast::<HtmlElement>() {
@@ -454,7 +560,7 @@ impl Component for Chat {
                               waiting={self.waiting} action={link.callback(|v|v)}/>
                         }else{
                             {prompt::queue(p,ctx.link(),self.waiting)}
-                            {self.draft.view(ctx,p,self.waiting||self.dictating,self.offered_hint(props))}
+                            {self.draft.view(ctx,p,self.waiting||self.dictating,self.offered_hint(props),self.can_recall(props))}
                         }
                         <div class="bar foot">
                             <small class="cut">{t["branch"].as_str().unwrap_or("로컬")}</small>

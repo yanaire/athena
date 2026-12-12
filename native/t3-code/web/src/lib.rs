@@ -5,6 +5,8 @@ use serde_json::Value;
 pub mod awareness;
 #[path = "../../common/managed_ui.rs"]
 pub mod managed_ui;
+#[path = "../../common/prompt_history.rs"]
+pub mod prompt_history;
 #[path = "../../common/send_shortcut.rs"]
 pub mod shortcut;
 #[path = "../../common/prompt_suggestion.rs"]
@@ -118,11 +120,13 @@ impl Timeline {
         self.earlier = older;
         self.cursor = page["nextCursor"].as_str().map(str::to_string);
     }
-    pub fn items(&self) -> impl Iterator<Item = &Value> {
+    pub fn visible_rows(&self) -> impl Iterator<Item = &Value> {
         self.earlier
             .iter()
             .chain(rows(&self.current, "visibleTurnItems"))
-            .map(|v| &v["item"])
+    }
+    pub fn items(&self) -> impl Iterator<Item = &Value> {
+        self.visible_rows().map(|v| &v["item"])
     }
 }
 #[cfg(test)]

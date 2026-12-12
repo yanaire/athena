@@ -26,6 +26,14 @@ export async function test({ session, launch, dispatch, Effect, env, stop }) {
       const suggested = yield* expect(tid, result.runs[1].id);
       assert.equal(suggested.text, "다음 단계도 진행해 줘");
       assert.equal(sample(), init + 1);
+      yield* send(tid, { ...dispatch("held"), dispatchMode: { type: "defer_start" } });
+      const queued = yield* wait(tid, (v) => v.runs[2]?.status === "queued");
+      assert.equal(yield* check(tid), null);
+      yield* send(tid, { type: "queued-run.cancel", runId: queued.runs[2].id });
+      const cancelled = yield* wait(tid, (v) => v.runs[2]?.status === "cancelled");
+      assert.equal(cancelled.runs[2].startedAt, null);
+      assert.deepEqual(yield* check(tid), suggested);
+      assert.equal(sample(), init + 1);
       const claude = randomUUID();
       yield* client["orchestration.launchThread"](
         launch(projectId, claude, "suggest-claude", "claudeAgent"),

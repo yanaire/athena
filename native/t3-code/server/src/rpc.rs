@@ -769,3 +769,31 @@ impl Host {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) async fn first_test_chunk(
+    host: Shared,
+    session: &Session,
+    method: &str,
+    input: Value,
+) -> Result<Value> {
+    session
+        .authorize(method)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let (tx, mut rx) = mpsc::channel(1);
+    let stream = Stream {
+        tx,
+        id: json!(1),
+        ack: Default::default(),
+    };
+    tokio::select! {
+        result = dispatch(host, method, &input, &stream, session) => {
+            result?;
+            bail!("Subscription ended before its first chunk")
+        }
+        Some(frame) = rx.recv() => {
+            assert_eq!(frame["_tag"], "Chunk");
+            Ok(frame["values"][0].clone())
+        }
+    }
+}
