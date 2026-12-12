@@ -311,6 +311,11 @@ impl Component for Chat {
     }
     fn changed(&mut self, ctx: &Context<Self>, old: &Props) -> bool {
         if old.config != ctx.props().config {
+            crate::model_preferences::reconcile(
+                &ctx.props().config,
+                Some(&old.config),
+                &mut self.draft.selection,
+            );
             self.draft
                 .picker
                 .reconcile(&ctx.props().config, &self.draft.runtime);
@@ -337,6 +342,11 @@ impl Component for Chat {
                 if prev["modelSelection"] != thread["modelSelection"] {
                     self.draft.picker.cancel();
                     self.draft.selection = thread["modelSelection"].clone();
+                    crate::model_preferences::reconcile(
+                        &props.config,
+                        None,
+                        &mut self.draft.selection,
+                    );
                 }
                 if prev["runtimeMode"] != thread["runtimeMode"] {
                     self.draft.picker.cancel();

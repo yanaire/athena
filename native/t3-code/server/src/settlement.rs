@@ -104,7 +104,9 @@ pub(crate) fn check(p: &Projection, kind: &str, input: &Value) -> Result<()> {
 
 pub(crate) fn wake(row: &mut Value, now: &Value) {
     if !row["snoozedUntil"].is_null() {
+        // A manual wake is activity only while a snooze is still stored.
         row["lastSnoozeWakeAt"] = now.clone();
+        row["updatedAt"] = now.clone();
     }
     row["snoozedUntil"] = Value::Null;
     row["snoozedAt"] = Value::Null;
@@ -300,5 +302,7 @@ pub(crate) async fn service(host: Shared) {
     }
 }
 
+#[cfg(test)]
+mod snooze_tests;
 #[cfg(test)]
 mod tag_tests;

@@ -7,6 +7,7 @@ pub mod awareness;
 pub mod managed_ui;
 pub mod model_favorites;
 pub mod model_picker;
+pub mod model_preferences;
 #[path = "../../common/prompt_history.rs"]
 pub mod prompt_history;
 #[path = "../../common/prompt_stash.rs"]

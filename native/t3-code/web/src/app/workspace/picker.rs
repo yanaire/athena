@@ -416,10 +416,17 @@ impl Picker {
     ) -> Html {
         let active = rows(current, "models")
             .iter()
-            .find(|m| m["slug"] == selection["model"]);
+            .find(|m| m["isCustom"] != true && m["slug"] == selection["model"]);
         let name = active
             .and_then(|m| m["name"].as_str())
             .filter(|n| !n.is_empty())
+            .or_else(|| {
+                crate::model_preferences::custom_name(
+                    &ctx.props().config,
+                    current,
+                    s(selection, "model"),
+                )
+            })
             .or_else(|| selection["model"].as_str())
             .filter(|n| !n.is_empty())
             .unwrap_or("모델 선택");

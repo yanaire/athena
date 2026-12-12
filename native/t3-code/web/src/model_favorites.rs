@@ -39,8 +39,8 @@ impl Favorites {
                 continue;
             }
             let mut slugs = HashMap::new();
-            for model in rows(provider, "models") {
-                let slug = s(model, "slug");
+            for entry in crate::model_preferences::all(config, provider) {
+                let (model, slug) = (entry.raw, entry.slug);
                 if !slug.is_empty() {
                     for name in rows(model, "aliases").iter().filter_map(Value::as_str) {
                         slugs.entry(name).or_insert(slug);

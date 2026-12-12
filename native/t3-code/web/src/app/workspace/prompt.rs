@@ -166,13 +166,14 @@ impl Draft {
             .and_then(|v| v.get_item(key).ok().flatten())
             .and_then(|v| serde_json::from_str::<Value>(&v).ok())
             .unwrap_or_default();
-        let selection = if stored["selection"]["model"].is_string() {
+        let mut selection = if stored["selection"]["model"].is_string() {
             stored["selection"].clone()
         } else if p.project["defaultModelSelection"]["model"].is_string() {
             p.project["defaultModelSelection"].clone()
         } else {
             model(first)
         };
+        crate::model_preferences::reconcile(&p.config, None, &mut selection);
         let runtime = p.config["settings"]["defaultRuntimeMode"]
             .as_str()
             .unwrap_or("approval-required");

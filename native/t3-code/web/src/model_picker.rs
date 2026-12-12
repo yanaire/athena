@@ -95,7 +95,7 @@ impl Model {
     }
 }
 
-fn eligible(provider: &Value, model: &Value) -> bool {
+pub(crate) fn eligible(provider: &Value, model: &Value) -> bool {
     if model["isUnavailable"] == true
         || model["unavailableReason"].is_string()
         || provider["driver"] == "antigravity" && model["slug"] == "antigravity-default"
@@ -148,16 +148,12 @@ impl Catalog {
                 .unwrap_or(id);
             let provider = catalog.providers.len();
             let before = catalog.models.len();
-            let mut slugs = HashSet::new();
-            for model in rows(p, "models") {
-                let slug = s(model, "slug");
-                if slug.trim().is_empty() || !eligible(p, model) || !slugs.insert(slug) {
+            for entry in crate::model_preferences::visible(config, p) {
+                let model = entry.raw;
+                if !eligible(p, model) {
                     continue;
                 }
-                let name = model["name"]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(slug);
+                let (slug, name) = (entry.slug, entry.name);
                 let short = s(model, "shortName");
                 let sub = s(model, "subProvider");
                 let mut fields = vec![normalized(name)];

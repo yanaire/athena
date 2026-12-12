@@ -3,6 +3,7 @@
 // are in-memory fixtures; no host profile, terminal or model is started.
 import assert from "node:assert/strict";
 import { testFavorites } from "./model-favorites.mjs";
+import { testPreferences } from "./model-preferences.mjs";
 import { testPicker } from "./model-picker.mjs";
 import { testStash } from "./stash.mjs";
 import { EventEmitter, once } from "node:events";
@@ -237,6 +238,8 @@ try {
   await testPicker({ page, composer, config, streams, key, messages, selections, next });
 
   await testFavorites({ page, composer, config, streams, key, messages, requests, permissions, next });
+
+  await testPreferences({ page, composer, config, streams, thread, requests, messages, selections, next });
 
   const before = [...messages];
   const waitHint = (text) => page.waitForFunction(

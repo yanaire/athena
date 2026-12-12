@@ -69,8 +69,8 @@ impl Projection {
         self.save_preserving_activity(db)
     }
 
-    /// A tag edit still commits a new revision, but does not move this thread
-    /// in the sidebar or change which conversation opens on restart.
+    /// Commit a revision with the activity timestamp chosen by the command.
+    /// Retaining it also preserves sidebar order and startup selection.
     pub(crate) fn save_preserving_activity(&mut self, db: &Connection) -> Result<()> {
         if !self.0["thread"]["archivedAt"].is_null()
             || !self.0["thread"]["deletedAt"].is_null()
