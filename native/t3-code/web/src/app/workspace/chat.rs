@@ -37,6 +37,7 @@ pub(super) struct Chat {
     _subscription: Option<Subscription>,
     timeline: Timeline,
     draft: Draft,
+    stash: stash::Drawer,
     waiting: bool,
     dictating: bool,
     viewport: NodeRef,
@@ -66,6 +67,7 @@ pub(super) enum Action {
     History,
     Recall(Direction, HtmlTextAreaElement),
     CancelRecall,
+    Stash(stash::Command),
     Earlier(String, Reply),
     Guest,
     CreateInvite,
@@ -97,6 +99,7 @@ impl Chat {
         let projection = &self.timeline.current;
         if self.waiting
             || self.dictating
+            || self.stash.open
             || !self.draft.can_suggest(projection)
             || answer::pending(projection).is_some()
             || self.suggestion.is_none()
@@ -124,6 +127,7 @@ impl Chat {
     fn can_recall(&self, p: &Props) -> bool {
         !self.waiting
             && !self.dictating
+            && !self.stash.open
             && !self.draft.uploading
             && self.draft.files.is_empty()
             && p.session.operate()
@@ -262,10 +266,13 @@ impl Component for Chat {
     fn create(ctx: &Context<Self>) -> Self {
         let p = ctx.props();
         let key = format!(
-            "t3/draft/{}/{}/{}",
-            s(&p.session.auth, "sessionId"),
-            s(&p.project, "id"),
-            p.thread
+            "t3/draft/v2/{}",
+            json!([
+                p.session.auth["sessionId"],
+                p.config["environment"]["environmentId"],
+                p.project["id"],
+                p.thread
+            ])
         );
         let draft = Draft::load(&key, p);
         let subscription = (!p.thread.is_empty())
@@ -281,6 +288,7 @@ impl Component for Chat {
             _subscription: subscription,
             timeline: Timeline::default(),
             draft,
+            stash: stash::Drawer::new(ctx),
             waiting: false,
             dictating: false,
             viewport: NodeRef::default(),
@@ -324,6 +332,11 @@ impl Component for Chat {
                 }
                 self.draft.plan = thread["interactionMode"] == "plan";
                 self.timeline.snapshot(&snapshot);
+                if answer::pending(&self.timeline.current).is_some()
+                    || self.timeline.current["thread"]["archivedAt"].is_string()
+                {
+                    self.stash.cancel();
+                }
                 self.sync_suggestions(ctx);
             }
             Action::Suggestion(reply) => {
@@ -336,7 +349,25 @@ impl Component for Chat {
                     })
                 });
             }
+            Action::Stash(command) => {
+                if !props.session.operate()
+                    || self.waiting
+                    || self.dictating
+                    || answer::pending(&self.timeline.current).is_some()
+                    || self.timeline.current["thread"]["archivedAt"].is_string()
+                {
+                    self.stash.cancel();
+                    return false;
+                }
+                self.pending_recall = None;
+                match self.stash.update(ctx, &mut self.draft, &self.key, command) {
+                    Ok(true) => self.recall.reset(),
+                    Ok(false) => {}
+                    Err(message) => props.error.emit(message.into()),
+                }
+            }
             Action::ChooseHint(hint, decision) => {
+                self.stash.cancel();
                 self.pending_recall = None;
                 // A late key event may race a draft edit or a newer run.
                 if self.offered_hint(props) != Some(&hint) {
@@ -355,10 +386,12 @@ impl Component for Chat {
             }
             Action::Event(Err(msg)) => props.error.emit(msg),
             Action::Dictating(value) => {
+                self.stash.cancel();
                 self.pending_recall = None;
                 self.dictating = value;
             }
             Action::Edit(edit) => {
+                self.stash.cancel();
                 self.pending_recall = None;
                 if matches!(edit, Edit::Text(_)) {
                     self.recall.reset();
@@ -379,6 +412,7 @@ impl Component for Chat {
                 }
                 self.pending_recall = None;
                 self.recall.reset();
+                self.stash.cancel();
                 self.draft.uploading = true;
                 let api = props.session.bus.clone();
                 link.send_future(
@@ -403,6 +437,7 @@ impl Component for Chat {
                 self.waiting = true;
                 self.pending_recall = None;
                 self.recall.reset();
+                self.stash.cancel();
                 self.follow = true;
                 let (op, request) = self.draft.request(props, &self.timeline.current);
                 let api = props.session.bus.clone();
@@ -505,6 +540,7 @@ impl Component for Chat {
         true
     }
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
+        self.stash.rendered();
         if let Some(v) = self.viewport.cast::<HtmlElement>() {
             if let Some(offset) = self.offset.take() {
                 v.set_scroll_top(v.scroll_height() - offset);
@@ -560,7 +596,8 @@ impl Component for Chat {
                               waiting={self.waiting} action={link.callback(|v|v)}/>
                         }else{
                             {prompt::queue(p,ctx.link(),self.waiting)}
-                            {self.draft.view(ctx,p,self.waiting||self.dictating,self.offered_hint(props),self.can_recall(props))}
+                            {self.stash.view(ctx,self.waiting||self.dictating||self.draft.uploading)}
+                            {self.draft.view(ctx,p,self.waiting||self.dictating,self.offered_hint(props),self.can_recall(props),&self.stash)}
                         }
                         <div class="bar foot">
                             <small class="cut">{t["branch"].as_str().unwrap_or("로컬")}</small>

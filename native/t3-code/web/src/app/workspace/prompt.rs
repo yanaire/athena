@@ -190,13 +190,16 @@ impl Draft {
         }
     }
     pub fn store(&self, key: &str) {
-        if let Ok(Some(store)) = window().session_storage() {
-            if self.files.is_empty() && self.text.is_empty() {
-                let _ = store.remove_item(key);
-            } else {
-                let data = json!({"text":self.text,"files":self.files,"selection":self.selection,"plan":self.plan});
-                let _ = store.set_item(key, &data.to_string());
-            }
+        let _ = self.persist(key, &self.text, &self.files);
+    }
+    pub fn persist(&self, key: &str, text: &str, files: &[Value]) -> Result<(), JsValue> {
+        let store = window().session_storage()?.ok_or(JsValue::NULL)?;
+        if files.is_empty() && text.is_empty() {
+            store.remove_item(key)
+        } else {
+            let data =
+                json!({"text":text,"files":files,"selection":self.selection,"plan":self.plan});
+            store.set_item(key, &data.to_string())
         }
     }
     pub fn edit(&mut self, edit: Edit, p: &Props) -> Option<Value> {
@@ -303,6 +306,7 @@ impl Draft {
         waiting: bool,
         hint: Option<&Hint>,
         can_recall: bool,
+        stash: &stash::Drawer,
     ) -> Html {
         let link = ctx.link();
         let p = ctx.props();
@@ -336,7 +340,11 @@ impl Draft {
         let ghost = hint.cloned();
         let needs_modifier = self.needs_modifier(p);
         let draft_at_render = can_recall.then(|| self.text.clone());
+        let keys = stash.keys();
         let keydown = link.batch_callback(move |e: KeyboardEvent| {
+            if let Some(action) = keys.handle(&e) {
+                return Some(action);
+            }
             if keyboard::send(&e, needs_modifier) {
                 return Some(Action::Send);
             }
@@ -409,7 +417,7 @@ impl Draft {
                     })}
                 </div>
             }
-            <textarea value={self.text.clone()} aria-label="메시지" disabled={waiting}
+            <textarea ref={stash.field.clone()} value={self.text.clone()} aria-label="메시지" disabled={waiting}
                 {placeholder}
                 oninput={link.callback(|e|Action::Edit(Edit::Text(textarea(e))))}
                 onblur={link.callback(|_|Action::CancelRecall)} onkeydown={keydown} onpaste={mimes}/>
@@ -434,6 +442,13 @@ impl Draft {
                 <details class="extras">
                     <summary aria-label="전송 옵션">{"•••"}</summary>
                     <div class="option-card">
+                        <button type="button" disabled={waiting||self.uploading}
+                            title="⌘ / Ctrl + S" onclick={link.callback(|e:MouseEvent| {
+                                if let Some(details)=e.target_dyn_into::<web_sys::Element>().and_then(|el|el.closest("details").ok().flatten()){
+                                    let _=details.remove_attribute("open");
+                                }
+                                Action::Stash(stash::Command::Save)
+                            })}>{"메시지 보관 / 복원"}</button>
                         <label>{"권한"}
                             <select aria-label="권한" aria-describedby={policy.ceiling().map(|_|"runtime-ceiling")} onchange={link.callback(|e|Action::Edit(Edit::Mode(select(e))))} disabled={waiting}>
                                 {for [("approval-required","승인 필요"),("auto-accept-edits","편집 자동 승인"),("auto","자동"),("full-access","전체 접근")]

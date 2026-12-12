@@ -2,6 +2,7 @@
 // The built Rust/WASM UI is real. HTTP, WS, PTY and guest event-stream responses
 // are in-memory fixtures; no host profile, terminal or model is started.
 import assert from "node:assert/strict";
+import { testStash } from "./stash.mjs";
 import { EventEmitter, once } from "node:events";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +23,7 @@ const thread = { id: "thread", projectId: "p", title: "Fixture", status: "comple
 const other = { ...thread, id: "other", title: "Other conversation", latestRunId: "other:1" };
 const streams = {};
 let sequence = 0;
-const config = { settings: { defaultRuntimeMode: "approval-required" },
+const config = { environment: { environmentId: "env-a" }, settings: { defaultRuntimeMode: "approval-required" },
   providers: [{ instanceId: "demo", driver: "codex", installed: true, enabled: true,
     displayName: "Demo", models: [{ name: "Test", slug: "offline" }] }] };
 const { browser, page, check } = await openPage(origin);
@@ -40,6 +41,7 @@ const pages = [];
 const messages = [];
 const writes = [];
 const saves = [];
+const grants = [];
 const proposals = [];
 
 // Keyboard layouts vary. In particular, macOS/WebKit may clear isComposing
@@ -76,10 +78,10 @@ try {
     if (url.origin !== origin) return route.fallback();
     const entry = files.get(url.pathname);
     if (entry) return route.fulfill({ path: entry[0], contentType: entry[1] });
-    if (["/", "/guest"].includes(url.pathname))
+    if (["/", "/guest"].includes(url.pathname) || url.pathname.startsWith("/thread/"))
       return route.fulfill({ path: join(web, "index.html"), contentType: "text/html" });
     if (url.pathname === "/api/auth/session" || url.pathname === "/api/guest/session")
-      return route.fulfill({ json: { authenticated: true, permissions } });
+      return route.fulfill({ json: { authenticated: true, sessionId: "owner", permissions } });
     if (url.pathname === "/api/auth/websocket-ticket/rpc")
       return route.fulfill({ json: { ticket: "offline" } });
     if (url.pathname === "/api/orchestration/threads/thread/history") {
@@ -143,6 +145,15 @@ try {
       if (tag === "orchestration.dispatchCommand" && payload.type === "message.dispatch") {
         messages.push(payload.text);
         events.emit("message");
+      }
+      if (tag === "assets.createUrl") {
+        grants.push(payload.resource);
+        const ready = next("finish-check");
+        events.emit("checking-file");
+        return ready.then(([ok]) => {
+          const value = ok ? { relativeUrl: "/api/assets/fixture/stash.txt" } : {};
+          ws.send(JSON.stringify({ _tag: "Exit", requestId, exit: { _tag: "Success", value } }));
+        });
       }
       if (tag === "attachments.createUploadUrl")
         value = { attachmentId: "fixture", relativeUrl: "/api/attachments/upload/fixture" };
@@ -423,6 +434,9 @@ try {
   await composer.fill("");
   console.log("OK  Prompt history pages: one page per press, fresh entry, no overwrite after editing, Down or blur");
 
+  await testStash({ page, composer, key, grants, events, next, config, streams });
+  assert.deepEqual(messages, before);
+
   await page.getByRole("button", { name: "파일", exact: true }).click();
   await page.getByText("ime.txt", { exact: true }).click();
   const editor = page.getByLabel("파일 내용");
@@ -431,6 +445,8 @@ try {
   await key(editor, { key: "s", metaKey: true, isComposing: true });
   await Promise.all([next("save"), editor.press("Control+s")]);
   assert.deepEqual(saves, ["문자 입력"]);
+  assert.equal(await composer.inputValue(), "unsent owner text");
+  assert.equal(await page.locator("[data-stash-badge]").count(), 0);
   console.log("OK  File save and global shortcuts do not intercept IME keys");
 
   await page.getByRole("button", { name: "터미널", exact: true }).click();

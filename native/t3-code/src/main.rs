@@ -14,6 +14,8 @@ mod markdown;
 mod panels;
 #[path = "../common/prompt_history.rs"]
 mod prompt_history;
+#[path = "../common/prompt_stash.rs"]
+mod prompt_stash;
 mod settings;
 #[cfg(feature = "smoke")]
 mod smoke;

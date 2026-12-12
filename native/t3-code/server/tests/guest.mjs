@@ -10,6 +10,9 @@ const contracts = resolve(process.env.T3_SOURCE || "../..", "packages/contracts"
 const require = createRequire(join(contracts, "package.json"));
 const Schema = await import(pathToFileURL(require.resolve("effect/Schema")));
 const { GuestStreamEvent } = await import(pathToFileURL(join(contracts, "src/guestStream.ts")));
+const { boundedSnapshotProjection } = await import(
+  pathToFileURL(join(contracts, "../shared/src/orchestrationV2BoundedSnapshot.ts"))
+);
 const readEvent = Schema.decodeUnknownSync(Schema.toCodecJson(GuestStreamEvent));
 
 async function events(origin, url, cookie) {
@@ -118,6 +121,20 @@ export function* test({
     const data = (yield* Effect.promise(() => stream.read("thread"))).item;
     assert.equal(data.kind, "snapshot");
     assert.equal(data.projection.thread.id, id);
+    assert.equal(data.turnItemsOmitLocalVisible, undefined);
+    assert.ok(data.projection.turnItems.length > 0);
+    const packed = yield* Effect.promise(() =>
+      events(origin, "/api/guest/stream?share=" + share.id + "&compactTurnItems=1", cookie),
+    );
+    try {
+      const snapshot = (yield* Effect.promise(() => packed.read("thread"))).item;
+      assert.equal(snapshot.kind, "snapshot");
+      assert.equal(snapshot.turnItemsOmitLocalVisible, true);
+      assert.equal(snapshot.projection.turnItems.length, 0);
+      assert.deepEqual(boundedSnapshotProjection(snapshot).turnItems, data.projection.turnItems);
+    } finally {
+      packed.close();
+    }
     const row = data.projection.visibleTurnItems[0];
     assert.equal(
       JSON.parse((yield* Effect.promise(() => get("item", "&item=" + row.item.id))).body).item.id,

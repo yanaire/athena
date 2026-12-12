@@ -223,7 +223,12 @@ impl App {
             self.pick_folder();
             return;
         }
-        if self.tools.dirty() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
+        // The focused editor owns Mod+S. A modified but unfocused file must
+        // not steal a composer stash, nor should a clean file stash the chat.
+        if !self.commands.composer_focus
+            && self.tools.dirty()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S))
+        {
             self.save_file();
             return;
         }
@@ -262,6 +267,11 @@ impl App {
                         && self.shortcut_when(&b["whenAst"], editable)
                 })
                 .map(|b| s(b, "command").to_owned());
+            if command.as_deref() == Some("composer.stash")
+                && (!self.commands.composer_focus || repeat)
+            {
+                continue;
+            }
             if repeat
                 && command
                     .as_deref()
@@ -715,6 +725,30 @@ mod tests {
         assert!(fits(&rule, "k", actual, false));
         assert!(!fits(&rule, "k", actual | Modifiers::SHIFT, false));
         assert_eq!(key_id(Key::K), "k");
+    }
+
+    #[test]
+    fn stash_binding_requires_only_the_platform_modifier() {
+        let defaults: Vec<Value> =
+            serde_json::from_str(include_str!("../server/contracts/keybindings.json")).unwrap();
+        let binding = defaults
+            .iter()
+            .find(|v| v["command"] == "composer.stash")
+            .unwrap();
+        let platform = Modifiers {
+            command: true,
+            mac_cmd: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            ..Default::default()
+        };
+        assert!(fits(binding, "s", platform, false));
+        for mods in [
+            Modifiers::NONE,
+            platform | Modifiers::SHIFT,
+            platform | Modifiers::ALT,
+        ] {
+            assert!(!fits(binding, "s", mods, false));
+        }
     }
 
     #[test]

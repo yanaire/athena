@@ -6,6 +6,7 @@ mod chat;
 mod files;
 mod home;
 mod prompt;
+mod stash;
 mod tools;
 pub(super) fn init_theme() {
     tools::apply_theme(&tools::theme());

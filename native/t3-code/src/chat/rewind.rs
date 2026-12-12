@@ -1,5 +1,8 @@
 use super::*;
-use crate::app::Draft;
+use crate::{
+    app::Draft,
+    prompt_stash::{self, MAX_ENTRIES, Plan},
+};
 use serde::Deserialize;
 
 pub struct Rewind {
@@ -24,27 +27,48 @@ pub fn stored_drafts<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<Draf
                 serde_json::from_value(v).ok()
             }
         })
-        .take(100)
+        .take(MAX_ENTRIES)
         .collect())
 }
 
 impl App {
+    fn stash_ready(&self) -> bool {
+        !self.jobs.busy(Job::Attachment)
+            && self.sending.is_none()
+            && !self.voice.busy()
+            && self.rewind.is_none()
+            && !self.detail["thread"]["archivedAt"].is_string()
+            && !rows(&self.detail, "runtimeRequests")
+                .iter()
+                .any(|r| r["status"] == "pending")
+    }
+
     pub fn stash(&mut self) {
-        if self.jobs.busy(Job::Attachment) || self.sending.is_some() {
+        if !self.stash_ready() {
             return;
         }
         let stash = &mut self.settings.prefs.stash;
-        if self.draft != Draft::default() {
-            if stash.len() >= 100 {
-                self.error = Some("보관한 메시지가 100개입니다. 일부를 먼저 복원해 주세요.".into());
+        match prompt_stash::plan(
+            &self.draft.text,
+            !self.draft.attachments.is_empty(),
+            stash.len(),
+        ) {
+            Ok(Plan::Save(prompt)) => {
+                self.draft.text.truncate(prompt.len());
+                stash.push(std::mem::take(&mut self.draft));
+                self.stash_open = false;
+            }
+            Ok(Plan::RestoreOne) => {
+                self.draft = stash.pop().unwrap();
+                self.stash_open = false;
+            }
+            Ok(Plan::Toggle) => self.stash_open = !self.stash_open,
+            Err(message) => {
+                self.error = Some(message.into());
                 return;
             }
-            stash.push(std::mem::take(&mut self.draft));
-        } else if stash.len() == 1 {
-            self.draft = stash.pop().unwrap();
-        } else if !stash.is_empty() {
-            self.stash_open = true;
         }
+        self.commands.recall = Default::default();
         self.focus = true;
     }
 
@@ -123,6 +147,8 @@ impl App {
         if self.stash_open {
             let mut visible = true;
             let mut choice = None;
+            let mut delete = None;
+            let ready = self.stash_ready();
             egui::Window::new("보관한 메시지")
                 .collapsible(false)
                 .open(&mut visible)
@@ -131,6 +157,9 @@ impl App {
                     egui::ScrollArea::vertical()
                         .max_height(340.)
                         .show(ui, |ui| {
+                            if self.settings.prefs.stash.is_empty() {
+                                caption(ui, "아직 보관한 메시지가 없습니다.");
+                            }
                             for (index, draft) in self.settings.prefs.stash.iter().enumerate().rev()
                             {
                                 ui.push_id(index, |ui| {
@@ -146,25 +175,44 @@ impl App {
                                         )
                                         .on_hover_text(&draft.text);
                                         caption(ui, &format!("첨부 {}", draft.attachments.len()));
-                                        if ui.button("복원").clicked() {
+                                        if ui
+                                            .add_enabled(ready, egui::Button::new("복원"))
+                                            .clicked()
+                                        {
                                             choice = Some(index);
+                                        }
+                                        if ui
+                                            .add_enabled(ready, egui::Button::new("삭제"))
+                                            .clicked()
+                                        {
+                                            delete = Some(index);
                                         }
                                     });
                                 });
                             }
                         });
                 });
+            let stash = &mut self.settings.prefs.stash;
             if let Some(index) = choice {
-                let draft = self.settings.prefs.stash.remove(index);
-                if self.draft != Draft::default() {
-                    self.settings
-                        .prefs
-                        .stash
-                        .push(std::mem::take(&mut self.draft));
+                let entry = &stash[index];
+                match prompt_stash::merged(
+                    &self.draft.text,
+                    &self.draft.attachments,
+                    &entry.text,
+                    &entry.attachments,
+                ) {
+                    Ok((text, attachments)) => {
+                        stash.remove(index);
+                        self.draft = Draft { text, attachments };
+                        self.commands.recall = Default::default();
+                        self.focus = true;
+                        visible = false;
+                    }
+                    Err(message) => self.error = Some(message.into()),
                 }
-                self.draft = draft;
-                self.focus = true;
-                visible = false;
+            } else if let Some(index) = delete {
+                stash.remove(index);
+                visible = !stash.is_empty();
             }
             self.stash_open = visible;
         }
@@ -193,7 +241,7 @@ impl App {
             ui.horizontal(|ui|{
                 if ui.button("취소").clicked(){cancel=true;}
                 if ui.button("되돌리고 수정").clicked(){
-                    if self.draft!=Draft::default()&&self.settings.prefs.stash.len()>=100{
+                    if self.draft!=Draft::default()&&self.settings.prefs.stash.len()>=MAX_ENTRIES{
                         self.error=Some("메시지 보관함을 비운 뒤 다시 시도하세요.".into());
                     }else{
                         apply=Some(json!({"type":"checkpoint.rollback","scopeId":rewind.origin["scopeId"],

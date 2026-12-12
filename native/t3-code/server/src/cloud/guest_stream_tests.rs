@@ -305,3 +305,90 @@ async fn closing_share_does_not_mix_main_events_into_command_output() -> Result<
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn compact_guest_snapshots_are_opt_in_and_restore_the_full_timeline() -> Result<()> {
+    let f = Fixture::open().await?;
+    for text in ["Review the draft", "다음 항목도 확인해 줘"] {
+        f.ui.0.command(
+            "orchestration.dispatchCommand",
+            &json!({"threadId":f.thread,"commandId":id(),"messageId":id(),
+                "type":"message.dispatch","text":text,"attachments":[],
+                "dispatchMode":{"type":"defer_start"}}),
+        )?;
+    }
+    let stored = f.ui.0.database.detail(&f.thread)?["projection"]["turnItems"].clone();
+    assert_eq!(stored.as_array().unwrap().len(), 2);
+    let full = f.get("stream").await?;
+    let other = f.get_with("stream", "&compactTurnItems=true").await?;
+    let compact = f.get_with("stream", "&compactTurnItems=1").await?;
+    f.command("thread.metadata.update")?;
+    f.wait_for_producer(3).await?;
+    f.command("thread.guest-share.close")?;
+    let full = f.events(full).await?;
+    let compact = f.events(compact).await?;
+    assert_eq!(full, f.events(other).await?);
+    assert_eq!(full.len(), 5);
+    assert_eq!(full.last(), Some(&json!({"type":"ended"})));
+    assert_eq!(full.len(), compact.len());
+    for (raw, mut packed) in full.iter().zip(compact) {
+        if raw["type"] == "thread" {
+            let snapshot = &mut packed["item"];
+            assert_eq!(snapshot["turnItemsOmitLocalVisible"], true);
+            assert_eq!(snapshot["projection"]["turnItems"], json!([]));
+            assert_eq!(raw["item"]["projection"]["turnItems"], stored);
+            assert!(raw["item"].get("turnItemsOmitLocalVisible").is_none());
+            assert!(snapshot.to_string().len() < raw["item"].to_string().len());
+            let projection = &mut snapshot["projection"];
+            projection["turnItems"] = projection["visibleTurnItems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["item"].clone())
+                .collect();
+            snapshot
+                .as_object_mut()
+                .unwrap()
+                .remove("turnItemsOmitLocalVisible");
+        }
+        assert_eq!(packed, *raw);
+    }
+    assert_eq!(
+        f.ui.0.database.detail(&f.thread)?["projection"]["turnItems"],
+        stored
+    );
+    assert_eq!(
+        f.get_with("stream", "&compactTurnItems=1").await?.status(),
+        StatusCode::FORBIDDEN
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn compact_guest_snapshots_preserve_redaction_and_never_mark_an_empty_timeline() -> Result<()>
+{
+    let f = Fixture::open().await?;
+    let response = f.get_with("stream", "&compactTurnItems=1").await?;
+    f.edit(|p| {
+        p["turnItems"] = json!([
+            {"threadId":f.thread,"id":"change","type":"file_change","diffStr":"synthetic-diff"},
+            {"threadId":f.thread,"id":"ask","type":"dynamic_tool","toolName":"request_input",
+                "input":"synthetic-input","output":"synthetic-output"}
+        ]);
+    })?;
+    f.wait_for_producer(1).await?;
+    f.command("thread.guest-share.close")?;
+    let events = f.events(response).await?;
+    assert_eq!(events.len(), 4);
+    assert!(events[1]["item"].get("turnItemsOmitLocalVisible").is_none());
+    let update = &events[2]["item"];
+    assert_eq!(update["turnItemsOmitLocalVisible"], true);
+    assert_eq!(update["projection"]["turnItems"], json!([]));
+    assert_eq!(
+        update["projection"]["visibleTurnItems"][1]["item"]["id"],
+        "ask"
+    );
+    assert!(!update.to_string().contains("synthetic-"));
+    assert_eq!(events[3], json!({"type":"ended"}));
+    Ok(())
+}

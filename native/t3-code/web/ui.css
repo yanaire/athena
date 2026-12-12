@@ -1476,3 +1476,70 @@ button.selected:hover {
   box-sizing: border-box;
   border: 1.5px dashed var(--muted);
 }
+
+/* Stash lives above the editor; the drawer floats over the timeline. */
+.prompt-stash {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  margin: 0 12px -1px auto;
+  width: fit-content;
+}
+.stash-badge {
+  padding: 5px 11px;
+  border-radius: 10px 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.stash-badge strong {
+  color: var(--link);
+  font-variant-numeric: tabular-nums;
+}
+.stash-panel {
+  position: absolute;
+  inset: auto 0 0 auto;
+  width: min(420px, calc(100vw - 52px));
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  background: var(--surface);
+  padding: 6px;
+}
+.stash-panel > .bar {
+  padding-left: 9px;
+}
+.stash-panel > .bar button {
+  margin-left: auto;
+  font-size: 18px;
+}
+.stash-panel p {
+  color: var(--muted);
+  margin: 8px;
+}
+.stash-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(230px, 25dvh);
+  overflow: auto;
+}
+.stash-panel li {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+.stash-panel [aria-current="true"] {
+  background: var(--tint);
+}
+.stash-panel button[data-stash-restore] {
+  flex: 1;
+  text-align: start;
+  justify-content: start;
+  padding: 10px;
+}
+.stash-panel small {
+  white-space: nowrap;
+}

@@ -147,7 +147,9 @@ async fn handle(
             } else {
                 None
             };
-            view::stream(host, guest, stop, &p, command)
+            let compact_turn_items =
+                operation == "stream" && params.get("compactTurnItems").is_some_and(|v| v == "1");
+            view::stream(host, guest, stop, &p, command, compact_turn_items)
         }
         "history" => Ok(Json(view::history(&host, &guest, name("cursor")?)?).into_response()),
         "item" => {

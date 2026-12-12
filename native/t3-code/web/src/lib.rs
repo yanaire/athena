@@ -7,8 +7,11 @@ pub mod awareness;
 pub mod managed_ui;
 #[path = "../../common/prompt_history.rs"]
 pub mod prompt_history;
+#[path = "../../common/prompt_stash.rs"]
+pub mod prompt_stash;
 #[path = "../../common/send_shortcut.rs"]
 pub mod shortcut;
+pub mod stash_store;
 #[path = "../../common/prompt_suggestion.rs"]
 pub mod suggestion;
 

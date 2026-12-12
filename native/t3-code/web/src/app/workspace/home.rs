@@ -747,7 +747,7 @@ impl Component for Home {
                     if self.shell.is_null()||self.config.is_null(){<div class="loading">{busy()}</div>}
                     else if project.is_null(){<div class="loading">{"사용할 프로젝트를 열어 주세요."}</div>}
                     else{
-                        <chat::Chat send_shortcut={self.send_shortcut} key={format!("{}|{}",self.project,self.thread)} session={session.clone()} project={project.clone()}
+                        <chat::Chat send_shortcut={self.send_shortcut} key={json!([session.auth["sessionId"],self.config["environment"]["environmentId"],self.project,self.thread]).to_string()} session={session.clone()} project={project.clone()}
                             summary={t.clone()} suggestions={self.suggestions.clone()}
                             config={self.config.clone()} thread={self.thread.clone()} onpick={link.callback(|(p,t)|Msg::Pick(p,t))} error={link.callback(Msg::Error)}/>
                         if open{

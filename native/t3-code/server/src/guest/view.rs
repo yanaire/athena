@@ -69,6 +69,38 @@ fn model(host: &Host, t: &Value) -> Value {
     }
     label
 }
+// Match T3's omitLocalVisibleTurnItems on the wire only. After a SQLite
+// round trip there is no shared object identity: require the same local
+// source, ID and entire redacted value, in order, or keep the full snapshot.
+fn compact_snapshot(snapshot: &mut Value) {
+    let p = &snapshot["projection"];
+    let thread = s(&p["thread"], "id");
+    let turns = rows(p, "turnItems");
+    let mut omitted = 0;
+    for row in rows(p, "visibleTurnItems") {
+        if row["visibility"] != "local" && row["sourceThreadId"] != thread {
+            continue;
+        }
+        let item = &row["item"];
+        if thread.is_empty()
+            || row["sourceThreadId"] != thread
+            || item["threadId"] != thread
+            || s(item, "id").is_empty()
+            || row["sourceItemId"] != item["id"]
+            || turns.get(omitted) != Some(item)
+        {
+            return;
+        }
+        omitted += 1;
+    }
+    if omitted > 0
+        && let Some(items) = snapshot["projection"]["turnItems"].as_array_mut()
+    {
+        items.drain(..omitted);
+        snapshot["turnItemsOmitLocalVisible"] = json!(true);
+    }
+}
+
 const BUFFERED_FRAMES: usize = 4;
 
 struct Feed {
@@ -76,6 +108,7 @@ struct Feed {
     guest: Guest,
     stop: CancellationToken,
     command: Option<String>,
+    compact_turn_items: bool,
     last_view: Value,
     last_hash: String,
     selection: Value,
@@ -126,6 +159,9 @@ impl Feed {
         let hash = crate::digest(projection.to_string());
         if self.last_hash != hash {
             self.last_hash = hash;
+            if self.compact_turn_items {
+                compact_snapshot(&mut window);
+            }
             frames.push(json!({"type":"thread","item":window}));
         }
         Ok(frames)
@@ -265,6 +301,7 @@ pub(super) fn stream(
     stop: CancellationToken,
     p: &Projection,
     command: Option<String>,
+    compact_turn_items: bool,
 ) -> Result<Response> {
     let changes = host.database.changes.subscribe();
     let until = OffsetDateTime::parse(
@@ -275,6 +312,7 @@ pub(super) fn stream(
         host,
         guest,
         command,
+        compact_turn_items,
         stop,
         until,
         last_hash: String::new(),
@@ -300,6 +338,50 @@ pub(super) fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_only_exact_local_prefix_and_preserve_the_suffix() {
+        let local = json!({"id":"a","threadId":"child","text":"hello"});
+        let suffix = json!({"id":"b","threadId":"child","text":"pending"});
+        let mut snapshot = json!({"kind":"snapshot","historyCursor":"older","projection":{
+            "thread":{"id":"child"},"turnItems":[local,suffix],"visibleTurnItems":[
+                {"sourceThreadId":"parent","sourceItemId":"p","visibility":"inherited","item":{"id":"p","threadId":"parent"}},
+                {"sourceThreadId":"child","sourceItemId":"a","visibility":"local","item":local}
+            ]
+        }});
+        let before = snapshot.clone();
+        compact_snapshot(&mut snapshot);
+        assert_eq!(snapshot["turnItemsOmitLocalVisible"], true);
+        assert_eq!(snapshot["projection"]["turnItems"], json!([suffix]));
+        assert_eq!(
+            snapshot["projection"]["visibleTurnItems"],
+            before["projection"]["visibleTurnItems"]
+        );
+        assert_eq!(snapshot["historyCursor"], "older");
+
+        // Same ID alone is insufficient. Even a late mismatch must leave
+        // the first (matching) item in the full, unmarked snapshot.
+        let mut mismatch = before.clone();
+        mismatch["projection"]["visibleTurnItems"]
+            .as_array_mut()
+            .unwrap()
+            .push(
+                json!({"sourceThreadId":"child","sourceItemId":"b","visibility":"local",
+                "item":{"id":"b","threadId":"child","text":"different"}}),
+            );
+        let mut inherited = before.clone();
+        inherited["projection"]["visibleTurnItems"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        let mut wrong_source = before;
+        wrong_source["projection"]["visibleTurnItems"][1]["sourceThreadId"] = json!("parent");
+        for mut candidate in [mismatch, inherited, wrong_source] {
+            let original = candidate.clone();
+            compact_snapshot(&mut candidate);
+            assert_eq!(candidate, original);
+        }
+    }
+
     #[test]
     fn diffs_excluded_from_both_item_forms() {
         let mut item = json!({"type":"file_change","diffStr":"text","oldStr":"secret","newStr":"after","fileName":"src/main.rs"});
