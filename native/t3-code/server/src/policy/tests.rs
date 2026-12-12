@@ -259,6 +259,7 @@ async fn managed_host_survives_removal_without_mutating_preferences() -> Result<
         let binary = dir.path().join("fixture-cli");
         let doc = json!({"schemaVersion":1,"organization":"Policy Test",
             "settings":{"defaultAutoPull":{"locked":true,"value":false},
+                "favorites":{"locked":true,"value":[{"provider":"codex","model":"managed"}]},
                 "branchNamePrefix":{"locked":false,"value":"managed-prefix"}},
             "limits":{"clients":["desktop","local-browser"],"telemetry":false,"maxRuntimeMode":"approval-required",
                 "webhookTasks":false,"previewTunnel":false,"worktreeLayoutCommands":false,
@@ -310,6 +311,7 @@ async fn managed_host_survives_removal_without_mutating_preferences() -> Result<
     crate::local::check_managed_status(&host).await?;
     let project = ui.initial()["bootstrapProjectId"].clone();
     let initial = json!({"defaultAutoPull":true,"enablePreviewTunnel":true,"defaultRuntimeMode":"full-access",
+        "favorites":[{"provider":"codex","model":"mine"}],
         "providerInstances":{"team":{"driver":"codex","config":{"binaryPath":"/original"},
             "environment":[{"name":"OLD_VAR","value":"original"}]}}});
     let config = ui.call("server.getConfig", json!({})).await?;
@@ -352,6 +354,10 @@ async fn managed_host_survives_removal_without_mutating_preferences() -> Result<
     assert_eq!(settings["enablePreviewTunnel"], false);
     assert_eq!(settings["defaultRuntimeMode"], "approval-required");
     assert_eq!(settings["branchNamePrefix"], "managed-prefix");
+    assert_eq!(
+        settings["favorites"],
+        json!([{"provider":"codex","model":"managed"}])
+    );
     assert_eq!(config["observability"]["localTracingEnabled"], false);
     let team = items(&config["providers"])
         .find(|p| p["instanceId"] == "team")
@@ -360,6 +366,9 @@ async fn managed_host_survives_removal_without_mutating_preferences() -> Result<
     assert!(items(&config["providers"]).any(|p| p["instanceId"] == "pi" && p["enabled"] == false));
     for patch in [
         json!({"defaultAutoPull":true}),
+        json!({"favorites":[]}),
+        json!({"setModelFavorites":[{"provider":"codex","model":"other","favorite":true}]}),
+        json!({"setModelFavorites":[{"provider":"codex","model":"managed","favorite":false}]}),
         json!({"enablePreviewTunnel":true}),
         json!({"defaultRuntimeMode":"full-access"}),
         json!({"observability":{"otlpTracesUrl":"https://unused.invalid"}}),

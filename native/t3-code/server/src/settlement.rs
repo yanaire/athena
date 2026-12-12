@@ -181,9 +181,12 @@ pub(crate) fn organize(t: &mut Value, kind: &str, input: &Value, now: Value) -> 
         }
         "thread.unsnooze" => wake(t, &now),
         "thread.tag.set" => {
-            let tag = required(input, "tag")?.trim();
+            // ThreadTag trims like JavaScript: include BOM, but not the NEL control.
+            let tag = required(input, "tag")?
+                .trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'));
             ensure!(
-                tag.encode_utf16().count() <= 64
+                !tag.is_empty()
+                    && tag.encode_utf16().count() <= 64
                     && !tag.chars().any(char::is_control)
                     && input["tagged"].is_boolean(),
                 "Use a one-line tag of at most 64 characters"
@@ -296,3 +299,6 @@ pub(crate) async fn service(host: Shared) {
         }
     }
 }
+
+#[cfg(test)]
+mod tag_tests;

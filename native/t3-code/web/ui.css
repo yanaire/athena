@@ -1638,12 +1638,38 @@ button.selected:hover {
   color: var(--muted);
   margin: 20px 8px;
 }
-#model-options [data-highlighted="true"] {
+.model-line {
+  display: flex;
+  align-items: stretch;
+  border-radius: 8px;
+}
+.model-line:has([data-highlighted="true"]),
+.model-line:hover {
   background: var(--tint);
 }
-#model-options small {
-  max-width: 47%;
-  margin-left: auto;
+.model-label {
+  display: grid;
+  gap: 1px;
+}
+#model-options .model-star {
+  width: 36px;
+  flex: none;
+  justify-content: center;
+  color: var(--muted);
+}
+#model-options .model-star[aria-pressed="true"] {
+  color: light-dark(#ad6a0a, #f1bd60);
+}
+@media (hover: hover) and (pointer: fine) {
+  .model-line:not(:hover, :focus-within, :has([data-highlighted="true"]))
+    .model-star[aria-pressed="false"] svg {
+    opacity: 0;
+  }
+}
+@media (pointer: coarse) {
+  #model-options .model-star {
+    width: 42px;
+  }
 }
 .model-check {
   margin-left: auto;

@@ -37,7 +37,7 @@ export async function testPicker({ page, composer, config, streams, key, message
   await composer.press("Control+Shift+m");
   await search.waitFor();
   assert.ok(await focused(search));
-  assert.equal(await groups.getByRole("button").count(), 2);
+  assert.equal(await groups.getByRole("button").count(), 3);
   assert.equal(await options.count(), 3);
   assert.match(await highlighted.innerText(), /Test/);
   await search.press("ArrowDown");

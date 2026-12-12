@@ -1,7 +1,8 @@
-//! A local-only model browser. Browsing an instance has no effect on the
-//! outgoing draft; confirmation chooses both identifiers in a single step.
+//! Browsing and starring never change the outgoing model. Only choosing a
+//! row commits the provider and slug together. Star edits go to the current
+//! authenticated host's settings, never provider setup or browser storage.
 use super::*;
-use crate::model_picker::Catalog;
+use crate::{model_favorites::can_edit, model_picker::Catalog};
 use chat::{Action, Chat};
 use web_sys::{Element, HtmlElement};
 
@@ -14,6 +15,7 @@ pub(super) struct Picker {
 
 struct Popup {
     catalog: Catalog,
+    // Slot 0 is Favorites, then each provider in catalog order.
     group: usize,
     query: String,
     found: Vec<usize>,
@@ -38,6 +40,7 @@ pub(super) enum Command {
     Move(bool),
     Focus(Focus),
     Pick(usize),
+    Star(usize),
 }
 
 // These chords ship in the v0.1.15 keybindings. Don't reclaim one after a
@@ -109,15 +112,20 @@ fn neighbor(at: usize, count: usize, down: bool) -> usize {
 }
 
 impl Popup {
+    fn results(&self) -> Vec<usize> {
+        self.catalog.results(self.group.checked_sub(1), &self.query)
+    }
+
     fn show_group(&mut self, group: usize, selection: &Value) {
         self.query.clear();
         self.group = group;
-        self.found = self.catalog.results(group, "");
+        self.found = self.results();
         self.cursor = self
             .found
             .iter()
             .position(|&i| {
-                self.catalog.providers[group].id == selection["instanceId"]
+                self.catalog.providers[self.catalog.models[i].provider].id
+                    == selection["instanceId"]
                     && self.catalog.models[i].slug == selection["model"]
             })
             .unwrap_or(0);
@@ -126,17 +134,33 @@ impl Popup {
     fn keyboard(&self, keys: Keys) -> impl Fn(KeyboardEvent) -> Option<Action> + 'static {
         let selected = self.found.get(self.cursor).copied();
         let group = self.group;
-        let count = self.catalog.providers.len();
-        let browsing = self.query.is_empty() && count > 0;
+        let count = self.catalog.providers.len() + 1;
+        let browsing = self.query.trim().is_empty() && count > 1;
         let rendered_query = self.query.clone();
         move |e| {
             // The search lives outside the send form. Let even the final
             // Safari 229 / IME Escape or Enter complete without a click.
             e.stop_propagation();
+            let target = e.target_dyn_into::<Element>()?;
+            if target.has_attribute("data-model-star") {
+                // Native buttons also fire click for modified Enter and repeats.
+                if matches!(e.key().as_str(), "Enter" | " ")
+                    && (keyboard::reserved(&e)
+                        || e.repeat()
+                        || e.ctrl_key()
+                        || e.meta_key()
+                        || e.shift_key()
+                        || e.alt_key())
+                {
+                    e.prevent_default();
+                }
+                if e.key() != "Escape" {
+                    return None;
+                }
+            }
             if keyboard::reserved(&e) {
                 return None;
             }
-            let target = e.target_dyn_into::<Element>()?;
             if !target.matches(":focus").unwrap_or(false) {
                 return None;
             }
@@ -194,17 +218,39 @@ impl Picker {
     }
 
     pub fn cancel(&mut self) {
-        *self = Self::default();
+        self.popup = None;
+        self.focus = None;
+        self.scroll = false;
     }
 
     pub fn reconcile(&mut self, config: &Value, runtime: &str) {
-        if self
-            .popup
-            .as_ref()
-            .is_some_and(|p| p.catalog != Catalog::load(config, runtime))
-        {
+        let Some(p) = self.popup.as_mut() else {
+            return;
+        };
+        let next = Catalog::load(config, runtime);
+        if next.providers != p.catalog.providers || next.models != p.catalog.models {
             // Never accept a different model at the old highlighted index.
             self.cancel();
+        } else if next.favorites != p.catalog.favorites {
+            let selected = p.found.get(p.cursor).copied();
+            p.catalog.favorites = next.favorites;
+            p.found = p.results();
+            // Reordering keeps the actual highlighted model. If that model
+            // left Favorites, require a fresh arrow press before Enter.
+            p.cursor = p
+                .found
+                .iter()
+                .position(|&i| Some(i) == selected)
+                .unwrap_or(p.found.len());
+            self.scroll = true;
+            if document()
+                .active_element()
+                .and_then(|el| el.get_attribute("data-model-star"))
+                .and_then(|index| index.parse::<usize>().ok())
+                .is_some_and(|i| !p.found.contains(&i))
+            {
+                self.focus = Some(Focus::Panel);
+            }
         }
     }
 
@@ -222,11 +268,16 @@ impl Picker {
                 return false;
             }
             let catalog = Catalog::load(&ctx.props().config, runtime);
-            let group = catalog
-                .providers
-                .iter()
-                .position(|p| selection["instanceId"] == p.id)
-                .unwrap_or(0);
+            let group = if catalog.results(None, "").is_empty() {
+                catalog
+                    .providers
+                    .iter()
+                    .position(|p| selection["instanceId"] == p.id)
+                    .unwrap_or(0)
+                    + 1
+            } else {
+                0
+            };
             let outside = |event| {
                 let link = ctx.link().clone();
                 EventListener::new(&document(), event, move |e| {
@@ -262,28 +313,47 @@ impl Picker {
             }
             Command::Filter(text) => {
                 p.query = text;
-                p.found = p.catalog.results(p.group, &p.query);
+                p.found = p.results();
                 p.cursor = 0;
                 self.scroll = true;
             }
             Command::Move(next) => {
-                p.cursor = neighbor(p.cursor, p.found.len(), next);
+                p.cursor = if p.cursor < p.found.len() {
+                    neighbor(p.cursor, p.found.len(), next)
+                } else if next {
+                    0
+                } else {
+                    p.found.len().saturating_sub(1)
+                };
                 self.scroll = true;
             }
             Command::Cycle(next) if !p.catalog.providers.is_empty() => {
                 p.show_group(
-                    neighbor(p.group, p.catalog.providers.len(), next),
+                    neighbor(p.group, p.catalog.providers.len() + 1, next),
                     selection,
                 );
                 self.scroll = true;
                 self.focus = Some(Focus::Search);
             }
-            Command::Group(group, touch) if group < p.catalog.providers.len() => {
+            Command::Group(group, touch) if group <= p.catalog.providers.len() => {
                 p.show_group(group, selection);
                 self.scroll = true;
                 self.focus = Some(if touch { Focus::Panel } else { Focus::Search });
             }
             Command::Focus(target) => self.focus = Some(target),
+            Command::Star(i) if p.found.contains(&i) => {
+                let props = ctx.props();
+                if !can_edit(&props.config, &props.session.auth) {
+                    return false;
+                }
+                let model = &p.catalog.models[i];
+                let provider = &p.catalog.providers[model.provider];
+                props.onstar.emit((
+                    s(&props.config["environment"], "environmentId").to_owned(),
+                    provider.id.clone(),
+                    model.slug.clone(),
+                ));
+            }
             Command::Pick(i) if p.found.contains(&i) => {
                 let model = &p.catalog.models[i];
                 let provider = &p.catalog.providers[model.provider];
@@ -384,13 +454,21 @@ impl Picker {
         let link = ctx.link();
         let keys = Keys::new(&ctx.props().config);
         let search = !p.query.trim().is_empty();
+        let cross_provider = search || p.group == 0;
+        let editable = can_edit(&ctx.props().config, &ctx.props().session.auth);
         let active = p.found.get(p.cursor).map(|id| format!("model-entry-{id}"));
         let compact = p.catalog.models.len() <= 6 && p.catalog.providers.len() <= 4;
         html! {<section id="model-picker" class={classes!("model-picker",compact.then_some("compact"))} role="dialog" aria-label="제공자 및 모델 선택" tabindex="-1"
             onkeydown={link.batch_callback(p.keyboard(keys))}>
             if !search && !p.catalog.providers.is_empty(){
                 <div class="model-groups" role="toolbar" aria-label="제공자" aria-orientation="vertical">
-                  {for p.catalog.providers.iter().enumerate().map(|(i,group)| {
+                  <button type="button" data-provider-index="0" id="model-group-0"
+                      aria-pressed={(p.group==0).to_string()} tabindex={if p.group==0{"0"}else{"-1"}}
+                      onclick={link.callback(|e:MouseEvent|Action::Picker(Command::Group(0,touch(&e))))}>
+                      <span class="cut">{"즐겨찾기"}</span>
+                  </button>
+                  {for p.catalog.providers.iter().enumerate().map(|(index,group)| {
+                      let i=index+1;
                       html!{<button type="button" data-provider-index={i.to_string()} id={format!("model-group-{i}")}
                           title={group.name.clone()} aria-pressed={(i==p.group).to_string()} tabindex={if i==p.group{"0"}else{"-1"}}
                           onclick={link.callback(move|e:MouseEvent|Action::Picker(Command::Group(i,touch(&e))))}>
@@ -414,22 +492,41 @@ impl Picker {
                 </div>
                 <div id="model-options" role="listbox" aria-label="선택 가능한 모델">
                     if p.found.is_empty() {
-                        <p>{if search{"일치하는 모델이 없습니다."}else{"현재 선택할 수 있는 모델이 없습니다."}}</p>
+                        <p>{if search{"일치하는 모델이 없습니다."}else if p.group==0{"즐겨찾기한 모델이 없습니다."}else{"현재 선택할 수 있는 모델이 없습니다."}}</p>
                     }
                     {for p.found.iter().enumerate().map(|(row,&i)|{
                         let m=&p.catalog.models[i];
                         let provider=&p.catalog.providers[m.provider];
                         let chosen=selection["instanceId"]==provider.id && selection["model"]==m.slug;
-                        let detail=if search && provider.duplicate {format!("{} · {}",provider.name,provider.id)}
-                            else if search && !m.sub.is_empty() { format!("{} · {}",provider.name,m.sub) }
-                            else if search {provider.name.clone()} else {m.sub.clone()};
-                        html!{<button type="button" role="option" key={i} id={format!("model-entry-{i}")} tabindex="-1"
-                            title={format!("{} · {}",provider.name,m.slug)} data-highlighted={(row==p.cursor).to_string()}
-                            aria-selected={chosen.to_string()} onclick={link.callback(move|_|Action::Picker(Command::Pick(i)))}>
-                            <span class="cut">{&m.name}</span>
-                            if !detail.is_empty() { <small class="cut">{detail}</small> }
-                            if chosen {<span aria-hidden="true" class="model-check">{"✓"}</span>}
-                        </button>}
+                        let account=if provider.duplicate {format!("{} · {}",provider.name,provider.id)} else {provider.name.clone()};
+                        let detail=if !cross_provider {m.sub.clone()}
+                            else if !m.sub.is_empty() && !provider.duplicate {format!("{} · {}",account,m.sub)}
+                            else {account.clone()};
+                        let starred=p.catalog.starred(i);
+                        let label=if starred{"즐겨찾기에서 제거"}else{"즐겨찾기 추가"};
+                        html!{<div key={i} class="model-line" role="presentation">
+                           <button type="button" role="option" id={format!("model-entry-{i}")} tabindex="-1"
+                               title={format!("{} · {}",account,m.slug)} data-highlighted={(row==p.cursor).to_string()}
+                               aria-selected={chosen.to_string()} onclick={link.callback(move|_|Action::Picker(Command::Pick(i)))}>
+                              <span class="model-label">
+                                  <span class="cut">{&m.name}</span>
+                                  if !detail.is_empty() { <small class="cut">{detail}</small> }
+                              </span>
+                              if chosen {<span aria-hidden="true" class="model-check">{"✓"}</span>}
+                           </button>
+                           if editable || starred {
+                              <button type="button" class="model-star" disabled={!editable}
+                                  data-model-star={i.to_string()} aria-pressed={starred.to_string()}
+                                  title={if editable{label}else{"즐겨찾기 · 읽기 전용"}}
+                                  aria-label={format!("{}: {} · {}",if editable{label}else{"즐겨찾기"},m.name,account)}
+                                  onclick={link.callback(move|e:MouseEvent|{e.stop_propagation();Action::Picker(Command::Star(i))})}>
+                                  <svg width="16" height="16" viewBox="0 0 24 24" fill={if starred{"currentColor"}else{"none"}}
+                                      stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+                                      <path d="M12 2.8l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.1-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z"/>
+                                  </svg>
+                              </button>
+                           }
+                        </div>}
                     })}
                 </div>
             </div>

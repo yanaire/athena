@@ -263,7 +263,7 @@ pub(crate) fn environment(
     Ok(())
 }
 
-pub(crate) fn validate_instance(instance: &str, entry: &Value) -> Result<()> {
+pub(crate) fn validate_instance_id(instance: &str) -> Result<()> {
     ensure!(
         instance.len() <= 64
             && instance.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -272,6 +272,11 @@ pub(crate) fn validate_instance(instance: &str, entry: &Value) -> Result<()> {
                 .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),
         "Invalid provider instance ID"
     );
+    Ok(())
+}
+
+pub(crate) fn validate_instance(instance: &str, entry: &Value) -> Result<()> {
+    validate_instance_id(instance)?;
     let key = required(entry, "driver")?;
     ensure!(
         built_in(key) || matches!(key, "acp" | "acpRegistry"),

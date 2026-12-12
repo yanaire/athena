@@ -1,6 +1,6 @@
 //! Web composer catalog. Search is global, browsing stays on one instance,
 //! and a model slug is never treated as unique across accounts.
-use crate::{managed_ui::Policy, rows, s};
+use crate::{managed_ui::Policy, model_favorites::Favorites, rows, s};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -25,6 +25,7 @@ pub struct Model {
 pub struct Catalog {
     pub providers: Vec<Instance>,
     pub models: Vec<Model>,
+    pub favorites: Favorites,
 }
 
 fn normalized(s: &str) -> String {
@@ -122,7 +123,10 @@ fn eligible(provider: &Value, model: &Value) -> bool {
 impl Catalog {
     pub fn load(config: &Value, runtime: &str) -> Self {
         let policy = Policy::from_config(config);
-        let mut catalog = Self::default();
+        let mut catalog = Self {
+            favorites: Favorites::load(config),
+            ..Self::default()
+        };
         let mut instances = HashSet::new();
         for p in rows(config, "providers") {
             let id = s(p, "instanceId");
@@ -194,24 +198,34 @@ impl Catalog {
         catalog
     }
 
-    pub fn results(&self, provider: usize, input: &str) -> Vec<usize> {
+    pub fn starred(&self, index: usize) -> bool {
+        let model = &self.models[index];
+        self.favorites
+            .contains(&self.providers[model.provider].id, &model.slug)
+    }
+
+    /// None means the Favorites tab. A nonempty search always spans every
+    /// available instance, with the original 24-point favorite boost.
+    pub fn results(&self, provider: Option<usize>, input: &str) -> Vec<usize> {
         let query = normalized(input);
-        if query.is_empty() {
-            return self
-                .models
-                .iter()
-                .enumerate()
-                .filter_map(|(i, m)| (provider == m.provider).then_some(i))
-                .collect();
+        let mut ranked = Vec::new();
+        for (i, m) in self.models.iter().enumerate() {
+            let star = self.starred(i);
+            if query.is_empty() {
+                if provider.map_or(star, |p| m.provider == p) {
+                    ranked.push((0, !star, i));
+                }
+            } else if let Some(rank) = m.rank(&query) {
+                let score = if rank == 0 {
+                    -1000
+                } else {
+                    i64::try_from(rank - 1).unwrap_or(i64::MAX) - if star { 24 } else { 0 }
+                };
+                ranked.push((score, !star, i));
+            }
         }
-        let mut ranked: Vec<_> = self
-            .models
-            .iter()
-            .enumerate()
-            .filter_map(|(i, m)| Some((m.rank(&query)?, i)))
-            .collect();
         ranked.sort_unstable();
-        ranked.into_iter().map(|(_, i)| i).collect()
+        ranked.into_iter().map(|(_, _, i)| i).collect()
     }
 }
 
@@ -243,16 +257,42 @@ mod tests {
             {"name":"Claude Opus 4.6","slug":"opus","subProvider":"GitHub Copilot"}]),
         );
         let c = Catalog::load(&json!({"providers":[a,b]}), "");
-        assert_eq!(c.results(0, ""), vec![0, 1, 2]);
-        assert_eq!(c.results(1, "\t"), vec![3, 4]);
-        assert_eq!(c.results(1, " gpt-6   SoL "), vec![1, 0]);
-        assert_eq!(&c.results(1, "Sol")[..2], &[1, 0]);
-        assert_eq!(c.results(0, "연구팀 coplt op"), vec![3, 4]);
-        assert_eq!(c.results(1, "CODEX NIGHT"), vec![2]);
-        assert_eq!(c.results(0, "stable"), vec![1, 3]);
-        assert_eq!(c.results(0, "copilot zzz"), Vec::<usize>::new());
+        assert_eq!(c.results(Some(0), ""), vec![0, 1, 2]);
+        assert_eq!(c.results(Some(1), "\t"), vec![3, 4]);
+        assert_eq!(c.results(Some(1), " gpt-6   SoL "), vec![1, 0]);
+        assert_eq!(&c.results(Some(1), "Sol")[..2], &[1, 0]);
+        assert_eq!(c.results(Some(0), "연구팀 coplt op"), vec![3, 4]);
+        assert_eq!(c.results(Some(1), "CODEX NIGHT"), vec![2]);
+        assert_eq!(c.results(Some(0), "stable"), vec![1, 3]);
+        assert_eq!(c.results(Some(0), "copilot zzz"), Vec::<usize>::new());
         assert!(score("copilot", "copilot") < score("copilot", "coplt"));
         assert_eq!(score("copilot", "ct"), None);
+    }
+
+    #[test]
+    fn favorites_keep_catalog_order_and_boost_global_matches_below_exact_names() {
+        let a = provider(
+            "one",
+            "codex",
+            json!([
+            {"name":"GPT-6", "slug":"a"},{"name":"GPT-6 Sol","slug":"b"},
+            {"name":"GPT-6 Hidden","slug":"c","isUnavailable":true}]),
+        );
+        let b = provider(
+            "two",
+            "codex",
+            json!([{"name":"GPT-6 Sol","slug":"b"},{"name":"GPT-6 Astra","slug":"d"}]),
+        );
+        let c = Catalog::load(
+            &json!({"providers":[a,b],"settings":{"favorites":[
+            {"provider":"two","model":"d"},{"provider":"one","model":"c"},{"provider":"one","model":"b"}]}}),
+            "",
+        );
+        assert_eq!(c.results(None, ""), vec![1, 3]);
+        assert_eq!(c.results(Some(0), ""), vec![1, 0]);
+        assert_eq!(c.results(None, "GPT-6"), vec![0, 1, 3, 2]);
+        assert_eq!(c.results(Some(1), "gpt"), vec![1, 3, 0, 2]);
+        assert_eq!(c.results(None, "GPT-6 Sol"), vec![1, 2]);
     }
 
     #[test]
@@ -282,7 +322,7 @@ mod tests {
         assert_eq!(c.providers.len(), 2);
         assert_eq!(c.providers[1].id, "two");
         assert!(c.providers.iter().all(|p| p.duplicate));
-        assert_eq!(c.results(0, "m"), vec![0, 1]);
+        assert_eq!(c.results(Some(0), "m"), vec![0, 1]);
         assert_eq!(c.models.len(), 2);
     }
 

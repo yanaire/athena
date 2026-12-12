@@ -8,6 +8,7 @@ use std::{fs::File, path::Path, sync::Mutex};
 use tokio::sync::watch;
 
 mod composer;
+mod favorites;
 mod fork;
 mod history;
 mod import;
@@ -272,7 +273,11 @@ impl Database {
         let (before, settings) = self.edit_records(|db| {
             let mut current = Self::raw_settings(db)?;
             let mut original = current.clone();
+            favorites::apply(&mut current, input, caller_project)?;
             for (key, value) in patch {
+                if favorites::handles(key) {
+                    continue;
+                }
                 ensure!(
                     !matches!(
                         key.as_str(),
@@ -480,3 +485,6 @@ impl Database {
         })
     }
 }
+
+#[cfg(test)]
+mod favorite_tests;

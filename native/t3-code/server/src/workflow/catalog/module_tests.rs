@@ -127,9 +127,10 @@ async fn helper_edits_recover_and_invalid_edits_replay_after_restart() -> Result
             .is_some_and(|e| e.contains("helpers/label.ts")),
         "{invalid}"
     );
+    let former = std::sync::Arc::downgrade(&ui.0);
     drop(ui);
     fs::remove_file(&label)?;
-    let ui = open()?;
+    let ui = crate::test_support::reopen_workspace(former, open).await?;
     approve(&ui, second, "Final notes").await?;
     fs::write(
         &label,

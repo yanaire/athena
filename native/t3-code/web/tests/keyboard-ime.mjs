@@ -2,6 +2,7 @@
 // The built Rust/WASM UI is real. HTTP, WS, PTY and guest event-stream responses
 // are in-memory fixtures; no host profile, terminal or model is started.
 import assert from "node:assert/strict";
+import { testFavorites } from "./model-favorites.mjs";
 import { testPicker } from "./model-picker.mjs";
 import { testStash } from "./stash.mjs";
 import { EventEmitter, once } from "node:events";
@@ -41,6 +42,7 @@ let visible = [historyRow("initial", "처음")];
 const pages = [];
 const messages = [];
 const selections = [];
+const requests = [];
 const writes = [];
 const saves = [];
 const grants = [];
@@ -113,6 +115,15 @@ try {
       const { _tag, tag, id: requestId, payload } = packet;
       if (_tag === "Ack") return events.emit("ack:" + packet.requestId);
       if (_tag !== "Request") return;
+      requests.push({ tag, type: payload?.type });
+      if (tag === "server.updateSettings") {
+        const finish = (exit) => ws.send(JSON.stringify({ _tag: "Exit", requestId, exit }));
+        return events.emit("favorite", {
+          payload,
+          ok: (value) => finish({ _tag: "Success", value }),
+          fail: () => finish({ _tag: "Failure", cause: [{error:{message:"rejected"}}] }),
+        });
+      }
       const chunk = (item) => ws.send(JSON.stringify({ _tag: "Chunk", requestId, values: [item] }));
       let value = {};
       // Ack fences negative checks (e.g. a late, stale prediction must stay hidden).
@@ -224,6 +235,8 @@ try {
   console.log("OK  Owner composer: IME, modifiers, repeat, persisted send modes, software keyboard");
 
   await testPicker({ page, composer, config, streams, key, messages, selections, next });
+
+  await testFavorites({ page, composer, config, streams, key, messages, requests, permissions, next });
 
   const before = [...messages];
   const waitHint = (text) => page.waitForFunction(

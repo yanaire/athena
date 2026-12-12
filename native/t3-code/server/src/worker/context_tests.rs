@@ -63,8 +63,9 @@ async fn identity_records_round_trip_locally_without_resolving_references() -> R
         dispatch(&thread, "Later", "queue_after_active"),
     )
     .await?;
+    let former = std::sync::Arc::downgrade(&ui.0);
     drop(ui);
-    let ui = open(root.path())?;
+    let ui = crate::test_support::reopen_workspace(former, || open(root.path())).await?;
     let p = ui
         .call(
             "orchestration.getThreadProjection",

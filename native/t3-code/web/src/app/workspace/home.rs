@@ -1,6 +1,10 @@
 use super::*;
 use crate::awareness::Phase;
 use crate::shortcut::SendShortcut;
+use crate::{
+    model_favorites::{self, Completion, Edits},
+    model_picker::Catalog,
+};
 use std::collections::HashMap;
 fn now() -> i64 {
     js_sys::Date::now() as i64
@@ -45,6 +49,7 @@ pub(super) struct Home {
     settings: bool,
     send_shortcut: SendShortcut,
     suggestions: chat::Dismissals,
+    favorites: Edits,
     panel: Panel,
     undo: Option<String>,
     timer: Option<Timeout>,
@@ -55,6 +60,8 @@ pub(super) struct Home {
 pub(super) enum Msg {
     Shell(Reply),
     Config(Reply),
+    Star(String, String, String),
+    Starred(u64, Reply),
     Pick(String, String),
     New(String),
     History,
@@ -175,6 +182,28 @@ impl Home {
                 api.request("orchestration.getArchivedShellSnapshot", json!({}))
                     .await,
             )
+        });
+    }
+    fn writable_catalog(
+        config: &Value,
+        session: &Session,
+        provider: &str,
+        slug: &str,
+    ) -> Option<Catalog> {
+        if !session.operate() || !model_favorites::can_edit(config, &session.auth) {
+            return None;
+        }
+        let catalog = Catalog::load(config, "");
+        catalog
+            .models
+            .iter()
+            .any(|m| m.slug == slug && catalog.providers[m.provider].id == provider)
+            .then_some(catalog)
+    }
+    fn save_star(ctx: &Context<Self>, (id, patch): model_favorites::Write) {
+        let bus = ctx.props().bus.clone();
+        ctx.link().send_future(async move {
+            Msg::Starred(id, bus.request("server.updateSettings", patch).await)
         });
     }
     fn command(&self, ctx: &Context<Self>, key: String, input: Value) {
@@ -467,6 +496,7 @@ impl Component for Home {
             initial: true,
             send_shortcut: keyboard::saved(),
             suggestions: Default::default(),
+            favorites: Edits::default(),
             settings: window().location().pathname().ok().as_deref() == Some("/settings"),
             panel: Panel::Closed,
             undo: None,
@@ -475,6 +505,12 @@ impl Component for Home {
             _navigation: navigation,
             _keys: keys,
         }
+    }
+    fn changed(&mut self, ctx: &Context<Self>, old: &Session) -> bool {
+        if ctx.props().bus != old.bus || ctx.props().auth["sessionId"] != old.auth["sessionId"] {
+            self.favorites.clear();
+        }
+        true
     }
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         match msg {
@@ -509,7 +545,47 @@ impl Component for Home {
                     ctx.link().send_message(Msg::Find);
                 }
             }
-            Msg::Config(Ok(data)) => self.config = data["config"].clone(),
+            Msg::Config(Ok(data)) => {
+                if self.config["environment"]["environmentId"]
+                    != data["config"]["environment"]["environmentId"]
+                {
+                    self.favorites.clear();
+                }
+                self.config = data["config"].clone();
+                self.favorites.sync(&self.config);
+            }
+            Msg::Star(env, provider, slug) => {
+                if self.config["environment"]["environmentId"] == env
+                    && let Some(catalog) =
+                        Self::writable_catalog(&self.config, ctx.props(), &provider, &slug)
+                    && let Some(request) =
+                        self.favorites.start(&catalog.favorites, &provider, &slug)
+                {
+                    Self::save_star(ctx, request);
+                }
+                return false;
+            }
+            Msg::Starred(id, result) => {
+                // The original tab might have closed or switched threads.
+                // Only the settings stream updates the visible catalog.
+                match self.favorites.finish(
+                    id,
+                    &self.config,
+                    &result.unwrap_or_default(),
+                    |provider, slug| {
+                        Self::writable_catalog(&self.config, ctx.props(), provider, slug).is_some()
+                    },
+                ) {
+                    Completion::Done => return false,
+                    Completion::Send(request) => {
+                        Self::save_star(ctx, request);
+                        return false;
+                    }
+                    Completion::Failed => {
+                        self.error = "즐겨찾기를 저장하지 못했습니다. 다시 시도하세요.".into()
+                    }
+                }
+            }
             Msg::Config(Err(msg))
             | Msg::Shell(Err(msg))
             | Msg::Archived(Err(msg))
@@ -749,6 +825,7 @@ impl Component for Home {
                     else{
                         <chat::Chat send_shortcut={self.send_shortcut} key={json!([session.auth["sessionId"],self.config["environment"]["environmentId"],self.project,self.thread]).to_string()} session={session.clone()} project={project.clone()}
                             summary={t.clone()} suggestions={self.suggestions.clone()}
+                            onstar={link.callback(|(environment,provider,model)|Msg::Star(environment,provider,model))}
                             config={self.config.clone()} thread={self.thread.clone()} onpick={link.callback(|(p,t)|Msg::Pick(p,t))} error={link.callback(Msg::Error)}/>
                         if open{
                             <files::Side session={session.clone()} panel={self.panel} cwd={cwd.to_owned()}

@@ -65,6 +65,13 @@ impl Projection {
     }
 
     pub fn save(&mut self, db: &Connection) -> Result<()> {
+        self.0["thread"]["updatedAt"] = json!(now());
+        self.save_preserving_activity(db)
+    }
+
+    /// A tag edit still commits a new revision, but does not move this thread
+    /// in the sidebar or change which conversation opens on restart.
+    pub(crate) fn save_preserving_activity(&mut self, db: &Connection) -> Result<()> {
         if !self.0["thread"]["archivedAt"].is_null()
             || !self.0["thread"]["deletedAt"].is_null()
             || crate::peer::handoff::read_only(&self.0["thread"])
@@ -72,9 +79,7 @@ impl Projection {
             crate::guest::close(db, self)?;
         }
         self.sync_visible();
-        let at = now();
-        self.0["updatedAt"] = json!(at);
-        self.0["thread"]["updatedAt"] = json!(at);
+        self.0["updatedAt"] = self.0["thread"]["updatedAt"].clone();
         let n = db.execute(
             "UPDATE threads SET data=?,summary=? WHERE id=?",
             params![
@@ -155,9 +160,16 @@ impl Projection {
             "pendingRuntimeRequest":pending,"latestVisibleMessage":last_message,"latestUserMessageAt":last_user,
             "latestUserAuthoredMessageAt":last_user,"hasActionableProposedPlan":items("plans").iter().any(|p|p["status"]=="draft"&&latest.is_some_and(|r|p["runId"]==r["id"])),
             "itemCount":items("turnItems").len(),"visibleItemCount":items("visibleTurnItems").len()});
-        row.as_object_mut()
-            .unwrap()
-            .extend(summary.as_object().unwrap().clone());
+        let fields = row.as_object_mut().unwrap();
+        // The full projection retains [] after removal; the shell omits empty tags.
+        if fields
+            .get("tags")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
+            fields.remove("tags");
+        }
+        fields.extend(summary.as_object().unwrap().clone());
         row
     }
 }

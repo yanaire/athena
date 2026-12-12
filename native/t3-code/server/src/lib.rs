@@ -44,6 +44,8 @@ mod sessions;
 mod setup;
 mod snapshots;
 mod terminal;
+#[cfg(test)]
+mod test_support;
 mod vault;
 mod worker;
 mod workflow;

@@ -25,6 +25,7 @@ pub(super) struct Props {
     pub summary: Value,
     pub suggestions: Dismissals,
     pub onpick: Callback<(String, String)>,
+    pub onstar: Callback<(String, String, String)>,
     pub error: Callback<String>,
 }
 struct PendingRecall {

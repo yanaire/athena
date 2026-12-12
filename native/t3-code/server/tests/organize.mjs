@@ -43,11 +43,14 @@ export async function test({ session, stop, Effect, launch }) {
       yield* cmd("pin", { orderKey: "a" });
       assert.equal((yield* detail()).thread.snoozedUntil, null);
       yield* cmd("pin.reorder", { orderKey: "b" });
+      const beforeTags = yield* detail();
       yield* cmd("tag.set", { tag: "Review", tagged: true });
       yield* cmd("tag.set", { tag: "Review", tagged: true });
       const updated = yield* detail();
       assert.equal(updated.thread.pinOrderKey, "b");
       assert.deepEqual(updated.thread.tags, ["Review"]);
+      assert.equal(String(updated.thread.updatedAt), String(beforeTags.thread.updatedAt));
+      assert.equal(String(updated.updatedAt), String(beforeTags.updatedAt));
       yield* cmd("settle", { expectedLatestRunId: done.runs[0].id });
       const settled = yield* detail();
       assert.equal(settled.thread.settledOverride, "settled");
