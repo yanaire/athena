@@ -44,6 +44,7 @@ pub(super) struct Chat {
     queued: queue::Reader,
     dictating: bool,
     viewport: NodeRef,
+    _queue_resize: EventListener,
     follow: bool,
     history: bool,
     recall: History,
@@ -71,6 +72,7 @@ pub(super) enum Action {
     Direct(&'static str, Value),
     Reply(Reply),
     Follow,
+    QueueResize,
     History,
     Recall(Direction, HtmlTextAreaElement),
     CancelRecall,
@@ -326,6 +328,12 @@ impl Component for Chat {
             queued: queue::Reader::default(),
             dictating: false,
             viewport: NodeRef::default(),
+            _queue_resize: {
+                let link = ctx.link().clone();
+                EventListener::new(&window(), "resize", move |_| {
+                    link.send_message(Action::QueueResize)
+                })
+            },
             follow: true,
             offset: None,
             history: false,
@@ -660,6 +668,19 @@ impl Component for Chat {
                 }
                 self.pending_recall = None;
             }
+            Action::QueueResize => {
+                // A shorter viewport must not put the previously pinned queue
+                // behind the composer, or pull a reader out of older messages.
+                if self.follow
+                    && self.offset.is_none()
+                    && let Some(viewport) = self.viewport.cast::<HtmlElement>()
+                    && matches!(viewport.query_selector(".queue"), Ok(Some(_)))
+                {
+                    self.queued.keep_visible();
+                    viewport.set_scroll_top(viewport.scroll_height());
+                }
+                return false;
+            }
             Action::Follow => {
                 if let Some(v) = self.viewport.cast::<HtmlElement>() {
                     self.follow = v.scroll_height() - v.scroll_top() - v.client_height() < 60;
@@ -695,7 +716,7 @@ impl Component for Chat {
         true
     }
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
-        self.queued.rendered();
+        self.queued.rendered(self.follow);
         self.stash.rendered();
         self.draft.picker.rendered(&self.stash.field);
         if let Some(v) = self.viewport.cast::<HtmlElement>() {
@@ -738,6 +759,9 @@ impl Component for Chat {
                         let run=record(p,"runs",s(item,"runId"));
                         html!{<thread::Row key={s(item,"id").to_string()} data={item.clone()} speak={operable} status={s(run,"status").to_string()}/>}
                     })}
+                    if !archived && operable && pending.is_none(){
+                        {prompt::queue(ctx,&self.timeline,&self.queued,self.waiting||self.resume_refresh.is_some())}
+                    }
                 </div>
             </div>
             </ContextProvider<asset::Thread>>
@@ -752,7 +776,6 @@ impl Component for Chat {
                             <answer::RequestCard key={s(item,"id").to_owned()} item={item.clone()} thread={props.thread.clone()}
                               waiting={self.waiting} action={link.callback(|v|v)}/>
                         }else{
-                            {prompt::queue(ctx,&self.timeline,&self.queued,self.waiting||self.resume_refresh.is_some())}
                             {self.stash.view(ctx,self.waiting||self.dictating||self.draft.uploading)}
                             {self.draft.picker.view(ctx,&self.draft.selection)}
                             {self.draft.view(ctx,p,prompt::Controls{

@@ -37,8 +37,8 @@ async function exercise({ width, height, write }) {
   };
   const writes = [];
   const events = new EventEmitter();
-  const nextWrite = () => once(events, "settings", { signal: AbortSignal.timeout(10_000) });
-  let push;
+  const next = (name) => once(events, name, { signal: AbortSignal.timeout(10_000) });
+  let push, configStreamId;
   try {
     page.setDefaultTimeout(10_000);
     await page.route("**/*", async (route) => {
@@ -54,22 +54,33 @@ async function exercise({ width, height, write }) {
     });
     await page.routeWebSocket("ws://127.0.0.1:17777/ws?*", (ws) => {
       ws.onMessage((text) => {
-        const { _tag, tag, id: requestId, payload } = JSON.parse(text);
+        const { _tag, tag, id: requestId, requestId: ackId, payload } = JSON.parse(text);
+        if (_tag === "Ack" && ackId === configStreamId) events.emit("config-ack");
         if (_tag !== "Request") return;
         const chunk = (item) => ws.send(JSON.stringify({ _tag: "Chunk", requestId, values: [item] }));
         if (tag === "subscribeServerConfig") {
+          configStreamId = requestId;
           push = () => chunk({ config });
           return push();
         }
         if (tag === "orchestration.subscribeShell")
           return chunk({ snapshot: { projects: [{ id: "p", title: "Fixture" }], threads: [] } });
+        const finish = () => ws.send(JSON.stringify({
+          _tag: "Exit", requestId, exit: { _tag: "Success", value: {} },
+        }));
         if (tag === "server.updateSettings") {
           writes.push(payload.patch);
-          events.emit("settings");
-          Object.assign(settings, payload.patch);
-          push();
+          // Hold the response so the controlled input really renders a pending state.
+          events.emit("settings", async () => {
+            const ack = next("config-ack");
+            Object.assign(settings, payload.patch);
+            push();
+            await ack;
+            finish();
+          });
+          return;
         }
-        ws.send(JSON.stringify({ _tag: "Exit", requestId, exit: { _tag: "Success", value: {} } }));
+        finish();
       });
     });
     await page.goto(origin + "/settings");
@@ -85,7 +96,9 @@ async function exercise({ width, height, write }) {
       assert.match(await dialog.locator("#" + note).innerText(), /Example Lab/);
       await box.dispatchEvent("change");
     }
-    assert.equal(await toggle("다른 환경 연결").isEnabled(), write);
+    const linked = toggle("다른 환경 연결");
+    assert.equal(await linked.isEnabled(), write);
+    assert.equal(await linked.isChecked(), false);
     assert.equal(await mode.isEnabled(), write);
     assert.ok(await mode.locator('option[value="auto-accept-edits"]').evaluate((option) => !option.disabled));
     assert.ok(await mode.locator('option[value="auto"]').evaluate((option) => option.disabled));
@@ -96,9 +109,27 @@ async function exercise({ width, height, write }) {
       path: join(process.env.T3_POLICY_UI_IMAGES, "settings-" + width + ".png"),
     });
     if (write) {
-      await Promise.all([nextWrite(), toggle("다른 환경 연결").check()]);
-      await Promise.all([nextWrite(), mode.selectOption("auto-accept-edits")]);
+      // .check() asserts immediately, before the subscribed settings can commit.
+      // Click once; check both the single requested change and the server-driven UI.
+      const clicks = await linked.evaluateHandle((box) => {
+        const probe = { count: 0 };
+        box.addEventListener("click", () => { probe.count += 1; });
+        return probe;
+      });
+      const [[commitLinked]] = await Promise.all([next("settings"), linked.click()]);
+      assert.deepEqual(writes, [{ linkedEnvironmentsEnabled: true }]);
+      const linkedState = (state) => dialog.getByRole("checkbox", { name: "다른 환경 연결", ...state });
+      await linkedState({ disabled: true }).waitFor();
+      await commitLinked();
+      await linkedState({ disabled: false, checked: true }).waitFor();
+      assert.ok(await linked.isChecked());
+      assert.deepEqual(await clicks.jsonValue(), { count: 1 });
+      await clicks.dispose();
+      const [[commitMode]] = await Promise.all([next("settings"), mode.selectOption("auto-accept-edits")]);
       assert.deepEqual(writes, [{ linkedEnvironmentsEnabled: true }, { defaultRuntimeMode: "auto-accept-edits" }]);
+      await commitMode();
+      await linkedState({ disabled: false, checked: true }).waitFor();
+      assert.equal(await mode.inputValue(), "auto-accept-edits");
     } else {
       assert.deepEqual(writes, []);
     }

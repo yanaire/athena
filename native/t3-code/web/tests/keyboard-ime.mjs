@@ -56,7 +56,7 @@ const writes = [];
 const saves = [];
 const grants = [];
 const proposals = [];
-const queue = { runs: [], messages: [], runtimeRequests: [], method: "browser-session-cookie" };
+const queue = { runs: [], messages: [], turnItems: [], runtimeRequests: [], method: "browser-session-cookie" };
 
 // Keyboard layouts vary. In particular, macOS/WebKit may clear isComposing
 // before the confirming Enter but still mark it as an IME key (229).
@@ -167,6 +167,7 @@ try {
           projection: { thread: t, visibleTurnItems: t === thread ? visible : [],
           messages: t === thread ? queue.messages : [],
           runtimeRequests: t === thread ? queue.runtimeRequests : [],
+          turnItems: t === thread ? queue.turnItems : [],
           runs: [{ id: t.latestRunId, status: t.status, completedAt: t.status === "completed" ? "2026-01-01T00:00:00Z" : null },
             ...(t === thread ? queue.runs : [])] } });
         streams.detail = () => publish(detail());

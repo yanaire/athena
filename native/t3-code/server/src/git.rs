@@ -17,6 +17,8 @@ mod actions;
 mod checkpoints;
 pub(crate) mod identity;
 mod review;
+#[cfg(test)]
+mod status_tests;
 
 pub(crate) struct Repo<'a> {
     pub cwd: &'a Path,
@@ -294,6 +296,27 @@ impl<'a> Repo<'a> {
                     })
                     .unwrap_or_default();
                 counts.entry(path.to_owned()).or_insert((additions, 0));
+            }
+            // HEAD-to-worktree totals omit staged edits that an unstaged
+            // change exactly cancels. Keep those paths visible without
+            // double-counting the staged part of ordinary mixed edits.
+            if has_head {
+                for path in repo
+                    .run(&[
+                        "diff-index",
+                        "--cached",
+                        "--no-ext-diff",
+                        "--no-textconv",
+                        "--no-renames",
+                        "--name-only",
+                        "-z",
+                        "HEAD",
+                        "--",
+                    ])?
+                    .split_terminator('\0')
+                {
+                    counts.entry(path.to_owned()).or_insert((0, 0));
+                }
             }
             let (mut added, mut removed) = (0u64, 0u64);
             let mut files = Vec::new();

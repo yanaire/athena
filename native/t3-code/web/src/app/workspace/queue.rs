@@ -11,7 +11,12 @@ pub(super) struct Reader {
     selected: Option<Selection>,
     region: NodeRef,
     editor: NodeRef,
-    reveal: bool,
+    reveal: Option<Reveal>,
+}
+
+enum Reveal {
+    Requested,
+    Loaded,
 }
 
 struct Selection {
@@ -60,29 +65,39 @@ fn can_save(preview: &Preview, text: &str) -> bool {
 impl Reader {
     pub fn clear(&mut self) {
         self.selected = None;
-        self.reveal = false;
+        self.reveal = None;
     }
 
-    // Keep a newly expanded row visible inside the queue. A late response
-    // must not steal focus back from the owner's main composer.
-    pub fn rendered(&mut self) {
-        if !std::mem::take(&mut self.reveal) {
-            return;
+    pub fn rendered(&mut self, following: bool) {
+        match self.reveal.take() {
+            None => return,
+            // A delayed lookup may resize its inner row. It must never focus
+            // the outer timeline after the owner has scrolled or clicked away.
+            Some(Reveal::Loaded) => {
+                if following {
+                    self.keep_visible();
+                }
+                return;
+            }
+            Some(Reveal::Requested) => {}
         }
         let Some(region) = self.region.cast::<web_sys::HtmlElement>() else {
             return;
         };
-        if document()
-            .active_element()
-            .is_none_or(|el| el.tag_name() == "BODY" || region.contains(Some(&el)))
-        {
-            if let Some(field) = self.editor.cast::<HtmlTextAreaElement>() {
-                let _ = field.focus();
-            } else {
-                let _ = region.focus();
-            }
+        // A keyboard-opened row replaces its own lookup button. Keep Tab
+        // inside the new panel instead of landing on the run's Start action.
+        if let Some(field) = self.editor.cast::<HtmlTextAreaElement>() {
+            let _ = field.focus();
+        } else {
+            let _ = region.focus();
         }
-        if let Some(parent) = region.parent_element() {
+        self.keep_visible();
+    }
+
+    pub fn keep_visible(&self) {
+        if let Some(region) = self.region.cast::<web_sys::HtmlElement>()
+            && let Some(parent) = region.parent_element()
+        {
             let box_rect = parent.get_bounding_client_rect();
             let row = region.get_bounding_client_rect();
             let delta = (row.top() - box_rect.top() - 3.)
@@ -119,7 +134,7 @@ impl Reader {
                 {
                     return None;
                 }
-                self.reveal = true;
+                self.reveal = Some(Reveal::Requested);
                 self.generation = self.generation.wrapping_add(1);
                 let number = self.generation;
                 let (abort, registration) = AbortHandle::new_pair();
@@ -147,7 +162,7 @@ impl Reader {
                     && let Some(selection) = self.selected.as_mut()
                     && matches!(selection.stage, Stage::Loading)
                 {
-                    self.reveal = true;
+                    self.reveal.get_or_insert(Reveal::Loaded);
                     selection.stage = preview.map_or(Stage::Failed, |v| Stage::Ready(v, None));
                 }
             }
@@ -159,7 +174,7 @@ impl Reader {
                 };
                 match action {
                     Command::Edit if draft.is_none() => {
-                        self.reveal = true;
+                        self.reveal = Some(Reveal::Requested);
                         *draft = Some(preview.text.clone());
                     }
                     Command::Change(text) if draft.is_some() => *draft = Some(text),

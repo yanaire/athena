@@ -40,6 +40,8 @@ export async function testQueueResume({
   await page.reload();
   await ready();
   await current().waitFor();
+  assert.equal(await page.locator(".timeline .column > .queue:last-child").count(), 1);
+  assert.equal(await page.locator(".compose-wrap .queue").count(), 0);
   for (const loc of [box, page.locator(".compose.owner .bar.options")])
     assert.ok(await loc.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   const rect = await control.boundingBox();
@@ -117,6 +119,17 @@ export async function testQueueResume({
   queue.runtimeRequests = [{ id: "not-yet-loaded", status: "pending" }];
   await streams.detail();
   assert.equal(await control.count(), 0);
+  // The card appears once the corresponding turn item arrives; a bare
+  // pending ID is already enough to hide Resume, never to infer approval.
+  queue.turnItems = [{ id: "not-yet-loaded", type: "approval_request",
+    title: "Fixture approval", prompt: "Only this prompt",
+    options: [{ decision: "accept" }, { decision: "decline" }] }];
+  await streams.detail();
+  await page.getByRole("button", { name: "한 번 허용", exact: true }).waitFor();
+  assert.equal(await box.count(), 0);
+  assert.equal(await control.count(), 0);
+  assert.equal(releases(), 2);
+  queue.turnItems = [];
   queue.runtimeRequests = [];
   thread.status = "running";
   await streams.detail();
@@ -125,6 +138,7 @@ export async function testQueueResume({
   thread.archivedAt = "2026-01-01T00:00:00Z";
   await streams.detail();
   assert.equal(await control.count(), 0);
+  assert.equal(await box.count(), 0);
   delete thread.archivedAt;
   await streams.detail();
   await ready();
@@ -141,6 +155,7 @@ export async function testQueueResume({
   permissions.splice(0, permissions.length, "orchestration:read");
   await page.reload();
   await page.locator(".message.user").first().waitFor();
+  assert.equal(await box.count(), 0);
   assert.equal(await box.getByRole("button").count(), 0);
   assert.equal(await control.count(), 0);
   assert.equal(releases(), 3);
