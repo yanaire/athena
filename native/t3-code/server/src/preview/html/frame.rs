@@ -59,17 +59,21 @@ const HEIGHT_SCRIPT: &str = r#"<script>(() => {
   }
   addEventListener('error',e=>parent.postMessage({t3Log:{level:'error',text:String(e.message).slice(0,500)}},'*'));
   addEventListener('unhandledrejection',e=>parent.postMessage({t3Log:{level:'error',text:String(e.reason).slice(0,500)}},'*'));
-  let previous = -1;
-  const measure = () => {
+  const measure = ({t3MeasureId,t3Width}) => {
     const body=document.body;
-    if (!body) return;
+    // Ignore the frame before layout, and wait for resize to reach the
+    // child renderer rather than measuring the previous viewport.
+    if (!body || document.readyState==='loading' || innerWidth!==t3Width ||
+        document.documentElement.getBoundingClientRect().width<=0) return;
     const r=body.getBoundingClientRect();
     const height=Math.ceil(Math.max(r.bottom,r.top+body.scrollHeight)+8);
-    if (height!==previous) parent.postMessage({t3Height:previous=height},"*");
+    parent.postMessage({t3Height:height,t3MeasureId},"*");
   };
-  addEventListener('DOMContentLoaded',()=>{new ResizeObserver(measure).observe(document.body);measure()});
-  addEventListener('load',measure);
-  addEventListener('resize',measure);
+  addEventListener('message',e=>{
+    if(e.source===parent && Number.isSafeInteger(e.data?.t3MeasureId)) {
+      requestAnimationFrame(()=>measure(e.data));
+    }
+  });
 })();</script>"#;
 pub(super) fn document(source: &str, theme: &Value) -> String {
     let css = variables(theme);
@@ -135,7 +139,7 @@ pub(super) async fn load(page: &Page, markup: &str, world: Option<u64>) -> Resul
         frame.sandbox='allow-scripts';
         frame.style='display:block;width:100%;height:100vh;border:0';
         document.body.style='margin:0;overflow:hidden';
-        window.t3Height=0;
+        window.t3Measurement=null;
         window.t3Console=[];
         window.t3Post=data=>frame.contentWindow.postMessage(data,'*');
         addEventListener('message',event=>{{
@@ -145,7 +149,10 @@ pub(super) async fn load(page: &Page, markup: &str, world: Option<u64>) -> Resul
                 window.t3Console.push({{level:log.level.slice(0,10),text:log.text.slice(0,500)}});
             }}
             const h=event.data.t3Height;
-            if(Number.isFinite(h)&&h>0)window.t3Height=Math.min(20000,Math.ceil(h));
+            const sample=window.t3Measurement;
+            if(sample&&sample.id===event.data.t3MeasureId&&Number.isFinite(h)&&h>0){{
+                sample.height=Math.min(20000,Math.ceil(h));
+            }}
             if({bridge}&&event.data.jsonrpc==='2.0'&&typeof event.data.method==='string'){{
                 const msg=JSON.stringify(event.data);
                 if(msg.length<=131072)window.t3Bridge(msg);
@@ -172,8 +179,22 @@ pub(super) async fn load(page: &Page, markup: &str, world: Option<u64>) -> Resul
     }
     Ok(())
 }
-async fn height(page: &Page) -> Result<u64> {
-    let height=page.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(window.t3Height))))",true).await?;
+async fn height(page: &Page, width: u64) -> Result<u64> {
+    // Ask for a fresh sample after each resize, rather than accepting a
+    // ResizeObserver sample from the previous viewport or initial empty layout.
+    let expression = r#"new Promise(resolve => {
+              const sample={id:(window.t3Measurement?.id ?? 0)+1,height:0};
+              window.t3Measurement=sample;
+              const deadline=performance.now()+1800;
+              const tick=()=>{
+                if(sample.height || performance.now()>=deadline) return resolve(sample.height);
+                window.t3Post({t3MeasureId:sample.id,t3Width:WIDTH});
+                setTimeout(tick,30);
+              };
+              tick();
+            })"#
+    .replace("WIDTH", &width.to_string());
+    let height = page.evaluate(&expression, true).await?;
     Ok(height
         .as_u64()
         .filter(|h| *h > 0)
@@ -188,17 +209,17 @@ pub(super) async fn heights(source: &str, theme: &Value) -> Result<Value> {
         if w != 320 {
             page.size(w, 240, 1.).await?;
         }
-        samples.push((w, height(&page).await?.clamp(80, 2000)));
+        samples.push((w, height(&page, w).await?.clamp(80, 2000)));
     }
     Ok(json!(samples))
 }
 pub(super) async fn preview(source: &str, theme: &Value, width: u64) -> Result<Value> {
     let page = page(width, 360, theme).await?;
     load(&page, &document(source, theme), None).await?;
-    let content = height(&page).await?;
+    let content = height(&page, width).await?;
     let captured = content.clamp(1, 4000);
     page.size(width, captured, 1.).await?;
-    let _ = height(&page).await?;
+    let _ = height(&page, width).await?;
     let data = page.capture("png", json!({})).await?;
     let logs = page.evaluate("({entries:window.t3Console})", false).await?;
     let messages = rows(&logs, "entries")
@@ -243,6 +264,31 @@ mod tests {
             (154..350).contains(&height),
             "Unexpected preview height: {height}"
         );
+        Ok(())
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn responsive_layout_uses_the_requested_viewport_and_keeps_short_pages() -> Result<()> {
+        if executable().is_none() {
+            return Ok(());
+        }
+        let source = "<style>article{height:220px}@media (max-width:450px){article{height:420px}}</style><article></article>";
+        let theme = json!({"appearance":"light"});
+        let values = heights(source, &theme).await?;
+        let rows = values
+            .as_array()
+            .context("Expected responsive measurements")?;
+        assert_eq!(rows.len(), 9);
+        for row in rows {
+            let width = row[0].as_u64().unwrap();
+            let actual = row[1].as_u64().unwrap();
+            let expected = if width <= 450 { 436 } else { 236 };
+            assert_eq!(
+                actual, expected,
+                "Measured wrong content height at {width}px"
+            );
+        }
+        let blank = preview("", &theme, 410).await?;
+        assert_eq!(blank["contentHeight"], 16);
         Ok(())
     }
 }
