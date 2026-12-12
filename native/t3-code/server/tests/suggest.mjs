@@ -27,7 +27,7 @@ export async function test({ session, launch, dispatch, Effect, env, stop }) {
       assert.equal(suggested.text, "다음 단계도 진행해 줘");
       assert.equal(sample(), init + 1);
       yield* send(tid, { ...dispatch("held"), dispatchMode: { type: "defer_start" } });
-      const queued = yield* wait(tid, (v) => v.runs[2]?.status === "queued");
+      const queued = yield* wait(tid, (v) => v.runs[2]?.queueHeld === true);
       assert.equal(yield* check(tid), null);
       yield* send(tid, { type: "queued-run.cancel", runId: queued.runs[2].id });
       const cancelled = yield* wait(tid, (v) => v.runs[2]?.status === "cancelled");
