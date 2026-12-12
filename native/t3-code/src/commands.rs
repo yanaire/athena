@@ -9,7 +9,7 @@ use egui::{Context, Key, Modifiers, RichText, Ui};
 use serde_json::{Value, json};
 
 mod keyboard;
-pub(crate) use keyboard::{composer_id, take_send, take_suggestion};
+pub(crate) use keyboard::{composer_id, insert_suggestion, take_send, take_suggestion};
 
 const COMMANDS: &[(&str, &str)] = &[
     ("chat.new", "새 대화"),
@@ -211,6 +211,8 @@ impl App {
         }
         if self.commands.palette || self.commands.models {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                // Closing the picker must not also dismiss the composer hint.
+                ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
                 self.commands.palette = false;
                 self.commands.models = false;
             }

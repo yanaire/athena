@@ -1,6 +1,6 @@
 //! Native editor key handling, run before the command palette or TextEdit handles keys.
 use super::Commands;
-use crate::settings::SendShortcut;
+use crate::{settings::SendShortcut, suggestion::Decision};
 use egui::{Context, Event, Id, ImeEvent, Key, Modifiers};
 
 pub(crate) fn composer_id(thread: &str) -> Id {
@@ -86,7 +86,7 @@ fn take_press(ctx: &Context, id: Id, key: Key, accepts: impl Fn(Modifiers) -> bo
         }
         (pressed, i.events.len() != before)
     });
-    if consumed && key == Key::Tab {
+    if consumed && matches!(key, Key::Tab | Key::ArrowRight) {
         ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
     }
     pressed
@@ -99,8 +99,62 @@ pub(crate) fn take_send(ctx: &Context, id: Id, mode: SendShortcut, draft: &str) 
     })
 }
 
-pub(crate) fn take_suggestion(ctx: &Context, id: Id) -> bool {
-    take_press(ctx, id, Key::Tab, |m| m == Modifiers::NONE)
+pub(crate) fn insert_suggestion(ctx: &Context, id: Id, draft: &mut String, text: String) {
+    if !draft.is_empty() {
+        return;
+    }
+    *draft = text;
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    let end = egui::text::CCursor::new(draft.chars().count());
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::one(end)));
+    egui::TextEdit::store_state(ctx, id, state);
+}
+
+pub(crate) fn take_suggestion(ctx: &Context, id: Id) -> Option<Decision> {
+    // TextEdit has not applied this frame's paste/typing yet. Never prepend
+    // a prediction to it or let an Enter from the same frame submit it.
+    if ctx.input(|i| {
+        !i.focused
+            || i.events.iter().any(|event| match event {
+                Event::Text(s) | Event::Paste(s) => !s.is_empty(),
+                Event::Key {
+                    key: Key::Enter,
+                    pressed: true,
+                    ..
+                } => true,
+                _ => false,
+            })
+    }) {
+        return None;
+    }
+    // egui clears focus at the start of an Escape frame. Recover only the
+    // composer that had it, and only when no other editor took focus.
+    if ctx.memory(|m| m.focused().is_none() && m.had_focus_last_frame(id))
+        && ctx.input(|i| {
+            i.events.iter().any(|event| match event {
+                Event::Key {
+                    key: Key::Escape,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } => *modifiers == Modifiers::NONE,
+                _ => false,
+            })
+        })
+    {
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+    let plain = |m| m == Modifiers::NONE;
+    if take_press(ctx, id, Key::Escape, plain) {
+        Some(Decision::Dismiss)
+    } else if take_press(ctx, id, Key::Tab, plain) || take_press(ctx, id, Key::ArrowRight, plain) {
+        Some(Decision::Accept)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -123,6 +177,7 @@ mod tests {
         ctx: Context,
         commands: Commands,
         text: String,
+        dismissed: bool,
     }
 
     impl Editor {
@@ -138,8 +193,17 @@ mod tests {
                 |ctx| {
                     self.commands.begin_keyboard_frame(ctx, "thread");
                     CentralPanel::default().show(ctx, |ui| {
+                        if self.text.is_empty() && !self.dismissed {
+                            match take_suggestion(ctx, id) {
+                                Some(Decision::Accept) => {
+                                    actions.1 = true;
+                                    insert_suggestion(ctx, id, &mut self.text, "추천 🙂".into());
+                                }
+                                Some(Decision::Dismiss) => self.dismissed = true,
+                                None => {}
+                            }
+                        }
                         actions.0 |= take_send(ctx, id, mode, &self.text);
-                        actions.1 |= take_suggestion(ctx, id);
                         let field = ui.add(TextEdit::multiline(&mut self.text).id(id));
                         if ctx.cumulative_frame_nr() == 0 {
                             field.request_focus();
@@ -257,23 +321,94 @@ mod tests {
     }
 
     #[test]
-    fn editor_ignores_foreign_focus_and_accepts_only_unmodified_tab() {
+    fn suggestion_keys_keep_focus_without_submitting_or_reacting_to_repeats() {
+        let mode = SendShortcut::Enter;
+        for action in [Key::Tab, Key::ArrowRight, Key::Escape] {
+            let mut editor = Editor::default();
+            let press = || vec![key(action, Modifiers::NONE, true)];
+            editor.frame(vec![], mode);
+            assert_eq!(editor.frame(press(), mode), (false, action != Key::Escape));
+            assert_eq!(editor.dismissed, action == Key::Escape);
+            assert!(editor.ctx.memory(|m| m.has_focus(composer_id("thread"))));
+            if action != Key::Escape {
+                assert_eq!(editor.text, "추천 🙂");
+                editor.text.clear();
+            }
+            assert_eq!(editor.frame(press(), mode), (false, false));
+            assert!(editor.text.is_empty());
+        }
+    }
+
+    #[test]
+    fn accepted_text_stays_editable_at_end_and_clearing_reoffers_it() {
         let mut editor = Editor::default();
         let mode = SendShortcut::Enter;
-        assert_eq!(
-            editor.frame(vec![key(Key::Enter, Modifiers::COMMAND, true)], mode),
-            (false, false)
-        );
-        assert_eq!(
-            editor.frame(vec![key(Key::Tab, Modifiers::SHIFT, true)], mode),
-            (false, false)
-        );
-        let mut editor = Editor::default();
+        let press = |k, modifiers| vec![key(k, modifiers, true), key(k, modifiers, false)];
         editor.frame(vec![], mode);
         assert_eq!(
-            editor.frame(vec![key(Key::Tab, Modifiers::NONE, true)], mode),
+            editor.frame(press(Key::ArrowRight, Modifiers::NONE), mode),
             (false, true)
         );
-        assert!(editor.ctx.memory(|m| m.has_focus(composer_id("thread"))));
+        assert_eq!(
+            editor.frame(vec![Event::Text("!".into())], mode),
+            (false, false)
+        );
+        assert_eq!(editor.text, "추천 🙂!");
+        editor.frame(press(Key::A, Modifiers::COMMAND), mode);
+        editor.frame(press(Key::Backspace, Modifiers::NONE), mode);
+        assert!(editor.text.is_empty());
+        assert_eq!(
+            editor.frame(press(Key::Tab, Modifiers::NONE), mode),
+            (false, true)
+        );
+        assert_eq!(editor.text, "추천 🙂");
+    }
+
+    #[test]
+    fn suggestions_never_override_focus_modifiers_ime_or_pending_typing() {
+        let mode = SendShortcut::Enter;
+        let mut unfocused = Editor::default();
+        assert_eq!(
+            unfocused.frame(vec![key(Key::Enter, Modifiers::COMMAND, true)], mode),
+            (false, false)
+        );
+        for action in [Key::Tab, Key::ArrowRight, Key::Escape] {
+            let press = || key(action, Modifiers::NONE, true);
+            let mut unfocused = Editor::default();
+            assert_eq!(unfocused.frame(vec![press()], mode), (false, false));
+            assert!(!unfocused.dismissed);
+            for modifier in [
+                Modifiers::SHIFT,
+                Modifiers::CTRL,
+                Modifiers::ALT,
+                Modifiers::MAC_CMD,
+            ] {
+                let mut editor = Editor::default();
+                editor.frame(vec![], mode);
+                assert_eq!(
+                    editor.frame(vec![key(action, modifier, true)], mode),
+                    (false, false)
+                );
+                assert!(!editor.dismissed);
+            }
+            for edit in [
+                Event::Paste("입력".into()),
+                Event::Text("입력".into()),
+                Event::Ime(ImeEvent::Commit("입력".into())),
+            ] {
+                let mut editor = Editor::default();
+                editor.frame(vec![], mode);
+                assert_eq!(editor.frame(vec![edit, press()], mode), (false, false));
+                assert!(!editor.dismissed);
+            }
+            let mut editor = Editor {
+                text: "직접 입력".into(),
+                ..Default::default()
+            };
+            editor.frame(vec![], mode);
+            assert_eq!(editor.frame(vec![press()], mode), (false, false));
+            assert_eq!(editor.text, "직접 입력");
+            assert!(!editor.dismissed);
+        }
     }
 }

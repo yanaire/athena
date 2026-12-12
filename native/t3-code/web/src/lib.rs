@@ -7,6 +7,8 @@ pub mod awareness;
 pub mod managed_ui;
 #[path = "../../common/send_shortcut.rs"]
 pub mod shortcut;
+#[path = "../../common/prompt_suggestion.rs"]
+pub mod suggestion;
 
 #[cfg(target_arch = "wasm32")]
 mod app;

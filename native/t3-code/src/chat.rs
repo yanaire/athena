@@ -1,8 +1,9 @@
 use crate::{
     app::{App, id, rows, s},
-    commands::{composer_id, take_send, take_suggestion},
+    commands::{composer_id, insert_suggestion, take_send, take_suggestion},
     jobs::Job,
     panels::Panel,
+    suggestion::Decision,
     theme::*,
 };
 use egui::{Align, Frame, Layout, Margin, RichText, Stroke, Ui, vec2};
@@ -504,6 +505,64 @@ impl App {
             && !self.voice.busy()
     }
 
+    fn prompt_suggestion(&mut self, ui: &mut Ui, input_id: egui::Id) {
+        if self.config["settings"]["promptSuggestionsEnabled"] != true
+            || !self.draft.text.is_empty()
+            || !self.draft.attachments.is_empty()
+            || self.sending.is_some()
+            || self.jobs.busy(Job::Attachment)
+            || self.voice.busy()
+            || self.commands.palette
+            || self.commands.models
+            || self.settings.visible
+            || self.rename.is_some()
+            || self.stash_open
+            || egui::Popup::is_any_open(ui.ctx())
+        {
+            return;
+        }
+        let Some(summary) = rows(&self.shell, "threads")
+            .iter()
+            .find(|t| t["id"] == self.thread)
+        else {
+            return;
+        };
+        let Some(run) = self
+            .suggestions
+            .offered_run(&self.thread, summary, &self.detail)
+        else {
+            return;
+        };
+        let Some(text) = self.jobs.workspace.prompt_suggestion(&self.thread, run) else {
+            return;
+        };
+        let mut decision = take_suggestion(ui.ctx(), input_id);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .selectable_label(false, RichText::new(&text).color(accent()))
+                .on_hover_text("Tab 또는 →로 입력하기")
+                .clicked()
+            {
+                decision = Some(Decision::Accept);
+            }
+            chip(ui, "Tab · →", muted());
+            if button(ui, Icon::Close, "", false)
+                .on_hover_text("이 추천 닫기 · Esc")
+                .clicked()
+            {
+                decision = Some(Decision::Dismiss);
+            }
+        });
+        match decision {
+            Some(Decision::Accept) => {
+                insert_suggestion(ui.ctx(), input_id, &mut self.draft.text, text);
+                self.focus = true;
+            }
+            Some(Decision::Dismiss) => self.suggestions.dismiss(&self.thread, run),
+            None => {}
+        }
+    }
+
     fn composer(&mut self, ui: &mut Ui) {
         let input_id = composer_id(&self.thread);
         let running = rows(&self.detail, "runs")
@@ -531,20 +590,7 @@ impl App {
                     self.load(Job::Mutate,"attachments.delete",json!({"attachmentId":a["id"]}));
                 }
             }
-            if !running&&self.draft.text.is_empty()&&self.draft.attachments.is_empty()&&self.config["settings"]["promptSuggestionsEnabled"]==true&&
-                let Some(run)=rows(&self.detail,"runs").last().filter(|r|r["status"]=="completed").map(|r|s(r,"id"))&&
-                self.ignored_suggestion.as_deref()!=Some(run)&&let Some(text)=self.jobs.workspace.prompt_suggestion(&self.thread,run){
-                ui.horizontal_wrapped(|ui|{
-                    let accept=take_suggestion(ui.ctx(),input_id);
-                    if ui.selectable_label(false,RichText::new(&text).color(accent())).on_hover_text("Tab으로 입력하기").clicked()||accept{
-                        self.draft.text=text;
-                        self.ignored_suggestion=Some(run.into());
-                        self.focus=true;
-                    }
-                    chip(ui,"Tab",muted());
-                    if button(ui,Icon::Close,"",false).on_hover_text("이 추천 닫기").clicked(){self.ignored_suggestion=Some(run.into());}
-                });
-            }
+            if !running {self.prompt_suggestion(ui,input_id);}
             let shortcut=take_send(ui.ctx(),input_id,self.settings.prefs.send_shortcut,&self.draft.text);
             let mut output=egui::ScrollArea::vertical().max_height(137.).id_salt("draft").show(ui,|ui|{
                 egui::TextEdit::multiline(&mut self.draft.text).id(input_id).desired_rows(3)

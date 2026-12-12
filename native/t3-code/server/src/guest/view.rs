@@ -69,6 +69,8 @@ fn model(host: &Host, t: &Value) -> Value {
     }
     label
 }
+const BUFFERED_FRAMES: usize = 4;
+
 struct Feed {
     host: Shared,
     guest: Guest,
@@ -128,6 +130,78 @@ impl Feed {
         }
         Ok(frames)
     }
+    // A failed read, disabled sharing, or interrupted tunnel ends the HTTP
+    // response quietly so the client can try again. Only a confirmed loss of
+    // this link (including archive/delete, which clear guestShare) or expiry
+    // ends the guest session. Never send this sentinel on command streams.
+    fn ended(&self) -> bool {
+        if self.command.is_some()
+            || self.stop.is_cancelled()
+            || self.host.shutdown.is_cancelled()
+            || self.host.connect.hostname().as_ref() != Some(&self.guest.hostname)
+        {
+            return false;
+        }
+        self.host.database.read(|db| {
+            if !enabled(db)? {
+                return Ok(false);
+            }
+            // Unlike the normal window query this also sees a soft-deleted
+            // thread. Do not fetch any message bodies after revocation.
+            let (share, expiry): (Option<String>, Option<String>) = db.query_row(
+                "SELECT summary->>'$.guestShare.id', summary->>'$.guestShare.expiresAt' FROM threads WHERE id=?",
+                [&self.guest.thread],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            Ok(share.as_ref() != Some(&self.guest.share)
+                || expiry.as_deref().is_some_and(|v| OffsetDateTime::parse(v, &Rfc3339)
+                    .is_ok_and(|until| until <= OffsetDateTime::now_utc())))
+        }).unwrap_or(false)
+    }
+
+    // A stalled consumer must not delay revocation or host shutdown. Keep
+    // the normal send deadline and recheck access before resuming a write.
+    async fn send(&self, tx: &mpsc::Sender<Event>, frame: Event) -> bool {
+        if self.stop.is_cancelled() || self.host.shutdown.is_cancelled() {
+            return false;
+        }
+        let frame = match tx.try_send(frame) {
+            Ok(()) => return true,
+            Err(mpsc::error::TrySendError::Closed(_)) => return false,
+            Err(mpsc::error::TrySendError::Full(frame)) => frame,
+        };
+        let mut changes = self.host.database.changes.subscribe();
+        let mut settings = self.host.database.config_changes.subscribe();
+        let mut facts = self.host.connect.facts();
+        let remaining = (self.until - OffsetDateTime::now_utc())
+            .as_seconds_f64()
+            .clamp(0., 10.);
+        let deadline = tokio::time::sleep(StdDuration::from_secs_f64(remaining));
+        tokio::pin!(deadline);
+        loop {
+            if self.guest.read(&self.host).is_err() {
+                return false;
+            }
+            tokio::select! {
+                biased;
+                _ = self.stop.cancelled() => return false,
+                _ = self.host.shutdown.cancelled() => return false,
+                _ = &mut deadline => return false,
+                permit = tx.reserve() => {
+                    let Ok(permit) = permit else { return false; };
+                    if self.guest.read(&self.host).is_err() {
+                        return false;
+                    }
+                    permit.send(frame);
+                    return true;
+                }
+                _ = changes.changed() => {},
+                _ = settings.changed() => {},
+                _ = facts.changed() => {},
+            }
+        }
+    }
+
     async fn run(
         mut self,
         tx: mpsc::Sender<Event>,
@@ -136,8 +210,18 @@ impl Feed {
     ) {
         let mut settings = self.host.database.config_changes.subscribe();
         let mut facts = self.host.connect.facts();
+        // Reserve exactly one non-data slot before the first snapshot: the
+        // producer can finish even if all four data slots are occupied.
+        let Ok(terminal) = tx.try_reserve() else {
+            return;
+        };
+        if self.host.connect.hostname().as_ref() != Some(&self.guest.hostname)
+            || !self.host.database.read(enabled).unwrap_or(false)
+        {
+            return;
+        }
         let mut opening = Some(initial);
-        loop {
+        'feed: loop {
             let frames = if let Some(data) = opening.take() {
                 data
             } else {
@@ -162,19 +246,16 @@ impl Feed {
                 let Ok(data) = Event::default().json_data(item) else {
                     return;
                 };
-                if !matches!(
-                    tokio::time::timeout(StdDuration::from_secs(10), tx.send(data)).await,
-                    Ok(Ok(()))
-                ) {
-                    return;
+                if !self.send(&tx, data).await {
+                    break 'feed;
                 }
             }
             if self.command.is_some() && self.last_view["running"] == false {
                 return;
             }
         }
-        if self.command.is_none() {
-            let _ = tx.try_send(Event::default().data(r#"{"type":"ended"}"#));
+        if self.ended() {
+            terminal.send(Event::default().data(r#"{"type":"ended"}"#));
         }
     }
 }
@@ -202,7 +283,7 @@ pub(super) fn stream(
         label: Value::Null,
     };
     let initial = feed.frames()?;
-    let (tx, rx) = mpsc::channel(4);
+    let (tx, rx) = mpsc::channel(BUFFERED_FRAMES + 1);
     tokio::spawn(feed.run(tx, changes, initial));
     let output = futures_util::stream::unfold(rx, |mut rx| async move {
         let frame = rx.recv().await?;

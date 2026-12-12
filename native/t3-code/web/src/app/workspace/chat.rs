@@ -1,6 +1,18 @@
 use super::*;
+use crate::suggestion::{Decision, Suggestions};
 use prompt::{Draft, Edit};
+use std::{cell::RefCell, rc::Rc};
 use web_sys::HtmlElement;
+
+// The Home owns this for one connected workspace; a keyed Chat remount on
+// thread navigation must not resurrect a suggestion dismissed with Escape.
+pub(super) type Dismissals = Rc<RefCell<Suggestions>>;
+
+#[derive(Clone, PartialEq)]
+pub(super) struct Hint {
+    run: String,
+    pub text: String,
+}
 
 #[derive(Properties, Clone, PartialEq)]
 pub(super) struct Props {
@@ -9,6 +21,8 @@ pub(super) struct Props {
     pub thread: String,
     pub project: Value,
     pub config: Value,
+    pub summary: Value,
+    pub suggestions: Dismissals,
     pub onpick: Callback<(String, String)>,
     pub error: Callback<String>,
 }
@@ -26,7 +40,7 @@ pub(super) struct Chat {
     show_guest: bool,
     invite: Option<(String, String)>,
     suggestion: Option<Subscription>,
-    hint: String,
+    hint: Option<Hint>,
 }
 pub(super) enum Action {
     Event(Reply),
@@ -46,8 +60,45 @@ pub(super) enum Action {
     CreateInvite,
     Invite(Reply),
     Suggestion(Reply),
+    ChooseHint(Hint, Decision),
 }
 impl Chat {
+    fn sync_suggestions(&mut self, ctx: &Context<Self>) {
+        let p = ctx.props();
+        if p.config["settings"]["promptSuggestionsEnabled"] != true
+            || !p.session.operate()
+            || p.thread.is_empty()
+            || !p.summary["latestRunId"].is_string()
+        {
+            self.suggestion = None;
+            self.hint = None;
+        } else if self.suggestion.is_none() {
+            self.suggestion = p.session.bus.subscribe(
+                "orchestration.subscribePromptSuggestion",
+                json!({"threadId":p.thread}),
+                ctx.link().callback(Action::Suggestion),
+            );
+        }
+    }
+
+    fn offered_hint(&self, p: &Props) -> Option<&Hint> {
+        let hint = self.hint.as_ref()?;
+        let projection = &self.timeline.current;
+        if self.waiting
+            || self.dictating
+            || !self.draft.can_suggest(projection)
+            || answer::pending(projection).is_some()
+            || self.suggestion.is_none()
+        {
+            return None;
+        }
+        let run = p
+            .suggestions
+            .borrow()
+            .offered_run(&p.thread, &p.summary, projection)?;
+        (hint.run == run).then_some(hint)
+    }
+
     fn act(&mut self, ctx: &Context<Self>, input: Value) {
         let props = ctx.props();
         if !props.session.operate() || props.thread.is_empty() || self.waiting {
@@ -166,8 +217,12 @@ impl Component for Chat {
             show_guest: false,
             invite: None,
             suggestion: None,
-            hint: String::new(),
+            hint: None,
         }
+    }
+    fn changed(&mut self, ctx: &Context<Self>, _: &Props) -> bool {
+        self.sync_suggestions(ctx);
+        true
     }
     fn update(&mut self, ctx: &Context<Self>, msg: Action) -> bool {
         let props = ctx.props();
@@ -193,18 +248,34 @@ impl Component for Chat {
                 }
                 self.draft.plan = thread["interactionMode"] == "plan";
                 self.timeline.snapshot(&snapshot);
-                if props.config["settings"]["promptSuggestionsEnabled"] == true
-                    && self.suggestion.is_none()
-                {
-                    self.suggestion = props.session.bus.subscribe(
-                        "orchestration.subscribePromptSuggestion",
-                        json!({"threadId":props.thread}),
-                        link.callback(Action::Suggestion),
-                    );
+                self.sync_suggestions(ctx);
+            }
+            Action::Suggestion(reply) => {
+                self.hint = reply.ok().and_then(|v| {
+                    let run = s(&v, "runId");
+                    let text = s(&v, "text");
+                    (!run.is_empty() && !text.trim().is_empty()).then(|| Hint {
+                        run: run.into(),
+                        text: text.into(),
+                    })
+                });
+            }
+            Action::ChooseHint(hint, decision) => {
+                // A late key event may race a draft edit or a newer run.
+                if self.offered_hint(props) != Some(&hint) {
+                    return false;
+                }
+                match decision {
+                    Decision::Accept => {
+                        self.draft.edit(Edit::Text(hint.text), props);
+                        self.draft.store(&self.key);
+                    }
+                    Decision::Dismiss => props
+                        .suggestions
+                        .borrow_mut()
+                        .dismiss(&props.thread, &hint.run),
                 }
             }
-            Action::Suggestion(Ok(hint)) => self.hint = s(&hint, "text").to_owned(),
-            Action::Suggestion(Err(_)) => self.hint.clear(),
             Action::Event(Err(msg)) => props.error.emit(msg),
             Action::Dictating(value) => self.dictating = value,
             Action::Edit(edit) => {
@@ -255,7 +326,7 @@ impl Component for Chat {
                     Ok(value) => {
                         self.draft.clear();
                         self.draft.store(&self.key);
-                        self.hint.clear();
+                        self.hint = None;
                         if let Some(key) = value["threadId"].as_str() {
                             props
                                 .onpick
@@ -383,7 +454,7 @@ impl Component for Chat {
                               waiting={self.waiting} action={link.callback(|v|v)}/>
                         }else{
                             {prompt::queue(p,ctx.link(),self.waiting)}
-                            {self.draft.view(ctx,p,self.waiting||self.dictating,&self.hint)}
+                            {self.draft.view(ctx,p,self.waiting||self.dictating,self.offered_hint(props))}
                         }
                         <div class="bar foot">
                             <small class="cut">{t["branch"].as_str().unwrap_or("로컬")}</small>

@@ -12,6 +12,8 @@ mod proof;
 pub(crate) use proof::delivery;
 mod activity;
 mod enrollment;
+#[cfg(test)]
+mod guest_stream_tests;
 mod http;
 mod login;
 mod runtime;

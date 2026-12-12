@@ -17,8 +17,11 @@ const files = new Map([
 ]);
 const permissions = ["orchestration:read", "orchestration:operate", "terminal:operate",
   "filesystem:read", "filesystem:write"];
-const thread = { id: "thread", projectId: "p", title: "Fixture",
+const thread = { id: "thread", projectId: "p", title: "Fixture", status: "completed", latestRunId: "one",
   modelSelection: { instanceId: "demo", model: "offline" } };
+const other = { ...thread, id: "other", title: "Other conversation", latestRunId: "other:1" };
+const streams = {};
+let sequence = 0;
 const config = { settings: { defaultRuntimeMode: "approval-required" },
   providers: [{ instanceId: "demo", driver: "codex", installed: true, enabled: true,
     displayName: "Demo", models: [{ name: "Test", slug: "offline" }] }] };
@@ -70,6 +73,12 @@ try {
       return route.fulfill({ json: { authenticated: true, permissions } });
     if (url.pathname === "/api/auth/websocket-ticket/rpc")
       return route.fulfill({ json: { ticket: "offline" } });
+    if (url.pathname === "/api/attachments/upload/fixture") {
+      const finish = next("finish-upload");
+      events.emit("uploading");
+      await finish;
+      return route.fulfill({ status: 204 });
+    }
     if (url.pathname === "/api/guest/messages") {
       proposals.push(route.request().postDataBuffer().toString());
       events.emit("proposal");
@@ -79,19 +88,46 @@ try {
   });
   await page.routeWebSocket("ws://127.0.0.1:17778/ws?*", (ws) => {
     ws.onMessage((text) => {
-      const { _tag, tag, id: requestId, payload } = JSON.parse(text);
+      const packet = JSON.parse(text);
+      const { _tag, tag, id: requestId, payload } = packet;
+      if (_tag === "Ack") return events.emit("ack:" + packet.requestId);
       if (_tag !== "Request") return;
       const chunk = (item) => ws.send(JSON.stringify({ _tag: "Chunk", requestId, values: [item] }));
       let value = {};
-      if (tag === "subscribeServerConfig") return chunk({ config });
-      if (tag === "orchestration.subscribeShell")
-        return chunk({ snapshot: { projects: [{ id: "p", title: "Fixture" }], threads: [thread] } });
-      if (tag === "orchestration.subscribeThread")
-        return chunk({ snapshotSequence: 1, projection: { thread, visibleTurnItems: [], runs: [] } });
+      // Ack fences negative checks (e.g. a late, stale prediction must stay hidden).
+      const publish = async (value) => {
+        const ack = next("ack:" + requestId);
+        chunk(value);
+        await ack;
+      };
+      if (tag === "subscribeServerConfig") {
+        streams.config = () => publish({ config });
+        return chunk({ config });
+      }
+      if (tag === "orchestration.subscribeShell") {
+        const shell = () => ({ snapshot: { projects: [{ id: "p", title: "Fixture" }], threads: [thread, other] } });
+        streams.shell = () => publish(shell());
+        return chunk(shell());
+      }
+      if (tag === "orchestration.subscribeThread") {
+        const t = payload.threadId === "thread" ? thread : other;
+        const detail = () => ({ snapshotSequence: ++sequence, projection: { thread: t, visibleTurnItems: [],
+          runs: [{ id: t.latestRunId, status: t.status, completedAt: t.status === "completed" ? "2026-01-01T00:00:00Z" : null }] } });
+        streams.detail = () => publish(detail());
+        return chunk(detail());
+      }
+      if (tag === "orchestration.subscribePromptSuggestion") {
+        const t = payload.threadId === "thread" ? thread : other;
+        streams.hint = publish;
+        events.emit("subscribed:" + t.id);
+        return chunk({ runId: t.latestRunId, text: "점검 " + t.latestRunId });
+      }
       if (tag === "orchestration.dispatchCommand" && payload.type === "message.dispatch") {
         messages.push(payload.text);
         events.emit("message");
       }
+      if (tag === "attachments.createUploadUrl")
+        value = { attachmentId: "fixture", relativeUrl: "/api/attachments/upload/fixture" };
       if (tag === "subscribeTerminalMetadata") return chunk({ terminals: [] });
       if (tag === "terminal.attach") return chunk({ type: "snapshot", snapshot: { pid: 21 } });
       if (tag === "terminal.write") {
@@ -154,6 +190,98 @@ try {
   assert.deepEqual(messages.slice(3), ["항상", "화면 키보드"]);
   await page.evaluate(() => delete navigator.virtualKeyboard);
   console.log("OK  Owner composer: IME, modifiers, repeat, persisted send modes, software keyboard");
+
+  const before = [...messages];
+  const waitHint = (text) => page.waitForFunction(
+    (value) => document.querySelector(".compose.owner textarea")?.placeholder.startsWith(value),
+    text || "무엇을 도와드릴까요?",
+  );
+  const accept = async (which) => {
+    await composer.press(which);
+    assert.equal(await composer.inputValue(), "점검 one");
+    assert.ok(await composer.evaluate((el) => el === document.activeElement && el.selectionStart === el.value.length));
+    await composer.fill("");
+    await waitHint("점검 one"); // Only Escape dismisses; clearing accepted text offers it again.
+  };
+  assert.equal(streams.hint, undefined);
+  config.settings.promptSuggestionsEnabled = true;
+  await streams.config();
+  await waitHint("점검 one");
+  await page.getByLabel("대화 검색").focus();
+  assert.equal(await key(composer, { key: "ArrowRight" }), false);
+  await composer.focus();
+  for (const which of ["Tab", "ArrowRight", "Escape"]) {
+    for (const option of ["ctrlKey", "metaKey", "shiftKey", "altKey", "isComposing", "repeat", "keyCode"]) {
+      assert.equal(await key(composer, { key: which, [option]: option === "keyCode" ? 229 : true }),
+        false, which + ":" + option);
+    }
+  }
+  assert.equal(await composer.inputValue(), "");
+  // An edit is already visible in the DOM but has not yet generated an input event.
+  await composer.evaluate((el) => { el.value = "초안"; });
+  assert.equal(await key(composer, { key: "ArrowRight" }), false);
+  assert.equal(await composer.inputValue(), "초안");
+  await composer.fill("작성 중");
+  await composer.press("ArrowRight");
+  await composer.press("Escape");
+  assert.equal(await composer.inputValue(), "작성 중");
+  await composer.fill("");
+  await waitHint("점검 one");
+  await accept("Tab");
+  await accept("ArrowRight");
+  await Promise.all([next("uploading"), page.locator("#attachments").setInputFiles({
+    name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("local fixture"),
+  })]);
+  await waitHint(null);
+  await composer.focus();
+  assert.equal(await key(composer, { key: "Tab" }), false);
+  events.emit("finish-upload");
+  const file = page.getByRole("button", { name: /notes[.]txt/ });
+  await file.waitFor();
+  await waitHint(null);
+  assert.equal(await key(composer, { key: "ArrowRight" }), false);
+  assert.equal(await composer.inputValue(), "");
+  await file.click();
+  await waitHint("점검 one");
+  await composer.press("Escape");
+  await waitHint(null);
+  assert.ok(await composer.evaluate((el) => el === document.activeElement));
+  await streams.hint({ runId: "one", text: "재전송" });
+  await waitHint(null);
+  await page.getByTitle("Other conversation", { exact: true }).click();
+  await waitHint("점검 other:1");
+  await Promise.all([next("subscribed:thread"), page.locator('.nav-row[title="Fixture"]').click()]);
+  await streams.hint({ runId: "one", text: "다시 열기" });
+  await waitHint(null);
+  thread.latestRunId = "two";
+  await streams.shell();
+  await streams.hint({ runId: "two", text: "다음 실행" });
+  await waitHint(null); // The detail stream has not caught up.
+  await streams.detail();
+  await waitHint("다음 실행");
+  thread.status = "running";
+  thread.latestRunId = "three";
+  await streams.shell();
+  await waitHint(null); // Hide the previous offer before receiving the new detail.
+  await streams.detail();
+  await streams.hint({ runId: "three", text: "아직 실행 중" });
+  await waitHint(null);
+  thread.status = "completed";
+  await streams.shell();
+  await streams.detail();
+  await waitHint("아직 실행 중");
+  await streams.hint({ runId: "two", text: "이전 실행" });
+  await waitHint(null);
+  await streams.hint({ runId: "three", text: "최신 실행" });
+  await waitHint("최신 실행");
+  config.settings.promptSuggestionsEnabled = false;
+  await streams.config();
+  await waitHint(null);
+  await composer.focus();
+  assert.equal(await key(composer, { key: "ArrowRight" }), false);
+  assert.equal(await composer.inputValue(), "");
+  assert.deepEqual(messages, before);
+  console.log("OK  Prompt suggestions: Tab/Right, Escape across navigation, focus, IME, stale streams, live settings");
 
   await page.getByRole("button", { name: "파일", exact: true }).click();
   await page.getByText("ime.txt", { exact: true }).click();

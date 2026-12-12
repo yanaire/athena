@@ -1,6 +1,7 @@
 use super::*;
 use crate::managed_ui::Policy;
-use chat::{Action, Chat, Props};
+use crate::suggestion::Decision;
+use chat::{Action, Chat, Hint, Props};
 use web_sys::{File, FileList};
 use yew::html::Scope;
 
@@ -231,7 +232,20 @@ impl Draft {
             "dispatchMode":mode,"modelSelection":self.selection,"freshContext":self.fresh}),
         )
     }
-    pub fn view(&self, ctx: &Context<Chat>, projection: &Value, waiting: bool, hint: &str) -> Html {
+    pub fn can_suggest(&self, projection: &Value) -> bool {
+        !self.uploading
+            && self.text.is_empty()
+            && self.files.is_empty()
+            && running(projection).is_none()
+    }
+
+    pub fn view(
+        &self,
+        ctx: &Context<Chat>,
+        projection: &Value,
+        waiting: bool,
+        hint: Option<&Hint>,
+    ) -> Html {
         let link = ctx.link();
         let p = ctx.props();
         let new = p.thread.is_empty();
@@ -257,31 +271,39 @@ impl Draft {
             e.prevent_default();
             Action::Send
         });
-        let suggestion = if self.text.is_empty() && self.files.is_empty() && run.is_none() {
-            hint
-        } else {
-            ""
-        }
-        .to_owned();
-        let ghost = suggestion.clone();
+        let placeholder = hint.map_or_else(
+            || "무엇을 도와드릴까요?".to_owned(),
+            |hint| format!("{}  ⇥ Tab · →", hint.text),
+        );
+        let ghost = hint.cloned();
         let needs_modifier = self.needs_modifier(p);
         let keydown = link.batch_callback(move |e: KeyboardEvent| {
             if keyboard::send(&e, needs_modifier) {
-                Some(Action::Send)
-            } else if e.key() == "Tab"
-                && !keyboard::reserved(&e)
-                && !e.repeat()
-                && !e.shift_key()
-                && !e.meta_key()
-                && !e.ctrl_key()
-                && !e.alt_key()
-                && !ghost.is_empty()
-            {
-                e.prevent_default();
-                Some(Action::Edit(Edit::Text(ghost.clone())))
-            } else {
-                None
+                return Some(Action::Send);
             }
+            let hint = ghost.as_ref()?;
+            let decision = match e.key().as_str() {
+                "Tab" | "ArrowRight" => Decision::Accept,
+                "Escape" => Decision::Dismiss,
+                _ => return None,
+            };
+            // Check the actual textarea too: a browser edit may land before
+            // Yew applies its input message and removes the placeholder.
+            let field = e.target_dyn_into::<HtmlTextAreaElement>()?;
+            if keyboard::reserved(&e)
+                || e.repeat()
+                || e.shift_key()
+                || e.meta_key()
+                || e.ctrl_key()
+                || e.alt_key()
+                || !field.value().is_empty()
+                || !field.matches(":focus").unwrap_or(false)
+            {
+                return None;
+            }
+            e.prevent_default();
+            e.stop_propagation();
+            Some(Action::ChooseHint(hint.clone(), decision))
         });
         let choose = link.callback(|e: Event| {
             let target = e.target_unchecked_into::<HtmlInputElement>();
@@ -314,7 +336,7 @@ impl Draft {
                 </div>
             }
             <textarea value={self.text.clone()} aria-label="메시지" disabled={waiting}
-                placeholder={if suggestion.is_empty(){"무엇을 도와드릴까요?".to_owned()}else{format!("{suggestion}  ⇥")}}
+                {placeholder}
                 oninput={link.callback(|e|Action::Edit(Edit::Text(textarea(e))))}
                 onkeydown={keydown} onpaste={mimes}/>
             <div class="bar options">

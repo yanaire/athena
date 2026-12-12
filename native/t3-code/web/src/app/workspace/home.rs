@@ -44,6 +44,7 @@ pub(super) struct Home {
     initial: bool,
     settings: bool,
     send_shortcut: SendShortcut,
+    suggestions: chat::Dismissals,
     panel: Panel,
     undo: Option<String>,
     timer: Option<Timeout>,
@@ -465,6 +466,7 @@ impl Component for Home {
             fresh: false,
             initial: true,
             send_shortcut: keyboard::saved(),
+            suggestions: Default::default(),
             settings: window().location().pathname().ok().as_deref() == Some("/settings"),
             panel: Panel::Closed,
             undo: None,
@@ -746,6 +748,7 @@ impl Component for Home {
                     else if project.is_null(){<div class="loading">{"사용할 프로젝트를 열어 주세요."}</div>}
                     else{
                         <chat::Chat send_shortcut={self.send_shortcut} key={format!("{}|{}",self.project,self.thread)} session={session.clone()} project={project.clone()}
+                            summary={t.clone()} suggestions={self.suggestions.clone()}
                             config={self.config.clone()} thread={self.thread.clone()} onpick={link.callback(|(p,t)|Msg::Pick(p,t))} error={link.callback(Msg::Error)}/>
                         if open{
                             <files::Side session={session.clone()} panel={self.panel} cwd={cwd.to_owned()}

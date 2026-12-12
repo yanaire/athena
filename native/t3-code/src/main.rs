@@ -15,6 +15,8 @@ mod panels;
 mod settings;
 #[cfg(feature = "smoke")]
 mod smoke;
+#[path = "../common/prompt_suggestion.rs"]
+mod suggestion;
 mod theme;
 mod voice;
 
