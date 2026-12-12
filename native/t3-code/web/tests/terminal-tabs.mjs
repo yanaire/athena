@@ -2,6 +2,7 @@
 // only the current authenticated tab may rehydrate after a refresh.
 // This fixture never opens a real shell, reconnects a user or sends input.
 import assert from "node:assert/strict";
+import { testTerminalCycle } from "./terminal-cycle.mjs";
 
 export async function testTerminalTabs({ page, origin, shells, streams, config, next, requests, permissions }) {
   const start = requests.length;
@@ -122,6 +123,7 @@ export async function testTerminalTabs({ page, origin, shells, streams, config, 
     tag.startsWith("terminal.") && !["terminal.attach", "terminal.resize"].includes(tag)), []);
   console.log("OK  Terminal: changed manager and removed IDs fall back, final close never creates another shell");
 
+  await testTerminalCycle({ page, shells, requests, streams, next, select, open, hide, attach, snapshot });
   await page.evaluate(() => sessionStorage.setItem("unrelated", "keep"));
   await button("설정").click();
   await Promise.all([page.waitForURL(origin + "/pair"), button("이 브라우저 로그아웃").click()]);

@@ -23,6 +23,45 @@ pub fn key(auth: &Value, environment: &str, project: &str, thread: &str) -> Opti
     ))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cycle {
+    Previous,
+    Next,
+}
+
+/// Pin the two default terminal bindings, not the global browser tab keys.
+/// Shift changes a US bracket to a brace on macOS. Retain physical bracket
+/// codes for that case, but do not turn other printable symbols into commands.
+pub fn cycle_shortcut(
+    platform: &str,
+    key: &str,
+    code: &str,
+    ctrl: bool,
+    alt: bool,
+    meta: bool,
+    shift: bool,
+) -> Option<Cycle> {
+    let platform = platform.to_ascii_lowercase();
+    let mac = ["mac", "iphone", "ipad", "ipod"]
+        .iter()
+        .any(|name| platform.contains(name));
+    let matches = if mac {
+        meta && shift && !ctrl && !alt
+    } else {
+        ctrl && alt && !meta && !shift
+    };
+    if !matches {
+        return None;
+    }
+    match (key, code) {
+        ("[", _) => Some(Cycle::Previous),
+        ("]", _) => Some(Cycle::Next),
+        ("{", "BracketLeft") if mac => Some(Cycle::Previous),
+        ("}", "BracketRight") if mac => Some(Cycle::Next),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub struct Tabs {
     pub manager: String,
@@ -63,6 +102,19 @@ impl Tabs {
 
     pub fn has(&self, id: &str) -> bool {
         self.ids.iter().any(|entry| entry == id)
+    }
+
+    pub fn adjacent(&self, active: &str, direction: Cycle) -> Option<String> {
+        let count = self.ids.len();
+        if count < 2 {
+            return None;
+        }
+        let position = self.ids.iter().position(|id| id == active)?;
+        let index = match direction {
+            Cycle::Previous => (position + count - 1) % count,
+            Cycle::Next => (position + 1) % count,
+        };
+        Some(self.ids[index].clone())
     }
 
     pub fn encode(&self, id: &str) -> Option<String> {
@@ -136,5 +188,49 @@ mod tests {
                 .ids
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn shortcuts_use_exact_platform_modifiers_and_keep_ordinary_brackets() {
+        for platform in ["MacIntel", "iPad", "Win32", "Linux x86_64"] {
+            for mask in 0..16 {
+                let ctrl = mask & 1 != 0;
+                let alt = mask & 2 != 0;
+                let meta = mask & 4 != 0;
+                let shift = mask & 8 != 0;
+                let mac = matches!(platform, "MacIntel" | "iPad");
+                let chord = |key, code| cycle_shortcut(platform, key, code, ctrl, alt, meta, shift);
+                let valid = mask == if mac { 12 } else { 3 };
+                assert_eq!(chord("[", ""), valid.then_some(Cycle::Previous));
+                assert_eq!(chord("]", ""), valid.then_some(Cycle::Next));
+                assert_eq!(
+                    chord("{", "BracketLeft"),
+                    (valid && mac).then_some(Cycle::Previous)
+                );
+                assert_eq!(
+                    chord("}", "BracketRight"),
+                    (valid && mac).then_some(Cycle::Next)
+                );
+                assert_eq!(chord("}", "KeyH"), None);
+                assert_eq!(chord("ㄴ", "BracketLeft"), None);
+            }
+        }
+    }
+
+    #[test]
+    fn cycles_in_display_order_excluding_missing_or_single_tabs() {
+        let mut tabs = Tabs::default();
+        assert_eq!(tabs.adjacent("a", Cycle::Previous), None);
+        tabs.ids.push("a".to_owned());
+        assert_eq!(tabs.adjacent("a", Cycle::Next), None);
+        tabs.ids.extend(["c".into(), "b".into()]);
+        assert_eq!(tabs.adjacent("missing", Cycle::Next), None);
+        for (active, prev, next) in [("a", "b", "c"), ("c", "a", "b"), ("b", "c", "a")] {
+            assert_eq!(
+                tabs.adjacent(active, Cycle::Previous).as_deref(),
+                Some(prev)
+            );
+            assert_eq!(tabs.adjacent(active, Cycle::Next).as_deref(), Some(next));
+        }
     }
 }

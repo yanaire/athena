@@ -1,5 +1,5 @@
 use super::*;
-use crate::terminal_tabs::Tabs;
+use crate::terminal_tabs::{Cycle, Tabs, cycle_shortcut};
 use std::collections::VecDeque;
 use vt100::{Cell, Parser};
 use web_sys::HtmlElement;
@@ -38,6 +38,7 @@ pub(super) struct Terminal {
 pub(super) enum Msg {
     Meta(Reply),
     Attach(String, bool),
+    Cycle(Cycle),
     Update(String, Reply),
     Close,
     Clear,
@@ -49,11 +50,37 @@ pub(super) enum Msg {
     Scroll(i64),
 }
 
-fn key(e: KeyboardEvent) -> Option<Msg> {
-    if keyboard::reserved(&e) || e.meta_key() {
+fn key(e: KeyboardEvent, can_cycle: bool) -> Option<Msg> {
+    if keyboard::reserved(&e) {
         return None;
     }
     let key = e.key();
+    if matches!(key.as_str(), "[" | "]" | "{" | "}") {
+        // AltGr can present as Ctrl+Alt while typing brackets. It must not
+        // become navigation or a control byte sent to the shell.
+        if e.get_modifier_state("AltGraph") {
+            return None;
+        }
+        if let Some(direction) = cycle_shortcut(
+            &window().navigator().platform().unwrap_or_default(),
+            &key,
+            &e.code(),
+            e.ctrl_key(),
+            e.alt_key(),
+            e.meta_key(),
+            e.shift_key(),
+        ) {
+            if !can_cycle || e.target() != document().active_element().map(Into::into) {
+                return None;
+            }
+            e.prevent_default();
+            e.stop_propagation();
+            return (!e.repeat()).then_some(Msg::Cycle(direction));
+        }
+    }
+    if e.meta_key() {
+        return None;
+    }
     let symbol = match key.as_str() {
         "Enter" => "\r",
         "Backspace" => "\x7f",
@@ -270,6 +297,15 @@ impl Component for Terminal {
                     self.remember(p);
                 }
             }
+            Msg::Cycle(direction) => {
+                // Resolve against the latest visible list, never an ID captured
+                // by a key handler before a tab disappeared.
+                let Some(key) = self.tabs.adjacent(&self.active, direction) else {
+                    return false;
+                };
+                self.detach();
+                self.attach(ctx, key, false);
+            }
             Msg::Attach(key, restart) => {
                 if !restart && !self.tabs.has(&key) {
                     return false;
@@ -376,12 +412,13 @@ impl Component for Terminal {
         let ime = self.ime.clone();
         let input = link.batch_callback(move |event: InputEvent| ime.input(event).map(Msg::Key));
         let ime = self.ime.clone();
+        let can_cycle = self.tabs.ids.len() > 1 && self.tabs.has(&self.active);
         let onkeydown = link.batch_callback(move |event: KeyboardEvent| {
             if ime.active() {
                 event.stop_propagation();
                 return None;
             }
-            key(event)
+            key(event, can_cycle)
         });
         let bracketed = self.parser.screen().bracketed_paste();
         let paste = link.batch_callback(move |e: Event| {

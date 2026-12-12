@@ -247,5 +247,11 @@ pub(super) fn request(repo: &Repo<'_>, method: &str, input: &Value) -> Result<Va
         }
         sources
     };
-    Ok(json!({"cwd":repo.cwd,"generatedAt":now(),"sources":sources}))
+    let mut preview = json!({"cwd":repo.cwd,"generatedAt":now(),"sources":sources});
+    // A cold T3 client treats a missing flag as a complete legacy response.
+    // Only working-copy previews defer untracked files; commits never do.
+    if flag(input, "trackedOnly") && !input["commitSha"].is_string() {
+        preview["incomplete"] = json!(true);
+    }
+    Ok(preview)
 }
