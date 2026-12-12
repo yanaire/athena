@@ -510,6 +510,7 @@ impl Component for Home {
         let back = link.callback(|_| Msg::History);
         let navigation = EventListener::new(&window(), "popstate", move |_| back.emit(()));
         let control = link.clone();
+        let can_terminal = ctx.props().permits("terminal:operate");
         let keys = EventListener::new_with_options(
             &window(),
             "keydown",
@@ -532,7 +533,7 @@ impl Component for Home {
                                 e.prevent_default();
                                 control.send_message(Msg::Settings);
                             }
-                            "\x60" => {
+                            "\x60" if can_terminal => {
                                 e.prevent_default();
                                 control.send_message(Msg::SelectPanel(Panel::Terminal));
                             }
@@ -916,6 +917,7 @@ impl Component for Home {
                             config={self.config.clone()} thread={self.thread.clone()} onpick={link.callback(|(p,t)|Msg::Pick(p,t))} error={link.callback(Msg::Error)}/>
                         if open{
                             <files::Side session={session.clone()} panel={self.panel} cwd={cwd.to_owned()}
+                                environment={s(&self.config["environment"],"environmentId").to_owned()}
                                 thread={self.thread.clone()} project={self.project.clone()} close={link.callback(|_|Msg::Close)} error={link.callback(Msg::Error)}/>
                         }
                     }

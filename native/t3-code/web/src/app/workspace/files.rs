@@ -7,6 +7,7 @@ pub(super) struct Props {
     pub session: Session,
     pub panel: Panel,
     pub cwd: String,
+    pub environment: String,
     pub project: String,
     pub thread: String,
     pub close: Callback<()>,
@@ -32,7 +33,12 @@ pub(super) fn side(props: &Props) -> Html {
         </div>
         {match props.panel{
             Panel::Terminal if thread.is_empty()=>html!{<p class="empty">{"첫 메시지를 보낸 뒤 터미널을 사용할 수 있습니다."}</p>},
-            Panel::Terminal=>html!{<terminal::Terminal {key} {thread} {cwd} {session} {error}/>},
+            Panel::Terminal=>{
+                let environment=props.environment.clone();
+                let identity=json!([session.auth["sessionId"], environment, props.project, thread, cwd]).to_string();
+                let preference=crate::terminal_tabs::key(&session.auth,&environment,&props.project,&thread);
+                html!{<terminal::Terminal key={identity} {environment} {preference} {thread} {cwd} {session} {error}/>}
+            },
             Panel::Files|Panel::Changes=>html!{<Explorer {key} {session} {cwd} {error} diff={props.panel==Panel::Changes}/>},
             _=>Html::default()
         }}

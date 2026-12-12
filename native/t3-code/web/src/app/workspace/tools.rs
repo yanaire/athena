@@ -219,7 +219,10 @@ impl Component for Settings {
                         .filter_map(|i| storage.key(i).ok().flatten())
                         .collect::<Vec<_>>();
                     for k in keys {
-                        if k.starts_with("t3/draft/") || k.starts_with("t3/file/") {
+                        if k.starts_with("t3/draft/")
+                            || k.starts_with("t3/file/")
+                            || k.starts_with(crate::terminal_tabs::PREFIX)
+                        {
                             let _ = storage.remove_item(&k);
                         }
                     }

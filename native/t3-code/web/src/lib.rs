@@ -21,6 +21,7 @@ pub mod sidebar_time;
 pub mod stash_store;
 #[path = "../../common/prompt_suggestion.rs"]
 pub mod suggestion;
+pub mod terminal_tabs;
 
 #[cfg(target_arch = "wasm32")]
 mod app;

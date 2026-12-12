@@ -13,6 +13,7 @@ import { testSidebarSearch } from "./sidebar-search.mjs";
 import { testSidebarTime } from "./sidebar-time.mjs";
 import { testSidebarToolbar } from "./sidebar-toolbar.mjs";
 import { testSubagents } from "./subagents.mjs";
+import { testTerminalTabs } from "./terminal-tabs.mjs";
 import { EventEmitter, once } from "node:events";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +34,8 @@ const thread = { id: "thread", projectId: "p", title: "Fixture", status: "comple
 const other = { ...thread, id: "other", title: "Other conversation", latestRunId: "other:1" };
 const projects = [{ id: "p", title: "Fixture" }];
 const streams = {};
+const shells = { session: "owner", metadata: { type: "snapshot", managerId: "one", terminals: [] },
+  attaches: [], exited: new Set() };
 let sequence = 0;
 const config = { environment: { environmentId: "env-a" }, settings: { defaultRuntimeMode: "approval-required" },
   providers: [{ instanceId: "demo", driver: "codex", installed: true, enabled: true,
@@ -95,7 +98,9 @@ try {
     if (["/", "/guest"].includes(url.pathname) || url.pathname.startsWith("/thread/"))
       return route.fulfill({ path: join(web, "index.html"), contentType: "text/html" });
     if (url.pathname === "/api/auth/session" || url.pathname === "/api/guest/session")
-      return route.fulfill({ json: { authenticated: true, sessionId: "owner", permissions, sessionMethod: queue.method } });
+      return route.fulfill({ json: { authenticated: true, sessionId: shells.session, permissions, sessionMethod: queue.method } });
+    if (url.pathname === "/api/auth/logout") return route.fulfill({ json: {} });
+    if (url.pathname === "/pair") return route.fulfill({ body: "<title>pair</title>", contentType: "text/html" });
     if (url.pathname === "/api/auth/websocket-ticket/rpc")
       return route.fulfill({ json: { ticket: "offline" } });
     if (url.pathname === "/api/orchestration/threads/thread/history") {
@@ -195,8 +200,19 @@ try {
       }
       if (tag === "attachments.createUploadUrl")
         value = { attachmentId: "fixture", relativeUrl: "/api/attachments/upload/fixture" };
-      if (tag === "subscribeTerminalMetadata") return chunk({ terminals: [] });
-      if (tag === "terminal.attach") return chunk({ type: "snapshot", snapshot: { pid: 21 } });
+      if (tag === "subscribeTerminalMetadata") {
+        streams.terminals = publish;
+        events.emit("terminal-metadata");
+        return chunk(shells.metadata);
+      }
+      if (tag === "terminal.attach") {
+        const { threadId, terminalId, rows, cols } = payload;
+        streams.activeTerminal = publish;
+        shells.attaches.push(payload);
+        events.emit("terminal-attach", payload);
+        return chunk({ type: "snapshot", snapshot: { threadId, terminalId, rows, cols,
+          pid: shells.exited.has(terminalId) ? null : 21, history: "snap:" + threadId + ":" + terminalId } });
+      }
       if (tag === "terminal.write") {
         writes.push(payload.data);
         events.emit("write:" + payload.data);
@@ -557,6 +573,7 @@ try {
   await Promise.all([next("write:\t"), terminal.press("Tab")]);
   assert.deepEqual(writes, ["새", "한", "한", "글", "다", "\t"]);
   console.log("OK  Terminal commits Korean text once; preedit/confirm/echo are not sent");
+  await testTerminalTabs({ page, origin, shells, streams, config, next, requests, permissions });
 
   await page.addInitScript(() => {
     window.EventSource = class extends EventTarget {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::terminal_tabs::Tabs;
 use std::collections::VecDeque;
 use vt100::{Cell, Parser};
 use web_sys::HtmlElement;
@@ -11,13 +12,17 @@ use std::rc::Rc;
 pub(super) struct Params {
     pub session: Session,
     pub thread: String,
+    pub environment: String,
+    pub preference: Option<String>,
     pub cwd: String,
     pub error: Callback<String>,
 }
 pub(super) struct Terminal {
     _metadata: Option<Subscription>,
     session: Option<Subscription>,
-    sessions: Vec<String>,
+    tabs: Tabs,
+    listed: bool,
+    attached: bool,
     active: String,
     parser: Parser,
     pid: Option<u64>,
@@ -103,6 +108,62 @@ fn style(c: &Cell, cursor: bool) -> String {
     css
 }
 impl Terminal {
+    fn remembered(&self, p: &Params) -> Option<String> {
+        let key = p.preference.as_deref()?;
+        let store = window().session_storage().ok()??;
+        let raw = store.get_item(key).ok()??;
+        let active = self.tabs.restore(&raw);
+        if active.is_none() {
+            let _ = store.remove_item(key);
+        }
+        active
+    }
+
+    fn remember(&self, p: &Params) {
+        if let Some(key) = p.preference.as_deref()
+            && let Some(value) = self.tabs.encode(&self.active)
+            && let Ok(Some(store)) = window().session_storage()
+        {
+            let _ = store.set_item(key, &value);
+        }
+    }
+
+    fn forget(&self, p: &Params) {
+        if let Some(key) = p.preference.as_deref()
+            && let Ok(Some(store)) = window().session_storage()
+        {
+            let _ = store.remove_item(key);
+        }
+    }
+
+    fn detach(&mut self) {
+        self.session = None;
+        self.composition_events = None;
+        self.ime = Rc::default();
+        self.active.clear();
+        self.attached = false;
+        self.pid = None;
+        self.focus = false;
+        self.buffered.clear();
+        self.writing = false;
+        let (height, width) = self.size();
+        self.parser = Parser::new(height, width, 2500);
+    }
+
+    fn attach(&mut self, ctx: &Context<Self>, key: String, restart: bool) {
+        let p = ctx.props();
+        self.active = key.clone();
+        self.focus = true;
+        let (height, width) = self.parser.screen().size();
+        let data = json!({"threadId":p.thread,"terminalId":key,"rows":height,"cols":width,
+            "cwd":p.cwd,"restartIfNotRunning":restart,"supportsSnapshotSequenceState":true});
+        self.session = p.session.bus.subscribe(
+            "terminal.attach",
+            data,
+            ctx.link().callback(move |v| Msg::Update(key.clone(), v)),
+        );
+    }
+
     fn size(&self) -> (u16, u16) {
         self.canvas.cast::<HtmlElement>().map_or((25, 70), |v| {
             let rows = ((v.client_height() - 22) / 18).clamp(4, 150) as u16;
@@ -166,7 +227,9 @@ impl Component for Terminal {
         Self {
             _metadata: metadata,
             session: None,
-            sessions: vec![],
+            tabs: Tabs::default(),
+            listed: false,
+            attached: false,
             active: String::new(),
             parser: Parser::new(25, 70, 2500),
             pid: None,
@@ -184,43 +247,42 @@ impl Component for Terminal {
         let p = ctx.props();
         match msg {
             Msg::Meta(Ok(value)) => {
-                self.sessions = rows(&value, "terminals")
-                    .iter()
-                    .filter(|t| t["threadId"] == p.thread)
-                    .map(|t| s(t, "terminalId").to_string())
-                    .collect();
-                self.sessions.sort();
-                if self.active.is_empty() {
-                    let key = self
-                        .sessions
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| "main".into());
-                    ctx.link().send_message(Msg::Attach(key, false));
+                let Some(tabs) = Tabs::snapshot(&value, &p.environment, &p.thread) else {
+                    return false;
+                };
+                let initial = !self.listed;
+                let replaced = self.listed && self.tabs.manager != tabs.manager;
+                let removed = self.tabs.has(&self.active) && !tabs.has(&self.active);
+                self.tabs = tabs;
+                self.listed = true;
+                if self.active.is_empty() || removed || replaced {
+                    let remembered = self.remembered(p);
+                    self.detach();
+                    if let Some(id) = remembered.or_else(|| self.tabs.ids.first().cloned()) {
+                        self.attach(ctx, id, false);
+                    } else if initial {
+                        // Keep the existing first-open behavior for an explicitly
+                        // empty inventory. A removal never creates another shell.
+                        self.attach(ctx, "main".into(), false);
+                    }
+                } else if self.attached && self.tabs.has(&self.active) {
+                    // A newly created tab's snapshot may predate its listing.
+                    self.remember(p);
                 }
             }
             Msg::Attach(key, restart) => {
-                self.composition_events = None;
-                self.ime = Rc::default();
-                self.active = key.clone();
-                self.pid = None;
-                self.focus = true;
-                self.buffered.clear();
-                self.writing = false;
-                let (height, width) = self.size();
-                self.parser = Parser::new(height, width, 2500);
-                let data = json!({"threadId":p.thread,"terminalId":key,"rows":height,"cols":width,
-                    "cwd":p.cwd,"restartIfNotRunning":restart,"supportsSnapshotSequenceState":true});
-                self.session = p.session.bus.subscribe(
-                    "terminal.attach",
-                    data,
-                    ctx.link().callback(move |v| Msg::Update(key.clone(), v)),
-                );
+                if !restart && !self.tabs.has(&key) {
+                    return false;
+                }
+                self.detach();
+                self.attach(ctx, key, restart);
             }
             Msg::Update(key, _) | Msg::Sent(key, _) if key != self.active => return false,
             Msg::Update(_, Ok(event)) => match s(&event, "type") {
                 "snapshot" => {
                     let snap = &event["snapshot"];
+                    self.attached = true;
+                    self.remember(p);
                     self.pid = snap["pid"].as_u64();
                     self.parser = Parser::new(
                         snap["rows"].as_u64().unwrap_or(25).clamp(1, 500) as u16,
@@ -231,7 +293,13 @@ impl Component for Terminal {
                     ctx.link().send_message(Msg::Resize);
                 }
                 "output" => self.parser.process(s(&event, "data").as_bytes()),
-                "exited" | "closed" => {
+                "closed" => {
+                    self.tabs.ids.retain(|id| id != &self.active);
+                    self.forget(p);
+                    self.detach();
+                }
+                "exited" => {
+                    // Exited is not removed. Its history remains selectable.
                     self.pid = None;
                     self.buffered.clear();
                 }
@@ -344,7 +412,7 @@ impl Component for Terminal {
         html! {<div class="terminal">
             <div class="bar tabs">
                 <select aria-label="터미널 선택" onchange={link.callback(|e|Msg::Attach(select(e),false))}>
-                    {for self.sessions.iter().enumerate().map(|(i,t)|html!{<option value={t.clone()} selected={*t==self.active}>{format!("셸 {}",i+1)}</option>})}
+                    {for self.tabs.ids.iter().enumerate().map(|(i,t)|html!{<option value={t.clone()} selected={*t==self.active}>{format!("셸 {}",i+1)}</option>})}
                 </select>
                 <button class="subtle" onclick={link.callback(|_|Msg::Attach(id(),true))}>{"+ 새 셸"}</button>
                 if self.pid.is_some(){

@@ -322,7 +322,12 @@ impl Host {
         let mut sessions = self.terminals.sessions.lock().unwrap();
         let open = matches!(method, "terminal.attach" | "terminal.open");
         if let Some(session) = sessions.get(&key) {
-            let restart = open && (method == "terminal.open" || flag(input, "restartIfNotRunning"));
+            // Reconnecting viewers replay their original launch options.
+            // An exit while hidden must not turn that replay into a new PTY.
+            let restart = method == "terminal.open"
+                || (method == "terminal.attach"
+                    && !flag(input, "resume")
+                    && flag(input, "restartIfNotRunning"));
             if !restart || session.state.lock().unwrap().process.is_some() {
                 return Ok(session.clone());
             }
@@ -518,6 +523,9 @@ impl Terminals {
         roots
     }
 }
+
+#[cfg(all(test, unix))]
+mod resume_tests;
 
 #[cfg(test)]
 mod tests {
