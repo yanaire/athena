@@ -1,5 +1,6 @@
 use crate::{
     app::{App, id, rows, s},
+    commands::{composer_id, take_send, take_suggestion},
     jobs::Job,
     panels::Panel,
     theme::*,
@@ -85,7 +86,17 @@ impl App {
         self.guest_badge(&mut bar);
         if bar.available_width() > 125. {
             bar.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                caption(ui, "⌘ + Enter 전송");
+                let chord = if self
+                    .settings
+                    .prefs
+                    .send_shortcut
+                    .requires_modifier(&self.draft.text)
+                {
+                    crate::settings::MOD_ENTER
+                } else {
+                    "Enter"
+                };
+                caption(ui, &format!("{chord} 전송"));
             });
         }
         let id = ui.id().with(("input-height", pending.is_some()));
@@ -485,7 +496,16 @@ impl App {
         }
     }
 
+    pub(crate) fn can_send_draft(&self) -> bool {
+        (!self.draft.text.trim().is_empty() || !self.draft.attachments.is_empty())
+            && self.sending.is_none()
+            && !self.jobs.busy(Job::Mutate)
+            && !self.jobs.busy(Job::Attachment)
+            && !self.voice.busy()
+    }
+
     fn composer(&mut self, ui: &mut Ui) {
+        let input_id = composer_id(&self.thread);
         let running = rows(&self.detail, "runs")
             .iter()
             .any(|r| r["completedAt"].is_null());
@@ -515,7 +535,7 @@ impl App {
                 let Some(run)=rows(&self.detail,"runs").last().filter(|r|r["status"]=="completed").map(|r|s(r,"id"))&&
                 self.ignored_suggestion.as_deref()!=Some(run)&&let Some(text)=self.jobs.workspace.prompt_suggestion(&self.thread,run){
                 ui.horizontal_wrapped(|ui|{
-                    let accept=self.commands.composer_focus&&ui.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Tab));
+                    let accept=take_suggestion(ui.ctx(),input_id);
                     if ui.selectable_label(false,RichText::new(&text).color(accent())).on_hover_text("Tab으로 입력하기").clicked()||accept{
                         self.draft.text=text;
                         self.ignored_suggestion=Some(run.into());
@@ -525,10 +545,9 @@ impl App {
                     if button(ui,Icon::Close,"",false).on_hover_text("이 추천 닫기").clicked(){self.ignored_suggestion=Some(run.into());}
                 });
             }
-            let shortcut=ui.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::Enter)||
-                self.settings.prefs.send_enter && self.commands.composer_focus && i.consume_key(egui::Modifiers::NONE,egui::Key::Enter));
+            let shortcut=take_send(ui.ctx(),input_id,self.settings.prefs.send_shortcut,&self.draft.text);
             let mut output=egui::ScrollArea::vertical().max_height(137.).id_salt("draft").show(ui,|ui|{
-                egui::TextEdit::multiline(&mut self.draft.text).id_salt(("draft",&self.thread)).desired_rows(3)
+                egui::TextEdit::multiline(&mut self.draft.text).id(input_id).desired_rows(3)
                     .desired_width(f32::INFINITY).frame(false).font(egui::FontId::proportional(15.))
                     .hint_text(if running{"다음 메시지를 대기열에 추가하세요"}else{"질문하거나 작업을 요청하세요"}).show(ui)
             }).inner;
@@ -564,9 +583,7 @@ impl App {
                     self.command(Job::Mutate,json!({"type":"thread.interaction-mode.set","interactionMode":if self.plan{"plan"}else{"default"}}));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                    let enabled=(!self.draft.text.trim().is_empty() || !self.draft.attachments.is_empty()) && self.sending.is_none()
-                        && !self.jobs.busy(Job::Mutate) && !self.jobs.busy(Job::Attachment);
-                    let enabled=enabled&&!self.voice.busy();
+                    let enabled=self.can_send_draft();
                     if !tiny{self.voice_button(ui);}
                     if ui.add_enabled_ui(enabled,|ui|primary(ui,Icon::Send,"").on_hover_text("전송")).inner.clicked(){send=true;}
                     send&=enabled;

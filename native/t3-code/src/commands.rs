@@ -8,6 +8,9 @@ use crate::{
 use egui::{Context, Key, Modifiers, RichText, Ui};
 use serde_json::{Value, json};
 
+mod keyboard;
+pub(crate) use keyboard::{composer_id, take_send, take_suggestion};
+
 const COMMANDS: &[(&str, &str)] = &[
     ("chat.new", "새 대화"),
     ("chat.newLocal", "로컬 폴더에서 새 대화"),
@@ -76,6 +79,7 @@ pub struct Commands {
     pub palette: bool,
     pub models: bool,
     pub composer_focus: bool,
+    ime_owner: Option<egui::Id>,
     pub search_focus: bool,
     pub find: bool,
     pub find_query: String,
@@ -105,14 +109,27 @@ fn key_id(key: Key) -> String {
         k => k.symbol_or_name().to_lowercase(),
     }
 }
-fn fits(rule: &Value, key: &str, m: Modifiers) -> bool {
+fn fits(binding: &Value, key: &str, m: Modifiers, requires_modifier: bool) -> bool {
+    let rule = &binding["shortcut"];
     let platform = rule["modKey"] == true;
+    // Match v0.1.15 resolveShortcutForComposerModifier without editing persisted bindings.
+    // Mod+Enter becomes primary send, so only the three plain secondary chords move.
+    let shifted_send = requires_modifier
+        && key == "enter"
+        && platform
+        && rule["ctrlKey"] != true
+        && rule["metaKey"] != true
+        && rule["altKey"] != true
+        && matches!(
+            s(binding, "command"),
+            "composer.sendAlternate" | "composer.sendBackground" | "composer.sendAndNextThread"
+        );
     let mac = cfg!(target_os = "macos");
     rule["key"] == key
         && m.ctrl == (rule["ctrlKey"] == true || (!mac && platform))
         && m.mac_cmd == (rule["metaKey"] == true || (mac && platform))
         && m.alt == (rule["altKey"] == true)
-        && m.shift == (rule["shiftKey"] == true)
+        && m.shift == (rule["shiftKey"] == true || shifted_send)
 }
 
 pub fn label(rule: &Value) -> String {
@@ -182,6 +199,9 @@ impl App {
     }
 
     pub fn shortcuts(&mut self, ctx: &Context) {
+        if self.commands.begin_keyboard_frame(ctx, &self.thread) {
+            return;
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
             self.open_settings(0);
             return;
@@ -212,8 +232,9 @@ impl App {
                         key,
                         pressed: true,
                         modifiers,
+                        repeat,
                         ..
-                    } => Some((*key, *modifiers)),
+                    } => Some((*key, *modifiers, *repeat)),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -222,21 +243,32 @@ impl App {
             return;
         }
         let editable = ctx.wants_keyboard_input();
-        for (key, mods) in events {
+        let requires_modifier = self.commands.composer_focus
+            && self
+                .settings
+                .prefs
+                .send_shortcut
+                .requires_modifier(&self.draft.text);
+        for (key, mods, repeat) in events {
             let id = key_id(key);
             let command = rows(&self.config, "keybindings")
                 .iter()
                 .rev()
                 .find(|b| {
-                    fits(&b["shortcut"], &id, mods) && self.shortcut_when(&b["whenAst"], editable)
+                    fits(b, &id, mods, requires_modifier)
+                        && self.shortcut_when(&b["whenAst"], editable)
                 })
                 .map(|b| s(b, "command").to_owned());
+            if repeat
+                && command
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("composer.send"))
+            {
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                continue;
+            }
             if command.as_deref() == Some("composer.dictation") {
-                if !ctx.input(|i| {
-                    i.events
-                        .iter()
-                        .any(|e| matches!(e,egui::Event::Key{key:k,repeat:true,..} if *k==key))
-                }) {
+                if !repeat {
                     self.shortcut_voice(ctx, Some(key));
                 }
                 ctx.input_mut(|i| {
@@ -364,7 +396,7 @@ impl App {
             }
             "composer.stash"=>self.stash(),
             "composer.sendAndNewThread"|"composer.sendAndNextThread"|"composer.sendBackground"|"composer.sendAlternate"=>{
-                if self.sending.is_some()||self.draft.text.trim().is_empty()||!self.commands.composer_focus{return false;}
+                if !self.commands.composer_focus || !self.can_send_draft(){return false;}
                 let running=rows(&self.detail,"runs").iter().any(|r|r["completedAt"].is_null());
                 self.send_message(running);
                 if self.sending.is_some(){self.commands.after_send=Some(cmd.to_owned());}
@@ -670,15 +702,49 @@ mod tests {
     use super::*;
     #[test]
     fn exact_modifier_match() {
-        let rule = json!({"key":"k","modKey":true});
+        let rule = json!({"shortcut":{"key":"k","modKey":true}});
         let actual = Modifiers {
             command: true,
             mac_cmd: cfg!(target_os = "macos"),
             ctrl: !cfg!(target_os = "macos"),
             ..Default::default()
         };
-        assert!(fits(&rule, "k", actual));
-        assert!(!fits(&rule, "k", actual | Modifiers::SHIFT));
+        assert!(fits(&rule, "k", actual, false));
+        assert!(!fits(&rule, "k", actual | Modifiers::SHIFT, false));
         assert_eq!(key_id(Key::K), "k");
+    }
+
+    #[test]
+    fn secondary_enter_shortcuts_only_move_when_primary_needs_mod() {
+        let platform = Modifiers {
+            command: true,
+            mac_cmd: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            ..Default::default()
+        };
+        let defaults: Vec<Value> =
+            serde_json::from_str(include_str!("../server/contracts/keybindings.json")).unwrap();
+        let mut checked = 0;
+        for binding in defaults
+            .iter()
+            .filter(|b| s(b, "command").starts_with("composer.send"))
+        {
+            let alt = binding["shortcut"]["altKey"] == true;
+            let chord = if alt {
+                platform | Modifiers::ALT
+            } else {
+                platform
+            };
+            assert!(fits(binding, "enter", chord, false));
+            assert_eq!(fits(binding, "enter", chord, true), alt);
+            assert_eq!(fits(binding, "enter", chord | Modifiers::SHIFT, true), !alt);
+            checked += 1;
+        }
+        assert_eq!(checked, 5);
+        let custom =
+            json!({"command":"composer.sendBackground","shortcut":{"key":"b","modKey":true}});
+        assert!(fits(&custom, "b", platform, true));
+        let unrelated = json!({"command":"other","shortcut":{"key":"enter","modKey":true}});
+        assert!(fits(&unrelated, "enter", platform, true));
     }
 }

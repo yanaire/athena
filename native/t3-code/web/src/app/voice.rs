@@ -451,28 +451,33 @@ impl Component for Mic {
         let cancel = ctx.link().clone();
         let up = ctx.link().clone();
         let listeners = vec![
-            EventListener::new(&window(), "keydown", move |e| {
-                if let Some(key) = e.dyn_ref::<KeyboardEvent>()
-                    && !key.repeat()
-                    && !key.is_composing()
-                {
-                    if key.key() == "Escape" {
-                        link.send_message(Event::Cancel);
-                    }
-                    if key.key().eq_ignore_ascii_case("d")
-                        && (key.meta_key() || key.ctrl_key())
-                        && key.shift_key()
-                        && document()
-                            .query_selector(".settings-dialog,.toolbox")
-                            .ok()
-                            .flatten()
-                            .is_none()
+            EventListener::new_with_options(
+                &window(),
+                "keydown",
+                gloo_events::EventListenerOptions::enable_prevent_default(),
+                move |e| {
+                    if let Some(key) = e.dyn_ref::<KeyboardEvent>()
+                        && !key.repeat()
+                        && !keyboard::reserved(key)
                     {
-                        key.prevent_default();
-                        link.send_message(Event::Key(true));
+                        if key.key() == "Escape" {
+                            link.send_message(Event::Cancel);
+                        }
+                        if key.key().eq_ignore_ascii_case("d")
+                            && (key.meta_key() || key.ctrl_key())
+                            && key.shift_key()
+                            && document()
+                                .query_selector(".settings-dialog,.toolbox")
+                                .ok()
+                                .flatten()
+                                .is_none()
+                        {
+                            key.prevent_default();
+                            link.send_message(Event::Key(true));
+                        }
                     }
-                }
-            }),
+                },
+            ),
             EventListener::new(&window(), "keyup", move |e| {
                 if e.dyn_ref::<KeyboardEvent>()
                     .is_some_and(|k| k.key().eq_ignore_ascii_case("d"))

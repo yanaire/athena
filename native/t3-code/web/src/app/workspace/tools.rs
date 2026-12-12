@@ -1,11 +1,14 @@
 use super::*;
 use crate::managed_ui::Policy;
+use crate::shortcut::SendShortcut;
 
 #[derive(Properties, PartialEq)]
 pub(super) struct Props {
     pub session: Session,
     pub config: Value,
     pub close: Callback<()>,
+    pub send_shortcut: SendShortcut,
+    pub on_shortcut: Callback<SendShortcut>,
 }
 pub(super) struct Settings {
     tab: usize,
@@ -56,6 +59,12 @@ impl Settings {
                         html!{<option value={key} selected={self.theme==key}>{label}</option>})}
                 </select>
             </div>
+            <label class="option-line">{"전송 단축키"}
+                <select aria-label="전송 단축키" onchange={p.on_shortcut.reform(|e|SendShortcut::parse(&select(e)))}>
+                    {for [(SendShortcut::Enter,"Enter"),(SendShortcut::Multiline,"여러 줄은 ⌘ / Ctrl + Enter"),(SendShortcut::Modified,"항상 ⌘ / Ctrl + Enter")].into_iter().map(|(mode,label)|
+                        html!{<option value={mode.key()} selected={p.send_shortcut==mode}>{label}</option>})}
+                </select>
+            </label>
             <label class="option-line">{"새 대화의 권한"}
                 <select disabled={!edit || mode_lock.is_some()} aria-describedby={mode_hint.as_ref().map(|_|"mode-reason")} onchange={link.callback(|e|Msg::Set("defaultRuntimeMode",json!(select(e))))}>
                     {for [("approval-required","승인 필요"),("auto-accept-edits","편집 자동 승인"),("auto","자동"),("full-access","전체 접근")].into_iter().map(|(value,label)|

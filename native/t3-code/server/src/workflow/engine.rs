@@ -290,9 +290,9 @@ impl Host {
                 let (values, runs) = self.database.read(|db| Ok((store(db)?, run_rows(db)?)))?;
                 let mut j = Journal::new(doc.clone(), values.clone(), runs);
                 j.host = Some(self);
-                let script = required(def, "program")?;
-                let result =
-                    runtime::Runtime::load(script).and_then(|mut runtime| runtime.execute(&mut j));
+                let result = catalog
+                    .runtime(def)
+                    .and_then(|mut runtime| runtime.execute(&mut j));
                 if let Err(e) = result {
                     if j.doc["run"]["endedAt"].is_string() {
                         j.doc["cleanupError"] = json!(e.to_string());

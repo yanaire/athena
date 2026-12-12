@@ -172,7 +172,7 @@ pub(crate) fn deliver(
     let Some(def) = catalog::find(&catalog.definitions, name, &hook["version"]) else {
         return Ok(missing);
     };
-    let mut runtime = runtime::Runtime::load(required(def, "program")?)?;
+    let mut runtime = catalog.runtime(def)?;
     let custom = runtime.hook_key(
         name,
         &hook["version"],

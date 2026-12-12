@@ -9,6 +9,15 @@ use serde_json::{Value, json};
 #[path = "../common/managed_ui.rs"]
 mod managed_ui;
 pub(crate) use managed_ui::Policy;
+#[path = "../common/send_shortcut.rs"]
+mod shortcut;
+pub(crate) use shortcut::SendShortcut;
+
+pub(crate) const MOD_ENTER: &str = if cfg!(target_os = "macos") {
+    "⌘ + Enter"
+} else {
+    "Ctrl + Enter"
+};
 
 pub(crate) fn lock_note(ui: &mut Ui, reason: Option<String>) -> bool {
     if let Some(reason) = reason {
@@ -58,7 +67,8 @@ pub struct Preferences {
     pub editor: String,
     pub voice: crate::voice::Preferences,
     pub compact: bool,
-    pub send_enter: bool,
+    #[serde(rename = "sendShortcut")]
+    pub send_shortcut: SendShortcut,
     pub auto_title: bool,
     pub show_tools: bool,
     pub notifications: bool,
@@ -76,7 +86,7 @@ impl Default for Preferences {
             scale: 1.,
             editor: "file-manager".into(),
             compact: false,
-            send_enter: false,
+            send_shortcut: SendShortcut::default(),
             auto_title: false,
             show_tools: true,
             notifications: true,
@@ -124,8 +134,19 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(data: &Value) -> Self {
+        // Migrate the old checkbox without losing the rest of a saved desktop profile.
+        let mut prefs = data["preferences"].clone();
+        if let Some(map) = prefs.as_object_mut() {
+            let legacy = map.remove("send_enter");
+            let shortcut = match map.get("sendShortcut").and_then(Value::as_str) {
+                Some(value) => SendShortcut::parse(value),
+                None if legacy == Some(Value::Bool(false)) => SendShortcut::Modified,
+                None => SendShortcut::Enter,
+            };
+            map.insert("sendShortcut".into(), shortcut.key().into());
+        }
         Self {
-            prefs: serde_json::from_value(data["preferences"].clone()).unwrap_or_default(),
+            prefs: serde_json::from_value(prefs).unwrap_or_default(),
             ..Default::default()
         }
     }
@@ -377,7 +398,21 @@ impl App {
             );
         }
         let p = &mut self.settings.prefs;
-        ui.checkbox(&mut p.send_enter, "Enter로 전송하고 Shift+Enter로 줄바꿈");
+        ui.horizontal_wrapped(|ui| {
+            ui.label("전송 단축키");
+            ui.selectable_value(&mut p.send_shortcut, SendShortcut::Enter, "Enter");
+            ui.selectable_value(
+                &mut p.send_shortcut,
+                SendShortcut::Multiline,
+                format!("여러 줄일 때만 {MOD_ENTER}"),
+            );
+            ui.selectable_value(
+                &mut p.send_shortcut,
+                SendShortcut::Modified,
+                format!("항상 {MOD_ENTER}"),
+            );
+        });
+        caption(ui, "Shift + Enter로 줄바꿈");
         ui.checkbox(
             &mut p.auto_title,
             "첫 메시지로 대화 제목 자동 생성 (모델 요청 1회 추가)",
@@ -798,6 +833,38 @@ impl App {
                 v["cpuCount"],
                 v["availableMemoryBytes"].as_f64().unwrap_or_default() / 1e9
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn migrates_the_old_checkbox_and_round_trips_all_three_modes() {
+        for (mut fields, expected) in [
+            (json!({}), SendShortcut::Enter),
+            (json!({"send_enter":true}), SendShortcut::Enter),
+            (json!({"send_enter":false}), SendShortcut::Modified),
+            (
+                json!({"send_enter":false,"sendShortcut":"enter"}),
+                SendShortcut::Enter,
+            ),
+            (
+                json!({"sendShortcut":"mod-enter-multiline"}),
+                SendShortcut::Multiline,
+            ),
+            (json!({"sendShortcut":"future-mode"}), SendShortcut::Enter),
+        ] {
+            fields["theme"] = json!("dark");
+            let prefs = Settings::new(&json!({"preferences":fields})).prefs;
+            assert_eq!(prefs.send_shortcut, expected);
+            assert_eq!(prefs.theme, "dark");
+            let stored = json!({"preferences":prefs});
+            assert_eq!(stored["preferences"]["sendShortcut"], expected.key());
+            assert!(stored["preferences"].get("send_enter").is_none());
+            assert_eq!(Settings::new(&stored).prefs.send_shortcut, expected);
         }
     }
 }

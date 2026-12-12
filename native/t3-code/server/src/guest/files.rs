@@ -269,10 +269,16 @@ mod tests {
         assert!(describe("x.svg", "image/svg+xml", b"<svg>").is_err());
         assert!(describe("f.jpg", "image/jpeg", b"text").is_err());
         assert!(describe("f.txt", "text/plain; utf8", b"text").is_ok());
+        #[cfg(windows)]
+        let target = Path::new("C:/root/a b.png");
+        #[cfg(not(windows))]
         let target = Path::new("/root/a b.png");
-        assert!(embedded("![Hi](/root/a%20b.png)", target));
-        assert!(!embedded("[Hi](/root/a%20b.png)", target));
-        assert!(!embedded("\x60![Hi](/root/a%20b.png)\x60", target));
+        let reference = url::Url::from_file_path(target).unwrap();
+        assert!(embedded(&format!("![Hi]({reference})"), target));
+        assert!(!embedded(&format!("[Hi]({reference})"), target));
+        assert!(!embedded(&format!("`![Hi]({reference})`"), target));
         assert!(!embedded("![Hi](https://a.tld/root/a%20b.png)", target));
+        #[cfg(not(windows))]
+        assert!(embedded("![Hi](/root/a%20b.png)", target));
     }
 }

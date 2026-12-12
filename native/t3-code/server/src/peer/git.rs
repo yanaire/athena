@@ -418,7 +418,10 @@ mod tests {
         let b = dir.join("b");
         for path in [&a, &b] {
             fs::create_dir(path).unwrap();
-            run(&Repo::new(path), &["init", "-b", "main"]).unwrap();
+            let repo = Repo::new(path);
+            run(&repo, &["init", "-b", "main"]).unwrap();
+            run(&repo, &["config", "core.autocrlf", "false"]).unwrap();
+            assert_eq!(repo.root().as_deref(), Some(path.as_path()));
         }
         let repo = Repo::new(&a);
         fs::write(a.join("tracked.txt"), "old\n").unwrap();

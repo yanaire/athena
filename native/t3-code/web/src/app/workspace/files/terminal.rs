@@ -2,8 +2,10 @@ use super::*;
 use std::collections::VecDeque;
 use vt100::{Cell, Parser};
 use web_sys::HtmlElement;
+mod composition;
 #[path = "../../../../../common/ansi.rs"]
 mod palette;
+use std::rc::Rc;
 
 #[derive(Properties, PartialEq)]
 pub(super) struct Params {
@@ -25,6 +27,8 @@ pub(super) struct Terminal {
     input: NodeRef,
     canvas: NodeRef,
     _resize: EventListener,
+    ime: Rc<composition::Composition>,
+    composition_events: Option<[EventListener; 2]>,
 }
 pub(super) enum Msg {
     Meta(Reply),
@@ -41,7 +45,7 @@ pub(super) enum Msg {
 }
 
 fn key(e: KeyboardEvent) -> Option<Msg> {
-    if e.is_composing() || e.meta_key() {
+    if keyboard::reserved(&e) || e.meta_key() {
         return None;
     }
     let key = e.key();
@@ -172,6 +176,8 @@ impl Component for Terminal {
             input: NodeRef::default(),
             canvas: NodeRef::default(),
             _resize: resize,
+            ime: Rc::default(),
+            composition_events: None,
         }
     }
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
@@ -194,6 +200,8 @@ impl Component for Terminal {
                 }
             }
             Msg::Attach(key, restart) => {
+                self.composition_events = None;
+                self.ime = Rc::default();
                 self.active = key.clone();
                 self.pid = None;
                 self.focus = true;
@@ -283,27 +291,29 @@ impl Component for Terminal {
         }
         true
     }
-    fn rendered(&mut self, _: &Context<Self>, _: bool) {
-        if std::mem::take(&mut self.focus)
-            && let Some(field) = self.input.cast::<HtmlTextAreaElement>()
-        {
-            let _ = field.focus();
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        if let Some(field) = self.input.cast::<HtmlTextAreaElement>() {
+            if self.composition_events.is_none() {
+                field.set_value("");
+                self.composition_events =
+                    Some(self.ime.attach(&field, ctx.link().callback(Msg::Key)));
+            }
+            if std::mem::take(&mut self.focus) {
+                let _ = field.focus();
+            }
         }
     }
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
-        let input = link.batch_callback(|e: InputEvent| {
-            if e.is_composing() {
+        let ime = self.ime.clone();
+        let input = link.batch_callback(move |event: InputEvent| ime.input(event).map(Msg::Key));
+        let ime = self.ime.clone();
+        let onkeydown = link.batch_callback(move |event: KeyboardEvent| {
+            if ime.active() {
+                event.stop_propagation();
                 return None;
             }
-            let field = e.target_unchecked_into::<HtmlTextAreaElement>();
-            let text = field.value();
-            field.set_value("");
-            if text.is_empty() {
-                None
-            } else {
-                Some(Msg::Key(text))
-            }
+            key(event)
         });
         let bracketed = self.parser.screen().bracketed_paste();
         let paste = link.batch_callback(move |e: Event| {
@@ -346,8 +356,8 @@ impl Component for Terminal {
             </div>
             <div class="vt" ref={self.canvas.clone()} onclick={link.callback(|_|Msg::Focus)}
                 onwheel={link.callback(|e:WheelEvent|Msg::Scroll(if e.delta_y()>0.{-4}else{4}))}>
-                <textarea ref={self.input.clone()} class="vt-input" aria-label="터미널 입력" spellcheck="false" autocapitalize="off"
-                    onkeydown={link.batch_callback(key)} oninput={input} onpaste={paste}/>
+                <textarea key={self.active.clone()} ref={self.input.clone()} class="vt-input" aria-label="터미널 입력" spellcheck="false" autocapitalize="off"
+                    {onkeydown} oninput={input} onpaste={paste}/>
                 {self.paint()}
             </div>
             <div class="bar tabs">

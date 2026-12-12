@@ -1,0 +1,2 @@
+# Keep generated contracts stable across Windows and Unix checkouts.
+/server/contracts/** text eol=lf

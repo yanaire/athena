@@ -466,7 +466,10 @@ mod tests {
                 .is_err()
         );
         let file = create_file(&host, "test").unwrap().keep().unwrap().1;
-        std::fs::File::open(&file)
+        // Windows requires write-attributes access to change timestamps.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
             .unwrap()
             .set_modified(std::time::UNIX_EPOCH)
             .unwrap();

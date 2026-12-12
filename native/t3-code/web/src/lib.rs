@@ -5,6 +5,8 @@ use serde_json::Value;
 pub mod awareness;
 #[path = "../../common/managed_ui.rs"]
 pub mod managed_ui;
+#[path = "../../common/send_shortcut.rs"]
+pub mod shortcut;
 
 #[cfg(target_arch = "wasm32")]
 mod app;

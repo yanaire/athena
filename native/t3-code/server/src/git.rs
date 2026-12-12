@@ -84,9 +84,12 @@ impl<'a> Repo<'a> {
     }
 
     pub fn root(&self) -> Option<PathBuf> {
-        self.run(&["rev-parse", "--show-toplevel"])
-            .ok()
-            .map(PathBuf::from)
+        let path = PathBuf::from(self.run(&["rev-parse", "--show-toplevel"]).ok()?);
+        // Git for Windows emits a drive-letter path with forward slashes,
+        // while validated host paths are canonical extended-length paths.
+        #[cfg(windows)]
+        let path = path.canonicalize().ok()?;
+        Some(path)
     }
 
     pub(crate) fn default_ref(&self) -> Option<String> {

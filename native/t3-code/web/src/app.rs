@@ -8,6 +8,7 @@ use yew::prelude::*;
 
 mod asset;
 mod guest;
+mod keyboard;
 mod rpc;
 mod thread;
 mod voice;

@@ -183,6 +183,9 @@ impl Draft {
         self.fresh = false;
         self.delivery = "queue_after_active".into();
     }
+    pub fn needs_modifier(&self, props: &Props) -> bool {
+        props.send_shortcut.requires_modifier(&self.text)
+    }
     pub fn ready(&self) -> bool {
         !self.uploading
             && (!self.text.trim().is_empty() || !self.files.is_empty())
@@ -261,14 +264,19 @@ impl Draft {
         }
         .to_owned();
         let ghost = suggestion.clone();
+        let needs_modifier = self.needs_modifier(p);
         let keydown = link.batch_callback(move |e: KeyboardEvent| {
-            if e.is_composing() {
-                return None;
-            }
-            if e.key() == "Enter" && (e.meta_key() || e.ctrl_key()) {
-                e.prevent_default();
+            if keyboard::send(&e, needs_modifier) {
                 Some(Action::Send)
-            } else if e.key() == "Tab" && !e.shift_key() && !ghost.is_empty() {
+            } else if e.key() == "Tab"
+                && !keyboard::reserved(&e)
+                && !e.repeat()
+                && !e.shift_key()
+                && !e.meta_key()
+                && !e.ctrl_key()
+                && !e.alt_key()
+                && !ghost.is_empty()
+            {
                 e.prevent_default();
                 Some(Action::Edit(Edit::Text(ghost.clone())))
             } else {

@@ -5,6 +5,7 @@ use web_sys::HtmlElement;
 #[derive(Properties, Clone, PartialEq)]
 pub(super) struct Props {
     pub session: Session,
+    pub send_shortcut: crate::shortcut::SendShortcut,
     pub thread: String,
     pub project: Value,
     pub config: Value,
@@ -387,7 +388,7 @@ impl Component for Chat {
                         <div class="bar foot">
                             <small class="cut">{t["branch"].as_str().unwrap_or("로컬")}</small>
                             if !new{ {self.guest(ctx)} }
-                            <small class="send-hint">{"⌘ / Ctrl + Enter 전송"}</small>
+                            <small class="send-hint">{if self.draft.needs_modifier(props){"⌘ / Ctrl + Enter 전송"}else{"Enter 전송 · Shift + Enter 줄바꿈"}}</small>
                         </div>
                     }
                 </div>

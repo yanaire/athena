@@ -175,7 +175,7 @@ impl Explorer {
             if self.file["truncated"]==true{<small>{"큰 파일의 앞부분만 표시됩니다."}</small>}
             <textarea aria-label="파일 내용" spellcheck="false" readonly={!write||self.working} wrap="off" value={self.text.clone()}
                 onkeydown={link.batch_callback(|e:KeyboardEvent|{
-                    if (e.ctrl_key()||e.meta_key())&&e.key()=="s"{e.prevent_default();Some(Msg::Save)}else{None}
+                    if !keyboard::reserved(&e)&&!e.repeat()&&(e.ctrl_key()||e.meta_key())&&e.key()=="s"{e.prevent_default();Some(Msg::Save)}else{None}
                 })} oninput={link.callback(|e|Msg::Type(textarea(e)))}/>
             <div class="bar"><small>{format!("{}줄",self.text.lines().count())}</small>
                 if self.dirty(){<small>{"저장하지 않은 변경"}</small>}

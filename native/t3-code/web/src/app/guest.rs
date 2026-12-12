@@ -117,6 +117,16 @@ impl Page {
         }
         Ok(form)
     }
+    fn can_propose(&self) -> bool {
+        self.phase == Phase::Active
+            && !self.busy
+            && self.connected
+            && rows(&self.current, "messages")
+                .iter()
+                .filter(|msg| msg["status"] == "pending")
+                .count()
+                < 3
+    }
     fn proposal(&self, ctx: &Context<Self>, m: &Value) -> Html {
         let state = match s(m, "status") {
             "sent" => "전송됨",
@@ -264,7 +274,8 @@ impl Component for Page {
                 self.files.remove(n);
             }
             Msg::Propose
-                if !self.busy && (!self.files.is_empty() || !self.text.trim().is_empty()) =>
+                if self.can_propose()
+                    && (!self.files.is_empty() || !self.text.trim().is_empty()) =>
             {
                 let form = match self.body() {
                     Ok(data) => data,
@@ -350,18 +361,13 @@ impl Component for Page {
         let key = &self.invite.key;
         let messages = rows(view, "messages");
         let pending = messages.iter().filter(|v| v["status"] == "pending").count();
-        let disabled = self.busy || !self.connected || pending >= 3;
+        let disabled = !self.can_propose();
         let submit = ctx.link().callback(|e: SubmitEvent| {
             e.prevent_default();
             Msg::Propose
         });
-        let keydown = ctx.link().batch_callback(|e: KeyboardEvent| {
-            if !e.is_composing() && e.key() == "Enter" && (e.ctrl_key() || e.meta_key()) {
-                e.prevent_default();
-                Some(Msg::Propose)
-            } else {
-                None
-            }
+        let keydown = ctx.link().batch_callback(move |e: KeyboardEvent| {
+            (!disabled && keyboard::send(&e, false)).then_some(Msg::Propose)
         });
         html! {<div class={classes!("guest",self.mobile.then_some("show-proposals"))}>
             <header>{logo()}<span class="separator"></span>

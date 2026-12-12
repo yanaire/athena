@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+
 concurrency:
   group: t3-rust-parity-${{ github.ref }}
   cancel-in-progress: true
@@ -70,6 +74,7 @@ jobs:
           scripts/check-contracts
           scripts/build-web
           node web/tests/managed-policy.mjs
+          node web/tests/keyboard-ime.mjs
           node server/tests/voice-reader-web.mjs
       - name: Test the pinned upstream client against an isolated Rust host
         env:

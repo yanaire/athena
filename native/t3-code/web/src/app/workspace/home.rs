@@ -1,5 +1,6 @@
 use super::*;
 use crate::awareness::Phase;
+use crate::shortcut::SendShortcut;
 use std::collections::HashMap;
 fn now() -> i64 {
     js_sys::Date::now() as i64
@@ -42,6 +43,7 @@ pub(super) struct Home {
     fresh: bool,
     initial: bool,
     settings: bool,
+    send_shortcut: SendShortcut,
     panel: Panel,
     undo: Option<String>,
     timer: Option<Timeout>,
@@ -57,6 +59,7 @@ pub(super) enum Msg {
     History,
     SelectPanel(Panel),
     Settings,
+    SendShortcut(SendShortcut),
     Visit,
     Clock,
     Filter(String),
@@ -405,30 +408,38 @@ impl Component for Home {
         let back = link.callback(|_| Msg::History);
         let navigation = EventListener::new(&window(), "popstate", move |_| back.emit(()));
         let control = link.clone();
-        let keys = EventListener::new(&window(), "keydown", move |event| {
-            if let Some(e) = event.dyn_ref::<KeyboardEvent>() {
-                if e.key() == "Escape" {
-                    control.send_message(Msg::Close);
-                }
-                if e.meta_key() || e.ctrl_key() {
-                    match e.key().as_str() {
-                        "b" => {
-                            e.prevent_default();
-                            control.send_message(Msg::Toggle);
+        let keys = EventListener::new_with_options(
+            &window(),
+            "keydown",
+            gloo_events::EventListenerOptions::enable_prevent_default(),
+            move |event| {
+                if let Some(e) = event.dyn_ref::<KeyboardEvent>()
+                    && !keyboard::reserved(e)
+                    && !e.repeat()
+                {
+                    if e.key() == "Escape" {
+                        control.send_message(Msg::Close);
+                    }
+                    if e.meta_key() || e.ctrl_key() {
+                        match e.key().as_str() {
+                            "b" => {
+                                e.prevent_default();
+                                control.send_message(Msg::Toggle);
+                            }
+                            "," => {
+                                e.prevent_default();
+                                control.send_message(Msg::Settings);
+                            }
+                            "\x60" => {
+                                e.prevent_default();
+                                control.send_message(Msg::SelectPanel(Panel::Terminal));
+                            }
+                            _ => {}
                         }
-                        "," => {
-                            e.prevent_default();
-                            control.send_message(Msg::Settings);
-                        }
-                        "\x60" => {
-                            e.prevent_default();
-                            control.send_message(Msg::SelectPanel(Panel::Terminal));
-                        }
-                        _ => {}
                     }
                 }
-            }
-        });
+            },
+        );
         let visible = link.callback(|_| Msg::Visit);
         let opened = EventListener::new(&document(), "visibilitychange", move |_| visible.emit(()));
         let clock = link.callback(|_| Msg::Clock);
@@ -453,6 +464,7 @@ impl Component for Home {
             hidden: false,
             fresh: false,
             initial: true,
+            send_shortcut: keyboard::saved(),
             settings: window().location().pathname().ok().as_deref() == Some("/settings"),
             panel: Panel::Closed,
             undo: None,
@@ -588,6 +600,10 @@ impl Component for Home {
                 }
             }
             Msg::Mobile => self.mobile = !self.mobile,
+            Msg::SendShortcut(mode) => {
+                self.send_shortcut = mode;
+                keyboard::save(mode);
+            }
             Msg::Settings => {
                 self.settings = !self.settings;
                 self.mobile = false;
@@ -729,7 +745,7 @@ impl Component for Home {
                     if self.shell.is_null()||self.config.is_null(){<div class="loading">{busy()}</div>}
                     else if project.is_null(){<div class="loading">{"사용할 프로젝트를 열어 주세요."}</div>}
                     else{
-                        <chat::Chat key={format!("{}|{}",self.project,self.thread)} session={session.clone()} project={project.clone()}
+                        <chat::Chat send_shortcut={self.send_shortcut} key={format!("{}|{}",self.project,self.thread)} session={session.clone()} project={project.clone()}
                             config={self.config.clone()} thread={self.thread.clone()} onpick={link.callback(|(p,t)|Msg::Pick(p,t))} error={link.callback(Msg::Error)}/>
                         if open{
                             <files::Side session={session.clone()} panel={self.panel} cwd={cwd.to_owned()}
@@ -739,7 +755,7 @@ impl Component for Home {
                 </div>
             </div>
             if self.settings{
-                <tools::Settings session={session.clone()} config={self.config.clone()} close={link.callback(|_|Msg::Close)}/>
+                <tools::Settings send_shortcut={self.send_shortcut} on_shortcut={link.callback(Msg::SendShortcut)} session={session.clone()} config={self.config.clone()} close={link.callback(|_|Msg::Close)}/>
             }
         </div>}
     }

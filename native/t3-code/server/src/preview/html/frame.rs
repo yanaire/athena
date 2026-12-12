@@ -238,7 +238,11 @@ mod tests {
                 .iter()
                 .any(|v| v["text"] == "inline-ok")
         );
-        assert!((154..350).contains(&result["contentHeight"].as_u64().unwrap()));
+        let height = result["contentHeight"].as_u64().unwrap();
+        assert!(
+            (154..350).contains(&height),
+            "Unexpected preview height: {height}"
+        );
         Ok(())
     }
 }
