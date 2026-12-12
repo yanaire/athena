@@ -16,7 +16,7 @@ env:
 
 concurrency:
   group: t3-rust-parity-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   host:
@@ -39,7 +39,11 @@ jobs:
       - run: cargo +1.100.1 fmt --all -- --check
       - name: Test policy parsing, authorization, and local host restart
         run: cargo +1.100.1 test --locked -p t3-server --lib --test policy_cli --all-features
+      - name: Test persisted workflow runs through the real local host
+        if: ${{ !cancelled() }}
+        run: cargo +1.100.1 test --locked -p t3-server --test workflows --all-features
       - name: Test native application widgets
+        if: ${{ !cancelled() }}
         run: cargo +1.100.1 test --locked -p t3-code --bin t3-code --all-features
 
   macos-parity:
@@ -85,6 +89,7 @@ jobs:
           cargo build --locked -p t3-server --bins
           node server/tests/client.mjs
       - name: Render native desktop fixture
+        if: ${{ !cancelled() }}
         env:
           RUSTUP_TOOLCHAIN: '1.100.1'
         run: scripts/smoke-native

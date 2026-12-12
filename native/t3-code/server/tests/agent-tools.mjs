@@ -85,7 +85,10 @@ export async function agentTools(endpoint, prompt) {
     assert.ok(preview, content[0].text.slice(0, 200));
     assert.equal(content[1].mimeType, "image/png");
     assert.equal(preview.width, 410);
-    assert.ok(preview.contentHeight >= 154 && preview.contentHeight < 350);
+    assert.ok(
+      preview.contentHeight >= 154 && preview.contentHeight < 350,
+      `Unexpected inline preview height: ${preview.contentHeight}px for a ${preview.width}px viewport`,
+    );
     assert.ok(
       preview.consoleMessages.some((m) => m.text === "inline-ok"),
       JSON.stringify(preview.consoleMessages),

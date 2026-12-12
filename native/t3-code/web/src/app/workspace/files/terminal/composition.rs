@@ -32,13 +32,12 @@ impl Composition {
             EventListener::new(field, "compositionend", move |event| {
                 end.active.set(false);
                 let field = event.target_unchecked_into::<HtmlTextAreaElement>();
-                let mut text = field.value();
-                if text.is_empty() {
-                    text = event
-                        .dyn_ref::<web_sys::CompositionEvent>()
-                        .and_then(|event| event.data())
-                        .unwrap_or_default();
-                }
+                // The last input mutation can trail compositionend. Its data is
+                // authoritative: an empty commit cancels a still-visible preedit.
+                let text = event
+                    .dyn_ref::<web_sys::CompositionEvent>()
+                    .and_then(|event| event.data())
+                    .unwrap_or_else(|| field.value());
                 field.set_value("");
                 if text.is_empty() {
                     return;

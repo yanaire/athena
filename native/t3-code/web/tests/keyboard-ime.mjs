@@ -109,7 +109,18 @@ try {
   });
   await page.goto(origin);
   const composer = page.getByLabel("메시지", { exact: true });
-  await composer.fill("안녕");
+  // Drive Chromium's native composition pipeline as well as the cross-engine
+  // event sequences below. This exercises a real textarea, not a system IME.
+  const ime = await page.context().newCDPSession(page);
+  const preedit = text => ime.send("Input.imeSetComposition", {
+    text, selectionStart: text.length, selectionEnd: text.length,
+  });
+  const commit = text => ime.send("Input.insertText", { text });
+  await composer.focus();
+  await preedit("ㅇ");
+  await preedit("안");
+  await commit("안녕");
+  assert.equal(await composer.inputValue(), "안녕");
   await noSubmission(composer);
   await key(composer, { key: ",", ctrlKey: true, keyCode: 229 });
   assert.equal(await page.getByRole("dialog").count(), 0);
@@ -158,6 +169,13 @@ try {
   await page.getByRole("button", { name: "종료", exact: true }).waitFor();
   const terminal = page.getByLabel("터미널 입력");
   await terminal.focus();
+  await preedit("ㅅ");
+  await preedit("세");
+  await Promise.all([next("write:새"), commit("새")]);
+  await preedit("ㅂ");
+  await preedit(""); // A canceled candidate must never reach the PTY.
+  assert.equal(await terminal.inputValue(), "");
+  await ime.detach();
   await key(terminal, { keyCode: 229 });
   await terminal.evaluate((el) => {
     const compose = (type, data) => el.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }));
@@ -175,10 +193,18 @@ try {
     input("한", "insertText");            // Intentional duplicate.
     compose("compositionstart", "");
     compose("compositionend", "글");      // No trailing input event.
+    // Some keyboards deliver compositionend before the last input mutation.
+    compose("compositionstart", "");
+    input("ㄷ", "insertCompositionText", true);
+    compose("compositionend", "다");
+    input("다", "insertFromComposition");
+    compose("compositionstart", "");
+    input("ㅊ", "insertCompositionText", true);
+    compose("compositionend", ""); // The field can still hold an abandoned preedit.
   });
   // A following non-composing key is a fence for the serial terminal.write queue.
   await Promise.all([next("write:\t"), terminal.press("Tab")]);
-  assert.deepEqual(writes, ["한", "한", "글", "\t"]);
+  assert.deepEqual(writes, ["새", "한", "한", "글", "다", "\t"]);
   console.log("OK  Terminal commits Korean text once; preedit/confirm/echo are not sent");
 
   await page.addInitScript(() => {
