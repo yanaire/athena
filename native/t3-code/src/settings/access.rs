@@ -109,7 +109,7 @@ impl Page {
         self.message.clear();
     }
 
-    fn pairing(&mut self, ui: &mut Ui) -> Option<Action> {
+    fn pairing(&mut self, ui: &mut Ui, policy: Policy<'_>) -> Option<Action> {
         let mut action = None;
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -166,10 +166,13 @@ impl Page {
                 }
             } else {
                 ui.horizontal_wrapped(|ui| {
-                    for (n, (_, name)) in LEVELS.iter().enumerate() {
-                        ui.selectable_value(&mut self.level, n, *name);
+                    for (n, (mode, name)) in LEVELS.iter().enumerate() {
+                        ui.add_enabled_ui(n == 0 || !policy.mode_denied(mode), |ui| {
+                            ui.selectable_value(&mut self.level, n, *name);
+                        });
                     }
                 });
+                lock_note(ui, policy.ceiling());
                 data["access"] = json!(LEVELS[self.level].0);
                 if self.peer == 1 {
                     data["purpose"] = json!("peer-link");
@@ -179,7 +182,11 @@ impl Page {
                     "상대 환경이나 앱에서 작업을 시작할 때 허용할 최고 권한을 선택하세요.",
                 );
             }
-            let ready = self.peer != 0 || self.permissions != 2 || !self.custom.is_empty();
+            let ready = if self.peer == 0 {
+                self.permissions != 2 || !self.custom.is_empty()
+            } else {
+                self.level == 0 || !policy.mode_denied(LEVELS[self.level].0)
+            };
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled_ui(ready, |ui| {
@@ -247,9 +254,11 @@ impl Page {
         action
     }
 
-    fn listener(&mut self, ui: &mut Ui) -> Option<Action> {
+    fn listener(&mut self, ui: &mut Ui, policy: Policy<'_>) -> Option<Action> {
         let mut action = None;
         let active = self.snapshot["origin"].is_string();
+        let local_blocked = lock_note(ui, policy.denial("local-browser"));
+        let remote_blocked = lock_note(ui, policy.denial("remote"));
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.strong("로컬 서버");
@@ -288,7 +297,7 @@ impl Page {
                         self.port.parse::<u16>().ok().filter(|v| *v >= 1024)
                     };
                     if ui
-                        .add_enabled_ui(port.is_some(), |ui| {
+                        .add_enabled_ui(!local_blocked && port.is_some(), |ui| {
                             button(ui, Icon::Arrow, "서버 시작", false)
                         })
                         .inner
@@ -305,7 +314,12 @@ impl Page {
             if active {
                 if !self.form
                     && self.code.is_none()
-                    && button(ui, Icon::Plus, "새 기기 또는 앱 연결", false).clicked()
+                    && ui
+                        .add_enabled_ui(!remote_blocked, |ui| {
+                            button(ui, Icon::Plus, "새 기기 또는 앱 연결", false)
+                        })
+                        .inner
+                        .clicked()
                 {
                     self.form = true;
                     self.label.clear();
@@ -320,8 +334,8 @@ impl Page {
                 }
             }
         });
-        if active && self.form {
-            return self.pairing(ui);
+        if active && self.form && !remote_blocked {
+            return self.pairing(ui, policy);
         }
         if active && self.code.is_some() {
             return self.issued(ui).or(action);
@@ -329,7 +343,7 @@ impl Page {
         action
     }
 
-    fn devices(&mut self, ui: &mut Ui) -> Option<Action> {
+    fn devices(&mut self, ui: &mut Ui, policy: Policy<'_>) -> Option<Action> {
         let mut action = None;
         let state = &self.snapshot["payload"];
         let links = rows(state, "pairingLinks");
@@ -346,7 +360,13 @@ impl Page {
                                 row["connectDeviceRequest"]["verificationCode"].as_str()
                             {
                                 ui.monospace(code);
-                                if ui.button("코드 일치 · 승인").clicked() {
+                                if ui
+                                    .add_enabled(
+                                        policy.denial("remote").is_none(),
+                                        egui::Button::new("코드 일치 · 승인"),
+                                    )
+                                    .clicked()
+                                {
                                     action = Some((
                                         "desktop.access.connect-devices/approve",
                                         json!({"pairingLinkId":id}),
@@ -555,30 +575,29 @@ impl App {
         }
         let request = ui
             .add_enabled_ui(!busy, |ui| {
-                let listener = view.listener(ui);
-                let devices = view.devices(ui);
+                let policy = Policy::from_config(&self.config);
+                let listener = view.listener(ui, policy);
+                let devices = view.devices(ui, policy);
                 listener.or(devices)
             })
             .inner;
         let mut enabled = self.config["settings"]["enablePreviewTunnel"] != false;
-        let allowed = self.config["managedPolicy"]["limits"]["previewTunnel"] != false;
-        if !allowed {
-            enabled = false;
-        }
-        let changed = ui
-            .add_enabled(
-                allowed,
-                egui::Checkbox::new(&mut enabled, "원격 기기에서 로컬 서버 미리보기 허용"),
-            )
-            .changed();
-        caption(
+        let changed = managed_checkbox(
             ui,
-            if allowed {
-                "터미널 사용 권한이 있는 기기만 이 컴퓨터의 로컬 포트에 접속할 수 있습니다. 끄면 열린 연결도 종료됩니다."
-            } else {
-                "조직에서 로컬 서버 미리보기를 제한했습니다."
-            },
+            &self.config,
+            "enablePreviewTunnel",
+            &mut enabled,
+            "원격 기기에서 로컬 서버 미리보기 허용",
         );
+        if Policy::from_config(&self.config)
+            .denial("previewTunnel")
+            .is_none()
+        {
+            caption(
+                ui,
+                "터미널 사용 권한이 있는 기기만 이 컴퓨터의 로컬 포트에 접속할 수 있습니다. 끄면 열린 연결도 종료됩니다.",
+            );
+        }
         if let Some((op, input)) = request {
             view.message.clear();
             self.load(Job::Access, op, input);

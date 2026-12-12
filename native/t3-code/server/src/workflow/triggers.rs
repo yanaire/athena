@@ -27,6 +27,9 @@ pub(super) fn reconcile(host: &Host, db: &Connection, defs: &[Value]) -> Result<
             let mut value =
                 json!({"id":key,"workflow":workflow,"version":def["version"],"trigger":trigger});
             if trigger["kind"] == "webhook" {
+                if !crate::policy::allowed("webhookTasks") {
+                    continue;
+                }
                 if records::read(db, HOOKS, &key)?.is_none() {
                     vault::set(host, db, &credential(&key), &auth::secret())?;
                 }
@@ -67,6 +70,9 @@ pub(super) fn reconcile(host: &Host, db: &Connection, defs: &[Value]) -> Result<
     Ok(())
 }
 pub fn hooks(host: &Host, db: &Connection) -> Result<Value> {
+    if !crate::policy::allowed("webhookTasks") {
+        return Ok(json!({"hooks":[]}));
+    }
     let mut hooks = vec![];
     for item in records::list(db, HOOKS)? {
         let key = required(&item, "id")?;
@@ -140,7 +146,7 @@ pub(crate) fn deliver(
     body: &[u8],
 ) -> Result<(&'static str, String)> {
     let missing = ("not_found", String::new());
-    if !host.workflows_enabled()? {
+    if !crate::policy::allowed("webhookTasks") || !host.workflows_enabled()? {
         return Ok(missing);
     }
     let catalog = host.workflow_catalog()?;

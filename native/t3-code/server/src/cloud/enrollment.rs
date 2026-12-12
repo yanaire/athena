@@ -4,7 +4,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-const KEY: &str = "host-request";
+pub(super) const KEY: &str = "host-request";
 
 fn code(id: &str, thumb: &str) -> String {
     let digest = Sha256::digest(format!("t3-host-request-code-v1:{id}:{thumb}"));

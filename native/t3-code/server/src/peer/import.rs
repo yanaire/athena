@@ -128,6 +128,7 @@ pub(crate) fn receive(turn: &Turn, input: &Value) -> Result<Value> {
     let mut fields = json!({"createdBy":"agent","creationSource":"mcp","title":name,"modelSelection":input["modelSelection"],
         "interactionMode":input["interactionMode"].as_str().unwrap_or(&turn.interaction),
         "runtimeMode":input["runtimeMode"].as_str().unwrap_or(&turn.mode),"branch":input["branch"]});
+    managed::check_selection(host, &fields)?;
     let mut checkout = None;
     let mut consumed = None;
     if let Some(bundle) = input.get("bundle") {

@@ -38,14 +38,21 @@ struct Args {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> Result<std::process::ExitCode> {
     if t3_server::device_command_selected() {
-        return t3_server::run_device_command().await;
+        return t3_server::run_device_command()
+            .await
+            .map(|()| std::process::ExitCode::SUCCESS);
     }
     if t3_server::bridge::selected() {
-        return t3_server::bridge::run().await;
+        return t3_server::bridge::run()
+            .await
+            .map(|()| std::process::ExitCode::SUCCESS);
     }
     let args = Args::parse();
+    if let Err(code) = t3_server::policy::validate_startup() {
+        return Ok(code);
+    }
     let state = args
         .base_dir
         .or_else(|| env::home_dir().map(|home| home.join(".t3-rust")))
@@ -79,5 +86,5 @@ async fn main() -> Result<()> {
     if restart {
         t3_server::launch_selected_release(&state)?;
     }
-    Ok(())
+    Ok(std::process::ExitCode::SUCCESS)
 }

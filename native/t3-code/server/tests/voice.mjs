@@ -339,6 +339,9 @@ export async function test({ session, stop, env, root, Effect }) {
     console.log(
       "OK  T3 voice codecs, scoped keys, OpenRouter sign-in, four dictation APIs and scoped playback",
     );
+    // Only optional real-model sessions need a longer outer budget: they
+    // include cold model loads, dictation, synthesis, and media playback.
+    const offlineTimeout = process.env.T3_TEST_VOICE_CACHE ? "90 seconds" : undefined;
     await session(function* ({ origin, cookie }) {
       yield* Effect.promise(async () => {
         const api = voice(origin, cookie);
@@ -348,7 +351,7 @@ export async function test({ session, stop, env, root, Effect }) {
         assert.deepEqual(Object.values(await api("cloud/keys")), [false, false, false, false]);
         if (process.env.T3_TEST_VOICE_CACHE) await real(origin, cookie, env.T3_VOICE_CACHE);
       });
-    });
+    }, offlineTimeout);
     await stop();
     if (process.env.T3_TEST_WEB && process.env.T3_TEST_VOICE_CACHE) {
       await session(function* ({ origin, cookie }) {
@@ -357,7 +360,7 @@ export async function test({ session, stop, env, root, Effect }) {
             await import("./voice-web.mjs")
           ).test({ origin, cookie, cache: env.T3_VOICE_CACHE });
         });
-      });
+      }, offlineTimeout);
       await stop();
     }
   } finally {

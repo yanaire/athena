@@ -12,7 +12,42 @@ use std::{
     sync::RwLock,
     time::Duration,
 };
-use tokio::{io::AsyncReadExt, net::TcpListener, process::Command};
+use tokio::{
+    io::AsyncReadExt,
+    net::{TcpListener, TcpSocket},
+    process::Command,
+};
+
+mod managed;
+
+pub(crate) fn check_listener(request: Option<Ipv4Addr>) -> Result<()> {
+    let kind = if request.is_some_and(|ip| !ip.is_loopback()) {
+        "remote"
+    } else {
+        "local-browser"
+    };
+    crate::policy::check_client(kind)
+}
+
+/// Reserve the selected port without listening. A stale forwarding rule can
+/// reach a private socket, so check that port before accepting connections.
+pub(crate) async fn loopback(port: u16) -> Result<TcpListener> {
+    const UNAVAILABLE: &str =
+        "Cannot bind the localhost port. Check for another T3 Code window using this profile.";
+    if crate::policy::client("remote") {
+        return TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .await
+            .context(UNAVAILABLE);
+    }
+    let socket = TcpSocket::new_v4()?;
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    socket
+        .bind((Ipv4Addr::LOCALHOST, port).into())
+        .context(UNAVAILABLE)?;
+    managed::check_serve(socket.local_addr()?.port()).await?;
+    Ok(socket.listen(1024)?)
+}
 
 #[derive(Default)]
 pub(crate) struct Network {
@@ -38,6 +73,7 @@ pub(crate) async fn listeners(
         );
         return Ok(vec![]);
     }
+    crate::policy::check_client("remote")?;
     let mut addresses = BTreeSet::new();
     if request.is_unspecified() {
         for (_, nic) in &sysinfo::Networks::new_with_refreshed_list() {
@@ -71,29 +107,40 @@ pub(crate) async fn listeners(
 }
 
 async fn tailscale(args: &[&str]) -> Result<Vec<u8>> {
+    async fn collect(stream: impl tokio::io::AsyncRead + Unpin, limit: u64) -> Result<Vec<u8>> {
+        let mut data = Vec::new();
+        stream.take(limit + 1).read_to_end(&mut data).await?;
+        ensure!(
+            data.len() as u64 <= limit,
+            "Tailscale returned too much data"
+        );
+        Ok(data)
+    }
     let operation = async {
+        let audit = args == ["serve", "status", "--json"] && !crate::policy::client("remote");
         let mut process = Command::new("tailscale")
             .args(args)
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(if audit { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .context("Install Tailscale and sign in first")?;
-        let mut bytes = Vec::new();
-        process
-            .stdout
-            .take()
-            .context("Missing Tailscale output")?
-            .take(4 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .await?;
-        ensure!(
-            bytes.len() <= 4 * 1024 * 1024,
-            "Tailscale returned too much data"
+        let output = collect(
+            process.stdout.take().context("Missing Tailscale output")?,
+            4 * 1024 * 1024,
         );
+        let (bytes, diagnostic) = if let Some(error) = process.stderr.take() {
+            tokio::try_join!(output, collect(error, 16 * 1024))?
+        } else {
+            (output.await?, Vec::new())
+        };
+        let success = process.wait().await?.success();
+        if !success && audit && managed::offline(&diagnostic) {
+            return Ok(b"null".to_vec());
+        }
         ensure!(
-            process.wait().await?.success(),
+            success,
             "Tailscale is not ready or Serve is unavailable with the current permissions"
         );
         Ok(bytes)
@@ -199,6 +246,7 @@ impl Network {
         (local == origin && authority == header).then(|| authority.clone())
     }
     async fn serve(&self, host: &Host, origin: &str, port: u16, create: bool) -> Result<String> {
+        crate::policy::check_client("remote")?;
         let _guard = self.configure.lock().await;
         ensure!(
             port != 0 && origin.starts_with("http://127.0.0.1:"),
@@ -243,6 +291,9 @@ impl Network {
     }
 }
 pub(crate) fn restore(host: &Shared) {
+    if !crate::policy::client("remote") {
+        return;
+    }
     let Some(origin) = host.connection_origin() else {
         return;
     };
@@ -264,6 +315,7 @@ pub(crate) fn restore(host: &Shared) {
     });
 }
 pub(crate) async fn pair(host: &Host, input: &Value) -> Result<Value> {
+    crate::policy::check_client("remote")?;
     let local = host
         .connection_origin()
         .context("Start the server in Settings or run t3 serve before pairing")?;

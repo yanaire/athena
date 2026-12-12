@@ -20,6 +20,7 @@ impl Auth {
         key: &str,
         approval: bool,
     ) -> Result<(String, OffsetDateTime)> {
+        crate::policy::require("connect")?;
         ensure!(
             URL_SAFE_NO_PAD
                 .decode(key)

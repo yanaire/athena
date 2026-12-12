@@ -1,6 +1,10 @@
 use std::path::PathBuf;
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(t3_dev_policy)");
+    if std::env::var("PROFILE").as_deref() == Ok("debug") {
+        println!("cargo::rustc-cfg=t3_dev_policy");
+    }
     println!("cargo::rustc-check-cfg=cfg(t3_bundled_web)");
     println!("cargo::rerun-if-env-changed=T3_WEB_DIST");
     let configured = std::env::var_os("T3_WEB_DIST");

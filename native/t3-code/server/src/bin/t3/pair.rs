@@ -44,6 +44,8 @@ fn duration(input: &str) -> Result<u64, String> {
 }
 impl Client {
     pub(super) async fn pair(&self, input: Args) -> Result<()> {
+        // Check before asking a running owner to create a persistent route.
+        t3_server::policy::check_client("remote")?;
         let mut args = json!({"ttlMs":input.ttl,"label":input.label,"local":input.local});
         let mut scopes = Vec::new();
         for scope in input.scope {

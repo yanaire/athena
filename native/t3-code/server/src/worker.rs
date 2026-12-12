@@ -74,7 +74,7 @@ impl Host {
         })
     }
 
-    fn claim(self: &Arc<Self>, thread: &str, run: &str) -> Result<Option<Turn>> {
+    pub(crate) fn claim(self: &Arc<Self>, thread: &str, run: &str) -> Result<Option<Turn>> {
         self.database.transaction(|db, _| {
             if db.execute(
                 "UPDATE outbox SET started=1 WHERE thread=?1 AND run=?2 AND started=0
@@ -90,10 +90,21 @@ impl Host {
             let mut p = Projection::load(db, thread)?;
             let cwd = self.thread_cwd(db, &p)?;
             let record = p.row("runs", run)?;
+            let message = p
+                .row("messages", required(record, "userMessageId")?)?
+                .clone();
+            if !crate::policy::allowed("webhookTasks")
+                && let Some(id) = message["scheduledTaskId"].as_str()
+                && crate::db::records::read(db, crate::schedule::TASKS, id)?
+                    .is_none_or(|task| task["schedule"]["type"] == "webhook")
+            {
+                crate::policy::require("webhookTasks")?;
+            }
             let selection = record["modelSelection"].clone();
             let provider = required(&selection, "instanceId")?.to_string();
             let settings = crate::config::providers::stored(db)?;
             let driver = crate::config::providers::driver(&settings, &provider)?;
+            crate::policy::check_mode(required(&intent, "runtimeMode")?)?;
             ensure!(
                 crate::config::providers::modes(&driver)
                     .contains(&required(&intent, "runtimeMode")?),
@@ -103,9 +114,6 @@ impl Host {
             if driver == "acpRegistry" {
                 crate::setup::acp::load_credentials(self, db, &mut profile)?;
             }
-            let message = p
-                .row("messages", required(record, "userMessageId")?)?
-                .clone();
             let previous = p.rows("runs").iter().rev().find(|r| {
                 r["completedAt"].is_string()
                     && r["providerThreadId"].is_string()

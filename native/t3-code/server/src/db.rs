@@ -241,10 +241,23 @@ impl Database {
         self.read(Self::settings_from)
     }
     pub(crate) fn settings_from(db: &Connection) -> Result<Value> {
+        let mut settings = Self::raw_settings(db)?;
+        Self::effective_settings(&mut settings)?;
+        Ok(settings)
+    }
+
+    fn raw_settings(db: &Connection) -> Result<Value> {
         Ok(serde_json::from_str(
-            &read_meta(db, "settings")?
-                .unwrap_or_else(|| r#"{"defaultRuntimeMode":"approval-required"}"#.to_owned()),
+            &read_meta(db, "settings")?.unwrap_or_else(|| "{}".to_owned()),
         )?)
+    }
+    fn effective_settings(data: &mut Value) -> Result<()> {
+        crate::policy::apply(data)?;
+        data.as_object_mut()
+            .context("Invalid settings")?
+            .entry("defaultRuntimeMode")
+            .or_insert_with(|| json!("approval-required"));
+        Ok(())
     }
 
     pub fn update_settings(
@@ -253,13 +266,11 @@ impl Database {
         patch: &Value,
         caller_project: Option<&str>,
     ) -> Result<Value> {
+        let input = patch;
         let patch = patch.as_object().context("Missing settings patch")?;
         let (before, settings) = self.edit_records(|db| {
-            let mut current: Value =
-                serde_json::from_str(&read_meta(db, "settings")?.unwrap_or_else(|| {
-                    r#"{"defaultRuntimeMode":"approval-required"}"#.to_owned()
-                }))?;
-            let original = current.clone();
+            let mut current = Self::raw_settings(db)?;
+            let mut original = current.clone();
             for (key, value) in patch {
                 ensure!(
                     !matches!(
@@ -295,13 +306,16 @@ impl Database {
                     current[key] = value.clone();
                 }
             }
+            // Vet the user's actual patch and restore every echoed overlay
+            // before touching credentials, listeners or durable settings.
+            crate::policy::changes(&original, &mut current, input)?;
             if ["deviceHosts", "easDeviceHosts", "simlockDeviceHosts"]
                 .iter()
                 .any(|key| patch.contains_key(*key))
             {
                 crate::device::protect(host, db, &original, &mut current)?;
             }
-            if patch.contains_key("observability") {
+            if patch.contains_key("observability") && crate::policy::allowed("telemetry") {
                 crate::diagnostics::telemetry::protect(host, db, &mut current, &original)?;
             }
             if patch.contains_key("usageLimitSources") {
@@ -324,6 +338,8 @@ impl Database {
                 "Settings too large"
             );
             put_meta(db, "settings", &current.to_string())?;
+            Self::effective_settings(&mut original)?;
+            Self::effective_settings(&mut current)?;
             Ok((original, current))
         })?;
         if settings

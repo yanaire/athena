@@ -386,6 +386,7 @@ impl App {
             .iter()
             .any(|j| self.jobs.busy(*j));
         let state = &mut self.settings.accounts;
+        let policy = Policy::from_config(&self.config);
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -408,7 +409,15 @@ impl App {
                     if button(ui, Icon::Refresh, "새로고침", false).clicked() {
                         action = Some(Change::Refresh);
                     }
-                    if button(ui, Icon::Plus, "서버 추가", false).clicked() {
+                    let locked = policy.pinned("usageLimitSources");
+                    if locked {
+                        caption(ui, &policy.reason());
+                    }
+                    if ui
+                        .add_enabled_ui(!locked, |ui| button(ui, Icon::Plus, "서버 추가", false))
+                        .inner
+                        .clicked()
+                    {
                         state.edit = Some(Source::open("", &Value::Null));
                     }
                 }
@@ -444,7 +453,7 @@ impl App {
                     if p["driver"]=="claudeAgent"{
                         let mut profile=self.config["settings"]["providerInstances"][instance].clone();
                         let mut allow=profile["usageAccess"]=="allowed";
-                        if ui.checkbox(&mut allow,"이 계정에서 사용량 조회 허용").changed(){
+                        if managed_checkbox(ui,&self.config,&format!("providerInstances.{instance}"), &mut allow,"이 계정에서 사용량 조회 허용"){
                             if !profile.is_object(){profile=json!({"driver":p["driver"]});}
                             profile["usageAccess"]=json!(if allow{"allowed"}else{"denied"});
                             action=Some(Change::Save(json!({"patch":{},"providerInstanceMutation":{
@@ -468,7 +477,8 @@ impl App {
                         ui.strong(cfg["label"].as_str().unwrap_or(name));
                         chip(ui,s(cfg,"kind"),muted());
                         caption(ui,s(cfg,"url"));
-                        if ui.button("편집").clicked(){action=Some(Change::Edit(name.into(),cfg.clone()));}
+                        let locked=lock_note(ui,policy.setting(&format!("usageLimitSources.{name}")));
+                        if ui.add_enabled(!locked,egui::Button::new("편집")).clicked(){action=Some(Change::Edit(name.into(),cfg.clone()));}
                     });
                     if cfg["enabled"]==false{caption(ui,"사용 안 함");return;}
                     if snapshot.is_null(){caption(ui,"새로고침하여 한도 확인");return;}

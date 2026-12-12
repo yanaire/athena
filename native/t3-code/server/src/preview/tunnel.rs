@@ -80,10 +80,11 @@ pub(super) async fn upgrade(
         return StatusCode::FORBIDDEN.into_response();
     }
     let disabled_token = lock(&host.preview.tunnels).clone();
-    if !host
-        .database
-        .settings()
-        .is_ok_and(|s| s.get("enablePreviewTunnel").is_none_or(|v| v == true))
+    if !crate::policy::allowed("previewTunnel")
+        || !host
+            .database
+            .settings()
+            .is_ok_and(|s| s.get("enablePreviewTunnel").is_none_or(|v| v == true))
     {
         return disabled();
     }

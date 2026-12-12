@@ -198,6 +198,27 @@ struct Book {
     devices: BTreeMap<String, Value>,
 }
 impl Book {
+    /// Credentials removed on policy rollout must not become usable again
+    /// after another restart. A startup URL, unlike a pairing code, can sign
+    /// in a local browser; keep only sessions issued on a known local origin.
+    fn restrict(&mut self, remote: bool, connect: bool) -> bool {
+        let before =
+            self.grants.len() + self.sessions.len() + self.codes.len() + self.devices.len();
+        if !remote {
+            self.grants.clear();
+            self.codes.clear();
+            self.sessions.retain(|_, session| {
+                session.subject == "startup" && session.client["ipAddress"] == "127.0.0.1"
+            });
+        }
+        if !remote || !connect {
+            self.devices.clear();
+            self.grants.retain(|_, g| g.subject != connect::CLOUD);
+            self.sessions.retain(|_, s| s.subject != connect::CLOUD);
+        }
+        before != self.grants.len() + self.sessions.len() + self.codes.len() + self.devices.len()
+    }
+
     fn purge(&mut self) {
         let now = OffsetDateTime::now_utc();
         self.grants.retain(|_, g| g.expires > now);
@@ -239,6 +260,12 @@ impl Auth {
             .transpose()?
             .unwrap_or_default();
         book.purge();
+        if book.restrict(
+            crate::policy::client("remote"),
+            crate::policy::allowed("connect"),
+        ) {
+            db.put("access", "book", &serde_json::to_value(&book)?)?;
+        }
         let cookie = if port == 0 {
             format!("t3code_session_{}", &digest(&db.environment)[..12])
         } else {

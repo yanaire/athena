@@ -36,6 +36,72 @@ async function microphone(page, cache) {
     });
   }, pcm.toString("base64"));
 }
+// The stream POST returns a ticket, not audio. The host can still be
+// loading a local engine or encoding MP3. Observe the actual completion
+// and keep the original 6.8 s limit for browser playback after that.
+export async function playMessage(page, button, origin) {
+  const started = performance.now();
+  const trace = {};
+  const mark = (step) => (trace[step] ??= Math.round(performance.now() - started));
+  // The reader removes its player on end/error. Latch events on the
+  // clicked message before the click, including very short replies.
+  const probe = await button.evaluateHandle((node) => {
+    const row = node.closest(".assistant.message");
+    const controller = new AbortController();
+    const state = { status: "waiting", close: () => controller.abort() };
+    const observe = (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLAudioElement) || !event.composedPath().includes(row)) return;
+      const url = new URL(target.currentSrc || target.src, document.baseURI);
+      if (url.origin !== location.origin || url.pathname !== "/api/voice/synthesis/audio") return;
+      if (event.type === "error") state.status = "media error " + (target.error?.code || 0);
+      else if (target.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) state.status = "playing";
+    };
+    // Capture before Yew's delegated error handler removes the media src.
+    for (const type of ["playing", "error"])
+      window.addEventListener(type, observe, { capture: true, signal: controller.signal });
+    return state;
+  });
+  try {
+    let duration;
+    const [completion] = await Promise.all([
+      page.waitForResponse(
+        async (response) => {
+          const url = new URL(response.url());
+          if (url.origin !== origin || !url.pathname.startsWith("/api/voice/synthesis/"))
+            return false;
+          const path = url.pathname.slice("/api/voice/synthesis/".length);
+          if (!["local/stream", "audio", "timings"].includes(path)) return false;
+          mark(path + " " + response.status());
+          if (!response.ok()) return true;
+          if (path !== "timings") return false;
+          const result = await response.json().catch(() => null);
+          if (!result) throw new Error("Invalid speech timing response");
+          if (result.done !== true) return false;
+          duration = result.durationSeconds;
+          mark("done");
+          return true;
+        },
+        { timeout: 45_000 },
+      ),
+      button.click(),
+    ]);
+    assert.ok(completion.ok(), "Speech request failed: HTTP " + completion.status());
+    // The host omits durationSeconds for a job that finished in error.
+    assert.ok(Number.isFinite(duration) && duration > 0, "Speech produced no audio");
+    await page.waitForFunction((state) => state.status !== "waiting", probe, { timeout: 6800 });
+    assert.equal(await probe.evaluate((state) => state.status), "playing");
+  } catch (error) {
+    // Only fixed route names, status codes and milliseconds. No URLs,
+    // pairing credentials, speech text, or response bodies in diagnostics.
+    console.error("Voice playback milestones (ms)", trace);
+    throw error;
+  } finally {
+    await probe.evaluate((state) => state.close()).catch(() => {});
+    await probe.dispose();
+  }
+}
+
 export async function test({ origin, cookie, cache }) {
   const response = await fetch(origin + "/api/auth/pairing-token", {
     method: "POST",
@@ -47,9 +113,9 @@ export async function test({ origin, cookie, cache }) {
   const { credential } = await response.json();
   const ui = await openPage(origin, { fakeMic: true });
   const page = ui.page;
-  await microphone(page, cache);
   const button = (name) => page.getByRole("button", { name, exact: true });
   try {
+    await microphone(page, cache);
     await page.goto(origin + "/pair#token=" + encodeURIComponent(credential));
     await page.locator(".home").waitFor();
     await button("+ 새 대화").click();
@@ -85,10 +151,7 @@ export async function test({ origin, cookie, cache }) {
       await page.evaluate(() => window.captured.every((track) => track.readyState === "ended")),
     );
     await button("전송").click();
-    await button("읽기").first().click();
-    await page.waitForFunction(() => document.querySelector("audio")?.readyState >= 2, null, {
-      timeout: 6800,
-    });
+    await playMessage(page, button("읽기").first(), origin);
     await page.screenshot({ path: "target/workspace-speaking.png" });
     ui.check();
     console.log(

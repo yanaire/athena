@@ -238,6 +238,7 @@ fn metadata(p: &mut Projection, kind: &str, input: &Value) -> Result<()> {
         }
         "thread.runtime-mode.set" => {
             let mode = required(input, "runtimeMode")?;
+            crate::policy::check_mode(mode)?;
             ensure!(
                 matches!(
                     mode,

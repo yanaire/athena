@@ -166,6 +166,7 @@ impl Projection {
         let settings = crate::config::providers::stored(db)?;
         let driver = crate::config::providers::driver(&settings, provider)?;
         let runtime = required(&self.0["thread"], "runtimeMode")?;
+        crate::policy::check_mode(runtime)?;
         ensure!(
             crate::config::providers::modes(&driver).contains(&runtime),
             "Unsupported runtime mode for this provider"

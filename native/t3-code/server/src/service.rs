@@ -125,6 +125,7 @@ impl Installation {
                     );
                 }
                 self.settings.change(input)?;
+                crate::network::check_listener(self.settings.lan()?)?;
                 if let Some(project) = self.settings.entries.get("T3CODE_SERVICE_PROJECT") {
                     ensure!(
                         Path::new(project).is_absolute() && Path::new(project).is_dir(),
@@ -171,6 +172,7 @@ impl Installation {
                 Ok(true)
             }
             "start" | "restart" => {
+                crate::network::check_listener(self.settings.lan()?)?;
                 let old = installed.context("Run t3 service install first")?;
                 ensure!(!old.log().is_symlink(), "Unexpected service log link");
                 manager::start(old, action == "restart", live)?;
@@ -225,7 +227,22 @@ fn control(profile: &Path, action: &str, input: &Value) -> Result<Value> {
     Ok(result)
 }
 
+/// Check the final route selection before prompting for OAuth or creating
+/// service files. The service rechecks the saved settings on every start.
+pub fn check_routes(profile: &Path, input: &Value) -> Result<()> {
+    crate::policy::current()?;
+    if input["connect"] == true {
+        crate::policy::require("connect")?;
+    }
+    let mut settings = Settings::open(profile)?;
+    settings.change(input)?;
+    crate::network::check_listener(settings.lan()?)
+}
+
 pub async fn manage(profile: &Path, operation: &str, input: Value) -> Result<Value> {
+    if matches!(operation, "install" | "update" | "start" | "restart") {
+        check_routes(profile, &input)?;
+    }
     let profile = profile.to_owned();
     let action = operation.to_owned();
     let current = crate::local::request(&profile, "host.service-state", json!({}))

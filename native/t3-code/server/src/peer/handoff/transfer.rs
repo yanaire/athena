@@ -157,6 +157,17 @@ async fn prepare(
         "projectId":handoff["projectId"],"title":t["title"],"modelSelection":t["modelSelection"],"runtimeMode":mode(t,link)?,
         "interactionMode":t["interactionMode"],"messages":conversation(projection),"continuationPrompt":prompt});
     if let Some(bundle) = package {
+        // A destination may give the same instance name a different driver.
+        // Confirm that mapping before the first transfer, not only on import.
+        managed::check_call(
+            host,
+            env,
+            "t3_thread_import",
+            &input,
+            mode(t, link)?,
+            s(t, "interactionMode"),
+        )
+        .await?;
         input["bundle"] = upload(host, t, env, bundle).await?;
     }
     host.database.transaction(|db, _| {
@@ -184,6 +195,8 @@ async fn move_once(host: &Shared, record: &Value) -> Result<()> {
     }
     let p = host.database.read(|db| checked(db, record))?;
     let t = &p.0["thread"];
+    // Recheck restored handoffs before contacting a peer or packing files.
+    managed::check_selection(host, t)?;
     let env = required(&t["handoff"], "environmentId")?;
     let link = stored(host, env)?;
     ensure!(

@@ -12,6 +12,7 @@ mod device;
 mod diagnostics;
 mod events;
 mod peer;
+pub mod policy;
 mod settlement;
 mod voice;
 pub use voice::Dictation;

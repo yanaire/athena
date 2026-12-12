@@ -32,6 +32,39 @@ target/debug/t3 --base-dir "$trial/web" serve "$trial/project"
 
 터미널에 표시되는 일회용 페어링 링크를 같은 컴퓨터에서 여세요. 링크에 인증 정보가 포함되므로 로그나 이슈에 붙여 넣지 마세요. 서버 종료는 Ctrl+C입니다.
 
+## 관리 정책 확인
+
+이 브랜치에서는 [인수인계 초안](handoff/managed-policy.patch)을 이미 반영했습니다. 다시 적용하지 마세요. 정책은 호스트를 시작할 때 한 번 읽습니다. 파일이 없으면 기존 설정을 그대로 사용하고, 잘못된 정책이나 중복된 배포 경로가 있으면 새 호스트를 시작하지 않습니다(종료 코드 77). 정책을 바꾸거나 제거했다면 앱과 백그라운드 호스트를 재시작하세요. 잠긴 값은 사용자 설정에 덮어쓰지 않습니다.
+
+실제 기기 정책을 바꾸지 않고 임시 프로필에서 검사하려면 위의 디버그 빌드와 `trial` 경로를 사용하세요.
+
+```sh
+cat > "$trial/policy.json" <<'JSON'
+{
+  "schemaVersion": 1,
+  "organization": "Example Lab",
+  "settings": {"defaultAutoPull": {"locked": true, "value": false}},
+  "limits": {
+    "clients": ["desktop", "local-browser"],
+    "maxRuntimeMode": "approval-required",
+    "telemetry": false,
+    "webhookTasks": false,
+    "previewTunnel": false,
+    "updates": {"mode": "off"}
+  }
+}
+JSON
+target/debug/t3 --base-dir "$trial/policy-test" policy check "$trial/policy.json"
+T3CODE_DEV_MANAGED_POLICY_PATH="$trial/policy.json" \
+  target/debug/t3 --base-dir "$trial/policy-test" policy show
+T3CODE_DEV_MANAGED_POLICY_PATH="$trial/policy.json" \
+  target/debug/t3-code "$trial/project" --base-dir "$trial/policy-test"
+```
+
+- `policy settings`는 관리 가능한 설정을, `policy show`는 설치된 정책과 실행 중인 호스트의 적용 상태를 보여 줍니다. `policy templates "$trial/templates" --policy "$trial/policy.json"`은 배포용 초안 파일만 만듭니다. 정책에는 비밀 키나 인증 정보를 넣지 마세요.
+- 개발용 경로 변수는 디버그 빌드에서만 사용합니다. 일반 경로는 Linux `/etc/t3code/policy.json`, macOS `/Library/Application Support/T3Code/policy.json`, Windows `C:\Program Files\T3Code\policy.json`입니다. macOS 관리 환경설정 또는 Windows 그룹 정책을 쓴다면 파일 방식과 중복하지 마세요.
+- 테스트: `cargo test --locked -p t3-server --lib`와 `cargo test --locked -p t3-server --test policy_cli`. 후자의 실행 중 호스트 검사는 사설 로컬 소켓 또는 명명된 파이프를 열 수 있는 환경이 필요합니다. 지원 환경에서 원격 연결과 실제 OS 정책 배포 동작을 별도로 검증해야 합니다.
+
 ## 기본 검사
 
 ```sh

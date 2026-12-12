@@ -2,11 +2,8 @@
 //! It has no pairing, workspace, file or shell routes.
 use super::*;
 use axum::{Router, middleware, routing::any};
-use std::{
-    net::Ipv4Addr,
-    sync::atomic::{AtomicU16, Ordering},
-};
-use tokio::{net::TcpListener, sync::Mutex, task::JoinHandle};
+use std::sync::atomic::{AtomicU16, Ordering};
+use tokio::{sync::Mutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
@@ -43,6 +40,7 @@ pub async fn configure(host: &Shared, settings: &Value) -> Result<Value> {
         host.database.delete("desktop", "webhook-listener")?;
         host.hooks.stop().await;
     } else if settings["enabled"] == true {
+        crate::policy::require("webhookTasks")?;
         let port = settings["port"].as_u64().unwrap_or(0);
         ensure!(
             port == 0 || (1024..=65535).contains(&port),
@@ -54,7 +52,7 @@ pub async fn configure(host: &Shared, settings: &Value) -> Result<Value> {
             session.is_none(),
             "Disable the listener before changing its port"
         );
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        let listener = crate::network::loopback(port)
             .await
             .context("Webhook port is unavailable")?;
         let port = listener.local_addr()?.port();

@@ -38,20 +38,25 @@ struct Args {
     smoke: Option<PathBuf>,
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<std::process::ExitCode> {
     if t3_server::device_command_selected() {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(t3_server::run_device_command());
+            .block_on(t3_server::run_device_command())
+            .map(|()| std::process::ExitCode::SUCCESS);
     }
     if t3_server::bridge::selected() {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(t3_server::bridge::run());
+            .block_on(t3_server::bridge::run())
+            .map(|()| std::process::ExitCode::SUCCESS);
     }
     let args = Args::parse();
+    if let Err(code) = t3_server::policy::validate_startup() {
+        return Ok(code);
+    }
     #[cfg(feature = "smoke")]
     if args.smoke.is_some() && (args.project.is_none() || args.base_dir.is_none()) {
         anyhow::bail!("Select an isolated test folder and profile");
@@ -101,5 +106,6 @@ fn main() -> Result<()> {
     if restart {
         t3_server::launch_selected_release(&update_profile)?;
     }
-    result.map_err(|e| anyhow::anyhow!("Native window failed: {e}"))
+    result.map_err(|e| anyhow::anyhow!("Native window failed: {e}"))?;
+    Ok(std::process::ExitCode::SUCCESS)
 }

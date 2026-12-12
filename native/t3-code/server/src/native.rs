@@ -324,6 +324,13 @@ pub struct NativeHost {
 
 impl NativeHost {
     pub fn default_project(state: &std::path::Path) -> Result<PathBuf> {
+        crate::policy::check_client("desktop")?;
+        Self::control_project(state)
+    }
+
+    // A CLI owner can inspect/unlink Connect even on web-only deployments.
+    pub(crate) fn control_project(state: &std::path::Path) -> Result<PathBuf> {
+        crate::policy::current()?;
         crate::server::prepare(state)?;
         let state = state.canonicalize()?;
         let db = state.join("t3-code.sqlite");
@@ -358,6 +365,7 @@ impl NativeHost {
     }
 
     pub async fn start(options: Options) -> Result<Self> {
+        crate::policy::check_client("desktop")?;
         let host = tokio::task::spawn_blocking(move || -> Result<Shared> {
             let host = open_host(
                 options,

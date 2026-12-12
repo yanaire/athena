@@ -2739,7 +2739,14 @@
           }
         ]
       },
-      "defaultThreadEnvMode": {},
+      "defaultThreadEnvMode": {
+        "type": "string",
+        "enum": [
+          "local",
+          "worktree"
+        ],
+        "$defs": {}
+      },
       "newWorktreesStartFromOrigin": {
         "anyOf": [
           {
@@ -3567,7 +3574,53 @@
           }
         ]
       },
-      "usageModelFilter": {},
+      "usageModelFilter": {
+        "type": "object",
+        "properties": {
+          "include": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "model": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                }
+              },
+              "required": [
+                "model"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "model": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                }
+              },
+              "required": [
+                "model"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "$defs": {}
+      },
       "mcpServers": {
         "anyOf": [
           {
@@ -3988,6 +4041,20 @@
     "worktreesDirectory": "",
     "worktreeSubmodules": null
   },
+  "noDefault": [
+    "backgroundActivity.baseProfile",
+    "backgroundActivity.overrides.automaticGitFetchInterval",
+    "backgroundActivity.overrides.hostPowerMonitorActiveInterval",
+    "backgroundActivity.overrides.hostPowerMonitorIdleInterval",
+    "backgroundActivity.overrides.pauseWhenClientLowPower",
+    "backgroundActivity.overrides.pauseWhenHostLocked",
+    "backgroundActivity.overrides.pauseWhenHostLowPower",
+    "backgroundActivity.overrides.pauseWhenOnBattery",
+    "backgroundActivity.overrides.providerHealthRefreshInterval",
+    "defaultThreadEnvMode",
+    "idleCompaction",
+    "usageModelFilter"
+  ],
   "overrides": [
     "worktreeCleanup",
     "defaultModelSelection",

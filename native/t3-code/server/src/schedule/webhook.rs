@@ -47,12 +47,17 @@ pub fn remove(db: &Connection, key: &str) -> Result<()> {
 }
 
 pub fn rotate(host: &Host, db: &Connection, t: &mut Value) -> Result<()> {
+    crate::policy::require("webhookTasks")?;
     ensure!(t["schedule"]["type"] == "webhook", "Task has no webhook");
     vault::set(host, db, &token_key(required(t, "id")?), &auth::secret())
 }
 
 pub fn decorate(host: &Host, db: &Connection, t: &mut Value) -> Result<()> {
     if t["schedule"]["type"] != "webhook" {
+        return Ok(());
+    }
+    if !crate::policy::allowed("webhookTasks") {
+        t["enabled"] = json!(false);
         return Ok(());
     }
     let key = required(t, "id")?;
@@ -365,6 +370,9 @@ fn deliver(host: &Host, input: Input) -> Result<Outcome> {
 }
 
 pub fn flush(host: &Host, at: DateTime<Utc>) -> Result<()> {
+    if !crate::policy::allowed("webhookTasks") {
+        return Ok(());
+    }
     let stamp = at.timestamp_millis();
     let due=host.database.read(|db|{
         let mut sql=db.prepare_cached("SELECT p.key FROM records p JOIN records t ON t.namespace=? AND t.key=p.value->>'taskId'
@@ -409,6 +417,9 @@ pub async fn receive(
     req: Request,
 ) -> Response {
     use StatusCode as Code;
+    if !crate::policy::allowed("webhookTasks") {
+        return response(Code::NOT_FOUND, "not_found", json!({"error":"not_found"}));
+    }
     if !matches!(req.method().as_str(), "GET" | "POST" | "PUT" | "PATCH") {
         let mut out = response(
             Code::METHOD_NOT_ALLOWED,

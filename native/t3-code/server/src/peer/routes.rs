@@ -46,7 +46,7 @@ async fn pair(
     Json(input): Json<Value>,
 ) -> Result<Response, StatusCode> {
     let session = authorize(&host, &headers)?;
-    if session.level() != "full-access" {
+    if session.level() != "full-access" || !crate::policy::mode_allowed("full-access") {
         return Err(StatusCode::FORBIDDEN);
     }
     let label = input["clientLabel"]

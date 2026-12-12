@@ -137,6 +137,10 @@ impl std::fmt::Display for Failed {
 }
 impl std::error::Error for Failed {}
 pub(crate) fn relay_failure(error: &anyhow::Error) -> Value {
+    if !crate::policy::allowed("connect") {
+        return json!({"_tag":"RelayClientInstallFailedError","reason":"managed_by_policy",
+            "message":error.to_string()});
+    }
     let problem = error.downcast_ref::<Failed>();
     json!({"_tag":"RelayClientInstallFailedError","reason":problem.map_or("write_failed",|e|e.0),
         "message":problem.map_or("Could not install the relay client in this profile",|e|e.1)})
@@ -326,6 +330,7 @@ pub(crate) async fn relay_request(
         method == "cloud.installRelayClient",
         "Unknown relay command"
     );
+    crate::policy::require("connect")?;
     let value = tokio::select! {
         result=install(host,stream)=>result,
         _=host.shutdown.cancelled()=>bail!("Server stopped")

@@ -226,6 +226,7 @@ async fn drive(
     }
 }
 pub(super) async fn start(host: &Shared, cfg: &Value) -> Result<Value> {
+    crate::policy::require("connect")?;
     ensure!(
         cfg["confirmedOrigin"] == proof::local_origin(host)? && cfg["revoked"] != true,
         "Unconfirmed tunnel origin"
@@ -312,6 +313,9 @@ async fn reconcile(host: &Shared) -> Result<()> {
     Ok(())
 }
 pub(crate) async fn service(host: Shared) {
+    if !crate::policy::allowed("connect") {
+        return;
+    }
     tokio::join!(
         run(host.clone()),
         inbox(&host),

@@ -1,6 +1,66 @@
 use super::*;
+use futures_util::{
+    FutureExt,
+    future::{LocalBoxFuture, Shared},
+};
 use pulldown_cmark::{Event as Token, Parser, Tag, TagEnd};
+use std::{cell::RefCell, collections::HashMap};
 use web_sys::{HtmlAudioElement, SpeechSynthesisUtterance};
+
+// Like upstream's read-aloud button, warm each local voice at most once
+// per four minutes per environment (one origin per browser page). Never
+// submit text, contact a cloud provider, or download a model here.
+const WARM_INTERVAL_MS: f64 = 4. * 60_000.;
+type Ready = Shared<LocalBoxFuture<'static, bool>>;
+struct Warmup {
+    at: f64,
+    ready: Ready,
+}
+thread_local! {
+    static WARMUPS: RefCell<HashMap<String, Warmup>> = RefCell::default();
+}
+
+fn warm_local(prefs: &Prefs) {
+    if prefs.speaker != "local" || prefs.speech_model.is_empty() {
+        return;
+    }
+    WARMUPS.with_borrow_mut(|jobs| {
+        let now = js_sys::Date::now();
+        jobs.retain(|_, job| match job.ready.peek() {
+            None => true,
+            Some(ok) => *ok && (0. ..WARM_INTERVAL_MS).contains(&(now - job.at)),
+        });
+        jobs.entry(prefs.speech_model.clone()).or_insert_with(|| {
+            let model = prefs.speech_model.clone();
+            let ready = async move {
+                post("/api/voice/synthesis/local/prepare", json!({"model":model}))
+                    .await
+                    .is_ok()
+            }
+            .boxed_local()
+            .shared();
+            let task = ready.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                task.await;
+            });
+            Warmup { at: now, ready }
+        });
+    });
+}
+
+// The host uses try_lock for voice engines. Racing a cold prepare with
+// stream creation would fail playback rather than queue behind the load.
+async fn wait_for_warmup(prefs: &Prefs) {
+    if prefs.speaker != "local" {
+        return;
+    }
+    let task =
+        WARMUPS.with_borrow(|jobs| jobs.get(&prefs.speech_model).map(|job| job.ready.clone()));
+    if let Some(task) = task {
+        // Best effort: the normal stream request still reports actual errors.
+        task.await;
+    }
+}
 
 fn plain(input: &str, skip: bool) -> String {
     let mut text = String::new();
@@ -110,6 +170,7 @@ impl Read {
         let link = ctx.link().clone();
         wasm_bindgen_futures::spawn_local(async move {
             let render = async {
+                wait_for_warmup(&prefs).await;
                 let path = format!("/api/voice/synthesis/{}/stream", prefs.speaker);
                 let result = post(
                     &path,
@@ -167,6 +228,7 @@ impl Component for Read {
     type Message = Msg;
     type Properties = Props;
     fn create(_: &Context<Self>) -> Self {
+        warm_local(&Prefs::load());
         Self {
             word: String::new(),
             phase: String::new(),

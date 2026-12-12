@@ -55,6 +55,7 @@ impl Host {
         let folder = tempfile::tempdir()?;
         let mut cmd = Command::new(binary);
         cmd.current_dir(folder.path())
+            .args(crate::policy::launch_args(&driver, &profile)?)
             .env_remove("T3CODE_HOME")
             .env_remove("T3CODE_DEV_AUTH_TOKEN")
             .env_remove("T3CODE_MCP_TOKEN");

@@ -412,7 +412,15 @@ impl App {
             card(ui, |ui| {
                 ui.strong("리뷰 가이드");
                 ui.label("생성을 누르면 이 PR의 변경 내용을 설정한 모델로 보내 검토할 파일과 질문을 정리합니다.");
-                if ui.button("리뷰 가이드 사용").clicked() {
+                let locked = crate::settings::lock_note(
+                    ui,
+                    crate::settings::Policy::from_config(&self.config)
+                        .setting("reviewGuidesEnabled"),
+                );
+                if ui
+                    .add_enabled(!locked, egui::Button::new("리뷰 가이드 사용"))
+                    .clicked()
+                {
                     self.load(
                         Job::Settings,
                         "server.updateSettings",

@@ -369,6 +369,7 @@ impl App {
     }
 
     pub(super) fn diagnostic_actions(&mut self, ui: &mut Ui) {
+        let updates_allowed = !lock_note(ui, Policy::from_config(&self.config).denial("updates"));
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
@@ -401,7 +402,7 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    !self.jobs.busy(Job::Release),
+                    updates_allowed && !self.jobs.busy(Job::Release),
                     egui::Button::new("T3 원본 버전 조회"),
                 )
                 .clicked()
@@ -416,7 +417,9 @@ impl App {
                 chip(ui, &format!("npm · {version}"), muted());
             }
         });
-        if self.config["environment"]["capabilities"]["serverSelfUpdate"].is_string() {
+        if updates_allowed
+            && self.config["environment"]["capabilities"]["serverSelfUpdate"].is_string()
+        {
             self.native_update(ui);
         }
         if let Some(form) = &mut self.settings.metrics.collector {
@@ -432,15 +435,18 @@ impl App {
                     }
                 });
                 let i=form.current;
+                let policy=Policy::from_config(&self.config);
+                let fields = ["otlpTracesUrl","otlpMetricsUrl","otlpLogsUrl"];
+                let locked=lock_note(ui,policy.setting(&format!("observability.{}",fields[i])));
                 let busy=self.jobs.busy(Job::Collector);
                 ui.horizontal_wrapped(|ui|{
                     let field=egui::TextEdit::singleline(&mut form.urls[i]).hint_text(format!("http://localhost:4318/v1/{}",["traces","metrics","logs"][i]))
                         .password(!form.reveal).desired_width((ui.available_width()-85.).max(140.));
-                    if ui.add_enabled(!busy,field).changed(){form.checked=None;}
+                    if ui.add_enabled(!busy&&!locked,field).changed(){form.checked=None;}
                     ui.checkbox(&mut form.reveal,"표시");
                 });
                 ui.horizontal_wrapped(|ui|{
-                    if ui.add_enabled(!busy&&!form.urls[i].trim().is_empty(),egui::Button::new("연결 테스트")).clicked(){
+                    if ui.add_enabled(!busy&&!locked&&!form.urls[i].trim().is_empty(),egui::Button::new("연결 테스트")).clicked(){
                         test=Some(json!({"signal":(["traces","metrics","logs"][i]),"url":form.urls[i].trim()}));
                         form.checked=Some(i);form.response=Value::Null;
                     }
@@ -454,9 +460,14 @@ impl App {
                             _=>{}
                         }
                     }
-                    if ui.add_enabled(!busy&&!self.jobs.busy(Job::Settings),egui::Button::new("주소 저장")).clicked(){
-                        save=Some(json!({"patch":{"observability":{"otlpTracesUrl":form.urls[0].trim(),
-                            "otlpMetricsUrl":form.urls[1].trim(),"otlpLogsUrl":form.urls[2].trim()}}}));
+                    if ui.add_enabled(!busy&&!locked&&!self.jobs.busy(Job::Settings),egui::Button::new("주소 저장")).clicked(){
+                        let mut data=json!({});
+                        for (field,url) in fields.into_iter().zip(&form.urls) {
+                            if policy.setting(&format!("observability.{field}")).is_none() {
+                                data[field]=json!(url.trim());
+                            }
+                        }
+                        save=Some(json!({"patch":{"observability":data}}));
                     }
                 });
             });
@@ -510,7 +521,12 @@ impl App {
                             .desired_width(156.)
                             .hint_text("버전 번호"),
                     );
-                    ui.checkbox(&mut data.nightly, "Nightly");
+                    let nightly =
+                        !lock_note(ui, Policy::from_config(&self.config).denial("nightly"));
+                    if !nightly {
+                        data.nightly = false;
+                    }
+                    ui.add_enabled(nightly, egui::Checkbox::new(&mut data.nightly, "Nightly"));
                     if ui
                         .add_enabled(
                             !data.update_version.trim().is_empty(),

@@ -310,10 +310,13 @@ impl App {
         let selected = p.selected();
         if p.manage {
             let mut enabled = self.config["settings"]["enableAgentBrowserAccess"] != false;
-            if ui
-                .checkbox(&mut enabled, "에이전트의 브라우저 도구 허용")
-                .changed()
-            {
+            if crate::settings::managed_checkbox(
+                ui,
+                &self.config,
+                "enableAgentBrowserAccess",
+                &mut enabled,
+                "에이전트의 브라우저 도구 허용",
+            ) {
                 agent = Some(enabled);
             }
             p.profile_tools(ui, &mut save_profiles, &mut clear);

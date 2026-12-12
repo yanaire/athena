@@ -38,10 +38,10 @@ fn description(schedule: &Value) -> String {
         _ => "웹훅".into(),
     }
 }
-fn choose_schedule(ui: &mut Ui, schedule: &mut Value) {
+fn choose_schedule(ui: &mut Ui, schedule: &mut Value, hooks: bool) {
     ui.horizontal_wrapped(|ui|{
         for (key,label) in [("interval","일정 간격"),("fixed_time","요일과 시각"),("once","한 번"),("webhook","웹훅")]{
-            if ui.selectable_label(schedule["type"]==key,label).clicked()&&schedule["type"]!=key{
+            if ui.add_enabled_ui(hooks || key!="webhook",|ui|ui.selectable_label(schedule["type"]==key,label)).inner.clicked()&&schedule["type"]!=key{
                 *schedule=match key{
                     "interval"=>json!({"type":key,"everyMs":3600000}),
                     "fixed_time"=>json!({"type":key,"timeOfDay":"09:00","weekdays":[]}),
@@ -95,7 +95,7 @@ fn choose_schedule(ui: &mut Ui, schedule: &mut Value) {
                 caption(ui, &format!("현지 시간  {}", date(&schedule["runAt"])));
             });
         }
-        Some("webhook") => edit_webhook(ui, schedule),
+        Some("webhook") if hooks => edit_webhook(ui, schedule),
         _ => {}
     }
 }
@@ -388,18 +388,22 @@ impl App {
             4,
         );
         ui.add_space(4.);
-        card(ui, |ui| choose_schedule(ui, &mut item["schedule"]));
+        let policy = Policy::from_config(&self.config);
+        let hooks = !lock_note(ui, policy.denial("webhookTasks"));
+        card(ui, |ui| choose_schedule(ui, &mut item["schedule"], hooks));
         destination(ui, &mut item, &self.shell);
         model(ui, &self.config, &mut item);
         if item["threadId"].is_string() {
             caption(ui, "연결된 대화와 권한 설정이 같아야 합니다.");
         }
+        let policy_ok = (hooks || item["schedule"]["type"] != "webhook")
+            && !policy.mode_denied(s(&item, "runtimeMode"));
         let mut keep = true;
         ui.horizontal(|ui| {
             let valid =
                 !s(&item, "title").trim().is_empty() && !s(&item, "prompt").trim().is_empty();
             if ui
-                .add_enabled(valid && !busy, egui::Button::new("예약 저장"))
+                .add_enabled(valid && !busy && policy_ok, egui::Button::new("예약 저장"))
                 .clicked()
             {
                 let mut fields = item.clone();
@@ -460,6 +464,9 @@ impl App {
         }
         ui.separator();
         heading(ui, "로컬 웹훅 수신");
+        if lock_note(ui, Policy::from_config(&self.config).denial("webhookTasks")) {
+            return;
+        }
         let listener = &self.settings.tasks.listener;
         let active = listener["origin"].is_string();
         let saved = listener["saved"]["enabled"] == true;
@@ -544,10 +551,19 @@ impl App {
         if let Some(error) = task["lastRunError"].as_str() {
             ui.colored_label(error_color(), error);
         }
+        let policy = Policy::from_config(&self.config);
+        let denied = (hook && lock_note(ui, policy.denial("webhookTasks")))
+            || (policy.mode_denied(s(task, "runtimeMode")) && lock_note(ui, policy.ceiling()));
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let mut enabled = task["enabled"] == true;
-                if ui.checkbox(&mut enabled, "활성화").changed() {
+                if ui
+                    .add_enabled(
+                        !denied || enabled,
+                        egui::Checkbox::new(&mut enabled, "활성화"),
+                    )
+                    .changed()
+                {
                     self.load(
                         Job::TaskAction,
                         "scheduledTasks.setEnabled",
@@ -556,7 +572,7 @@ impl App {
                 }
                 if !hook
                     && ui
-                        .add_enabled(!running, egui::Button::new("지금 실행"))
+                        .add_enabled(!running && !denied, egui::Button::new("지금 실행"))
                         .clicked()
                 {
                     self.load(Job::TaskAction, "scheduledTasks.runNow", json!({"id":key}));
@@ -572,7 +588,7 @@ impl App {
                     editor.as_object_mut().unwrap().remove("webhook");
                     self.settings.tasks.editor = Some(editor);
                 }
-                if hook {
+                if hook && !denied {
                     if let Some(url) = task["webhook"]["url"].as_str()
                         && ui
                             .button("URL 복사")

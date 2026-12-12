@@ -6,6 +6,7 @@ pub(crate) struct Projection(pub Value);
 
 impl Projection {
     pub fn new(thread: &str, project: &str, input: &Value) -> Result<Self> {
+        crate::policy::check_mode(required(input, "runtimeMode")?)?;
         let selection = &input["modelSelection"];
         let instance = selection["instanceId"]
             .as_str()
@@ -42,6 +43,15 @@ impl Projection {
 
     pub fn insert(&self, db: &Connection) -> Result<()> {
         let thread = &self.0["thread"];
+        if crate::policy::active().is_some() {
+            crate::policy::check_mode(required(thread, "runtimeMode")?)?;
+            let settings = crate::config::providers::stored(db)?;
+            let instance = required(thread, "providerInstanceId")?;
+            let driver = settings["providerInstances"][instance]["driver"]
+                .as_str()
+                .unwrap_or(instance);
+            crate::policy::check_driver(driver)?;
+        }
         db.execute(
             "INSERT INTO threads(id,project,data,summary) VALUES(?,?,?,?)",
             params![

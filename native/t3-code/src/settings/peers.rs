@@ -773,7 +773,7 @@ impl App {
             ui.spinner();
         }
         ui.add_enabled_ui(!busy,|ui|{
-            if ui.checkbox(&mut enabled,"환경 간 연결 허용").changed(){
+            if managed_checkbox(ui, &self.config, "linkedEnvironmentsEnabled", &mut enabled, "환경 간 연결 허용"){
                 action=Some(("server.updateSettings",json!({"patch":{"linkedEnvironmentsEnabled":enabled}})));
                 return;
             }

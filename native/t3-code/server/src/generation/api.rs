@@ -50,8 +50,9 @@ pub(crate) fn protect(
         }
     }
     let instances = settings["providerInstances"].clone();
-    for (id, v) in settings["textGenerators"]
-        .as_object_mut()
+    for (id, v) in settings
+        .get_mut("textGenerators")
+        .and_then(Value::as_object_mut)
         .into_iter()
         .flatten()
     {
@@ -109,6 +110,7 @@ pub(super) struct Api {
 }
 impl Api {
     pub(super) fn new(host: &Host, id: &str, v: &Value, stored: &Value) -> Result<Self> {
+        crate::policy::check_generators()?;
         validate(v)?;
         let key = match v.get("apiKey") {
             Some(Value::String(secret)) if secret == HIDDEN => {

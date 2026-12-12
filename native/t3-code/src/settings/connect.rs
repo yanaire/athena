@@ -32,7 +32,7 @@ fn stage(progress: &Value) -> &'static str {
     }
 }
 impl Page {
-    fn prerequisites(&self, ui: &mut Ui) -> Option<Request> {
+    fn prerequisites(&self, ui: &mut Ui, policy: Policy<'_>) -> Option<Request> {
         let mut action = None;
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -42,7 +42,8 @@ impl Page {
                     caption(ui, origin);
                 } else {
                     chip(ui, "꺼짐", muted());
-                    if ui.button("시작").clicked() {
+                    let denied = lock_note(ui, policy.denial("local-browser"));
+                    if ui.add_enabled(!denied, egui::Button::new("시작")).clicked() {
                         action = Some(("desktop.listener", json!({"enabled":true,"port":0})));
                     }
                 }
@@ -164,7 +165,7 @@ impl Page {
         });
         action
     }
-    fn linked(&mut self, ui: &mut Ui) -> Option<Request> {
+    fn linked(&mut self, ui: &mut Ui, policy: Policy<'_>) -> Option<Request> {
         let mut action = None;
         let info = &self.info;
         card(ui, |ui| {
@@ -230,7 +231,14 @@ impl Page {
                     json!({"publishAgentActivity":events}),
                 ));
             }
-            if ui.checkbox(&mut hold, "오프라인 동안 웹훅 보관").changed() {
+            let blocked = lock_note(ui, policy.denial("webhookTasks"));
+            if ui
+                .add_enabled(
+                    !blocked,
+                    egui::Checkbox::new(&mut hold, "오프라인 동안 웹훅 보관"),
+                )
+                .changed()
+            {
                 action = Some((
                     "desktop.connect.preferences",
                     json!({"publishAgentActivity":events,"holdWebhooksWhileOffline":hold}),
@@ -243,6 +251,10 @@ impl Page {
                 ));
             }
         });
+        self.disconnect(ui).or(action)
+    }
+    fn disconnect(&mut self, ui: &mut Ui) -> Option<Request> {
+        let mut action = None;
         if self.confirm {
             ui.colored_label(
                 error_color(),
@@ -362,20 +374,26 @@ impl App {
         let mut action = None;
         let mut patch = Value::Null;
         ui.add_enabled_ui(!busy,|ui|{
-            action=view.prerequisites(ui);
+            let policy=Policy::from_config(&self.config);
+            if lock_note(ui,policy.denial("connect")){
+                if view.info["linked"]==true || view.info["desiredLinkMode"].is_string(){action=view.disconnect(ui);}
+                if view.info["authorized"]==true{action=Page::logout_button(ui, &mut view.logout).or_else(||action.take());}
+            }else{
+            action=view.prerequisites(ui,policy);
             let enrolling=matches!(s(&view.info["hostRequest"],"status"),"pending"|"approved");
             if !enrolling{action=view.account(ui).or_else(||action.take());}
-            let next=if view.info["linked"]==true{view.linked(ui)}
+            let next=if view.info["linked"]==true{view.linked(ui,policy)}
                 else if enrolling||view.login.is_null()&&view.info["authorized"]!=true{view.enroll(ui)}
                 else{None};
             action=next.or_else(||action.take());
+            }
             heading(ui,"기기 승인");
             let mut approve=self.config["settings"]["requireConnectDeviceApproval"]==true;
-            if ui.checkbox(&mut approve,"새 기기를 연결하기 전에 이 컴퓨터에서 승인").changed(){patch=json!({"requireConnectDeviceApproval":approve});}
+            if managed_checkbox(ui, &self.config, "requireConnectDeviceApproval", &mut approve, "새 기기를 연결하기 전에 이 컴퓨터에서 승인"){patch=json!({"requireConnectDeviceApproval":approve});}
             caption(ui,"승인 요청과 연결된 기기는 ‘기기와 앱’에서 관리합니다.");
             heading(ui,"게스트 공유");
             let mut guests=self.config["settings"]["guestSharingEnabled"]==true;
-            if ui.checkbox(&mut guests,"대화별 게스트 초대 허용").changed(){patch=json!({"guestSharingEnabled":guests});}
+            if managed_checkbox(ui, &self.config, "guestSharingEnabled", &mut guests, "대화별 게스트 초대 허용"){patch=json!({"guestSharingEnabled":guests});}
             caption(ui,"대화 메뉴에서 24시간 동안 사용할 초대 링크를 만들 수 있습니다. 게스트의 메시지는 내가 승인해야 전송됩니다.");
         });
         if let Some((op, input)) = action {
@@ -512,23 +530,28 @@ impl Page {
                     }
                 });
             }
-            if self.logout {
-                ui.colored_label(
-                    error_color(),
-                    "이 컴퓨터의 계정 연결과 원격 세션을 종료하고 로그인 정보를 삭제합니다.",
-                );
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("로그아웃 확인").clicked() {
-                        action = Some(("desktop.connect.logout", json!({})));
-                    }
-                    if ui.button("취소").clicked() {
-                        self.logout = false;
-                    }
-                });
-            } else if ui.button("로그아웃").clicked() {
-                self.logout = true;
-            }
+            action = Page::logout_button(ui, &mut self.logout).or_else(|| action.take());
         });
+        action
+    }
+    fn logout_button(ui: &mut Ui, logout: &mut bool) -> Option<Request> {
+        let mut action = None;
+        if *logout {
+            ui.colored_label(
+                error_color(),
+                "이 컴퓨터의 계정 연결과 원격 세션을 종료하고 로그인 정보를 삭제합니다.",
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("로그아웃 확인").clicked() {
+                    action = Some(("desktop.connect.logout", json!({})));
+                }
+                if ui.button("취소").clicked() {
+                    *logout = false;
+                }
+            });
+        } else if ui.button("로그아웃").clicked() {
+            *logout = true;
+        }
         action
     }
 }

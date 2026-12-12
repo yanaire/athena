@@ -50,7 +50,10 @@ struct Source {
 }
 impl Source {
     fn from_env() -> Option<Self> {
-        let base = env::var("T3_RUST_UPDATE_FEED").ok()?;
+        crate::policy::check_update(None, None).ok()?;
+        let base = crate::policy::feed()
+            .map(str::to_owned)
+            .or_else(|| env::var("T3_RUST_UPDATE_FEED").ok())?;
         let key = STANDARD.decode(env::var("T3_RUST_UPDATE_KEY").ok()?).ok()?;
         let exe = env::current_exe().ok()?;
         let program = exe.file_stem()?.to_str()?.to_string();
@@ -76,6 +79,7 @@ impl Source {
             meta["target"] == self.name() && meta["schema"] == 1,
             "This package does not match the current platform"
         );
+        crate::policy::check_update(meta["channel"].as_str(), meta["version"].as_str())?;
         let version = super::update::version(required(&meta, "version")?)?;
         ensure!(
             version >= Version::parse(env!("CARGO_PKG_VERSION"))?,
@@ -342,6 +346,7 @@ pub(crate) async fn request(
     owner: &str,
     events: Option<&Stream>,
 ) -> Result<Value> {
+    crate::policy::check_update(input["channel"].as_str(), input["targetVersion"].as_str())?;
     let _guard = host
         .diagnostics
         .distribution

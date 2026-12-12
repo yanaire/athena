@@ -1,4 +1,5 @@
 use super::*;
+use crate::managed_ui::Policy;
 use chat::{Action, Chat, Props};
 use web_sys::{File, FileList};
 use yew::html::Scope;
@@ -157,6 +158,9 @@ impl Draft {
             Edit::Provider(value) => self.selection = model(provider(&p.config, &json!(value))),
             Edit::Model(value) => self.selection["model"] = json!(value),
             Edit::Mode(value) => {
+                if Policy::from_config(&p.config).mode_denied(&value) {
+                    return None;
+                }
                 if value=="full-access"&&!window().confirm_with_message("전체 접근은 별도의 확인 없이 파일과 명령을 사용할 수 있습니다. 계속할까요?").unwrap_or(false){return None;}
                 self.runtime = value;
                 change = Some(json!({"type":"thread.runtime-mode.set","runtimeMode":self.runtime}));
@@ -230,6 +234,7 @@ impl Draft {
         let new = p.thread.is_empty();
         let key = &self.selection["instanceId"];
         let current = provider(&p.config, key);
+        let policy = Policy::from_config(&p.config);
         let models = rows(current, "models");
         let chosen = s(&self.selection, "model");
         let run = running(projection);
@@ -326,12 +331,13 @@ impl Draft {
                     <summary aria-label="전송 옵션">{"•••"}</summary>
                     <div class="option-card">
                         <label>{"권한"}
-                            <select aria-label="권한" onchange={link.callback(|e|Action::Edit(Edit::Mode(select(e))))} disabled={waiting}>
+                            <select aria-label="권한" aria-describedby={policy.ceiling().map(|_|"runtime-ceiling")} onchange={link.callback(|e|Action::Edit(Edit::Mode(select(e))))} disabled={waiting}>
                                 {for [("approval-required","승인 필요"),("auto-accept-edits","편집 자동 승인"),("auto","자동"),("full-access","전체 접근")]
                                     .into_iter().filter(|(k,_)|rows(current,"supportedRuntimeModes").iter().any(|m|m==k))
-                                    .map(|(k,label)|html!{<option value={k} selected={self.runtime==k}>{label}</option>})}
+                                    .map(|(k,label)|html!{<option value={k} disabled={policy.mode_denied(k)} selected={self.runtime==k}>{label}</option>})}
                             </select>
                         </label>
+                        if let Some(reason)=policy.ceiling(){<small id="runtime-ceiling">{reason}</small>}
                         if new{
                             <label><input type="checkbox" checked={self.worktree} onchange={link.callback(|_|Action::Edit(Edit::Worktree))}/>{"새 워크트리 사용"}</label>
                         }else{

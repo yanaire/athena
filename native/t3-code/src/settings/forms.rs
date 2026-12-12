@@ -74,6 +74,7 @@ pub(crate) fn model(ui: &mut Ui, config: &Value, value: &mut Value) {
     let supported = provider
         .map(|p| rows(p, "supportedRuntimeModes"))
         .unwrap_or_default();
+    let policy = Policy::from_config(config);
     ui.horizontal_wrapped(|ui| {
         ui.label("권한");
         for (mode, title) in [
@@ -83,13 +84,16 @@ pub(crate) fn model(ui: &mut Ui, config: &Value, value: &mut Value) {
             ("full-access", "전체 접근"),
         ] {
             if supported.is_empty() || supported.iter().any(|v| v == mode) {
-                ui.selectable_value(&mut value["runtimeMode"], json!(mode), title);
+                ui.add_enabled_ui(!policy.mode_denied(mode), |ui| {
+                    ui.selectable_value(&mut value["runtimeMode"], json!(mode), title);
+                });
             }
         }
         ui.separator();
         ui.selectable_value(&mut value["interactionMode"], json!("default"), "실행");
         ui.selectable_value(&mut value["interactionMode"], json!("plan"), "계획");
     });
+    lock_note(ui, policy.ceiling());
     if value["runtimeMode"] == "full-access" {
         ui.colored_label(
             error_color(),

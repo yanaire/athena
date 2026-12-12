@@ -65,7 +65,13 @@ impl Editor {
         }
         v
     }
-    fn form(&mut self, ui: &mut Ui, settings: &Value, catalog: &Value) -> Option<Action> {
+    fn form(
+        &mut self,
+        ui: &mut Ui,
+        settings: &Value,
+        catalog: &Value,
+        policy: Policy<'_>,
+    ) -> Option<Action> {
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
             if button(ui, Icon::Back, "텍스트 생성", false).clicked() {
@@ -169,7 +175,14 @@ impl Editor {
                 ui.colored_label(success(), format!("응답 확인  {id}"));
             }
         });
+        let locked = lock_note(
+            ui,
+            policy.setting(&format!("textGenerators.{}", self.slug.trim())),
+        );
         ui.horizontal_wrapped(|ui| {
+            if locked {
+                ui.disable();
+            }
             if primary(ui, Icon::Check, "저장").clicked() {
                 action = Some(Action::Save);
             }
@@ -263,8 +276,9 @@ impl App {
         }
         let settings = &self.config["settings"];
         let sources = &settings["textGenerators"];
+        let policy = Policy::from_config(&self.config);
         if let Some(edit) = &mut t.edit {
-            let Some(action) = edit.form(ui, settings, &t.catalog) else {
+            let Some(action) = edit.form(ui, settings, &t.catalog, policy) else {
                 return true;
             };
             t.error.clear();
@@ -312,7 +326,15 @@ impl App {
                 t.visible = false;
             }
             ui.strong("텍스트 생성");
-            if button(ui, Icon::Plus, "API 추가", false).clicked() {
+            let denied = policy
+                .denial("textGenerators")
+                .or_else(|| policy.pinned("textGenerators").then(|| policy.reason()));
+            let locked = lock_note(ui, denied);
+            if ui
+                .add_enabled_ui(!locked, |ui| button(ui, Icon::Plus, "API 추가", false))
+                .inner
+                .clicked()
+            {
                 t.edit = Some(Editor::open("", &Value::Null));
                 t.catalog = Value::Null;
             }
@@ -323,10 +345,15 @@ impl App {
         );
         let mut fetch = false;
         let mut save = false;
+        let model_locked = policy.setting("textGenerationModelSelection");
+        let prompt_locked = policy.setting("threadTitleInstructions");
         card(ui, |ui| {
             let mut current = s(&t.choice, "instanceId").to_owned();
             let mut model = s(&t.choice, "model").to_owned();
             ui.horizontal_wrapped(|ui| {
+                if model_locked.is_some() {
+                    ui.disable();
+                }
                 egui::ComboBox::from_id_salt("text-generator-source")
                     .selected_text(&current)
                     .show_ui(ui, |ui| {
@@ -391,21 +418,27 @@ impl App {
                     });
                 }
             });
+            lock_note(ui, model_locked.clone());
             if t.choice["instanceId"] != current || t.choice["model"] != model {
                 t.choice = json!({"instanceId":current,"model":model});
             }
             ui.label("대화 제목 생성 지침");
-            ui.add(
+            ui.add_enabled(
+                prompt_locked.is_none(),
                 egui::TextEdit::multiline(&mut t.instructions)
                     .desired_rows(2)
                     .char_limit(4096)
                     .hint_text("예시   변경 대상과 핵심 동작을 한국어로 간단히 작성하세요.")
                     .desired_width(f32::INFINITY),
             );
+            lock_note(ui, prompt_locked.clone());
+            let can_save = if model_locked.is_some() {
+                prompt_locked.is_none()
+            } else {
+                !current.is_empty() && !model.trim().is_empty()
+            };
             save = ui
-                .add_enabled_ui(!current.is_empty() && !model.trim().is_empty(), |ui| {
-                    primary(ui, Icon::Check, "생성 설정 저장")
-                })
+                .add_enabled_ui(can_save, |ui| primary(ui, Icon::Check, "생성 설정 저장"))
                 .inner
                 .clicked();
         });
@@ -417,7 +450,8 @@ impl App {
                     if cfg["enabled"] == false {
                         chip(ui, "사용 안 함", muted());
                     }
-                    if ui.button("편집").clicked() {
+                    let locked = lock_note(ui, policy.setting(&format!("textGenerators.{key}")));
+                    if ui.add_enabled(!locked, egui::Button::new("편집")).clicked() {
                         t.edit = Some(Editor::open(key, cfg));
                         t.catalog = Value::Null;
                     }
@@ -428,10 +462,17 @@ impl App {
         if save || fetch {
             t.error.clear();
             let (job, method, input) = if save {
+                let mut patch = json!({});
+                if model_locked.is_none() {
+                    patch["textGenerationModelSelection"] = t.choice.clone();
+                }
+                if prompt_locked.is_none() {
+                    patch["threadTitleInstructions"] = json!(t.instructions.trim());
+                }
                 (
                     Job::GeneratorSave,
                     "server.updateSettings",
-                    json!({"patch":{"textGenerationModelSelection":t.choice,"threadTitleInstructions":t.instructions.trim()}}),
+                    json!({"patch":patch}),
                 )
             } else {
                 (

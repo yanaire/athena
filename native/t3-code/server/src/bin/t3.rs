@@ -16,6 +16,8 @@ use uuid::Uuid;
 mod flows;
 #[path = "t3/pair.rs"]
 mod pair;
+#[path = "t3/policy.rs"]
+mod policy;
 #[path = "t3/service.rs"]
 mod service;
 #[path = "t3/threads.rs"]
@@ -80,6 +82,9 @@ enum Command {
     Service(service::Action),
     /// Set up the background host and remote access.
     Up(service::Up),
+    /// Inspect the administrator's managed policy.
+    #[command(subcommand)]
+    Policy(policy::Action),
     /// Show host environment and address.
     Status,
     /// Report host resources, provider availability and version control status.
@@ -194,6 +199,8 @@ impl Client {
         });
     }
     async fn desktop(&self, path: &Path) -> Result<()> {
+        // Focusing a running desktop can skip NativeHost::start entirely.
+        t3_server::policy::check_client("desktop")?;
         let path = folder(path)?;
         if let Ok(status) = self.call("host.status", json!({})).await {
             ensure!(
@@ -252,6 +259,16 @@ async fn main() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let args = Args::parse();
+    // Draft checks and template export must work even when the machine policy is broken.
+    if matches!(
+        &args.action,
+        None | Some(
+            Command::App { .. } | Command::Serve { .. } | Command::Policy(policy::Action::Show)
+        )
+    ) && let Err(code) = t3_server::policy::validate_startup()
+    {
+        return Ok(code);
+    }
     let profile = args
         .base_dir
         .or_else(|| env::var_os("T3CODE_BASE_DIR").map(PathBuf::from))
@@ -302,6 +319,7 @@ async fn main() -> Result<ExitCode> {
             action,
         } => api.connect(address, relay_url, action).await?,
         Command::Pair(input) => api.pair(input).await?,
+        Command::Policy(action) => api.policy(action).await?,
         Command::Status => api.status().await?,
         Command::Service(action) => api.service(action).await?,
         Command::Up(flags) => api.up(flags).await?,

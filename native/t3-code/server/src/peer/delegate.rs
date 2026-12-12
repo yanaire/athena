@@ -91,6 +91,7 @@ pub(crate) async fn launch(
         Ok(false)
     })?;
     if !previous {
+        managed::check_selection(host, input)?;
         let link = stored(host, env)?;
         ensure!(
             active(&link) && link["access"] != "read-only",

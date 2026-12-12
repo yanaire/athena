@@ -77,15 +77,17 @@ impl Host {
     pub fn config(&self) -> Result<Value> {
         let (keybindings, issues) = self.bindings();
         let settings = self.database.settings()?;
-        Ok(
-            json!({"environment":self.environment(),"auth":self.auth.descriptor(),
+        let mut config = json!({"environment":self.environment(),"auth":self.auth.descriptor(),
             "cwd":self.roots.project,"keybindingsConfigPath":self.state.join("keybindings.json"),
             "keybindings":keybindings,"issues":issues,"providers":self.providers()?,
             "availableEditors":editors::available(),"remoteOpenTargets":[],"directEndpoints":[],
             "observability":crate::diagnostics::telemetry::config(self,&settings),
             "settings":settings,"usageLimitSources":self.database.list("usage-sources")?,"scratchWorkspaceRoot":self.state.join("scratch"),
-            "newProjectsRoot":self.state.join("projects"),"serverTime":now()}),
-        )
+            "newProjectsRoot":self.state.join("projects"),"serverTime":now()});
+        if let Some(policy) = crate::policy::active() {
+            config["managedPolicy"] = policy.summary.clone();
+        }
+        Ok(config)
     }
 
     pub fn lifecycle(&self) -> Vec<Value> {

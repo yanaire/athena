@@ -107,7 +107,13 @@ fn modes(access: &str, header: Option<&str>) -> Option<(&'static str, &'static s
             return None;
         }
     }
-    Some((all[ceiling], interaction))
+    // A previously issued high-access link is still bounded by the current
+    // machine policy. Preserve the narrower of link, caller and admin.
+    let mode = all[..=ceiling]
+        .iter()
+        .rev()
+        .find(|mode| crate::policy::mode_allowed(mode))?;
+    Some((*mode, interaction))
 }
 
 fn caller(host: Shared, session: &Session, headers: &HeaderMap) -> Result<Turn> {

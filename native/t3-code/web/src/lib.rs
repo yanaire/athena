@@ -3,6 +3,8 @@
 use serde_json::Value;
 #[path = "../../common/awareness.rs"]
 pub mod awareness;
+#[path = "../../common/managed_ui.rs"]
+pub mod managed_ui;
 
 #[cfg(target_arch = "wasm32")]
 mod app;

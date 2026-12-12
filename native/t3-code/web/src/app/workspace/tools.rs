@@ -1,4 +1,5 @@
 use super::*;
+use crate::managed_ui::Policy;
 
 #[derive(Properties, PartialEq)]
 pub(super) struct Props {
@@ -43,7 +44,10 @@ impl Settings {
         let link = ctx.link();
         let p = ctx.props();
         let prefs = &p.config["settings"];
-        let edit = !self.pending && p.session.permits("settings:write");
+        let policy = Policy::from_config(&p.config);
+        let mode_lock = policy.setting("defaultRuntimeMode");
+        let mode_hint = mode_lock.clone().or_else(|| policy.ceiling());
+        let edit = !p.config.is_null() && !self.pending && p.session.permits("settings:write");
         html! {<>
             <h2>{"일반"}</h2>
             <div class="option-line"><label for="theme">{"이 브라우저의 테마"}</label>
@@ -53,19 +57,25 @@ impl Settings {
                 </select>
             </div>
             <label class="option-line">{"새 대화의 권한"}
-                <select disabled={!edit} onchange={link.callback(|e|Msg::Set("defaultRuntimeMode",json!(select(e))))}>
+                <select disabled={!edit || mode_lock.is_some()} aria-describedby={mode_hint.as_ref().map(|_|"mode-reason")} onchange={link.callback(|e|Msg::Set("defaultRuntimeMode",json!(select(e))))}>
                     {for [("approval-required","승인 필요"),("auto-accept-edits","편집 자동 승인"),("auto","자동"),("full-access","전체 접근")].into_iter().map(|(value,label)|
-                        html!{<option value={value} selected={prefs["defaultRuntimeMode"]==value}>{label}</option>})}
+                        html!{<option value={value} disabled={policy.mode_denied(value)} selected={prefs["defaultRuntimeMode"]==value}>{label}</option>})}
                 </select>
             </label>
+            if let Some(reason)=mode_hint{<small id="mode-reason">{reason}</small>}
             {for [("promptSuggestionsEnabled","다음 메시지 제안"),("guestSharingEnabled","게스트 공유 허용"),
                 ("requireConnectDeviceApproval","새 Connect 기기 승인 필요"),("linkedEnvironmentsEnabled","다른 환경 연결")].into_iter().map(|(key,label)|{
                 let checked=prefs[key]==true;
                 let access=matches!(key,"requireConnectDeviceApproval"|"linkedEnvironmentsEnabled");
-                let disabled=if access{!p.session.permits("access:write")||self.pending}else{!edit};
-                html!{<label class="option-line">{label}
-                    <input type="checkbox" {disabled} {checked} onchange={link.callback(move|_|Msg::Set(key,json!(!checked)))}/>
-                </label>}
+                let reason=policy.setting(key);
+                let disabled=reason.is_some() || self.pending || p.config.is_null() || !p.session.permits(if access{"access:write"}else{"settings:write"});
+                let note=format!("locked-{key}");
+                html!{<>
+                    <label class="option-line">{label}
+                        <input type="checkbox" {disabled} {checked} aria-describedby={reason.as_ref().map(|_|note.clone())} onchange={link.callback(move|_|Msg::Set(key,json!(!checked)))}/>
+                    </label>
+                    if let Some(reason)=reason{<small id={note}>{reason}</small>}
+                </>}
             })}
             <h2>{"현재 세션"}</h2>
             <p>{s(&p.config["environment"],"label")}{" · "}{s(&p.config["environment"],"serverVersion")}</p>
@@ -77,6 +87,7 @@ impl Settings {
     }
     fn providers(&self, ctx: &Context<Self>) -> Html {
         let p = ctx.props();
+        let policy = Policy::from_config(&p.config);
         html! {<>
             <div class="bar"><h2>{"제공자"}</h2>
                 if p.session.permits("providers:manage"){
@@ -84,7 +95,7 @@ impl Settings {
                 }
             </div>
             {for rows(&p.config,"providers").iter().map(|entry|{
-                let status=if entry["enabled"]==false{"꺼짐"}else if entry["installed"]!=true{"설치 필요"}else{"설치됨"};
+                let status=if policy.driver_denied(s(entry,"driver")){"조직 정책으로 사용 불가"}else if entry["enabled"]==false{"꺼짐"}else if entry["installed"]!=true{"설치 필요"}else{"설치됨"};
                 html!{<details class="provider">
                     <summary>{s(entry,"displayName")} <small>{format!("{status}  ·  모델 {}개",rows(entry,"models").len())}</small></summary>
                     <p>{s(entry,"message")}</p>
@@ -152,6 +163,13 @@ impl Component for Settings {
                 apply_theme(&self.theme);
             }
             Msg::Set(key, value) => {
+                let policy = Policy::from_config(&ctx.props().config);
+                if policy.setting(key).is_some()
+                    || key == "defaultRuntimeMode"
+                        && policy.mode_denied(value.as_str().unwrap_or_default())
+                {
+                    return true;
+                }
                 if key == "defaultRuntimeMode"
                     && value == "full-access"
                     && !window()
@@ -228,6 +246,9 @@ impl Component for Settings {
                         html!{<button class={classes!((self.tab==i).then_some("selected"))} onclick={ctx.link().callback(move|_|Msg::Tab(i))}>{label}</button>})}
                 </div>
                 <div class="section scroll">
+                    if let Some(org)=Policy::from_config(&p.config).organization(){
+                        <p class="managed-by"><strong>{format!("{org}에서 관리하는 환경입니다.")}</strong></p>
+                    }
                     {alert(&self.error)}
                     {match self.tab{1=>self.providers(ctx),2=>self.devices(ctx),3=>html!{<voice::Settings write={p.session.permits("settings:write")}/>},_=>self.general(ctx)}}
                 </div>

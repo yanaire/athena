@@ -591,6 +591,10 @@ impl App {
                 let entry = rows(&self.config, "providers")
                     .iter()
                     .find(|p| p["instanceId"] == self.provider);
+                let policy = crate::settings::Policy::from_config(&self.config);
+                if let Some(reason) = policy.ceiling() {
+                    caption(ui, &reason);
+                }
                 for mode in [
                     "approval-required",
                     "auto-accept-edits",
@@ -602,7 +606,9 @@ impl App {
                     }) {
                         continue;
                     }
-                    if let Some(reason) = self.settings.accounts.blocked(mode) {
+                    if policy.mode_denied(mode) {
+                        ui.add_enabled(false, egui::Button::new(mode_label(mode)));
+                    } else if let Some(reason) = self.settings.accounts.blocked(mode) {
                         ui.add_enabled(false, egui::Button::new(mode_label(mode)))
                             .on_disabled_hover_text(reason);
                     } else {

@@ -65,6 +65,7 @@ pub(crate) fn protect(
     Ok(())
 }
 fn url(host: &Host, base: &str, candidate: Option<&str>) -> Result<Option<Url>> {
+    crate::policy::require("telemetry")?;
     host.database.read(|db| {
         let cfg = providers::stored(db)?;
         let saved = cfg["observability"][format!("{base}Url")]
@@ -81,8 +82,8 @@ fn url(host: &Host, base: &str, candidate: Option<&str>) -> Result<Option<Url>> 
     })
 }
 pub(crate) fn config(host: &Host, settings: &Value) -> Value {
-    let mut cfg = json!({"logsDirectoryPath":host.state.join("logs"),"localTracingEnabled":true,
-        "browserTraceUpload":{"gzip":false,"sampleRoutineSpans":true}});
+    let mut cfg = json!({"logsDirectoryPath":host.state.join("logs"),"localTracingEnabled":crate::policy::allowed("telemetry"),
+        "browserTraceUpload":{"gzip":false,"sampleRoutineSpans":crate::policy::allowed("telemetry")}});
     for (_, base, _) in SIGNALS {
         let key = format!("{base}Url");
         let target = settings["observability"][&key]
@@ -192,6 +193,9 @@ async fn export(host: &Host, http: &Client, batch: &[Span]) {
 }
 
 pub(crate) async fn service(host: Shared) {
+    if !crate::policy::allowed("telemetry") {
+        return;
+    }
     let Ok(http) = client() else { return };
     let mut clock = tokio::time::interval(Duration::from_secs(5));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -228,7 +232,7 @@ pub(crate) async fn ingest(
     let Some(Extension(session)) = session else {
         return StatusCode::UNAUTHORIZED;
     };
-    if !session.permits("orchestration:read") {
+    if !crate::policy::allowed("telemetry") || !session.permits("orchestration:read") {
         return StatusCode::FORBIDDEN;
     }
     let Ok(input) = serde_json::from_slice::<Value>(&body) else {

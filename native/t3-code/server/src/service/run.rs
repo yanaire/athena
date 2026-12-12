@@ -32,6 +32,7 @@ fn path(home: &Path) -> Result<std::ffi::OsString> {
 /// The OS starts this entry point, so service.env can be read at each boot
 /// without interpolating any data into a shell script or system unit.
 pub fn launch(profile: &Path) -> Result<()> {
+    super::check_routes(profile, &json!({}))?;
     crate::server::prepare(profile)?;
     let current = Installation::read(Plan::current(profile)?)?;
     let plan = current.old.context("This service has been uninstalled")?;

@@ -15,6 +15,7 @@ fn unauthenticated() -> Response {
 
 fn client(
     headers: &HeaderMap,
+    origin: &crate::server::Origin,
     label: Option<&str>,
     device: Option<&str>,
     os: Option<&str>,
@@ -31,6 +32,11 @@ fn client(
         _ => "unknown",
     };
     let mut out = json!({"deviceType":device});
+    // Origin comes from the bound listener (or a verified relay mapping),
+    // never from a caller-provided field or forwarding header.
+    if origin.0.starts_with("http://127.0.0.1:") {
+        out["ipAddress"] = json!("127.0.0.1");
+    }
     for (key, raw, max) in [
         ("label", label, 192),
         ("os", os, 128),
@@ -70,6 +76,7 @@ pub(crate) struct Pair {
 
 pub(crate) async fn browser(
     State(host): State<Shared>,
+    Extension(origin): Extension<crate::server::Origin>,
     headers: HeaderMap,
     Json(req): Json<Pair>,
 ) -> Response {
@@ -79,7 +86,7 @@ pub(crate) async fn browser(
         BROWSER,
         None,
         None,
-        client(&headers, None, None, None),
+        client(&headers, &origin, None, None, None),
     ) else {
         return unauthenticated();
     };
@@ -181,6 +188,7 @@ pub(crate) async fn exchange(
     } else {
         let metadata = client(
             &headers,
+            &origin,
             input.client_label.as_deref(),
             input.client_device_type.as_deref(),
             input.client_os.as_deref(),
@@ -217,6 +225,15 @@ pub(crate) async fn access_action(
         return (StatusCode::FORBIDDEN,Json(json!({"code":"scope_required","requiredScope":"access:write","requiredPermission":"access:write"}))).into_response();
     }
     let operation = uri.path().strip_prefix("/api/auth/").unwrap_or_default();
+    if let Err(error) = access::check_action(operation) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code":"policy_denied", "message":error.to_string()
+            })),
+        )
+            .into_response();
+    }
     let input = body.map(|v| v.0).unwrap_or(Value::Null);
     if operation != "clients/revoke-others" && !input.is_object() {
         return StatusCode::BAD_REQUEST.into_response();

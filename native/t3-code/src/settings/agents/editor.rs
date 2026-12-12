@@ -261,13 +261,14 @@ impl App {
                 if http{endpoint(ui,t);}else{process(ui,t);}
                 caption(ui,"환경 변수 참조는 \x24{NAME} 형식으로 작성하세요. 비밀 값은 암호화한 항목에만 넣으세요.");
             });
+            let locked=lock_note(ui,Policy::from_config(&self.config).setting(&format!("mcpServers.{}",edit.name.trim())));
             ui.horizontal_wrapped(|ui|{
                 if edit.remove{
                     ui.colored_label(error_color(),"이 서버와 저장된 값을 삭제할까요?");
                     if ui.button("서버 삭제").clicked(){save=true;}
                     if ui.button("취소").clicked(){edit.remove=false;}
                 }else{
-                    if primary(ui,Icon::Check,"저장").clicked(){save=true;}
+                    if ui.add_enabled_ui(!locked,|ui|primary(ui,Icon::Check,"저장")).inner.clicked(){save=true;}
                     if button(ui,Icon::Back,"취소",false).clicked(){close=true;}
                     if edit.original.is_some()&&ui.button("삭제").clicked(){edit.remove=true;}
                 }

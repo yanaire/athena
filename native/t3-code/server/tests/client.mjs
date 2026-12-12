@@ -73,13 +73,13 @@ async function stop(signal = "SIGINT") {
   if (signal === "SIGINT") assert.equal(code, 0);
 }
 
-async function session(callback) {
+async function session(callback, timeout) {
   proc = spawn(binary, ["--base-dir", join(root, "state"), workspace], {
     env,
     stdio: ["ignore", "pipe", "inherit"],
   });
   const { run } = await connect(proc);
-  return run(callback);
+  return run(callback, timeout);
 }
 
 async function connect(child, expectedWorkspace = workspace) {
@@ -98,11 +98,11 @@ async function connect(child, expectedWorkspace = workspace) {
   return {
     origin,
     cookie,
-    run: (callback) => runClient(origin, cookie, callback, expectedWorkspace),
+    run: (callback, timeout) => runClient(origin, cookie, callback, expectedWorkspace, timeout),
   };
 }
 
-async function runClient(origin, cookie, callback, expectedWorkspace) {
+async function runClient(origin, cookie, callback, expectedWorkspace, timeout = "25 seconds") {
   const { ticket } = await (
     await fetch(origin + "/api/auth/websocket-ticket/rpc", { method: "POST", headers: { cookie } })
   ).json();
@@ -139,7 +139,7 @@ async function runClient(origin, cookie, callback, expectedWorkspace) {
     yield* callback({ client, first, wait, send, projectId, config, snapshot, origin, cookie });
   });
   await Effect.runPromise(
-    program.pipe(Effect.provide(transport), Effect.scoped, Effect.timeout("25 seconds")),
+    program.pipe(Effect.provide(transport), Effect.scoped, Effect.timeout(timeout)),
   );
 }
 

@@ -32,9 +32,14 @@ impl Process {
         let path = crate::config::providers::binary(driver, profile)
             .with_context(|| format!("Install {name} and sign in before sending a message."))?;
         let mut command = Command::new(path);
+        let extra = crate::policy::launch_args(driver, profile)?;
+        // Codex app-server has subcommand-specific flags; retain argv[1].
+        let split = usize::from(driver == "codex" && args.first() == Some(&"app-server"));
         command
             .current_dir(cwd)
-            .args(args)
+            .args(&args[..split])
+            .args(extra)
+            .args(&args[split..])
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

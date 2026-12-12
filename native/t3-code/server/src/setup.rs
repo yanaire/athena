@@ -181,6 +181,7 @@ impl Host {
         let driver = settings["providerInstances"][instance]["driver"]
             .as_str()
             .unwrap_or(instance);
+        crate::policy::check_driver(driver)?;
         if method.starts_with("provider.install.") || method == "server.updateProvider" {
             ensure!(
                 method != "server.updateProvider" || input["provider"] == driver,

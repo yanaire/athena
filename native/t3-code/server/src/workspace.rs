@@ -189,6 +189,13 @@ impl Host {
     }
 
     fn layout_commands(&self, project: &Value, input: &Value, approve: bool) -> Result<Value> {
+        if !crate::policy::allowed("worktreeLayoutCommands") {
+            if approve {
+                crate::policy::require("worktreeLayoutCommands")?;
+            }
+            // Includes commands approved before the policy was installed.
+            return Ok(json!({"commands":[]}));
+        }
         let root = self.project_root(project)?;
         let key = required(project, "id")?;
         let config = read_config(&root.join("t3.json"))?;

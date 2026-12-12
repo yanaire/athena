@@ -15,7 +15,7 @@ pub(crate) mod clock;
 pub(crate) mod listener;
 pub(crate) mod template;
 pub(crate) mod webhook;
-const TASKS: &str = "scheduled-tasks";
+pub(crate) const TASKS: &str = "scheduled-tasks";
 
 fn task(db: &Connection, key: &str) -> Result<Value> {
     records::read(db, TASKS, key)?.context("Scheduled task not found")
@@ -66,6 +66,10 @@ impl Host {
             .as_bool()
             .context("Missing enabled state")?;
         let mode = required(input, "runtimeMode")?;
+        crate::policy::check_mode(mode)?;
+        if input["schedule"]["type"] == "webhook" {
+            crate::policy::require("webhookTasks")?;
+        }
         let driver = crate::config::providers::driver(
             &crate::config::providers::stored(db)?,
             required(&input["modelSelection"], "instanceId")?,
@@ -193,6 +197,9 @@ impl Host {
                     return Ok(json!({"id":key}));
                 }
                 "scheduledTasks.setEnabled" => {
+                    if t["schedule"]["type"] == "webhook" && input["enabled"] == true {
+                        crate::policy::require("webhookTasks")?;
+                    }
                     t["enabled"] = json!(
                         input["enabled"]
                             .as_bool()
@@ -235,6 +242,9 @@ impl Host {
         rendered: Option<&str>,
         due: bool,
     ) -> Result<()> {
+        if t["schedule"]["type"] == "webhook" || rendered.is_some() {
+            crate::policy::require("webhookTasks")?;
+        }
         let key = required(t, "id")?.to_owned();
         ensure!(t["lastRunStatus"] != "running", "Task is already running");
         let project = required(t, "projectId")?;

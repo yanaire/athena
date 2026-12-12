@@ -456,12 +456,23 @@ impl App {
                                 .desired_rows(2)
                                 .desired_width(f32::INFINITY),
                         );
-                        if ui.button("현재 대화 모델로 다듬기").clicked() {
+                        let locked = crate::settings::lock_note(
+                            ui,
+                            crate::settings::Policy::from_config(&self.config)
+                                .setting("speechPostProcessingModelSelection"),
+                        );
+                        if ui
+                            .add_enabled(!locked, egui::Button::new("현재 대화 모델로 다듬기"))
+                            .clicked()
+                        {
                             patch = Some(
                                 json!({"speechPostProcessingModelSelection":{"instanceId":self.provider,"model":self.model}}),
                             );
                         }
-                        if ui.button("텍스트 생성 기본값으로 복원").clicked() {
+                        if ui
+                            .add_enabled(!locked, egui::Button::new("텍스트 생성 기본값으로 복원"))
+                            .clicked()
+                        {
                             patch = Some(json!({"speechPostProcessingModelSelection":null}));
                         }
                     }

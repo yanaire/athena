@@ -186,7 +186,13 @@ impl App {
         }
         let mut enabled = self.config["settings"]["workflowsEnabled"] == true;
         ui.horizontal_wrapped(|ui| {
-            if ui.checkbox(&mut enabled, "워크플로 실행 허용").changed() {
+            if managed_checkbox(
+                ui,
+                &self.config,
+                "workflowsEnabled",
+                &mut enabled,
+                "워크플로 실행 허용",
+            ) {
                 self.load(
                     Job::Settings,
                     "server.updateSettings",

@@ -213,6 +213,7 @@ async fn start(host: &Shared, input: &Value) -> Result<Value> {
     let previous = host.database.detail(thread).map_err(|_| missing())?;
     let t = &previous["projection"]["thread"];
     can_move(t)?;
+    managed::check_selection(host, t)?;
     let link = stored(host, env)?;
     ensure!(
         active(&link) && link["access"] != "read-only",

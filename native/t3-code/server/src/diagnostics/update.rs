@@ -65,6 +65,16 @@ async fn fetch(spec: &str) -> Result<Value> {
 }
 pub(crate) async fn release(host: &Shared, input: &Value) -> Result<Value> {
     let spec = required(input, "spec")?;
+    if matches!(spec, "latest" | "nightly") {
+        crate::policy::check_update(Some(spec), None)?;
+    } else {
+        crate::policy::check_update(None, Some(spec))?;
+    }
+    // A managed mirror must not silently fall back to the public npm registry.
+    ensure!(
+        crate::policy::feed().is_none(),
+        "Use the managed release feed"
+    );
     if !matches!(spec, "latest" | "nightly") {
         version(spec)?;
     }

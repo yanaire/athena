@@ -17,6 +17,7 @@ use url::Url;
 
 mod git;
 pub(crate) mod import;
+mod managed;
 mod routes;
 pub(crate) use routes::routes;
 mod cards;
@@ -78,6 +79,12 @@ fn incompatible() -> Problem {
     )
 }
 fn disabled() -> Problem {
+    if let Some(policy) = crate::policy::active()
+        && policy.document["settings"]["linkedEnvironmentsEnabled"]["locked"] == true
+        && policy.document["settings"]["linkedEnvironmentsEnabled"]["value"] == false
+    {
+        return problem("disabled", &policy.denied("linked environments"));
+    }
     problem(
         "disabled",
         "Enable linked environments in Settings to continue.",

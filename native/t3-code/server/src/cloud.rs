@@ -45,6 +45,30 @@ const CREDENTIAL: &str = "connect:relay";
 const STATE: &str = "connect";
 const OPTIONS: &str = "preferences";
 
+/// A policy change takes effect when the profile is next opened. Forget the
+/// local link, connector, pending enrollment and auto-resume intent before
+/// starting workers, without calling the network or signing the user out.
+pub(crate) fn enforce_policy(host: &Host) -> Result<()> {
+    if !crate::policy::allowed("connect") {
+        host.database.edit_records(|db| {
+            clear_link(db)?;
+            records::delete(db, STATE, enrollment::KEY)?;
+            Ok(())
+        })?;
+        host.connect
+            .facts
+            .send_replace(json!({"status":"disabled"}));
+    }
+    Ok(())
+}
+
+fn clear_link(db: &rusqlite::Connection) -> Result<()> {
+    vault::remove(db, CREDENTIAL)?;
+    records::delete(db, STATE, OPTIONS)?;
+    records::delete(db, STATE, "desired")?;
+    Ok(())
+}
+
 impl Connect {
     pub(crate) fn hostname(&self) -> Option<String> {
         let facts = self.facts.borrow();
@@ -75,7 +99,7 @@ fn link_status(host: &Host, local: bool) -> Result<Value> {
     let mut reply = json!({"linked":cfg["cloudUserId"].is_string(),"cloudUserId":cfg["cloudUserId"],"relayUrl":cfg["relayUrl"],
         "relayIssuer":cfg["relayIssuer"],"managedTunnelActive":cfg["endpointRuntime"].is_object(),
         "publishAgentActivity":prefs["publishAgentActivity"]==true,"holdWebhooksWhileOffline":prefs["holdWebhooksWhileOffline"]==true,
-        "linkRevoked":cfg["revoked"]==true,"linkableHere":local});
+        "linkRevoked":cfg["revoked"]==true,"linkableHere":local && crate::policy::allowed("connect")});
     if let Some(host) = active {
         reply["tunnelHostname"] = json!(host);
     }
@@ -154,9 +178,7 @@ fn validate(input: &Value) -> Result<Value> {
 fn save(host: &Host, cfg: &Value) -> Result<()> {
     host.database.edit_records(|db| {
         if cfg.is_null() {
-            vault::remove(db, CREDENTIAL)?;
-            records::delete(db, STATE, OPTIONS)?;
-            records::delete(db, STATE, "desired")?;
+            clear_link(db)?;
         } else {
             vault::set(host, db, CREDENTIAL, &cfg.to_string())?;
         }
@@ -197,6 +219,7 @@ fn http_client(seconds: u64) -> Result<reqwest::Client> {
         .build()?)
 }
 async fn relay(host: &Host, cfg: &Value, path: &str, payload: Value) -> Result<Value> {
+    crate::policy::require("connect")?;
     let mut url = format!(
         "{}/v1/environments/{}/",
         required(cfg, "relayUrl")?,

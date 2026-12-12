@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::id;
+use crate::settings::{Policy, lock_note, managed_checkbox};
 
 fn collection(kind: &str) -> &'static str {
     match kind {
@@ -366,6 +367,7 @@ impl App {
     pub(crate) fn device_options(&mut self, ui: &mut Ui) {
         let busy = self.device_busy();
         let settings = &self.config["settings"];
+        let policy = Policy::from_config(&self.config);
         let page = &mut self.tools.device;
         page.error(ui);
         if busy {
@@ -390,7 +392,13 @@ impl App {
                     self.device_job(Verify, method, input);
                 }
                 Decision::Save => {
-                    let patch = editor.patch(settings);
+                    let mut patch = editor.patch(settings);
+                    if policy.locked("simlockDeviceHostsEnabled") {
+                        patch
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("simlockDeviceHostsEnabled");
+                    }
                     self.device_job(Save, "server.updateSettings", json!({"patch":patch}));
                 }
             }
@@ -405,11 +413,13 @@ impl App {
                 ui.heading("기기");
                 if enabled&&button(ui,Icon::Device,"패널 열기",false).clicked(){opening=true;}
             });
-            if ui.checkbox(&mut enabled,"기기 기능 사용").changed(){
-                job=Some((Setup,"device.configure",json!({"enabled":enabled,"onboardingCompleted":enabled})));
+            if managed_checkbox(ui,&self.config,"enableDeviceSupport",&mut enabled,"기기 기능 사용"){
+                let mut data=json!({"enabled":enabled});
+                if !policy.locked("deviceOnboardingCompleted"){data["onboardingCompleted"]=json!(enabled);}
+                job=Some((Setup,"device.configure",data));
             }
             ui.add_enabled_ui(enabled,|ui|{
-                if ui.checkbox(&mut agents,"에이전트의 기기 조회와 제어 허용").changed(){
+                if managed_checkbox(ui,&self.config,"enableAgentDeviceAccess",&mut agents,"에이전트의 기기 조회와 제어 허용"){
                     job=Some((Setup,"device.configure",json!({"agentAccessEnabled":agents})));
                 }
                 if !self.project.is_empty(){
@@ -417,6 +427,8 @@ impl App {
                     let before=mode;
                     ui.horizontal_wrapped(|ui|{
                         ui.label("현재 프로젝트");
+                        let reason=policy.setting("enableAgentDeviceAccess").or_else(||policy.setting(&format!("projectSettingsOverrides.{}", self.project)));
+                        if lock_note(ui,reason){ui.disable();}
                         for (choice,title) in [(None,"기본 설정"),(Some(true),"허용"),(Some(false),"차단")]{ui.selectable_value(&mut mode,choice,title);}
                     });
                     if before!=mode{
@@ -432,11 +444,13 @@ impl App {
                 ui.strong("기기 호스트");
                 if button(ui,Icon::Refresh,"확인",false).clicked(){job=Some((Inspect,"device.list",json!({"inspectOnly":true})));}
                 for kind in ["ssh","eas","simlock"]{
-                    if button(ui,Icon::Plus,label(kind),false).clicked(){page.editor=Some(Editor::new(None,kind));}
+                    let lock=policy.setting(collection(kind));
+                    if ui.add_enabled_ui(lock.is_none(),|ui|button(ui,Icon::Plus,label(kind),false)).inner.clicked(){page.editor=Some(Editor::new(None,kind));}
+                    lock_note(ui,lock);
                 }
             });
             let mut simlock=settings["simlockDeviceHostsEnabled"]==true;
-            if !rows(settings,"simlockDeviceHosts").is_empty()&&ui.checkbox(&mut simlock,"Simlock 호스트 사용").changed(){
+            if !rows(settings,"simlockDeviceHosts").is_empty()&&managed_checkbox(ui,&self.config,"simlockDeviceHostsEnabled",&mut simlock,"Simlock 호스트 사용"){
                 job=Some((Save,"server.updateSettings",json!({"patch":{"simlockDeviceHostsEnabled":simlock}})));
             }
             let local=json!({"kind":"local","id":"local","label":"이 컴퓨터"});
@@ -456,7 +470,7 @@ impl App {
                             if state["status"]!="idle"{
                                 let (name,color)=status(state);chip(ui,name,color);
                             }
-                            if kind!="local"&&ui.button("편집").clicked(){page.editor=Some(Editor::new(Some(host),kind));}
+                            if kind!="local"&&ui.add_enabled(!policy.locked(collection(kind)),egui::Button::new("편집")).clicked(){page.editor=Some(Editor::new(Some(host),kind));}
                             if enabled&&ui.button("다시 연결").clicked(){job=Some((List,"device.list",json!({"retryHostId":host["id"]})));}
                         });
                         if let Some(detail)=state["detail"].as_str(){caption(ui,detail);}

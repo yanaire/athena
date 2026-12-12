@@ -216,6 +216,7 @@ impl App {
         }
         ui.add_enabled_ui(!busy,|ui|{
             let t=&mut self.settings.agents;
+            let policy=Policy::from_config(&self.config);
             let before=t.scope;
             let mut refresh=false;
             ui.horizontal_wrapped(|ui|{
@@ -244,8 +245,10 @@ impl App {
                 }
                 ui.add(egui::TextEdit::singleline(&mut t.query).desired_width(154.).hint_text("이름 또는 설명 검색"));
                 if !t.skills&&t.scope!=Scope::Thread{
-                    if primary(ui,Icon::Plus,"서버 추가").clicked(){t.editor=Some(Editor::new(None,None));}
-                    if button(ui,Icon::Folder,"가져오기",t.candidates).clicked(){
+                    let locked=policy.pinned("mcpServers");
+                    if locked{caption(ui,&policy.reason());}
+                    if ui.add_enabled_ui(!locked,|ui|primary(ui,Icon::Plus,"서버 추가")).inner.clicked(){t.editor=Some(Editor::new(None,None));}
+                    if ui.add_enabled_ui(!locked,|ui|button(ui,Icon::Folder,"가져오기",t.candidates)).inner.clicked(){
                         t.candidates = !t.candidates;
                         if t.candidates{self.jobs.submit(Job::Agent(Scan),self.generation,"tools.agentMcpServers",json!({}));}
                     }
@@ -259,7 +262,7 @@ impl App {
                 let mut changed=false;
                 card(ui,|ui|{
                     ui.horizontal_wrapped(|ui|{
-                        changed=ui.checkbox(&mut active,"T3 Code에서 MCP 로그인 관리").changed();
+                        changed=managed_checkbox(ui, &self.config, "mcpGatewayEnabled", &mut active, "T3 Code에서 MCP 로그인 관리");
                         chip(ui,"Labs",muted());
                         if self.jobs.busy(Job::Agent(Gateway)){ui.spinner();}
                     });
@@ -302,13 +305,25 @@ impl App {
             let login = rows(&t.gateway, "servers")
                 .iter()
                 .find(|v| v["name"] == name);
+            let policy = Policy::from_config(&self.config);
+            let locked = if skills {
+                policy.locked("disabledSkills")
+            } else {
+                policy.locked(&format!("mcpServers.{name}"))
+            };
             let mut on = item["enabled"] == true;
             let mut edit = false;
             shown += 1;
             ui.push_id((key, name), |ui| {
                 card(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        if ui.checkbox(&mut on, RichText::new(name).strong()).changed() {
+                        if ui
+                            .add_enabled(
+                                !locked,
+                                egui::Checkbox::new(&mut on, RichText::new(name).strong()),
+                            )
+                            .changed()
+                        {
                             change = Some((name.to_owned(), Some(on)));
                         }
                         if skills {
@@ -327,7 +342,9 @@ impl App {
                             );
                             if scope != Scope::Thread
                                 && !inherited
-                                && ui.small_button("편집").clicked()
+                                && ui
+                                    .add_enabled(!locked, egui::Button::new("편집").small())
+                                    .clicked()
                             {
                                 edit = true;
                             }
@@ -353,7 +370,14 @@ impl App {
                                 }
                             }
                         }
-                        if changed && ui.small_button("기본값으로 복원").clicked() {
+                        if locked {
+                            caption(ui, &policy.reason());
+                        }
+                        if changed
+                            && ui
+                                .add_enabled(!locked, egui::Button::new("기본값으로 복원").small())
+                                .clicked()
+                        {
                             change = Some((name.to_owned(), None));
                         }
                     });

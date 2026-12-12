@@ -32,6 +32,7 @@ fn cli(driver: &str) -> Option<&'static str> {
 pub(crate) fn driver(settings: &Value, instance: &str) -> Result<String> {
     let custom = &settings["providerInstances"][instance];
     let key = custom["driver"].as_str().unwrap_or(instance);
+    crate::policy::check_driver(key)?;
     ensure!(
         built_in(key) || matches!(key, "acp" | "acpRegistry"),
         "Unknown provider driver"
@@ -44,9 +45,7 @@ pub(crate) fn driver(settings: &Value, instance: &str) -> Result<String> {
 }
 
 pub(crate) fn stored(tx: &Connection) -> Result<Value> {
-    Ok(serde_json::from_str(
-        &db::read_meta(tx, "settings")?.unwrap_or_else(|| "{}".to_owned()),
-    )?)
+    db::Database::settings_from(tx)
 }
 
 pub(crate) fn config(settings: &Value, instance: &str) -> Value {
@@ -62,6 +61,7 @@ pub(crate) fn config(settings: &Value, instance: &str) -> Value {
     if entry["environment"].is_array() {
         out["environment"] = entry["environment"].clone();
     }
+    crate::policy::apply_profile(key, &mut out);
     out
 }
 
@@ -163,7 +163,7 @@ fn models(driver: &str, config: &Value, discovered: Option<&Value>) -> Vec<Value
 }
 
 pub(crate) fn modes(driver: &str) -> &'static [&'static str] {
-    match driver {
+    let supported: &'static [&'static str] = match driver {
         "codex" | "claudeAgent" => &[
             "approval-required",
             "auto-accept-edits",
@@ -180,7 +180,14 @@ pub(crate) fn modes(driver: &str) -> &'static [&'static str] {
         "cursor" => &["approval-required", "auto-accept-edits", "full-access"],
         "pi" => &["approval-required", "full-access"],
         _ => &["approval-required", "full-access"],
+    };
+    if !crate::policy::driver_allowed(driver) {
+        return &[];
     }
+    &supported[..supported
+        .iter()
+        .take_while(|mode| crate::policy::mode_allowed(mode))
+        .count()]
 }
 
 pub(crate) fn valid_name(name: &str) -> bool {
@@ -195,6 +202,14 @@ pub(crate) fn environment(
     profile: &Value,
     command: &mut std::process::Command,
 ) -> Result<()> {
+    crate::policy::check_driver(driver)?;
+    if crate::policy::active().is_some() {
+        for (key, _) in env::vars_os() {
+            if key.eq_ignore_ascii_case("T3CODE_CODEX_LAUNCH_ARGS") {
+                command.env_remove(&key);
+            }
+        }
+    }
     if driver == "codex" && profile["setupMode"] == "managed" {
         crate::setup::chatgpt::broker::isolate(command);
     }
@@ -221,7 +236,13 @@ pub(crate) fn environment(
         };
         command.env(key, base);
     }
-    for item in profile["environment"].as_array().into_iter().flatten() {
+    let env = crate::policy::launch_environment(driver, profile);
+    for item in env
+        .as_ref()
+        .or_else(|| profile["environment"].as_array())
+        .into_iter()
+        .flatten()
+    {
         let name = required(item, "name")?;
         ensure!(valid_name(name), "Invalid environment variable name");
         if item["secret"].is_object() {
@@ -242,7 +263,7 @@ pub(crate) fn environment(
     Ok(())
 }
 
-fn validate_instance(instance: &str, entry: &Value) -> Result<()> {
+pub(crate) fn validate_instance(instance: &str, entry: &Value) -> Result<()> {
     ensure!(
         instance.len() <= 64
             && instance.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -344,7 +365,8 @@ impl Host {
             let custom_path = crate::setup::install::custom(&config(&settings, instance));
             let profile = runtime(&self.state, &settings, instance);
             let managed = crate::setup::install::current(&self.state, key).filter(|_| !custom_path);
-            let installable = crate::setup::can_install(key) && !custom_path;
+            let permitted = crate::policy::driver_allowed(key);
+            let installable = permitted && crate::setup::can_install(key) && !custom_path;
             let installed = binary(key, &profile).is_some();
             let enabled = driver(&settings, instance).is_ok();
             let discovered = self.database.record("model-catalog", instance)?;
@@ -381,6 +403,11 @@ impl Host {
                     "Install {display} and set its executable path ({}).",
                     cli(key).unwrap_or("ACP")
                 ));
+            }
+            if !permitted {
+                item["message"] =
+                    json!(crate::policy::current()?.denied(&format!("the {display} provider")));
+                item["models"] = json!([]);
             }
             entries.push(item);
         }
@@ -454,6 +481,15 @@ pub fn selection() -> Value {
             binary(key, &Value::Null).is_some() && modes(key).contains(&"approval-required")
         })
         .map(|v| v.0)
+        .or_else(|| {
+            BUILTINS
+                .iter()
+                .find(|(key, _, _)| crate::policy::driver_allowed(key))
+                .map(|v| v.0)
+        })
+        .or_else(|| {
+            crate::policy::active()?.summary["limits"]["providers"]["allowedDrivers"][0].as_str()
+        })
         .unwrap_or("codex");
     json!({"instanceId":key,"model":models(key,&Value::Null,None)[0]["slug"]})
 }

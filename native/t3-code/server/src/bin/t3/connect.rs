@@ -130,6 +130,16 @@ impl Client {
         relay_url: Option<String>,
         action: Option<Connect>,
     ) -> Result<()> {
+        // Reject before opening a profile, looking for the relay installer
+        // or prompting for sign-in. Status and leaving Connect stay usable.
+        if address.is_some()
+            || !matches!(
+                &action,
+                None | Some(Connect::Status | Connect::Unlink | Connect::Logout)
+            )
+        {
+            t3_server::policy::check_connect()?;
+        }
         let api = ConnectControl::open(&self.profile).await?;
         let output = if let Some(email) = address {
             let email = read_text(&email)?;

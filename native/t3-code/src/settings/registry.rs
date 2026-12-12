@@ -239,6 +239,8 @@ impl View {
                 field(ui, "표시 이름", &mut self.name);
                 field(ui, "제공자 ID", &mut self.instance);
                 let key = self.instance.trim();
+                let policy = Policy::from_config(config);
+                let locked = lock_note(ui, policy.setting(&format!("providerInstances.{key}")));
                 let valid = key.len() <= 64
                     && key.starts_with(|c: char| c.is_ascii_alphabetic())
                     && key
@@ -255,7 +257,7 @@ impl View {
                     "설치하면 외부 제작자의 프로그램이 이 컴퓨터에서 실행됩니다. 출처와 버전을 확인하세요. 앱 전용 폴더에 저장됩니다.",
                 );
                 ui.horizontal_wrapped(|ui|{
-                    if ui.add_enabled_ui(valid&&!self.name.trim().is_empty(),|ui|primary(ui,Icon::Plus,"설치하고 추가")).inner.clicked(){
+                    if ui.add_enabled_ui(valid&&!locked&&!policy.driver_denied("acpRegistry")&&!self.name.trim().is_empty(),|ui|primary(ui,Icon::Plus,"설치하고 추가")).inner.clicked(){
                         action=Some(Event::Send(Prepare,json!({"agentId":row["id"],"expectedVersion":row["version"],"expectedDistribution":row["distribution"]})));
                     }
                     if ui.button("목록으로").clicked(){action=Some(Event::Edit(Value::Null));}

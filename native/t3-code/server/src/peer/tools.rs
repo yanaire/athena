@@ -41,6 +41,20 @@ pub(crate) async fn invoke(
     host: &Host,
     id: &str,
     name: &str,
+    args: Value,
+    runtime: &str,
+    interaction: &str,
+    sender: Option<&Value>,
+) -> Result<Value> {
+    let runtime = managed::ceiling(runtime);
+    managed::check_call(host, id, name, &args, runtime, interaction).await?;
+    send(host, id, name, args, runtime, interaction, sender).await
+}
+
+pub(super) async fn send(
+    host: &Host,
+    id: &str,
+    name: &str,
     mut args: Value,
     runtime: &str,
     interaction: &str,

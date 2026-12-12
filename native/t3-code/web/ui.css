@@ -1186,6 +1186,21 @@ button.selected:hover {
   margin-bottom: 8px;
   border-bottom: 1px solid var(--edge);
 }
+.settings-dialog .managed-by,
+.settings-dialog .option-line + small,
+#runtime-ceiling {
+  overflow-wrap: anywhere;
+}
+.settings-dialog .option-line:has(+ small) {
+  margin-bottom: 0;
+  padding-bottom: 4px;
+  border-bottom: none;
+}
+.settings-dialog .option-line + small {
+  display: block;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--edge);
+}
 .provider summary {
   cursor: pointer;
 }

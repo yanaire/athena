@@ -152,9 +152,10 @@ impl Client {
         if flags.yes {
             input["force"] = json!(true);
         }
+        input["connect"] = json!(selected);
+        service::check_routes(&self.profile, &input)?;
         let mut remote = Value::Null;
         if let Some(enabled) = selected {
-            input["connect"] = json!(enabled);
             let control = t3_server::ConnectControl::open(&self.profile).await?;
             let view = control.call("desktop.connect.overview", json!({})).await?;
             if enabled {

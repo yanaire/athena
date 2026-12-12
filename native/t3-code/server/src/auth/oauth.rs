@@ -230,7 +230,8 @@ fn csrf(host: &Host, session: &Session, base: &str, input: &Value) -> Result<Str
     Ok(B64.encode(mac(host, "approval", &content)?.finalize().into_bytes()))
 }
 fn can_grant(session: &Session, access: &str) -> bool {
-    session.permits("access:write")
+    crate::policy::client("remote")
+        && session.permits("access:write")
         && access::access_levels(access)
             .is_ok_and(|(_, scopes)| scopes.iter().all(|s| session.permits(s)))
 }
@@ -266,6 +267,7 @@ fn approve(host: &Host, base: &str, session: Option<&Session>, input: &Value) ->
     if op == "deny" {
         query.append_pair("error", "access_denied");
     } else {
+        crate::policy::check_client("remote")?;
         let level = required(decision, "access")?;
         let (_, permissions) = access::access_levels(level)?;
         code.access = level.to_owned();
@@ -448,6 +450,9 @@ async fn exchange(
     let data = json!(form);
     if data["grant_type"] != "authorization_code" {
         return error("unsupported_grant_type", "Expected authorization_code");
+    }
+    if let Err(e) = crate::policy::check_client("remote") {
+        return error("access_denied", &e.to_string());
     }
     let result = host.auth.change(&host.database, None, |book| {
         let raw = required(&data, "code")?;

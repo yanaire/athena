@@ -12,15 +12,13 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    fs,
-    net::{Ipv4Addr, SocketAddr},
-    path::Path,
-    sync::Arc,
-};
-use tokio::{net::TcpListener, task::JoinHandle};
+use std::{fs, net::SocketAddr, path::Path, sync::Arc};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tower_http::services::{ServeDir, ServeFile};
+
+#[cfg(all(test, debug_assertions, t3_dev_policy))]
+mod managed_tests;
 
 pub struct LocalServer {
     pub address: SocketAddr,
@@ -158,6 +156,7 @@ pub(crate) fn open_control(
     port: u16,
     shutdown: CancellationToken,
 ) -> Result<Shared> {
+    crate::policy::current()?;
     prepare(&opts.state)?;
     let state = opts.state.canonicalize()?;
     let mut folders = opts.roots;
@@ -202,6 +201,7 @@ pub(crate) fn open_control(
         git_lock: Default::default(),
         worktree_lock: Default::default(),
     });
+    crate::cloud::enforce_policy(&host)?;
     Ok(host)
 }
 
@@ -275,6 +275,9 @@ fn routes() -> Router<Shared> {
 }
 
 pub async fn start(opts: Options) -> Result<LocalServer> {
+    // Check the requested reachability before binding even the private
+    // socket, looking up a saved port or creating a profile.
+    crate::network::check_listener(opts.lan)?;
     let port_file = opts.state.join("desktop.port");
     let port = if opts.persistent_port && opts.port == 0 && port_file.try_exists()? {
         let port = fs::read_to_string(&port_file)?.trim().parse::<u16>()?;
@@ -283,11 +286,7 @@ pub async fn start(opts: Options) -> Result<LocalServer> {
     } else {
         opts.port
     };
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-        .await
-        .context(
-            "Cannot bind the localhost port. Check for another T3 Code window using this profile.",
-        )?;
+    let listener = crate::network::loopback(port).await?;
     let address = listener.local_addr()?;
     let lan = crate::network::listeners(opts.lan, address.port()).await?;
     let origins = lan.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
@@ -398,6 +397,11 @@ async fn local_request(host: Shared, origin: String, mut req: Request, next: Nex
         .as_ref()
         .map(|name| format!("https://{name}"))
         .unwrap_or(origin);
+    // LAN mode still owns a private socket for service and relay control.
+    // A remote-only policy does not implicitly enable a browser on that socket.
+    if !host.origin.is_empty() && origin == host.origin && !crate::policy::client("local-browser") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let navigation = req.method() == axum::http::Method::GET
         && matches!(
             req.uri().path(),
@@ -544,6 +548,7 @@ pub(crate) async fn listen(host: &Shared, input: &Value) -> Result<Value> {
         host.access.stop().await;
         host.auth.changes.send_modify(|v| *v = v.wrapping_add(1));
     } else if input["enabled"] == true {
+        crate::policy::check_client("local-browser")?;
         let port = input["port"].as_u64().unwrap_or_default();
         ensure!(
             port == 0 || (1024..=65535).contains(&port),
@@ -551,9 +556,7 @@ pub(crate) async fn listen(host: &Shared, input: &Value) -> Result<Value> {
         );
         let mut current = host.access.current.lock().await;
         ensure!(current.is_none(), "Listener already running");
-        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, port as u16))
-            .await
-            .context("Local port unavailable")?;
+        let socket = crate::network::loopback(port as u16).await?;
         let port = socket.local_addr()?.port();
         let base = format!("http://127.0.0.1:{port}");
         let stop = host.shutdown.child_token();

@@ -78,6 +78,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     host: Shared,
     nonce: String,
+    started_at: String,
 ) -> Result<()> {
     use subtle::ConstantTimeEq;
     let message = tokio::time::timeout(Duration::from_secs(5), read(&mut stream)).await??;
@@ -102,6 +103,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             "host.pair"=>crate::network::pair(&host,&input).await,
             "host.status"=>Ok(json!({"environment":host.environment(),"origin":host.origin,"profile":host.state,
                 "listener":host.connection_origin(),"lanOrigins":host.network.lan,
+                "startedAt":started_at,"managedPolicy":crate::policy::loaded()?,
                 "pid":std::process::id(),"project":host.roots.project,"native":host.origin.is_empty()})),
             "host.openFolder"=>api.open_folder(required(&input,"path")?.into()).await,
             "host.trackFolder"=>api.track_folder(input).await,
@@ -178,6 +180,7 @@ pub(crate) fn bind(host: Shared) -> Result<impl std::future::Future<Output = ()>
         .first_pipe_instance(true)
         .reject_remote_clients(true)
         .create(&endpoint)?;
+    let started_at = crate::now();
     let nonce = crate::auth::secret();
     let marker = host.state.join(ADDRESS);
     let mut tmp = tempfile::NamedTempFile::new_in(&host.state)?;
@@ -220,7 +223,7 @@ pub(crate) fn bind(host: Shared) -> Result<impl std::future::Future<Output = ()>
                         let stream=connected?;
                         #[cfg(unix)]
                         if stream.peer_cred()?.uid()!=uid{continue;}
-                        connections.spawn(handle(stream,host.clone(),nonce.clone()));
+                        connections.spawn(handle(stream,host.clone(),nonce.clone(),started_at.clone()));
                     }
                 }
             }
@@ -245,6 +248,7 @@ pub struct ConnectControl {
 }
 impl ConnectControl {
     pub async fn open(path: &Path) -> Result<Self> {
+        crate::policy::current()?;
         if path.join(ADDRESS).try_exists()? {
             match request(path, "host.status", json!({})).await {
                 Ok(_) => {
@@ -263,7 +267,7 @@ impl ConnectControl {
                 Err(e) => return Err(e),
             }
         }
-        let project = crate::NativeHost::default_project(path)?;
+        let project = crate::NativeHost::control_project(path)?;
         let host = crate::server::open_control(
             crate::Options::new(project, path.to_owned()),
             String::new(),
@@ -298,4 +302,40 @@ impl Drop for ConnectControl {
             offline.0.shutdown.cancel();
         }
     }
+}
+
+// The same framing and host.status dispatch used by the private local
+// socket, also testable on builders that cannot bind filesystem sockets.
+#[cfg(all(test, debug_assertions, t3_dev_policy))]
+pub(crate) async fn check_managed_status(host: &Shared) -> Result<()> {
+    let (server, mut client) = tokio::io::duplex(4096);
+    let nonce = crate::auth::secret();
+    let started = crate::now();
+    let (_, reply) = tokio::try_join!(
+        handle(server, host.clone(), nonce.clone(), started.clone()),
+        async {
+            send(
+                &mut client,
+                &json!({"method":"host.status","input":{},"nonce":nonce}),
+            )
+            .await?;
+            read(&mut client).await
+        }
+    )?;
+    let status = &reply["value"];
+    assert_eq!(status["pid"], std::process::id());
+    assert_eq!(status["startedAt"], started);
+    let id = status
+        .get("managedPolicy")
+        .context("Host omitted the loaded policy")?;
+    assert_eq!(id, &crate::policy::inspect(None)?["managedPolicy"]);
+    if let Some(policy) = crate::policy::active() {
+        assert_eq!(id.as_object().unwrap().len(), 3);
+        assert_eq!(id["organization"], policy.summary["organization"]);
+        assert_eq!(id["source"], policy.path.to_string_lossy().as_ref());
+        assert_eq!(id["fingerprint"].as_str().unwrap().len(), 12);
+    } else {
+        assert!(id.is_null());
+    }
+    Ok(())
 }

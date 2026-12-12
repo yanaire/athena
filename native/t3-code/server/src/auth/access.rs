@@ -1,6 +1,14 @@
 use super::*;
 use ring::rand::{SecureRandom, SystemRandom};
 
+pub(super) fn check_action(operation: &str) -> Result<()> {
+    match operation {
+        "pairing-token" => crate::policy::check_client("remote"),
+        "connect-devices/approve" => crate::policy::require("connect"),
+        _ => Ok(()),
+    }
+}
+
 fn new_code() -> Result<String> {
     let mut bytes = [0; 12];
     SystemRandom::new()
@@ -207,6 +215,7 @@ impl Auth {
             source.is_none_or(|s| s.permits("access:write")),
             "Access denied"
         );
+        check_action(operation)?;
         if operation == "pairing-token" {
             return self.pairing(host, source, input);
         }

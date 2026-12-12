@@ -6,6 +6,34 @@ use crate::{
 use egui::{Align2, Context, RichText, Ui, vec2};
 use serde_json::{Value, json};
 
+#[path = "../common/managed_ui.rs"]
+mod managed_ui;
+pub(crate) use managed_ui::Policy;
+
+pub(crate) fn lock_note(ui: &mut Ui, reason: Option<String>) -> bool {
+    if let Some(reason) = reason {
+        caption(ui, &reason);
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn managed_checkbox(
+    ui: &mut Ui,
+    config: &Value,
+    key: &str,
+    value: &mut bool,
+    label: &str,
+) -> bool {
+    let reason = Policy::from_config(config).setting(key);
+    let changed = ui
+        .add_enabled(reason.is_none(), egui::Checkbox::new(value, label))
+        .changed();
+    lock_note(ui, reason);
+    changed
+}
+
 mod access;
 mod accounts;
 pub(crate) mod agents;
@@ -73,7 +101,6 @@ pub struct Settings {
     pub command: String,
     pub condition: String,
     pub query: String,
-    pub default_mode: String,
     name: String,
     script_name: String,
     script_command: String,
@@ -224,10 +251,6 @@ impl App {
         }
         self.settings.removing = false;
         self.settings.workspace = self.project_row().clone();
-        self.settings.default_mode = self.config["settings"]["defaultRuntimeMode"]
-            .as_str()
-            .unwrap_or("approval-required")
-            .into();
         self.settings.query.clear();
         self.load(Job::CustomKeys, "desktop.customShortcuts", json!({}));
         self.load(
@@ -300,6 +323,9 @@ impl App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width() - 8.);
+                        if let Some(org) = Policy::from_config(&self.config).organization() {
+                            caption(ui, &format!("{org}에서 관리하는 환경입니다."));
+                        }
                         match self.settings.tab {
                             0 => self.general(ui),
                             1 => self.project_settings(ui),
@@ -337,13 +363,13 @@ impl App {
     fn general(&mut self, ui: &mut Ui) {
         heading(ui, "대화");
         let mut suggest = self.config["settings"]["promptSuggestionsEnabled"] == true;
-        if ui
-            .checkbox(
-                &mut suggest,
-                "답변 뒤에 다음 메시지 추천 (모델 사용량이 추가될 수 있음)",
-            )
-            .changed()
-        {
+        if managed_checkbox(
+            ui,
+            &self.config,
+            "promptSuggestionsEnabled",
+            &mut suggest,
+            "답변 뒤에 다음 메시지 추천 (모델 사용량이 추가될 수 있음)",
+        ) {
             self.load(
                 Job::Settings,
                 "server.updateSettings",
@@ -361,28 +387,35 @@ impl App {
             &mut p.notifications,
             "응답 완료 및 승인 필요 시 창 표시줄에서 알림",
         );
+        let policy = Policy::from_config(&self.config);
+        let locked = policy.setting("defaultRuntimeMode");
+        let current = self.config["settings"]["defaultRuntimeMode"]
+            .as_str()
+            .unwrap_or("approval-required");
+        let mut mode = current;
         ui.horizontal_wrapped(|ui| {
             ui.label("새 대화 권한");
-            let mode = &mut self.settings.default_mode;
-            let previous = mode.clone();
             for (key, label) in [
                 ("approval-required", "승인 필요"),
                 ("auto-accept-edits", "편집 허용"),
                 ("auto", "자동 검토"),
                 ("full-access", "전체 접근"),
             ] {
-                ui.selectable_value(mode, key.into(), label);
-            }
-            if previous != *mode {
-                let value = mode.clone();
-                self.load(
-                    Job::Settings,
-                    "server.updateSettings",
-                    json!({"patch":{"defaultRuntimeMode":value}}),
-                );
+                ui.add_enabled_ui(locked.is_none() && !policy.mode_denied(key), |ui| {
+                    ui.selectable_value(&mut mode, key, label);
+                });
             }
         });
-        if self.settings.default_mode == "full-access" {
+        lock_note(ui, locked.or_else(|| policy.ceiling()));
+        let full_access = mode == "full-access";
+        if mode != current {
+            self.load(
+                Job::Settings,
+                "server.updateSettings",
+                json!({"patch":{"defaultRuntimeMode":mode}}),
+            );
+        }
+        if full_access {
             ui.colored_label(
                 error_color(),
                 "새 대화에서 별도 승인 없이 명령을 실행할 수 있습니다.",
@@ -395,7 +428,11 @@ impl App {
             .unwrap_or("off")
             .to_string();
         let previous = mode.clone();
+        let feedback_lock = Policy::from_config(&self.config).setting("agentFeedback.mode");
         ui.horizontal_wrapped(|ui| {
+            if feedback_lock.is_some() {
+                ui.disable();
+            }
             for (key, label) in [
                 ("off", "사용 안 함"),
                 ("on-request", "내가 요청할 때"),
@@ -404,6 +441,7 @@ impl App {
                 ui.selectable_value(&mut mode, key.to_string(), label);
             }
         });
+        lock_note(ui, feedback_lock);
         if let Some(destination) = self.config["feedbackDestination"].as_str() {
             caption(ui, &format!("전송 대상  {destination}"));
             caption(
@@ -581,11 +619,17 @@ impl App {
                 }
             }
         }
-        for layout in rows(&self.settings.layout, "commands").to_vec() {
+        let commands = rows(&self.settings.layout, "commands").to_vec();
+        let locked = !commands.is_empty()
+            && lock_note(
+                ui,
+                Policy::from_config(&self.config).denial("worktreeLayoutCommands"),
+            );
+        for layout in commands {
             ui.horizontal_wrapped(|ui|{
                 ui.monospace(format!("{}   {}",s(&layout,"kind"),s(&layout,"command")));
                 let mut approve=layout["approved"]==true;
-                if ui.checkbox(&mut approve,"워크트리 스크립트 허용").changed(){
+                if ui.add_enabled(!locked,egui::Checkbox::new(&mut approve,"워크트리 스크립트 허용")).changed(){
                     self.load(Job::Layout,"workspace.approveLayoutCommands",json!({"projectId":self.project,
                         "approvals":[{"kind":layout["kind"],"command":approve.then_some(&layout["command"])}]}));
                 }
@@ -755,5 +799,64 @@ impl App {
                 v["availableMemoryBytes"].as_f64().unwrap_or_default() / 1e9
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod policy_ui_tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, RawInput};
+
+    // Exercise the real egui widget, including pointer hit testing. No
+    // desktop session, actual user profile or external provider required.
+    fn click(config: &Value) -> (bool, bool) {
+        let ctx = Context::default();
+        let mut value = false;
+        let mut changed = false;
+        let mut position = egui::Pos2::ZERO;
+        for frame in 0..3 {
+            let mut input = RawInput::default();
+            if frame != 0 {
+                input.events = vec![
+                    Event::PointerMoved(position),
+                    Event::PointerButton {
+                        pos: position,
+                        button: PointerButton::Primary,
+                        pressed: frame == 1,
+                        modifiers: Modifiers::default(),
+                    },
+                ];
+            }
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    position = ui.next_widget_position() + egui::vec2(9., 9.);
+                    changed |= managed_checkbox(
+                        ui,
+                        config,
+                        "promptSuggestionsEnabled",
+                        &mut value,
+                        "Suggestions",
+                    );
+                });
+            });
+            if frame == 2 {
+                let note = output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text().contains("Lab"))
+                });
+                assert_eq!(value, changed);
+                return (changed, note);
+            }
+        }
+        unreachable!()
+    }
+
+    #[test]
+    fn managed_setting_renders_a_reason_and_does_not_emit_a_change() {
+        let config = json!({"managedPolicy":{"organization":"Lab","lockedSettings":["promptSuggestionsEnabled"]}});
+        assert_eq!(click(&config), (false, true));
+        let sibling =
+            json!({"managedPolicy":{"organization":"Lab","lockedSettings":["defaultRuntimeMode"]}});
+        assert_eq!(click(&sibling), (true, false));
+        assert_eq!(click(&json!({})), (true, false));
     }
 }

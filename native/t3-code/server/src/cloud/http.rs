@@ -28,6 +28,12 @@ fn access(action: &str) -> &'static str {
         _ => "relay:write",
     }
 }
+fn check_operation(name: &str) -> Result<()> {
+    match name {
+        "overview" | "link-state" | "runtime" | "unlink" | "disconnect" | "logout" => Ok(()),
+        _ => crate::policy::require("connect"),
+    }
+}
 async fn handle(
     State(host): State<Shared>,
     OriginalUri(uri): OriginalUri,
@@ -44,6 +50,15 @@ async fn handle(
         if !session.permits(access(operation)) {
             return StatusCode::FORBIDDEN.into_response();
         }
+    }
+    if let Err(err) = check_operation(operation) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "_tag":"EnvironmentHttpForbiddenError","message":err.to_string()
+            })),
+        )
+            .into_response();
     }
     let input = if body.is_empty() {
         json!({})
@@ -100,6 +115,7 @@ pub(crate) async fn request(host: &Shared, method: &str, input: &Value) -> Resul
     let name = method
         .strip_prefix("desktop.connect.")
         .context("Unknown connection method")?;
+    check_operation(name)?;
     operation_for(host, name, input, None).await
 }
 async fn operation_for(
