@@ -48,8 +48,28 @@ fn checkout(source: &Path, dest: &Path, branch: &str, base: &str, primary: bool)
 fn unlink_checkout(source: &Path, dest: &Path, branch: &str, oid: &str) {
     if let Some(path) = dest.to_str() {
         let repo = Repo::new(source);
-        if repo.run(&["worktree", "remove", "--", path]).is_ok() {
-            let _ = repo.run(&["update-ref", "-d", &format!("refs/heads/{branch}"), oid]);
+        let removed = repo.run(&["worktree", "remove", "--", path]);
+        if removed.is_ok() {
+            let deleted = repo.run(&["update-ref", "-d", &format!("refs/heads/{branch}"), oid]);
+            #[cfg(test)]
+            if deleted.is_err()
+                && std::thread::current().name()
+                    == Some(
+                        "workspace::task_folder::tests::repository_selection_layout_approval_and_rollback",
+                    )
+            {
+                eprintln!("Rollback branch deletion failed: {deleted:?}");
+            }
+            let _ = deleted;
+        }
+        #[cfg(test)]
+        if removed.is_err()
+            && std::thread::current().name()
+                == Some(
+                    "workspace::task_folder::tests::repository_selection_layout_approval_and_rollback",
+                )
+        {
+            eprintln!("Rollback worktree removal failed: {removed:?}");
         }
     }
 }
@@ -626,8 +646,17 @@ mod tests {
         );
         fs::write(&t3, r#"{ignoreRepositories:["ignore"]}"#).unwrap();
         Repo::new(&second).run(&["branch", "feature"]).unwrap();
-        assert!(host.prepare_task(&turn).is_err());
-        assert!(Repo::new(&first).commit("refs/heads/feature").is_err());
+        let failure = host.prepare_task(&turn).unwrap_err();
+        assert!(
+            failure
+                .to_string()
+                .contains("Branch feature already exists in"),
+            "Expected a collision in the second fixture repo: {failure:#}"
+        );
+        assert!(
+            Repo::new(&first).commit("refs/heads/feature").is_err(),
+            "The first repo retained the branch after the expected collision: {failure:#}"
+        );
         assert!(Repo::new(&second).commit("refs/heads/feature").is_ok());
         Repo::new(&second)
             .run(&["branch", "-d", "feature"])

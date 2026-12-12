@@ -64,6 +64,20 @@ pub fn controlled(
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
+    // Only isolated Git fixtures may print Git stderr. Production callers
+    // must not expose child output, which can include sensitive arguments.
+    #[cfg(test)]
+    if what.starts_with("Git ")
+        && matches!(
+            thread::current().name(),
+            Some("peer::git::tests::move_preserves_staging_and_primary_checkouts")
+                | Some(
+                    "workspace::task_folder::tests::repository_selection_layout_approval_and_rollback"
+                )
+        )
+    {
+        cmd.stderr(Stdio::inherit());
+    }
     let mut child = cmd
         .spawn()
         .with_context(|| format!("Cannot start {what}"))?;
