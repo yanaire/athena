@@ -5,6 +5,7 @@ mod answer;
 mod chat;
 mod files;
 mod home;
+mod picker;
 mod prompt;
 mod stash;
 mod tools;

@@ -11,6 +11,7 @@ pub(super) struct Draft {
     pub files: Vec<Value>,
     pub uploading: bool,
     pub selection: Value,
+    pub picker: picker::Picker,
     pub runtime: String,
     pub plan: bool,
     worktree: bool,
@@ -20,8 +21,6 @@ pub(super) struct Draft {
 pub(super) enum Edit {
     Text(String),
     Remove(usize),
-    Provider(String),
-    Model(String),
     Mode(String),
     Plan,
     Fresh,
@@ -182,6 +181,7 @@ impl Draft {
             files: rows(&stored, "files").to_vec(),
             uploading: false,
             selection,
+            picker: picker::Picker::default(),
             plan: stored["plan"] == true,
             runtime: runtime.into(),
             worktree: p.project["defaultThreadEnvMode"] == "worktree",
@@ -216,8 +216,6 @@ impl Draft {
                 });
             }
             Edit::Remove(_) => {}
-            Edit::Provider(value) => self.selection = model(provider(&p.config, &json!(value))),
-            Edit::Model(value) => self.selection["model"] = json!(value),
             Edit::Mode(value) => {
                 if Policy::from_config(&p.config).mode_denied(&value) {
                     return None;
@@ -314,8 +312,6 @@ impl Draft {
         let key = &self.selection["instanceId"];
         let current = provider(&p.config, key);
         let policy = Policy::from_config(&p.config);
-        let models = rows(current, "models");
-        let chosen = s(&self.selection, "model");
         let run = running(projection);
         let can_steer = current["driver"] == "codex" && !self.fresh;
         let label = if self.delivery == "defer_start" {
@@ -341,8 +337,9 @@ impl Draft {
         let needs_modifier = self.needs_modifier(p);
         let draft_at_render = can_recall.then(|| self.text.clone());
         let keys = stash.keys();
+        let model_keys = picker::Keys::new(&p.config);
         let keydown = link.batch_callback(move |e: KeyboardEvent| {
-            if let Some(action) = keys.handle(&e) {
+            if let Some(action) = model_keys.toggle(&e).or_else(|| keys.handle(&e)) {
                 return Some(action);
             }
             if keyboard::send(&e, needs_modifier) {
@@ -426,17 +423,7 @@ impl Draft {
                     edit={link.callback(|text|Action::Edit(Edit::Text(text)))}/>
                 <label class="button file-add" for="attachments" title="파일 첨부">{"+"}</label>
                 <input id="attachments" class="hidden" type="file" multiple=true onchange={choose} disabled={waiting||self.uploading}/>
-                <select aria-label="제공자" disabled={waiting} onchange={link.callback(|e|Action::Edit(Edit::Provider(select(e))))}>
-                    {for rows(&p.config,"providers").iter().filter(|v|v["instanceId"]==*key||v["enabled"]==true&&v["installed"]==true).map(|v|{
-                        html!{<option value={s(v,"instanceId").to_string()} selected={v["instanceId"]==*key}>{s(v,"displayName")}</option>}
-                    })}
-                </select>
-                <select aria-label="모델" disabled={waiting} onchange={link.callback(|e|Action::Edit(Edit::Model(select(e))))}>
-                    if !models.iter().any(|m|m["slug"]==chosen){
-                        <option selected=true value={chosen.to_owned()}>{if chosen.is_empty(){"모델 없음"}else{chosen}}</option>
-                    }
-                    {for models.iter().map(|m|html!{<option value={s(m,"slug").to_string()} selected={m["slug"]==chosen}>{s(m,"name")}</option>})}
-                </select>
+                {self.picker.trigger(ctx,current,&self.selection,waiting,model_keys)}
                 <button type="button" class={classes!("subtle",self.plan.then_some("selected"))} disabled={waiting}
                     aria-pressed={self.plan.to_string()} onclick={link.callback(|_|Action::Edit(Edit::Plan))}>{"계획"}</button>
                 <details class="extras">

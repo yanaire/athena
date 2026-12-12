@@ -5,6 +5,7 @@ use serde_json::Value;
 pub mod awareness;
 #[path = "../../common/managed_ui.rs"]
 pub mod managed_ui;
+pub mod model_picker;
 #[path = "../../common/prompt_history.rs"]
 pub mod prompt_history;
 #[path = "../../common/prompt_stash.rs"]

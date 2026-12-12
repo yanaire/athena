@@ -12,6 +12,8 @@ mod activity;
 pub(crate) mod apps;
 mod claude;
 mod codex;
+#[cfg(test)]
+mod context_tests;
 mod handoff;
 mod history;
 mod muse;

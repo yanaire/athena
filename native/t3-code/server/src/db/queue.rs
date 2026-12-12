@@ -142,6 +142,10 @@ impl Projection {
                         && input["context"].get("guest").is_none(),
                     "Cannot edit guest attribution"
                 );
+                let context = input
+                    .get("context")
+                    .map(|value| super::composer::author_context(message, value))
+                    .transpose()?;
                 let attachments = input
                     .get("attachments")
                     .unwrap_or(&message["attachments"])
@@ -175,7 +179,7 @@ impl Projection {
                     record["text"] = json!(text);
                     record["attachments"] = attachments.clone();
                     record["updatedAt"] = json!(at);
-                    if let Some(context) = input.get("context") {
+                    if let Some(context) = &context {
                         record["context"] = context.clone();
                     }
                 }

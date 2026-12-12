@@ -2,6 +2,7 @@
 // The built Rust/WASM UI is real. HTTP, WS, PTY and guest event-stream responses
 // are in-memory fixtures; no host profile, terminal or model is started.
 import assert from "node:assert/strict";
+import { testPicker } from "./model-picker.mjs";
 import { testStash } from "./stash.mjs";
 import { EventEmitter, once } from "node:events";
 import { join, resolve } from "node:path";
@@ -39,6 +40,7 @@ let historyCursor = null;
 let visible = [historyRow("initial", "처음")];
 const pages = [];
 const messages = [];
+const selections = [];
 const writes = [];
 const saves = [];
 const grants = [];
@@ -144,6 +146,7 @@ try {
       }
       if (tag === "orchestration.dispatchCommand" && payload.type === "message.dispatch") {
         messages.push(payload.text);
+        selections.push(payload.modelSelection);
         events.emit("message");
       }
       if (tag === "assets.createUrl") {
@@ -219,6 +222,8 @@ try {
   assert.deepEqual(messages.slice(3), ["항상", "화면 키보드"]);
   await page.evaluate(() => delete navigator.virtualKeyboard);
   console.log("OK  Owner composer: IME, modifiers, repeat, persisted send modes, software keyboard");
+
+  await testPicker({ page, composer, config, streams, key, messages, selections, next });
 
   const before = [...messages];
   const waitHint = (text) => page.waitForFunction(

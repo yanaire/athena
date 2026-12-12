@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::{fs::File, path::Path, sync::Mutex};
 use tokio::sync::watch;
 
+mod composer;
 mod fork;
 mod history;
 mod import;

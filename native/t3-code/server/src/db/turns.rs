@@ -233,10 +233,6 @@ impl Projection {
             "streaming":false,"createdAt":at,"updatedAt":at});
         let mut item = json!({"type":"user_message","createdBy":"user","creationSource":source,
             "messageId":message,"inputIntent":if waiting{"queued_turn"}else{"turn_start"},"freshContext":flag(input,"freshContext"),"text":text,"attachments":attachments});
-        if input["context"].is_object() {
-            record["context"] = input["context"].clone();
-            item["context"] = input["context"].clone();
-        }
         if source == "mcp" && input["createdBy"] == "agent" {
             record["createdBy"] = json!("agent");
             item["createdBy"] = json!("agent");
@@ -260,6 +256,11 @@ impl Projection {
             item["scheduledTaskId"] = json!(key);
             record["createdBy"] = json!("system");
             item["createdBy"] = json!("system");
+        }
+        if input["context"].is_object() {
+            let context = super::composer::author_context(&record, &input["context"])?;
+            record["context"] = context.clone();
+            item["context"] = context;
         }
         self.add("messages", record);
         self.item(

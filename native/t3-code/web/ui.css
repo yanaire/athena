@@ -1278,9 +1278,6 @@ button.selected:hover {
   .owner .bar {
     gap: 4px;
   }
-  .owner .options > select {
-    max-width: 27%;
-  }
   .option-card,
   .review {
     position: fixed;
@@ -1422,14 +1419,6 @@ button.selected:hover {
   .owner .bar.options {
     gap: 4px;
   }
-  .owner .bar.options > select {
-    max-width: 100px;
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .owner .bar.options > select + select {
-    flex-grow: 1.35;
-  }
   .owner .bar.options .primary,
   .owner .bar.options .stop {
     padding: 8px 10px;
@@ -1437,9 +1426,6 @@ button.selected:hover {
   .owner .bar.options .subtle,
   .owner .bar.options summary {
     padding: 5px 3px;
-  }
-  .owner .bar.options:has(.stop) > select {
-    min-width: 55px;
   }
   .owner .bar.options .stop {
     margin-left: auto;
@@ -1542,4 +1528,146 @@ button.selected:hover {
 }
 .stash-panel small {
   white-space: nowrap;
+}
+
+/* The searchable picker is outside the form so Enter never submits a prompt. */
+.compose-wrap .column {
+  position: relative;
+}
+.model-trigger {
+  max-width: min(300px, 48%);
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.model-trigger small {
+  max-width: 102px;
+  border-right: 1px solid var(--edge);
+  padding-right: 7px;
+}
+.model-trigger svg,
+.model-filter > svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.model-trigger[aria-expanded="true"] {
+  border-color: var(--link);
+}
+.model-picker {
+  position: absolute;
+  z-index: 9;
+  inset: auto auto 86px min(90px, 9%);
+  display: flex;
+  width: min(390px, 90%);
+  height: min(312px, 55dvh);
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  box-shadow: 0 8px 34px #090d2024;
+}
+.model-picker.compact {
+  height: min(224px, 55dvh);
+}
+.model-picker button {
+  border: 0;
+  background: none;
+}
+.model-groups,
+#model-options {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+}
+.model-groups {
+  flex: none;
+  width: 31%;
+  background: var(--sub);
+  border-right: 1px solid var(--edge);
+}
+.model-groups button,
+#model-options button {
+  width: 100%;
+  min-height: 36px;
+  justify-content: flex-start;
+  padding: 8px 9px;
+  text-align: left;
+}
+.model-groups button {
+  display: grid;
+  gap: 0;
+  color: var(--muted);
+}
+.model-groups button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-weight: 620;
+}
+.model-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.model-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px 4px 12px;
+  border-bottom: 1px solid var(--edge);
+}
+.model-filter input#model-query {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 7px 0;
+}
+.model-filter:focus-within {
+  border-color: var(--link);
+}
+.model-filter .subtle {
+  font-size: 18px;
+}
+#model-options {
+  position: relative;
+}
+#model-options p {
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  margin: 20px 8px;
+}
+#model-options [data-highlighted="true"] {
+  background: var(--tint);
+}
+#model-options small {
+  max-width: 47%;
+  margin-left: auto;
+}
+.model-check {
+  margin-left: auto;
+  color: var(--link);
+  font-weight: bold;
+}
+@media (max-width: 760px) {
+  .model-trigger {
+    flex: 1;
+    justify-content: space-between;
+  }
+  .model-trigger small {
+    display: none;
+  }
+  .model-picker {
+    position: fixed;
+    inset: auto 12px max(96px, env(safe-area-inset-bottom));
+    width: auto;
+  }
+  .model-filter input#model-query {
+    font-size: 16px;
+  }
+  #model-options button,
+  .model-groups button {
+    min-height: 42px;
+  }
 }

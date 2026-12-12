@@ -68,6 +68,7 @@ pub(super) enum Action {
     Recall(Direction, HtmlTextAreaElement),
     CancelRecall,
     Stash(stash::Command),
+    Picker(picker::Command),
     Earlier(String, Reply),
     Guest,
     CreateInvite,
@@ -100,6 +101,7 @@ impl Chat {
         if self.waiting
             || self.dictating
             || self.stash.open
+            || self.draft.picker.open()
             || !self.draft.can_suggest(projection)
             || answer::pending(projection).is_some()
             || self.suggestion.is_none()
@@ -118,6 +120,7 @@ impl Chat {
         if !props.session.operate() || props.thread.is_empty() || self.waiting {
             return;
         }
+        self.draft.picker.cancel();
         self.waiting = true;
         let api = props.session.bus.clone();
         let target = props.thread.clone();
@@ -128,6 +131,7 @@ impl Chat {
         !self.waiting
             && !self.dictating
             && !self.stash.open
+            && !self.draft.picker.open()
             && !self.draft.uploading
             && self.draft.files.is_empty()
             && p.session.operate()
@@ -304,7 +308,12 @@ impl Component for Chat {
             hint: None,
         }
     }
-    fn changed(&mut self, ctx: &Context<Self>, _: &Props) -> bool {
+    fn changed(&mut self, ctx: &Context<Self>, old: &Props) -> bool {
+        if old.config != ctx.props().config {
+            self.draft
+                .picker
+                .reconcile(&ctx.props().config, &self.draft.runtime);
+        }
         self.sync_suggestions(ctx);
         true
     }
@@ -325,9 +334,11 @@ impl Component for Chat {
                     self.invite = None;
                 }
                 if prev["modelSelection"] != thread["modelSelection"] {
+                    self.draft.picker.cancel();
                     self.draft.selection = thread["modelSelection"].clone();
                 }
                 if prev["runtimeMode"] != thread["runtimeMode"] {
+                    self.draft.picker.cancel();
                     self.draft.runtime = s(thread, "runtimeMode").to_owned();
                 }
                 self.draft.plan = thread["interactionMode"] == "plan";
@@ -336,6 +347,7 @@ impl Component for Chat {
                     || self.timeline.current["thread"]["archivedAt"].is_string()
                 {
                     self.stash.cancel();
+                    self.draft.picker.cancel();
                 }
                 self.sync_suggestions(ctx);
             }
@@ -349,7 +361,31 @@ impl Component for Chat {
                     })
                 });
             }
+            Action::Picker(command) => {
+                if !props.session.operate()
+                    || self.waiting
+                    || self.dictating
+                    || answer::pending(&self.timeline.current).is_some()
+                    || self.timeline.current["thread"]["archivedAt"].is_string()
+                {
+                    self.draft.picker.cancel();
+                    return true;
+                }
+                self.pending_recall = None;
+                self.stash.cancel();
+                if self.draft.picker.update(
+                    ctx,
+                    command,
+                    &mut self.draft.selection,
+                    &self.draft.runtime,
+                ) {
+                    self.draft.store(&self.key);
+                }
+            }
             Action::Stash(command) => {
+                if !matches!(command, stash::Command::Refresh) {
+                    self.draft.picker.cancel();
+                }
                 if !props.session.operate()
                     || self.waiting
                     || self.dictating
@@ -368,6 +404,7 @@ impl Component for Chat {
             }
             Action::ChooseHint(hint, decision) => {
                 self.stash.cancel();
+                self.draft.picker.cancel();
                 self.pending_recall = None;
                 // A late key event may race a draft edit or a newer run.
                 if self.offered_hint(props) != Some(&hint) {
@@ -387,11 +424,13 @@ impl Component for Chat {
             Action::Event(Err(msg)) => props.error.emit(msg),
             Action::Dictating(value) => {
                 self.stash.cancel();
+                self.draft.picker.cancel();
                 self.pending_recall = None;
                 self.dictating = value;
             }
             Action::Edit(edit) => {
                 self.stash.cancel();
+                self.draft.picker.cancel();
                 self.pending_recall = None;
                 if matches!(edit, Edit::Text(_)) {
                     self.recall.reset();
@@ -413,6 +452,7 @@ impl Component for Chat {
                 self.pending_recall = None;
                 self.recall.reset();
                 self.stash.cancel();
+                self.draft.picker.cancel();
                 self.draft.uploading = true;
                 let api = props.session.bus.clone();
                 link.send_future(
@@ -438,6 +478,7 @@ impl Component for Chat {
                 self.pending_recall = None;
                 self.recall.reset();
                 self.stash.cancel();
+                self.draft.picker.cancel();
                 self.follow = true;
                 let (op, request) = self.draft.request(props, &self.timeline.current);
                 let api = props.session.bus.clone();
@@ -541,6 +582,7 @@ impl Component for Chat {
     }
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
         self.stash.rendered();
+        self.draft.picker.rendered(&self.stash.field);
         if let Some(v) = self.viewport.cast::<HtmlElement>() {
             if let Some(offset) = self.offset.take() {
                 v.set_scroll_top(v.scroll_height() - offset);
@@ -597,6 +639,7 @@ impl Component for Chat {
                         }else{
                             {prompt::queue(p,ctx.link(),self.waiting)}
                             {self.stash.view(ctx,self.waiting||self.dictating||self.draft.uploading)}
+                            {self.draft.picker.view(ctx,&self.draft.selection)}
                             {self.draft.view(ctx,p,self.waiting||self.dictating,self.offered_hint(props),self.can_recall(props),&self.stash)}
                         }
                         <div class="bar foot">
