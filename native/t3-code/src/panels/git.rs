@@ -1,6 +1,8 @@
 use super::*;
 use crate::app::id;
 use std::collections::BTreeSet;
+mod repositories;
+pub(crate) use repositories::RepositoryBook;
 
 #[derive(Default)]
 pub struct Review {
@@ -8,6 +10,8 @@ pub struct Review {
     task: Value,
     setup: Value,
     repo: String,
+    restoring: bool,
+    preview_only: bool,
     branch_picker: bool,
     refs: Value,
     search: String,
@@ -57,14 +61,27 @@ fn short(text: &str, limit: usize) -> String {
 
 impl App {
     pub fn review_root(&self) -> String {
-        if self.tools.review.repo.is_empty() {
-            self.cwd()
-        } else {
-            self.tools.review.repo.clone()
-        }
+        self.tools.review.checkout(self.cwd(), false)
+    }
+
+    fn diff_root(&self) -> String {
+        self.tools.review.checkout(self.cwd(), true)
     }
 
     pub fn scan_workspace(&mut self) {
+        // A settings change or new checkpoint can refresh the catalog
+        // while a restored preview is open. Don't re-read a stale path.
+        if self.tools.panel == Panel::Diff
+            && self.tools.review.preview_only
+            && self.tools.review.tab != 3
+            && !self.resolving_repository()
+            && self.can_change_repository()
+        {
+            self.hold_repository_preview();
+        }
+        // A new root may not need a task request. Retire the preceding
+        // task serial as well so it cannot unblock or delay this lookup.
+        self.jobs.forget_folder_reads();
         self.load(
             Job::WorkspaceFolders,
             "workspace.listFolders",
@@ -83,7 +100,10 @@ impl App {
     }
 
     pub fn load_review(&mut self) {
-        let cwd = self.review_root();
+        if self.resolving_repository() {
+            return;
+        }
+        let cwd = self.diff_root();
         if cwd.is_empty() {
             return;
         }
@@ -119,6 +139,7 @@ impl App {
     }
 
     pub fn show_checkpoint(&mut self, turn: u64) {
+        self.tools.review.restoring = false;
         self.tools.review.tab = 3;
         self.tools.review.turn = turn;
         self.tools.review.file.clear();
@@ -164,7 +185,7 @@ impl App {
         let Some(file) = rows(source, "files").iter().find(|f| f["path"] == r.file) else {
             return;
         };
-        let requested = json!({"sourceKind":source["kind"],"changeType":file["changeType"],"cwd":self.review_root(),
+        let requested = json!({"sourceKind":source["kind"],"changeType":file["changeType"],"cwd":self.diff_root(),
             "oldPath":file["previousPath"].as_str().unwrap_or(s(file,"path")),"newPath":file["path"],
             "baseRef":source.get("mergeBase").unwrap_or(&source["baseRef"]),"headRef":source["headRef"]});
         self.load(Job::DiffBlob, "review.getDiffFileContents", requested);
@@ -172,8 +193,18 @@ impl App {
 
     pub(super) fn receive_git(&mut self, job: Job, data: Value) {
         match job {
-            Job::WorkspaceFolders => self.tools.review.folders = data,
-            Job::TaskFolder => self.tools.review.task = data["taskFolder"].clone(),
+            Job::WorkspaceFolders => {
+                if !data["folders"].is_array() {
+                    self.folder_read_failed();
+                    return;
+                }
+                self.tools.review.folders = data;
+                self.reconcile_repository();
+            }
+            Job::TaskFolder => {
+                self.tools.review.task = data["taskFolder"].clone();
+                self.reconcile_repository();
+            }
             Job::ChangeRepo => {
                 self.tools.review.task = data;
                 self.scan_workspace();
@@ -258,6 +289,9 @@ impl App {
     }
 
     pub fn show_branches(&mut self) {
+        if self.resolving_repository() {
+            return;
+        }
         let r = &mut self.tools.review;
         r.branch_picker = true;
         r.search.clear();
@@ -541,6 +575,9 @@ impl App {
     }
 
     pub fn open_commit(&mut self) {
+        if self.resolving_repository() {
+            return;
+        }
         self.tools.review.commit_window = true;
         self.tools.review.result = Value::Null;
         self.git_refresh();
@@ -636,88 +673,93 @@ impl App {
     fn repository_picker(&mut self, ui: &mut Ui) {
         let r = &self.tools.review;
         let folders = rows(&r.folders, "folders");
-        let task = !r.task.is_null();
         if folders.is_empty() {
             return;
         }
-        let mut options = vec![(s(self.project_row(), "title").to_owned(), String::new())];
-        let mut additional = vec![];
-        for folder in folders.iter().filter(|item| item["state"] == "git") {
-            let source = s(folder, "path");
-            let name = s(folder, "name").to_owned();
-            if task {
-                if let Some(active) = rows(&r.task, "repositories")
-                    .iter()
-                    .find(|item| item["repositoryPath"] == source)
-                {
-                    options.push((name, s(active, "worktreePath").to_owned()));
-                } else {
-                    additional.push((name, source.to_owned()));
-                }
-            } else if self.detail["thread"]["worktreePath"].is_null() {
-                options.push((name, source.to_owned()));
-            }
-        }
-        let active = options
-            .iter()
-            .find(|(_, path)| path == &r.repo)
-            .map(|(name, _)| name.as_str())
-            .unwrap_or("저장소");
-        let mut selected = r.repo.clone();
-        egui::ComboBox::from_id_salt("repository")
-            .selected_text(short(active, 26))
-            .width(ui.available_width())
-            .show_ui(ui, |ui| {
-                for (name, path) in &options {
-                    ui.selectable_value(&mut selected, path.clone(), name)
-                        .on_hover_text(path);
-                }
-                for (name, path) in &additional {
-                    if ui.button(format!("+ {name} 워크트리 추가")).clicked() {
-                        self.load(
-                            Job::ChangeRepo,
-                            "workspace.addTaskFolderRepository",
-                            json!({"threadId":self.thread,"repositoryPath":path}),
-                        );
-                        ui.close();
+        let (options, additional) = r.repositories(
+            &self.project,
+            self.detail["thread"]["worktreePath"].as_str(),
+        );
+        let selected = options.iter().find(|item| item.cwd == r.repo);
+        let title = s(self.project_row(), "title").to_owned();
+        let active = short(
+            selected.map(|item| item.name.as_str()).unwrap_or(&title),
+            26,
+        );
+        let source = selected.map(|item| item.source.clone()).unwrap_or_default();
+        let mut choice = source.clone();
+        let enabled = self.can_select_repository();
+        ui.add_enabled_ui(enabled, |ui| {
+            egui::ComboBox::from_id_salt("repository")
+                .selected_text(active)
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut choice, String::new(), &title);
+                    for item in options {
+                        ui.selectable_value(&mut choice, item.source, item.name)
+                            .on_hover_text(item.cwd);
                     }
-                }
-            });
-        if selected != self.tools.review.repo {
-            let r = &mut self.tools.review;
-            r.repo = selected;
-            r.tab = 0;
-            r.file.clear();
-            r.excluded.clear();
-            r.result = Value::Null;
-            self.git = Value::Null;
-            self.tools.diff = Value::Null;
-            self.git_refresh();
-            self.load_review();
+                    for (name, path) in additional {
+                        if ui.button(format!("+ {name} 워크트리 추가")).clicked() {
+                            self.load(
+                                Job::ChangeRepo,
+                                "workspace.addTaskFolderRepository",
+                                json!({"threadId":self.thread,"repositoryPath":path}),
+                            );
+                            ui.close();
+                        }
+                    }
+                });
+        });
+        if choice != source {
+            self.choose_repository(choice);
         }
     }
 
     pub(super) fn diff(&mut self, ui: &mut Ui) {
+        if self.resolving_repository() {
+            ui.spinner();
+            caption(ui, "저장소 목록 확인 중…");
+            return;
+        }
         self.repository_picker(ui);
-        ui.horizontal_wrapped(|ui| {
-            let title = s(&self.git, "refName");
-            if button(
-                ui,
-                Icon::Branch,
-                &short(if title.is_empty() { "로컬" } else { title }, 19),
-                false,
-            )
-            .clicked()
+        if self.tools.review.preview_only {
+            if self.tools.review.tab == 3 {
+                caption(ui, "대화 변경 사항은 전체 작업 폴더 기준입니다.");
+            } else {
+                caption(ui, "저장된 저장소의 변경 사항만 보고 있습니다.");
+            }
+            if ui
+                .add_enabled(
+                    self.can_select_repository(),
+                    egui::Button::new("Git 작업 대상으로 선택"),
+                )
+                .clicked()
+                && let Some(source) = self.preview_source()
             {
-                self.show_branches();
+                self.choose_repository(source);
             }
-            if self.git["isRepo"] == true && ui.small_button("Git 작업").clicked() {
-                self.open_commit();
-            }
-            if self.jobs.busy(Job::Commit) || self.jobs.busy(Job::Branches) {
-                ui.spinner();
-            }
-        });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                let title = s(&self.git, "refName");
+                if button(
+                    ui,
+                    Icon::Branch,
+                    &short(if title.is_empty() { "로컬" } else { title }, 19),
+                    false,
+                )
+                .clicked()
+                {
+                    self.show_branches();
+                }
+                if self.git["isRepo"] == true && ui.small_button("Git 작업").clicked() {
+                    self.open_commit();
+                }
+                if self.jobs.busy(Job::Commit) || self.jobs.busy(Job::Branches) {
+                    ui.spinner();
+                }
+            });
+        }
         if let Some(message) = self.tools.review.result["toast"]["title"].as_str() {
             ui.horizontal_wrapped(|ui| {
                 chip(ui, message, success());

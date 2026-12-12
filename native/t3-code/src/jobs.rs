@@ -287,6 +287,24 @@ impl Jobs {
         self.active.contains_key(&job)
     }
 
+    // Discard only UI reads. No user-initiated write or its confirmation
+    // is cancelled here. receive() already ignores superseded serials.
+    pub(crate) fn forget_checkout_reads(&mut self) {
+        for job in [
+            Job::Git,
+            Job::Diff,
+            Job::DiffBlob,
+            Job::CommitList,
+            Job::Refs,
+        ] {
+            self.active.remove(&job);
+        }
+    }
+    pub(crate) fn forget_folder_reads(&mut self) {
+        self.active.remove(&Job::WorkspaceFolders);
+        self.active.remove(&Job::TaskFolder);
+    }
+
     pub fn submit(&mut self, job: Job, generation: u64, method: &'static str, input: Value) {
         self.next += 1;
         let serial = self.next;

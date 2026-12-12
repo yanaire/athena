@@ -100,6 +100,16 @@ impl Runtime {
                 let end = self.value(
                     &json!({"id":run["runId"],"outcome":run["status"],"reason":run["detail"]}),
                 )?;
+                // T3 represents an absent cancellation reason as null on the
+                // wire, but as an optional string in a script's onEnd callback.
+                if run["status"] == "cancelled" && run["detail"].is_null() {
+                    js(end.as_object().context("Expected an end result")?.set(
+                        string("reason"),
+                        JsValue::undefined(),
+                        true,
+                        &mut self.ctx,
+                    ))?;
+                }
                 let task = js(f.call(&JsValue::undefined(), &[payload, end], &mut self.ctx))?;
                 j.call_index = 0;
                 self.code(j, &task, 0).context("onEnd")?;
@@ -345,7 +355,12 @@ impl Runtime {
             "wait" => "wait",
             _ => bail!("Unsupported workflow operation {op}"),
         };
-        if let Some(v) = j.register(&name, kind)? {
+        if let Some(mut v) = j.register(&name, kind)? {
+            // invoke() promises a string to the parent for a cancelled child.
+            // Adapt the replay value only, leaving the child's saved result alone.
+            if op == "invoke" && v["outcome"] == "cancelled" && v["reason"].is_null() {
+                v["reason"] = json!("");
+            }
             return Ok(Some(self.value(&v)?));
         }
         let options = self.data(&b)?;

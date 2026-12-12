@@ -49,6 +49,8 @@ fn duration(input: &Value) -> Result<i64> {
 }
 
 mod agent;
+#[cfg(test)]
+mod cancel_tests;
 pub(crate) mod catalog;
 mod commands;
 mod engine;

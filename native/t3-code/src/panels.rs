@@ -12,6 +12,7 @@ pub(crate) mod device;
 mod terminal;
 pub(crate) use terminal::LoginTerminal;
 mod git;
+pub(crate) use git::RepositoryBook;
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Panel {
@@ -63,6 +64,9 @@ impl App {
             return;
         }
         self.tools.panel = panel;
+        if panel == Panel::Diff && self.begin_repository_restore() {
+            return;
+        }
         self.load_panel();
     }
 

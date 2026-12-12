@@ -49,6 +49,7 @@ pub struct App {
     pub detail: Value,
     pub config: Value,
     pub git: Value,
+    pub diff_repositories: crate::panels::RepositoryBook,
     pub tools: Tools,
     pub error: Option<String>,
     pub draft: Draft,
@@ -117,6 +118,7 @@ impl App {
             detail: Value::Null,
             config: Value::Null,
             git: Value::Null,
+            diff_repositories: crate::panels::RepositoryBook::from_window(&saved),
             tools: Tools::default(),
             error: None,
             draft,
@@ -172,7 +174,7 @@ impl App {
                 .extend(sending.attachments.iter().cloned());
         }
         drafts.retain(|_, draft| !draft.text.is_empty() || !draft.attachments.is_empty());
-        let state = json!({"drafts":drafts,"forgeDrafts":self.forge.draft_book(),"cwd":self.project_row()["workspaceRoot"],"thread":self.thread,"hidden":self.hidden,"preferences":self.settings.prefs});
+        let state = json!({"drafts":drafts,"diffRepositories":self.diff_repositories,"forgeDrafts":self.forge.draft_book(),"cwd":self.project_row()["workspaceRoot"],"thread":self.thread,"hidden":self.hidden,"preferences":self.settings.prefs});
         if state != self.saved {
             match self.jobs.workspace.save_window_state(state.clone()) {
                 Ok(()) => self.saved = state,
@@ -331,6 +333,9 @@ impl App {
 
     pub fn git_refresh(&mut self) {
         self.last_git = Instant::now();
+        if self.resolving_repository() {
+            return;
+        }
         let cwd = self.review_root();
         if !cwd.is_empty() {
             self.load(Job::Git, "vcs.refreshStatus", json!({"cwd":cwd}));
@@ -443,6 +448,12 @@ impl App {
                 if job == Job::Fork {
                     self.related.cancel_pending();
                 }
+                if matches!(job, Job::WorkspaceFolders | Job::TaskFolder)
+                    || self.resolving_repository()
+                        && matches!(job, Job::Shell | Job::Thread | Job::Config)
+                {
+                    self.folder_read_failed();
+                }
                 if matches!(job, Job::Commit | Job::Branches) {
                     self.git_refresh();
                     self.load_review();
@@ -501,6 +512,7 @@ impl App {
                     data
                 };
                 self.inbox.observe(&self.shell, self.archived);
+                self.reconcile_repository();
                 if self.git.is_null() {
                     self.git_refresh();
                 }
@@ -526,9 +538,9 @@ impl App {
                 {
                     self.plan = data["thread"]["interactionMode"] == "plan";
                 }
-                let refresh = self.detail["thread"]["worktreePath"]
-                    != data["thread"]["worktreePath"]
-                    || self.detail["checkpoints"] != data["checkpoints"];
+                let changed_checkout =
+                    self.detail["thread"]["worktreePath"] != data["thread"]["worktreePath"];
+                let refresh = changed_checkout || self.detail["checkpoints"] != data["checkpoints"];
                 let mode_changed = first
                     || self.detail["thread"]["modelSelection"]["instanceId"]
                         != data["thread"]["modelSelection"]["instanceId"];
@@ -537,7 +549,14 @@ impl App {
                     self.check_modes();
                 }
                 if first || refresh {
-                    self.scan_workspace();
+                    let moved = changed_checkout && !first;
+                    if moved {
+                        self.invalidate_checkout();
+                    }
+                    if !moved || self.tools.panel != Panel::Diff || !self.begin_repository_restore()
+                    {
+                        self.scan_workspace();
+                    }
                 }
                 if refresh {
                     self.git_refresh();
@@ -547,7 +566,24 @@ impl App {
                 }
             }
             Job::Config => {
+                let changed = !self.config.is_null()
+                    && self.config["environment"]["environmentId"]
+                        != data["environment"]["environmentId"];
                 self.config = data;
+                if changed {
+                    self.invalidate_checkout();
+                    if !self.detail.is_null()
+                        && !(self.tools.panel == Panel::Diff && self.begin_repository_restore())
+                    {
+                        self.scan_workspace();
+                        self.git_refresh();
+                        if self.tools.panel == Panel::Diff {
+                            self.load_review();
+                        }
+                    }
+                } else {
+                    self.reconcile_repository();
+                }
                 self.check_modes();
             }
             Job::Git => self.git = data,

@@ -140,7 +140,7 @@ pub fn answer(doc: &mut Value, name: &str, answer: &Value) -> Result<()> {
     Ok(())
 }
 
-pub fn cancel(db: &Connection, doc: &mut Value, reason: &str, depth: u16) -> Result<()> {
+pub fn cancel(db: &Connection, doc: &mut Value, reason: Option<&str>, depth: u16) -> Result<()> {
     ensure!(depth <= 64, "Too many nested workflows");
     if doc["run"]["endedAt"].is_string() {
         return Ok(());
@@ -159,7 +159,7 @@ pub fn cancel(db: &Connection, doc: &mut Value, reason: &str, depth: u16) -> Res
         .flatten()
         .map(|(_, v)| v)
     {
-        agent::interrupt(db, state, reason)?;
+        agent::interrupt(db, state, reason.unwrap_or("cancelled"))?;
     }
     for step in doc["steps"]
         .as_array_mut()
@@ -168,7 +168,8 @@ pub fn cancel(db: &Connection, doc: &mut Value, reason: &str, depth: u16) -> Res
         .filter(|v| v["status"] == "running")
     {
         step["status"] = json!("failed");
-        step["detail"] = json!(reason);
+        // The optional explanation belongs to the run, not to each interrupted step.
+        step["detail"] = json!("cancelled");
         step["endedAt"] = json!(now());
     }
     doc["states"] = json!({});
@@ -269,7 +270,7 @@ pub fn side_effect(db: &Connection, defs: &[Value], event: &Value) -> Result<()>
         }
         "cancel" => {
             let mut target = run(db, input.as_str().context("Missing run ID")?)?;
-            cancel(db, &mut target, args[1].as_str().unwrap_or("cancelled"), 0)?;
+            cancel(db, &mut target, args[1].as_str(), 0)?;
             save(db, &target)?;
         }
         "withdraw" => {
@@ -375,12 +376,7 @@ impl Host {
                     );
                     journal::complete(&mut doc, name, journal::option(None), Value::Null)?;
                 }
-                "workflows.cancel" => cancel(
-                    db,
-                    &mut doc,
-                    input["reason"].as_str().unwrap_or("cancelled"),
-                    0,
-                )?,
+                "workflows.cancel" => cancel(db, &mut doc, input["reason"].as_str(), 0)?,
                 _ => bail!("Unknown workflow action"),
             }
             save(db, &doc)?;
