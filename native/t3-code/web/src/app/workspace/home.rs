@@ -1,4 +1,5 @@
 use super::*;
+mod activity;
 use crate::awareness::Phase;
 use crate::shortcut::SendShortcut;
 use crate::{
@@ -324,7 +325,7 @@ impl Home {
             else if later{<small>{"나중에"}</small>}
             else if let Some(p)=stage.filter(|p|p.waiting()){<small>{p.label()}</small>}
             else if t["pinnedAt"].is_string(){<small>{"고정"}</small>}
-            else{<time>{time(s(t,"updatedAt")).get(..5).unwrap_or_default()}</time>}
+            else{{activity::render(t)}}
         </button>}
     }
     fn sidebar_tools(&self, ctx: &Context<Self>) -> Html {
@@ -415,7 +416,7 @@ impl Home {
                 }
                 <button class="subtle" onclick={link.callback(|_|Msg::Archive)}>{if self.archive{"돌아가기"}else{"보관함"}}</button>
             </div>
-            <div class="project-list">
+            <activity::Clock><div class="project-list">
                 {for rows(&self.shell,"projects").iter().map(|project|{
                     let key=s(project,"id").to_owned();
                     let mut items=rows(data,"threads").iter().filter(|v|v["projectId"]==key&&self.visible(v)).collect::<Vec<_>>();
@@ -435,7 +436,7 @@ impl Home {
                     </section>}
                 })}
                 if (self.archive||!self.search.is_empty()||!self.filter.is_empty())&&!rows(data,"threads").iter().any(|t|self.visible(t)){<p class="empty">{"대화가 없습니다."}</p>}
-            </div>
+            </div></activity::Clock>
             <div class="nav-bottom">
                 <button class="subtle" onclick={link.callback(|_|Msg::Settings)}>{"설정"}</button>
                 <span class="status live">{"연결됨"}</span>

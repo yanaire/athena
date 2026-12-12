@@ -35,6 +35,81 @@ impl Projection {
             .collect()
     }
 
+    // A ready outbox row is not evidence of provider acceptance. On startup
+    // only restore direct, unclaimed chat prompts here. Workspace preparation,
+    // steering and automated work each have their own delivery rules.
+    pub(crate) fn unclaimed_prompts(&self, db: &Connection) -> Result<Vec<String>> {
+        let mut prompts = Vec::new();
+        for entry in self.queued(db)? {
+            if entry.state != 0
+                || entry.intent.get("steerTo").is_some()
+                || (!entry.intent["strategy"].is_null()
+                    && entry.intent["strategy"]["type"] != "root")
+            {
+                continue;
+            }
+            let run = self.row("runs", &entry.run)?;
+            // Rust calls an initial, not-yet-claimed turn "preparing" even
+            // for a plain message (the original calls this "starting").
+            if !matches!(
+                run["status"].as_str(),
+                Some("preparing" | "starting" | "queued")
+            ) || !run["startedAt"].is_null()
+                || !run["completedAt"].is_null()
+            {
+                continue;
+            }
+            let message = self.row("messages", required(run, "userMessageId")?)?;
+            if message["role"] == "user"
+                && message["createdBy"] == "user"
+                && matches!(
+                    message["creationSource"].as_str(),
+                    Some("web" | "desktop" | "mobile" | "cli")
+                )
+                && message["context"]["guest"].is_null()
+                && message["scheduledTaskId"].is_null()
+                && message["notification"].is_null()
+                && message["delegatedCompletion"].is_null()
+            {
+                prompts.push(entry.run);
+            }
+        }
+        Ok(prompts)
+    }
+
+    pub(crate) fn restore_prompts(&mut self, db: &Connection, prompts: &[String]) -> Result<()> {
+        let at = now();
+        let mut messages = std::collections::HashMap::with_capacity(prompts.len());
+        for run in prompts {
+            ensure!(
+                db.execute(
+                    "UPDATE outbox SET started=-1 WHERE thread=? AND run=? AND started=0",
+                    (required(&self.0["thread"], "id")?, run)
+                )? == 1,
+                "Outbox changed during recovery"
+            );
+            let row = find_mut(&mut self.0, "runs", run)?;
+            row["status"] = json!("queued");
+            messages.insert(run.as_str(), required(row, "userMessageId")?.to_owned());
+        }
+        for item in self.rows_mut("turnItems") {
+            if item["type"] == "user_message"
+                && item["runId"]
+                    .as_str()
+                    .and_then(|r| messages.get(r))
+                    .is_some_and(|id| item["messageId"] == id.as_str())
+            {
+                item["inputIntent"] = json!("queued_turn");
+                item["status"] = json!("pending");
+                item["startedAt"] = Value::Null;
+                item["completedAt"] = Value::Null;
+                item["updatedAt"] = json!(at);
+            }
+        }
+        self.sync_queue(db)?;
+        self.save_preserving_activity(db)
+    }
+
     pub fn sync_queue(&mut self, db: &Connection) -> Result<()> {
         let queue = self.queued(db)?;
         for (i, entry) in queue.iter().enumerate() {

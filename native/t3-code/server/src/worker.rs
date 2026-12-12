@@ -19,6 +19,8 @@ mod history;
 mod muse;
 mod pi;
 pub(crate) mod protocol;
+#[cfg(test)]
+mod recovery_tests;
 pub(crate) mod suggestions;
 mod tasks;
 
@@ -44,21 +46,41 @@ pub(crate) struct Turn {
 
 impl Host {
     pub fn recover(&self) -> Result<()> {
-        let rows = self.database.read(|db| {
+        let (active, pending) = self.database.read(|db| {
             let mut stmt = db.prepare("SELECT thread,run FROM outbox WHERE started=1")?;
             let iter =
                 stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-            Ok(iter.collect::<rusqlite::Result<Vec<_>>>()?)
+            let active = iter.collect::<rusqlite::Result<Vec<_>>>()?;
+            // A claimed turn already causes the whole queue to be held
+            // below. The gap is a restart before the first/next claim.
+            let mut stmt = db.prepare(
+                "SELECT DISTINCT thread FROM outbox WHERE started=0
+                AND thread NOT IN (SELECT thread FROM outbox WHERE started=1)",
+            )?;
+            let mut holds = Vec::new();
+            for thread in stmt.query_map([], |row| row.get::<_, String>(0))? {
+                let thread = thread?;
+                let prompts = Projection::load(db, &thread)?.unclaimed_prompts(db)?;
+                if !prompts.is_empty() {
+                    holds.push((thread, prompts));
+                }
+            }
+            Ok((active, holds))
         })?;
-        if rows.is_empty() {
+        if active.is_empty() && pending.is_empty() {
             return Ok(());
         }
-        self.database.transaction(|db,_|{
-            for (thread,run) in rows{
-                let mut p=Projection::load(db,&thread)?;
-                p.finish(db,&run,"interrupted",Some("The host stopped during this turn. The original request was not sent again."))?;
-                p.close_session(&run,"interrupted");
-                db.execute("UPDATE outbox SET started=-1 WHERE thread=?",[thread])?;
+        self.database.transaction(|db, _| {
+            for (thread, prompts) in pending {
+                Projection::load(db, &thread)?.restore_prompts(db, &prompts)?;
+            }
+            for (thread, run) in active {
+                let mut p = Projection::load(db, &thread)?;
+                let reason =
+                    "The host stopped during this turn. The original request was not sent again.";
+                p.finish(db, &run, "interrupted", Some(reason))?;
+                p.close_session(&run, "interrupted");
+                db.execute("UPDATE outbox SET started=-1 WHERE thread=?", [thread])?;
                 p.sync_queue(db)?;
                 p.save(db)?;
             }

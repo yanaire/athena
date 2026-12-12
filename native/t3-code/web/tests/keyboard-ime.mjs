@@ -7,6 +7,7 @@ import { testFavorites } from "./model-favorites.mjs";
 import { testPreferences } from "./model-preferences.mjs";
 import { testPicker } from "./model-picker.mjs";
 import { testStash } from "./stash.mjs";
+import { testSidebarTime } from "./sidebar-time.mjs";
 import { testSidebarToolbar } from "./sidebar-toolbar.mjs";
 import { testSubagents } from "./subagents.mjs";
 import { EventEmitter, once } from "node:events";
@@ -555,8 +556,9 @@ try {
   await Promise.all([next("proposal"), guest.press("Enter")]);
   assert.equal(proposals.length, 1);
   assert.match(proposals[0], /제안/);
-  check();
   console.log("OK  Guest composer: IME never submits, owner review queue limit still applies");
+  await testSidebarTime({ page, origin, thread, other, streams, composer, messages, requests });
+  check();
 } finally {
   await browser.close();
 }

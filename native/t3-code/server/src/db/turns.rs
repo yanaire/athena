@@ -292,6 +292,14 @@ impl Projection {
         node["startedAt"] = json!(at);
         for item in self.rows_mut("turnItems") {
             if item["runId"] == run && item["type"] == "user_message" {
+                if item["status"] == "pending" && item["inputIntent"] == "queued_turn" {
+                    item["status"] = json!("completed");
+                    item["startedAt"] = json!(at);
+                    item["completedAt"] = json!(at);
+                    item["updatedAt"] = json!(at);
+                }
+                // A released message is now a live turn. The Rust clients
+                // reserve queued_turn for held or removed prompts.
                 item["inputIntent"] = json!("turn_start");
             }
         }

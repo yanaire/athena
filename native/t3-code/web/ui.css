@@ -872,8 +872,13 @@ pre {
   font-variant-numeric: tabular-nums;
 }
 .nav-row time {
+  color: var(--muted);
+  flex-shrink: 0.01;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: 12px;
 }
 .dot {
   width: 6px;

@@ -331,13 +331,8 @@ async fn managed_host_survives_removal_without_mutating_preferences() -> Result<
                 "title":"Before policy","modelSelection":{"instanceId":provider,"model":"fixture"},
                 "runtimeMode":mode,"interactionMode":"default","workspaceStrategy":{"type":"root"}})).await?;
             ui.call("orchestration.dispatchCommand",json!({"type":"message.dispatch","threadId":thread,"commandId":format!("queue-{thread}"),
-                "messageId":format!("msg-{thread}"),"text":"held locally","dispatchMode":{"type":"defer_start"}})).await?;
+                "messageId":format!("msg-{thread}"),"text":"held locally","dispatchMode":{"type":"start_immediately"}})).await?;
         }
-        // Persist ready turns with no supervisor; the next process tests claim.
-        host.database.edit_records(|db| {
-            db.execute("UPDATE outbox SET started=0 WHERE started=-1", [])?;
-            Ok(())
-        })?;
         return Ok(());
     }
     if phase == "restored" {
@@ -426,11 +421,28 @@ async fn managed_host_survives_removal_without_mutating_preferences() -> Result<
             .call("orchestration.getThreadProjection", json!({"threadId":id}))
             .await?;
         let run = crate::required(&data["runs"][0], "id")?;
+        // The prior process had no supervisor. Recovery must hold the
+        // unclaimed message; resuming it must still enforce the new limits.
+        assert_eq!(data["runs"][0]["status"], "queued");
+        assert_eq!(data["runs"][0]["queueHeld"], true);
+        assert!(host.claim(id, run)?.is_none());
+        ui.call(
+            "orchestration.dispatchCommand",
+            json!({"type":"queue.resume","commandId":format!("resume-{id}"),"threadId":id}),
+        )
+        .await?;
         let err = host
             .claim(id, run)
             .err()
             .context("queue restriction missing")?;
         assert!(err.to_string().contains("Policy Test"), "{err}");
+        let after = ui
+            .call("orchestration.getThreadProjection", json!({"threadId":id}))
+            .await?;
+        assert_eq!(after["runs"][0]["id"], run);
+        assert_eq!(after["runs"][0]["queueHeld"], false);
+        assert_eq!(after["runs"][0]["status"], "queued");
+        assert!(after["runs"][0]["startedAt"].is_null());
     }
     let profile = cli::runtime(&host.state, settings, "team");
     assert_eq!(profile["binaryPath"], json!(root.join("fixture-cli")));

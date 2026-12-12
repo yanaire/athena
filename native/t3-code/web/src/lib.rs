@@ -14,6 +14,7 @@ pub mod prompt_history;
 pub mod prompt_stash;
 #[path = "../../common/send_shortcut.rs"]
 pub mod shortcut;
+pub mod sidebar_time;
 pub mod stash_store;
 #[path = "../../common/prompt_suggestion.rs"]
 pub mod suggestion;
