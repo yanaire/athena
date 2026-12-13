@@ -2,6 +2,9 @@ use super::*;
 use journal::{Journal, complete, option, pause, progress, resume};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod receipt_tests;
+
 fn due(v: &Value) -> bool {
     v.as_str()
         .and_then(|s| crate::schedule::clock::date(s).ok())

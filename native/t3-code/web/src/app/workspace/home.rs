@@ -917,6 +917,7 @@ impl Component for Home {
                             config={self.config.clone()} thread={self.thread.clone()} onpick={link.callback(|(p,t)|Msg::Pick(p,t))} error={link.callback(Msg::Error)}/>
                         if open{
                             <files::Side session={session.clone()} panel={self.panel} cwd={cwd.to_owned()}
+                                task={t["worktreePath"].is_string()}
                                 environment={s(&self.config["environment"],"environmentId").to_owned()}
                                 thread={self.thread.clone()} project={self.project.clone()} close={link.callback(|_|Msg::Close)} error={link.callback(Msg::Error)}/>
                         }

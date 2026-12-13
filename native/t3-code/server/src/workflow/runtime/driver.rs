@@ -110,9 +110,13 @@ impl Runtime {
                         &mut self.ctx,
                     ))?;
                 }
+                let started = now();
                 let task = js(f.call(&JsValue::undefined(), &[payload, end], &mut self.ctx))?;
                 j.call_index = 0;
                 self.code(j, &task, 0).context("onEnd")?;
+                // Persist the receipt in the same checkpoint as cleaned, never
+                // register an executable step or retain the callback's output.
+                j.doc["endReceipt"] = json!({"startedAt":started,"endedAt":now()});
             }
             j.doc["cleaned"] = json!(true);
         }

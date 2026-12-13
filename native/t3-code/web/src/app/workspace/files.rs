@@ -1,5 +1,6 @@
 use super::*;
 use home::Panel;
+mod changes;
 mod terminal;
 
 #[derive(Properties, PartialEq)]
@@ -7,6 +8,7 @@ pub(super) struct Props {
     pub session: Session,
     pub panel: Panel,
     pub cwd: String,
+    pub task: bool,
     pub environment: String,
     pub project: String,
     pub thread: String,
@@ -39,7 +41,13 @@ pub(super) fn side(props: &Props) -> Html {
                 let preference=crate::terminal_tabs::key(&session.auth,&environment,&props.project,&thread);
                 html!{<terminal::Terminal key={identity} {environment} {preference} {thread} {cwd} {session} {error}/>}
             },
-            Panel::Files|Panel::Changes=>html!{<Explorer {key} {session} {cwd} {error} diff={props.panel==Panel::Changes}/>},
+            Panel::Files|Panel::Changes=>{
+                let diff = (props.panel==Panel::Changes).then(|| changes::Scope {
+                    environment:props.environment.clone(), project:props.project.clone(),
+                    thread, task:props.task,
+                });
+                html!{<Explorer {key} {session} {cwd} {error} {diff}/>}
+            },
             _=>Html::default()
         }}
     </section>}
@@ -49,7 +57,7 @@ struct Params {
     session: Session,
     cwd: String,
     error: Callback<String>,
-    diff: bool,
+    diff: Option<changes::Scope>,
 }
 struct Explorer {
     directory: String,
@@ -59,8 +67,6 @@ struct Explorer {
     text: String,
     working: bool,
     generation: u32,
-    branch: bool,
-    nowrap: bool,
     _guard: Option<EventListener>,
     delay: Option<Timeout>,
 }
@@ -75,8 +81,6 @@ enum Msg {
     Type(String),
     Save,
     Back,
-    Branch,
-    Whitespace,
     New,
 }
 impl Explorer {
@@ -130,12 +134,13 @@ impl Explorer {
         let props = ctx.props();
         let api = props.session.bus.clone();
         let cwd = &props.cwd;
-        let (method, data) = if props.diff {
-            (
-                "review.getDiffPreview",
-                json!({"cwd":cwd,"sourceKind":if self.branch{"branch-range"}else{"working-tree"},"ignoreWhitespace":self.nowrap}),
-            )
-        } else if !self.query.trim().is_empty() {
+        if props.diff.is_some() {
+            // Keep any open editor and unsaved text while Changes owns
+            // independent, read-only requests for its selected checkout.
+            self.generation = self.generation.wrapping_add(1);
+            return;
+        }
+        let (method, data) = if !self.query.trim().is_empty() {
             (
                 "projects.searchEntries",
                 json!({"cwd":cwd,"query":self.query.trim(),"limit":300}),
@@ -189,30 +194,6 @@ impl Explorer {
             </div>
         </div>}
     }
-    fn diff(&self, ctx: &Context<Self>) -> Html {
-        let link = ctx.link();
-        html! {<div class="explorer">
-            <div class="bar tabs">
-                <button onclick={link.callback(|_|Msg::Branch)}>{if self.branch{"브랜치 비교"}else{"작업 폴더"}}</button>
-                <label><input type="checkbox" checked={self.nowrap} onchange={link.callback(|_|Msg::Whitespace)}/>{"공백 제외"}</label>
-                <button class="subtle" onclick={link.callback(|_|Msg::Refresh)}>{"새로고침"}</button>
-            </div>
-            if self.working{ {busy()} }
-            <div class="scroll">
-                {for rows(&self.items,"sources").iter().map(|source|{
-                    let diff=s(source,"diff");
-                    html!{<>
-                        <strong>{s(source,"title")}</strong>
-                        if diff.is_empty(){<p class="empty">{"변경된 파일이 없습니다."}</p>}
-                        else{<pre class="diff">{for diff.lines().map(|line|{
-                            let class=if line.starts_with('+'){"addition"}else if line.starts_with('-'){"deletion"}else if line.starts_with("@@"){"hunk"}else{""};
-                            html!{<span {class}>{line}{"\n"}</span>}
-                        })}</pre>}
-                    </>}
-                })}
-            </div>
-        </div>}
-    }
 }
 impl Component for Explorer {
     type Properties = Params;
@@ -226,8 +207,6 @@ impl Component for Explorer {
             text: String::new(),
             working: false,
             generation: 0,
-            branch: false,
-            nowrap: false,
             _guard: None,
             delay: None,
         };
@@ -250,16 +229,8 @@ impl Component for Explorer {
                 let callback = ctx.link().callback(|_| Msg::Refresh);
                 self.delay = Some(Timeout::new(160, move || callback.emit(())));
             }
-            Msg::Branch => {
-                self.branch = !self.branch;
-                self.refresh(ctx);
-            }
-            Msg::Whitespace => {
-                self.nowrap = !self.nowrap;
-                self.refresh(ctx);
-            }
             Msg::Refresh => {
-                if self.file.is_object() && !ctx.props().diff {
+                if self.file.is_object() && ctx.props().diff.is_none() {
                     let path = s(&self.file, "relativePath").to_string();
                     if self.leave(ctx) {
                         self.open(ctx, &path, false);
@@ -346,8 +317,19 @@ impl Component for Explorer {
         true
     }
     fn view(&self, ctx: &Context<Self>) -> Html {
-        if ctx.props().diff {
-            return self.diff(ctx);
+        let props = ctx.props();
+        if let Some(scope) = &props.diff {
+            let key = json!([
+                props.session.auth["sessionId"],
+                scope.environment,
+                scope.project,
+                scope.thread,
+                props.cwd,
+                scope.task
+            ])
+            .to_string();
+            return html! {<changes::Changes {key} scope={scope.clone()} session={props.session.clone()}
+            cwd={props.cwd.clone()} error={props.error.clone()}/>};
         }
         if self.file.is_object() {
             return self.editor(ctx);

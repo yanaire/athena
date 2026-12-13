@@ -120,6 +120,8 @@ async fn cancellation_preserves_completed_steps_and_optional_reasons() -> Result
     let done = reopened.call("workflows.get", active).await?;
     assert_eq!(done["run"]["status"], "completed", "{done}");
     assert_eq!(done["run"]["result"], "saved then second");
+    assert_eq!(done["steps"][3]["name"], "onEnd");
+    let subscribed = reopened.call("workflows.subscribe", json!({})).await?;
     let receipts = reopened.call("workflows.storeList", json!({})).await?;
     for (parent, child, stop_parent, reason, first) in cases {
         let key = format!("end/{}", required(&child, "runId")?);
@@ -127,13 +129,43 @@ async fn cancellation_preserves_completed_steps_and_optional_reasons() -> Result
         assert_eq!(doc["run"]["status"], "cancelled");
         assert!(doc["run"]["endedAt"].is_string());
         assert_eq!(doc["run"]["resumesAt"], Value::Null);
-        assert_eq!(doc["steps"].as_array().unwrap().len(), 2);
+        assert_eq!(doc["steps"].as_array().unwrap().len(), 3);
+        let end = &doc["steps"][2];
+        assert_eq!(end["name"], "onEnd");
+        assert_eq!(end["kind"], "step");
+        assert_eq!(end["status"], "completed");
+        assert_eq!(end["attempts"], 1);
+        assert!(end["startedAt"].is_string() && end["endedAt"].is_string());
+        assert_eq!(end["result"], Value::Null);
+        let summary = list(&subscribed, "runs")
+            .iter()
+            .find(|r| r["runId"] == doc["run"]["runId"])
+            .unwrap();
+        assert_eq!(
+            summary["progress"],
+            json!({
+                 "done":2,"failed":1,"step":{"name":"onEnd","kind":"step","status":"completed","startedAt":end["startedAt"]}
+            })
+        );
+        let raw = reopened
+            .0
+            .database
+            .record(RUNS, required(&doc["run"], "runId")?)?
+            .unwrap();
+        assert_eq!(list(&raw, "steps"), &list(&doc, "steps")[..2]);
+        assert_eq!(raw["endReceipt"]["startedAt"], end["startedAt"]);
+        assert_eq!(raw["endReceipt"]["endedAt"], end["endedAt"]);
         assert_eq!(doc["steps"][1]["name"], "hold");
         assert_eq!(doc["steps"][0], first);
         assert_eq!(doc["steps"][1]["status"], "failed");
         assert_eq!(doc["steps"][1]["detail"], "cancelled");
         assert_eq!(doc["run"].get("detail"), Some(&json!(reason)));
         let family = reopened.call("workflows.get", parent).await?;
+        assert!(
+            !list(&family, "steps")
+                .iter()
+                .any(|row| row["name"] == "onEnd")
+        );
         if stop_parent {
             assert_eq!(family["run"]["status"], "cancelled");
             assert_eq!(family["run"]["detail"], json!(reason));

@@ -222,6 +222,7 @@ impl Component for Settings {
                         if k.starts_with("t3/draft/")
                             || k.starts_with("t3/file/")
                             || k.starts_with(crate::terminal_tabs::PREFIX)
+                            || k.starts_with(crate::diff_repositories::PREFIX)
                         {
                             let _ = storage.remove_item(&k);
                         }

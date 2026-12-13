@@ -2,6 +2,7 @@
 // The built Rust/WASM UI is real. HTTP, WS, PTY and guest event-stream responses
 // are in-memory fixtures; no host profile, terminal or model is started.
 import assert from "node:assert/strict";
+import { testDiffRepositories } from "./diff-repository.mjs";
 import { testChatLayout } from "./chat-layout.mjs";
 import { testFavorites } from "./model-favorites.mjs";
 import { testPreferences } from "./model-preferences.mjs";
@@ -55,6 +56,7 @@ const pages = [];
 const messages = [];
 const selections = [];
 const requests = [];
+const previews = [];
 const writes = [];
 const saves = [];
 const grants = [];
@@ -135,12 +137,14 @@ try {
       if (tag === "orchestration.dispatchCommand" && payload.type?.startsWith("queued-run."))
         events.emit("queue-item", payload);
       const detail = tag === "orchestration.getThreadProjection";
-      if (tag === "server.updateSettings" || resume || detail) {
+      const diff = ["workspace.listFolders", "workspace.taskFolder", "review.getDiffPreview"].includes(tag);
+      if (tag === "review.getDiffPreview") previews.push(payload);
+      if (tag === "server.updateSettings" || resume || detail || diff) {
         const finish = (exit) => ws.send(JSON.stringify({ _tag: "Exit", requestId, exit }));
-        return events.emit(detail ? "queue-detail" : resume ? "queue-resume" : "favorite", {
+        return events.emit(diff ? "diff:" + tag : detail ? "queue-detail" : resume ? "queue-resume" : "favorite", {
           payload,
           ok: (value) => finish({ _tag: "Success", value }),
-          fail: () => finish({ _tag: "Failure", cause: [{error:{message:"rejected"}}] }),
+          fail: (message = "rejected") => finish({ _tag: "Failure", cause: [{error:{message}}] }),
         });
       }
       const chunk = (item) => ws.send(JSON.stringify({ _tag: "Chunk", requestId, values: [item] }));
@@ -573,8 +577,10 @@ try {
   await Promise.all([next("write:\t"), terminal.press("Tab")]);
   assert.deepEqual(writes, ["새", "한", "한", "글", "다", "\t"]);
   console.log("OK  Terminal commits Korean text once; preedit/confirm/echo are not sent");
+  await testDiffRepositories({ page, origin, streams, config, next, requests, permissions, projects, thread, shells, previews });
   await testTerminalTabs({ page, origin, shells, streams, config, next, requests, permissions });
 
+  assert.equal(await page.evaluate(() => Object.keys(sessionStorage).some(k => k.startsWith("t3/diff-repository/"))), false);
   await page.addInitScript(() => {
     window.EventSource = class extends EventTarget {
       constructor() {

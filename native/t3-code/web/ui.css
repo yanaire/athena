@@ -1354,6 +1354,12 @@ button.selected:hover {
 .explorer input[type="search"] {
   flex: 1;
 }
+.explorer .diff-repository {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  text-overflow: ellipsis;
+}
 .explorer > .bar {
   flex-wrap: wrap;
 }

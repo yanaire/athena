@@ -1,5 +1,34 @@
 use super::*;
 
+// Only a successful invocation writes these times. Older runs, missing
+// callbacks and failed cleanups can all have cleaned=true as well.
+fn end_times(doc: &Value) -> Option<(&str, &str)> {
+    use crate::schedule::clock::date;
+    let receipt = doc.get("endReceipt")?;
+    let run = &doc["run"];
+    if doc["cleaned"] != true
+        || doc.get("cleanupError").is_some()
+        || !matches!(
+            run["status"].as_str(),
+            Some("completed" | "stopped" | "skipped" | "cancelled")
+        )
+        || doc["steps"]
+            .as_array()?
+            .iter()
+            .any(|s| s["name"] == "onEnd")
+    {
+        return None;
+    }
+    let start = receipt["startedAt"].as_str()?;
+    let end = receipt["endedAt"].as_str()?;
+    let from = date(start).ok()?;
+    let to = date(end).ok()?;
+    (date(run["endedAt"].as_str()?).ok()? <= from
+        && from <= to
+        && to <= date(run["updatedAt"].as_str()?).ok()?)
+    .then_some((start, end))
+}
+
 fn snapshot(
     db: &Connection,
     catalog: &catalog::Catalog,
@@ -41,8 +70,18 @@ fn snapshot(
             .filter(|d| d["run"]["parentRunId"] == key)
             .map(|d| &d["run"])
             .collect::<Vec<_>>();
+        let mut steps = doc["steps"].clone();
+        if let Some((start, end)) = end_times(doc)
+            && let Some(rows) = steps.as_array_mut()
+        {
+            rows.push(
+                json!({"name":"onEnd","kind":"step","status":"completed","attempts":1,
+                "detail":null,"threadId":null,"environmentId":null,"result":null,"said":null,
+                "startedAt":start,"endedAt":end}),
+            );
+        }
         return Ok(
-            json!({"run":doc["run"],"steps":doc["steps"],"references":doc["references"],"questions":doc["questions"],"children":children}),
+            json!({"run":doc["run"],"steps":steps,"references":doc["references"],"questions":doc["questions"],"children":children}),
         );
     }
     if method == "workflows.about" {
@@ -87,6 +126,28 @@ fn snapshot(
             continue;
         }
         let mut r = d["run"].clone();
+        // The upstream watcher counts cleanup but not queue entries. Raw
+        // journal and runs() data are also used by scripts: don't alter them.
+        if method == "workflows.subscribe"
+            && let Some((start, _)) = end_times(d)
+        {
+            let steps = list(d, "steps").iter().filter(|row| row["kind"] != "queue");
+            let running = steps
+                .clone()
+                .filter(|row| row["status"] == "running")
+                .max_by(|a, b| a["startedAt"].as_str().cmp(&b["startedAt"].as_str()));
+            let step = match running {
+                Some(row) => {
+                    json!({"name":row["name"],"kind":row["kind"],"status":"running","startedAt":row["startedAt"]})
+                }
+                None => {
+                    json!({"name":"onEnd","kind":"step","status":"completed","startedAt":start})
+                }
+            };
+            r["progress"] = json!({"step":step,
+                "done":1+steps.clone().filter(|row|row["status"]=="completed").count(),
+                "failed":steps.filter(|row|row["status"]=="failed").count()});
+        }
         if let Some(text) = r["result"].as_str()
             && text.len() > 4096
         {
