@@ -134,11 +134,20 @@ fn submit(ui: &mut Ui, enabled: bool, hint: &str) -> bool {
     enabled && response.clicked()
 }
 
-pub(super) fn rail(app: &mut App, ui: &mut Ui, running: bool, shortcut: bool) -> bool {
-    let stopping = running
-        || rows(&app.detail, "subagents")
+// Held queued messages keep the queue and its delivery mode active but
+// have no work to stop. Do not hide a held preparation or a live child.
+fn show_task_stop(detail: &Value, running: bool) -> bool {
+    (running
+        && rows(detail, "runs").iter().any(|run| {
+            run["completedAt"].is_null() && (run["status"] != "queued" || run["queueHeld"] != true)
+        }))
+        || rows(detail, "subagents")
             .iter()
-            .any(|t| t["completedAt"].is_null());
+            .any(|child| child["completedAt"].is_null())
+}
+
+pub(super) fn rail(app: &mut App, ui: &mut Ui, running: bool, shortcut: bool) -> bool {
+    let stopping = show_task_stop(&app.detail, running);
     let custom = app.runtime != "approval-required"
         || app.plan
         || !s(&app.options, "reasoningEffort").is_empty();
@@ -219,6 +228,36 @@ pub(super) fn rail(app: &mut App, ui: &mut Ui, running: bool, shortcut: bool) ->
 mod tests {
     use super::*;
     use egui::{Context, Event, Modifiers, PointerButton, RawInput};
+    #[test]
+    fn held_queue_alone_is_not_a_stop_target() {
+        let mut detail = json!({
+            "runs": [
+                {"status":"completed","completedAt":"done"},
+                {"status":"queued","queueHeld":true,"completedAt":null},
+                {"status":"queued","queueHeld":true,"completedAt":null}
+            ],
+            "subagents":[{"completedAt":"done"}]
+        });
+        assert!(!show_task_stop(&detail, true));
+        detail["runtimeRequests"] = json!([{"status":"pending"}]);
+        assert!(!show_task_stop(&detail, true));
+        for status in ["preparing", "starting", "running", "waiting"] {
+            detail["runs"][1]["status"] = json!(status);
+            assert!(show_task_stop(&detail, true), "{status}");
+        }
+        detail["runs"][1]["status"] = json!("queued");
+        for held in [json!(false), Value::Null] {
+            detail["runs"][1]["queueHeld"] = held;
+            assert!(show_task_stop(&detail, true));
+        }
+        detail["runs"][1]["queueHeld"] = json!(true);
+        detail["subagents"][0]["completedAt"] = Value::Null;
+        assert!(show_task_stop(&detail, true));
+        detail["runs"] = json!([]);
+        assert!(show_task_stop(&detail, false));
+        assert!(!show_task_stop(&Value::Null, false));
+    }
+
     #[test]
     fn reserve_footer_for_workspace_details_or_guest_state() {
         let empty = json!({});

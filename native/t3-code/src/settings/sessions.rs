@@ -8,15 +8,27 @@ pub(super) struct Sessions {
     query: String,
     selected: Value,
     report: Value,
+    // Jobs filters superseded serials and App checks the generation. Only
+    // the current visit can use a surviving reply to change this view.
+    pending_reply: Option<Job>,
 }
 
 impl Sessions {
+    pub(super) fn leave_visit(&mut self) {
+        self.pending_reply = None;
+    }
+
+    fn take_reply(&mut self, job: Job, project_page: bool) -> bool {
+        self.pending_reply.take_if(|next| *next == job).is_some() && project_page && self.visible
+    }
+
     pub(super) fn has_pending_selection(&self) -> bool {
         !self.selected.is_null()
     }
 
     pub(super) fn hide_idle_view(&mut self) {
         if !self.has_pending_selection() {
+            self.leave_visit();
             self.visible = false;
         }
     }
@@ -24,13 +36,19 @@ impl Sessions {
 
 impl App {
     pub fn receive_sessions(&mut self, job: Job, value: Value) {
+        let project_page = self.settings.visible && self.settings.tab == 1;
         let view = &mut self.settings.sessions;
+        let current = view.take_reply(job, project_page);
         match job {
-            Job::Sessions => view.list = value,
+            Job::Sessions if current => view.list = value,
             Job::ImportHistory => {
-                view.selected = Value::Null;
-                view.report = value;
-                self.load(Job::Sessions, "agentSessions.scan", json!({}));
+                if current {
+                    view.selected = Value::Null;
+                    view.report = value;
+                    view.pending_reply = Some(Job::Sessions);
+                    self.load(Job::Sessions, "agentSessions.scan", json!({}));
+                }
+                // Leaving a view does not undo a completed import.
                 self.load(Job::Shell, "orchestration.subscribeShell", json!({}));
             }
             _ => {}
@@ -40,6 +58,7 @@ impl App {
         self.open_settings(1);
         self.settings.sessions = Sessions {
             visible: true,
+            pending_reply: Some(Job::Sessions),
             ..Default::default()
         };
         self.load(Job::Sessions, "agentSessions.scan", json!({}));
@@ -66,6 +85,7 @@ impl App {
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
             if button(ui, Icon::Back, tr("Project", "프로젝트"), false).clicked() {
+                view.leave_visit();
                 view.visible = false;
             }
             ui.strong(tr(
@@ -167,6 +187,7 @@ impl App {
                 view.selected = Value::Null;
             }
             if import {
+                view.pending_reply = Some(Job::ImportHistory);
                 let input = view.selected.clone();
                 self.load(Job::ImportHistory, "", input);
             }
@@ -244,6 +265,29 @@ impl App {
 #[cfg(test)]
 mod project_entry_tests {
     use super::*;
+
+    #[test]
+    fn late_import_cannot_claim_the_next_visits_scan_or_selection() {
+        let mut view = Sessions {
+            visible: true,
+            selected: json!({"path": "/sample"}),
+            pending_reply: Some(Job::ImportHistory),
+            ..Default::default()
+        };
+        view.leave_visit();
+        assert!(!view.take_reply(Job::ImportHistory, true));
+        assert_eq!(view.selected["path"], "/sample");
+        view.pending_reply = Some(Job::Sessions);
+        assert!(!view.take_reply(Job::ImportHistory, true));
+        assert!(view.take_reply(Job::Sessions, true));
+        assert!(!view.take_reply(Job::Sessions, true));
+
+        view.pending_reply = Some(Job::ImportHistory);
+        assert!(!view.take_reply(Job::ImportHistory, false));
+        assert!(!view.take_reply(Job::ImportHistory, true));
+        view.pending_reply = Some(Job::ImportHistory);
+        assert!(view.take_reply(Job::ImportHistory, true));
+    }
 
     #[test]
     fn pending_import_is_not_closed_and_idle_view_keeps_its_data() {
