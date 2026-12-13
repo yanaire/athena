@@ -10,6 +10,7 @@ use egui::{Align, Frame, Layout, Margin, RichText, Stroke, Ui, vec2};
 use serde_json::{Value, json};
 
 mod answers;
+mod assistant_message;
 mod landing;
 mod pages;
 pub(crate) use pages::Pages;
@@ -221,28 +222,17 @@ impl App {
                             ui.add_space(8.);
                         }
                         "assistant_message"=>{
-                            ui.horizontal(|ui|{
-                                ui.add(egui::Image::new((self.logo.id(),vec2(23.,23.))).corner_radius(5));
-                                self.provider_label(ui,item);
-                                if item["streaming"]==true{ui.spinner();}
-                                if ui.small_button("복사").clicked(){ui.ctx().copy_text(s(item,"text").into());}
-                                if item["streaming"]!=true&&self.settings.prefs.voice.speaker!="off"{
-                                    let reading=self.reading(s(item,"id"));
-                                    if button(ui,if reading{Icon::Stop}else{Icon::Listen},"",reading)
-                                        .on_hover_text(if reading{"읽기 중지"}else{"소리 내어 읽기"}).clicked(){
-                                            speak=Some((s(item,"id").to_owned(),s(item,"text").to_owned()));
-                                    }
-                                }
-                                if item["streaming"]==false{
-                                    ui.menu_button("⋯",|ui|{
-                                        if ui.button("여기서 대화 분기").clicked(){fork=Some(s(item,"runId").to_owned());ui.close();}
-                                        if self.detail["thread"]["lineage"]["sideChat"]!=true&&ui.button("사이드 채팅에서 질문").clicked(){
-                                            side_question=Some(s(item,"text").to_owned());ui.close();
-                                        }
-                                    });
-                                }
-                            });
-                            if let Some(file)=crate::markdown::render(ui,s(item,"text")){opened=Some(file);}
+                            let reading=(self.settings.prefs.voice.speaker!="off"&&item["streaming"]!=true)
+                                .then(||self.reading(s(item,"id")));
+                            let reply=assistant_message::show(
+                                ui,item,rows(&self.detail,"turnItems"),reading,
+                                self.detail["thread"]["lineage"]["sideChat"]!=true,
+                                |ui|self.provider_label(ui,item),
+                            );
+                            if let Some(file)=reply.file{opened=Some(file);}
+                            if reply.listen{speak=Some((s(item,"id").to_owned(),s(item,"text").to_owned()));}
+                            if reply.fork{fork=Some(s(item,"runId").to_owned());}
+                            if reply.side{side_question=Some(s(item,"text").to_owned());}
                             ui.add_space(14.);
                         }
                         "system_notice"=>{caption(ui,s(item,"message"));}
@@ -551,6 +541,7 @@ impl App {
                     self.load(Job::Mutate,"attachments.delete",json!({"attachmentId":a["id"]}));
                 }
             }
+            self.model_command_input(ui.ctx(),input_id);
             self.composer_completion(ui,input_id,running);
             let shortcut=take_send(ui.ctx(),input_id,self.settings.prefs.send_shortcut,&self.draft.text);
             let mut output=egui::ScrollArea::vertical().max_height(137.).id_salt("draft").show(ui,|ui|{
@@ -560,6 +551,7 @@ impl App {
             }).inner;
             self.voice.selected(&mut output);
             self.commands.recall.observe(&output);
+            self.model_command_menu(&output);
             let response=output.response;
             if self.focus{response.request_focus();self.focus=false;}
             self.commands.composer_focus=response.has_focus();

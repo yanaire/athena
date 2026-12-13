@@ -14,6 +14,8 @@ use std::{
 };
 use t3_server::awareness::{self, Phase};
 
+mod activity;
+mod card;
 pub(crate) mod chrome;
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -238,6 +240,18 @@ impl Inbox {
     }
 
     fn row(&self, ui: &mut Ui, t: &Value, active: bool) -> egui::Response {
+        self.render_row(ui, t, active, None)
+    }
+
+    fn render_row(
+        &self,
+        ui: &mut Ui,
+        t: &Value,
+        active: bool,
+        layout: Option<card::Layout<'_>>,
+    ) -> egui::Response {
+        use card::Timing;
+        let now = layout.as_ref().map_or_else(clock, |l| l.now);
         let mut ic = if !t["pinnedAt"].is_null() {
             Icon::Pin
         } else if awareness::settled(t) {
@@ -245,28 +259,38 @@ impl Inbox {
         } else {
             Icon::Chat
         };
-        let (dot, caption) = if awareness::snoozed(t, clock()) {
+        let phase = self.phase(t);
+        let requests = phase.is_some_and(Phase::waiting);
+        let (dot, caption, timing) = if awareness::snoozed(t, now) {
             ic = Icon::Clock;
-            (None, "나중에 보기")
-        } else if guest(t) {
-            (Some(accent()), "게스트 메시지 확인")
-        } else if let Some(stage) = self
-            .phase(t)
-            .filter(|p| !p.finished() || awareness::unread(t))
+            (None, "나중에 보기", Timing::Activity)
+        } else if guest(t) && !(layout.is_some() && requests) {
+            (Some(accent()), "게스트 메시지 확인", Timing::Status)
+        } else if layout.is_some()
+            && !requests
+            && t["archivedAt"].is_null()
+            && (t["blockedOnThreadWait"] == true && phase == Some(Phase::Running)
+                || awareness::holding(t) && t["status"] != "failed")
         {
+            (Some(muted()), "대기 중", Timing::Waiting)
+        } else if let Some(stage) = phase.filter(|p| !p.finished() || awareness::unread(t)) {
             let dot = match stage {
                 Phase::Approval | Phase::Input => Color32::from_rgb(217, 148, 45),
                 Phase::Failed => error_color(),
                 Phase::Completed => accent(),
                 _ => success(),
             };
-            (Some(dot), stage.label())
+            let mode = match stage {
+                Phase::Starting | Phase::Running => Timing::Working,
+                _ => Timing::Status,
+            };
+            (Some(dot), stage.label(), mode)
         } else if !active && awareness::unread(t) {
-            (Some(accent()), "읽지 않음")
+            (Some(accent()), "읽지 않음", Timing::Activity)
         } else if awareness::settled(t) {
-            (None, "정리됨")
+            (None, "정리됨", Timing::Activity)
         } else {
-            (None, "")
+            (None, "", Timing::Activity)
         };
         let tags = rows(t, "tags")
             .iter()
@@ -280,11 +304,23 @@ impl Inbox {
         } else {
             String::new()
         };
-        let tip = [title_of(t), caption, &status, &tags]
-            .into_iter()
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let card = layout.map(|layout| card::Details::new(t, layout, caption, timing));
+        let title = match title_of(t) {
+            "" if card.is_some() => "새 대화",
+            title => title,
+        };
+        let tip = [
+            title,
+            card.as_ref().map_or("", |c| c.project),
+            card.as_ref().map_or(caption, |c| c.description.as_str()),
+            &status,
+            card.as_ref().map_or("", |c| c.links.as_str()),
+            &tags,
+        ]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
         // Keep focus and the context menu on the same conversation, even
         // when another thread's approval changes the sidebar order.
         let id = ui.make_persistent_id((
@@ -293,20 +329,28 @@ impl Inbox {
             s(t, "projectId"),
             s(t, "id"),
         ));
-        thread_row(
-            ui,
-            ic,
-            title_of(t),
-            active,
-            Some(ThreadDecoration {
-                id,
-                dot,
-                workers,
-                description: &tip,
-            }),
-        )
+        let data = ThreadDecoration {
+            id,
+            dot,
+            workers,
+            description: &tip,
+        };
+        if let Some(card) = card {
+            card::show(ui, active, ic, title, &data, &card)
+        } else {
+            thread_row(ui, ic, title, active, Some(data))
+        }
         .on_hover_text(tip)
     }
+}
+
+// egui keeps the original widget ID while a button is down, even if a
+// refresh moves that row. Don't activate it on release over another row.
+// Keyboard activation does not have a pointer position.
+fn row_release_is_valid(r: &egui::Response) -> bool {
+    !(r.clicked_by(egui::PointerButton::Primary) || r.clicked_by(egui::PointerButton::Secondary))
+        || r.interact_pointer_pos()
+            .is_some_and(|pos| r.interact_rect.contains(pos))
 }
 
 impl App {
@@ -379,7 +423,16 @@ impl App {
 
     pub(crate) fn inbox_row(&mut self, ui: &mut Ui, t: &Value) {
         let tid = s(t, "id");
-        let r = self.inbox.row(ui, t, tid == self.thread);
+        let r = if self.settings.prefs.compact {
+            self.inbox.row(ui, t, tid == self.thread)
+        } else {
+            let layout = card::Layout::new(&self.shell, t, clock(), !self.query.trim().is_empty());
+            self.inbox
+                .render_row(ui, t, tid == self.thread, Some(layout))
+        };
+        if !row_release_is_valid(&r) {
+            return;
+        }
         r.context_menu(|ui| self.inbox_menu(ui, t, true));
         if r.clicked() {
             self.switch(s(t, "projectId").into(), tid.into());

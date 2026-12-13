@@ -1,0 +1,114 @@
+//! The body comes first, matching TimelineAssistantRows. Keep the controls
+//! mounted on every pass: revealing them must not move text or steal focus.
+use super::*;
+
+#[derive(Default, Debug, PartialEq)]
+pub(super) struct Actions {
+    pub file: Option<String>,
+    pub listen: bool,
+    pub fork: bool,
+    pub side: bool,
+}
+
+fn body<'a>(item: &'a Value, items: &[Value]) -> &'a str {
+    let text = s(item, "text");
+    if item["streaming"] != false || !text.trim().is_empty() {
+        return text;
+    }
+    // A successful HTML/MCP result is already represented by its own row.
+    if item["runId"].as_str().is_some_and(|run| {
+        !run.is_empty()
+            && items
+                .iter()
+                .any(|entry| entry["runId"] == run && pages::reference(entry).is_some())
+    }) {
+        return "";
+    }
+    "(빈 응답)"
+}
+
+fn engaged(ui: &Ui, area: egui::Rect) -> bool {
+    if ui.rect_contains_pointer(area) || ui.input(|i| i.has_touch_screen()) {
+        return true;
+    }
+    let focused = ui.memory(|m| m.focused());
+    focused
+        .and_then(|id| ui.ctx().read_response(id))
+        .is_some_and(|r| r.layer_id == ui.layer_id() && area.contains(r.rect.center()))
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    item: &Value,
+    items: &[Value],
+    reading: Option<bool>,
+    side_allowed: bool,
+    provider: impl FnOnce(&mut Ui),
+) -> Actions {
+    let mut actions = Actions::default();
+    let original = s(item, "text");
+    let streaming = item["streaming"] == true;
+    let finished = item["streaming"] == false;
+    let interrupted = item["status"] == "interrupted";
+    let menu_id = ui.id().with("reply-menu-open");
+    let prev = ui.response().rect;
+    Frame::new()
+        .inner_margin(Margin::symmetric(4, 2))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let message = body(item, items);
+            if !message.is_empty() {
+                actions.file = crate::markdown::render(ui, message);
+            }
+            let visible = !finished
+                || interrupted
+                || original.trim().is_empty()
+                || reading == Some(true)
+                || ui.data(|d| d.get_temp::<bool>(menu_id).unwrap_or_default())
+                || engaged(ui, prev)
+                || engaged(ui, ui.min_rect());
+            ui.horizontal_wrapped(|ui| {
+                if !visible {
+                    ui.set_opacity(0.);
+                }
+                if interrupted {
+                    chip(ui, "중단됨", muted());
+                }
+                if streaming {
+                    ui.spinner();
+                }
+                if ui.small_button("복사").clicked() && visible {
+                    ui.ctx().copy_text(original.into());
+                }
+                if let Some(on) = reading.filter(|_| !streaming) {
+                    actions.listen = button(ui, if on { Icon::Stop } else { Icon::Listen }, "", on)
+                        .on_hover_text(if on {
+                            "읽기 중지"
+                        } else {
+                            "소리 내어 읽기"
+                        })
+                        .clicked()
+                        && visible;
+                }
+                if finished {
+                    let menu = ui.menu_button("⋯", |ui| {
+                        if ui.button("여기서 대화 분기").clicked() {
+                            actions.fork = true;
+                            ui.close();
+                        }
+                        if side_allowed && ui.button("사이드 채팅에서 질문").clicked() {
+                            actions.side = true;
+                            ui.close();
+                        }
+                    });
+                    let open = menu.inner.is_some();
+                    ui.data_mut(|d| d.insert_temp(menu_id, open));
+                }
+                provider(ui);
+            });
+        });
+    actions
+}
+
+#[cfg(test)]
+mod tests;

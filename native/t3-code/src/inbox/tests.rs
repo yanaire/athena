@@ -37,6 +37,9 @@ struct Driver {
     shell: Value,
     active: String,
     width: f32,
+    cards: bool,
+    now: i64,
+    search: bool,
     regions: HashMap<String, (Id, Rect)>,
     visits: Vec<(String, String)>,
     menu: Option<String>,
@@ -80,8 +83,18 @@ impl Driver {
                         self.inbox.sort(&mut group, clock());
                         for t in group {
                             let tid = s(t, "id");
-                            let r = self.inbox.row(ui, t, tid == self.active);
+                            let r = if self.cards {
+                                let layout =
+                                    card::Layout::new(&self.shell, t, self.now, self.search);
+                                self.inbox
+                                    .render_row(ui, t, tid == self.active, Some(layout))
+                            } else {
+                                self.inbox.row(ui, t, tid == self.active)
+                            };
                             self.regions.insert(tid.into(), (r.id, r.rect));
+                            if !row_release_is_valid(&r) {
+                                continue;
+                            }
                             r.context_menu(|ui| {
                                 self.menu = Some(tid.to_owned());
                                 ui.label("대화 고정");
@@ -277,3 +290,5 @@ fn hovered_description_tracks_an_older_server_without_disclosing_task_or_run_ids
     assert!(texts(&out).all(|t| !t.galley.text().contains("서브에이전트")));
     assert!(texts(&out).any(|t| t.galley.text().contains("승인 필요")));
 }
+
+mod cards;

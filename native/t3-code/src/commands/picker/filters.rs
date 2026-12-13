@@ -96,9 +96,13 @@ impl Picker {
             }
             return;
         }
-        if button.clicked()
-            && let Some(visit) = &self.visit
-        {
+        if button.clicked() {
+            self.open_at(button.rect, config, active);
+        }
+    }
+
+    pub(super) fn open_at(&mut self, anchor: egui::Rect, config: &Value, active: (&str, &str)) {
+        if let Some(visit) = &self.visit {
             let entries = items(config, &visit.project);
             let favorites = favorites(config);
             let scope = if entries
@@ -125,7 +129,7 @@ impl Picker {
                 .map(|v| v.key.clone());
             self.search = Some(Search {
                 scope,
-                anchor: Some(button.rect),
+                anchor: Some(anchor),
                 highlighted,
                 reveal: true,
                 ..Default::default()

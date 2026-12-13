@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 mod filters;
 mod search;
+mod slash;
 use filters::Scope;
 
 #[derive(PartialEq)]
@@ -238,6 +239,7 @@ struct Search {
 
 #[derive(Default)]
 pub(crate) struct Picker {
+    completion: slash::Completion,
     visit: Option<Visit>,
     epoch: u64,
     search: Option<Search>,

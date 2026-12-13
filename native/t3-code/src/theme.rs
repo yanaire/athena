@@ -403,7 +403,7 @@ pub(crate) fn thread_row(
 
 // Paint instead of adding another widget: clicks, keyboard focus, and
 // secondary clicks over the badge all belong to the enclosing thread.
-fn worker_badge(p: &egui::Painter, area: Rect, count: u64) -> f32 {
+pub(crate) fn worker_badge(p: &egui::Painter, area: Rect, count: u64) -> f32 {
     let color = text_color();
     let layout = |size| p.layout_no_wrap(count.to_string(), FontId::proportional(size), color);
     let mut number = layout(12.);
@@ -605,7 +605,7 @@ pub fn success() -> Color32 {
 pub fn error_color() -> Color32 {
     shade([181, 55, 65], [247, 123, 131])
 }
-fn hover_fill() -> Color32 {
+pub(crate) fn hover_fill() -> Color32 {
     shade([232, 234, 242], [46, 48, 53])
 }
 fn primary_label() -> Color32 {
