@@ -696,17 +696,20 @@ impl App {
             self.commands.permission_request = None;
         }
         let ime = self.commands.begin_keyboard_frame(ctx, &self.thread);
-        let settings = !ime && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma));
-        let permission_closed = self.displace_permission_menu(ctx, settings);
+        let modal = self.moving.is_some() || self.rewind.is_some();
+        let settings =
+            !ime && !modal && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma));
+        let permission_closed = self.displace_permission_menu(ctx, settings || modal);
         let displaced = self
             .commands
             .picker
-            .take_input_barrier(ctx, settings || self.settings.visible);
+            .take_input_barrier(ctx, settings || self.settings.visible || modal);
         if settings {
             self.open_settings(0);
             return;
         }
-        if ime || displaced || permission_closed || self.settings.visible || self.rename.is_some() {
+        if ime || displaced || permission_closed || self.composer_covered() || self.rename.is_some()
+        {
             return;
         }
         if self.commands.palette || self.commands.picker.open() {

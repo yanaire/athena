@@ -1,9 +1,14 @@
 use super::forms::{card, checkbox, date, model, multiline, text};
 use super::*;
+use crate::locale::{message, tr};
 
 #[derive(Default)]
 pub struct Tasks {
     snapshot: Value,
+    requested: Option<TaskVisit>,
+    owner: Option<TaskVisit>,
+    action_epoch: u64,
+    confirming_project: Option<egui::Id>,
     pub editor: Option<Value>,
     removing: Option<String>,
     rotating: Option<String>,
@@ -14,19 +19,54 @@ pub struct Tasks {
     port: u16,
 }
 
+// No task content, credentials or webhook URL are copied into a confirmation.
+// A list may only authorize a new click in the visit that requested it.
+struct TaskVisit {
+    generation: u64,
+    clock: (i64, u64),
+    environment: String,
+    project: String,
+    root: String,
+    thread: String,
+    archived: bool,
+}
+
+impl Tasks {
+    fn cancel_actions(&mut self) {
+        self.removing = None;
+        self.rotating = None;
+        self.confirming_project = None;
+        self.action_epoch = self.action_epoch.wrapping_add(1);
+    }
+}
+
+// Weekday 0 is Sunday in both languages. An empty list means every day.
+fn weekday_labels() -> [&'static str; 7] {
+    [
+        tr("Sun", "일"),
+        tr("Mon", "월"),
+        tr("Tue", "화"),
+        tr("Wed", "수"),
+        tr("Thu", "목"),
+        tr("Fri", "금"),
+        tr("Sat", "토"),
+    ]
+}
+
 fn description(schedule: &Value) -> String {
     match schedule["type"].as_str() {
         Some("once") => date(&schedule["runAt"]),
-        Some("interval") => format!(
+        Some("interval") => message!(
+            "Every {} min",
             "{}분마다",
             schedule["everyMs"].as_u64().unwrap_or(0) / 60_000
         ),
         Some("fixed_time") => {
             let days = rows(schedule, "weekdays");
             let labels = if days.is_empty() {
-                "매일".into()
+                tr("Every day", "매일").into()
             } else {
-                ["일", "월", "화", "수", "목", "금", "토"]
+                weekday_labels()
                     .into_iter()
                     .enumerate()
                     .filter_map(|(i, d)| days.iter().any(|v| v == i).then_some(d))
@@ -35,12 +75,12 @@ fn description(schedule: &Value) -> String {
             };
             format!("{labels} {}", s(schedule, "timeOfDay"))
         }
-        _ => "웹훅".into(),
+        _ => tr("Webhook", "웹훅").into(),
     }
 }
 fn choose_schedule(ui: &mut Ui, schedule: &mut Value, hooks: bool) {
     ui.horizontal_wrapped(|ui|{
-        for (key,label) in [("interval","일정 간격"),("fixed_time","요일과 시각"),("once","한 번"),("webhook","웹훅")]{
+        for (key,label) in [("interval",tr("Every interval", "일정 간격")),("fixed_time",tr("At a time", "요일과 시각")),("once",tr("Once", "한 번")),("webhook",tr("Webhook", "웹훅"))]{
             if ui.add_enabled_ui(hooks || key!="webhook",|ui|ui.selectable_label(schedule["type"]==key,label)).inner.clicked()&&schedule["type"]!=key{
                 *schedule=match key{
                     "interval"=>json!({"type":key,"everyMs":3600000}),
@@ -59,7 +99,7 @@ fn choose_schedule(ui: &mut Ui, schedule: &mut Value, hooks: bool) {
                     egui::DragValue::new(&mut min)
                         .range(1.0..=5256000.0)
                         .speed(1.)
-                        .suffix("분마다 실행"),
+                        .suffix(tr(" min interval", "분마다 실행")),
                 )
                 .changed()
             {
@@ -70,13 +110,13 @@ fn choose_schedule(ui: &mut Ui, schedule: &mut Value, hooks: bool) {
             ui.horizontal_wrapped(|ui| {
                 text(ui, schedule, "timeOfDay", "09:00", 72.);
                 let mut days = rows(schedule, "weekdays").to_vec();
-                if ui.selectable_label(days.is_empty(), "매일").clicked() {
+                if ui
+                    .selectable_label(days.is_empty(), tr("Every day", "매일"))
+                    .clicked()
+                {
                     days.clear();
                 }
-                for (i, label) in ["일", "월", "화", "수", "목", "금", "토"]
-                    .iter()
-                    .enumerate()
-                {
+                for (i, label) in weekday_labels().iter().enumerate() {
                     let selected = days.iter().any(|v| v == i);
                     if ui.selectable_label(selected, *label).clicked() {
                         if selected {
@@ -92,7 +132,10 @@ fn choose_schedule(ui: &mut Ui, schedule: &mut Value, hooks: bool) {
         Some("once") => {
             ui.horizontal_wrapped(|ui| {
                 text(ui, schedule, "runAt", "2026-12-31T09:00:00+09:00", 285.);
-                caption(ui, &format!("현지 시간  {}", date(&schedule["runAt"])));
+                caption(
+                    ui,
+                    &message!("Local time  {}", "현지 시간  {}", date(&schedule["runAt"])),
+                );
             });
         }
         Some("webhook") if hooks => edit_webhook(ui, schedule),
@@ -103,10 +146,19 @@ fn choose_schedule(ui: &mut Ui, schedule: &mut Value, hooks: bool) {
 fn edit_webhook(ui: &mut Ui, schedule: &mut Value) {
     caption(
         ui,
-        "본문과 헤더를 {{body.id}}, {{headers.x-event}}, {{query.ref}}, {{request}}로 참조할 수 있습니다.",
+        tr(
+            "Use {{body.id}}, {{headers.x-event}}, {{query.ref}} and {{request}} to reference request data.",
+            "본문과 헤더를 {{body.id}}, {{headers.x-event}}, {{query.ref}}, {{request}}로 참조할 수 있습니다.",
+        ),
     );
     let mut signed = schedule["signature"].is_object();
-    if ui.checkbox(&mut signed, "HMAC-SHA256 서명 확인").changed() {
+    if ui
+        .checkbox(
+            &mut signed,
+            tr("Verify HMAC-SHA256 signature", "HMAC-SHA256 서명 확인"),
+        )
+        .changed()
+    {
         schedule["signature"] = if signed {
             json!({"header":"x-hub-signature-256","encoding":"hex","prefix":"sha256="})
         } else {
@@ -116,8 +168,8 @@ fn edit_webhook(ui: &mut Ui, schedule: &mut Value) {
     if signed {
         let v = &mut schedule["signature"];
         ui.horizontal_wrapped(|ui| {
-            text(ui, v, "header", "HTTP 헤더", 183.);
-            text(ui, v, "prefix", "접두사", 98.);
+            text(ui, v, "header", tr("HTTP header", "HTTP 헤더"), 183.);
+            text(ui, v, "prefix", tr("Prefix", "접두사"), 98.);
             ui.selectable_value(&mut v["encoding"], json!("hex"), "hex");
             ui.selectable_value(&mut v["encoding"], json!("base64"), "base64");
         });
@@ -126,7 +178,10 @@ fn edit_webhook(ui: &mut Ui, schedule: &mut Value) {
             .add(
                 egui::TextEdit::singleline(&mut secret)
                     .password(true)
-                    .hint_text("서명 키 · 비워 두면 기존 키 유지")
+                    .hint_text(tr(
+                        "Signing secret · Leave blank to keep the current one",
+                        "서명 키 · 비워 두면 기존 키 유지",
+                    ))
                     .desired_width(328.),
             )
             .changed()
@@ -141,9 +196,12 @@ fn edit_webhook(ui: &mut Ui, schedule: &mut Value) {
     let mut filters = rows(schedule, "filters").to_vec();
     let mut delete = None;
     ui.horizontal_wrapped(|ui| {
-        ui.strong("필터");
-        caption(ui, "모두 일치할 때 실행");
-        if filters.len() < 16 && ui.small_button("조건 추가").clicked() {
+        ui.strong(tr("Filters", "필터"));
+        caption(
+            ui,
+            tr("Run when all conditions match", "모두 일치할 때 실행"),
+        );
+        if filters.len() < 16 && ui.small_button(tr("Add condition", "조건 추가")).clicked() {
             filters.push(json!({"path":"body.action","op":"equals","value":""}));
         }
     });
@@ -179,7 +237,7 @@ fn edit_webhook(ui: &mut Ui, schedule: &mut Value) {
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut list)
-                                .hint_text("쉼표로 구분")
+                                .hint_text(tr("Separate with commas", "쉼표로 구분"))
                                 .desired_width(170.),
                         )
                         .changed()
@@ -187,9 +245,9 @@ fn edit_webhook(ui: &mut Ui, schedule: &mut Value) {
                         f["value"] = json!(list.split(',').map(str::trim).collect::<Vec<_>>());
                     }
                 } else if f["op"] != "exists" {
-                    text(ui, f, "value", "비교할 값", 170.);
+                    text(ui, f, "value", tr("Value to compare", "비교할 값"), 170.);
                 }
-                if ui.small_button("삭제").clicked() {
+                if ui.small_button(tr("Delete", "삭제")).clicked() {
                     delete = Some(i);
                 }
             })
@@ -205,8 +263,17 @@ fn edit_webhook(ui: &mut Ui, schedule: &mut Value) {
     let d = &mut schedule["dedupe"];
     ui.horizontal_wrapped(|ui| {
         for (key, hint) in [
-            ("replayKey", "중복 방지 키 · {{body.id}}"),
-            ("coalesceKey", "묶음 키 · {{body.branch}}"),
+            (
+                "replayKey",
+                tr("Replay key · {{body.id}}", "중복 방지 키 · {{body.id}}"),
+            ),
+            (
+                "coalesceKey",
+                tr(
+                    "Coalesce key · {{body.branch}}",
+                    "묶음 키 · {{body.branch}}",
+                ),
+            ),
         ] {
             if text(ui, d, key, hint, 214.).changed() && d[key] == "" {
                 d.as_object_mut().unwrap().remove(key);
@@ -218,7 +285,7 @@ fn edit_webhook(ui: &mut Ui, schedule: &mut Value) {
                 .add(
                     egui::DragValue::new(&mut window)
                         .range(10..=3600)
-                        .suffix("초 동안 묶기"),
+                        .suffix(tr(" s coalescing window", "초 동안 묶기")),
                 )
                 .changed()
             {
@@ -230,11 +297,13 @@ fn edit_webhook(ui: &mut Ui, schedule: &mut Value) {
 
 fn destination(ui: &mut Ui, item: &mut Value, shell: &Value) {
     ui.horizontal_wrapped(|ui| {
-        ui.label("프로젝트");
+        ui.label(tr("Project", "프로젝트"));
         let name = rows(shell, "projects")
             .iter()
             .find(|p| p["id"] == item["projectId"])
-            .map_or("프로젝트 선택", |p| s(p, "title"));
+            .map_or(tr("Select a project", "프로젝트 선택"), |p| {
+                s(p, "title")
+            });
         egui::ComboBox::from_id_salt("task-project")
             .selected_text(name)
             .show_ui(ui, |ui| {
@@ -252,31 +321,48 @@ fn destination(ui: &mut Ui, item: &mut Value, shell: &Value) {
         if item["threadId"].is_null() {
             let strategy = &mut item["workspaceStrategy"];
             if ui
-                .selectable_label(strategy["type"] == "root", "기본 폴더")
+                .selectable_label(strategy["type"] == "root", tr("Project root", "기본 폴더"))
                 .clicked()
             {
                 *strategy = json!({"type":"root"});
             }
             if ui
-                .selectable_label(strategy["type"] == "worktree", "새 워크트리")
+                .selectable_label(
+                    strategy["type"] == "worktree",
+                    tr("Create a new worktree", "새 워크트리"),
+                )
                 .clicked()
             {
                 *strategy = json!({"type":"worktree","baseRef":"HEAD","startFromOrigin":false});
             }
             if strategy["type"] == "worktree" {
-                text(ui, strategy, "baseRef", "기준 브랜치", 115.);
-                checkbox(ui, strategy, "startFromOrigin", "원격 기준");
+                text(
+                    ui,
+                    strategy,
+                    "baseRef",
+                    tr("Base branch", "기준 브랜치"),
+                    115.,
+                );
+                checkbox(
+                    ui,
+                    strategy,
+                    "startFromOrigin",
+                    tr("Start from origin", "원격 기준"),
+                );
             } else if strategy["type"] == "existing_worktree" {
                 ui.label(s(strategy, "worktreePath"));
             }
         }
     });
     ui.horizontal_wrapped(|ui| {
-        ui.label("대화");
+        ui.label(tr("Thread", "대화"));
         for (key, label) in [
-            ("new_thread", "매번 새 대화"),
-            ("continue", "이어서 진행"),
-            ("fresh_session", "같은 대화에서 새 세션"),
+            ("new_thread", tr("New thread each run", "매번 새 대화")),
+            ("continue", tr("Continue thread", "이어서 진행")),
+            (
+                "fresh_session",
+                tr("New session in the same thread", "같은 대화에서 새 세션"),
+            ),
         ] {
             if ui
                 .selectable_value(&mut item["threadMode"], json!(key), label)
@@ -292,13 +378,18 @@ fn destination(ui: &mut Ui, item: &mut Value, shell: &Value) {
             let name = threads
                 .iter()
                 .find(|t| t["id"] == item["threadId"])
-                .map_or("첫 실행에 생성", |t| s(t, "title"));
+                .map_or(tr("Create on first run", "첫 실행에 생성"), |t| {
+                    s(t, "title")
+                });
             egui::ComboBox::from_id_salt("bound")
                 .width(174.)
                 .selected_text(name)
                 .show_ui(ui, |ui| {
                     if ui
-                        .selectable_label(item["threadId"].is_null(), "첫 실행에 생성")
+                        .selectable_label(
+                            item["threadId"].is_null(),
+                            tr("Create on first run", "첫 실행에 생성"),
+                        )
                         .clicked()
                     {
                         item["threadId"] = Value::Null;
@@ -324,8 +415,39 @@ fn destination(ui: &mut Ui, item: &mut Value, shell: &Value) {
 }
 
 impl App {
+    // Config may have been replaced even if all its public IDs stayed the same.
+    pub(crate) fn invalidate_task_actions(&mut self) {
+        self.settings.tasks.cancel_actions();
+    }
+
+    fn task_actions_ready(&self) -> bool {
+        self.settings.tasks.owner.as_ref().is_some_and(|visit| {
+            !visit.environment.trim().is_empty()
+                && visit.environment == self.config["environment"]["environmentId"]
+                && visit.generation == self.generation
+                && visit.project == self.project
+                && visit.root == s(self.project_row(), "workspaceRoot")
+                && visit.thread == self.thread
+                && visit.archived == self.archived
+                && !self.jobs.busy(Job::Scheduled)
+                && !self.jobs.busy(Job::TaskAction)
+                && self.jobs.provider_catalog_ready(visit.clock)
+        })
+    }
+
     pub fn refresh_tasks(&mut self) {
         if !self.jobs.busy(Job::Scheduled) {
+            self.invalidate_task_actions();
+            self.settings.tasks.owner = None;
+            self.settings.tasks.requested = Some(TaskVisit {
+                generation: self.generation,
+                clock: self.jobs.provider_clock(),
+                environment: s(&self.config["environment"], "environmentId").into(),
+                project: self.project.clone(),
+                root: s(self.project_row(), "workspaceRoot").into(),
+                thread: self.thread.clone(),
+                archived: self.archived,
+            });
             self.load(Job::Scheduled, "scheduledTasks.subscribe", json!({}));
         }
         if let Some(key) = &self.settings.tasks.inspecting
@@ -341,11 +463,14 @@ impl App {
     pub fn receive_tasks(&mut self, job: Job, data: Value) {
         let tasks = &mut self.settings.tasks;
         match job {
-            Job::Scheduled => tasks.snapshot = data,
+            Job::Scheduled => {
+                tasks.cancel_actions();
+                tasks.owner = tasks.requested.take();
+                tasks.snapshot = data;
+            }
             Job::TaskAction => {
                 tasks.editor = None;
-                tasks.removing = None;
-                tasks.rotating = None;
+                tasks.cancel_actions();
                 if data["id"].as_str() == tasks.inspecting.as_deref() {
                     tasks.inspecting = None;
                 }
@@ -373,18 +498,27 @@ impl App {
         let busy = self.jobs.busy(Job::TaskAction);
         ui.horizontal(|ui| {
             ui.strong(if item["id"].is_string() {
-                "예약 편집"
+                tr("Edit task", "예약 편집")
             } else {
-                "새 예약 작업"
+                tr("New task", "새 예약 작업")
             });
-            checkbox(ui, &mut item, "enabled", "활성화");
+            checkbox(ui, &mut item, "enabled", tr("Enabled", "활성화"));
         });
-        text(ui, &mut item, "title", "작업 이름", f32::INFINITY);
+        text(
+            ui,
+            &mut item,
+            "title",
+            tr("Task name", "작업 이름"),
+            f32::INFINITY,
+        );
         multiline(
             ui,
             &mut item,
             "prompt",
-            "실행할 때 에이전트에게 보낼 메시지",
+            tr(
+                "Message to send to the agent when this task runs",
+                "실행할 때 에이전트에게 보낼 메시지",
+            ),
             4,
         );
         ui.add_space(4.);
@@ -394,7 +528,13 @@ impl App {
         destination(ui, &mut item, &self.shell);
         model(ui, &self.config, &mut item);
         if item["threadId"].is_string() {
-            caption(ui, "연결된 대화와 권한 설정이 같아야 합니다.");
+            caption(
+                ui,
+                tr(
+                    "Permissions must match the linked thread.",
+                    "연결된 대화와 권한 설정이 같아야 합니다.",
+                ),
+            );
         }
         let policy_ok = (hooks || item["schedule"]["type"] != "webhook")
             && !policy.mode_denied(s(&item, "runtimeMode"));
@@ -403,7 +543,10 @@ impl App {
             let valid =
                 !s(&item, "title").trim().is_empty() && !s(&item, "prompt").trim().is_empty();
             if ui
-                .add_enabled(valid && !busy && policy_ok, egui::Button::new("예약 저장"))
+                .add_enabled(
+                    valid && !busy && policy_ok,
+                    egui::Button::new(tr("Save task", "예약 저장")),
+                )
                 .clicked()
             {
                 let mut fields = item.clone();
@@ -411,7 +554,10 @@ impl App {
                 fields["requireExisting"] = json!(item["id"].is_string());
                 self.load(Job::TaskAction, "scheduledTasks.upsert", fields);
             }
-            if ui.add_enabled(!busy, egui::Button::new("취소")).clicked() {
+            if ui
+                .add_enabled(!busy, egui::Button::new(tr("Cancel", "취소")))
+                .clicked()
+            {
                 keep = false;
             }
         });
@@ -421,9 +567,19 @@ impl App {
     }
 
     pub fn task_screen(&mut self, ui: &mut Ui) {
+        let ready = self.task_actions_ready();
+        if !ready
+            || self.settings.tasks.editor.is_some()
+            || self.settings.tasks.inspecting.is_some()
+        {
+            self.invalidate_task_actions();
+        }
         let zone = s(&self.settings.tasks.snapshot, "timeZone").to_owned();
         if let Some(item) = self.settings.tasks.editor.take() {
-            caption(ui, &format!("서버 시간대  {zone}"));
+            caption(
+                ui,
+                &message!("Server time zone  {zone}", "서버 시간대  {zone}"),
+            );
             self.task_form(ui, item);
             return;
         }
@@ -432,15 +588,18 @@ impl App {
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            if primary(ui, Icon::Plus, "새 예약 작업").clicked() {
+            if primary(ui, Icon::Plus, tr("New task", "새 예약 작업")).clicked() {
                 self.new_scheduled_task();
             }
             caption(
                 ui,
-                &format!("{zone}  ·  앱이나 서버가 실행 중일 때 동작합니다."),
+                &message!(
+                    "{zone}  ·  Tasks run only while the app or server is running.",
+                    "{zone}  ·  앱이나 서버가 실행 중일 때 동작합니다."
+                ),
             );
             if button(ui, Icon::Refresh, "", false)
-                .on_hover_text("새로 고침")
+                .on_hover_text(tr("Refresh", "새로 고침"))
                 .clicked()
             {
                 self.refresh_tasks();
@@ -450,20 +609,40 @@ impl App {
         let items = rows(&self.settings.tasks.snapshot, "tasks").to_vec();
         if items.is_empty() {
             card(ui, |ui| {
-                ui.strong("등록된 예약 작업이 없습니다");
+                ui.strong(tr("No scheduled tasks", "등록된 예약 작업이 없습니다"));
                 caption(
                     ui,
-                    "특정 시각이나 간격을 정하거나 웹훅을 받아 에이전트에 메시지를 보낼 수 있습니다.",
+                    tr(
+                        "Send a message to an agent at a set time, at regular intervals, or when a webhook arrives.",
+                        "특정 시각이나 간격을 정하거나 웹훅을 받아 에이전트에 메시지를 보낼 수 있습니다.",
+                    ),
                 );
             });
         }
-        for entry in items {
-            ui.push_id(s(&entry, "id"), |ui| {
-                card(ui, |ui| self.task_row(ui, &entry))
-            });
+        if !items.is_empty()
+            && !ready
+            && !self.jobs.busy(Job::Scheduled)
+            && !self.jobs.busy(Job::TaskAction)
+        {
+            caption(
+                ui,
+                tr(
+                    "Refresh the list before running or deleting a task or rotating a token.",
+                    "작업을 실행·삭제하거나 토큰을 교체하려면 목록을 새로 고쳐 주세요.",
+                ),
+            );
+        }
+        let mut counts = std::collections::HashMap::new();
+        for entry in &items {
+            *counts.entry(s(entry, "id")).or_insert(0usize) += 1;
+        }
+        for entry in &items {
+            let key = s(entry, "id");
+            let allowed = ready && !key.trim().is_empty() && counts[key] == 1;
+            ui.push_id(key, |ui| card(ui, |ui| self.task_row(ui, entry, allowed)));
         }
         ui.separator();
-        heading(ui, "로컬 웹훅 수신");
+        heading(ui, tr("Local webhook listener", "로컬 웹훅 수신"));
         if lock_note(ui, Policy::from_config(&self.config).denial("webhookTasks")) {
             return;
         }
@@ -472,29 +651,44 @@ impl App {
         let saved = listener["saved"]["enabled"] == true;
         let origin = s(listener, "origin").to_string();
         if active {
-            caption(ui, &format!("{origin}  ·  이 컴퓨터에서만 수신합니다."));
+            caption(
+                ui,
+                &message!(
+                    "{origin}  ·  Receives requests only on this computer.",
+                    "{origin}  ·  이 컴퓨터에서만 수신합니다."
+                ),
+            );
         } else if saved {
             ui.colored_label(
                 error_color(),
-                "저장된 포트를 열 수 없습니다. 설정을 해제하고 다른 포트를 선택하세요.",
+                tr("The saved port could not be opened. Turn off the listener and choose a different port.", "저장된 포트를 열 수 없습니다. 설정을 해제하고 다른 포트를 선택하세요."),
             );
         } else {
             caption(
                 ui,
-                "기본값은 꺼짐입니다. 켜면 다음 실행에도 같은 포트를 사용합니다. 포트를 0으로 두면 자동으로 선택합니다.",
+                tr(
+                    "Off by default. When enabled, the listener reuses the same port on the next launch. Set the port to 0 to pick one automatically.",
+                    "기본값은 꺼짐입니다. 켜면 다음 실행에도 같은 포트를 사용합니다. 포트를 0으로 두면 자동으로 선택합니다.",
+                ),
             );
         }
         ui.horizontal_wrapped(|ui| {
             if !(active || saved) {
-                ui.add(egui::DragValue::new(&mut self.settings.tasks.port).prefix("포트 "));
+                ui.add(
+                    egui::DragValue::new(&mut self.settings.tasks.port)
+                        .prefix(tr("Port ", "포트 ")),
+                );
             }
             if ui
                 .add_enabled(
                     !self.jobs.busy(Job::HookListener),
                     egui::Button::new(if active || saved {
-                        "수신 해제"
+                        tr("Stop listening", "수신 해제")
                     } else {
-                        "이 컴퓨터에서 수신 시작"
+                        tr(
+                            "Start listening on this computer",
+                            "이 컴퓨터에서 수신 시작",
+                        )
                     }),
                 )
                 .clicked()
@@ -508,26 +702,47 @@ impl App {
         });
     }
 
-    fn task_row(&mut self, ui: &mut Ui, task: &Value) {
+    fn task_row(&mut self, ui: &mut Ui, task: &Value, ready: bool) {
         let key = s(task, "id");
         let busy = self.jobs.busy(Job::TaskAction);
         let running = task["lastRunStatus"] == "running";
         let hook = task["schedule"]["type"] == "webhook";
-        let project = rows(&self.shell, "projects")
+        let mut matches = rows(&self.shell, "projects")
             .iter()
-            .find(|p| p["id"] == task["projectId"])
-            .map_or("프로젝트 없음", |p| s(p, "title"));
+            .filter(|p| p["id"] == task["projectId"]);
+        let project = matches.next();
+        let ready = ready && matches.next().is_none();
+        // The target may belong to a different project. A shell reply can
+        // change the displayed project independently of a scheduled-task read.
+        let project_id = egui::Id::new((
+            s(task, "projectId"),
+            project.map(|p| {
+                (
+                    s(p, "title"),
+                    s(p, "workspaceRoot"),
+                    p["archivedAt"].is_null(),
+                    p["deletedAt"].is_null(),
+                )
+            }),
+        ));
+        let project = project.map_or(tr("No project", "프로젝트 없음"), |p| s(p, "title"));
+        let tasks = &mut self.settings.tasks;
+        if (tasks.removing.as_deref() == Some(key) || tasks.rotating.as_deref() == Some(key))
+            && (!ready || tasks.confirming_project != Some(project_id))
+        {
+            tasks.cancel_actions();
+        }
         ui.horizontal_wrapped(|ui| {
             ui.strong(s(task, "title"));
             let (status, color) = match task["lastRunStatus"].as_str() {
-                Some("succeeded") => ("완료", success()),
-                Some("running") => ("실행 중", accent()),
-                Some("failed") => ("실패", error_color()),
-                _ => ("대기", muted()),
+                Some("succeeded") => (tr("Completed", "완료"), success()),
+                Some("running") => (tr("Running", "실행 중"), accent()),
+                Some("failed") => (tr("Failed", "실패"), error_color()),
+                _ => (tr("Pending", "대기"), muted()),
             };
             chip(ui, status, color);
             if task["enabled"] != true {
-                chip(ui, "꺼짐", muted());
+                chip(ui, tr("Off", "꺼짐"), muted());
             }
             caption(
                 ui,
@@ -541,7 +756,8 @@ impl App {
         });
         caption(
             ui,
-            &format!(
+            &message!(
+                "Next run  {}      Last run  {}      Total runs  {}",
                 "다음 실행  {}      마지막 실행  {}      총 {}회",
                 date(&task["nextRunAt"]),
                 date(&task["lastRunAt"]),
@@ -554,13 +770,23 @@ impl App {
         let policy = Policy::from_config(&self.config);
         let denied = (hook && lock_note(ui, policy.denial("webhookTasks")))
             || (policy.mode_denied(s(task, "runtimeMode")) && lock_note(ui, policy.ceiling()));
+        // Keep the identity local to these buttons. A mouse-up for an old
+        // snapshot must not click a new task with the same ID, or another action.
+        let epoch = self.settings.tasks.action_epoch;
+        let clicked = |ui: &mut Ui, kind: &str, allowed: bool, title: &str| {
+            ui.push_id((epoch, project_id, kind, ready && allowed), |ui| {
+                ui.add_enabled(ready && allowed, egui::Button::new(title))
+                    .clicked()
+            })
+            .inner
+        };
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let mut enabled = task["enabled"] == true;
                 if ui
                     .add_enabled(
                         !denied || enabled,
-                        egui::Checkbox::new(&mut enabled, "활성화"),
+                        egui::Checkbox::new(&mut enabled, tr("Enabled", "활성화")),
                     )
                     .changed()
                 {
@@ -571,19 +797,19 @@ impl App {
                     );
                 }
                 if !hook
-                    && ui
-                        .add_enabled(!running && !denied, egui::Button::new("지금 실행"))
-                        .clicked()
+                    && clicked(ui, "run", !running && !denied, tr("Run now", "지금 실행"))
+                    && self.task_actions_ready()
                 {
+                    self.invalidate_task_actions();
                     self.load(Job::TaskAction, "scheduledTasks.runNow", json!({"id":key}));
                 }
                 if let Some(thread) = task["threadId"].as_str()
-                    && ui.button("대화 열기").clicked()
+                    && ui.button(tr("Open thread", "대화 열기")).clicked()
                 {
                     self.settings.visible = false;
                     self.switch(s(task, "projectId").into(), thread.into());
                 }
-                if ui.button("편집").clicked() {
+                if ui.button(tr("Edit", "편집")).clicked() {
                     let mut editor = task.clone();
                     editor.as_object_mut().unwrap().remove("webhook");
                     self.settings.tasks.editor = Some(editor);
@@ -591,51 +817,79 @@ impl App {
                 if hook && !denied {
                     if let Some(url) = task["webhook"]["url"].as_str()
                         && ui
-                            .button("URL 복사")
+                            .button(tr("Copy URL", "URL 복사"))
                             .on_hover_text(
-                                "비밀 토큰이 포함됩니다. 신뢰하는 발신자에게만 전달하세요.",
+                                tr("This URL contains a secret token. Share it only with trusted senders.", "비밀 토큰이 포함됩니다. 신뢰하는 발신자에게만 전달하세요."),
                             )
                             .clicked()
                     {
                         ui.ctx().copy_text(url.to_string());
                     }
-                    if ui.button("수신 기록").clicked() {
+                    if ui.button(tr("Delivery history", "수신 기록")).clicked() {
                         self.settings.tasks.inspecting = Some(key.into());
                         self.settings.tasks.detail = Value::Null;
                         self.settings.tasks.deliveries = Value::Null;
                         self.refresh_tasks();
                     }
-                    if ui.button("토큰 교체").clicked() {
+                    if clicked(ui, "rotate", true, tr("Rotate token", "토큰 교체")) && self.task_actions_ready() {
+                        self.invalidate_task_actions();
+                        self.settings.tasks.confirming_project = Some(project_id);
                         self.settings.tasks.rotating = Some(key.into());
                     }
                 }
-                if ui.button("삭제").clicked() {
+                if clicked(ui, "delete", true, tr("Delete", "삭제")) && self.task_actions_ready() {
+                    self.invalidate_task_actions();
+                    self.settings.tasks.confirming_project = Some(project_id);
                     self.settings.tasks.removing = Some(key.into());
                 }
             })
         });
-        if self.settings.tasks.removing.as_deref() == Some(key) {
+        if ready && self.settings.tasks.removing.as_deref() == Some(key) {
             ui.horizontal_wrapped(|ui| {
-                ui.label("이 작업과 수신 기록을 삭제할까요?");
-                if ui.button("삭제 확인").clicked() {
+                ui.label(tr(
+                    "Delete this task and its delivery history?",
+                    "이 작업과 수신 기록을 삭제할까요?",
+                ));
+                if clicked(
+                    ui,
+                    "confirm-delete",
+                    true,
+                    tr("Confirm deletion", "삭제 확인"),
+                ) && self.task_actions_ready()
+                {
+                    self.invalidate_task_actions();
                     self.load(Job::TaskAction, "scheduledTasks.delete", json!({"id":key}));
                 }
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     self.settings.tasks.removing = None;
                 }
             });
         }
         if self.settings.tasks.rotating.as_deref() == Some(key) {
+            if !ready || !hook || denied {
+                self.invalidate_task_actions();
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
-                ui.label("기존 URL을 즉시 무효화할까요?");
-                if ui.button("교체 확인").clicked() {
+                ui.label(tr(
+                    "Invalidate the current URL immediately?",
+                    "기존 URL을 즉시 무효화할까요?",
+                ));
+                if clicked(
+                    ui,
+                    "confirm-rotation",
+                    true,
+                    tr("Confirm rotation", "교체 확인"),
+                ) && self.task_actions_ready()
+                {
+                    self.invalidate_task_actions();
                     self.load(
                         Job::TaskAction,
                         "scheduledTasks.rotateWebhookToken",
                         json!({"id":key}),
                     );
                 }
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     self.settings.tasks.rotating = None;
                 }
             });
@@ -644,17 +898,17 @@ impl App {
 
     fn delivery_screen(&mut self, ui: &mut Ui, key: &str) {
         ui.horizontal(|ui| {
-            if button(ui, Icon::Back, "예약 작업", false).clicked() {
+            if button(ui, Icon::Back, tr("Scheduled tasks", "예약 작업"), false).clicked() {
                 self.settings.tasks.inspecting = None;
             }
-            ui.strong("웹훅 수신 기록");
+            ui.strong(tr("Webhook deliveries", "웹훅 수신 기록"));
             if button(ui, Icon::Refresh, "", false).clicked() {
                 self.refresh_tasks();
             }
         });
         let rows = rows(&self.settings.tasks.deliveries, "deliveries").to_vec();
         if rows.is_empty() {
-            caption(ui, "표시할 기록이 없습니다.");
+            caption(ui, tr("No deliveries to show.", "표시할 기록이 없습니다."));
         }
         for row in rows {
             ui.push_id(s(&row, "id"), |ui| {
@@ -669,7 +923,7 @@ impl App {
                             s(&row, "outcome"),
                             row["bodyBytes"],
                             if row["signatureVerified"] == true {
-                                "서명 확인됨"
+                                tr("Signature verified", "서명 확인됨")
                             } else {
                                 ""
                             }
@@ -693,23 +947,35 @@ impl App {
                         if let Some(error) = detail["error"].as_str() {
                             ui.colored_label(error_color(), error);
                         }
-                        caption(ui, "요청 본문");
+                        caption(ui, tr("Request body", "요청 본문"));
                         ui.monospace(s(detail, "body"));
                         if detail["bodyTruncated"] == true {
-                            caption(ui, "본문의 일부가 생략되었습니다.");
+                            caption(
+                                ui,
+                                tr(
+                                    "Part of the request body was omitted.",
+                                    "본문의 일부가 생략되었습니다.",
+                                ),
+                            );
                         }
                         if let Some(text) = detail["renderedPrompt"].as_str() {
-                            caption(ui, "전달할 메시지");
+                            caption(ui, tr("Prompt for the agent", "전달할 메시지"));
                             ui.label(text);
                         }
-                        ui.collapsing("요청 정보", |ui| {
-                            ui.monospace(s(detail, "query"));
-                            ui.monospace(
-                                serde_json::to_string_pretty(&detail["headers"])
-                                    .unwrap_or_default(),
-                            );
-                            ui.label(format!("누락된 필드  {}", detail["missingFields"]));
-                        });
+                        egui::CollapsingHeader::new(tr("Request details", "요청 정보"))
+                            .id_salt("요청 정보")
+                            .show(ui, |ui| {
+                                ui.monospace(s(detail, "query"));
+                                ui.monospace(
+                                    serde_json::to_string_pretty(&detail["headers"])
+                                        .unwrap_or_default(),
+                                );
+                                ui.label(message!(
+                                    "Missing fields  {}",
+                                    "누락된 필드  {}",
+                                    detail["missingFields"]
+                                ));
+                            });
                     });
                 }
             });

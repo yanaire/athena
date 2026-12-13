@@ -65,11 +65,12 @@ mod pending_tests;
 #[cfg(test)]
 mod settings_input_tests;
 
-// Settings is a non-modal Window drawn after the chat. Give only the
+// Settings, handoff and rewind render after the chat. Even a modal does not
+// own keyboard focus yet on its first frame. Give only the
 // underlying composer a disabled widget namespace, so a previously open
 // overflow popup cannot run callbacks on an independent foreground layer.
 // Keep the editor's explicit id (selection and undo) and defer its focus.
-fn settings_cover(ui: &Ui, editor: egui::Id, focus: &mut bool) -> egui::UiBuilder {
+fn dialog_cover(ui: &Ui, editor: egui::Id, focus: &mut bool) -> egui::UiBuilder {
     ui.memory_mut(|memory| {
         *focus |= memory.has_focus(editor);
         memory.surrender_focus(editor);
@@ -501,8 +502,12 @@ impl App {
         }
     }
 
+    pub(crate) fn composer_covered(&self) -> bool {
+        self.settings.visible || self.moving.is_some() || self.rewind.is_some()
+    }
+
     pub(crate) fn can_send_draft(&self) -> bool {
-        !self.settings.visible
+        !self.composer_covered()
             && (!self.draft.text.trim().is_empty() || !self.draft.attachments.is_empty())
             && self.sending.is_none()
             && !self.jobs.busy(Job::Mutate)
@@ -519,7 +524,7 @@ impl App {
             || self.voice.busy()
             || self.commands.palette
             || self.commands.picker.open()
-            || self.settings.visible
+            || self.composer_covered()
             || self.rename.is_some()
             || self.stash_open
             || egui::Popup::is_any_open(ui.ctx())
@@ -592,8 +597,8 @@ impl App {
 
     fn composer(&mut self, ui: &mut Ui) {
         let input_id = composer_id(&self.thread);
-        if self.settings.visible {
-            let cover = settings_cover(ui, input_id, &mut self.focus);
+        if self.composer_covered() {
+            let cover = dialog_cover(ui, input_id, &mut self.focus);
             ui.scope_builder(cover, |ui| self.composer_body(ui, input_id));
         } else {
             self.composer_body(ui, input_id);
@@ -601,6 +606,7 @@ impl App {
     }
 
     fn composer_body(&mut self, ui: &mut Ui, input_id: egui::Id) {
+        let covered = self.composer_covered();
         let running = rows(&self.detail, "runs")
             .iter()
             .any(|r| r["completedAt"].is_null());
@@ -646,7 +652,7 @@ impl App {
             }
             // The completion handlers also consider *last* frame's focus.
             // Do not consume any keys belonging to the settings editor.
-            let shortcut = !self.settings.visible && {
+            let shortcut = !covered && {
                 self.commands
                     .paths
                     .before(ui.ctx(), input_id, &self.draft.text);
@@ -665,7 +671,7 @@ impl App {
                 .show(ui, |ui| {
                     egui::TextEdit::multiline(&mut self.draft.text)
                         .id(input_id)
-                        .interactive(!self.settings.visible)
+                        .interactive(!covered)
                         .desired_rows(2)
                         .min_size(vec2(0., 54.))
                         .margin(Margin::symmetric(8, 3))
@@ -694,7 +700,7 @@ impl App {
             self.model_command_menu(&output);
             self.path_command_menu(&output);
             let response = output.response;
-            if self.focus && !self.settings.visible {
+            if self.focus && !covered {
                 response.request_focus();
                 self.focus = false;
             }
@@ -716,7 +722,7 @@ impl App {
     }
 
     pub fn send_message(&mut self, running: bool) {
-        if self.settings.visible || self.awaiting_composer_reply() || self.permission_pending() {
+        if self.composer_covered() || self.awaiting_composer_reply() || self.permission_pending() {
             return;
         }
         if matches!(

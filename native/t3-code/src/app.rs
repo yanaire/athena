@@ -743,6 +743,7 @@ impl App {
                     .codex_check
                     .config_changed(&self.config, &data);
                 self.invalidate_provider_removal();
+                self.invalidate_task_actions();
                 self.config = data;
                 self.check_terminal_profile();
                 if changed {

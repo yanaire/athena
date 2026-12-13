@@ -1,4 +1,5 @@
 use super::*;
+use crate::locale::{message, tr};
 
 #[derive(Default)]
 pub struct MoveDialog {
@@ -14,7 +15,10 @@ impl App {
     pub(crate) fn handoff_menu(&mut self, ui: &mut Ui) {
         let t = &self.detail["thread"];
         if t["handoff"]["state"] == "departed" {
-            if ui.button("이동한 대화 열기").clicked() {
+            if ui
+                .button(tr("Open moved thread", "이동한 대화 열기"))
+                .clicked()
+            {
                 let moved = t["handoff"].clone();
                 self.open_peer_thread(&moved);
                 ui.close();
@@ -24,7 +28,9 @@ impl App {
         if self.thread.starts_with("thread:import:")
             && t["linkOrigin"].is_object()
             && t["linkOrigin"]["adopted"] != true
-            && ui.button("이 환경에서 대화 인수").clicked()
+            && ui
+                .button(tr("Take over on this machine", "이 환경에서 대화 인수"))
+                .clicked()
         {
             self.moving = Some(MoveDialog {
                 adopt: true,
@@ -35,7 +41,9 @@ impl App {
         }
         if self.config["settings"]["linkedEnvironmentsEnabled"] == true
             && !matches!(s(&t["handoff"], "state"), "pending" | "departing")
-            && ui.button("다른 환경으로 이동…").clicked()
+            && ui
+                .button(tr("Continue on another machine…", "다른 환경으로 이동…"))
+                .clicked()
         {
             self.prepare_move(Value::Null);
             ui.close();
@@ -43,7 +51,13 @@ impl App {
     }
     pub(crate) fn prepare_move(&mut self, request: Value) {
         if self.tools.dirty() {
-            self.error = Some("편집 중인 파일을 먼저 저장해 주세요.".into());
+            self.error = Some(
+                tr(
+                    "Save your file edits first.",
+                    "편집 중인 파일을 먼저 저장해 주세요.",
+                )
+                .into(),
+            );
             return;
         }
         self.moving = Some(MoveDialog {
@@ -99,25 +113,25 @@ impl App {
         let mut dismiss = false;
         let sheet=egui::Modal::new(egui::Id::new("move-thread")).show(ctx,|ui|{
             ui.set_width((ctx.content_rect().width()-62.).clamp(245.,500.));
-            ui.heading(if view.adopt{"이 환경에서 대화 인수"}else{"다른 환경으로 대화 이동"});
+            ui.heading(if view.adopt{tr("Take over on this machine", "이 환경에서 대화 인수")}else{tr("Continue on another machine", "다른 환경으로 대화 이동")});
             if !view.error.is_empty(){ui.colored_label(error_color(),&view.error);}
             if view.adopt{
-                ui.label("이 대화에 적용되던 연결 권한 제한을 해제합니다. 다른 환경에서 가져온 메시지와 파일을 먼저 확인하세요.");
+                ui.label(tr("Taking over lifts the connection restrictions on this thread. Review the messages and files received from the other machine first.", "이 대화에 적용되던 연결 권한 제한을 해제합니다. 다른 환경에서 가져온 메시지와 파일을 먼저 확인하세요."));
                 ui.horizontal_wrapped(|ui|{
-                    if ui.add_enabled_ui(!busy,|ui|primary(ui,Icon::Check,"대화 인수")).inner.clicked(){
+                    if ui.add_enabled_ui(!busy,|ui|primary(ui,Icon::Check,tr("Take over", "대화 인수"))).inner.clicked(){
                         command=Some(("threadHandoff.adopt",json!({"threadId":self.thread})));
                     }
-                    dismiss=ui.button("취소").clicked();
+                    dismiss=ui.button(tr("Cancel", "취소")).clicked();
                 });
                 return;
             }
-            ui.label("최근 대화 내용과 Git에 커밋하지 않은 파일을 전송합니다. 대상 환경은 새 작업 폴더에서 대화를 이어가고 이곳에는 읽기 전용 기록이 남습니다.");
-            caption(ui,"첨부 파일과 Git에서 무시하는 파일은 제외됩니다. 전송할 파일에 비밀 정보가 없는지 확인하세요.");
+            ui.label(tr("Recent messages and uncommitted files will transfer to a new workspace on the other machine. A read-only copy of this thread will stay here.", "최근 대화 내용과 Git에 커밋하지 않은 파일을 전송합니다. 대상 환경은 새 작업 폴더에서 대화를 이어가고 이곳에는 읽기 전용 기록이 남습니다."));
+            caption(ui,tr("Attachments and files ignored by Git are excluded. Check that the files you send don’t contain secrets.", "첨부 파일과 Git에서 무시하는 파일은 제외됩니다. 전송할 파일에 비밀 정보가 없는지 확인하세요."));
             if let Some(prompt)=view.request["continuationPrompt"].as_str(){
-                ui.strong("도착 후 보낼 메시지");ui.label(prompt);
+                ui.strong(tr("Message to send on arrival", "도착 후 보낼 메시지"));ui.label(prompt);
             }
             if busy{ui.spinner();}
-            else if rows(&view.options,"options").is_empty(){caption(ui,"연결된 환경이 없습니다. 설정의 연결 화면에서 먼저 환경을 추가하세요.");}
+            else if rows(&view.options,"options").is_empty(){caption(ui,tr("No machines connected. Add one in Settings under Connections.", "연결된 환경이 없습니다. 설정의 연결 화면에서 먼저 환경을 추가하세요."));}
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height()*0.37).max(128.)).show(ui,|ui|{
                 for row in rows(&view.options,"options"){
                     let id=s(row,"environmentId");
@@ -131,9 +145,9 @@ impl App {
                     });
                     ui.indent(id,|ui|{
                         if !enabled{caption(ui,s(row,"reason"));}
-                        else if row["projectId"].is_string(){caption(ui,"같은 저장소가 있는 프로젝트");}
+                        else if row["projectId"].is_string(){caption(ui,tr("Project with the same repository", "같은 저장소가 있는 프로젝트"));}
                         else if view.environment==id{
-                            caption(ui,"대상 프로젝트 선택");
+                            caption(ui,tr("Choose a destination project", "대상 프로젝트 선택"));
                             for option in choices{
                                 let label=format!("{} · {}",s(option,"title"),s(option,"workspaceRoot"));
                                 ui.radio_value(&mut view.project,s(option,"id").into(),label);
@@ -145,12 +159,12 @@ impl App {
             let can_move=!busy&&rows(&view.options,"options").iter().any(|v|v["environmentId"]==view.environment&&
                 (v["projectId"]==view.project||rows(v,"projectChoices").iter().any(|p|p["id"]==view.project)));
             ui.horizontal_wrapped(|ui|{
-                if ui.add_enabled_ui(can_move,|ui|primary(ui,Icon::Arrow,"이동하고 이어서 실행")).inner.clicked(){
+                if ui.add_enabled_ui(can_move,|ui|primary(ui,Icon::Arrow,tr("Move and continue", "이동하고 이어서 실행"))).inner.clicked(){
                     let mut data=json!({"threadId":self.thread,"environmentId":view.environment,"projectId":view.project});
                     if let Some(item)=view.request.get("id"){data["turnItemId"]=item.clone();}
                     command=Some(("threadHandoff.start",data));
                 }
-                if !self.jobs.busy(Job::Handoff)&&ui.button("닫기").clicked(){dismiss=true;}
+                if !self.jobs.busy(Job::Handoff)&&ui.button(tr("Close", "닫기")).clicked(){dismiss=true;}
             });
         });
         if let Some((method, data)) = command {
@@ -169,8 +183,13 @@ impl App {
             "departed" => {
                 closed = true;
                 card().show(ui, |ui| {
-                    ui.strong(format!("‘{label}’ 환경으로 이동한 대화입니다."));
-                    if primary(ui, Icon::Chat, "이동한 대화 열기").clicked() {
+                    ui.strong(message!(
+                        "Continues on {label}",
+                        "‘{label}’ 환경으로 이동한 대화입니다."
+                    ));
+                    if primary(ui, Icon::Chat, tr("Open moved thread", "이동한 대화 열기"))
+                        .clicked()
+                    {
                         self.open_peer_thread(&moved);
                     }
                 });
@@ -180,16 +199,25 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     ui.spinner();
                     if moved["confirmingImport"] == true {
-                        ui.label(format!("‘{label}’ 환경에 대화가 도착했는지 확인 중…"));
+                        ui.label(message!(
+                            "Checking whether the thread arrived on {label}…",
+                            "‘{label}’ 환경에 대화가 도착했는지 확인 중…"
+                        ));
                     } else {
-                        ui.label(format!("‘{label}’ 환경으로 이동 중…"));
+                        ui.label(message!(
+                            "Moving to {label}…",
+                            "‘{label}’ 환경으로 이동 중…"
+                        ));
                     }
                 });
             }
             "pending" => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("작업이 끝나면 ‘{label}’ 환경으로 이동합니다."));
-                    if ui.button("이동 취소").clicked() {
+                    ui.label(message!(
+                        "This thread will move to {label} when the current turn finishes.",
+                        "작업이 끝나면 ‘{label}’ 환경으로 이동합니다."
+                    ));
+                    if ui.button(tr("Cancel move", "이동 취소")).clicked() {
                         self.load(
                             Job::Handoff,
                             "threadHandoff.cancel",
@@ -202,9 +230,9 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
                         error_color(),
-                        format!("이동 실패 · {}", s(&moved, "lastError")),
+                        message!("Move failed · {}", "이동 실패 · {}", s(&moved, "lastError")),
                     );
-                    if ui.button("다시 시도").clicked() {
+                    if ui.button(tr("Retry", "다시 시도")).clicked() {
                         self.prepare_move(Value::Null);
                     }
                 });

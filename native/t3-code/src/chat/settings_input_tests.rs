@@ -1,5 +1,5 @@
 //! No backend: exercise the real egui focus, keyboard and popup paths.
-use super::{composer_id, settings_cover, take_send};
+use super::{composer_id, dialog_cover, take_send};
 use crate::{app::Draft, commands::Commands, settings::SendShortcut};
 use egui::{
     Context, Event, Id, ImeEvent, Key, Modifiers, PointerButton, Pos2, RawInput, TextEdit, Ui,
@@ -53,7 +53,7 @@ impl Scene {
                 self.visible_menu = false;
                 egui::CentralPanel::default().show(ctx, |ui| {
                     if self.settings {
-                        let guard = settings_cover(ui, editor, &mut self.focus);
+                        let guard = dialog_cover(ui, editor, &mut self.focus);
                         ui.scope_builder(guard, |ui| self.draw(ui, editor));
                     } else {
                         self.draw(ui, editor);
@@ -181,4 +181,26 @@ fn old_overflow_does_not_stay_interactive_behind_settings() {
     s.frame(vec![]);
     assert!(!s.visible_menu);
     assert_eq!((s.sends, s.actions), (0, 0));
+}
+
+#[test]
+fn dialog_first_frame_keeps_input_off_the_previous_editor() {
+    for e in [
+        key(true, false),
+        Event::Text("이전".into()),
+        Event::Paste("다음".into()),
+        Event::Ime(ImeEvent::Commit("입력".into())),
+    ] {
+        let mut s = Scene::new();
+        let draft = s.draft.clone();
+        s.settings = true;
+        s.frame(vec![e]);
+        assert!(s.draft == draft);
+        assert_eq!(s.sends, 0);
+        s.settings = false;
+        s.frame(vec![]);
+        s.frame(vec![]);
+        assert!(s.draft == draft);
+        assert_eq!(s.sends, 0);
+    }
 }
