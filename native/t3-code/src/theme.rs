@@ -5,6 +5,8 @@ use egui::{
 use std::path::PathBuf;
 
 pub(crate) mod heading;
+mod provider_mark;
+pub(crate) use provider_mark::ProviderMark;
 
 pub fn setup(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();

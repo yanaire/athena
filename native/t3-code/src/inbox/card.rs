@@ -1,6 +1,7 @@
 //! Default 16 px sidebar layout: 8 pt inset, 20 pt project line, 4+20 pt
 //! title, optional 2+16 pt metadata. Compact mode keeps the old single row.
 use super::*;
+use crate::theme::ProviderMark;
 use chrome::labels::{Face, line};
 use egui::{Align2, FontId, Rect, Response, Sense, Stroke, WidgetInfo, WidgetType, pos2};
 
@@ -12,13 +13,19 @@ pub(super) enum Timing {
     Waiting,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Badge {
+    Icon(ProviderMark),
+    Initial(&'static str),
+}
+
 pub(super) struct Layout<'a> {
     project: &'a str,
     pub now: i64,
     search: bool,
     environment: &'a str,
     portable: bool,
-    provider: &'static str,
+    provider: Option<Badge>,
     local: bool,
     scope: Option<&'a str>,
 }
@@ -68,7 +75,7 @@ impl<'a> Layout<'a> {
                 .map_or(tr("Project", "프로젝트"), chrome::paint::project_name),
             now,
             search,
-            provider: "",
+            provider: None,
             environment: "",
             portable: false,
             local: scope.is_some(),
@@ -105,13 +112,12 @@ impl<'a> Layout<'a> {
                     && p.get("environmentId").is_none_or(|e| e == id)
                     && p.get("enabled").is_none_or(|value| value == true)
             }) {
-                self.provider = match s(p, "driver") {
-                    "codex" => "<>",
-                    "claudeAgent" => "C",
-                    "gemini" => "G",
-                    "opencode" => "O",
-                    "pi" => "π",
-                    _ => "",
+                let driver = s(p, "driver");
+                self.provider = match driver {
+                    "gemini" => Some(Badge::Initial("G")),
+                    "opencode" => Some(Badge::Initial("O")),
+                    "pi" => Some(Badge::Initial("π")),
+                    _ => ProviderMark::for_driver(driver).map(Badge::Icon),
                 };
             }
         }
@@ -127,7 +133,7 @@ pub(super) struct Details<'a> {
     status: bool,
     pub environment: &'a str,
     portable: bool,
-    provider: &'static str,
+    provider: Option<Badge>,
 }
 
 // Only counts are displayed. Never print a repository, tracker key, URL,
@@ -227,7 +233,7 @@ pub(super) fn show(
     let footer = row.workers > 0
         || !card.links.is_empty()
         || !card.environment.is_empty()
-        || !card.provider.is_empty();
+        || card.provider.is_some();
     let height = if footer { 78. } else { 60. };
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
     // The 78 pt expanded row starts every 83 pt, including the separator gap.
@@ -322,22 +328,31 @@ pub(super) fn show(
         if row.workers > 0 {
             worker_badge(&p, bottom, row.workers);
         } else {
-            if !card.provider.is_empty() && bottom.width() >= 18. {
+            if let Some(badge) = card.provider
+                && bottom.width() >= 18.
+            {
                 let c = bottom.right_center() - vec2(7., 0.);
                 let clip = Rect::from_center_size(c, vec2(14., 14.));
-                p.rect_stroke(
-                    clip.shrink(0.75),
-                    6,
-                    Stroke::new(1_f32, muted().gamma_multiply(0.50)),
-                    egui::StrokeKind::Inside,
-                );
-                p.with_clip_rect(clip).text(
-                    c,
-                    Align2::CENTER_CENTER,
-                    card.provider,
-                    FontId::monospace(9.),
-                    muted().gamma_multiply(0.85),
-                );
+                match badge {
+                    Badge::Icon(icon) => {
+                        icon.paint(&p.with_clip_rect(clip), c, 14, muted().gamma_multiply(0.60))
+                    }
+                    Badge::Initial(letter) => {
+                        p.rect_stroke(
+                            clip.shrink(0.75),
+                            6,
+                            Stroke::new(1_f32, muted().gamma_multiply(0.50)),
+                            egui::StrokeKind::Inside,
+                        );
+                        p.with_clip_rect(clip).text(
+                            c,
+                            Align2::CENTER_CENTER,
+                            letter,
+                            FontId::monospace(9.),
+                            muted().gamma_multiply(0.85),
+                        );
+                    }
+                }
                 bottom.max.x -= 20.;
             }
             if !card.environment.is_empty() && bottom.width() >= 36. {
@@ -361,14 +376,14 @@ pub(super) fn show(
 mod tests {
     use super::*;
 
-    fn details(config: &Value, shell: &Value) -> (String, String, String, bool) {
+    fn details(config: &Value, shell: &Value) -> (String, String, Option<Badge>, bool) {
         let t = &shell["threads"][0];
         let layout = Layout::new(shell, t, 0, false).with_config(config, t);
         let d = Details::new(t, layout, "", Timing::Activity);
         (
             d.project.into(),
             d.environment.into(),
-            d.provider.into(),
+            d.provider,
             d.portable,
         )
     }
@@ -384,7 +399,7 @@ mod tests {
             (
                 "Sample Project".into(),
                 "Render scenarios".into(),
-                "<>".into(),
+                Some(Badge::Icon(ProviderMark::Codex)),
                 true
             )
         );
@@ -392,17 +407,22 @@ mod tests {
         config["settings"] = json!({"environmentName":" 로컬 ","environmentIcon":"server"});
         assert_eq!(
             details(&config, &shell),
-            ("Sample Project".into(), "로컬".into(), "G".into(), false)
+            (
+                "Sample Project".into(),
+                "로컬".into(),
+                Some(Badge::Initial("G")),
+                false
+            )
         );
         config["settings"]["environmentName"] = json!(" /private/root ");
         config["environment"]["label"] = json!("private-env");
         assert_eq!(details(&config, &shell).1, "");
         config["providers"][1]["environmentId"] = json!("other");
-        assert_eq!(details(&config, &shell).2, "");
+        assert_eq!(details(&config, &shell).2, None);
         config["providers"][1]["environmentId"] = json!("private-env");
         let duplicate = config["providers"][1].clone();
         config["providers"].as_array_mut().unwrap().push(duplicate);
-        assert_eq!(details(&config, &shell).2, "");
+        assert_eq!(details(&config, &shell).2, None);
     }
 
     #[test]
@@ -411,7 +431,7 @@ mod tests {
             "providers":[{"instanceId":"private","driver":"codex","enabled":true}]});
         let mut shell =
             json!({"projects":[{"id":"p","title":"Demo"}],"threads":[{"id":"t","projectId":"p"}]});
-        assert_eq!(details(&config, &shell).2, "");
+        assert_eq!(details(&config, &shell).2, None);
         shell["threads"][0]["modelSelection"] = json!({"instanceId":"private"});
         for invalid in [
             json!(false),
@@ -420,15 +440,24 @@ mod tests {
             json!({"providerInstanceId":"missing"}),
         ] {
             shell["threads"][0]["runtime"] = invalid;
-            assert_eq!(details(&config, &shell).2, "");
+            assert_eq!(details(&config, &shell).2, None);
         }
         shell["threads"][0]["runtime"] = json!({"providerInstanceId":null});
-        assert_eq!(details(&config, &shell).2, "<>");
+        assert_eq!(
+            details(&config, &shell).2,
+            Some(Badge::Icon(ProviderMark::Codex))
+        );
+        config["providers"][0]["driver"] = json!("claudeAgent");
+        assert_eq!(
+            details(&config, &shell).2,
+            Some(Badge::Icon(ProviderMark::Claude))
+        );
+        config["providers"][0]["driver"] = json!("codex");
         for enabled in [json!(false), json!("true"), Value::Null] {
             config["providers"][0]["enabled"] = enabled;
             let (_, env, mark, _) = details(&config, &shell);
             assert_eq!(env, "Studio");
-            assert_eq!(mark, "");
+            assert_eq!(mark, None);
         }
     }
 
@@ -442,7 +471,7 @@ mod tests {
                 let mut invalid = shell.clone();
                 invalid.pointer_mut(at).unwrap()["environmentId"] = replacement.clone();
                 let (_, env, driver, _) = details(&config, &invalid);
-                assert!(env.is_empty() && driver.is_empty());
+                assert!(env.is_empty() && driver.is_none());
             }
         }
         for projects in [
@@ -453,7 +482,7 @@ mod tests {
             let mut invalid = shell.clone();
             invalid["projects"] = projects;
             let (_, env, driver, _) = details(&config, &invalid);
-            assert!(env.is_empty() && driver.is_empty());
+            assert!(env.is_empty() && driver.is_none());
         }
     }
 }

@@ -20,6 +20,7 @@ struct Driver {
     sent: Vec<(String, String)>,
     painted: Vec<String>,
     drawn: Vec<(String, Pos2)>,
+    icons: Vec<(egui::TextureId, Pos2)>,
     reported: Vec<egui::WidgetInfo>,
     screen: egui::Vec2,
     docked: bool,
@@ -58,6 +59,7 @@ impl Driver {
             sent: vec![],
             painted: vec![],
             drawn: vec![],
+            icons: vec![],
             reported: vec![],
             screen: vec2(1360., 880.),
             docked: false,
@@ -158,6 +160,19 @@ impl Driver {
                 .iter()
                 .map(|event| event.widget_info().clone()),
         );
+        self.icons = output
+            .shapes
+            .iter()
+            .filter_map(|clip| {
+                let egui::Shape::Mesh(mesh) = &clip.shape else {
+                    return None;
+                };
+                let rect = mesh.calc_bounds();
+                clip.clip_rect
+                    .contains(rect.center())
+                    .then_some((mesh.texture_id, rect.center()))
+            })
+            .collect();
         self.drawn = output
             .shapes
             .iter()

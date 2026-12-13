@@ -252,38 +252,37 @@ fn star(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
 
 // These two drivers otherwise share a C. Only the exact eligible catalogue
 // row can supply their mark. Account names, instance ids and slugs cannot.
-pub(super) fn driver_mark(config: &Value, provider: &Value) -> Option<&'static str> {
+pub(super) fn driver_mark(config: &Value, provider: &Value) -> Option<ProviderMark> {
     let env = s(&config["environment"], "environmentId");
     if env.trim().is_empty() || provider.get("environmentId").is_some_and(|id| id != env) {
         return None;
     }
-    match s(provider, "driver") {
-        "codex" => Some("Co"),
-        "claudeAgent" => Some("Cl"),
-        _ => None,
-    }
+    ProviderMark::for_driver(s(provider, "driver"))
 }
 
-fn badge(ui: &Ui, center: Pos2, name: &str, mark: Option<&str>, radius: f32, color: Color32) {
-    // Text only. Widen the painted outline, never the control or its hit area.
-    let side = radius * 2.;
-    let width = if mark.is_some() { side + 4. } else { side };
-    ui.painter().rect_stroke(
-        Rect::from_center_size(center, vec2(width, side)),
-        4,
-        Stroke::new(1_f32, color),
-        StrokeKind::Inside,
-    );
+fn badge(
+    ui: &Ui,
+    center: Pos2,
+    name: &str,
+    mark: Option<ProviderMark>,
+    radius: f32,
+    color: Color32,
+) {
     if let Some(mark) = mark {
-        ui.painter().text(
+        mark.paint(
+            ui.painter(),
             center,
-            Align2::CENTER_CENTER,
-            mark,
-            FontId::monospace(radius + 3.),
+            if radius > 7. { 20 } else { 16 },
             color,
         );
         return;
     }
+    ui.painter().rect_stroke(
+        Rect::from_center_size(center, vec2(radius * 2., radius * 2.)),
+        4,
+        Stroke::new(1_f32, color),
+        StrokeKind::Inside,
+    );
     let letter = name
         .chars()
         .find(|c| c.is_alphanumeric())
@@ -304,7 +303,7 @@ pub(super) fn trigger(
     ui: &mut Ui,
     full: &str,
     text: &str,
-    provider: Option<(&str, Option<&str>)>,
+    provider: Option<(&str, Option<ProviderMark>)>,
     open: bool,
 ) -> Response {
     let width = ui
@@ -354,7 +353,7 @@ pub(super) fn tab(
     scope: &Scope,
     selected: bool,
     name: &str,
-    mark: Option<&str>,
+    mark: Option<ProviderMark>,
 ) -> Response {
     let (r, response) = ui.allocate_exact_size(vec2(36., 36.), Sense::click());
     if response.hovered() {

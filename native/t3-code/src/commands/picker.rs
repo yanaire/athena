@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     app::ThreadTarget,
     settings::{Policy, Settings},
+    theme::ProviderMark,
 };
 use egui::Id;
 use std::collections::HashSet;
@@ -72,7 +73,7 @@ struct KeyPair {
 struct Item<'a> {
     key: KeyPair,
     provider: String,
-    mark: Option<&'static str>,
+    mark: Option<ProviderMark>,
     name: String,
     driver: &'a str,
     label: &'a str,

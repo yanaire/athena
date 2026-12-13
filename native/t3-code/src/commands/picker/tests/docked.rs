@@ -297,7 +297,7 @@ fn a_click_off_the_card_dismisses_it_without_reopening_or_dispatching() {
 }
 
 #[test]
-fn co_and_cl_are_driver_marks_not_accounts_or_selection_commands() {
+fn provider_icons_are_driver_marks_not_accounts_or_selection_commands() {
     use crate::locale::{Language, activate};
     for lang in [Language::Korean, Language::English] {
         activate(lang);
@@ -310,25 +310,32 @@ fn co_and_cl_are_driver_marks_not_accounts_or_selection_commands() {
             "enabled":true,"installed":true,"status":"ready",
             "models":[{"name":"Claude sample","slug":"sample"}]
         }));
-        let mark = |d: &Driver, text: &str, at: Pos2| {
+        let mark = |d: &Driver, icon: ProviderMark, size: u8, at: Pos2| {
+            let id = icon
+                .cached(&d.ctx, size)
+                .expect("missing icon texture")
+                .id();
             assert!(
-                d.drawn
+                d.icons.iter().any(|(v, p)| *v == id && p.distance(at) < 1.),
+                "expected {icon:?} at {at:?}: {:?}",
+                d.icons
+            );
+            assert!(
+                !d.drawn
                     .iter()
-                    .any(|(v, p)| v == text && p.distance(at) < 1.),
-                "expected {text} at {at:?}: {:?}",
-                d.drawn
+                    .any(|(v, _)| matches!(v.as_str(), "Co" | "Cl"))
             );
         };
         let config = d.config.clone();
         d.render();
-        mark(&d, "Co", d.tab_pos(first));
-        mark(&d, "Cl", d.tab_pos(second));
-        mark(&d, "Co", pos2(411., 270.));
-        mark(&d, "Co", pos2(819., 611.));
+        mark(&d, ProviderMark::Codex, 20, d.tab_pos(first));
+        mark(&d, ProviderMark::Claude, 20, d.tab_pos(second));
+        mark(&d, ProviderMark::Codex, 16, pos2(411., 270.));
+        mark(&d, ProviderMark::Codex, 16, pos2(819., 611.));
         d.browse(second);
         d.render();
-        mark(&d, "Cl", pos2(411., 270.));
-        mark(&d, "Co", pos2(819., 611.));
+        mark(&d, ProviderMark::Claude, 16, pos2(411., 270.));
+        mark(&d, ProviderMark::Codex, 16, pos2(819., 611.));
         d.reported.clear();
         d.press(Key::ArrowLeft);
         assert!(
@@ -349,11 +356,8 @@ fn mark_disambiguation_keeps_duplicate_account_names_and_fails_closed() {
     for account in ["expected", "other"] {
         let title = format!("[{account}] Same provider");
         let at = d.tab_pos(&title);
-        assert!(
-            d.drawn
-                .iter()
-                .any(|(v, p)| v == "Co" && p.distance(at) < 1.)
-        );
+        let id = ProviderMark::Codex.cached(&d.ctx, 20).unwrap().id();
+        assert!(d.icons.iter().any(|(v, p)| *v == id && p.distance(at) < 1.));
         d.browse(&title);
         assert_eq!(d.matches(), [account]);
         d.reported.clear();
@@ -382,7 +386,11 @@ fn mark_disambiguation_keeps_duplicate_account_names_and_fails_closed() {
 fn an_unlabelled_active_instance_needs_a_live_exact_catalogue_row() {
     let mut d = Driver::docked();
     d.press(Key::Escape);
-    let marked = |d: &Driver| d.drawn.iter().any(|(v, _)| v == "Co");
+    let marked = |d: &Driver| {
+        ProviderMark::Codex
+            .cached(&d.ctx, 16)
+            .is_some_and(|icon| d.icons.iter().any(|(id, _)| *id == icon.id()))
+    };
     d.config["providers"][0]["displayName"] = Value::Null;
     d.render();
     assert!(marked(&d));
