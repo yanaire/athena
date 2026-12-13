@@ -498,6 +498,19 @@ impl App {
             .map(|b| s(b, "command"))
     }
 
+    fn shortcut_binding(
+        &self,
+        key: Key,
+        mods: Modifiers,
+        requires_modifier: bool,
+        editable: bool,
+    ) -> Option<&Value> {
+        let id = key_id(key);
+        rows(&self.config, "keybindings").iter().rev().find(|b| {
+            fits(b, &id, mods, requires_modifier) && self.shortcut_when(&b["whenAst"], editable)
+        })
+    }
+
     fn shortcut_when(&self, v: &Value, editing: bool) -> bool {
         self.when_with_empty(v, editing, self.draft.text.is_empty())
     }
@@ -831,11 +844,16 @@ impl App {
                 .send_shortcut
                 .requires_modifier(&self.draft.text);
         let single_key = events.len() == 1;
+        if !single_key
+            && new_thread::cancel_mixed(ctx, |key, mods| {
+                self.shortcut_binding(key, mods, requires_modifier, editable)
+                    .is_some_and(|b| b["command"] == "chat.new")
+            })
+        {
+            return;
+        }
         for (key, mods, repeat) in events {
-            let id = key_id(key);
-            let binding = rows(&self.config, "keybindings").iter().rev().find(|b| {
-                fits(b, &id, mods, requires_modifier) && self.shortcut_when(&b["whenAst"], editable)
-            });
+            let binding = self.shortcut_binding(key, mods, requires_modifier, editable);
             // A queued head owns the resolved shortcut even when it cannot be
             // steered. Never turn it into a new composer send or a line break.
             // Recheck this rule only: attachments make the draft nonempty for
@@ -857,6 +875,14 @@ impl App {
                         !matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if *modifiers == mods)
                     });
                 });
+                continue;
+            }
+            if binding.is_some_and(|b| b["command"] == "chat.new") {
+                // Only the resolved shortcut, never the generic palette action.
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                if single_key && !repeat {
+                    self.shortcut_new_thread(ctx);
+                }
                 continue;
             }
             let command = binding.map(|b| s(b, "command").to_owned());

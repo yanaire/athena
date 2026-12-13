@@ -83,7 +83,7 @@ fn opening_and_editing_with_enter_never_launch_the_first_match() {
     let list = projects(&visit, &Value::Null, &shell).unwrap();
     let ctx = Context::default();
     let mut chooser = Chooser {
-        anchor: Id::new("test"),
+        anchor: Anchor::Sidebar(Id::new("test")),
         stamp: list.stamp,
         sequence: list.sequence,
         search: String::new(),
@@ -117,6 +117,54 @@ fn opening_and_editing_with_enter_never_launch_the_first_match() {
     ));
     assert!(matches!(frame(vec![enter(false)]), Pick::Open));
     assert!(matches!(frame(vec![enter(true)]), Pick::Select(1)));
+}
+
+#[test]
+fn shortcut_needs_contiguous_visits_not_a_sidebar_response() {
+    let button = Anchor::Sidebar(Id::new("test"));
+    assert!(button.live(1, 1));
+    assert!(!button.live(1, 2));
+    assert!(Anchor::Shortcut.live(1, 1));
+    assert!(Anchor::Shortcut.live(1, 2));
+    assert!(!Anchor::Shortcut.live(1, 3));
+    assert!(!Anchor::Shortcut.live(u64::MAX, 0));
+}
+
+#[test]
+fn opening_chord_with_enter_never_confirms_in_either_order() {
+    let key = |key, modifiers, pressed| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    for reversed in [false, true] {
+        let ctx = Context::default();
+        let mut events = vec![
+            key(Key::N, Modifiers::COMMAND, true),
+            key(Key::Enter, Modifiers::NONE, true),
+        ];
+        if reversed {
+            events.reverse();
+        }
+        let keep = [
+            Event::Paste("typed".into()),
+            key(Key::N, Modifiers::COMMAND, false),
+        ];
+        events.extend(keep.clone());
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                assert!(!cancel_mixed(ctx, |k, _| k == Key::O));
+                assert!(cancel_mixed(ctx, |k, m| k == Key::N && m.command));
+                assert!(ctx.input(|i| i.events == keep));
+            },
+        );
+    }
 }
 
 #[test]

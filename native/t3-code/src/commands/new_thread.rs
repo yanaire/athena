@@ -1,6 +1,6 @@
-//! The sidebar's New thread button is a destination picker, not a launch,
+//! The sidebar button and chat.new shortcut are destination pickers, not launches,
 //! when there are several open projects. Only an explicit choice can write.
-use super::{App, Context, Job, Key, Modifiers, PaletteVisit, Value, rows, s, tr};
+use super::{App, Context, Job, Key, Modifiers, PaletteVisit, Panel, Value, rows, s, tr};
 use crate::{
     inbox::chrome::paint::project_name,
     settings::Policy,
@@ -230,10 +230,47 @@ enum Pick {
     Select(usize),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Anchor {
+    Sidebar(Id),
+    Shortcut,
+}
+
+impl Anchor {
+    // A button must still be present; the shortcut must be redrawn every
+    // pass, but is independent of the sidebar's visibility or width.
+    fn live(self, seen: u64, now: u64) -> bool {
+        seen == now || (self == Self::Shortcut && seen.checked_add(1) == Some(now))
+    }
+}
+
+// Enter cannot submit the old draft when a second press in this frame
+// requests a new conversation. Do not consume text, IME or key releases.
+pub(super) fn cancel_mixed(ctx: &Context, opens: impl Fn(Key, Modifiers) -> bool) -> bool {
+    let opening = |e: &Event| matches!(e, Event::Key { key, modifiers, pressed: true, .. } if opens(*key, *modifiers));
+    ctx.input_mut(|i| {
+        if !i.events.iter().any(opening) {
+            return false;
+        }
+        i.events.retain(|e| {
+            !opening(e)
+                && !matches!(
+                    e,
+                    Event::Key {
+                        key: Key::Enter,
+                        pressed: true,
+                        ..
+                    }
+                )
+        });
+        true
+    })
+}
+
 pub(super) struct Chooser {
     stamp: Id,
     sequence: u64,
-    anchor: Id,
+    anchor: Anchor,
     pass: u64,
     seen: u64,
     search: String,
@@ -335,12 +372,29 @@ impl Chooser {
 }
 
 impl App {
-    fn thread_destinations(&self, ctx: &Context) -> Option<Projects> {
+    fn thread_destinations(&self, ctx: &Context, anchor: Anchor) -> Option<Projects> {
         let visit = self.palette_visit();
         let default_mode = self.config["settings"]["defaultRuntimeMode"]
             .as_str()
             .unwrap_or("approval-required");
-        if self.hidden
+        // A shortcut does not borrow a sidebar widget or its last frame.
+        // Reject keys owned by another workspace, including after opening.
+        let blocked = match anchor {
+            Anchor::Sidebar(_) => self.hidden,
+            Anchor::Shortcut => {
+                self.forge.open()
+                    || self.tools.panel == Panel::Device
+                    || (self.tools.panel != Panel::None && self.commands.maximized)
+                    || (self.tools.panel == Panel::Terminal && self.tools.terminals.focused)
+                    || (self.tools.panel == Panel::Browser && self.tools.browser.focused)
+                    || !self.detail["thread"]["guestShare"].is_null()
+                    || matches!(
+                        s(&self.detail["thread"]["handoff"], "state"),
+                        "pending" | "moving" | "departing" | "departed"
+                    )
+            }
+        };
+        if blocked
             || self.composer_covered()
             || self.commands.find
             || self.commands.picker.open()
@@ -424,14 +478,46 @@ impl App {
             &self.options,
             &self.detail["thread"]["modelSelection"],
         ));
+        if anchor == Anchor::Shortcut {
+            let thread = &self.detail["thread"];
+            list.stamp = list.stamp.with((
+                &thread["worktreePath"],
+                &thread["runtimeMode"],
+                &self.runtime,
+                &self.config["keybindings"],
+            ));
+        }
         Some(list)
+    }
+
+    pub(super) fn shortcut_new_thread(&mut self, ctx: &Context) {
+        if self.commands.palette
+            || self.commands.ime_active()
+            || self.commands.new_thread.is_some()
+            || ctx.input(|i| i.pointer.any_down())
+            || input(ctx) != Input::Quiet
+        {
+            return;
+        }
+        let Some(list) = self.thread_destinations(ctx, Anchor::Shortcut) else {
+            return;
+        };
+        if list.direct {
+            self.commands.force_local = false;
+            self.create(self.project.clone());
+        } else {
+            self.choose_thread_project(ctx, list, Anchor::Shortcut);
+        }
     }
 
     pub(crate) fn sidebar_new_thread(&mut self, r: &Response) {
         let ctx = &r.ctx;
         let pass = ctx.cumulative_pass_nr();
         if let Some(chooser) = &mut self.commands.new_thread {
-            if r.enabled() && chooser.anchor == r.id && self.commands.permission_request.is_none() {
+            if r.enabled()
+                && chooser.anchor == Anchor::Sidebar(r.id)
+                && self.commands.permission_request.is_none()
+            {
                 chooser.seen = pass;
             }
             return;
@@ -442,7 +528,8 @@ impl App {
         {
             return;
         }
-        let Some(list) = self.thread_destinations(ctx) else {
+        let anchor = Anchor::Sidebar(r.id);
+        let Some(list) = self.thread_destinations(ctx, anchor) else {
             return;
         };
         let event = input(ctx);
@@ -453,11 +540,16 @@ impl App {
             self.create(self.project.clone());
             return;
         }
+        self.choose_thread_project(ctx, list, anchor);
+    }
+
+    fn choose_thread_project(&mut self, ctx: &Context, list: Projects, anchor: Anchor) {
+        let pass = ctx.cumulative_pass_nr();
         // Share the palette input barrier, not its command search or bindings.
         let chooser = Chooser {
             stamp: list.stamp,
             sequence: list.sequence,
-            anchor: r.id,
+            anchor,
             pass,
             seen: pass,
             search: String::new(),
@@ -472,11 +564,13 @@ impl App {
         let Some(mut chooser) = self.commands.new_thread.take() else {
             return;
         };
-        let visible = self.commands.palette && chooser.seen == ctx.cumulative_pass_nr();
+        let pass = ctx.cumulative_pass_nr();
+        let visible = self.commands.palette && chooser.anchor.live(chooser.seen, pass);
+        chooser.seen = pass;
         self.commands.palette = false;
         let field = chooser.field();
         if visible
-            && let Some(list) = self.thread_destinations(ctx)
+            && let Some(list) = self.thread_destinations(ctx, chooser.anchor)
             && list.stamp == chooser.stamp
             && list.sequence >= chooser.sequence
         {
@@ -489,12 +583,15 @@ impl App {
                 }
                 Pick::Cancel => {}
                 Pick::Select(i) => {
-                    if let Some(current) = self.thread_destinations(ctx)
+                    if let Some(current) = self.thread_destinations(ctx, chooser.anchor)
                         && current.stamp == list.stamp
                         && current.sequence >= list.sequence
                         && let Some(project) = current.choices.get(i)
                         && list.choices.get(i) == Some(project)
                     {
+                        if chooser.anchor == Anchor::Shortcut {
+                            self.commands.force_local = false;
+                        }
                         self.create(project.id.clone());
                     }
                 }
