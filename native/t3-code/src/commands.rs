@@ -828,7 +828,11 @@ impl App {
                 continue;
             }
             let command = binding.map(|b| s(b, "command").to_owned());
-            if command.as_deref() == Some("composer.mode")
+            let opens_menu = matches!(
+                command.as_deref(),
+                Some("composer.mode" | "composer.effort")
+            );
+            if opens_menu
                 && (repeat
                     || !single_key
                     || ctx.input(|i| {
@@ -843,6 +847,42 @@ impl App {
                         })
                     }))
             {
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                continue;
+            }
+            if command.as_deref() == Some("composer.effort") {
+                // A request to reveal the current effort, not a model selection.
+                // The active trigger must still claim it in this same UI pass.
+                if !self.commands.find
+                    && !self.permission_pending()
+                    && !self.forge.open()
+                    && !self.stash_open
+                    && !self.guest.dialog_open()
+                    && !self.inbox.tag_dialog_open()
+                    && !self.tools.review.dialog_open()
+                    && !self.outputs_sheet_layout(ctx)
+                    && !self.voice.busy()
+                    && self.sending.is_none()
+                    && ![Job::Send, Job::Create, Job::Mutate, Job::Attachment]
+                        .into_iter()
+                        .any(|job| self.jobs.busy(job))
+                    && !egui::Popup::is_any_open(ctx)
+                    && ctx.memory(|m| m.top_modal_layer().is_none())
+                    && ctx.input(|i| {
+                        i.focused
+                            && !i.pointer.any_down()
+                            && !i.events.iter().any(|e| {
+                                matches!(e, egui::Event::Ime(_) | egui::Event::WindowFocused(_))
+                            })
+                    })
+                {
+                    self.observe_model_picker();
+                    self.commands.picker.request_effort(
+                        ctx,
+                        &self.config,
+                        (&self.provider, &self.model),
+                    );
+                }
                 ctx.input_mut(|i| i.consume_key(mods, key));
                 continue;
             }

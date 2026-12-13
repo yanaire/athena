@@ -183,3 +183,47 @@ fn unavailable_active_model_cannot_borrow_a_visible_rows_no_levels_label() {
         assert!(d.sent.is_empty() && d.starred.is_empty());
     }
 }
+
+#[test]
+fn effort_requires_the_same_visible_model_trigger_in_the_request_pass() {
+    let mut d = fixture();
+    d.commands.picker.close();
+    let ctx = Context::default();
+    let draw = |d: &mut Driver, request: bool, render: bool, change_visit: bool, enabled: bool| {
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, d.screen)),
+                ..Default::default()
+            },
+            |ctx| {
+                let active = ("codex", "first");
+                d.commands.picker.observe(d.visit());
+                if request {
+                    d.commands.picker.request_effort(ctx, &d.config, active);
+                }
+                if change_visit {
+                    d.generation += 1;
+                    d.commands.picker.observe(d.visit());
+                }
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if render {
+                        ui.add_enabled_ui(enabled, |ui| {
+                            d.commands.picker.trigger(ui, &d.config, active)
+                        });
+                    }
+                });
+            },
+        );
+    };
+    draw(&mut d, false, true, false, true);
+    draw(&mut d, true, false, false, true);
+    draw(&mut d, false, true, false, true);
+    assert!(!d.commands.picker.open());
+    draw(&mut d, true, true, true, true);
+    assert!(!d.commands.picker.open());
+    draw(&mut d, true, true, false, false);
+    assert!(!d.commands.picker.open());
+    draw(&mut d, true, true, false, true);
+    assert!(d.commands.picker.search.as_ref().unwrap().anchor.is_some());
+    assert!(d.sent.is_empty() && d.starred.is_empty());
+}

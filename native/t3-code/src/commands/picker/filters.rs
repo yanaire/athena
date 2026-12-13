@@ -103,7 +103,41 @@ pub(super) fn compact_title<'a>(config: &'a Value, active: (&str, &str), full: &
     name
 }
 
+const EFFORT_REQUEST: &str = "composer.effort.request";
+
 impl Picker {
+    // Keep just one pass-local marker. An omitted trigger must not cause
+    // the next frame (or the next conversation) to open a picker.
+    fn effort_owner(&self, config: &Value, active: (&str, &str)) -> Option<u64> {
+        let visit = self.visit.as_ref()?;
+        if visit.environment.is_empty()
+            || config["environment"]["environmentId"] != visit.environment
+        {
+            return None;
+        }
+        let row = visit.entries(config).into_iter().find(|row| {
+            row.local_environment
+                && row.barrier == Barrier::Existing
+                && row.key.instance == active.0
+                && row.key.slug == active.1
+        })?;
+        Some(Id::new((self.epoch, row.key)).value())
+    }
+
+    pub(in crate::commands) fn request_effort(
+        &self,
+        ctx: &Context,
+        config: &Value,
+        active: (&str, &str),
+    ) {
+        if !self.open()
+            && let Some(owner) = self.effort_owner(config, active)
+        {
+            let stamp = (ctx.cumulative_pass_nr(), owner);
+            ctx.data_mut(|d| d.insert_temp(Id::new(EFFORT_REQUEST), stamp));
+        }
+    }
+
     pub(super) fn trigger(&mut self, ui: &mut Ui, config: &Value, active: (&str, &str)) {
         let label = title(config, active);
         // Keep duplicate accounts explicit. Only abbreviate the provider
@@ -141,7 +175,19 @@ impl Picker {
             }
             return;
         }
-        if valid_click(&button) {
+        let requested = ui
+            .ctx()
+            .data_mut(|d| d.remove_temp::<(u64, u64)>(Id::new(EFFORT_REQUEST)));
+        let center = button.rect.center();
+        let reveal = requested.is_some_and(|(pass, owner)| {
+            pass == ui.ctx().cumulative_pass_nr()
+                && button.enabled()
+                && ui.is_visible()
+                && button.interact_rect.contains(center)
+                && ui.ctx().layer_id_at(center) == Some(button.layer_id)
+                && self.effort_owner(config, active) == Some(owner)
+        });
+        if valid_click(&button) || reveal {
             self.open_at(button.rect, config, active);
         }
     }
