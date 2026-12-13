@@ -340,16 +340,19 @@ pub fn icon(ui: &Ui, center: Pos2, shape: Icon, color: Color32) {
     }
 }
 
-pub fn button(ui: &mut Ui, ic: Icon, label: &str, selected: bool) -> Response {
+pub(crate) fn button_width(ui: &Ui, label: &str) -> f32 {
     let size = ui
         .painter()
         .layout_no_wrap(label.to_owned(), FontId::proportional(13.5), ink())
         .size();
-    let width = if label.is_empty() {
+    if label.is_empty() {
         30.
     } else {
         size.x.ceil() + 44.
-    };
+    }
+}
+pub fn button(ui: &mut Ui, ic: Icon, label: &str, selected: bool) -> Response {
+    let width = button_width(ui, label);
     // Only the icon-only attachment and idle voice buttons use the
     // composer artwork. Rows, navigation glyphs and recording stay as-is.
     let kind = if !selected && label.is_empty() && matches!(ic, Icon::Paperclip | Icon::Mic) {

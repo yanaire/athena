@@ -295,6 +295,23 @@ impl App {
         }
         card(ui, |ui| {
             caption(ui, tr("New comment", "새 댓글"));
+            // First-time PR routing can still replace the form with a saved comment.
+            if self.forge.pr() && !self.pr_account_ready() {
+                ui.weak(
+                    if self.fetching(Task::Identity) || self.fetching(Task::Detail) {
+                        tr(
+                            "Verifying your account before you can comment…",
+                            "댓글 작성 전 계정을 확인하고 있습니다…",
+                        )
+                    } else {
+                        tr(
+                            "Refresh to verify your account and leave a comment.",
+                            "댓글을 작성하려면 새로고침하여 계정을 확인하세요.",
+                        )
+                    },
+                );
+                return;
+            }
             multiline(
                 ui,
                 &mut self.forge.form,

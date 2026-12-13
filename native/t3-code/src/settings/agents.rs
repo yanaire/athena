@@ -220,6 +220,29 @@ fn s_eq(v: &Value, name: &str) -> bool {
     v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(name))
 }
 
+// The primary button normally fills its child UI. Reserve space for
+// Import before creating either child, or the first can shrink to zero
+// while the second starts outside the row at high zoom.
+fn server_actions(ui: &mut Ui, locked: bool, importing: bool) -> (egui::Response, egui::Response) {
+    let add = tr("Add server", "서버 추가");
+    let import = tr("Import", "가져오기");
+    let width = |label: &str| crate::theme::button_width(ui, label);
+    let add_width = width(add);
+    if ui.available_size_before_wrap().x < add_width + ui.spacing().item_spacing.x + width(import) {
+        ui.end_row();
+    }
+    let first = ui
+        .add_enabled_ui(!locked, |ui| {
+            ui.set_width(add_width);
+            primary(ui, Icon::Plus, add)
+        })
+        .inner;
+    let second = ui
+        .add_enabled_ui(!locked, |ui| button(ui, Icon::Folder, import, importing))
+        .inner;
+    (first, second)
+}
+
 impl App {
     pub(super) fn agent_tools_screen(&mut self, ui: &mut Ui) {
         let busy = [Save, Switch, Start, SignIn, SignOut]
@@ -273,8 +296,9 @@ impl App {
                 if !t.skills&&t.scope!=Scope::Thread{
                     let locked=policy.pinned("mcpServers");
                     if locked{caption(ui,&policy.reason());}
-                    if ui.add_enabled_ui(!locked,|ui|primary(ui,Icon::Plus,tr("Add server", "서버 추가"))).inner.clicked(){t.editor=Some(Editor::new(None,None));}
-                    if ui.add_enabled_ui(!locked,|ui|button(ui,Icon::Folder,tr("Import", "가져오기"),t.candidates)).inner.clicked(){
+                    let (add, import) = server_actions(ui, locked, t.candidates);
+                    if add.clicked(){t.editor=Some(Editor::new(None,None));}
+                    if import.clicked(){
                         t.candidates = !t.candidates;
                         if t.candidates{self.jobs.submit(Job::Agent(Scan),self.generation,"tools.agentMcpServers",json!({}));}
                     }
@@ -535,5 +559,61 @@ impl App {
             self.settings.agents.login = None;
             self.settings.agents.error = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod server_action_tests {
+    use super::*;
+    use crate::locale::{Language, activate};
+
+    #[test]
+    fn add_and_import_wrap_together_only_when_the_pair_would_not_fit() {
+        for language in [Language::English, Language::Korean] {
+            activate(language);
+            for (width, reserved) in [
+                (376., 304.),
+                (376., 360.),
+                (489., 360.),
+                (750., 304.),
+                (750., 360.),
+            ] {
+                let ctx = egui::Context::default();
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width + 16., 240.),
+                    )),
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let bounds = ui.max_rect();
+                            let (_, preceding) = ui.allocate_space(egui::vec2(reserved, 24.));
+                            let (add, import) = server_actions(ui, false, false);
+                            for r in [&add, &import] {
+                                assert!(r.rect.width() > 44.);
+                                assert!(r.interact_rect.contains_rect(r.rect));
+                                assert!(
+                                    r.rect.left() >= bounds.left()
+                                        && r.rect.right() <= bounds.right()
+                                );
+                            }
+                            assert!(add.rect.right() <= import.rect.left());
+                            assert!(import.rect.y_range().contains(add.rect.center().y));
+                            assert_eq!(
+                                add.rect.top() > preceding.bottom(),
+                                width < 750.,
+                                "viewport={width} preceding={preceding:?} add={:?} import={:?}",
+                                add.rect,
+                                import.rect
+                            );
+                        });
+                    });
+                });
+            }
+        }
+        activate(Language::English);
     }
 }
