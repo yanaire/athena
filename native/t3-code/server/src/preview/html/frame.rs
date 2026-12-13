@@ -71,7 +71,11 @@ const HEIGHT_SCRIPT: &str = r#"<script>(() => {
   };
   addEventListener('message',e=>{
     if(e.source===parent && Number.isSafeInteger(e.data?.t3MeasureId)) {
-      requestAnimationFrame(()=>measure(e.data));
+      // A backgrounded child can stop receiving animation frames while
+      // its parent still receives timer events. Only a retry may ask for
+      // synchronous layout, with the same readiness and width checks.
+      if(e.data.t3FlushLayout===true) measure(e.data);
+      else requestAnimationFrame(()=>measure(e.data));
     }
   });
 })();</script>"#;
@@ -185,10 +189,12 @@ async fn height(page: &Page, width: u64) -> Result<u64> {
     let expression = r#"new Promise(resolve => {
               const sample={id:(window.t3Measurement?.id ?? 0)+1,height:0};
               window.t3Measurement=sample;
-              const deadline=performance.now()+1800;
+              const started=performance.now();
+              const deadline=started+1800;
               const tick=()=>{
                 if(sample.height || performance.now()>=deadline) return resolve(sample.height);
-                window.t3Post({t3MeasureId:sample.id,t3Width:WIDTH});
+                window.t3Post({t3MeasureId:sample.id,t3Width:WIDTH,
+                    t3FlushLayout:performance.now()-started>=120});
                 setTimeout(tick,30);
               };
               tick();
@@ -267,6 +273,29 @@ mod tests {
         );
         Ok(())
     }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn samples_the_current_sandbox_even_if_child_animation_frames_stall() -> Result<()> {
+        if executable().is_none() {
+            return Ok(());
+        }
+        let _fixture = crate::preview::cdp::BROWSER_FIXTURE.lock().await;
+        let theme = json!({"appearance":"light"});
+        // Only the child animation clock is paused. Its document, style
+        // calculation, parent sampling and cross-frame messages are real.
+        let source = r#"<style>article{height:90px}@media (max-width:450px){article{height:173px}}</style><article></article><script>window.requestAnimationFrame=()=>0;</script>"#;
+        let page = page(410, 360, &theme).await?;
+        load(&page, &document(source, &theme), None).await?;
+        assert_eq!(height(&page, 410).await?, 189);
+        page.size(520, 240, 1.).await?;
+        assert_eq!(height(&page, 520).await?, 106);
+        // A fresh request must never accept the previous width's result.
+        assert_eq!(
+            height(&page, 410).await.unwrap_err().to_string(),
+            "Cannot measure this page"
+        );
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn responsive_layout_uses_the_requested_viewport_and_keeps_short_pages() -> Result<()> {
         if executable().is_none() {
