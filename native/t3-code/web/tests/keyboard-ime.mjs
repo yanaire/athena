@@ -9,6 +9,7 @@ import { testChatLayout } from "./chat-layout.mjs";
 import { testFavorites } from "./model-favorites.mjs";
 import { testPreferences } from "./model-preferences.mjs";
 import { testPicker } from "./model-picker.mjs";
+import { testQueueEdit } from "./queue-edit.mjs";
 import { testQueueDetail } from "./queue-detail.mjs";
 import { testQueueResume } from "./queue-resume.mjs";
 import { testStash } from "./stash.mjs";
@@ -309,6 +310,9 @@ try {
       historyCursor = rows ? "earlier-queue" : null;
       await streams.detail();
     },
+  });
+  await testQueueEdit({
+    page, composer, thread, queue, streams, next, requests, messages, key, preedit, commit, config, pages, grants,
   });
   const before = [...messages];
   const waitHint = (text) => page.waitForFunction(

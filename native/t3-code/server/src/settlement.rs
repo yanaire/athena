@@ -303,6 +303,8 @@ pub(crate) async fn service(host: Shared) {
 }
 
 #[cfg(test)]
+mod reorder_tests;
+#[cfg(test)]
 mod snooze_tests;
 #[cfg(test)]
 mod tag_tests;

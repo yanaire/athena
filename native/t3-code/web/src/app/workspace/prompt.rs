@@ -17,6 +17,8 @@ pub(super) struct Controls<'a> {
     pub hint: Option<&'a Hint>,
     pub can_recall: bool,
     pub resume: Resume,
+    pub editing: bool,
+    pub latest_edit: Option<crate::queue_detail::Target>,
 }
 
 pub(super) struct Draft {
@@ -323,7 +325,10 @@ impl Draft {
             hint,
             can_recall,
             resume,
+            editing,
+            latest_edit,
         } = controls;
+        let edit_hint = latest_edit.is_some().then_some("Alt+ArrowUp");
         let link = ctx.link();
         let p = ctx.props();
         let new = p.thread.is_empty();
@@ -365,10 +370,31 @@ impl Draft {
             if let Some(action) = model_keys.toggle(&e).or_else(|| keys.handle(&e)) {
                 return Some(action);
             }
-            if keyboard::send(&e, needs_modifier) {
+            if !editing && keyboard::send(&e, needs_modifier) {
                 return Some(Action::Send);
             }
             let field = e.target_dyn_into::<HtmlTextAreaElement>()?;
+            if e.alt_key()
+                && e.key() == "ArrowUp"
+                && !keyboard::reserved(&e)
+                && !e.ctrl_key()
+                && !e.shift_key()
+                && !e.meta_key()
+                && !e.get_modifier_state("AltGraph")
+                && field.matches(":focus").unwrap_or(false)
+                && field.selection_start().ok().flatten() == Some(0)
+                && field.selection_end().ok().flatten() == Some(0)
+            {
+                let target = latest_edit.as_ref()?;
+                e.prevent_default();
+                e.stop_propagation();
+                return (!e.repeat()).then(|| {
+                    Action::Queue(queue::Command::Open {
+                        target: Box::new(target.clone()),
+                        latest: true,
+                    })
+                });
+            }
             if keyboard::reserved(&e)
                 || e.repeat()
                 || e.shift_key()
@@ -437,7 +463,7 @@ impl Draft {
                     })}
                 </div>
             }
-            <textarea ref={stash.field.clone()} value={self.text.clone()} aria-label="메시지" disabled={waiting}
+            <textarea ref={stash.field.clone()} value={self.text.clone()} aria-label="메시지" aria-keyshortcuts={edit_hint} disabled={waiting}
                 {placeholder}
                 oninput={link.callback(|e|Action::Edit(Edit::Text(textarea(e))))}
                 onblur={link.callback(|_|Action::CancelRecall)} onkeydown={keydown} onpaste={mimes}/>
@@ -508,7 +534,7 @@ impl Draft {
                     </button>
                 }else{
                 <button class={classes!("primary",(label=="전송").then_some("send-arrow"))} type="submit"
-                    aria-label={label} title={if label=="전송"{shortcut}else{label}} disabled={!self.ready()||waiting}>
+                    aria-label={label} title={if label=="전송"{shortcut}else{label}} disabled={!self.ready()||waiting||editing}>
                     if label=="전송"{
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true">
                             <path d="M12 19V5m-6 6 6-6 6 6"/>
@@ -530,6 +556,7 @@ pub(super) fn queue(
     timeline: &Timeline,
     reader: &queue::Reader,
     waiting: bool,
+    can_open_edit: bool,
 ) -> Html {
     let p = &timeline.current;
     let link = ctx.link();
@@ -554,7 +581,6 @@ pub(super) fn queue(
                 html!{<button class="subtle" disabled={blocked} onclick={link.callback(move|_|Action::Command(data.clone()))}>{label}</button>}
             };
             let text=s(msg,"text").to_owned();
-            let copy=text.clone();let edit_id=run.clone();
             html!{<><div class="bar">
                 <span class={classes!("tag",(r["queueHeld"]==true).then_some("pending"))}>{if r["queueHeld"]==true{"보류"}else{"대기"}}</span>
                 if msg.is_null(){
@@ -562,11 +588,11 @@ pub(super) fn queue(
                 }else{
                     <span class="cut">{text}</span>
                 }
-                if msg.is_object() && msg["context"]["guest"].is_null(){
-                    <button class="subtle" disabled={blocked} onclick={link.batch_callback(move|_|{
-                        window().prompt_with_message_and_default("대기 메시지 수정",&copy).ok().flatten().map(|value|
-                            Action::Command(json!({"type":"queued-run.edit","runId":edit_id,"text":value})))
-                    })}>{"수정"}</button>
+                if let Some(target)=queue::visible(ctx.props(),timeline,r){
+                    <button type="button" class="subtle" disabled={blocked||!can_open_edit}
+                        onclick={link.callback(move|_|Action::Queue(queue::Command::Open{
+                            target:Box::new(target.clone()),latest:false
+                        }))}>{"수정"}</button>
                 }
                 {act("시작","queued-run.start")} {act("취소","queued-run.cancel")}
             </div>

@@ -29,7 +29,8 @@ export async function testQueueResume({
     status: "queued", queueHeld: state, completedAt: null,
   });
   queue.runs = [held("a", true), held("b", false), held("c", true)];
-  queue.messages = queue.runs.map(({ userMessageId }, i) => ({
+  queue.messages = queue.runs.map(({ userMessageId, id: runId, threadId }, i) => ({
+    role: "user", createdBy: "user", creationSource: "web", runId, threadId, attachments: [],
     id: userMessageId, text: ["검토할 첫 메시지", "긴제목".repeat(120), "손님이 작성한 질문"][i],
     context: i === 2 ? { guest: { name: "Guest" } } : {},
   }));
@@ -78,8 +79,13 @@ export async function testQueueResume({
   await ready();
   assert.equal(releases(), 0);
   for (const [name, type] of [["수정","edit"], ["시작","start"], ["취소","cancel"]]) {
-    if (type === "edit") page.once("dialog", dialog => dialog.accept("수정됨"));
-    const [[req]] = await Promise.all([next("queue-item"), box.getByRole("button", { name }).first().click()]);
+    let action = box.getByRole("button", { name, exact: true }).first();
+    if (type === "edit") {
+      await action.click();
+      await box.getByLabel("대기 메시지 수정").fill("수정됨");
+      action = box.getByRole("button", { name: "수정 저장", exact: true });
+    }
+    const [[req]] = await Promise.all([next("queue-item"), action.click()]);
     assert.equal(req.type, "queued-run." + type);
     assert.equal(req.runId, "a");
     if (type === "edit") assert.equal(req.text, "수정됨");

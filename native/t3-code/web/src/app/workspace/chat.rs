@@ -157,6 +157,15 @@ impl Chat {
         ctx.link()
             .send_future(async move { Action::Reply(api.command(&target, input).await) });
     }
+    fn can_open_queue_edit(&self) -> bool {
+        !self.waiting
+            && !self.dictating
+            && !self.draft.uploading
+            && self.resume_refresh.is_none()
+            && !self.stash.open
+            && !self.draft.picker.open()
+    }
+
     fn can_recall(&self, p: &Props) -> bool {
         !self.waiting
             && !self.dictating
@@ -533,7 +542,11 @@ impl Component for Chat {
                 }
             }
             Action::Send => {
-                if self.waiting || self.dictating || !props.session.operate() || !self.draft.ready()
+                if self.waiting
+                    || self.dictating
+                    || self.queued.editing()
+                    || !props.session.operate()
+                    || !self.draft.ready()
                 {
                     return false;
                 }
@@ -570,8 +583,16 @@ impl Component for Chat {
                 {
                     return false;
                 }
+                if matches!(command, queue::Command::Open { .. }) && !self.can_open_queue_edit() {
+                    return false;
+                }
+                let cancelled = self.queued.editing() && matches!(command, queue::Command::Close);
                 if let Some(edit) = self.queued.update(ctx, &self.timeline, command) {
                     self.act(ctx, edit);
+                } else if cancelled
+                    && let Some(field) = self.stash.field.cast::<HtmlTextAreaElement>()
+                {
+                    let _ = field.focus();
                 }
             }
             Action::ResumeQueue => {
@@ -736,6 +757,7 @@ impl Component for Chat {
         let archived = t["archivedAt"].is_string();
         let operable = props.session.operate();
         let pending = answer::pending(p);
+        let can_open_edit = self.can_open_queue_edit();
         if !new && t.is_null() {
             return html! {<div class="conversation loading">{busy()}</div>};
         }
@@ -760,7 +782,7 @@ impl Component for Chat {
                         html!{<thread::Row key={s(item,"id").to_string()} data={item.clone()} speak={operable} status={s(run,"status").to_string()}/>}
                     })}
                     if !archived && operable && pending.is_none(){
-                        {prompt::queue(ctx,&self.timeline,&self.queued,self.waiting||self.resume_refresh.is_some())}
+                        {prompt::queue(ctx,&self.timeline,&self.queued,self.waiting||self.resume_refresh.is_some(),can_open_edit)}
                     }
                 </div>
             </div>
@@ -781,6 +803,8 @@ impl Component for Chat {
                             {self.draft.view(ctx,p,prompt::Controls{
                                 waiting:self.waiting||self.dictating, hint:self.offered_hint(props),
                                 can_recall:self.can_recall(props), resume:self.resume_control(props),
+                                editing:self.queued.editing(),
+                                latest_edit:if can_open_edit{self.queued.latest(props,&self.timeline)}else{None},
                             },&self.stash)}
                         }
                         if !new{ {self.guest(ctx)} }

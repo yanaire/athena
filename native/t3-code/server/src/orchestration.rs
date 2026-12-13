@@ -176,7 +176,7 @@ impl Host {
                 if matches!(kind,"thread.archive"|"thread.delete"|"thread.unarchive"){p.cascade_side_chats(db,kind)?;}
                 if input["worktreePath"].is_string(){self.thread_cwd(db,&p)?;}
                 p.sync_queue(db)?;
-                if matches!(kind,"thread.tag.set"|"thread.unsnooze") {
+                if matches!(kind,"thread.tag.set"|"thread.unsnooze"|"thread.active.reorder") {
                     p.save_preserving_activity(db)?;
                 } else {
                     p.save(db)?;

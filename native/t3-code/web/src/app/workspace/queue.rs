@@ -21,13 +21,15 @@ enum Reveal {
 
 struct Selection {
     target: Target,
-    abort: AbortHandle,
+    abort: Option<AbortHandle>,
     stage: Stage,
 }
 
 impl Drop for Selection {
     fn drop(&mut self) {
-        self.abort.abort();
+        if let Some(request) = self.abort.take() {
+            request.abort();
+        }
     }
 }
 
@@ -39,11 +41,48 @@ enum Stage {
 
 pub(super) enum Command {
     Read(Box<Target>),
+    Open { target: Box<Target>, latest: bool },
     Loaded(u64, Option<Preview>),
     Close,
     Edit,
     Change(String),
     Save,
+}
+
+pub fn visible(p: &Props, timeline: &Timeline, run: &Value) -> Option<Target> {
+    Target::for_visible(
+        &p.session.auth,
+        s(&p.config["environment"], "environmentId"),
+        s(&p.project, "id"),
+        &p.thread,
+        timeline,
+        run,
+    )
+}
+
+// Only claim the original composer binding. A custom replacement on the
+// same chord takes priority over the default; don't hijack unrelated keys.
+fn edit_bound(config: &Value) -> bool {
+    let Some(bindings) = config["keybindings"].as_array() else {
+        return true;
+    };
+    bindings
+        .iter()
+        .rev()
+        .find(|rule| {
+            let k = &rule["shortcut"];
+            k["key"] == "arrowup"
+                && k["altKey"] == true
+                && ["modKey", "ctrlKey", "shiftKey", "metaKey"]
+                    .iter()
+                    .all(|key| k[*key] != true)
+        })
+        .is_some_and(|rule| {
+            let when = &rule["whenAst"];
+            rule["command"] == "thread.editQueuedMessage"
+                && (when.is_null()
+                    || (when["type"] == "identifier" && when["name"] == "composerFocus"))
+        })
 }
 
 fn current(target: &Target, p: &Props, timeline: &Timeline) -> bool {
@@ -63,6 +102,17 @@ fn can_save(preview: &Preview, text: &str) -> bool {
 }
 
 impl Reader {
+    pub fn latest(&self, p: &Props, timeline: &Timeline) -> Option<Target> {
+        if self.selected.is_some() {
+            return None;
+        }
+        let run = crate::queue_detail::latest(&timeline.current)?;
+        if !edit_bound(&p.config) {
+            return None;
+        }
+        visible(p, timeline, run)
+    }
+
     pub fn clear(&mut self) {
         self.selected = None;
         self.reveal = None;
@@ -110,7 +160,8 @@ impl Reader {
         if self
             .selected
             .as_ref()
-            .is_some_and(|s| !current(&s.target, props, timeline))
+            .is_some_and(|s| !current(&s.target, props, timeline)
+                || matches!(&s.stage, Stage::Ready(original,_) if !s.target.unchanged(&timeline.current,original)))
         {
             self.clear();
         }
@@ -125,8 +176,25 @@ impl Reader {
         let p = ctx.props();
         self.retain(p, timeline);
         match command {
+            Command::Open { target, latest } => {
+                if self.editing()
+                    || !current(&target, p, timeline)
+                    || (latest && self.latest(p, timeline).as_ref() != Some(&target))
+                {
+                    return None;
+                }
+                let preview = target.extract(&timeline.current)?;
+                let draft = preview.text.clone();
+                self.reveal = Some(Reveal::Requested);
+                self.selected = Some(Selection {
+                    target: *target,
+                    abort: None,
+                    stage: Stage::Ready(preview, Some(draft)),
+                });
+            }
             Command::Read(target) => {
-                if !current(&target, p, timeline)
+                if self.editing()
+                    || !current(&target, p, timeline)
                     || self
                         .selected
                         .as_ref()
@@ -140,7 +208,7 @@ impl Reader {
                 let (abort, registration) = AbortHandle::new_pair();
                 self.selected = Some(Selection {
                     target: (*target).clone(),
-                    abort,
+                    abort: Some(abort),
                     stage: Stage::Loading,
                 });
                 let api = p.session.bus.clone();
@@ -235,6 +303,13 @@ impl Reader {
             Stage::Ready(preview,draft)=>html!{<>
                 if let Some(text)=draft{
                     <textarea ref={self.editor.clone()} aria-label="대기 메시지 수정" value={text.clone()} disabled={waiting}
+                        onkeydown={link.batch_callback(|e:KeyboardEvent|{
+                            if e.key()!="Escape" || keyboard::reserved(&e) || e.repeat() || e.alt_key()
+                               || e.ctrl_key() || e.meta_key() || e.shift_key()
+                               || e.target()!=document().active_element().map(Into::into) {return None;}
+                            e.prevent_default(); e.stop_propagation();
+                            Some(Action::Queue(Command::Close))
+                        })}
                         oninput={link.callback(|e|Action::Queue(Command::Change(textarea(e))))}/>
                 }else if !preview.text.is_empty(){
                     <p>{&preview.text}</p>
@@ -246,6 +321,12 @@ impl Reader {
                 }
                 if let Some(text)=draft{
                     <button type="button" disabled={waiting||!can_save(preview,text)}
+                        onkeydown={Callback::from(|e:KeyboardEvent|{
+                            if matches!(e.key().as_str(),"Enter"|" ") &&
+                                (keyboard::reserved(&e)||e.repeat()||e.alt_key()||e.ctrl_key()||e.meta_key()||e.shift_key()){
+                                e.prevent_default();
+                            }
+                        })}
                         onclick={link.callback(|_|Action::Queue(Command::Save))}>{"수정 저장"}</button>
                 }else{
                     <button type="button" disabled={waiting}
@@ -253,7 +334,7 @@ impl Reader {
                 }
             </>},
           }}
-          <button type="button" class="subtle" onclick={link.callback(|_|Action::Queue(Command::Close))}>{"원문 닫기"}</button>
+          <button type="button" class="subtle" onclick={link.callback(|_|Action::Queue(Command::Close))}>{if self.editing(){"수정 취소"}else{"원문 닫기"}}</button>
         </section>}
     }
 

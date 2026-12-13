@@ -12,11 +12,22 @@ pub struct Target {
     pub thread: String,
     pub run: String,
     message: String,
-    revision: i64,
-    updated: Option<String>,
+    version: Version,
     status: String,
     held: bool,
     position: Option<u64>,
+}
+
+// A missing-row lookup must match the entire snapshot. For a visible
+// message a sibling run can keep streaming while the owner types; guard
+// the author and attachment identities instead of resetting on each token.
+#[derive(Clone, PartialEq)]
+enum Version {
+    Missing(i64, Option<String>),
+    Visible {
+        edited: Option<String>,
+        files: Vec<(String, String, u64)>,
+    },
 }
 
 pub struct Preview {
@@ -54,6 +65,26 @@ fn valid_run(r: &Value) -> bool {
         && local_author(r)
 }
 
+/// v0.1.15 threadWorkflows + QueuedRunsControl: filter automatic
+/// completions before sorting, but check authorship *after* picking the
+/// last row. Never skip a guest or a missing row to edit an older prompt.
+pub fn latest(projection: &Value) -> Option<&Value> {
+    let messages = rows(projection, "messages");
+    rows(projection, "runs")
+        .iter()
+        .filter(|r| r["status"] == "queued" && r["completedAt"].is_null())
+        .filter(|r| {
+            !messages.iter().any(|m| {
+                m["id"] == r["userMessageId"]
+                    && (!m["notification"].is_null() || !m["delegatedCompletion"].is_null())
+            })
+        })
+        .max_by_key(|r| {
+            let ordinal = r["ordinal"].as_u64().unwrap_or_default();
+            (r["queuePosition"].as_u64().unwrap_or(ordinal), ordinal)
+        })
+}
+
 impl Target {
     pub fn for_missing(
         auth: &Value,
@@ -62,6 +93,64 @@ impl Target {
         thread: &str,
         timeline: &Timeline,
         run: &Value,
+    ) -> Option<Self> {
+        if (timeline.cursor.is_none() && timeline.earlier.is_empty())
+            || rows(&timeline.current, "messages")
+                .iter()
+                .any(|m| m["id"] == run["userMessageId"])
+        {
+            return None;
+        }
+        let version = Version::Missing(
+            timeline.sequence?,
+            timeline.current["thread"]["updatedAt"]
+                .as_str()
+                .map(str::to_owned),
+        );
+        Self::bound(auth, environment, project, thread, timeline, run, version)
+    }
+
+    pub fn for_visible(
+        auth: &Value,
+        environment: &str,
+        project: &str,
+        thread: &str,
+        timeline: &Timeline,
+        run: &Value,
+    ) -> Option<Self> {
+        if !run["startedAt"].is_null() || !run["activeAttemptId"].is_null() {
+            return None;
+        }
+        let msg = unique(
+            &timeline.current,
+            "messages",
+            run["userMessageId"].as_str()?,
+        )?;
+        let (_, items) = author_body(msg, thread, run["id"].as_str()?, true)?;
+        let mut files = Vec::with_capacity(items.len());
+        for item in items {
+            let id = item["id"].as_str().filter(|id| !id.is_empty())?;
+            files.push((
+                id.to_owned(),
+                s(item, "name").to_owned(),
+                item["sizeBytes"].as_u64()?,
+            ));
+        }
+        let version = Version::Visible {
+            edited: msg["updatedAt"].as_str().map(str::to_owned),
+            files,
+        };
+        Self::bound(auth, environment, project, thread, timeline, run, version)
+    }
+
+    fn bound(
+        auth: &Value,
+        environment: &str,
+        project: &str,
+        thread: &str,
+        timeline: &Timeline,
+        run: &Value,
+        version: Version,
     ) -> Option<Self> {
         let session = s(auth, "sessionId");
         let source = &timeline.current;
@@ -74,7 +163,6 @@ impl Target {
             || [session, environment, project, thread]
                 .iter()
                 .any(|v| v.is_empty())
-            || (timeline.cursor.is_none() && timeline.earlier.is_empty())
             || owner["id"] != thread
             || owner["projectId"] != project
             || (!owner["environmentId"].is_null() && owner["environmentId"] != environment)
@@ -82,9 +170,6 @@ impl Target {
             || !owner["deletedAt"].is_null()
             || run["threadId"] != thread
             || !valid_run(run)
-            || rows(source, "messages")
-                .iter()
-                .any(|m| m["id"] == run["userMessageId"])
         {
             return None;
         }
@@ -95,8 +180,7 @@ impl Target {
             thread: thread.into(),
             run: s(run, "id").into(),
             message: s(run, "userMessageId").into(),
-            revision: timeline.sequence?,
-            updated: owner["updatedAt"].as_str().map(str::to_owned),
+            version,
             status: s(run, "status").into(),
             held: run["queueHeld"] == true,
             position: run["queuePosition"].as_u64(),
@@ -114,7 +198,19 @@ impl Target {
         let Some(run) = unique(&timeline.current, "runs", &self.run) else {
             return false;
         };
-        Self::for_missing(auth, environment, project, thread, timeline, run).as_ref() == Some(self)
+        let bind = match self.version {
+            Version::Missing(..) => Self::for_missing,
+            Version::Visible { .. } => Self::for_visible,
+        };
+        bind(auth, environment, project, thread, timeline, run).as_ref() == Some(self)
+    }
+
+    pub fn unchanged(&self, projection: &Value, preview: &Preview) -> bool {
+        match self.version {
+            Version::Missing(..) => true,
+            Version::Visible { .. } => unique(projection, "messages", &self.message)
+                .is_some_and(|m| m["text"] == preview.text),
+        }
     }
 
     /// getThreadProjection returns the projection itself, not a snapshot.
@@ -127,7 +223,7 @@ impl Target {
         if owner["id"] != self.thread
             || owner["projectId"] != self.project
             || (!owner["environmentId"].is_null() && owner["environmentId"] != self.environment)
-            || owner["updatedAt"].as_str() != self.updated.as_deref()
+            || matches!(&self.version,Version::Missing(_,updated) if owner["updatedAt"].as_str()!=updated.as_deref())
             || !owner["archivedAt"].is_null()
             || !owner["deletedAt"].is_null()
             || !valid_run(run)
@@ -136,47 +232,18 @@ impl Target {
             || run["status"] != self.status
             || (run["queueHeld"] == true) != self.held
             || run["queuePosition"].as_u64() != self.position
-            || msg["threadId"] != self.thread
-            || msg["runId"] != self.run
-            || msg["role"] != "user"
-            || msg["createdBy"] != "user"
-            || !local_author(msg)
-            || !matches!(
-                msg["creationSource"].as_str(),
-                Some("web" | "desktop" | "mobile" | "cli")
-            )
-            || msg["streaming"] == true
-            || !(msg["inlineContextLength"].is_null() || msg["inlineContextLength"] == 0)
         {
             return None;
         }
-        let text = msg["text"].as_str()?;
-        let items = msg["attachments"].as_array()?;
-        if text.len() > 1_048_576
-            || items.len() > 32
-            || (text.trim().is_empty() && items.is_empty())
-            || [
-                "t3-context:",
-                "<terminal_context",
-                "<element_context",
-                "<preview_annotation",
-                "<review_comment",
-            ]
-            .iter()
-            .any(|marker| text.contains(marker))
-        {
-            return None;
-        }
+        let (text, items) = author_body(
+            msg,
+            &self.thread,
+            &self.run,
+            matches!(self.version, Version::Visible { .. }),
+        )?;
         let mut files = Vec::with_capacity(items.len());
         for item in items {
-            let name = item["name"].as_str()?;
-            if name.trim().is_empty()
-                || name.len() > 1024
-                || name.contains(['/', '\\'])
-                || name.chars().any(char::is_control)
-            {
-                return None;
-            }
+            let name = s(item, "name");
             files.push((name.to_owned(), item["sizeBytes"].as_u64()?));
         }
         Some(Preview {
@@ -184,6 +251,66 @@ impl Target {
             files,
         })
     }
+}
+
+fn author_body<'a>(
+    msg: &'a Value,
+    thread: &str,
+    run: &str,
+    visible: bool,
+) -> Option<(&'a str, &'a [Value])> {
+    if msg["threadId"] != thread
+        || msg["runId"] != run
+        || msg["role"] != "user"
+        || msg["createdBy"] != "user"
+        || !local_author(msg)
+        || !matches!(
+            msg["creationSource"].as_str(),
+            Some("web" | "desktop" | "mobile" | "cli")
+        )
+        || msg["streaming"] == true
+        || !(msg["inlineContextLength"].is_null() || msg["inlineContextLength"] == 0)
+    {
+        return None;
+    }
+    let text = msg["text"].as_str()?;
+    let items = msg["attachments"].as_array()?;
+    if text.len() > 1_048_576 || items.len() > 32 || (text.trim().is_empty() && items.is_empty()) {
+        return None;
+    }
+    if visible {
+        // The loaded row is already in the owner's timeline. Do not treat
+        // ordinary documentation containing "t3-context:" as a hidden chip.
+        // Editing structured records needs an actual context-aware editor.
+        let records = &msg["context"]["records"];
+        if !records.is_null() && !records.as_array().is_some_and(Vec::is_empty) {
+            return None;
+        }
+    } else if [
+        // Keep the existing conservative boundary for *unloaded* text.
+        "t3-context:",
+        "<terminal_context",
+        "<element_context",
+        "<preview_annotation",
+        "<review_comment",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
+    {
+        return None;
+    }
+    for item in items {
+        let name = item["name"].as_str()?;
+        if name.trim().is_empty()
+            || name.len() > 1024
+            || name.contains(['/', '\\'])
+            || name.chars().any(char::is_control)
+        {
+            return None;
+        }
+        item["sizeBytes"].as_u64()?;
+    }
+    Some((text, items))
 }
 
 #[cfg(test)]
@@ -304,5 +431,82 @@ mod tests {
                 .push(detail[table][0].clone());
             assert!(key.extract(&duplicate).is_none());
         }
+    }
+
+    #[test]
+    fn latest_uses_position_then_ordinal_without_skipping_missing_or_guest_authors() {
+        let mut p = json!({"runs":[
+            {"id":"later","status":"queued","ordinal":2,"userMessageId":"m","queuePosition":5},
+            {"id":"earlier","status":"queued","ordinal":3,"userMessageId":"e","queuePosition":1},
+            {"id":"automatic","status":"queued","ordinal":6,"userMessageId":"n"},
+            {"id":"preparing","status":"preparing","ordinal":7,"queueHeld":true},
+            {"id":"running","status":"running","ordinal":8}],
+            "messages":[{"id":"n","notification":{}},{"id":"e"}]});
+        assert_eq!(latest(&p).unwrap()["id"], "later");
+        p["messages"][0]["notification"] = Value::Null;
+        p["messages"][0]["delegatedCompletion"] = json!({});
+        p["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"m","context":{"guest":{}}}));
+        assert_eq!(latest(&p).unwrap()["id"], "later");
+        p["runs"][1]["queuePosition"] = json!(5);
+        assert_eq!(latest(&p).unwrap()["id"], "earlier");
+        p["runs"][1]["status"] = json!("cancelled");
+        p["runs"][0]["status"] = json!("completed");
+        assert!(latest(&p).is_none());
+    }
+
+    #[test]
+    fn loaded_editor_distinguishes_plain_documentation_from_structured_context() {
+        let (auth, mut t, detail) = sample();
+        t.current = detail;
+        let prompt = "문서 예시: t3-context: 또는 <terminal_context> 라는 문자열";
+        let bind =
+            |t: &Timeline| Target::for_visible(&auth, "e", "p", "t", t, &t.current["runs"][0]);
+        t.current["messages"][0]["text"] = json!(prompt);
+        t.current["messages"][0]["context"] = json!({"version":1,"records":[]});
+        assert_eq!(bind(&t).unwrap().extract(&t.current).unwrap().text, prompt);
+        t.current["messages"][0]["context"]["records"] = json!([{"kind":"thread","contextId":"x"}]);
+        assert!(bind(&t).is_none());
+        t.current["messages"][0]["context"] = Value::Null;
+        t.current["messages"][0]["inlineContextLength"] = json!(15);
+        assert!(bind(&t).is_none());
+    }
+
+    #[test]
+    fn visible_author_survives_unrelated_streaming_not_replacement_or_start() {
+        let (auth, mut t, detail) = sample();
+        t.current = detail;
+        t.cursor = None;
+        let key = Target::for_visible(&auth, "e", "p", "t", &t, &t.current["runs"][0]).unwrap();
+        let original = key.extract(&t.current).unwrap();
+        let valid = |t: &Timeline| {
+            key.matches(&auth, "e", "p", "t", t) && key.unchanged(&t.current, &original)
+        };
+        t.current["thread"]["updatedAt"] = json!("stream");
+        t.sequence = Some(10);
+        assert!(valid(&t));
+        assert!(!key.matches(&auth, "new", "p", "t", &t));
+        for (path, v) in [
+            ("/messages/0/attachments/0/id", json!("new")),
+            ("/messages/0/attachments/0/name", json!("new.txt")),
+            ("/messages/0/text", json!("elsewhere")),
+            ("/messages/0/role", json!("assistant")),
+            ("/messages/0/createdBy", json!("system")),
+            ("/runs/0/status", json!("running")),
+        ] {
+            let old = t.current.pointer_mut(path).unwrap().take();
+            *t.current.pointer_mut(path).unwrap() = v;
+            assert!(!valid(&t), "{path}");
+            *t.current.pointer_mut(path).unwrap() = old;
+        }
+        for field in ["startedAt", "activeAttemptId"] {
+            t.current["runs"][0][field] = json!("started");
+            assert!(!valid(&t));
+            t.current["runs"][0][field] = Value::Null;
+        }
+        t.current["messages"][0]["context"] = json!({"guest":{}});
+        assert!(!valid(&t));
     }
 }
