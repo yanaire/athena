@@ -72,6 +72,7 @@ struct KeyPair {
 struct Item<'a> {
     key: KeyPair,
     provider: String,
+    mark: Option<&'static str>,
     name: String,
     driver: &'a str,
     label: &'a str,
@@ -165,6 +166,7 @@ fn items<'a>(config: &'a Value, project: &str) -> Vec<Item<'a>> {
         } else {
             label.to_owned()
         };
+        let mark = display::driver_mark(config, p);
         let entry = &settings["providerInstances"][id];
         let profile = Id::new((
             s(p, "driver"),
@@ -213,6 +215,7 @@ fn items<'a>(config: &'a Value, project: &str) -> Vec<Item<'a>> {
                     profile,
                 },
                 provider: provider.clone(),
+                mark,
                 driver: s(p, "driver"),
                 label: if label.trim().is_empty() { id } else { label },
                 short: s(m, "shortName"),

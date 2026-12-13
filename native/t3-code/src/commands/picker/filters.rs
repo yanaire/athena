@@ -109,9 +109,16 @@ impl Picker {
         // Keep duplicate accounts explicit. Only abbreviate the provider
         // when its model is unique, retaining the qualified tooltip.
         let condensed = compact_title(config, active, &label);
-        let provider = provider(config, active.0)
-            .map(|p| s(p, "displayName"))
-            .filter(|name| !name.trim().is_empty());
+        let provider = provider(config, active.0).and_then(|p| {
+            let name = s(p, "displayName");
+            let mark = self.visit.as_ref().and_then(|visit| {
+                let mark = display::driver_mark(config, p)?;
+                (visit.environment == config["environment"]["environmentId"]
+                    && eligible(config, p, &visit.project))
+                .then_some(mark)
+            });
+            (!name.trim().is_empty() || mark.is_some()).then_some((name, mark))
+        });
         let button = ui
             .push_id(("model", self.epoch, active), |ui| {
                 if self.visit.is_none() {
@@ -196,14 +203,14 @@ impl Search {
             .id_salt("providers")
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(left, |ui| {
-                let mut tab = |ui: &mut Ui, scope: Scope, name: &str, disabled: bool| {
+                let mut tab = |ui: &mut Ui, scope: Scope, name: &str, mark, disabled: bool| {
                     let selected = self.scope == scope;
                     let response = ui
                         .push_id(&scope, |ui| {
                             if disabled {
                                 ui.disable();
                             }
-                            display::tab(ui, &scope, selected, name)
+                            display::tab(ui, &scope, selected, name, mark)
                                 .on_disabled_hover_text(transfer::blocked_reason())
                         })
                         .inner;
@@ -243,17 +250,29 @@ impl Search {
                         self.visible = false;
                     }
                 };
-                tab(ui, Scope::Favorites, tr("Favorites", "즐겨찾기"), false);
+                tab(
+                    ui,
+                    Scope::Favorites,
+                    tr("Favorites", "즐겨찾기"),
+                    None,
+                    false,
+                );
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(36., 1.), egui::Sense::hover());
                 ui.painter().rect_filled(rect, 0, border());
                 for disabled in [false, true] {
                     for entry in providers(entries)
                         .filter(|row| (row.barrier == Barrier::Provider) == disabled)
                     {
-                        tab(ui, Scope::provider(entry), &entry.provider, disabled);
+                        tab(
+                            ui,
+                            Scope::provider(entry),
+                            &entry.provider,
+                            entry.mark,
+                            disabled,
+                        );
                     }
                 }
-                tab(ui, Scope::All, tr("All", "전체"), false);
+                tab(ui, Scope::All, tr("All", "전체"), None, false);
             });
     }
 }

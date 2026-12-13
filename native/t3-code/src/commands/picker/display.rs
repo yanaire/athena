@@ -250,8 +250,40 @@ fn star(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
         .add(egui::Shape::line(points, Stroke::new(1.0_f32, color)));
 }
 
-// Badges use display names and simple shapes, not a provider's artwork.
-fn badge(ui: &Ui, center: Pos2, name: &str, radius: f32, color: Color32) {
+// These two drivers otherwise share a C. Only the exact eligible catalogue
+// row can supply their mark. Account names, instance ids and slugs cannot.
+pub(super) fn driver_mark(config: &Value, provider: &Value) -> Option<&'static str> {
+    let env = s(&config["environment"], "environmentId");
+    if env.trim().is_empty() || provider.get("environmentId").is_some_and(|id| id != env) {
+        return None;
+    }
+    match s(provider, "driver") {
+        "codex" => Some("Co"),
+        "claudeAgent" => Some("Cl"),
+        _ => None,
+    }
+}
+
+fn badge(ui: &Ui, center: Pos2, name: &str, mark: Option<&str>, radius: f32, color: Color32) {
+    // Text only. Widen the painted outline, never the control or its hit area.
+    let side = radius * 2.;
+    let width = if mark.is_some() { side + 4. } else { side };
+    ui.painter().rect_stroke(
+        Rect::from_center_size(center, vec2(width, side)),
+        4,
+        Stroke::new(1_f32, color),
+        StrokeKind::Inside,
+    );
+    if let Some(mark) = mark {
+        ui.painter().text(
+            center,
+            Align2::CENTER_CENTER,
+            mark,
+            FontId::monospace(radius + 3.),
+            color,
+        );
+        return;
+    }
     let letter = name
         .chars()
         .find(|c| c.is_alphanumeric())
@@ -259,12 +291,6 @@ fn badge(ui: &Ui, center: Pos2, name: &str, radius: f32, color: Color32) {
         .to_uppercase()
         .next()
         .unwrap_or('?');
-    ui.painter().rect_stroke(
-        Rect::from_center_size(center, vec2(radius * 2., radius * 2.)),
-        4,
-        Stroke::new(1_f32, color),
-        StrokeKind::Inside,
-    );
     ui.painter().text(
         center,
         Align2::CENTER_CENTER,
@@ -278,7 +304,7 @@ pub(super) fn trigger(
     ui: &mut Ui,
     full: &str,
     text: &str,
-    provider: Option<&str>,
+    provider: Option<(&str, Option<&str>)>,
     open: bool,
 ) -> Response {
     let width = ui
@@ -303,10 +329,17 @@ pub(super) fn trigger(
         focus(ui, rect);
     }
     let mut bounds = rect.shrink2(vec2(9., 0.));
-    if let Some(name) = provider
+    if let Some((name, mark)) = provider
         && rect.width() > 68.
     {
-        badge(ui, rect.left_center() + vec2(17., 0.), name, 7., muted());
+        badge(
+            ui,
+            rect.left_center() + vec2(17., 0.),
+            name,
+            mark,
+            7.,
+            muted(),
+        );
         bounds.min.x += 22.;
     }
     label(ui, bounds, text, 14., text_color());
@@ -316,7 +349,13 @@ pub(super) fn trigger(
     ))
 }
 
-pub(super) fn tab(ui: &mut Ui, scope: &Scope, selected: bool, name: &str) -> Response {
+pub(super) fn tab(
+    ui: &mut Ui,
+    scope: &Scope,
+    selected: bool,
+    name: &str,
+    mark: Option<&str>,
+) -> Response {
     let (r, response) = ui.allocate_exact_size(vec2(36., 36.), Sense::click());
     if response.hovered() {
         ui.painter().rect_filled(r, 6, hover_fill());
@@ -338,7 +377,7 @@ pub(super) fn tab(ui: &mut Ui, scope: &Scope, selected: bool, name: &str) -> Res
     };
     match scope {
         Scope::Favorites => star(ui, r.center(), 9., ink()),
-        Scope::Instance(_, _) => badge(ui, r.center(), name, 9., color),
+        Scope::Instance(_, _) => badge(ui, r.center(), name, mark, 9., color),
         Scope::All => {
             for x in [-4., 4.] {
                 for y in [-4., 4.] {
@@ -394,6 +433,7 @@ pub(super) fn model(
             ui,
             r.left_center() + vec2(16., 0.),
             &item.provider,
+            item.mark,
             7.,
             muted(),
         );

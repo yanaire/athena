@@ -295,3 +295,114 @@ fn a_click_off_the_card_dismisses_it_without_reopening_or_dispatching() {
     assert!(!d.commands.picker.open());
     assert!(d.sent.is_empty());
 }
+
+#[test]
+fn co_and_cl_are_driver_marks_not_accounts_or_selection_commands() {
+    use crate::locale::{Language, activate};
+    for lang in [Language::Korean, Language::English] {
+        activate(lang);
+        let mut d = Driver::docked();
+        let first = tr("Cloud", "클라우드");
+        let second = tr("Cloud lab", "클라우드 연구실");
+        d.config["providers"][0]["displayName"] = json!(first);
+        d.config["providers"].as_array_mut().unwrap().push(json!({
+            "instanceId":"claudeAgent", "driver":"claudeAgent", "displayName":second,
+            "enabled":true,"installed":true,"status":"ready",
+            "models":[{"name":"Claude sample","slug":"sample"}]
+        }));
+        let mark = |d: &Driver, text: &str, at: Pos2| {
+            assert!(
+                d.drawn
+                    .iter()
+                    .any(|(v, p)| v == text && p.distance(at) < 1.),
+                "expected {text} at {at:?}: {:?}",
+                d.drawn
+            );
+        };
+        let config = d.config.clone();
+        d.render();
+        mark(&d, "Co", d.tab_pos(first));
+        mark(&d, "Cl", d.tab_pos(second));
+        mark(&d, "Co", pos2(411., 270.));
+        mark(&d, "Co", pos2(819., 611.));
+        d.browse(second);
+        d.render();
+        mark(&d, "Cl", pos2(411., 270.));
+        mark(&d, "Co", pos2(819., 611.));
+        d.reported.clear();
+        d.press(Key::ArrowLeft);
+        assert!(
+            d.reported
+                .iter()
+                .any(|info| info.label.as_deref() == Some(second) && info.selected == Some(true))
+        );
+        d.press(Key::ArrowRight);
+        d.press(Key::Escape);
+        assert!(d.sent.is_empty());
+        assert_eq!(d.config, config);
+    }
+}
+
+#[test]
+fn mark_disambiguation_keeps_duplicate_account_names_and_fails_closed() {
+    let mut d = Driver::new(true);
+    for account in ["expected", "other"] {
+        let title = format!("[{account}] Same provider");
+        let at = d.tab_pos(&title);
+        assert!(
+            d.drawn
+                .iter()
+                .any(|(v, p)| v == "Co" && p.distance(at) < 1.)
+        );
+        d.browse(&title);
+        assert_eq!(d.matches(), [account]);
+        d.reported.clear();
+        d.press(Key::ArrowLeft);
+        assert!(
+            d.reported
+                .iter()
+                .any(|info| info.label.as_deref() == Some(&title) && info.selected == Some(true))
+        );
+        d.press(Key::ArrowRight);
+    }
+    assert!(d.sent.is_empty());
+    let config = json!({"environment":{"environmentId":"local"}});
+    for row in [
+        json!({"displayName":"Codex","instanceId":"codex"}),
+        json!({"displayName":"Claude","driver":"custom"}),
+        json!({"driver":" codex"}),
+        json!({"driver":"claudeAgent","environmentId":"other"}),
+        json!({"driver":"codex","environmentId":null}),
+    ] {
+        assert_eq!(display::driver_mark(&config, &row), None);
+    }
+}
+
+#[test]
+fn an_unlabelled_active_instance_needs_a_live_exact_catalogue_row() {
+    let mut d = Driver::docked();
+    d.press(Key::Escape);
+    let marked = |d: &Driver| d.drawn.iter().any(|(v, _)| v == "Co");
+    d.config["providers"][0]["displayName"] = Value::Null;
+    d.render();
+    assert!(marked(&d));
+    let original = d.config.clone();
+    for (field, value) in [
+        ("enabled", json!(false)),
+        ("status", json!("offline")),
+        ("driver", Value::Null),
+        ("environmentId", json!("different")),
+    ] {
+        d.config = original.clone();
+        d.config["providers"][0][field] = value;
+        d.render();
+        assert!(!marked(&d), "{field}");
+    }
+    d.config = original.clone();
+    d.config["providers"]
+        .as_array_mut()
+        .unwrap()
+        .push(original["providers"][0].clone());
+    d.render();
+    assert!(!marked(&d) && d.sent.is_empty());
+}

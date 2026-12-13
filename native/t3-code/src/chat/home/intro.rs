@@ -9,7 +9,7 @@ use crate::{
     locale::{is_ko, tr},
     theme::{heading::font, ink, muted},
 };
-use egui::{Align, Layout, Rect, RichText, Ui, UiBuilder, vec2};
+use egui::{Align, Layout, Rect, Ui, UiBuilder, vec2};
 use serde_json::Value;
 
 fn fresh(row: &Value) -> bool {
@@ -158,69 +158,9 @@ pub(in crate::chat) fn hero(ui: &mut Ui, project: &Value) {
     }
 }
 
+mod context;
 pub(in crate::chat) fn controls(app: &mut App, ui: &mut Ui, composer: Rect) {
-    let rail = Rect::from_min_size(
-        composer.left_bottom() + vec2(11., 5.),
-        vec2(composer.width() - 22., 32.),
-    );
-    let mut line = ui.new_child(
-        UiBuilder::new()
-            .id_salt(("new-thread-context", app.generation))
-            .max_rect(rail)
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    line.set_clip_rect(rail.intersect(ui.clip_rect()));
-    if app.voice.busy()
-        || app.jobs.busy(Job::Attachment)
-        || app.jobs.busy(Job::Create)
-        || app.jobs.busy(Job::Mutate)
-    {
-        line.disable();
-    }
-    line.spacing_mut().button_padding = vec2(4., 2.);
-    line.spacing_mut().item_spacing.x = 6.;
-    let view = |label: &str| RichText::new(label).size(12.).color(muted());
-    if line
-        .add(egui::Button::new(view(tr("Current checkout", "현재 작업 폴더"))).frame(false))
-        .on_hover_text(tr(
-            "Choose workspace and branch",
-            "작업 폴더 및 브랜치 선택",
-        ))
-        .clicked()
-    {
-        app.show_branches();
-    }
-    // Git may settle between hover and mouse down. Keep the actual editor
-    // stationary, and surface the live diff from this same context strip.
-    if super::super::composer_layout::changes_clicked(&mut line, &app.git) {
-        app.toggle_panel(crate::panels::Panel::Diff);
-    }
-    line.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        let label = super::super::mode_label(&app.runtime);
-        ui.menu_button(view(label), |ui| {
-            ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                app.permission_control(ui);
-            });
-        });
-        let branch = s(&app.git, "refName");
-        let ref_label = if branch.is_empty() {
-            tr("Select ref", "브랜치 선택")
-        } else {
-            branch
-        };
-        let w = ui.available_width().clamp(0., 136.);
-        if w > 58.
-            && ui
-                .add_sized(
-                    [w.min(94.), 24.],
-                    egui::Button::new(view(ref_label)).frame(false).truncate(),
-                )
-                .on_hover_text(ref_label)
-                .clicked()
-        {
-            app.show_branches();
-        }
-    });
+    context::draw(app, ui, composer);
 }
 
 #[cfg(test)]
