@@ -21,6 +21,81 @@ export default workflow("review", {
 }));
 "#;
 
+// Confirmation is local to the exact editor and visit, not a reusable
+// permission to delete whatever is in the input on the next frame.
+#[derive(PartialEq)]
+struct DeleteVisit {
+    generation: u64,
+    environment: String,
+    project: String,
+    root: String,
+    thread: String,
+    cwd: String,
+    archived: bool,
+    clock: (i64, u64),
+}
+
+#[derive(PartialEq)]
+enum Target {
+    Definition,
+    Store,
+}
+
+struct Deletion {
+    visit: DeleteVisit,
+    target: Target,
+    name: String,
+    input: String,
+}
+
+fn delete_controls(
+    ui: &mut Ui,
+    pending: &mut Option<Deletion>,
+    visit: DeleteVisit,
+    target: Target,
+    name: Option<&str>,
+    input: &str,
+    available: bool,
+) -> Option<String> {
+    let Some(name) = name else {
+        *pending = None;
+        return None;
+    };
+    let clicked = ui
+        .add_enabled(available, egui::Button::new(tr("Delete", "삭제")))
+        .clicked();
+    if !available {
+        *pending = None;
+        return None;
+    }
+    if pending.as_ref().is_some_and(|p| {
+        p.visit != visit || p.target != target || p.name != name || p.input != input
+    }) {
+        *pending = None;
+    }
+    if clicked {
+        *pending = Some(Deletion {
+            visit,
+            target,
+            name: name.into(),
+            input: input.into(),
+        });
+        return None;
+    }
+    pending.as_ref()?;
+    let label = match target {
+        Target::Definition => tr("Delete permanently", "영구 삭제 확인"),
+        Target::Store => tr("Confirm key deletion", "키 삭제 확인"),
+    };
+    if ui.button(label).clicked() {
+        return pending.take().map(|p| p.name);
+    }
+    if ui.button(tr("Cancel", "취소")).clicked() {
+        *pending = None;
+    }
+    None
+}
+
 #[derive(Default)]
 pub struct Flows {
     section: usize,
@@ -32,11 +107,10 @@ pub struct Flows {
     store: Value,
     store_key: String,
     store_value: String,
-    removing_key: bool,
+    deletion: Option<Deletion>,
     editing: bool,
     name: String,
     source: String,
-    removed: bool,
     choice: String,
     question: String,
     reason: String,
@@ -100,6 +174,19 @@ fn edit_json(ui: &mut Ui, text: &mut String, lines: usize) -> Option<Value> {
 }
 
 impl App {
+    fn delete_visit(&self) -> DeleteVisit {
+        DeleteVisit {
+            generation: self.generation,
+            environment: s(&self.config["environment"], "environmentId").into(),
+            project: self.project.clone(),
+            root: s(self.project_row(), "workspaceRoot").into(),
+            thread: self.thread.clone(),
+            cwd: self.cwd(),
+            archived: self.archived,
+            clock: self.jobs.provider_clock(),
+        }
+    }
+
     pub fn refresh_flows(&mut self, all: bool) {
         self.settings.flows.refreshed = Some(Instant::now());
         if !self.jobs.busy(Job::Flows) {
@@ -111,6 +198,7 @@ impl App {
             self.load(Job::FlowDetail, "workflows.get", json!({"runId":key}));
         }
         if all {
+            self.settings.flows.deletion = None;
             self.load(Job::Definitions, "workflows.getDefinition", json!({}));
             self.load(Job::FlowHooks, "workflows.hooks", json!({}));
             self.load(Job::FlowStore, "workflows.storeList", json!({}));
@@ -123,6 +211,9 @@ impl App {
             Job::Flows => {
                 let changed = f.list["definition"]["revision"] != data["definition"]["revision"];
                 f.list = data;
+                if changed && f.section == 3 {
+                    f.deletion = None;
+                }
                 if changed && !self.jobs.busy(Job::Definitions) {
                     self.load(Job::Definitions, "workflows.getDefinition", json!({}));
                 }
@@ -144,9 +235,14 @@ impl App {
                 }
                 self.refresh_flows(true);
             }
-            Job::Definitions => f.definitions = data,
+            Job::Definitions => {
+                if f.section == 3 {
+                    f.deletion = None;
+                }
+                f.definitions = data;
+            }
             Job::DefinitionAction => {
-                f.removed = false;
+                f.deletion = None;
                 if rows(&data, "problems").is_empty() {
                     f.result = Some(("Changes applied.", "변경 사항을 적용했습니다."));
                     f.editing = false;
@@ -161,7 +257,7 @@ impl App {
             Job::FlowHooks => f.hooks = data,
             Job::FlowStore => {
                 f.store = data;
-                f.removing_key = false;
+                f.deletion = None;
             }
             _ => {}
         }
@@ -196,6 +292,7 @@ impl App {
                 &mut enabled,
                 tr("Enable workflows", "워크플로 실행 허용"),
             ) {
+                self.settings.flows.deletion = None;
                 self.load(
                     Job::Settings,
                     "server.updateSettings",
@@ -236,6 +333,7 @@ impl App {
             .enumerate()
             {
                 if ui.selectable_label(f.section == i, title).clicked() {
+                    f.deletion = None;
                     f.section = i;
                     f.selected = None;
                     f.result = None;
@@ -342,6 +440,7 @@ impl App {
     }
 
     fn flow_definitions(&mut self, ui: &mut Ui) {
+        let visit = self.delete_visit();
         let f = &mut self.settings.flows;
         caption(ui, s(&f.definitions, "directory"));
         if let Some((en, ko)) = f.result {
@@ -361,7 +460,7 @@ impl App {
                     f.name.clear();
                     f.source.clear();
                     f.editing = true;
-                    f.removed = false;
+                    f.deletion = None;
                     f.result = None;
                 }
                 if f.definitions["single"] != true
@@ -372,7 +471,7 @@ impl App {
                     f.name = "review.ts".into();
                     f.source = EXAMPLE.into();
                     f.editing = true;
-                    f.removed = false;
+                    f.deletion = None;
                     f.result = None;
                 }
             });
@@ -384,7 +483,7 @@ impl App {
                                 f.name = s(file, "name").into();
                                 f.source = s(file, "source").into();
                                 f.editing = true;
-                                f.removed = false;
+                                f.deletion = None;
                                 f.result = None;
                             }
                             for name in rows(file, "workflows") {
@@ -397,7 +496,9 @@ impl App {
             return;
         }
         let mut action = None;
+        let mut delete = None;
         let busy = self.jobs.busy(Job::DefinitionAction);
+        let loading = self.jobs.busy(Job::Definitions);
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut f.name)
@@ -419,24 +520,21 @@ impl App {
             if ui.button(tr("Back to the list", "목록으로")).clicked() {
                 f.editing = false;
             }
-            if rows(&f.definitions, "files")
-                .iter()
-                .any(|v| v["name"] == f.name)
-                && ui.button(tr("Delete", "삭제")).clicked()
-            {
-                f.removed = true;
-            }
-            if f.removed {
-                if ui
-                    .button(tr("Delete permanently", "영구 삭제 확인"))
-                    .clicked()
-                {
-                    action = Some(("workflows.deleteDefinition", json!({"name":f.name})));
-                }
-                if ui.button(tr("Cancel", "취소")).clicked() {
-                    f.removed = false;
-                }
-            }
+            let exists = f.editing
+                && rows(&f.definitions, "files")
+                    .iter()
+                    .filter(|file| file["name"] == f.name)
+                    .count()
+                    == 1;
+            delete = delete_controls(
+                ui,
+                &mut f.deletion,
+                visit,
+                Target::Definition,
+                exists.then_some(&f.name),
+                &f.source,
+                !busy && !loading && action.is_none(),
+            );
         });
         caption(
             ui,
@@ -445,18 +543,28 @@ impl App {
                 "정의에 포함된 트리거는 저장 후 활성화됩니다. 신뢰하는 코드만 사용하세요.",
             ),
         );
-        ui.add(
-            egui::TextEdit::multiline(&mut f.source)
-                .code_editor()
-                .desired_width(f32::INFINITY)
-                .desired_rows(17),
-        );
+        // The source editor receives events after the toolbar in this frame.
+        if ui
+            .add(
+                egui::TextEdit::multiline(&mut f.source)
+                    .code_editor()
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(17),
+            )
+            .changed()
+        {
+            f.deletion = None;
+        } else if let Some(name) = delete {
+            action = Some(("workflows.deleteDefinition", json!({"name":name})));
+        }
         if let Some((method, input)) = action {
             self.load(Job::DefinitionAction, method, input);
         }
     }
 
     fn flow_store(&mut self, ui: &mut Ui) {
+        let visit = self.delete_visit();
+        let busy = self.jobs.busy(Job::FlowStore);
         let f = &mut self.settings.flows;
         heading(ui, tr("Shared values", "공유 값"));
         if let Some(values) = f.store.as_object() {
@@ -465,7 +573,7 @@ impl App {
                     if ui.selectable_label(f.store_key == *key, key).clicked() {
                         f.store_key = key.clone();
                         f.store_value = serde_json::to_string_pretty(v).unwrap_or_default();
-                        f.removing_key = false;
+                        f.deletion = None;
                     }
                 }
             });
@@ -486,19 +594,17 @@ impl App {
                     json!({"key":f.store_key,"value":value}),
                 ));
             }
-            if f.store.get(&f.store_key).is_some() && ui.button(tr("Delete", "삭제")).clicked() {
-                f.removing_key = true;
-            }
-            if f.removing_key {
-                if ui
-                    .button(tr("Confirm key deletion", "키 삭제 확인"))
-                    .clicked()
-                {
-                    action = Some(("workflows.storeDelete", json!({"key":f.store_key})));
-                }
-                if ui.button(tr("Cancel", "취소")).clicked() {
-                    f.removing_key = false;
-                }
+            let exists = f.store.get(&f.store_key).is_some();
+            if let Some(key) = delete_controls(
+                ui,
+                &mut f.deletion,
+                visit,
+                Target::Store,
+                exists.then_some(&f.store_key),
+                &f.store_value,
+                !busy && action.is_none(),
+            ) {
+                action = Some(("workflows.storeDelete", json!({"key":key})));
             }
         });
         if let Some((method, input)) = action {
@@ -798,3 +904,6 @@ impl App {
         f.editing = true;
     }
 }
+
+#[cfg(test)]
+mod delete_tests;

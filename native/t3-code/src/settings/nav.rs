@@ -10,6 +10,9 @@ use egui::{
     WidgetType, Window, vec2,
 };
 
+mod filter;
+pub(super) use filter::clear as clear_search;
+
 const LABELS: [(&str, &str); 13] = [
     ("General", "일반"),
     ("Project", "프로젝트"),
@@ -74,6 +77,7 @@ pub(super) fn show(
                     .fill(theme::canvas()),
             );
     } else {
+        clear_search(ctx);
         window = window.anchor(Align2::CENTER_CENTER, Vec2::ZERO);
     }
     let mut close_clicked = false;
@@ -82,6 +86,9 @@ pub(super) fn show(
             ui.set_width(inner.x);
             ui.set_height(inner.y);
             let mut rect = Rect::from_min_size(ui.next_widget_position(), inner);
+            // A previous, smaller window can clip the last row for a single frame.
+            // This top-level window has exact new bounds; never draw outside them.
+            ui.set_clip_rect(rect.intersect(ctx.content_rect()));
             let mut rail = rect;
             rail.max.x = rail.left() + RAIL;
             let next = sidebar(ui, rail, active);
@@ -109,6 +116,9 @@ pub(super) fn show(
             body.max.y = body.top() + height;
             (body, height, next)
         };
+        if next.is_some() {
+            clear_search(ctx);
+        }
         // Anchor editor/undo state to a page, independent of the responsive chrome.
         ui.scope_builder(
             UiBuilder::new()
@@ -182,86 +192,99 @@ fn sidebar(ui: &mut Ui, area: Rect, active: usize) -> Option<usize> {
     );
     ui.shrink_clip_rect(area);
     ui.spacing_mut().item_spacing.y = 4.;
+    let filter = filter::show(&mut ui, active);
+    ui.add_space(4.);
     let mut next = None;
-    egui::ScrollArea::vertical()
+    let mut categories = egui::ScrollArea::vertical()
         .id_salt("categories")
-        .auto_shrink([false, false])
-        .show(&mut ui, |ui| {
-            for (group, tabs) in [
-                ("", &[0, 4, 3, 12][..]),
-                (tr("Agents", "에이전트"), &[2, 9, 11, 7, 8]),
-                (tr("Code", "코드"), &[1]),
-                ("", &[10, 6, 5]),
-            ] {
-                if tabs[0] != 0 {
-                    ui.add_space(12.);
-                }
-                if !group.is_empty() {
-                    let (_, row) = ui.allocate_space(vec2(ui.available_width(), 16.));
-                    let p = ui.painter();
-                    p.text(
-                        row.left_center() + vec2(8., 0.),
-                        Align2::LEFT_CENTER,
-                        group,
-                        font(p, 12., true),
-                        theme::muted(),
-                    );
-                }
-                for &tab in tabs {
-                    let (_, row) = ui.allocate_space(vec2(ui.available_width(), 32.));
-                    let r = ui.interact(row, ui.id().with(("tab", tab)), Sense::click());
-                    let selected = tab == active;
-                    let text = label(tab);
-                    r.widget_info(|| {
-                        WidgetInfo::selected(
-                            WidgetType::SelectableLabel,
-                            ui.is_enabled(),
-                            selected,
-                            text,
-                        )
-                    });
-                    if r.gained_focus() {
-                        r.scroll_to_me(None);
-                    }
-                    if clicked(&r) {
-                        next = Some(tab);
-                    }
-                    let p = ui.painter();
-                    if selected || r.hovered() {
-                        p.rect_filled(
-                            row,
-                            6,
-                            if selected {
-                                theme::surface()
-                            } else {
-                                theme::hover_fill()
-                            },
-                        );
-                    }
-                    if r.has_focus() {
-                        p.rect_stroke(
-                            row,
-                            6,
-                            Stroke::new(1_f32, theme::accent()),
-                            StrokeKind::Inside,
-                        );
-                    }
-                    let color = if selected || r.hovered() {
-                        theme::ink()
-                    } else {
-                        theme::muted()
-                    };
-                    glyph(ui, row.left_center() + vec2(18., 0.), tab, color);
-                    p.text(
-                        row.left_center() + vec2(34., 0.),
-                        Align2::LEFT_CENTER,
-                        text,
-                        font(p, 14., true),
-                        color,
-                    );
-                }
+        .auto_shrink([false, false]);
+    if filter.changed {
+        categories = categories.vertical_scroll_offset(0.);
+    }
+    categories.show(&mut ui, |ui| {
+        let mut found = false;
+        for (group, tabs) in [
+            ("", &[0, 4, 3, 12][..]),
+            (tr("Agents", "에이전트"), &[2, 9, 11, 7, 8]),
+            (tr("Code", "코드"), &[1]),
+            ("", &[10, 6, 5]),
+        ] {
+            if !tabs.iter().any(|&tab| filter.matches(tab)) {
+                continue;
             }
-        });
+            if found {
+                ui.add_space(if area.height() < 600. { 4. } else { 12. });
+            }
+            found = true;
+            if !group.is_empty() {
+                let (_, row) = ui.allocate_space(vec2(ui.available_width(), 16.));
+                let p = ui.painter();
+                p.text(
+                    row.left_center() + vec2(8., 0.),
+                    Align2::LEFT_CENTER,
+                    group,
+                    font(p, 12., true),
+                    theme::muted(),
+                );
+            }
+            for &tab in tabs.iter().filter(|&&tab| filter.matches(tab)) {
+                let (_, row) = ui.allocate_space(vec2(ui.available_width(), 32.));
+                let r = ui.interact(row, ui.id().with(("tab", tab)), Sense::click());
+                let selected = tab == active;
+                let text = label(tab);
+                r.widget_info(|| {
+                    WidgetInfo::selected(
+                        WidgetType::SelectableLabel,
+                        ui.is_enabled(),
+                        selected,
+                        text,
+                    )
+                });
+                if r.gained_focus() {
+                    r.scroll_to_me(None);
+                }
+                if !filter.blocked && clicked(&r) {
+                    next = Some(tab);
+                }
+                let p = ui.painter();
+                if selected || r.hovered() {
+                    p.rect_filled(
+                        row,
+                        6,
+                        if selected {
+                            theme::surface()
+                        } else {
+                            theme::hover_fill()
+                        },
+                    );
+                }
+                if r.has_focus() {
+                    p.rect_stroke(
+                        row,
+                        6,
+                        Stroke::new(1_f32, theme::accent()),
+                        StrokeKind::Inside,
+                    );
+                }
+                let color = if selected || r.hovered() {
+                    theme::ink()
+                } else {
+                    theme::muted()
+                };
+                glyph(ui, row.left_center() + vec2(18., 0.), tab, color);
+                p.text(
+                    row.left_center() + vec2(34., 0.),
+                    Align2::LEFT_CENTER,
+                    text,
+                    font(p, 14., true),
+                    color,
+                );
+            }
+        }
+        if !found {
+            theme::caption(ui, tr("No matching sections", "일치하는 항목이 없습니다"));
+        }
+    });
     next
 }
 

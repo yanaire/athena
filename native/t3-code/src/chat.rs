@@ -62,6 +62,22 @@ fn card() -> Frame {
 
 #[cfg(test)]
 mod pending_tests;
+#[cfg(test)]
+mod settings_input_tests;
+
+// Settings is a non-modal Window drawn after the chat. Give only the
+// underlying composer a disabled widget namespace, so a previously open
+// overflow popup cannot run callbacks on an independent foreground layer.
+// Keep the editor's explicit id (selection and undo) and defer its focus.
+fn settings_cover(ui: &Ui, editor: egui::Id, focus: &mut bool) -> egui::UiBuilder {
+    ui.memory_mut(|memory| {
+        *focus |= memory.has_focus(editor);
+        memory.surrender_focus(editor);
+    });
+    egui::UiBuilder::new()
+        .id_salt("composer-behind-settings")
+        .disabled()
+}
 
 // A refreshed projection arrives before keyboard shortcuts, while egui can
 // still report focus on the previous frame's composer. A pending request owns
@@ -486,7 +502,8 @@ impl App {
     }
 
     pub(crate) fn can_send_draft(&self) -> bool {
-        (!self.draft.text.trim().is_empty() || !self.draft.attachments.is_empty())
+        !self.settings.visible
+            && (!self.draft.text.trim().is_empty() || !self.draft.attachments.is_empty())
             && self.sending.is_none()
             && !self.jobs.busy(Job::Mutate)
             && !self.jobs.busy(Job::Attachment)
@@ -575,6 +592,15 @@ impl App {
 
     fn composer(&mut self, ui: &mut Ui) {
         let input_id = composer_id(&self.thread);
+        if self.settings.visible {
+            let cover = settings_cover(ui, input_id, &mut self.focus);
+            ui.scope_builder(cover, |ui| self.composer_body(ui, input_id));
+        } else {
+            self.composer_body(ui, input_id);
+        }
+    }
+
+    fn composer_body(&mut self, ui: &mut Ui, input_id: egui::Id) {
         let running = rows(&self.detail, "runs")
             .iter()
             .any(|r| r["completedAt"].is_null());
@@ -618,23 +644,28 @@ impl App {
                     );
                 }
             }
-            self.commands
-                .paths
-                .before(ui.ctx(), input_id, &self.draft.text);
-            self.model_command_input(ui.ctx(), input_id);
-            self.composer_completion(ui, input_id, running);
-            let shortcut = take_send(
-                ui.ctx(),
-                input_id,
-                self.settings.prefs.send_shortcut,
-                &self.draft.text,
-            );
+            // The completion handlers also consider *last* frame's focus.
+            // Do not consume any keys belonging to the settings editor.
+            let shortcut = !self.settings.visible && {
+                self.commands
+                    .paths
+                    .before(ui.ctx(), input_id, &self.draft.text);
+                self.model_command_input(ui.ctx(), input_id);
+                self.composer_completion(ui, input_id, running);
+                take_send(
+                    ui.ctx(),
+                    input_id,
+                    self.settings.prefs.send_shortcut,
+                    &self.draft.text,
+                )
+            };
             let mut output = egui::ScrollArea::vertical()
                 .max_height(137.)
                 .id_salt("draft")
                 .show(ui, |ui| {
                     egui::TextEdit::multiline(&mut self.draft.text)
                         .id(input_id)
+                        .interactive(!self.settings.visible)
                         .desired_rows(2)
                         .min_size(vec2(0., 54.))
                         .margin(Margin::symmetric(8, 3))
@@ -663,7 +694,7 @@ impl App {
             self.model_command_menu(&output);
             self.path_command_menu(&output);
             let response = output.response;
-            if self.focus {
+            if self.focus && !self.settings.visible {
                 response.request_focus();
                 self.focus = false;
             }
@@ -685,7 +716,7 @@ impl App {
     }
 
     pub fn send_message(&mut self, running: bool) {
-        if self.awaiting_composer_reply() || self.permission_pending() {
+        if self.settings.visible || self.awaiting_composer_reply() || self.permission_pending() {
             return;
         }
         if matches!(

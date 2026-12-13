@@ -222,3 +222,164 @@ fn switching_into_a_wide_form_and_back_preserves_the_real_page_selection() {
         assert_eq!(d.requests, vec![tab, 0]);
     }
 }
+
+fn section_names(out: &FullOutput) -> Vec<String> {
+    out.shapes
+        .iter()
+        .filter_map(|s| {
+            let Shape::Text(t) = &s.shape else {
+                return None;
+            };
+            let name = t.galley.text();
+            (t.pos.x < 245. && t.pos.y > 85. && (0..LABELS.len()).any(|tab| label(tab) == name))
+                .then(|| name.to_owned())
+        })
+        .collect()
+}
+
+impl Demo {
+    fn focus_search(&mut self) {
+        let search = text(&self.draw(vec![]), tr("Search sections", "항목 검색")).center();
+        self.pointer(search, true);
+        self.pointer(search, false);
+    }
+}
+
+#[test]
+fn filter_only_uses_visible_section_titles_in_either_language() {
+    for (language, query, tab) in [
+        (Language::English, "  모양 ", 4),
+        (Language::Korean, "KeYboArD", 3),
+        (Language::English, "예약 작업", 7),
+        (Language::Korean, "  PROVIDERS ", 2),
+    ] {
+        let mut d = Demo::new(vec2(1024., 656.), language, false);
+        let page = d.page;
+        d.focus_search();
+        let output = d.draw(vec![Event::Text(query.into())]);
+        assert_eq!(section_names(&output), vec![label(tab)]);
+        d.key(Key::Enter);
+        assert!(d.requests.is_empty());
+        assert_eq!(page, d.page);
+        let pos = text(&d.draw(vec![]), label(tab)).center();
+        d.pointer(pos, true);
+        d.pointer(pos, false);
+        assert_eq!(d.requests, vec![tab]);
+        d.view = vec2(1440., 900.);
+        let out = d.draw(vec![]);
+        text(&out, tr("Search sections", "항목 검색"));
+    }
+}
+
+#[test]
+fn search_ime_confirmation_and_presses_during_composition_cannot_open_a_page() {
+    use egui::ImeEvent;
+    let mut d = Demo::new(vec2(1024., 656.), Language::Korean, false);
+    d.focus_search();
+    d.draw(vec![
+        Event::Ime(ImeEvent::Enabled),
+        Event::Ime(ImeEvent::Preedit("도".into())),
+    ]);
+    let out = d.draw(vec![]);
+    let tool = text(&out, "도구").center();
+    d.pointer(tool, true);
+    d.pointer(tool, false);
+    assert!(d.requests.is_empty());
+    let mut d = Demo::new(vec2(1024., 656.), Language::Korean, false);
+    d.focus_search();
+    d.draw(vec![
+        Event::Ime(ImeEvent::Enabled),
+        Event::Ime(ImeEvent::Preedit("도".into())),
+    ]);
+    d.draw(vec![
+        Event::Ime(ImeEvent::Commit("도구".into())),
+        Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    assert!(d.requests.is_empty());
+    assert_eq!(section_names(&d.draw(vec![])), vec!["도구"]);
+}
+
+#[test]
+fn no_matches_or_escape_or_narrow_resize_never_navigate_or_restore_a_previous_filter() {
+    let mut d = Demo::new(vec2(1024., 656.), Language::English, true);
+    d.focus_search();
+    let out = d.draw(vec![Event::Paste("Test page".into())]);
+    assert!(section_names(&out).is_empty());
+    text(&out, "No matching sections");
+    d.key(Key::Escape);
+    let out = d.draw(vec![]);
+    text(&out, "Search sections");
+    assert_eq!(section_names(&out).len(), LABELS.len());
+    d.draw(vec![Event::Text("Voice".into())]);
+    d.view = vec2(840., 560.);
+    d.draw(vec![]);
+    d.view = vec2(1024., 656.);
+    let out = d.draw(vec![]);
+    text(&out, "Search sections");
+    assert_eq!(section_names(&out).len(), LABELS.len());
+    assert!(d.requests.is_empty());
+}
+
+#[test]
+fn pressing_clear_or_changing_the_filter_during_a_press_never_chooses_a_section() {
+    let mut d = Demo::new(vec2(1024., 656.), Language::English, false);
+    d.focus_search();
+    let out = d.draw(vec![Event::Text("voice".into())]);
+    let clear = egui::pos2(259., 65.);
+    d.pointer(clear, true);
+    let cleared = d.pointer(clear, false);
+    assert!(
+        cleared
+            .platform_output
+            .events
+            .iter()
+            .any(|e| e.widget_info().label.as_deref() == Some("Clear search"))
+    );
+    assert_eq!(section_names(&d.draw(vec![])).len(), LABELS.len());
+    assert!(d.requests.is_empty());
+    let row = text(&out, "Voice").center();
+    let press = Event::PointerButton {
+        pos: row,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    };
+    d.draw(vec![
+        Event::Text("voice".into()),
+        Event::PointerMoved(row),
+        press,
+    ]);
+    d.pointer(row, false);
+    assert!(d.requests.is_empty());
+}
+
+#[test]
+fn search_result_only_opens_after_keyboard_focus_leaves_the_field() {
+    let mut d = Demo::new(vec2(1024., 656.), Language::English, false);
+    d.focus_search();
+    d.draw(vec![Event::Text("단축키".into())]);
+    d.key(Key::Enter);
+    assert!(d.requests.is_empty());
+    let mut focused = false;
+    for _ in 0..4 {
+        if d.key(Key::Tab)
+            .platform_output
+            .events
+            .iter()
+            .any(|e| e.widget_info().label.as_deref() == Some("Keyboard shortcuts"))
+        {
+            focused = true;
+            break;
+        }
+    }
+    assert!(focused);
+    assert!(d.requests.is_empty());
+    d.key(Key::Enter);
+    assert_eq!(d.requests, vec![3]);
+}

@@ -318,6 +318,7 @@ impl App {
 
     pub fn settings_window(&mut self, ctx: &Context) {
         if !self.settings.visible {
+            nav::clear_search(ctx);
             if self.settings.workspace.is_object() {
                 self.settings.park_project();
             }
@@ -371,6 +372,7 @@ impl App {
                 });
         });
         if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            nav::clear_search(ctx);
             self.settings.codex_check.clear();
             self.settings.visible = false;
             self.leave_device_settings();
