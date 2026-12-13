@@ -93,6 +93,39 @@ XCUITest 호출자가 실제 터치를 주입해야 한다. 앱이 스스로 탭
    콘솔은 `xcrun simctl spawn "$SIM" log show --last 3m --style compact --predicate 'process == "T3SimFixture" AND eventMessage CONTAINS "T3Sim draw"'`로 확인할 수 있다.
    마친 뒤 새로 만든 시험용 UUID만 종료한다: `xcrun simctl shutdown "$SIM"`.
 
+## 독립 실행기에서 두 번 탭하기
+
+위의 수동 확인과 독립적으로 검증한다. Apple Silicon Mac과 Xcode 16.3 이상,
+캐시한 Rust iOS Simulator 빌드 의존성이 필요하다. 먼저 이 시험 전용으로 만든
+iPhone 16을 기본 배율·세로 화면으로 부팅한다. 이름은 `T3RustFixture-숫자` 또는
+`T3Navigation-숫자`여야 한다. `$SIM`은 해당 기기 UUID, `$OUT`은 비어 있는 임시 상위
+폴더의 절대 경로다. 같은 실행 기록을 재사용하지 않도록 하위 폴더를 미리 만들지 않는다.
+
+~~~sh
+./ios/test-navigation "$SIM" "$OUT/navigation"
+~~~
+
+실행기는 이 목적지에서만 코드 서명 없이
+[build-for-testing과 test-without-building](https://developer.apple.com/library/archive/technotes/tn2339/_index.html)을
+수행한다. 시뮬레이터 생성·정리와 캐시 준비는 호출자의 몫이다. 앱은 한 번만 실행한다.
+앱 안에 시험 동작을 심지 않고, 별도 XCUITest 타깃이 전체 창의
+[좌표](https://developer.apple.com/documentation/xcuiautomation/xcuielement/coordinate%28withnormalizedoffset%3A%29)를
+기준으로 목록 첫 행과 대화 왼쪽 위의 뒤로 가기를 각각 탭한다. 앱 쪽의
+`T3_SIM_UI_PROBE`는 테스트 빌드에서만 현재 그림과 UIKit 입력 관측값을 제공하며,
+화면을 바꾸거나 이벤트를 생성하지 않는다. 수동 빌드에는 관측값이 없다.
+
+- 393×852pt, 3배율, 같은 프로세스·창에서 첫 홈 → 대화 → 복귀 홈이 그려져야 한다.
+  누를 때는 이전 화면이어야 하고, 손을 뗀 뒤에만 다음 화면을 인정한다.
+- 각 단계에서 OS 화면의 1179×2556 이미지 두 장이 연속으로 기준을 충족해야 한다.
+  안전 영역 기준의 글자·아이콘 분포, 화살표 방향과 잔상을 검사한다.
+  `ScreenMask.h`는 고정 예시용 텍스트 배치 검사다. OCR이나 원본 앱과의 픽셀 비교는 아니다.
+- [테스트 첨부물](https://developer.apple.com/documentation/xctest/adding-attachments-to-tests-activities-and-issues)의
+  PNG 바이트와 관측 기록을 SHA-256으로 짝지어 판정한다. 하나의 테스트가 통과하고
+  세 단계가 모두 확인된 경우에만 `01-home.png`, `02-thread.png`, `03-return.png`,
+  `navigation.json`을 내보낸다. 빌드 해시와 SDK·기기 종류는 같은 폴더에 둔다.
+  실패 시 상세 로그와 결과 묶음은 출력한 별도 작업 폴더에서만 확인한다.
+  앞서 수동으로 얻은 시작 프레임이나 Linux 합성 렌더를 섞지 않는다.
+
 ## 남아 있는 경계
 
 OS 접근성 트리와 실제 키보드·한글 입력, 데이터 연결·권한·동기화, 백그라운드 수명,

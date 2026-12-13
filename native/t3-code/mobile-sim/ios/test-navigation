@@ -1,0 +1,69 @@
+#!/bin/bash
+# Only a newly created, booted iPhone 16 Simulator owned by the calling job.
+# Never boot/delete a device, select an account, download an SDK, or sign.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# != 2 || $(uname -s) != Darwin || $(uname -m) != arm64 ]]; then
+  echo "Usage on arm64 macOS: ./ios/test-navigation <disposable-uuid> <new-output-directory>" >&2
+  exit 2
+fi
+sim=$1
+[[ "$sim" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]
+mkdir "$2"
+out=$(cd "$2" && pwd -P)
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/T3Navigation.XXXXXX")
+echo "Private build and result bundle: $work"
+xcrun simctl list -j devices available > "$work/devices.json"
+python3 - "$work/devices.json" "$sim" > "$out/runtime.txt" <<'PY'
+import json, re, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    choices = [(runtime, device) for runtime, group in json.load(source)["devices"].items()
+               for device in group if device["udid"] == sys.argv[2]]
+if len(choices) != 1:
+    sys.exit("Expected one disposable simulator")
+runtime, phone = choices[0]
+if not (runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-")
+        and phone.get("deviceTypeIdentifier") == "com.apple.CoreSimulator.SimDeviceType.iPhone-16"
+        and re.fullmatch(r"(?:T3RustFixture|T3Navigation)-[0-9]+", phone["name"])
+        and phone["state"] == "Booted"):
+    sys.exit("Not the job's disposable booted iPhone 16")
+print(runtime, phone["deviceTypeIdentifier"])
+PY
+cat "$out/runtime.txt"
+xcodebuild -version | tee "$out/xcode.txt"
+xcrun --sdk iphonesimulator --show-sdk-version | tee -a "$out/xcode.txt"
+plutil -lint ios/T3Simulation.xcodeproj/project.pbxproj
+target=aarch64-apple-ios-sim
+cargo_target=${CARGO_TARGET_DIR:-"$PWD/target"}
+SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
+[[ "$SDKROOT" == */iPhoneSimulator*.sdk ]]
+SDKROOT="$SDKROOT" IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build \
+  --offline --locked --release --target "$target" --target-dir "$cargo_target"
+rust_dir=$(cd "$cargo_target/$target/release" && pwd -P)
+test -s "$rust_dir/libt3_mobile_sim.a"
+
+args=(-project ios/T3Simulation.xcodeproj -scheme T3Navigation -configuration Debug
+      -sdk iphonesimulator -destination "platform=iOS Simulator,id=$sim"
+      -derivedDataPath "$work/Derived" -parallel-testing-enabled NO
+      -maximum-concurrent-test-simulator-destinations 1 -disableAutomaticPackageResolution
+      -skipPackageUpdates "T3_RUST_DIR=$rust_dir" CODE_SIGNING_ALLOWED=NO
+      CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=)
+xcodebuild "${args[@]}" build-for-testing | tee "$work/build.log"
+binary="$work/Derived/Build/Products/Debug-iphonesimulator/T3SimFixture.app/T3SimFixture"
+test "$(xcrun lipo -archs "$binary")" = arm64
+xcrun vtool -show-build "$binary" > "$out/platform.txt"
+grep -Eq 'platform[[:space:]]+(IOSSIMULATOR|7)([[:space:]]|$)' "$out/platform.txt"
+shasum -a 256 "$binary" "$rust_dir/libt3_mobile_sim.a" | awk '{print $1}' > "$out/build-sha256.txt"
+result="$work/Navigation.xcresult"
+status=0
+xcodebuild "${args[@]}" -resultBundlePath "$result" \
+  -only-testing:T3SimUITests/T3NavigationTests/testHomeThreadHome \
+  test-without-building | tee "$work/test.log" || status=$?
+
+xcrun xcresulttool get test-results summary --path "$result" > "$work/summary.json"
+xcrun xcresulttool export attachments --path "$result" --output-path "$work/attachments"
+if [[ "$status" != 0 ]]; then
+  echo "XCUITest failed. Inspect the current private result bundle; no successful sequence exported." >&2
+  exit "$status"
+fi
+python3 ios/UITests/extract.py "$work/summary.json" "$work/attachments" "$out"

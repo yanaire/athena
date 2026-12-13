@@ -11,7 +11,17 @@
 @interface T3Surface : UIView
 @property(nonatomic, strong) UIImage *frameImage;
 @property(nonatomic, weak) UITouch *finger;
-#if T3_SIM_FRAME_TRACE
+#if T3_SIM_UI_PROBE
+@property(nonatomic, copy) NSString *visit;
+@property(nonatomic) NSUInteger draws;
+@property(nonatomic) NSUInteger downs;
+@property(nonatomic) NSUInteger ups;
+@property(nonatomic) NSUInteger cancels;
+@property(nonatomic) CGPoint lastDown;
+@property(nonatomic) CGPoint lastUp;
+@property(nonatomic) uint32_t downScene;
+#endif
+#if T3_SIM_FRAME_TRACE || T3_SIM_UI_PROBE
 @property(nonatomic) uint32_t frameScene;
 #endif
 @end
@@ -51,7 +61,7 @@
     if (!image) return;
     self.frameImage = [UIImage imageWithCGImage:image scale:scale orientation:UIImageOrientationUp];
     CGImageRelease(image);
-#if T3_SIM_FRAME_TRACE
+#if T3_SIM_FRAME_TRACE || T3_SIM_UI_PROBE
     self.frameScene = frame.scene;
 #endif
 }
@@ -69,8 +79,33 @@
 - (void)drawRect:(CGRect)rect {
     [UIColor.whiteColor setFill];
     UIRectFill(self.bounds);
+#if T3_SIM_UI_PROBE
+    if (!self.frameImage) self.accessibilityValue = nil;
+#endif
     if (!self.frameImage) return;
     [self.frameImage drawInRect:self.bounds];
+#if T3_SIM_UI_PROBE
+    // Read-only instrumentation for the separate XCUITest build. Never
+    // advertise a pending scene before the corresponding image is drawn.
+    self.draws += 1;
+    UIEdgeInsets safe = self.safeAreaInsets;
+    NSDictionary *shown = @{
+        @"visit": self.visit, @"pid": @(NSProcessInfo.processInfo.processIdentifier),
+        @"frame": @(self.draws), @"scene": @(self.frameScene),
+        @"width": @(self.bounds.size.width), @"height": @(self.bounds.size.height),
+        @"scale": @(self.frameImage.scale),
+        @"top": @(safe.top), @"left": @(safe.left),
+        @"bottom": @(safe.bottom), @"right": @(safe.right),
+        @"pixelsX": @(CGImageGetWidth(self.frameImage.CGImage)),
+        @"pixelsY": @(CGImageGetHeight(self.frameImage.CGImage)),
+        @"downs": @(self.downs), @"ups": @(self.ups), @"cancels": @(self.cancels),
+        @"downScene": @(self.downScene),
+        @"downX": @(self.lastDown.x), @"downY": @(self.lastDown.y),
+        @"upX": @(self.lastUp.x), @"upY": @(self.lastUp.y)
+    };
+    NSData *data = [NSJSONSerialization dataWithJSONObject:shown options:0 error:NULL];
+    self.accessibilityValue = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+#endif
 #if T3_SIM_FRAME_TRACE
     // A local draw diagnostic, not a screen map or proof of a real tap.
     UIEdgeInsets edge = self.safeAreaInsets;
@@ -87,6 +122,11 @@
     if (self.finger || !touch) return;
     self.finger = touch;
     [self present:T3Down point:[touch locationInView:self]];
+#if T3_SIM_UI_PROBE
+    self.downs += 1;
+    self.lastDown = [touch locationInView:self];
+    self.downScene = self.frameScene;
+#endif
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -100,11 +140,18 @@
     UITouch *touch = self.finger;
     if (touch && [touches containsObject:touch]) {
         self.finger = nil;
+#if T3_SIM_UI_PROBE
+        self.ups += 1;
+        self.lastUp = [touch locationInView:self];
+#endif
         [self present:T3Up point:[touch locationInView:self]];
     }
 }
 
 - (void)cancelInput {
+#if T3_SIM_UI_PROBE
+    if (self.finger) self.cancels += 1;
+#endif
     self.finger = nil;
     [self present:T3Cancel point:CGPointZero];
 }
@@ -130,6 +177,12 @@
     self.surface = [[T3Surface alloc] initWithFrame:self.window.bounds];
     self.surface.backgroundColor = UIColor.whiteColor;
     self.surface.multipleTouchEnabled = NO;
+#if T3_SIM_UI_PROBE
+    self.surface.visit = NSUUID.UUID.UUIDString;
+    self.surface.isAccessibilityElement = YES;
+    self.surface.accessibilityIdentifier = @"t3.sim.fixture.surface";
+    self.surface.accessibilityLabel = @"Rust simulator fixture";
+#endif
     UIViewController *controller = [UIViewController new];
     controller.view = self.surface;
     self.window.rootViewController = controller;

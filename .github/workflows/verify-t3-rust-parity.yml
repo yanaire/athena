@@ -118,9 +118,9 @@ jobs:
           retention-days: 14
 
   ios-simulator-fixture:
-    name: Build and launch the offline iOS Simulator fixture
+    name: Launch and navigate the offline iOS Simulator fixture
     runs-on: macos-15
-    timeout-minutes: 18
+    timeout-minutes: 23
     defaults:
       run:
         shell: bash
@@ -176,6 +176,9 @@ jobs:
           test "$ready" -eq 1
           xcrun simctl io "$sim" screenshot "$out/ios-simulator-first-home.png"
           sips -g pixelWidth -g pixelHeight "$out/ios-simulator-first-home.png"
+          xcrun simctl terminate "$sim" dev.t3code.simfixture
+          ./ios/test-navigation "$sim" "$out/navigation"
+          printf '%s\n' "$GITHUB_SHA" > "$out/navigation/commit.txt"
       - name: Save Simulator startup evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -188,4 +191,12 @@ jobs:
             ${{ runner.temp }}/t3-ios-fixture/first-frame.log
             ${{ runner.temp }}/t3-ios-fixture/ios-simulator-first-home.png
           if-no-files-found: ignore
+          retention-days: 7
+      - name: Save verified Simulator navigation evidence
+        if: ${{ success() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rust-ios-simulator-navigation
+          path: ${{ runner.temp }}/t3-ios-fixture/navigation/
+          if-no-files-found: error
           retention-days: 7
