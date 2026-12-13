@@ -1,5 +1,7 @@
 //! One single-column Home ↔ Thread presentation lifetime. This consumes observations;
 //! it never establishes a connection or selects permissions.
+mod draft;
+
 use crate::{
     Home, Intent,
     conversation::{self, Conversation},
@@ -77,6 +79,7 @@ pub struct Host {
     reader: Option<Visit<Reader>>,
     covered: bool,
     suspended: bool,
+    drafts: draft::Drafts,
 }
 
 impl Host {
@@ -91,6 +94,7 @@ impl Host {
             reader: None,
             covered: false,
             suspended: false,
+            drafts: draft::Drafts::default(),
         })
     }
 
@@ -124,6 +128,7 @@ impl Host {
     }
 
     fn rotate(&mut self) {
+        self.drafts.detach(&self.ctx);
         self.ticket = Ticket(Arc::new(()));
         self.scope = self.scope.wrapping_add(1);
         self.ctx.memory_mut(|memory| memory.stop_text_input());
@@ -134,6 +139,11 @@ impl Host {
     /// revoked, including a reconnect to the same named environment. A thread must
     /// be observed again before it can display any data.
     pub fn invalidate(&mut self) {
+        self.drafts.text.clear();
+        self.unbind();
+    }
+
+    fn unbind(&mut self) {
         if let Some(visit) = &self.visit {
             self.app.bind_timeline(visit, Reader::Guest);
         }
@@ -170,6 +180,17 @@ impl Host {
             && matches!(frame.read.detail, Detail::Cached | Detail::Live)
             && frame.selected.is_some_and(|s| !s.archived_or_deleted)
             && audience != Reader::Guest;
+        // An owner may leave and return to the same authorized thread. A
+        // revocation or known deletion must not resurrect that owner's text.
+        if audience != Reader::Operator
+            || !frame.read.registered
+            || frame.environment.is_none_or(|e| !e.enabled)
+            || frame.removed_by_shell
+            || frame.read.detail == Detail::Deleted
+            || frame.selected.is_some_and(|s| s.archived_or_deleted)
+        {
+            self.drafts.text.remove(visit.key());
+        }
         let binding = Binding {
             view,
             connection: frame.read.connection,
@@ -195,7 +216,7 @@ impl Host {
         }
         self.app.home();
         self.visit = None;
-        self.invalidate();
+        self.unbind();
         true
     }
 
@@ -221,7 +242,7 @@ impl Host {
         let current = self.current(ticket);
         if current && blurred && !self.suspended {
             self.suspended = true;
-            self.invalidate();
+            self.unbind();
         } else if !blurred && current {
             self.suspended = false;
         }
@@ -231,6 +252,19 @@ impl Host {
             input.dropped_files.clear();
             input.events.clear();
             input.events.push(Event::PointerGone);
+        } else if self.drafts.enabled {
+            // Questions and approval feedback require their own controllers.
+            let available = match &page {
+                Page::Thread { snapshot, .. } => snapshot.notices.is_none_or(|notice| {
+                    !notice.value.pending_input && notice.value.pending_approvals == 0
+                }),
+                _ => false,
+            };
+            if available {
+                self.drafts.prepare(&self.ctx, &mut input);
+            } else {
+                self.drafts.detach(&self.ctx);
+            }
         }
         let mut action = Ok(None);
         let frame = self.ctx.clone().run(input, |ctx| {
@@ -262,6 +296,8 @@ impl Host {
         }
         if !current {
             self.ctx.request_repaint();
+        } else if action.is_err() {
+            self.drafts.detach(&self.ctx);
         }
         Output { frame, action }
     }
@@ -318,7 +354,7 @@ impl Host {
                 },
             ) => {
                 let reader = self.reader.as_ref().ok_or(Rejected::Hidden)?;
-                let clicked = Conversation {
+                let conversation = Conversation {
                     reader,
                     scope: self.scope,
                     title,
@@ -326,14 +362,29 @@ impl Host {
                     text_scale: scale,
                     back: true,
                     history: true,
+                };
+                let regions = self.drafts.regions(ui.available_rect_before_wrap(), scale);
+                let mut feed = regions.map(|(area, _)| {
+                    let mut child =
+                        ui.new_child(egui::UiBuilder::new().id_salt("transcript").max_rect(area));
+                    child.shrink_clip_rect(area);
+                    child
+                });
+                let clicked = conversation
+                    .show(
+                        feed.as_mut().unwrap_or(ui),
+                        &mut self.app,
+                        Snapshot { ..**snapshot },
+                        local.map(|r| LocalRead { ..*r }),
+                    )
+                    .map_err(Rejected::Feed)?;
+                if let Some((_, rect)) = regions
+                    && clicked != Some(conversation::Intent::Back)
+                {
+                    self.drafts.show(ui, snapshot.key, rect, scale);
+                } else {
+                    self.drafts.hide(&self.ctx);
                 }
-                .show(
-                    ui,
-                    &mut self.app,
-                    Snapshot { ..**snapshot },
-                    local.map(|r| LocalRead { ..*r }),
-                )
-                .map_err(Rejected::Feed)?;
                 Ok(clicked.map(|intent| match intent {
                     conversation::Intent::Back => Action::Returned,
                     conversation::Intent::LoadEarlier => Action::LoadEarlier,

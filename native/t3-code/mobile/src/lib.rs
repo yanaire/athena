@@ -5,6 +5,7 @@ mod environment;
 pub mod history;
 pub mod home;
 mod launch;
+pub mod observed;
 mod thread;
 pub mod timeline;
 

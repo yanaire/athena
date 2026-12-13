@@ -508,3 +508,6 @@ fn list_switch_discards_old_release_and_no_frame_auto_opens_a_thread() {
     assert!(h.back(&focused));
     assert_eq!(h.scene(), Scene::Home);
 }
+
+#[path = "host/draft.rs"]
+mod draft;
