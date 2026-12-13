@@ -1,4 +1,5 @@
 use super::*;
+use crate::locale::{message, tr};
 pub(crate) mod surface;
 use surface::Surface;
 
@@ -236,10 +237,13 @@ impl App {
 
     pub(super) fn browser_panel(&mut self, ui: &mut Ui) {
         if self.config["environment"]["capabilities"]["serverBrowser"] != true {
-            ui.strong("브라우저를 찾을 수 없습니다");
+            ui.strong(tr("Browser not found", "브라우저를 찾을 수 없습니다"));
             caption(
                 ui,
-                "Chrome 또는 Chromium을 설치한 뒤 앱을 다시 열어 주세요.",
+                tr(
+                    "Install Chrome or Chromium, then reopen the app.",
+                    "Chrome 또는 Chromium을 설치한 뒤 앱을 다시 열어 주세요.",
+                ),
             );
             return;
         }
@@ -255,13 +259,13 @@ impl App {
         let mut choose = None;
         ui.horizontal(|ui| {
             if button(ui, Icon::Plus, "", false)
-                .on_hover_text("새 탭")
+                .on_hover_text(tr("New tab", "새 탭"))
                 .clicked()
             {
                 create = true;
             }
             if button(ui, Icon::Settings, "", p.manage)
-                .on_hover_text("프로필과 접근 권한")
+                .on_hover_text(tr("Profiles and access", "프로필과 접근 권한"))
                 .clicked()
             {
                 p.manage = !p.manage;
@@ -274,9 +278,9 @@ impl App {
                             let nav = &tab["navStatus"];
                             let title = if s(nav, "title").is_empty() {
                                 if nav["_tag"] == "Loading" {
-                                    "불러오는 중"
+                                    tr("Loading…", "불러오는 중")
                                 } else {
-                                    "새 탭"
+                                    tr("New tab", "새 탭")
                                 }
                             } else {
                                 s(nav, "title")
@@ -294,7 +298,7 @@ impl App {
                                 choose = Some(tab.clone());
                             }
                             if button(ui, Icon::Close, "", false)
-                                .on_hover_text("탭 닫기")
+                                .on_hover_text(tr("Close tab", "탭 닫기"))
                                 .clicked()
                             {
                                 close = Some(tab["tabId"].clone());
@@ -315,7 +319,10 @@ impl App {
                 &self.config,
                 "enableAgentBrowserAccess",
                 &mut enabled,
-                "에이전트의 브라우저 도구 허용",
+                tr(
+                    "Allow agent browser access",
+                    "에이전트의 브라우저 도구 허용",
+                ),
             ) {
                 agent = Some(enabled);
             }
@@ -329,12 +336,12 @@ impl App {
         {
             ui.horizontal_wrapped(|ui| {
                 let status = match s(&v.control, "controller") {
-                    "agent" => "에이전트 조작 중",
-                    "another-viewer" => "다른 기기에서 조작 중",
-                    _ => "보기 모드",
+                    "agent" => tr("Agent has control", "에이전트 조작 중"),
+                    "another-viewer" => tr("Another viewer has control", "다른 기기에서 조작 중"),
+                    _ => tr("Watching", "보기 모드"),
                 };
                 chip(ui, status, muted());
-                if ui.button("제어권 가져오기").clicked() {
+                if ui.button(tr("Take control", "제어권 가져오기")).clicked() {
                     v.event(json!({"type":"takeControl"}));
                 }
             });
@@ -360,7 +367,7 @@ impl App {
                                 p.send(json!({"type":"stopLoading"}));
                             }
                         } else if button(ui, Icon::Refresh, "", false)
-                            .on_hover_text("새로고침")
+                            .on_hover_text(tr("Refresh", "새로고침"))
                             .clicked()
                         {
                             p.send(json!({"type":"reload"}));
@@ -371,7 +378,7 @@ impl App {
                     blank || mine,
                     egui::TextEdit::singleline(&mut p.address)
                         .desired_width((ui.available_width() - 39.).max(50.))
-                        .hint_text("주소 또는 localhost:5173"),
+                        .hint_text(tr("URL or localhost:5173", "주소 또는 localhost:5173")),
                 );
                 if p.address_focus && (mine || blank) {
                     field.request_focus();
@@ -382,7 +389,7 @@ impl App {
                 }
                 let submit = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
                     || button(ui, Icon::Arrow, "", false)
-                        .on_hover_text("이동")
+                        .on_hover_text(tr("Go", "이동"))
                         .clicked();
                 if submit && (mine || blank) && !p.address.trim().is_empty() {
                     p.editing = false;
@@ -459,17 +466,25 @@ impl App {
 impl PanelState {
     fn home(&mut self, ui: &mut Ui, open: &mut Option<String>) {
         ui.add_space(16.);
-        ui.strong("로컬 개발 서버");
-        caption(ui, "터미널에서 실행한 앱을 바로 열 수 있습니다.");
+        ui.strong(tr("Local servers", "로컬 개발 서버"));
+        caption(
+            ui,
+            tr(
+                "Open an app running in your terminal.",
+                "터미널에서 실행한 앱을 바로 열 수 있습니다.",
+            ),
+        );
         if rows(&self.servers, "servers").is_empty() {
             ui.add_space(16.);
             ui.vertical_centered(|ui| {
-                ui.weak("감지된 서버가 없습니다.");
+                ui.weak(tr("No servers detected.", "감지된 서버가 없습니다."));
             });
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
             for server in rows(&self.servers, "servers") {
-                let name = server["processName"].as_str().unwrap_or("개발 서버");
+                let name = server["processName"]
+                    .as_str()
+                    .unwrap_or(tr("Dev server", "개발 서버"));
                 let url = s(server, "url");
                 if row(ui, Icon::Globe, &format!("{name}   {url}"), false).clicked() {
                     *open = Some(url.to_owned());
@@ -482,16 +497,16 @@ impl PanelState {
             .iter()
             .find(|p| p["id"] == self.profile)
             .map(|p| s(p, "name"))
-            .unwrap_or("기본");
+            .unwrap_or(tr("Default", "기본"));
         ui.horizontal_wrapped(|ui| {
-            caption(ui, "새 탭 프로필");
+            caption(ui, tr("New tab profile", "새 탭 프로필"));
             egui::ComboBox::from_id_salt("browser-profile")
                 .selected_text(label)
                 .width(118.)
                 .show_ui(ui, |ui| {
                     for entry in rows(&self.profiles, "profiles") {
                         let name = if entry["kind"] == "incognito" {
-                            format!("{} · 비공개", s(entry, "name"))
+                            message!("{} · Incognito", "{} · 비공개", s(entry, "name"))
                         } else {
                             s(entry, "name").to_string()
                         };
@@ -504,19 +519,22 @@ impl PanelState {
                     }
                 });
             if self.confirm_clear {
-                if ui.button("데이터 삭제 확인").clicked() {
+                if ui
+                    .button(tr("Confirm clearing data", "데이터 삭제 확인"))
+                    .clicked()
+                {
                     *clear = Some(self.profile.clone());
                     self.confirm_clear = false;
                 }
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     self.confirm_clear = false;
                 }
-            } else if ui.button("초기화…").clicked() {
+            } else if ui.button(tr("Clear data…", "초기화…")).clicked() {
                 self.confirm_clear = true;
             }
         });
         ui.horizontal_wrapped(|ui| {
-            caption(ui, "녹화");
+            caption(ui, tr("Recording", "녹화"));
             for fps in [30u64, 60] {
                 if ui
                     .selectable_label(
@@ -533,14 +551,14 @@ impl PanelState {
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.profile_name)
-                    .hint_text("새 프로필 이름")
+                    .hint_text(tr("New profile name", "새 프로필 이름"))
                     .char_limit(48)
                     .desired_width(150.),
             );
             if ui
                 .add_enabled(
                     !self.profile_name.trim().is_empty(),
-                    egui::Button::new("추가"),
+                    egui::Button::new(tr("Add", "추가")),
                 )
                 .clicked()
             {
@@ -559,16 +577,16 @@ impl PanelState {
     fn options(&mut self, ui: &mut Ui, current: &Value) {
         let size = &current["viewport"];
         let label = if size["_tag"] == "fill" {
-            "자동".to_string()
+            tr("Auto", "자동").to_string()
         } else {
             format!("{} × {}", size["width"], size["height"])
         };
         ui.horizontal_wrapped(|ui|{
             ui.menu_button(label,|ui|{
-                if ui.selectable_label(size["_tag"]=="fill","패널에 맞춤").clicked(){
+                if ui.selectable_label(size["_tag"]=="fill",tr("Fit to panel", "패널에 맞춤")).clicked(){
                     self.send(json!({"type":"viewport","setting":{"_tag":"fill"}}));ui.close();
                 }
-                if size["_tag"]!="fill"&&ui.button("가로 · 세로 전환").clicked(){
+                if size["_tag"]!="fill"&&ui.button(tr("Rotate viewport", "가로 · 세로 전환")).clicked(){
                     let mut setting=size.clone();
                     setting["width"]=size["height"].clone();setting["height"]=size["width"].clone();
                     self.send(json!({"type":"viewport","setting":setting}));ui.close();
@@ -585,7 +603,7 @@ impl PanelState {
                     ui.add(egui::DragValue::new(&mut self.custom[0]).range(240..=3840));
                     ui.label("×");
                     ui.add(egui::DragValue::new(&mut self.custom[1]).range(240..=3840));
-                    if ui.button("적용").clicked(){
+                    if ui.button(tr("Apply", "적용")).clicked(){
                         self.send(json!({"type":"viewport","setting":{"_tag":"freeform","width":self.custom[0],"height":self.custom[1]}}));ui.close();
                     }
                 });
@@ -599,17 +617,17 @@ impl PanelState {
                 }
             });
             let scheme=current["colorScheme"].as_str().unwrap_or("system");
-            ui.menu_button(match scheme{"dark"=>"어둡게","light"=>"밝게",_=>"시스템"},|ui|{
-                for (name,id) in [("시스템","system"),("밝게","light"),("어둡게","dark")]{
+            ui.menu_button(match scheme{"dark"=>tr("Dark", "어둡게"),"light"=>tr("Light", "밝게"),_=>tr("System", "시스템")},|ui|{
+                for (name,id) in [(tr("System", "시스템"),"system"),(tr("Light", "밝게"),"light"),(tr("Dark", "어둡게"),"dark")]{
                     if ui.selectable_label(scheme==id,name).clicked(){self.adjust(json!({"colorScheme":id}));ui.close();}
                 }
             });
             ui.menu_button("•••",|ui|{
-                if ui.button("제어권 놓기").clicked(){self.send(json!({"type":"releaseControl"}));ui.close();}
-                if ui.button("페이지에서 찾기").clicked(){self.find=true;self.find_focus=true;ui.close();}
-                if ui.button("주소 복사").clicked(){ui.ctx().copy_text(s(&current["navStatus"],"url").to_owned());ui.close();}
-                if ui.button("캐시를 비우고 새로고침").clicked(){self.adjust(json!({"hardReload":true,"clear":"cache"}));ui.close();}
-                if ui.button("이 프로필 쿠키 삭제").clicked(){self.adjust(json!({"clear":"cookies"}));ui.close();}
+                if ui.button(tr("Release control", "제어권 놓기")).clicked(){self.send(json!({"type":"releaseControl"}));ui.close();}
+                if ui.button(tr("Find on page", "페이지에서 찾기")).clicked(){self.find=true;self.find_focus=true;ui.close();}
+                if ui.button(tr("Copy URL", "주소 복사")).clicked(){ui.ctx().copy_text(s(&current["navStatus"],"url").to_owned());ui.close();}
+                if ui.button(tr("Clear cache and reload", "캐시를 비우고 새로고침")).clicked(){self.adjust(json!({"hardReload":true,"clear":"cache"}));ui.close();}
+                if ui.button(tr("Clear cookies for this profile", "이 프로필 쿠키 삭제")).clicked(){self.adjust(json!({"clear":"cookies"}));ui.close();}
             });
         });
     }
@@ -617,7 +635,7 @@ impl PanelState {
         ui.horizontal_wrapped(|ui| {
             let text = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("페이지에서 찾기")
+                    .hint_text(tr("Find in page", "페이지에서 찾기"))
                     .desired_width((ui.available_width() - 112.).max(90.)),
             );
             if self.find_focus {

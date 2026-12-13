@@ -1,6 +1,7 @@
 //! The rendered page is a native egui texture. Keep JPEG decoding off
 //! the UI thread and acknowledge a frame only after it was consumed.
 use super::*;
+use crate::locale::tr;
 use egui::{
     ColorImage, Event, Key, PointerButton, Pos2, Rect, Sense, TextureHandle, TextureOptions,
 };
@@ -173,17 +174,17 @@ impl Surface {
         if self.chooser.is_object() {
             let multiple = self.chooser["multiple"] == true;
             Frame::new().fill(side()).corner_radius(8).inner_margin(10).show(ui,|ui|{
-                ui.strong("이 페이지에 파일 보내기");
+                ui.strong(tr(if multiple { "Send files to this page" } else { "Send a file to this page" }, "이 페이지에 파일 보내기"));
                 if let Some(filter)=self.chooser["accept"].as_str().filter(|s|!s.is_empty()){caption(ui,filter);}
                 ui.horizontal_wrapped(|ui|{
-                    if ui.button("파일 선택…").clicked(){
+                    if ui.button(tr(if multiple { "Choose files…" } else { "Choose file…" }, "파일 선택…")).clicked(){
                         let picker=rfd::FileDialog::new();
                         let paths=if multiple{picker.pick_files()}else{picker.pick_file().map(|p|vec![p])};
                         if let Some(paths)=paths{
                             self.event(json!({"type":"nativeFiles","id":self.chooser["id"],"paths":paths}));
                         }
                     }
-                    if ui.button("취소").clicked(){self.event(json!({"type":"nativeFiles","id":self.chooser["id"],"paths":[]}));}
+                    if ui.button(tr("Cancel", "취소")).clicked(){self.event(json!({"type":"nativeFiles","id":self.chooser["id"],"paths":[]}));}
                 });
             });
         }
@@ -198,7 +199,7 @@ impl Surface {
                             let file = s(item, "fileName");
                             ui.label(file)
                                 .on_hover_text(format!("{} B", item["sizeBytes"]));
-                            if ui.small_button("저장…").clicked()
+                            if ui.small_button(tr("Save…", "저장…")).clicked()
                                 && let Some(dest) =
                                     rfd::FileDialog::new().set_file_name(file).save_file()
                             {
@@ -206,7 +207,7 @@ impl Surface {
                                     json!({"type":"saveDownload","id":item["id"],"path":dest}),
                                 );
                             }
-                            if ui.small_button("닫기").clicked() {
+                            if ui.small_button(tr("Close", "닫기")).clicked() {
                                 dismiss = Some(n);
                             }
                         });
@@ -243,7 +244,7 @@ impl Surface {
                                 });
                             }
                         });
-                    if ui.small_button("취소").clicked() {
+                    if ui.small_button(tr("Cancel", "취소")).clicked() {
                         picked = Some(-1);
                     }
                 });
@@ -255,12 +256,12 @@ impl Surface {
         if self.control["dialog"].is_object() {
             let dialog = &self.control["dialog"].clone();
             Frame::new().fill(side()).corner_radius(8).inner_margin(10).show(ui,|ui|{
-                ui.strong("웹페이지 메시지");
+                ui.strong(tr("Message from this page", "웹페이지 메시지"));
                 ui.label(s(dialog,"message"));
                 if dialog["type"]=="prompt"{ui.text_edit_singleline(&mut self.pending_prompt);}
                 ui.add_enabled_ui(self.mine(),|ui|{
                     ui.horizontal(|ui|{
-                        for (accept,label) in [(false,"취소"),(true,"확인")]{
+                        for (accept,label) in [(false,tr("Cancel", "취소")),(true,tr("OK", "확인"))]{
                             if ui.button(label).clicked(){
                                 self.event(json!({"type":"dialog","dialogId":dialog["dialogId"],"accept":accept,"promptText":self.pending_prompt}));
                             }
@@ -296,7 +297,7 @@ impl Surface {
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "화면 연결 중…",
+                tr("Connecting…", "화면 연결 중…"),
                 egui::FontId::proportional(13.),
                 muted(),
             );
@@ -400,3 +401,6 @@ impl Surface {
 fn mods(v: egui::Modifiers) -> u8 {
     u8::from(v.alt) | u8::from(v.ctrl) << 1 | u8::from(v.mac_cmd) << 2 | u8::from(v.shift) << 3
 }
+
+#[cfg(test)]
+mod tests;
