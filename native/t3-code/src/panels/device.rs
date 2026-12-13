@@ -2,8 +2,10 @@ use super::*;
 use tokio::sync::watch;
 mod controls;
 mod options;
+mod power;
 mod view;
 use options::Editor;
+use power::{Power, Request};
 use view::View;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -33,7 +35,8 @@ pub(crate) struct PanelState {
     actions: controls::Actions,
     detail: Value,
     editor: Option<Editor>,
-    confirm: Option<Value>,
+    confirm: Option<Request>,
+    gesture: power::Gesture,
     error: String,
     host_filter: String,
     query: String,
@@ -85,7 +88,7 @@ impl PanelState {
         self.target = id;
         self.chooser = false;
         self.controls = false;
-        self.confirm = None;
+        self.retire_power();
     }
     fn visit(&mut self, thread: &str) {
         if self.thread != thread {
@@ -96,6 +99,8 @@ impl PanelState {
     }
     fn update(&mut self, v: Value) {
         if v["revision"].as_u64() >= self.data["revision"].as_u64() {
+            // Even equal-revision responses may have replaced a row.
+            self.retire_power();
             self.data = v;
         }
     }
@@ -147,6 +152,9 @@ impl App {
         {
             page.live = None;
         }
+        if !open || self.settings.visible {
+            page.retire_power();
+        }
         if !settings {
             page.editor = None;
         }
@@ -167,6 +175,9 @@ impl App {
         let value = match result {
             Ok(v) => v,
             Err(e) => {
+                if matches!(op, State | List | Inspect | Setup | Tool) {
+                    page.retire_power();
+                }
                 page.error = e;
                 page.tool = "";
                 return;
@@ -219,6 +230,7 @@ impl App {
         if data["hostStatus"] == "disabled"
             || data.is_null() && self.config["settings"]["enableDeviceSupport"] != true
         {
+            self.tools.device.retire_power();
             ui.add_space(22.);
             ui.label(
                 RichText::new(tr("Test on a device", "기기에서 테스트하기"))
@@ -253,6 +265,7 @@ impl App {
             return;
         }
         if self.thread.is_empty() {
+            self.tools.device.retire_power();
             ui.label(tr(
                 "Select a thread to connect a device.",
                 "기기를 연결할 대화를 선택하세요.",
@@ -267,12 +280,12 @@ impl App {
             .filter(|v| v["threadId"] == self.thread)
             .cloned()
             .collect::<Vec<_>>();
-        let page = &mut self.tools.device;
-        if !sessions.iter().any(|v| key(v) == page.target) && !self.jobs.busy(Job::Device(State)) {
-            let chooser = page.chooser;
-            page.choose(sessions.last().map(key).unwrap_or_default());
-            page.chooser = chooser;
+        if !self.jobs.busy(Job::Device(State)) {
+            self.tools.device.sync_tab(&sessions);
         }
+        let owner = self.power_scope(ui);
+        let page = &mut self.tools.device;
+        page.observe_power(owner, ui.ctx().cumulative_pass_nr());
         if !sessions.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for session in &sessions {
@@ -287,21 +300,23 @@ impl App {
                 }
                 if button(ui, Icon::Plus, tr("Add", "추가"), page.chooser).clicked() {
                     page.chooser = true;
-                    page.confirm = None;
+                    page.retire_power();
                 }
             });
             ui.separator();
         }
-        if let Some(row) = &page.confirm {
-            let row = row.clone();
-            let closing = row["deviceId"].is_string();
+        if let Some(request) = &page.confirm {
+            let Some((host, row)) = request.current(page) else {
+                page.retire_power();
+                return;
+            };
+            let closing = request.action == Power::PowerOff;
             ui.add_space(10.);
             ui.strong(if closing {
                 tr("Power off device?", "기기를 종료할까요?")
             } else {
                 tr("Start remote device?", "원격 기기를 시작할까요?")
             });
-            let host = hosts(&page.data).find(|h| h["id"] == row["hostId"]);
             if closing {
                 ui.label(tr(
                     "This stops apps on the device and makes it unavailable in other threads.",
@@ -310,40 +325,52 @@ impl App {
             } else {
                 ui.label(format!(
                     "{} · {}",
-                    host.map(options::host_title).unwrap_or_default(),
-                    s(&row, "name")
+                    options::host_title(host),
+                    s(row, "name")
                 ));
-                if host.is_some_and(|h| h["kind"] == "eas") {
+                if host["kind"] == "eas" {
                     ui.label(tr("Expo may charge your account for the time this device runs. Closing it in the last thread requests a shutdown.", "Expo 계정에 실행 시간만큼 요금이 청구될 수 있습니다. 마지막 대화에서 연결을 닫으면 종료를 요청합니다."));
                 } else {
                     ui.label(tr("This leases the device from Simlock. Make sure no other task is using it.", "Simlock에서 이 기기를 임대합니다. 다른 작업에서 사용하지 않는 기기인지 확인하세요."));
                 }
             }
             ui.add_space(10.);
-            ui.horizontal(|ui| {
-                if ui.button(tr("Cancel", "취소")).clicked() {
-                    self.tools.device.confirm = None;
-                }
-                if !busy
-                    && primary(
-                        ui,
-                        Icon::Check,
-                        if closing {
-                            tr("Power off", "종료")
-                        } else {
-                            tr("Start", "시작")
-                        },
-                    )
-                    .clicked()
+            let (cancel, confirm) = ui
+                .push_id(("device-power", page.gesture.first), |ui| {
+                    ui.horizontal(|ui| {
+                        let cancel = ui.button(tr("Cancel", "취소")).clicked();
+                        let confirm = primary(
+                            ui,
+                            Icon::Check,
+                            if closing {
+                                tr("Power off", "종료")
+                            } else {
+                                tr("Start", "시작")
+                            },
+                        );
+                        (cancel, confirm)
+                    })
+                    .inner
+                })
+                .inner;
+            if cancel {
+                page.retire_power();
+            } else if page.gesture.clicked(confirm) {
+                let request = page.confirm.take();
+                page.retire_power();
+                if owner.is_some()
+                    && self.power_scope(ui) == owner
+                    && let Some((_, row)) =
+                        request.as_ref().and_then(|v| v.current(&self.tools.device))
                 {
-                    self.tools.device.confirm = None;
+                    let row = row.clone();
                     if closing {
                         self.device_job(Close, "device.shutdown", row);
                     } else {
                         self.open_device(&row);
                     }
                 }
-            });
+            }
             return;
         }
         let Some(session) = sessions
@@ -382,8 +409,20 @@ impl App {
             {
                 self.device_job(Close, "device.close", session.clone());
             }
-            if d["physical"] != true && !busy && ui.button(tr("Power off", "종료")).clicked() {
-                self.tools.device.confirm = Some(session.clone());
+            let page = &mut self.tools.device;
+            if d["physical"] != true && !busy {
+                let request = Request::new(Power::PowerOff, &d);
+                let response = ui
+                    .push_id(("device-off", page.gesture.first), |ui| {
+                        ui.add_enabled(
+                            owner.is_some() && request.current(page).is_some(),
+                            egui::Button::new(tr("Power off", "종료")),
+                        )
+                    })
+                    .inner;
+                if page.gesture.clicked(response) {
+                    page.confirm = Some(request);
+                }
             }
         });
         let page = &mut self.tools.device;
@@ -490,7 +529,10 @@ impl App {
                             continue;
                         }
                         count += 1;
-                        ui.push_id((id, s(d, "id")), |ui| {
+                        let confirm =
+                            d["booted"] != true && matches!(s(h, "kind"), "eas" | "simlock");
+                        let phase = confirm.then_some(page.gesture.first);
+                        ui.push_id((id, s(d, "id"), phase), |ui| {
                             Frame::new()
                                 .inner_margin(Margin::symmetric(9, 9))
                                 .fill(side())
@@ -514,22 +556,21 @@ impl App {
                                             ui.label(RichText::new(s(d, "name")).strong());
                                             caption(ui, &describe(tr(state.0, state.1)));
                                         });
-                                        if ui
-                                            .add_enabled(
-                                                !busy,
-                                                egui::Button::new(if d["booted"] == true {
-                                                    tr("Open", "열기")
-                                                } else {
-                                                    tr("Start", "시작")
-                                                }),
-                                            )
-                                            .clicked()
-                                        {
-                                            request = Some((
-                                                d.clone(),
-                                                d["booted"] != true
-                                                    && matches!(s(h, "kind"), "eas" | "simlock"),
-                                            ));
+                                        let response = ui.add_enabled(
+                                            !busy && (!confirm || page.gesture.ready()),
+                                            egui::Button::new(if d["booted"] == true {
+                                                tr("Open", "열기")
+                                            } else {
+                                                tr("Start", "시작")
+                                            }),
+                                        );
+                                        let selected = if confirm {
+                                            page.gesture.clicked(response)
+                                        } else {
+                                            response.clicked()
+                                        };
+                                        if selected {
+                                            request = Some((d.clone(), confirm));
                                         }
                                     });
                                 });
@@ -546,10 +587,12 @@ impl App {
             });
         if let Some(id) = refresh {
             self.device_job(List, "device.list", json!({"retryHostId":id}));
-        }
-        if let Some((d, confirm)) = request {
+        } else if let Some((d, confirm)) = request {
             if confirm {
-                self.tools.device.confirm = Some(d);
+                let request = Request::new(Power::Start, &d);
+                if request.current(page).is_some() {
+                    page.confirm = Some(request);
+                }
             } else {
                 self.open_device(&d);
             }

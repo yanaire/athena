@@ -149,14 +149,12 @@ impl App {
     // Only successful results that passed receive's generation gate. Some
     // paths replace settings directly, before the subsequent config refresh.
     pub(crate) fn observe_device_config(&mut self, job: Job, data: &Value) {
-        let Some(editor) = self.tools.device.editor.as_mut() else {
-            return;
-        };
         let next = match job {
             Job::Config => {
                 if self.config["environment"]["environmentId"]
                     != data["environment"]["environmentId"]
                 {
+                    self.tools.device.retire_power();
                     self.leave_device_settings();
                     return;
                 }
@@ -169,7 +167,10 @@ impl App {
             | Job::Agent(agents::Operation::Save) => data,
             _ => return,
         };
-        editor.observe(&self.config["settings"], next);
+        self.tools.device.retire_power();
+        if let Some(editor) = self.tools.device.editor.as_mut() {
+            editor.observe(&self.config["settings"], next);
+        }
     }
 
     pub(super) fn device_form_ready(&self, clock: (i64, u64)) -> bool {
