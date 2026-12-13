@@ -13,6 +13,8 @@ use std::{
 use t3_server::Workspace;
 use uuid::Uuid;
 
+#[cfg(test)]
+mod create_navigation_tests;
 mod rename;
 mod window_drafts;
 
@@ -139,6 +141,7 @@ pub struct App {
     pub stash_open: bool,
     pub rename: Option<rename::Rename>,
     pub archived: bool,
+    archive_changed_through: u64,
     pub commands: crate::commands::Commands,
     pub settings: crate::settings::Settings,
     pub saved: Value,
@@ -217,6 +220,7 @@ impl App {
             stash_open: false,
             rename: None,
             archived: false,
+            archive_changed_through: 0,
             commands: Default::default(),
             hidden: saved["hidden"] == true,
             settings,
@@ -467,6 +471,11 @@ impl App {
         }
     }
 
+    fn superseded(reply: &Reply, generation: u64, archive_changed_through: u64) -> bool {
+        (reply.generation != generation && !matches!(reply.job, Job::Config | Job::Open))
+            || (reply.job == Job::Create && reply.serial <= archive_changed_through)
+    }
+
     fn receive(&mut self, reply: Reply) {
         let job = reply.job;
         if let Job::Forge(task) = job {
@@ -522,8 +531,9 @@ impl App {
             self.sent_side(reply.result);
             return;
         }
-        if reply.generation != self.generation && !matches!(job, Job::Config | Job::Open) {
+        if Self::superseded(&reply, self.generation, self.archive_changed_through) {
             if job == Job::Create {
+                self.commands.force_local = false;
                 self.finish_forge_thread(false);
                 self.settings.metrics.triage = None;
             }
@@ -850,6 +860,10 @@ impl App {
         }
         if controls.archive.clicked() {
             self.settings.park_project();
+            // Changing lists leaves the thread generation intact. A pending launch
+            // can still complete on the server, but must not take over this visit,
+            // even if the user toggles back before its reply arrives.
+            self.archive_changed_through = self.jobs.last_issued();
             self.archived = !self.archived;
             self.query.clear();
             self.results = Value::Null;

@@ -57,20 +57,25 @@ pub(super) fn footer(app: &mut App, ui: &mut Ui, rect: Rect) -> f32 {
             .layout(Layout::left_to_right(Align::Center)),
     );
     app.workspace_button(&mut bar);
-    let files = rows(&app.git["workingTree"], "files");
-    if !files.is_empty()
-        && bar
-            .link(crate::locale::message!(
-                "Changes: {}",
-                "변경 {}개",
-                files.len()
-            ))
-            .clicked()
-    {
+    if changes_clicked(&mut bar, &app.git) {
         app.toggle_panel(Panel::Diff);
     }
     app.guest_badge(&mut bar);
     footer.top() - 6.
+}
+
+pub(super) fn changes_clicked(ui: &mut Ui, git: &Value) -> bool {
+    let count = rows(&git["workingTree"], "files").len();
+    count != 0
+        && ui
+            .push_id("working-tree-changes", |ui| {
+                ui.link(crate::locale::message!(
+                    "Changes: {count}",
+                    "변경 {count}개"
+                ))
+                .clicked()
+            })
+            .inner
 }
 
 fn submit(ui: &mut Ui, enabled: bool, hint: &str) -> bool {
@@ -199,6 +204,56 @@ mod tests {
         }
         assert!(needs_footer(&empty, &empty, true));
     }
+    #[test]
+    fn a_late_working_tree_shows_a_link_without_taking_the_editor_click() {
+        let ctx = Context::default();
+        let field = egui::Id::new("editor");
+        let clean = Value::Null;
+        let changed = json!({"workingTree":{"files":[{"path":"README.md"}]}});
+        let mut text = String::new();
+        let mut frame = |git: &Value, event: Option<Event>| {
+            let mut hit = false;
+            let mut link = None;
+            let raw = RawInput {
+                events: event.into_iter().collect(),
+                ..Default::default()
+            };
+            let output = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut text)
+                            .id(field)
+                            .desired_rows(2),
+                    );
+                    ui.horizontal(|ui| {
+                        hit = changes_clicked(ui, git);
+                        link = ui.min_rect().is_positive().then(|| ui.min_rect().center());
+                    });
+                });
+            });
+            assert!(output.platform_output.commands.is_empty());
+            (hit, link)
+        };
+        let pointer = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        assert_eq!(frame(&clean, None), (false, None));
+        let at = ctx.read_response(field).unwrap().interact_rect.center();
+        assert!(!frame(&changed, Some(Event::PointerMoved(at))).0);
+        assert!(!frame(&changed, Some(pointer(at, true))).0);
+        let (hit, link) = frame(&changed, Some(pointer(at, false)));
+        assert!(!hit && ctx.memory(|m| m.has_focus(field)));
+        assert_eq!(ctx.read_response(field).unwrap().interact_rect.center(), at);
+        let link = link.unwrap();
+        assert!(!frame(&changed, Some(Event::PointerMoved(link))).0);
+        assert!(!frame(&changed, Some(pointer(link, true))).0);
+        assert!(frame(&changed, Some(pointer(link, false))).0);
+        assert_eq!(frame(&clean, None), (false, None));
+    }
+
     #[test]
     fn click_requires_a_fresh_release_while_enabled() {
         let ctx = Context::default();

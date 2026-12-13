@@ -50,7 +50,6 @@ pub(in crate::chat) fn placement(app: &App, lane: Rect, height: f32) -> Option<f
         || app.jobs.busy(Job::Send)
         || app.jobs.busy(Job::Setup)
         || !rows(&app.detail, "runs").is_empty()
-        || !rows(&app.git["workingTree"], "files").is_empty()
         || !rows(&app.detail, "subagents").is_empty()
         || app.worktree_strategy().is_some()
     {
@@ -170,6 +169,11 @@ pub(in crate::chat) fn controls(app: &mut App, ui: &mut Ui, composer: Rect) {
         .clicked()
     {
         app.show_branches();
+    }
+    // Git may settle between hover and mouse down. Keep the actual editor
+    // stationary, and surface the live diff from this same context strip.
+    if super::super::composer_layout::changes_clicked(&mut line, &app.git) {
+        app.toggle_panel(crate::panels::Panel::Diff);
     }
     line.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let label = if app.runtime == "approval-required" {

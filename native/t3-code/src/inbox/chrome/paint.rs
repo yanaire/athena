@@ -2,74 +2,163 @@
 use super::*;
 use egui::{Align2, FontId, Mesh, Painter, Pos2, Rect, Shape, StrokeKind};
 
-/// A soft blue wash behind the fork's own name and a faint drafting grid.
-/// Interpolate over the live panel width; never stretch a screenshot.
+/// SidebarStageBackdrop uses a 96-unit drawing scaled to an 80 pt strip.
+/// Keep its ruler and reflected blue wash anchored to the left when resized.
+const SCALE: f32 = 80. / 96.;
+
+fn paper(x: f32, y: f32, dark: bool) -> Color32 {
+    let (low, mid, high) = if dark {
+        ((16, 31, 110), (32, 80, 174), (58, 122, 209))
+    } else {
+        ((21, 56, 208), (52, 127, 248), (103, 194, 255))
+    };
+    let rgb = |(r, g, b)| Color32::from_rgb(r, g, b);
+    // Project onto the (60,0) -> (220,96) axis and reflect at both ends.
+    let t = ((x - 60. + 0.6 * y) / 217.6).rem_euclid(2.);
+    let t = 1. - (t - 1.).abs();
+    let base = if t < 0.5 {
+        blend(rgb(mid), rgb(low), t * 2.)
+    } else {
+        blend(rgb(high), rgb(mid), t * 2. - 1.)
+    };
+    // Elliptical highlights repeat independently of the background wash.
+    let x = x.rem_euclid(768.);
+    let (center, axis, radius, core, glow, strength) = if x < 320. {
+        (
+            vec2(216., 14.),
+            vec2(-0.731, 0.682),
+            vec2(120., 84.),
+            (212, 246, 255),
+            (101, 200, 255),
+            0.4,
+        )
+    } else if x < 592. {
+        (
+            vec2(474., 44.),
+            vec2(-0.970, 0.242),
+            vec2(156., 92.),
+            (210, 255, 255),
+            (72, 220, 245),
+            0.34,
+        )
+    } else {
+        (
+            vec2(704., 18.),
+            vec2(-0.819, 0.574),
+            vec2(132., 88.),
+            (217, 216, 255),
+            (124, 139, 255),
+            0.30,
+        )
+    };
+    let d = vec2(x, y) - center;
+    let r = (d.dot(axis) / radius.x).hypot(d.dot(axis.rot90()) / radius.y);
+    if r >= 1. {
+        return base;
+    }
+    let k = (r * 2.).min(1.);
+    let halo = blend(rgb(glow), rgb(core), k);
+    blend(halo, base, strength * (1. - k) + 0.16 * k.min(2. - r * 2.))
+}
+
 pub(super) fn backdrop(ui: &Ui) {
     let start = ui.cursor().left_top() - vec2(f32::from(MARGIN.left), f32::from(MARGIN.top));
-    let rect = Rect::from_min_size(
-        start,
-        vec2(
-            ui.available_width() + f32::from(MARGIN.left) + f32::from(MARGIN.right) - 1.,
-            70.,
-        ),
-    );
-    let p = ui.painter().with_clip_rect(rect);
-    let bands = [
-        (0., [29, 87, 225]),
-        (0.16, [24, 62, 209]),
-        (0.38, [36, 101, 233]),
-        (0.54, [55, 136, 249]),
-        (0.74, [113, 190, 255]),
-        (0.88, [99, 192, 255]),
-        (1., [79, 163, 251]),
-    ];
+    let width = ui.available_width() + f32::from(MARGIN.left) + f32::from(MARGIN.right) - 1.;
+    let p = ui
+        .painter()
+        .with_clip_rect(Rect::from_min_size(start, vec2(width, 80.)));
+    let dark = canvas().r() < 128;
     let mut mesh = Mesh::default();
-    let cols = bands.len() as u32;
-    for (y, alpha) in [
+    let cols = (width / 8.).ceil() as u32 + 1;
+    // Combined gradient and mask at the CSS fade stops. The last row
+    // exactly matches the live sidebar surface, including in dark mode.
+    for (y, opacity) in [
         (0., 1.),
-        (19., 1.),
-        (30., 0.93),
-        (41., 0.7),
-        (50., 0.34),
-        (58., 0.11),
-        (70., 0.),
+        (12., 1.),
+        (22.4, 1.),
+        (32., 0.9),
+        (41.6, 0.7),
+        (44., 0.63),
+        (51.2, 0.42),
+        (56., 0.289),
+        (60., 0.18),
+        (68., 0.04),
+        (73.6, 0.),
     ] {
-        for (x, [r, g, b]) in bands {
-            let rgb = Color32::from_rgb(r, g, b);
-            mesh.colored_vertex(start + vec2(x * rect.width(), y), blend(rgb, side(), alpha));
+        let mask = ((73.6_f32 - y) / (73.6 - 44.)).clamp(0., 1.);
+        let alpha = opacity * mask;
+        for i in 0..cols {
+            let x = (i as f32 * 8.).min(width);
+            let rgb = paper(x / SCALE, y / SCALE, dark);
+            mesh.colored_vertex(start + vec2(x, y), blend(rgb, side(), alpha));
             let n = mesh.vertices.len() as u32;
-            if n > cols && x > 0. {
+            if n > cols && i > 0 {
                 mesh.add_triangle(n - cols - 2, n - cols - 1, n - 1);
                 mesh.add_triangle(n - cols - 2, n - 1, n - 2);
             }
         }
     }
     p.add(Shape::mesh(mesh));
-    for i in 0..=(rect.width() / 6.) as usize {
-        let a = if i % 4 == 0 { 20 } else { 9 };
-        let pt = start + vec2(i as f32 * 6., 0.);
+    let point = |x, y| start + vec2(x, y) * SCALE;
+    let rule = |a, b, alpha| {
         p.line_segment(
-            [pt, pt + vec2(0., 48.)],
-            Stroke::new(0.8_f32, Color32::from_white_alpha(a)),
+            [a, b],
+            Stroke::new(0.7_f32, Color32::from_white_alpha(alpha)),
+        );
+    };
+    let grid = |i| if i % 4 == 0 { 24 } else { 10 };
+    for i in 0..=(width / (SCALE * 8.)) as usize {
+        let x = i as f32 * 8.;
+        rule(point(x, 0.), point(x, 51.), grid(i));
+        rule(
+            point(x + 4., 0.),
+            point(x + 4., if i % 4 == 2 { 4. } else { 2.5 }),
+            72,
         );
     }
-    for i in 0..9 {
-        let a = if i % 4 == 0 { 20 } else { 9 };
-        let pt = start + vec2(0., i as f32 * 6.);
-        p.line_segment(
-            [pt, pt + vec2(rect.width(), 0.)],
-            Stroke::new(0.8_f32, Color32::from_white_alpha(a)),
-        );
+    for i in 0..8 {
+        let pt = point(0., i as f32 * 8.);
+        rule(pt, pt + vec2(width, 0.), grid(i));
     }
-    for (x, y) in [(0.59, 41.), (0.76, 23.), (0.88, 37.), (0.95, 9.)] {
-        let pt = start + vec2(rect.width() * x, y);
-        for d in [vec2(3., 0.), vec2(0., 3.)] {
-            p.line_segment(
-                [pt - d, pt + d],
-                Stroke::new(0.8_f32, Color32::from_white_alpha(95)),
-            );
+    for (x, y, alpha) in [(146., 51., 83), (231., 26., 83), (196., 38., 28)] {
+        for d in [vec2(2.5, 0.), vec2(0., 2.5)] {
+            rule(point(x, y) - d, point(x, y) + d, alpha);
         }
     }
+    for i in 0..11 {
+        let radial = |j: f32| {
+            point(196., 38.) + egui::Vec2::angled(j * std::f32::consts::TAU / 11.) * (13. * SCALE)
+        };
+        rule(radial(i as f32), radial(i as f32 + 0.45), 51);
+    }
+    for (x, y, dx, dy, alpha) in [
+        (180., 64., 84., 0., 38),
+        (276., 10., 0., 34., 68),
+        (348., 30., 80., 0., 68),
+    ] {
+        let a = point(x, y);
+        let b = point(x + dx, y + dy);
+        let tick = if dx == 0. {
+            vec2(2.5, 0.)
+        } else {
+            vec2(0., 2.5)
+        };
+        p.extend(Shape::dashed_line(
+            &[a, b],
+            Stroke::new(0.7_f32, Color32::from_white_alpha(alpha)),
+            3.5,
+            3.5,
+        ));
+        for pt in [a, b] {
+            rule(pt - tick, pt + tick, alpha);
+        }
+    }
+}
+
+// The built-in proportional face is lighter than the web's UI face.
+// Compensate locally; never change content or the theme's global text.
+pub(in crate::inbox) fn label_color() -> Color32 {
+    blend(muted(), ink(), 0.55)
 }
 
 fn blend(front: Color32, back: Color32, strength: f32) -> Color32 {
@@ -100,7 +189,12 @@ pub(super) enum Glyph {
 
 pub(super) fn glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
     let p = ui.painter();
-    let pen = Stroke::new(1.15_f32, color);
+    let width: f32 = match glyph {
+        Glyph::Gear | Glyph::Pull | Glyph::Usage | Glyph::Search => 1.05,
+        Glyph::Chevron => 0.9,
+        _ => 1.15,
+    };
+    let pen = Stroke::new(width, color);
     let point = |x, y| at + vec2(x, y);
     let path = |points: &[(f32, f32)]| {
         p.add(Shape::line(
@@ -109,8 +203,13 @@ pub(super) fn glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
         ));
     };
     let square = || {
+        let center = if glyph == Glyph::Hide {
+            at - vec2(0.5, 0.5)
+        } else {
+            at
+        };
         p.rect_stroke(
-            Rect::from_center_size(at, vec2(12., 12.)),
+            Rect::from_center_size(center, vec2(12., 12.)),
             2,
             pen,
             StrokeKind::Middle,
@@ -126,7 +225,7 @@ pub(super) fn glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
         Glyph::Compose => {
             path(&[
                 (0., -6.),
-                (-5., -6.),
+                (-4.7, -6.),
                 (-6., -5.),
                 (-6., 5.),
                 (-5., 6.),
@@ -135,12 +234,14 @@ pub(super) fn glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
                 (6., 0.),
             ]);
             path(&[
-                (-2., 2.),
-                (-1.6, -0.4),
-                (4.6, -6.6),
-                (6.6, -4.6),
-                (0.4, 1.6),
-                (-2., 2.),
+                (-2.55, 2.55),
+                (-2.1, 0.5),
+                (4.5, -6.1),
+                (5.7, -6.4),
+                (6.5, -5.6),
+                (6.25, -4.55),
+                (-0.55, 2.1),
+                (-2.55, 2.55),
             ]);
         }
         Glyph::Folder => path(&[
@@ -157,8 +258,8 @@ pub(super) fn glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
             (-6.5, -5.),
         ]),
         Glyph::Search => {
-            p.circle_stroke(point(-1., -1.), 5.25, pen);
-            path(&[(2.75, 2.75), (6., 6.)]);
+            p.circle_stroke(point(-0.7, -0.7), 5.25, pen);
+            path(&[(3., 3.), (6., 6.)]);
         }
         Glyph::Details => {
             square();
@@ -175,30 +276,32 @@ pub(super) fn glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
             path(&[(1.8, -6.), (1.8, 6.)]);
         }
         Glyph::Gear => {
-            let tooth = (0..32)
-                .map(|i| {
-                    let angle = std::f32::consts::TAU * (i as f32 + 0.5) / 32.;
-                    let r = if matches!(i % 4, 1 | 2) { 6.55 } else { 5. };
-                    at + vec2(angle.cos(), angle.sin()) * r
+            // Six teeth with a short flat on the tip of each one.
+            let tooth = (0..6)
+                .flat_map(|i| {
+                    let phase =
+                        i as f32 * std::f32::consts::FRAC_PI_3 - std::f32::consts::FRAC_PI_2;
+                    [(-0.34, 5.), (-0.18, 6.45), (0.18, 6.45), (0.34, 5.)]
+                        .map(|(a, r)| at + egui::Vec2::angled(phase + a) * r)
                 })
                 .collect();
             p.add(Shape::closed_line(tooth, pen));
             p.circle_stroke(at, 2.1, pen);
         }
         Glyph::Pull => {
-            for (x, y) in [(-4.5, -4.5), (-4.5, 4.5), (4.5, 4.5)] {
-                p.circle_stroke(point(x, y), 1.6, pen);
+            for (x, y) in [(-4.5, -4.), (4.5, 4.)] {
+                p.circle_stroke(point(x, y), 2., pen);
             }
-            path(&[(-4.5, -3.), (-4.5, 3.)]);
-            path(&[(0., -4.5), (3., -4.5), (4.5, -3.), (4.5, 3.)]);
-            path(&[(2., -6.5), (0., -4.5), (2., -2.5)]);
+            path(&[(-4.5, -2.), (-4.5, 6.)]);
+            path(&[(0., -4.), (3., -4.), (4.5, -3.), (4.5, 2.)]);
+            path(&[(2., -6.), (0., -4.), (2., -2.)]);
         }
         Glyph::Usage => {
-            for (x, y) in [(-4., -1.), (0., -6.), (4., 2.)] {
+            for (x, y) in [(-4.7, 2.), (0., -6.), (4.7, -2.)] {
                 path(&[(x, y), (x, 6.)]);
             }
         }
-        Glyph::Chevron => path(&[(-2., -3.), (1., 0.), (-2., 3.)]),
+        Glyph::Chevron => path(&[(-1.5, -3.), (1.5, 0.), (-1.5, 3.)]),
         Glyph::Standard(icon_id) => icon(ui, at, icon_id, color),
     }
 }
@@ -279,13 +382,13 @@ pub(crate) fn monogram(p: &Painter, at: Pos2, name: &str, size: f32) {
         fg = blend(fg, Color32::WHITE, 0.56);
     }
     p.rect_filled(rect, 4, fg.gamma_multiply(0.14));
-    p.text(
-        at,
-        Align2::CENTER_CENTER,
-        initials(name),
-        FontId::monospace(size * 0.57),
-        fg,
-    );
+    let label = initials(name);
+    let font = FontId::monospace(if size >= 16. && label.is_ascii() {
+        8.25
+    } else {
+        size * 0.57
+    });
+    p.text(at, Align2::CENTER_CENTER, label, font, fg);
 }
 
 pub(crate) fn machine(p: &Painter, at: Pos2, portable: bool) {
@@ -316,9 +419,101 @@ pub(crate) fn machine(p: &Painter, at: Pos2, portable: bool) {
     }
 }
 
+/// The rail uses a 14 pt icon slot. Leave the denser details-menu glyph unchanged.
+pub(in crate::inbox) fn card_machine(p: &Painter, at: Pos2, portable: bool) {
+    if portable {
+        machine(p, at, true);
+        return;
+    }
+    let stroke = Stroke::new(1_f32, muted());
+    for dy in [-3.5, 3.5] {
+        let c = at + vec2(0., dy);
+        // A 14 pt canvas for the two rack slots. Keep the LED subpixel
+        // aligned instead of rounding each rectangle independently.
+        p.add(Shape::closed_line(
+            [
+                (-5., -2.3),
+                (5., -2.3),
+                (5.85, -1.4),
+                (5.85, 1.4),
+                (5., 2.3),
+                (-5., 2.3),
+                (-5.85, 1.4),
+                (-5.85, -1.4),
+            ]
+            .map(|(x, y)| c + vec2(x, y))
+            .to_vec(),
+            stroke,
+        ));
+        p.circle_filled(c - vec2(3.5, 0.), 0.55, muted());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fork_mark_and_wordmark_have_one_lane_before_filter_and_archive_controls() {
+        let logo = TextureId::User(41);
+        for (width, dark, waiting, archived, query, expect) in [
+            (256., false, false, false, "", true),
+            (256., true, true, false, "", true),
+            (412., false, false, false, "", true),
+            (204., false, true, false, "", false),
+            (216., false, true, false, "", false),
+            (232., false, true, false, "", true),
+            (256., false, false, false, "검색", false),
+            (256., true, false, true, "", false),
+        ] {
+            let ctx = Context::default();
+            apply(&ctx, dark, [61, 91, 203]);
+            let mut inbox = Inbox::default();
+            let shell = json!({"projects":[{"id":"p"}],"threads":[{"id":"t","pendingGuestMessageCount":u8::from(waiting)}]});
+            let mut query = query.to_owned();
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::SidePanel::left("threads")
+                    .exact_width(width)
+                    .frame(egui::Frame::NONE.inner_margin(MARGIN))
+                    .show(ctx, |ui| {
+                        let header = inbox.sidebar_header(
+                            ui,
+                            logo,
+                            &shell,
+                            "p",
+                            ListMode {
+                                archived,
+                                grouped: false,
+                            },
+                            &mut query,
+                        );
+                        assert_eq!(header.collapse.rect.center(), egui::pos2(24., 26.));
+                        assert_eq!(
+                            header.new_thread.rect.center(),
+                            egui::pos2(width - 23., 76.)
+                        );
+                    });
+            });
+            let mut seen = 0;
+            for shape in &output.shapes {
+                match &shape.shape {
+                    Shape::Mesh(m) if m.texture_id == logo => {
+                        assert_eq!(
+                            m.calc_bounds(),
+                            Rect::from_min_size(egui::pos2(50., 16.), vec2(20., 20.))
+                        );
+                        seen += 1;
+                    }
+                    Shape::Text(t) if t.galley.text() == "Athena" => {
+                        assert_eq!(t.pos.x, if expect { 74. } else { 49. });
+                        assert!(t.pos.x + t.galley.size().x <= shape.clip_rect.right());
+                        seen += usize::from(expect);
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(seen, if expect { 2 } else { 0 });
+        }
+    }
     #[test]
     fn monogram_uses_label_not_path_or_server_keys() {
         crate::locale::activate(crate::locale::Language::Korean);

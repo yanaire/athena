@@ -80,13 +80,18 @@ fn decorate(ui: &Ui, r: &Response, ic: Glyph, selected: bool, on_blue: bool) {
         );
     }
     let color = if on_blue {
-        Color32::WHITE
+        Color32::from_white_alpha(230)
     } else if selected {
         accent()
     } else if r.hovered() {
         ink()
     } else if matches!(ic, Glyph::Details | Glyph::Bottom | Glyph::Right) {
         text_color()
+    } else if matches!(
+        ic,
+        Glyph::Gear | Glyph::Pull | Glyph::Usage | Glyph::Folder | Glyph::Compose
+    ) {
+        muted().gamma_multiply(0.8)
     } else {
         muted()
     };
@@ -167,22 +172,35 @@ impl Inbox {
             let p = ui.painter().with_clip_rect(rect);
             // The fork uses its own 20pt mark before the home wordmark.
             // Search/archive and active filter titles keep the full lane.
-            let show_mark = filtering && !self.filtered() && width >= 60.;
+            let home = filtering && !self.filtered();
+            let color = if home {
+                Color32::from_white_alpha(179)
+            } else {
+                Color32::WHITE
+            };
+            let name = p.layout_no_wrap(
+                title.clone(),
+                FontId::proportional(if home { 14. } else { 15. }),
+                color,
+            );
+            // A waiting-count badge may leave room for the name but not
+            // both marks. Drop only the image, never half the wordmark.
+            let show_mark = home && width >= 30. + name.size().x;
             if show_mark {
                 p.image(
                     logo,
-                    Rect::from_min_size(rect.left_center() + vec2(10., -10.), vec2(20., 20.)),
+                    Rect::from_min_size(rect.left_center() + vec2(6., -10.), vec2(20., 20.)),
                     Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                     Color32::WHITE,
                 );
             }
-            p.text(
-                rect.left_center() + vec2(if show_mark { 34. } else { 5. }, 0.),
-                Align2::LEFT_CENTER,
-                &title,
-                FontId::proportional(if show_mark { 14. } else { 15. }),
-                Color32::WHITE,
-            );
+            let offset = if show_mark {
+                vec2(30., -1.)
+            } else {
+                vec2(5., 0.)
+            };
+            let pos = rect.left_center() + offset - vec2(0., name.size().y / 2.);
+            p.galley(pos, name, color);
             brand.on_hover_ui(|ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::Image::new((logo, vec2(20., 20.))).corner_radius(5));
@@ -289,18 +307,27 @@ impl Inbox {
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(32., 16.), Sense::hover());
-                        glyph(ui, rect.center(), Glyph::Search, muted());
+                        glyph(
+                            ui,
+                            rect.center(),
+                            Glyph::Search,
+                            muted().gamma_multiply(0.8),
+                        );
                         let trailing = if query.is_empty() { 0. } else { ICON };
                         let r = ui.add(
                             egui::TextEdit::singleline(query)
                                 .id_salt("sidebar-search")
-                                .margin(egui::Margin::ZERO)
+                                .margin(egui::Margin {
+                                    left: 1,
+                                    ..egui::Margin::ZERO
+                                })
                                 .hint_text(
                                     RichText::new(tr("Search", "검색"))
-                                        .color(muted())
-                                        .size(14.5),
+                                        .color(paint::label_color())
+                                        .size(14.5)
+                                        .extra_letter_spacing(0.4),
                                 )
-                                .desired_width((ui.available_width() - trailing).max(1.))
+                                .desired_width((ui.available_width() - trailing - 1.).max(1.))
                                 .frame(false),
                         );
                         let clear = trailing > 0.
@@ -387,17 +414,21 @@ impl Inbox {
             if r.hovered() || r.has_focus() || selected {
                 ui.painter().rect_filled(rect, 6, hover_fill());
             }
-            let color = if selected { ink() } else { muted() };
+            let color = if selected {
+                ink()
+            } else {
+                paint::label_color()
+            };
             ui.painter().text(
-                rect.left_center() + vec2(10., 0.),
+                rect.left_center() + vec2(10.5, 0.),
                 Align2::LEFT_CENTER,
                 label,
-                FontId::proportional(12.5),
+                FontId::proportional(12.25),
                 color,
             );
             if available {
                 ui.painter().text(
-                    rect.right_center() - vec2(30., 0.),
+                    rect.right_center() - vec2(30.5, 0.),
                     Align2::RIGHT_CENTER,
                     count.to_string(),
                     FontId::proportional(12.5),
@@ -407,7 +438,7 @@ impl Inbox {
                     ui,
                     rect.right_center() - vec2(16., 0.),
                     Glyph::Chevron,
-                    color,
+                    color.gamma_multiply(0.60),
                 );
             }
             r

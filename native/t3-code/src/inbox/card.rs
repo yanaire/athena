@@ -84,15 +84,25 @@ impl<'a> Layout<'a> {
             return self;
         }
         (self.environment, self.portable) = environment(config);
-        let instance = t["runtime"]["providerInstanceId"]
-            .as_str()
-            .unwrap_or_else(|| s(&t["modelSelection"], "instanceId"));
-        if !instance.trim().is_empty() {
+        // A missing runtime selection can use the model. An explicit
+        // malformed value must not borrow another account's mark.
+        let runtime = &t["runtime"];
+        if !runtime.is_null() && !runtime.is_object() {
+            return self;
+        }
+        let instance = match &runtime["providerInstanceId"] {
+            Value::Null => s(&t["modelSelection"], "instanceId"),
+            Value::String(value) => value.as_str(),
+            _ => return self,
+        };
+        if !instance.is_empty() && instance == instance.trim() {
             let mut providers = rows(config, "providers")
                 .iter()
                 .filter(|p| p["instanceId"] == instance);
             if let Some(p) = providers.next().filter(|p| {
-                providers.next().is_none() && p.get("environmentId").is_none_or(|e| e == id)
+                providers.next().is_none()
+                    && p.get("environmentId").is_none_or(|e| e == id)
+                    && p.get("enabled").is_none_or(|value| value == true)
             }) {
                 self.provider = match s(p, "driver") {
                     "codex" => "<>",
@@ -214,6 +224,9 @@ fn line(p: &Painter, area: Rect, label: &str, size: f32, color: Color32, right: 
         FontId::proportional(size),
         color,
     );
+    // Use the fork's 12/14 pt hierarchy. The bundled proportional face
+    // runs narrower than Inter; keep the extra tracking inside elision.
+    job.sections[0].format.extra_letter_spacing = if size >= 14. { 0.33 } else { 0.45 };
     job.wrap.max_width = area.width();
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -295,22 +308,30 @@ pub(super) fn show(
     } else {
         icon(ui, at, ic, muted());
     }
-    header.min.x += 22.;
-    let slot = Rect::from_min_max(pos2(header.left() + 22., header.top()), header.max);
-    let tone = if card.status { text_color() } else { muted() };
+    header.min.x += 23.;
+    let slot = Rect::from_min_max(
+        pos2(header.left() + 22., header.top()),
+        header.max - vec2(1., 0.),
+    );
+    let label = chrome::paint::label_color();
+    let tone = if card.status { text_color() } else { label };
     let left = line(&p, slot, &card.top, 12.5, tone, true);
     header.max.x = left - 6.;
     if let Some(color) = row.dot {
         p.circle_filled(header.right_center() - vec2(3.5, 0.), 3.5, color);
         header.max.x -= 13.;
     }
-    line(&p, header, card.project, 13., muted(), false);
+    line(&p, header, card.project, 12., label, false);
     line(
         &p,
         band(31., 20.),
         title,
-        14.5,
-        if active { ink() } else { text_color() },
+        14.,
+        if active {
+            ink()
+        } else {
+            ink().gamma_multiply(0.75)
+        },
         false,
     );
     if footer {
@@ -330,8 +351,8 @@ pub(super) fn show(
                 let clip = Rect::from_center_size(c, vec2(14., 14.));
                 p.rect_stroke(
                     clip.shrink(0.75),
-                    4,
-                    Stroke::new(1_f32, muted().gamma_multiply(0.65)),
+                    6,
+                    Stroke::new(1_f32, muted().gamma_multiply(0.50)),
                     egui::StrokeKind::Inside,
                 );
                 p.with_clip_rect(clip).text(
@@ -339,14 +360,14 @@ pub(super) fn show(
                     Align2::CENTER_CENTER,
                     card.provider,
                     FontId::monospace(9.),
-                    muted(),
+                    muted().gamma_multiply(0.85),
                 );
                 bottom.max.x -= 20.;
             }
             if !card.environment.is_empty() && bottom.width() >= 36. {
-                chrome::paint::machine(&p, bottom.left_center() + vec2(7., 0.), card.portable);
+                chrome::paint::card_machine(&p, bottom.left_center() + vec2(7., 0.), card.portable);
                 bottom.min.x += 20.;
-                line(&p, bottom, card.environment, 13., muted(), false);
+                line(&p, bottom, card.environment, 12., label, false);
             }
         }
     }
@@ -399,6 +420,33 @@ mod tests {
         let duplicate = config["providers"][1].clone();
         config["providers"].as_array_mut().unwrap().push(duplicate);
         assert_eq!(details(&config, &shell).2, "");
+    }
+
+    #[test]
+    fn a_mark_needs_an_explicit_usable_account_and_never_a_guessed_provider() {
+        let mut config = json!({"environment":{"environmentId":"a","label":"Studio"},
+            "providers":[{"instanceId":"private","driver":"codex","enabled":true}]});
+        let mut shell =
+            json!({"projects":[{"id":"p","title":"Demo"}],"threads":[{"id":"t","projectId":"p"}]});
+        assert_eq!(details(&config, &shell).2, "");
+        shell["threads"][0]["modelSelection"] = json!({"instanceId":"private"});
+        for invalid in [
+            json!(false),
+            json!({"providerInstanceId":0}),
+            json!({"providerInstanceId":" "}),
+            json!({"providerInstanceId":"missing"}),
+        ] {
+            shell["threads"][0]["runtime"] = invalid;
+            assert_eq!(details(&config, &shell).2, "");
+        }
+        shell["threads"][0]["runtime"] = json!({"providerInstanceId":null});
+        assert_eq!(details(&config, &shell).2, "<>");
+        for enabled in [json!(false), json!("true"), Value::Null] {
+            config["providers"][0]["enabled"] = enabled;
+            let (_, env, mark, _) = details(&config, &shell);
+            assert_eq!(env, "Studio");
+            assert_eq!(mark, "");
+        }
     }
 
     #[test]
