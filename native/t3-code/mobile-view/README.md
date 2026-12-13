@@ -27,3 +27,31 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
+
+## 대화 읽기
+
+`conversation::Conversation`은 Home을 연 것과 같은 egui 호스트에서 사용한다.
+`Intent::Open(key)`에 대응하는 `open_thread` 방문을 열고, 현재 포커스와 권한이 반영된
+`observe` 이후에만 `bind_timeline`으로 읽기표를 받는다. 새 방문·재연결·권한 전환이나
+이력의 기준 스냅샷 교체 시에는 이전 프레임, 지연 응답과 입력을 버리고 `scope`를 바꾼다.
+현재 표의 `Snapshot`과 운영자에 한한 `LocalRead`를 `Conversation::show`에 넘긴다.
+외부에서 임의로 조립한 분리된 피드가 아니라 **이번 프레임에 검증한 읽기**만 그린다.
+읽기표가 만료되거나 환경·대화가 섞이면 제목도 그리지 않고 `FeedError`를 반환한다.
+호스트는 오류 시 이전 프레임을 그대로 노출해서는 안 된다.
+
+- 원본 `apps/mobile/src/features/threads/ThreadFeed.tsx`의 단일 창 16pt 좌우 여백,
+  사용자 말풍선 폭 상한 85%와 우측 배치, 연속 입력 사이 간격, 왼쪽 답변을 따른다.
+  기본 본문은 `apps/mobile/src/lib/typography.ts`의 16pt/23pt다. 현재 테마의
+  전경색과 패널 색상에서 말풍선 배색을 구한다. 정적 텍스트는 명령이나 URL로 해석하지 않는다.
+- `pending-thread-feed.ts`의 대기 접힘, 전송 중/시작 중을 구분한다. 구조화된 문맥은
+  자리표시자, 첨부는 존재 여부만 표시한다. 게스트 승인 전·후, 작업 공간 준비 재시도 가능 여부,
+  승인 및 입력 요청은 표시 전용이다. 본문·알림을 눌러도 승인, 전송, 다운로드, 재시도가 일어나지 않는다.
+- 상단의 이전 활동과 뒤로 가기는 호스트가 명시적으로 활성화해야 한다. 각각
+  `conversation::Intent::LoadEarlier`와 `Back`만 반환한다. 이전 활동을 누른 경우에만
+  호스트가 동일한 `history(&reader)`에서 `begin`을 실행하고, 반환한 시도 표로
+  `apply` 또는 `failed`를 호출한다. 표시만으로 요청하거나 실패를 자동 재시도하지 않는다.
+  아래쪽에서 새 본문을 따라가되 사용자가 위로 스크롤했다면 마지막 줄로 강제 이동하지 않는다.
+
+이 단계는 읽기 화면이다. 작성창·키보드·파일 미리보기·Markdown 렌더링·시간·동적 애니메이션,
+작업 상세·카드 접기, 실제 이력 전송과 과거 페이지 병합 후 픽셀 단위 위치 복원은 별도 과제다.
+기기 설치나 실계정 동작 확인을 대신하지 않는다.

@@ -1,6 +1,7 @@
 //! Mobile egui views shared by native hosts. No window, transport or file access.
 #![forbid(unsafe_code)]
 
+pub mod conversation;
 mod paint;
 mod row;
 
