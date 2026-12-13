@@ -1201,6 +1201,8 @@ impl eframe::App for App {
         self.command_windows(ctx);
         self.history_windows(ctx);
         self.rename_window(ctx);
+        #[cfg(any(test, feature = "athena-preview"))]
+        self.apply_sample_quote(ctx);
         #[cfg(feature = "smoke")]
         if let Some(mut smoke) = self.smoke.take() {
             smoke.tick(self, ctx);

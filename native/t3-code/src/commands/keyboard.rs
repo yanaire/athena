@@ -86,6 +86,11 @@ pub(crate) fn composer_id(thread: &str) -> Id {
 }
 
 impl Commands {
+    #[cfg(any(test, feature = "athena-preview"))]
+    pub(crate) fn ime_active(&self) -> bool {
+        self.ime_owner.is_some()
+    }
+
     /// egui-winit can report the candidate-confirming Enter before *or* after Commit.
     /// Keep the entire confirmation frame for the IME, without suppressing the user's
     /// next independent Enter. Enabled alone is not a composition on macOS.

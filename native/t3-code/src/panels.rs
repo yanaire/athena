@@ -7,6 +7,8 @@ use egui::{Align, Context, Frame, Layout, Margin, RichText, Stroke, Ui, vec2};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
+#[cfg(any(test, feature = "athena-preview"))]
+mod athena_preview;
 pub(crate) mod browser;
 pub(crate) mod device;
 mod terminal;
@@ -24,11 +26,15 @@ pub enum Panel {
     Side,
     Browser,
     Device,
+    #[cfg(any(test, feature = "athena-preview"))]
+    AthenaPreview,
 }
 
 #[derive(Default)]
 pub struct Tools {
     pub panel: Panel,
+    #[cfg(any(test, feature = "athena-preview"))]
+    athena_preview: athena_preview::Preview,
     pub browser: browser::PanelState,
     pub device: device::PanelState,
     directory: String,
@@ -92,6 +98,11 @@ impl App {
     }
 
     pub fn load_panel(&mut self) {
+        #[cfg(any(test, feature = "athena-preview"))]
+        if self.tools.panel == Panel::AthenaPreview {
+            self.tools.athena_preview = Default::default();
+            return;
+        }
         let cwd = self.cwd();
         if cwd.is_empty() {
             return;
@@ -122,6 +133,8 @@ impl App {
             Panel::Side => self.refresh_side(),
             Panel::Browser => self.load_browser(),
             Panel::Device => self.load_devices(),
+            #[cfg(any(test, feature = "athena-preview"))]
+            Panel::AthenaPreview => {}
             Panel::None => {}
         }
     }
@@ -165,6 +178,8 @@ impl App {
             Panel::Side => crate::locale::tr("Side chat", "사이드 채팅"),
             Panel::Browser => crate::locale::tr("Browser", "브라우저"),
             Panel::Device => crate::locale::tr("Devices", "기기"),
+            #[cfg(any(test, feature = "athena-preview"))]
+            Panel::AthenaPreview => athena_preview::title(),
             Panel::None => return,
         };
         let max_width = if self.commands.maximized {
@@ -227,6 +242,8 @@ impl App {
                     Panel::Side => self.side_chat(ui),
                     Panel::Browser => self.browser_panel(ui),
                     Panel::Device => self.device_panel(ui),
+                    #[cfg(any(test, feature = "athena-preview"))]
+                    Panel::AthenaPreview => self.athena_preview(ui),
                     Panel::None => {}
                 }
             });

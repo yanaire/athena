@@ -43,6 +43,8 @@ tempfile = "3"
 
 [features]
 smoke = []
+# Local, synthetic results only. No Athena engine or connector.
+athena-preview = []
 
 [[bin]]
 name = "t3-offline-provider"

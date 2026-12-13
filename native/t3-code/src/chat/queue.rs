@@ -8,6 +8,11 @@ pub struct Queue {
 }
 
 impl Queue {
+    #[cfg(any(test, feature = "athena-preview"))]
+    pub(crate) fn can_append_example(&self) -> bool {
+        self.editing.is_none() && self.dispatch.is_none()
+    }
+
     pub fn reset_dispatch(&mut self) {
         self.fresh = false;
         self.dispatch = None;
@@ -91,6 +96,17 @@ impl App {
                 .clicked()
             {
                 self.show_branches();
+                ui.close();
+            }
+            #[cfg(any(test, feature = "athena-preview"))]
+            if ui
+                .add_enabled(
+                    !self.tools.dirty(),
+                    egui::Button::new(crate::locale::tr("Athena · Preview", "아테나 · 미리보기")),
+                )
+                .clicked()
+            {
+                self.toggle_panel(Panel::AthenaPreview);
                 ui.close();
             }
             ui.separator();
