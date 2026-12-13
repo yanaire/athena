@@ -197,7 +197,20 @@ impl Search {
         let from_query = !composing
             && self.query.is_empty()
             && left.memory(|m| m.has_focus(field))
-            && left.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft));
+            // consume_key(NONE, ...) also matches Shift/Alt. Only transfer
+            // focus for a plain Left press. Preserve every other event.
+            && left.input_mut(|input| {
+                if !input.focused {
+                    return false;
+                }
+                let before = input.events.len();
+                input.events.retain(|event| {
+                    !matches!(event, egui::Event::Key {
+                        key: Key::ArrowLeft, pressed: true, modifiers, ..
+                    } if *modifiers == Modifiers::NONE)
+                });
+                input.events.len() != before
+            });
         left.spacing_mut().item_spacing.y = 4.;
         egui::ScrollArea::vertical()
             .id_salt("providers")

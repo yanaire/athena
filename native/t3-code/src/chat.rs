@@ -52,6 +52,48 @@ fn mode_label(mode: &str) -> &'static str {
     known_mode_label(mode).unwrap_or_else(|| crate::locale::tr("Unavailable", "사용 불가"))
 }
 
+// The hint is painted by TextEdit but never sizes its editable galley.
+// Keep two 22.75 pt lines, or three compact lines in the same 48 pt interior.
+fn composer_hint(ui: &Ui, margin: Margin, running: bool) -> egui::WidgetText {
+    use egui::emath::GuiRounding as _;
+    let label = if running {
+        crate::locale::tr(
+            "Queue a follow-up message",
+            "다음 메시지를 대기열에 추가하세요",
+        )
+    } else {
+        crate::locale::tr(
+            "Ask anything. @ files, /model to change models",
+            "무엇이든 물어보세요. @ 파일, /model 모델 선택",
+        )
+    };
+    // Allow the 1 pt inset and a raster pixel of overhang on each side.
+    let width = (ui.available_width() - margin.sum().x).max(24.)
+        - 2.
+        - 2. / ui.painter().pixels_per_point();
+    let font = heading::font(ui.painter(), 14., false);
+    let layout = |height| {
+        let mut job = egui::text::LayoutJob::simple(label.into(), font.clone(), muted(), width);
+        job.sections[0].format.line_height = Some(height);
+        job.wrap.max_rows = 3;
+        ui.painter().layout_job(job)
+    };
+    let mut hint = layout(22.75);
+    if hint.rows.len() > 2 {
+        hint = layout(16.);
+    }
+    // TextEdit anchors the hint at the text cursor. Align the visible ink
+    // inside its own inset without nudging the real caret or the scroll area.
+    let g = std::sync::Arc::make_mut(&mut hint);
+    let center = if g.rows.len() == 1 { 12. } else { 24. };
+    let shift = vec2(1., center - g.mesh_bounds.center().y).round_to_pixels(g.pixels_per_point);
+    for row in &mut g.rows {
+        row.pos += shift;
+    }
+    g.mesh_bounds = g.mesh_bounds.translate(shift);
+    hint.into()
+}
+
 fn card() -> Frame {
     Frame::new()
         .fill(surface())
@@ -700,29 +742,17 @@ impl App {
                 .max_height(137.)
                 .id_salt("draft")
                 .show(ui, |ui| {
+                    let margin = Margin::symmetric(8, 3);
                     egui::TextEdit::multiline(&mut self.draft.text)
                         .id(input_id)
                         .interactive(!covered)
                         .desired_rows(2)
                         .min_size(vec2(0., 54.))
-                        .margin(Margin::symmetric(8, 3))
+                        .margin(margin)
                         .desired_width(f32::INFINITY)
                         .frame(false)
                         .font(egui::FontId::proportional(14.))
-                        .hint_text(
-                            RichText::new(if running {
-                                crate::locale::tr(
-                                    "Queue a follow-up message",
-                                    "다음 메시지를 대기열에 추가하세요",
-                                )
-                            } else {
-                                crate::locale::tr(
-                                    "Ask anything. @ files, /model to change models",
-                                    "무엇이든 물어보세요. @ 파일, /model 모델 선택",
-                                )
-                            })
-                            .color(muted()),
-                        )
+                        .hint_text(composer_hint(ui, margin, running))
                         .show(ui)
                 })
                 .inner;

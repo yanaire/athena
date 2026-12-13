@@ -4,6 +4,7 @@ use egui::{Event, ImeEvent, PointerButton, Pos2, RawInput, Rect, vec2};
 mod cycle_keys;
 mod docked;
 mod interrupted;
+mod query_left;
 
 // Real egui input. Capture only the arguments that may reach change_model;
 // no workspace, host, configuration writes or provider invocation.

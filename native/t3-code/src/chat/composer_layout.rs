@@ -78,17 +78,51 @@ pub(super) fn changes_clicked(ui: &mut Ui, git: &Value) -> bool {
             .inner
 }
 
+// Light default blue mirrors the fork's compact blueprint at 64% opacity.
+// Paint on the parent layer so egui doesn't fade the disabled artwork twice.
+fn idle_blueprint(p: &egui::Painter, rect: Rect) {
+    let center = rect.center();
+    let mut path = egui::epaint::tessellator::Path::default();
+    path.add_circle(center, rect.width() / 2.);
+    let mut disk = egui::Mesh::default();
+    path.fill(1. / p.pixels_per_point(), Color32::WHITE, &mut disk);
+    let low = Color32::from_rgb(16, 64, 212);
+    let high = Color32::from_rgb(72, 160, 255);
+    for v in &mut disk.vertices {
+        let t = (v.pos - rect.min).dot(vec2(1., 0.6)) / (1.6 * rect.width());
+        v.color = low
+            .lerp_to_gamma(high, t)
+            .gamma_multiply(0.64 * f32::from(v.color.a()) / 255.);
+    }
+    p.add(egui::Shape::mesh(disk));
+    let pen = Stroke::new(1.8_f32, Color32::WHITE);
+    let tip = center - vec2(0., 4.5);
+    p.line_segment([tip, center + vec2(0., 4.5)], pen);
+    for x in [-4., 4.] {
+        p.line_segment([tip, tip + vec2(x, 4.)], pen);
+    }
+}
+
 fn submit(ui: &mut Ui, enabled: bool, hint: &str) -> bool {
+    let blueprint = (!enabled
+        && ui.is_enabled()
+        && !ui.visuals().dark_mode
+        && accent_color() == Color32::from_rgb(61, 91, 203))
+    .then(|| ui.painter().clone());
     let response = ui
         .add_enabled_ui(enabled, |ui| {
             let (rect, r) = ui.allocate_exact_size(vec2(32., 32.), egui::Sense::click());
-            let fill = if enabled {
-                accent_color()
+            if let Some(p) = &blueprint {
+                idle_blueprint(p, rect);
             } else {
-                Color32::from_rgb(93, 147, 250)
-            };
-            ui.painter().circle_filled(rect.center(), 16., fill);
-            icon(ui, rect.center(), Icon::Send, Color32::WHITE);
+                let fill = if enabled {
+                    accent_color()
+                } else {
+                    Color32::from_rgb(93, 147, 250)
+                };
+                ui.painter().circle_filled(rect.center(), 16., fill);
+                icon(ui, rect.center(), Icon::Send, Color32::WHITE);
+            }
             if r.has_focus() || r.hovered() {
                 ui.painter()
                     .circle_stroke(rect.center(), 15., Stroke::new(1_f32, ink()));
