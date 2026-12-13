@@ -819,8 +819,8 @@ impl App {
             | Job::UseReset
             | Job::CodexFeedback
             | Job::ModeLimits => self.receive_account(job, reply.serial, data),
-            Job::Usage
-            | Job::Telemetry
+            Job::Usage => self.receive_usage(reply.serial, data),
+            Job::Telemetry
             | Job::ProcessInfo
             | Job::Storage
             | Job::Traces

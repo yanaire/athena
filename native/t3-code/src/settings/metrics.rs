@@ -1,9 +1,6 @@
 use super::*;
-use chrono::{Days, Utc};
-use std::{
-    collections::BTreeMap,
-    time::{Duration, Instant},
-};
+mod usage;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct Metrics {
@@ -13,14 +10,12 @@ pub struct Metrics {
     pub(super) collector: Option<Collector>,
     pub(crate) triage: Option<String>,
     pub(super) release: Value,
-    usage: Value,
+    usage: usage::Usage,
     history: Value,
     processes: Value,
     storage: Value,
     traces: Value,
     report: Value,
-    days: u64,
-    filter: String,
     last: Option<Instant>,
     confirm: Option<&'static str>,
 }
@@ -96,7 +91,6 @@ impl App {
                     self.settings.visible = false;
                 }
             }
-            Job::Usage => m.usage = data,
             Job::Telemetry => m.history = data,
             Job::ProcessInfo => m.processes = data,
             Job::Traces => m.traces = data,
@@ -107,20 +101,6 @@ impl App {
             }
             _ => {}
         }
-    }
-
-    pub fn load_usage(&mut self) {
-        let m = &mut self.settings.metrics;
-        if m.days == 0 {
-            m.days = 7;
-        }
-        let end = Utc::now().date_naive();
-        let start = end - Days::new(m.days.saturating_sub(1));
-        self.load(
-            Job::Usage,
-            "server.getUsageSummary",
-            json!({"sinceDay":start.to_string(),"untilDay":end.to_string(),"timeZone":"UTC"}),
-        );
     }
 
     pub fn refresh_metrics(&mut self) {
@@ -134,103 +114,6 @@ impl App {
         );
         self.load(Job::Storage, "server.getDatabaseStorage", json!({}));
         self.load(Job::Traces, "server.getTraceDiagnostics", json!({}));
-    }
-
-    pub fn usage_screen(&mut self, ui: &mut Ui) {
-        if self.account_screen(ui) {
-            return;
-        }
-        let m = &mut self.settings.metrics;
-        heading(ui, "사용량");
-        let mut reload = false;
-        ui.horizontal_wrapped(|ui| {
-            for (days, title) in [(1, "오늘"), (7, "7일"), (30, "30일"), (90, "90일")] {
-                reload |= ui.selectable_value(&mut m.days, days, title).clicked();
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut m.filter)
-                    .desired_width(155.)
-                    .hint_text("모델 검색"),
-            );
-            reload |= button(ui, Icon::Refresh, "", false).clicked();
-        });
-        if reload {
-            self.load_usage();
-            return;
-        }
-        if self.jobs.busy(Job::Usage) {
-            ui.spinner();
-            return;
-        }
-        let query = m.filter.to_lowercase();
-        caption(
-            ui,
-            &format!(
-                "{} – {}  ·  UTC  ·  이 프로필에 기록된 대화",
-                s(&m.usage, "sinceDay"),
-                s(&m.usage, "untilDay")
-            ),
-        );
-        let mut days = BTreeMap::new();
-        let mut models = BTreeMap::new();
-        let mut tokens = 0u64;
-        let mut cost = 0.;
-        let mut unknown = 0;
-        for b in rows(&m.usage, "buckets") {
-            let model = format!("{}  /  {}", s(b, "provider"), s(b, "model"));
-            if !model.to_lowercase().contains(&query) {
-                continue;
-            }
-            let totals = &b["totals"];
-            let n = |key: &str| totals[key].as_u64().unwrap_or_default();
-            let input =
-                n("uncachedInputTokens") + n("cachedInputTokens") + n("cacheCreationTokens");
-            let output = n("outputTokens");
-            tokens += input + output;
-            let unpriced = b["unpricedRecords"].as_u64().unwrap_or_default();
-            unknown += unpriced;
-            let value = b["costUsd"].as_f64().unwrap_or_default();
-            cost += value;
-            *days.entry(s(b, "day")).or_insert(0.) += (input + output) as f64;
-            let model = models.entry(model).or_insert((0, 0, 0., 0));
-            model.0 += input;
-            model.1 += output;
-            model.2 += value;
-            model.3 += unpriced;
-        }
-        if models.is_empty() {
-            caption(ui, "이 기간에 제공자가 보고한 사용량이 없습니다.");
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            chip(ui, &format!("{tokens} 토큰"), accent());
-            chip(ui, &format!("확인된 비용 \u{24}{cost:.4}"), success());
-            if unknown > 0 {
-                caption(ui, &format!("비용 미확인 {unknown}건 제외"));
-            }
-        });
-        let values = days.values().copied().collect::<Vec<_>>();
-        chart(ui, &values, "토큰");
-        egui::Grid::new("usage")
-            .min_col_width(103.)
-            .striped(true)
-            .show(ui, |ui| {
-                for h in ["모델", "입력", "출력", "비용"] {
-                    ui.strong(h);
-                }
-                ui.end_row();
-                for (name, (input, output, cost, missing)) in models {
-                    ui.label(name);
-                    ui.label(input.to_string());
-                    ui.label(output.to_string());
-                    ui.label(if missing > 0 && cost == 0. {
-                        "미확인".into()
-                    } else {
-                        format!("\u{24}{cost:.4}")
-                    });
-                    ui.end_row();
-                }
-            });
     }
 
     pub fn diagnostics_screen(&mut self, ui: &mut Ui) {
