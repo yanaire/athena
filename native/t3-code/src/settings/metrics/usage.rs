@@ -2,6 +2,7 @@
 use super::*;
 use crate::locale::{message, tr};
 use chrono::Utc;
+mod shortcuts;
 mod summary;
 use summary::{Metric, Period, Summary, Window};
 
@@ -46,6 +47,7 @@ pub(super) struct Usage {
     metric: Metric,
     filter: String,
     read: Option<Read>,
+    visit: Option<(u64, shortcuts::Visit)>,
 }
 
 impl App {

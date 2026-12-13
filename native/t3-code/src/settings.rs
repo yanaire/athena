@@ -319,6 +319,7 @@ impl App {
             return;
         }
         let mut open = true;
+        let mut close_usage = false;
         nav::show(ctx, self.settings.tab, &mut open, |ui, height, next| {
             if let Some(tab) = next {
                 self.open_settings(tab);
@@ -350,7 +351,12 @@ impl App {
                         2 => self.provider_settings(ui),
                         3 => self.shortcut_settings(ui),
                         4 => self.appearance(ui),
-                        6 => self.usage_screen(ui),
+                        6 => {
+                            close_usage = self.usage_toggle(ui);
+                            if !close_usage {
+                                self.usage_screen(ui);
+                            }
+                        }
                         7 => self.task_screen(ui),
                         8 => self.flows_screen(ui),
                         9 => self.agent_tools_screen(ui),
@@ -364,7 +370,7 @@ impl App {
                     }
                 });
         });
-        if !open {
+        if !open || close_usage {
             nav::clear_search(ctx);
             self.settings.codex_check.clear();
             self.settings.visible = false;

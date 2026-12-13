@@ -439,6 +439,23 @@ pub fn label(rule: &Value) -> String {
 }
 
 impl App {
+    pub(crate) fn usage_binding(&self, key: Key, mods: Modifiers) -> Option<&str> {
+        if self.commands.ime_owner.is_some()
+            || self.commands.palette
+            || self.commands.picker.open()
+            || self.commands.find
+            || self.rename.is_some()
+        {
+            return None;
+        }
+        let id = key_id(key);
+        rows(&self.config, "keybindings")
+            .iter()
+            .rev()
+            .find(|b| fits(b, &id, mods, false) && self.shortcut_when(&b["whenAst"], false))
+            .map(|b| s(b, "command"))
+    }
+
     fn shortcut_when(&self, v: &Value, editing: bool) -> bool {
         if v.is_null() {
             return true;

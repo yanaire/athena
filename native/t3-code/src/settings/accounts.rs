@@ -163,6 +163,20 @@ impl Notice {
 }
 
 impl Accounts {
+    // The feedback draft can outlive focus on its field. A page shortcut
+    // must not call leave() and discard it, or change a pending confirmation.
+    pub(super) fn usage_tab(&self) -> Option<bool> {
+        (self.edit.is_none()
+            && self.confirm.is_null()
+            && self.report.as_ref().is_none_or(String::is_empty)
+            && !self.send)
+            .then_some(self.limits)
+    }
+
+    pub(super) fn show_limits(&mut self) {
+        self.limits = true;
+    }
+
     pub fn leave(&mut self) {
         self.edit = None;
         self.confirm = Value::Null;
