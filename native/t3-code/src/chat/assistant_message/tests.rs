@@ -268,3 +268,29 @@ fn streaming_and_voice_rows_keep_their_controls_and_never_auto_submit() {
         assert!(click.copied.is_empty());
     }
 }
+
+#[test]
+fn markdown_actions_follow_the_language_but_copy_only_the_code() {
+    use crate::locale::{Language::*, activate};
+    let ctx = Context::default();
+    let mut reply = item();
+    reply["text"] = json!("[Note](notes.md)\n\n~~~\n코드 복사 · 한글\n~~~");
+    let draw = |events| frame(&ctx, &reply, 460., None, events);
+    for (lang, file, title, copy) in [
+        (English, "Open file · notes.md", "Code", "Copy code"),
+        (Korean, "파일 열기 · notes.md", "코드", "코드 복사"),
+        (English, "Open file · notes.md", "Code", "Copy code"),
+    ] {
+        activate(lang);
+        let row = draw(vec![Event::PointerGone]);
+        assert!(row.copied.is_empty());
+        assert!(row.find(file).is_positive() && row.find(title).is_positive());
+        let pos = row.find(copy).center();
+        draw(vec![Event::PointerMoved(pos)]);
+        let down = draw(vec![button_at(pos, true)]);
+        assert!(down.copied.is_empty());
+        let up = draw(vec![button_at(pos, false)]);
+        assert_eq!(up.actions, Actions::default());
+        assert_eq!(up.copied, ["코드 복사 · 한글\n"]);
+    }
+}

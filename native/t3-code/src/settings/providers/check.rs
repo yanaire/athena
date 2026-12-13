@@ -1,6 +1,7 @@
 //! Explicit, desktop-only check. Discovery and model selection still use the
 //! regular config; only the scoped refresh reply can set this ephemeral line.
 use super::{Policy, Ui, Value, json, rows, s};
+use crate::locale::tr;
 
 pub(crate) type Clock = (i64, u64);
 
@@ -117,11 +118,26 @@ impl Outcome {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Ready => "실행 검사에서 오류가 보고되지 않았습니다.",
-            Self::Launch => "Codex를 시작하지 못했습니다. 실행 파일과 권한을 확인하세요.",
-            Self::Initialize => "Codex가 시작됐지만 초기화를 마치지 못했습니다.",
-            Self::Timeout => "Codex 응답을 기다리다 시간이 초과됐습니다.",
-            Self::Unknown => "실행 상태를 확인하지 못했습니다.",
+            Self::Ready => tr(
+                "The launch check reported no errors.",
+                "실행 검사에서 오류가 보고되지 않았습니다.",
+            ),
+            Self::Launch => tr(
+                "Could not start Codex. Check the executable and permissions.",
+                "Codex를 시작하지 못했습니다. 실행 파일과 권한을 확인하세요.",
+            ),
+            Self::Initialize => tr(
+                "Codex started but did not finish initializing.",
+                "Codex가 시작됐지만 초기화를 마치지 못했습니다.",
+            ),
+            Self::Timeout => tr(
+                "Timed out waiting for Codex to respond.",
+                "Codex 응답을 기다리다 시간이 초과됐습니다.",
+            ),
+            Self::Unknown => tr(
+                "Could not verify launch status.",
+                "실행 상태를 확인하지 못했습니다.",
+            ),
         }
     }
 }
@@ -211,12 +227,18 @@ impl Check {
         let pending = self.0.as_ref().is_some_and(|t| t.outcome.is_none());
         let enabled = view.ready && !pending;
         let key = ("codex-check", env, id, view.generation, view.clock);
-        let hint = "이 Codex만 실행해 계정 상태, 사용 한도와 모델 목록을 새로 읽습니다. 로그인하거나 메시지를 보내지 않습니다.";
+        let hint = tr(
+            "Run only this Codex instance to refresh its account status, usage limits, and model list. This does not sign in or send a message.",
+            "이 Codex만 실행해 계정 상태, 사용 한도와 모델 목록을 새로 읽습니다. 로그인하거나 메시지를 보내지 않습니다.",
+        );
         let response = ui
             .push_id(key, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let button = ui
-                        .add_enabled(enabled, egui::Button::new("실행 상태 확인"))
+                        .add_enabled(
+                            enabled,
+                            egui::Button::new(tr("Check launch status", "실행 상태 확인")),
+                        )
                         .on_hover_text(hint);
                     if let Some(t) = &self.0
                         && t.id == id
@@ -227,7 +249,7 @@ impl Check {
                             }
                             None => {
                                 ui.spinner();
-                                ui.label("실행 확인 중…");
+                                ui.label(tr("Checking launch status…", "실행 확인 중…"));
                             }
                             _ => {}
                         }

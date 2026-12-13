@@ -208,6 +208,7 @@ impl Demo {
 
 #[test]
 fn explicit_pointer_release_only_once_then_scoped_error_and_recovery() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let mut d = Demo::new();
     let original = d.config.clone();
     let first = d.frame(vec![]);
@@ -304,4 +305,26 @@ fn no_raw_messages_paths_or_old_results_survive_a_new_check() {
         d.clock.0 += 1;
         assert!(!d.frame(vec![]).contains(Outcome::Unknown.label()));
     }
+}
+
+#[test]
+fn switching_language_does_not_start_a_new_check_or_turn_a_launch_error_into_success() {
+    use crate::locale::{Language::*, activate};
+    activate(English);
+    let mut d = Demo::new();
+    assert_eq!(d.frame(vec![]).matches("Check launch status").count(), 2);
+    d.click();
+    assert!(d.frame(vec![]).contains("Checking launch status…"));
+    activate(Korean);
+    assert!(d.frame(vec![]).contains("실행 확인 중…"));
+    d.clock.0 += 1;
+    d.deliver(Ok(response(Outcome::Launch)));
+    assert!(d.frame(vec![]).contains("Codex를 시작하지 못했습니다."));
+    activate(English);
+    let text = d.frame(vec![]);
+    assert!(text.contains("Could not start Codex.") && !text.contains(Outcome::Ready.label()));
+    assert_eq!(
+        d.commands,
+        vec![json!({"instanceId":"work","fresh":true,"refreshModels":true})]
+    );
 }

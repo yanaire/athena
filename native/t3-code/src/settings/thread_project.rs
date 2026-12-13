@@ -33,7 +33,11 @@ impl Settings {
             s(project, "workspaceRoot"),
             s(&target.detail["thread"], "worktreePath"),
         );
-        let response = ui.push_id(scope, |ui| ui.button("프로젝트 설정")).inner;
+        let response = ui
+            .push_id(scope, |ui| {
+                ui.button(crate::locale::tr("Project settings", "프로젝트 설정"))
+            })
+            .inner;
         if response.clicked() {
             // Same controls as the existing Project tab. Don't run the generic
             // tab transition: it tears down previews and aborts pending logins.

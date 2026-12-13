@@ -1,6 +1,6 @@
 //! Render agent text as native widgets. Markdown and inline HTML never create
 //! a browser context and remote image links are never fetched implicitly.
-use crate::theme::*;
+use crate::{locale::tr, theme::*};
 use egui::{Color32, FontId, Frame, Label, RichText, Stroke, TextFormat, Ui, text::LayoutJob};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
@@ -105,7 +105,10 @@ impl Block {
                         && !url.starts_with('#')
                         && !url.contains(':')
                         && ui
-                            .link(RichText::new(format!("파일 열기 · {url}")).small())
+                            .link(
+                                RichText::new(format!("{} · {url}", tr("Open file", "파일 열기")))
+                                    .small(),
+                            )
                             .clicked()
                     {
                         self.selected = Some(url);
@@ -145,9 +148,16 @@ pub fn code(ui: &mut Ui, lang: &str, source: &str) {
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                caption(ui, if lang.is_empty() { "코드" } else { lang });
+                caption(
+                    ui,
+                    if lang.is_empty() {
+                        tr("Code", "코드")
+                    } else {
+                        lang
+                    },
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("코드 복사").clicked() {
+                    if ui.small_button(tr("Copy code", "코드 복사")).clicked() {
                         ui.ctx().copy_text(source.to_owned());
                     }
                 });
