@@ -1,0 +1,128 @@
+name: Check T3 Rust portable release binaries
+
+on:
+  push:
+    branches: [rust/t3-code-parity]
+    paths: ['.github/workflows/check-t3-portable.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: t3-portable-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  portable:
+    if: github.ref == 'refs/heads/rust/t3-code-parity'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        working-directory: native/t3-code
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build only the native release app, without the smoke feature
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.100.1 --profile minimal
+          rustc +1.100.1 -vV | tr -d '\r' | grep -Fx "host: $TARGET"
+          cargo +1.100.1 fetch --locked --target "$TARGET"
+          cargo +1.100.1 build --release --locked --offline --no-default-features \
+            --target "$TARGET" --target-dir target -p t3-code --bin t3-code
+      - name: Verify extracted bytes and CLI boundary, not installation or GUI
+        shell: python
+        run: |
+          import hashlib, json, os, shutil, subprocess, tempfile, zipfile
+          from pathlib import Path
+
+          target = os.environ["TARGET"]
+          name = "t3-code.exe" if os.name == "nt" else "t3-code"
+          source = Path("target") / target / "release" / name
+          if source.is_symlink() or not source.is_file() or not source.stat().st_size:
+              raise SystemExit("Missing standalone release binary")
+          metadata = json.loads(subprocess.check_output([
+              "cargo", "+1.100.1", "metadata", "--no-deps", "--offline", "--locked", "--format-version=1"
+          ], timeout=30))
+          version, = [p["version"] for p in metadata["packages"] if p["name"] == "t3-code"]
+
+          def digest(path):
+              sha = hashlib.sha256()
+              with path.open("rb") as stream:
+                  for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                      sha.update(chunk)
+              return sha.hexdigest()
+
+          runner = Path(os.environ["RUNNER_TEMP"]).resolve()
+          if Path(os.environ["GITHUB_WORKSPACE"]).resolve() in (runner, *runner.parents):
+              raise SystemExit("Expected runner temp outside checkout")
+          with tempfile.TemporaryDirectory(dir=runner, prefix="t3-portable-") as folder:
+              root = Path(folder)
+              original = digest(source)
+              archive = root / "app.zip"
+              with zipfile.ZipFile(archive, "x") as package:
+                  package.write(source, name)
+              archive_sha = digest(archive)
+              clean = root / "한글 경로"
+              clean.mkdir()
+              app = clean / name
+              with zipfile.ZipFile(archive) as package:
+                  if package.namelist() != [name]:
+                      raise SystemExit("Expected just the native executable")
+                  with package.open(name) as src, app.open("xb") as dst:
+                      shutil.copyfileobj(src, dst)
+              if digest(app) != original:
+                  raise SystemExit("Extracted executable differs from build")
+              if os.name != "nt":
+                  app.chmod(0o700)
+              home, empty, tmp = [root / part for part in ("home", "empty", "tmp")]
+              for directory in (home, empty, tmp):
+                  directory.mkdir()
+              env = {k: str(home) for k in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA")}
+              env.update(PATH=str(empty), TEMP=str(tmp), TMPDIR=str(tmp), TMP=str(tmp), NO_COLOR="1")
+              if os.name == "nt":
+                  env.update(SystemRoot=os.environ["SystemRoot"], WINDIR=os.environ["WINDIR"])
+
+              def probe(*args):
+                  return subprocess.run([str(app), *args], cwd=clean, env=env, timeout=15,
+                                        stdin=subprocess.DEVNULL, capture_output=True)
+
+              info = probe("--version")
+              if info.returncode != 0 or info.stdout.strip() != f"t3-code {version}".encode():
+                  raise SystemExit("Unexpected or missing release version")
+              # Give the option a value: a smoke build also exits 2 when the value is missing.
+              denied = probe("--smoke", str(root / "unexpected"))
+              if denied.returncode != 2 or b"unexpected argument '--smoke'" not in denied.stderr:
+                  raise SystemExit("Release binary did not reject --smoke")
+              if (root / "unexpected").exists() or (home / ".t3-rust").exists():
+                  raise SystemExit("Unexpected profile or smoke output")
+              if digest(app) != original or digest(archive) != archive_sha:
+                  raise SystemExit("Executable or package changed during verification")
+              report = dict(commit=os.environ["GITHUB_SHA"], target=target, version=version,
+                            executable_sha256=original, zip_sha256=archive_sha,
+                            version_exit=info.returncode, smoke_rejection_exit=denied.returncode)
+          with (runner / "t3-portable-result.json").open("x", encoding="utf-8") as output:
+              json.dump(report, output, sort_keys=True)
+      - name: Keep metadata only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: t3-portable-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t3-portable-result.json
+          if-no-files-found: error
+          retention-days: 1
