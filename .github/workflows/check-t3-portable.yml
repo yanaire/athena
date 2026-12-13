@@ -46,7 +46,7 @@ jobs:
           cargo +1.100.1 fetch --locked --target "$TARGET"
           cargo +1.100.1 build --release --locked --offline --no-default-features \
             --target "$TARGET" --target-dir target -p t3-code --bin t3-code
-      - name: Verify extracted bytes and CLI boundary, not installation or GUI
+      - name: Verify extracted CLI and release window, not installation or provider use
         shell: python
         run: |
           import hashlib, json, os, shutil, subprocess, tempfile, zipfile
@@ -117,6 +117,15 @@ jobs:
               report = dict(commit=os.environ["GITHUB_SHA"], target=target, version=version,
                             executable_sha256=original, zip_sha256=archive_sha,
                             version_exit=info.returncode, smoke_rejection_exit=denied.returncode)
+              # Poll this release process only. No foreground input, screen capture or signing.
+              import runpy
+              try:
+                  script = Path(os.environ["GITHUB_WORKSPACE"]) / ".github/scripts/t3-portable-window.py"
+                  report["window"] = runpy.run_path(str(script))["verify"](root, app, version, original, digest)
+              except Exception:
+                  raise SystemExit("Hosted release GUI check failed") from None
+              if digest(archive) != archive_sha:
+                  raise SystemExit("Archive changed during GUI check")
           with (runner / "t3-portable-result.json").open("x", encoding="utf-8") as output:
               json.dump(report, output, sort_keys=True)
       - name: Keep metadata only
