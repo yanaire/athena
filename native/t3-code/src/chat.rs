@@ -213,6 +213,16 @@ impl App {
     }
 }
 
+// Shared with Find: queued input belongs to the queue editor until its
+// run ends, so there is no corresponding row to scroll to in this pass.
+pub(crate) fn hidden_queued_turn(detail: &Value, item: &Value) -> bool {
+    item["type"] == "user_message"
+        && item["inputIntent"] == "queued_turn"
+        && rows(detail, "runs")
+            .iter()
+            .any(|r| r["id"] == item["runId"] && r["completedAt"].is_null())
+}
+
 impl App {
     pub fn chat(&mut self, ui: &mut Ui) {
         if self.detail.is_null() {
@@ -321,13 +331,14 @@ impl App {
         let mut refuse_move = None;
         let mut stop_agent = None;
         let mut speak = None;
-        // When the matched prompt opens, center its new bounds before
-        // bottom-follow can overwrite that one explicit find navigation.
-        let reveal_prompt = self.commands.scroll_to.as_deref().is_some_and(|id| {
-            rows(&self.detail, "turnItems").iter().any(|item| {
-                item["id"] == id && item["type"] == "user_message" && user_message::plain(item)
-            })
-        });
+        // Suspend following for the one frame that consumes a find request.
+        // Otherwise the bottom anchor can undo centering a matching reply.
+        let reveal = self.prepare_find_jump(ui.ctx())
+            || self.commands.scroll_to.as_deref().is_some_and(|id| {
+                rows(&self.detail, "turnItems").iter().any(|item| {
+                    item["id"] == id && item["type"] == "user_message" && user_message::plain(item)
+                })
+            });
         let copy_targets = reply_copy::targets(
             &self.detail,
             s(&self.config["environment"], "environmentId"),
@@ -340,14 +351,13 @@ impl App {
             || self.commands.palette
             || self.commands.picker.open()
             || self.outputs_sheet_layout(ui.ctx());
-        let scroll = egui::ScrollArea::vertical().id_salt(("chat",&self.thread)).stick_to_bottom(!reveal_prompt).animated(!reveal_prompt)
-            .auto_shrink([false,false]).show(ui,|ui|{
+        let scroll = timeline_end::messages(&self.thread, reveal).show(ui,|ui|{
                 ui.set_width(ui.available_width());
                 ui.add_space(24.);
                 self.inherited_history(ui);
                 for (item,copy) in rows(&self.detail,"turnItems").iter().zip(copy_targets){
                     let kind=s(item,"type");
-                    if kind=="user_message"&&item["inputIntent"]=="queued_turn"&&rows(&self.detail,"runs").iter().any(|r|r["id"]==item["runId"]&&r["completedAt"].is_null()){continue;}
+                    if hidden_queued_turn(&self.detail,item){continue;}
                     let rendered=ui.push_id(s(item,"id"),|ui|match kind{
                         "user_message" if user_message::plain(item)=>{
                             let visit=user_message::Visit{

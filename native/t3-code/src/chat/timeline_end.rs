@@ -16,6 +16,16 @@ struct Away {
     since: f64,
 }
 
+/// Scroll-to-row and bottom-follow are mutually exclusive for this pass.
+/// Afterward egui keeps the requested position until the reader returns.
+pub(super) fn messages(thread: &str, reveal: bool) -> egui::ScrollArea {
+    egui::ScrollArea::vertical()
+        .id_salt(("chat", thread))
+        .stick_to_bottom(!reveal)
+        .animated(!reveal)
+        .auto_shrink([false, false])
+}
+
 // Matches the original 40 px re-arm distance and 150 ms show-only debounce.
 // The timer and pointer target must not carry across A -> B -> A.
 pub(super) fn show(

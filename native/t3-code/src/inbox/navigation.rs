@@ -1,11 +1,14 @@
-//! Shared sidebar order and keyboard navigation. The palette and send-and-advance keep their
-//! existing routes. Never treat archived or outstanding search results as a
+//! Shared sidebar order for keyboard navigation and send-and-next.
+//! Never treat archived or outstanding search results as a
 //! live thread list.
 use super::{App, Context, Inbox, Job, Value, clock, rows, s};
 use crate::{app::ThreadTarget, panels::Panel};
 use egui::{Event, Id};
 use std::{cmp::Reverse, collections::HashMap};
 use t3_server::awareness;
+
+mod advance;
+pub(crate) use advance::Advance;
 
 pub(crate) fn handles(command: &str) -> bool {
     matches!(command, "thread.next" | "thread.previous") || command.starts_with("thread.jump.")
@@ -44,16 +47,16 @@ impl Frame {
     }
 }
 
-// Pins belong above the project groups, even when their own project is
-// collapsed. Do not promote an orphan, a duplicate or an inactive checkout.
-fn take_pins<'a>(
+// Both pins and the Settled shelf can appear outside a folded project.
+// Never promote an orphan, duplicate or inactive checkout.
+pub(super) fn take_scoped<'a>(
     visible: &mut Vec<&'a Value>,
     shell: &Value,
     env: &str,
-    now: i64,
+    candidate: impl Fn(&Value) -> bool,
 ) -> Vec<&'a Value> {
     let mut counts = HashMap::new();
-    for t in visible.iter().filter(|t| t["pinnedAt"].is_string()) {
+    for t in visible.iter().filter(|t| candidate(t)) {
         counts.insert(s(t, "id"), 0usize);
     }
     if counts.is_empty() {
@@ -64,33 +67,45 @@ fn take_pins<'a>(
             *count += 1;
         }
     }
-    let mut pins = Vec::new();
+    let mut selected = Vec::new();
+    let mut projects = HashMap::new();
     visible.retain(|&t| {
         let thread = s(t, "id");
         let project = s(t, "projectId");
-        let pin = !s(t, "pinnedAt").trim().is_empty()
+        let eligible = counts.get(thread) == Some(&1)
             && !thread.trim().is_empty()
             && thread == thread.trim()
             && project == project.trim()
-            && counts.get(thread) == Some(&1)
-            && !awareness::snoozed(t, now)
-            && !awareness::settled(t)
             && t.get("environmentId").is_none_or(|id| id == env)
-            && ThreadTarget {
-                env,
-                project,
-                thread,
-                generation: 0,
-                shell,
-                detail: &Value::Null,
-                row: t,
-            }
-            .resolve_project()
-            .is_some();
-        if pin {
-            pins.push(t);
+            && *projects.entry(project).or_insert_with(|| {
+                ThreadTarget {
+                    env,
+                    project,
+                    thread,
+                    generation: 0,
+                    shell,
+                    detail: &Value::Null,
+                    row: t,
+                }
+                .resolve_project()
+                .is_some()
+            });
+        if eligible {
+            selected.push(t);
         }
-        !pin
+        !eligible
+    });
+    selected
+}
+
+fn take_pins<'a>(
+    visible: &mut Vec<&'a Value>,
+    shell: &Value,
+    env: &str,
+    now: i64,
+) -> Vec<&'a Value> {
+    let mut pins = take_scoped(visible, shell, env, |t| {
+        !s(t, "pinnedAt").trim().is_empty() && !awareness::snoozed(t, now) && !awareness::settled(t)
     });
     // client-runtime/threadSort.ts: explicit keys first. A normal native
     // Pin has no key, so use the creation time, not shell arrival order.
@@ -146,16 +161,20 @@ impl Inbox {
         now: i64,
         preview: Option<super::folder::Preview>,
     ) -> Vec<&'a Value> {
-        let (visible, pin_count) =
+        let (mut visible, pin_count) =
             self.sidebar_rows(rows(shell, "threads"), false, "", now, shell, env);
-        if !grouped {
-            return visible;
+        let shelf = self.take_settled(&mut visible, shell, env, preview);
+        if grouped {
+            let (pins, local) = visible.split_at(pin_count);
+            let grouped = rows(shell, "projects")
+                .iter()
+                .flat_map(|project| self.folder(project, local, preview, false).shown);
+            visible = pins.iter().copied().chain(grouped).collect();
         }
-        let (pins, local) = visible.split_at(pin_count);
-        let grouped = rows(shell, "projects")
-            .iter()
-            .flat_map(|project| self.folder(project, local, preview, false).shown);
-        pins.iter().copied().chain(grouped).collect()
+        if let Some(shelf) = shelf {
+            visible.extend(shelf.shown());
+        }
+        visible
     }
 }
 
@@ -294,15 +313,18 @@ impl App {
         }
     }
 
-    fn thread_destination(&self, command: &str, previous: Id) -> Option<(String, String)> {
-        let now = clock();
-        let list = self.inbox.keyboard_rows(
+    fn advance_rows(&self, now: i64) -> Vec<&Value> {
+        self.inbox.keyboard_rows(
             &self.shell,
             s(&self.config["environment"], "environmentId"),
             self.settings.prefs.grouped,
             now,
             self.folder_preview(now),
-        );
+        )
+    }
+
+    fn thread_destination(&self, command: &str, previous: Id) -> Option<(String, String)> {
+        let list = self.advance_rows(clock());
         if !self.hidden && list.iter().copied().fold(Id::NULL, append) != previous {
             return None;
         }

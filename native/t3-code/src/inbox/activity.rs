@@ -24,7 +24,7 @@ fn completed(t: &Value) -> Option<i64> {
     }
 }
 
-fn timestamp(t: &Value) -> Option<i64> {
+pub(super) fn timestamp(t: &Value) -> Option<i64> {
     let run = match t.get("latestRunId") {
         Some(Value::String(id)) if !id.is_empty() => {
             time(t, "latestRunRequestedAt").max(time(t, "latestRunStartedAt"))

@@ -26,19 +26,38 @@ pub(super) fn idle(detail: &Value) -> bool {
 }
 
 pub(super) fn message(ui: &mut Ui) {
+    let text = crate::locale::tr("Send a message to start the conversation.", EMPTY);
+    let mut label = RichText::new(text).size(14.).color(muted());
+    let style = ui.style();
+    // Match the fork's text-sm only in the default, single-line Latin case.
+    // Keep customized faces, CJK shaping and the original narrow wrapping.
+    if text.is_ascii()
+        && style.override_font_id.is_none()
+        && style.override_text_style.is_none()
+        && egui::FontSelection::Default.resolve(style) == egui::FontId::proportional(14.)
+        && ui.available_height() >= 20.
+    {
+        let face = crate::theme::heading::font(ui.painter(), 14., false);
+        let compatible = ui.fonts(|f| {
+            let families = &f.definitions().families;
+            families
+                .get(&face.family)
+                .zip(families.get(&egui::FontFamily::Proportional))
+                .is_some_and(|(named, plain)| named.get(1..) == Some(plain.as_slice()))
+        });
+        if compatible
+            && ui
+                .painter()
+                .layout_no_wrap(text.into(), face.clone(), muted())
+                .size()
+                .x
+                <= ui.available_width()
+        {
+            label = label.font(face).line_height(Some(20.));
+        }
+    }
     ui.centered_and_justified(|ui| {
-        ui.add(
-            egui::Label::new(
-                RichText::new(crate::locale::tr(
-                    "Send a message to start the conversation.",
-                    EMPTY,
-                ))
-                .size(14.)
-                .color(muted()),
-            )
-            .halign(egui::Align::Center)
-            .wrap(),
-        );
+        ui.add(egui::Label::new(label).halign(egui::Align::Center).wrap());
     });
 }
 

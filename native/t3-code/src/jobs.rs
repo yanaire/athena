@@ -305,6 +305,11 @@ impl Jobs {
         updated
     }
 
+    // Do not consume the subscription change that drives refresh().
+    pub(crate) fn current_revision(&self) -> Option<u64> {
+        u64::try_from(*self.revisions.borrow()).ok()
+    }
+
     pub fn changed(&mut self) -> bool {
         if self.revisions.has_changed().unwrap_or(false) {
             self.revisions.borrow_and_update();

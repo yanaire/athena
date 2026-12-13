@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 mod binding_labels;
 mod favorites;
+mod find;
 mod keyboard;
 mod new_thread;
 mod organize;
@@ -394,6 +395,8 @@ pub struct Commands {
     pub find_query: String,
     pub find_index: usize,
     pub scroll_to: Option<String>,
+    find_jump: Option<find::Jump>,
+    find_session: Option<find::Session>,
     pub back: Vec<(String, String)>,
     pub forward: Vec<(String, String)>,
     pub history_move: bool,
@@ -401,6 +404,7 @@ pub struct Commands {
     pub maximized: bool,
     pub previous_panel: Panel,
     pub after_send: Option<String>,
+    pub(crate) advance: Option<(u64, crate::inbox::navigation::Advance)>,
     query: String,
     palette_visit: Option<PaletteVisit>,
     palette_sequence: Option<u64>,
@@ -789,6 +793,11 @@ impl App {
     }
 
     pub fn shortcuts(&mut self, ctx: &Context) {
+        if self.commands.new_thread.is_some() || self.commands.permission_request.is_some() {
+            self.commands.advance = None;
+        } else {
+            self.observe_advance(ctx);
+        }
         // An unused palette intent expires on any intervening input, including
         // an IME Commit, Escape or a click intended for the old popup.
         if let Some(request) = &self.commands.permission_request
@@ -1102,9 +1111,33 @@ impl App {
                 });
                 continue;
             }
+            let next = if command.as_deref() == Some("composer.sendAndNextThread")
+                && navigation
+                && single_key
+                && !repeat
+                && ctx.input(|i| {
+                    i.focused
+                        && !i.pointer.any_down()
+                        && i.raw.dropped_files.is_empty()
+                        && i.raw.events.iter().all(|e| {
+                            matches!(
+                                e,
+                                egui::Event::Key { .. }
+                                    | egui::Event::MouseMoved(_)
+                                    | egui::Event::PointerMoved(_)
+                            )
+                        })
+                }) {
+                self.plan_advance(previous_order)
+            } else {
+                None
+            };
             if let Some(command) = command
                 && self.perform(ctx, &command)
             {
+                if command == "composer.sendAndNextThread" && self.sending.is_some() {
+                    self.commands.advance = next.map(|plan| (self.jobs.last_issued(), plan));
+                }
                 ctx.input_mut(|i| {
                     i.consume_key(mods, key);
                 });
@@ -1189,7 +1222,7 @@ impl App {
             "workflows.open"=>self.open_settings(8),
             "diagnostics.open"=>self.open_settings(5),
             "appearance.cycle"=>self.settings.prefs.theme=if ctx.theme()==egui::Theme::Dark{"light"}else{"dark"}.into(),
-            "chat.find"=>{self.commands.find= !self.commands.find;self.commands.auto_focus=true;}
+            "chat.find"=>self.commands.open_find(ctx,self.find_visit()),
             "projectSearch.toggle"|"filePicker.toggle"=>{
                 self.tools.panel=Panel::Files;
                 self.file_search(cmd=="projectSearch.toggle");
@@ -1297,61 +1330,19 @@ impl App {
             }
         }
         if self.commands.find {
-            let mut visible = true;
-            egui::Window::new(tr("Find in thread", "대화에서 찾기"))
-                // Keep the original window ID and editor focus across language changes.
-                .id(egui::Id::new("대화에서 찾기"))
-                .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-20., 66.))
-                .open(&mut visible)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    let state = &mut self.commands;
-                    ui.horizontal(|ui| {
-                        let field = ui.add(
-                            egui::TextEdit::singleline(&mut state.find_query)
-                                .hint_text(tr("Search text", "검색어")),
-                        );
-                        if state.auto_focus {
-                            field.request_focus();
-                            state.auto_focus = false;
-                        }
-                        if field.changed() {
-                            state.find_index = 0;
-                        }
-                        let query = state.find_query.to_lowercase();
-                        let items = rows(&self.detail, "turnItems")
-                            .iter()
-                            .filter(|t| {
-                                !query.is_empty() && s(t, "text").to_lowercase().contains(&query)
-                            })
-                            .collect::<Vec<_>>();
-                        if items.is_empty() {
-                            caption(ui, "0 / 0");
-                            return;
-                        }
-                        let mut navigate = field.changed();
-                        if ui.small_button(tr("Previous", "이전")).clicked() {
-                            state.find_index = (state.find_index + items.len() - 1) % items.len();
-                            navigate = true;
-                        }
-                        if ui.small_button(tr("Next", "다음")).clicked()
-                            || ui.input(|i| i.key_pressed(Key::Enter))
-                        {
-                            state.find_index = (state.find_index + 1) % items.len();
-                            navigate = true;
-                            field.request_focus();
-                        }
-                        state.find_index = state.find_index.min(items.len() - 1);
-                        caption(ui, &format!("{} / {}", state.find_index + 1, items.len()));
-                        if navigate {
-                            state.scroll_to = Some(s(items[state.find_index], "id").into());
-                        }
-                    });
-                });
-            if !visible || ctx.input(|i| i.key_pressed(Key::Escape)) {
-                self.commands.find = false;
-            }
+            let covered = self.composer_covered()
+                || self.commands.palette
+                || self.commands.picker.open()
+                || self.commands.new_thread.is_some()
+                || self.rename.is_some()
+                || self.stash_open
+                || self.guest.dialog_open()
+                || self.inbox.tag_dialog_open()
+                || self.tools.review.dialog_open()
+                || (self.tools.panel == Panel::Terminal && self.tools.terminals.focused)
+                || (self.tools.panel == Panel::Browser && self.tools.browser.focused);
+            let visit = self.find_visit();
+            self.commands.find_window(ctx, &self.detail, covered, visit);
         }
     }
 

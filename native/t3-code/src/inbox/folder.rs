@@ -10,9 +10,9 @@ const PREVIEW: usize = 6;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Preview {
-    owner: Id,
-    current: Option<Id>,
-    now: i64,
+    pub(super) owner: Id,
+    pub(super) current: Option<Id>,
+    pub(super) now: i64,
 }
 
 pub(crate) struct Folder<'a> {
@@ -25,11 +25,9 @@ pub(crate) struct Folder<'a> {
 
 impl App {
     pub(crate) fn folder_preview(&self, now: i64) -> Option<Preview> {
-        if !self.settings.prefs.grouped
-            || self.archived
-            || !self.query.trim().is_empty()
-            || self.inbox.filtered()
-        {
+        // The Settled shelf also uses this checked selection in flat mode.
+        // Only grouped lists call folder(), which applies the six-row cap.
+        if self.archived || !self.query.trim().is_empty() || self.inbox.filtered() {
             return None;
         }
         let current = self
@@ -55,42 +53,8 @@ impl App {
         let Some((key, all)) = folder.toggle else {
             return;
         };
-        let label = if all {
-            tr("Show less", "간략히 보기").to_owned()
-        } else if is_ko() {
-            format!("{}개 더 보기", folder.hidden)
-        } else {
-            format!("Show {} more", folder.hidden)
-        };
-        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 36.));
-        let r = ui.interact(
-            rect,
-            ui.make_persistent_id(("sidebar-folder-more", key, all)),
-            Sense::click(),
-        );
-        r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, r.enabled(), &label));
-        if ui.is_rect_visible(rect) {
-            let p = ui.painter();
-            let color = if r.hovered() || r.has_focus() {
-                p.rect_filled(rect, 6, hover_fill());
-                text_color()
-            } else {
-                muted()
-            };
-            let center = rect.left_center() + vec2(18., 0.);
-            let dy = if all { -2. } else { 2. };
-            for dx in [-4., 4.] {
-                p.line_segment(
-                    [center + vec2(dx, -dy), center + vec2(0., dy)],
-                    Stroke::new(1.5_f32, color),
-                );
-            }
-            let mut area = rect.shrink2(vec2(10., 0.));
-            area.min.x += 26.;
-            labels::line(p, area, &label, labels::Face::Title(false), color, false);
-        }
-        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if r.clicked() && row_release_is_valid(&r) {
+        let id = ui.make_persistent_id(("sidebar-folder-more", key, all));
+        if reveal(ui, id, all, folder.hidden) {
             if all {
                 self.inbox.show_all.remove(&key);
             } else {
@@ -98,6 +62,41 @@ impl App {
             }
         }
     }
+}
+
+pub(super) fn reveal(ui: &mut Ui, id: Id, all: bool, hidden: usize) -> bool {
+    let label = if all {
+        tr("Show less", "간략히 보기").to_owned()
+    } else if is_ko() {
+        format!("{}개 더 보기", hidden)
+    } else {
+        format!("Show {} more", hidden)
+    };
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 36.));
+    let r = ui.interact(rect, id, Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, r.enabled(), &label));
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let color = if r.hovered() || r.has_focus() {
+            p.rect_filled(rect, 6, hover_fill());
+            text_color()
+        } else {
+            muted()
+        };
+        let center = rect.left_center() + vec2(18., 0.);
+        let dy = if all { -2. } else { 2. };
+        for dx in [-4., 4.] {
+            p.line_segment(
+                [center + vec2(dx, -dy), center + vec2(0., dy)],
+                Stroke::new(1.5_f32, color),
+            );
+        }
+        let mut area = rect.shrink2(vec2(10., 0.));
+        area.min.x += 26.;
+        labels::line(p, area, &label, labels::Face::Title(false), color, false);
+    }
+    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+    r.clicked() && row_release_is_valid(&r)
 }
 
 impl Inbox {

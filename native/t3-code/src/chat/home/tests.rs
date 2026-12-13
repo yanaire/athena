@@ -145,3 +145,70 @@ fn shortcuts_still_require_a_direct_pointer_or_keyboard_choice() {
         Some(Start::Draft(_))
     ));
 }
+
+#[test]
+fn empty_prompt_uses_the_regular_face_only_when_the_default_line_fits() {
+    use crate::locale::{Language, activate};
+    use egui::{FontDefinitions, FontFamily, FontId};
+    let ctx = Context::default();
+    let mut fonts = FontDefinitions::default();
+    crate::theme::heading::install(&mut fonts);
+    ctx.set_fonts(fonts);
+    crate::theme::apply(&ctx, false, [61, 91, 203]);
+    let english = "Send a message to start the conversation.";
+    for (text, width, custom) in [
+        (english, 672., false),
+        (english, 176., false),
+        (EMPTY, 672., false),
+        (english, 672., true),
+    ] {
+        activate(if text == EMPTY {
+            Language::Korean
+        } else {
+            Language::English
+        });
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, 300.));
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| {
+                        if custom {
+                            ui.style_mut().override_font_id = Some(FontId::monospace(14.));
+                        }
+                        message(ui);
+                    });
+            },
+        );
+        let area = text_rect(&out, text);
+        let format = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == text => Some(&t.galley.job.sections[0].format),
+                _ => None,
+            })
+            .unwrap();
+        if text == english && !custom && width > 300. {
+            assert!(matches!(format.font_id.family, FontFamily::Name(_)));
+            assert_eq!(format.line_height, Some(20.));
+            assert!((area.height() - 20.).abs() < 1.);
+        } else {
+            assert_eq!(
+                format.font_id.family,
+                if custom {
+                    FontFamily::Monospace
+                } else {
+                    FontFamily::Proportional
+                }
+            );
+        }
+        assert!(rect.expand(1.).contains_rect(area));
+        assert!(area.center().distance(rect.center()) < 1.5);
+        assert!(out.platform_output.commands.is_empty());
+    }
+}

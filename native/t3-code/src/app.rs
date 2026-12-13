@@ -479,6 +479,12 @@ impl App {
         }
         if job == Job::Send {
             let action = self.commands.after_send.take();
+            let advance = self.commands.advance.take();
+            let sequence = reply
+                .result
+                .as_ref()
+                .ok()
+                .and_then(|r| r["sequence"].as_u64());
             let success = reply.result.is_ok();
             if let Some((thread, draft)) = self.sending.take()
                 && let Err(error) = reply.result
@@ -497,7 +503,15 @@ impl App {
                 self.queue.reset_dispatch();
                 match action.as_deref() {
                     Some("composer.sendAndNewThread") => self.create(self.project.clone()),
-                    Some("composer.sendAndNextThread") => self.step_thread(1, None),
+                    Some("composer.sendAndNextThread") => {
+                        if let Some((serial, plan)) = advance
+                            && reply.serial == serial
+                            && serial > self.archive_changed_through
+                            && let Some(confirmed) = plan.confirm(sequence)
+                        {
+                            self.commands.advance = Some((serial, confirmed));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -851,6 +865,7 @@ impl App {
             // can still complete on the server, but must not take over this visit,
             // even if the user toggles back before its reply arrives.
             self.archive_changed_through = self.jobs.last_issued();
+            self.commands.advance = None;
             self.archived = !self.archived;
             self.inbox.clear_archive_search(ui.ctx());
             self.query.clear();
@@ -880,22 +895,29 @@ impl App {
         }
         .to_vec();
         let projects = rows(&self.shell, "projects").to_vec();
-        let height = (ui.available_height() - chrome::FOOTER_HEIGHT).max(50.);
+        let now = chrono::Utc::now().timestamp_millis();
+        let preview = self.folder_preview(now);
+        // In the unfiltered list the 32pt header scrolls with its rows.
+        let reserve = if preview.is_some() {
+            32. + ui.spacing().item_spacing.y
+        } else {
+            0.
+        };
+        let height = (ui.available_height() - chrome::FOOTER_HEIGHT + reserve).max(50.);
         egui::ScrollArea::vertical()
             .max_height(height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let now = chrono::Utc::now().timestamp_millis();
-                let (visible, pin_count) = self.inbox.sidebar_rows(
-                    &threads,
-                    self.archived,
-                    &query,
-                    now,
-                    &self.shell,
-                    s(&self.config["environment"], "environmentId"),
-                );
+                let env = s(&self.config["environment"], "environmentId");
+                let (mut visible, pin_count) =
+                    self.inbox
+                        .sidebar_rows(&threads, self.archived, &query, now, &self.shell, env);
+                let mut shelf = self
+                    .inbox
+                    .take_settled(&mut visible, &self.shell, env, preview);
+                self.prepare_sidebar_reveal(ui.ctx());
                 self.search_results(&controls.search, &visible, key);
-                if visible.is_empty() {
+                if visible.is_empty() && shelf.as_ref().is_none_or(|s| s.is_empty()) {
                     caption(
                         ui,
                         crate::locale::tr("No threads found", "표시할 대화가 없습니다."),
@@ -912,9 +934,9 @@ impl App {
                     for t in visible {
                         self.inbox_row(ui, t);
                     }
+                    self.show_settled(ui, shelf);
                     return;
                 }
-                let preview = self.folder_preview(now);
                 let (pins, local) = visible.split_at(pin_count);
                 for t in pins {
                     self.inbox_row(ui, t);
@@ -924,7 +946,7 @@ impl App {
                     let folder = self.inbox.folder(project, local, preview, searching);
                     if single {
                         self.show_folder(ui, folder);
-                        return;
+                        break;
                     }
                     // A project containing only pins is not empty: clicking
                     // its name must still open a thread, never create one.
@@ -936,16 +958,32 @@ impl App {
                     if first.is_none() && (searching || self.archived || self.inbox.filtered()) {
                         continue;
                     }
+                    // A project with only parked conversations isn't empty.
+                    // Its title reveals the shelf, never opens an unseen row.
+                    let parked = shelf
+                        .as_ref()
+                        .filter(|_| first.is_none())
+                        .and_then(|list| list.first_for(pid));
                     ui.horizontal(|ui| {
                         let name = chrome::paint::project_name(project);
                         let collapse = folder.collapsed;
                         // A pin arriving during a press can shift a different
                         // folder into this slot, or change the title's target.
-                        let target = first.map(|t| s(t, "id"));
+                        let target = first.map(|t| s(t, "id")).or(parked);
                         let r = ui
-                            .push_id(("sidebar-project-title", pid, collapse, target), |ui| {
-                                control_project(ui, name, pid == self.project)
-                            })
+                            .push_id(
+                                (
+                                    if parked.is_some() {
+                                        "sidebar-project-reveal"
+                                    } else {
+                                        "sidebar-project-title"
+                                    },
+                                    pid,
+                                    collapse,
+                                    target,
+                                ),
+                                |ui| control_project(ui, name, pid == self.project),
+                            )
                             .inner;
                         if collapse {
                             ui.painter().text(
@@ -979,6 +1017,8 @@ impl App {
                         {
                             if let Some(first) = first {
                                 self.switch(pid.into(), s(first, "id").into());
+                            } else if let (Some(list), Some(_)) = (&mut shelf, parked) {
+                                list.reveal(pid);
                             } else {
                                 self.create(pid.into());
                             }
@@ -1009,9 +1049,12 @@ impl App {
                     self.show_folder(ui, folder);
                     ui.add_space(12.);
                 }
+                self.show_settled(ui, shelf);
             });
-        self.inbox
-            .settled_bar(ui, &self.shell, !self.archived && !searching);
+        if preview.is_none() {
+            self.inbox
+                .settled_bar(ui, &self.shell, !self.archived && !searching);
+        }
         let utilities = chrome::footer(ui, |ui| self.forge_nav(ui));
         if utilities.settings.clicked() {
             self.open_settings(0);

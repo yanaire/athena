@@ -21,7 +21,9 @@ pub(crate) mod chrome;
 mod folder;
 mod menu;
 pub(crate) mod navigation;
+mod reveal;
 mod search;
+mod shelf;
 
 #[derive(Default, PartialEq, Clone, Copy)]
 enum View {
@@ -50,6 +52,7 @@ pub struct Inbox {
     view: View,
     menu: menu::Guard,
     search: search::Search,
+    reveal: reveal::Reveal,
     navigation: Option<navigation::Frame>,
     filter: String,
     // The archive is a local title filter, never a search or visit payload.
@@ -58,6 +61,7 @@ pub struct Inbox {
     pub collapsed: HashSet<String>,
     // Per-window disclosure only, not a saved preference.
     show_all: HashSet<egui::Id>,
+    settled: Option<shelf::Disclosure>,
     tags: Option<(String, String)>,
     history: HashMap<String, String>,
     initialized: bool,
@@ -505,11 +509,15 @@ impl App {
     }
 
     pub(crate) fn inbox_row(&mut self, ui: &mut Ui, t: &Value) {
+        self.list_row(ui, t, false);
+    }
+
+    fn list_row(&mut self, ui: &mut Ui, t: &Value, slim: bool) {
         if let Some(frame) = &mut self.inbox.navigation {
             frame.note(t);
         }
         let tid = s(t, "id");
-        let r = if self.settings.prefs.compact {
+        let r = if slim || self.settings.prefs.compact {
             self.inbox.row(ui, t, tid == self.thread)
         } else {
             let query = self.inbox.sidebar_query(self.archived, &self.query);
@@ -519,6 +527,9 @@ impl App {
                 .render_row(ui, t, tid == self.thread, Some(layout))
         };
         self.inbox.search.paint(ui, &r, t);
+        if tid == self.thread {
+            self.reveal_sidebar_row(ui, &r, t);
+        }
         if !row_release_is_valid(&r) {
             return;
         }
@@ -528,6 +539,9 @@ impl App {
         r.context_menu(|ui| self.inbox_menu(ui, t, true));
         if r.clicked() {
             self.switch(s(t, "projectId").into(), tid.into());
+            if r.clicked_by(egui::PointerButton::Primary) {
+                self.skip_clicked_reveal();
+            }
         }
     }
 

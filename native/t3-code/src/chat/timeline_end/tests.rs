@@ -1,6 +1,6 @@
 use super::*;
 use crate::locale::{Language, activate};
-use egui::{Context, Frame, Modifiers, Pos2, RawInput, ScrollArea, Shape};
+use egui::{Context, Frame, Modifiers, Pos2, RawInput, Shape};
 
 #[derive(Default)]
 struct Timeline {
@@ -8,6 +8,7 @@ struct Timeline {
     visit: u64,
     time: f64,
     blocked: bool,
+    reveal_reply: Option<usize>,
     turns: usize,
     width: f32,
 }
@@ -64,15 +65,15 @@ impl Timeline {
                 egui::CentralPanel::default()
                     .frame(Frame::NONE)
                     .show(ctx, |ui| {
-                        let scroll = ScrollArea::vertical()
-                            .id_salt(("chat", "thread"))
-                            .stick_to_bottom(true)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
+                        let scroll =
+                            messages("thread", self.reveal_reply.is_some()).show(ui, |ui| {
                                 ui.add_space(24.);
-                                for _ in 0..self.turns {
+                                for index in 0..self.turns {
                                     ui.label("Question");
-                                    ui.label("Answer");
+                                    let answer = ui.label("Answer");
+                                    if self.reveal_reply == Some(index) {
+                                        answer.scroll_to_me(Some(egui::Align::Center));
+                                    }
                                 }
                                 ui.add_space(8.);
                             });
@@ -223,4 +224,24 @@ fn threshold_and_keyboard_rejoin_follow_without_touching_the_composer() {
     assert!(focused);
     assert!(view.frame(key(Key::Enter)).gap <= 0.5);
     assert!(view.frame(vec![]).button.is_none());
+}
+
+#[test]
+fn find_moves_off_the_live_end_for_a_reply_and_survives_new_turns() {
+    let mut timeline = Timeline::new(408.);
+    timeline.blocked = true;
+    timeline.frame(vec![]);
+    let end = timeline.frame(vec![]);
+    assert!(end.offset > 212. && end.gap.abs() < 1.);
+    timeline.reveal_reply = Some(0);
+    let found = timeline.frame(vec![]);
+    assert!(found.offset < 1. && found.gap > 212.);
+    timeline.reveal_reply = None;
+    timeline.turns += 8;
+    let reading = timeline.frame(vec![]);
+    assert!(reading.offset < 1. && reading.gap > found.gap);
+    timeline.blocked = false;
+    for _ in 0..4 {
+        assert!(timeline.frame(vec![]).offset < 1.);
+    }
 }
