@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::id;
+use crate::locale::tr;
 use egui::{Color32, Event, FontId, Key, Modifiers, Rect, Sense, StrokeKind};
 use std::collections::BTreeMap;
 use vt100::{Color, Parser};
@@ -334,11 +335,11 @@ impl Pane {
             }
         }
         response.context_menu(|ui| {
-            if ui.button("복사").clicked() {
+            if ui.button(tr("Copy", "복사")).clicked() {
                 ui.ctx().copy_text(self.selected_text());
                 ui.close();
             }
-            if ui.button("붙여넣기").clicked() {
+            if ui.button(tr("Paste", "붙여넣기")).clicked() {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                 ui.close();
@@ -536,7 +537,8 @@ impl App {
         if tabs.is_empty() {
             if self.jobs.busy(Job::PtyRead) || self.jobs.busy(Job::PtyOpen) {
                 ui.spinner();
-            } else if primary(ui, Icon::Terminal, "터미널 시작").clicked() {
+            } else if primary(ui, Icon::Terminal, tr("Start Terminal", "터미널 시작")).clicked()
+            {
                 self.new_terminal(None, None);
             }
             return;
@@ -548,7 +550,7 @@ impl App {
                     tabs.iter()
                         .find(|(k, _)| k == &active)
                         .map(|(_, n)| n.as_str())
-                        .unwrap_or("터미널"),
+                        .unwrap_or(tr("Terminal", "터미널")),
                 )
                 .show_ui(ui, |ui| {
                     for (key, name) in &tabs {
@@ -562,28 +564,34 @@ impl App {
                 self.tools.terminals.focus = true;
             }
             if button(ui, Icon::Plus, "", false)
-                .on_hover_text("새 터미널")
+                .on_hover_text(tr("New Terminal", "새 터미널"))
                 .clicked()
             {
                 self.new_terminal(None, None);
             }
-            if ui.small_button("분할").clicked() {
+            if ui.small_button(tr("Split", "분할")).clicked() {
                 if self.tools.terminals.secondary.is_some() {
                     self.tools.terminals.secondary = None;
                 } else {
                     self.new_terminal(Some(ui.available_width() > 360.), None);
                 }
             }
-            ui.menu_button("도구", |ui| {
-                if ui.button("다음 터미널").clicked() {
+            ui.menu_button(tr("Tools", "도구"), |ui| {
+                if ui.button(tr("Next Terminal", "다음 터미널")).clicked() {
                     self.terminal_cycle(1);
                     ui.close();
                 }
-                if ui.button("좌우 분할").clicked() {
+                if ui
+                    .button(tr("Split Terminal Horizontally", "좌우 분할"))
+                    .clicked()
+                {
                     self.new_terminal(Some(true), None);
                     ui.close();
                 }
-                if ui.button("상하 분할").clicked() {
+                if ui
+                    .button(tr("Split Terminal Vertically", "상하 분할"))
+                    .clicked()
+                {
                     self.new_terminal(Some(false), None);
                     ui.close();
                 }
@@ -591,7 +599,7 @@ impl App {
                     self.terminal_write(&active, "\u{03}".into());
                     ui.close();
                 }
-                if ui.button("화면 지우기").clicked() {
+                if ui.button(tr("Clear Screen", "화면 지우기")).clicked() {
                     self.load(
                         Job::PtyResize,
                         "terminal.clear",
@@ -599,13 +607,13 @@ impl App {
                     );
                     ui.close();
                 }
-                if ui.button("화면 복사").clicked()
+                if ui.button(tr("Copy Screen", "화면 복사")).clicked()
                     && let Some(pane) = self.tools.terminals.panes.get(&active)
                 {
                     ui.ctx().copy_text(pane.selected_text());
                     ui.close();
                 }
-                if ui.button("터미널 종료").clicked() {
+                if ui.button(tr("Close Terminal", "터미널 종료")).clicked() {
                     self.close_terminal();
                     ui.close();
                 }
@@ -619,8 +627,11 @@ impl App {
             .is_some_and(|p| p.state["status"] != "running")
         {
             ui.horizontal(|ui| {
-                caption(ui, "프로세스가 종료됐습니다.");
-                if ui.small_button("다시 시작").clicked() {
+                caption(
+                    ui,
+                    tr("The process has exited.", "프로세스가 종료됐습니다."),
+                );
+                if ui.small_button(tr("Restart", "다시 시작")).clicked() {
                     self.load(
                         Job::PtyOpen,
                         "terminal.open",

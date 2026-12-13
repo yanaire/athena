@@ -63,7 +63,13 @@ impl App {
             _ if running => crate::locale::tr("Queue", "대기"),
             _ => "⋯",
         };
-        let trigger = ui.menu_button(RichText::new(label).color(muted()), |ui| {
+        // Keep the menu anchor, padding and focus ring. Only drop the
+        // resting overflow frame while the composer is unobstructed.
+        let button = egui::Button::new(RichText::new(label).color(muted())).frame_when_inactive(
+            label != "⋯" || !ui.is_enabled() || egui::Popup::is_any_open(ui.ctx()),
+        );
+        let menu = egui::containers::menu::MenuButton::from_button(button);
+        let (trigger, _) = menu.ui(ui, |ui| {
             self.permission_section(ui);
             ui.separator();
             ui.horizontal_wrapped(|ui| {
@@ -197,7 +203,7 @@ impl App {
                 ui.close();
             }
         });
-        let trigger = trigger.response.on_hover_text(crate::locale::tr(
+        let trigger = trigger.on_hover_text(crate::locale::tr(
             "Permissions, reasoning, plan, tools and delivery",
             "권한 · 추론 수준 · 계획 · 도구 · 전송 방식",
         ));
