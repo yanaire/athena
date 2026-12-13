@@ -1,4 +1,5 @@
 use super::*;
+use crate::locale::{message, tr};
 use crate::settings::forms::{card, date};
 use egui::{Align2, Context};
 use zeroize::Zeroize;
@@ -9,7 +10,7 @@ pub struct Guest {
     id: String,
     invite: String,
     confirm: Option<&'static str>,
-    error: String,
+    error: Option<InviteError>,
     copied: bool,
 }
 impl Guest {
@@ -23,6 +24,38 @@ impl Drop for Guest {
         self.invite.zeroize();
     }
 }
+// Keep the category, not the server's error text or the active UI language.
+#[derive(Clone, Copy)]
+enum InviteError {
+    Disabled,
+    Unavailable,
+    Thread,
+    Other,
+}
+
+impl InviteError {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Disabled => tr(
+                "Guest links are turned off.",
+                "게스트 초대가 꺼져 있습니다.",
+            ),
+            Self::Unavailable => tr(
+                "Make sure the T3 Connect tunnel is running.",
+                "T3 Connect 터널이 실행 중인지 확인하세요.",
+            ),
+            Self::Thread => tr(
+                "This thread is archived or has guest messages waiting for review.",
+                "보관 중인 대화이거나 처리하지 않은 게스트 제안이 있습니다.",
+            ),
+            Self::Other => tr(
+                "Could not create a guest link. Check your connection and try again.",
+                "초대 링크를 만들지 못했습니다. 연결 상태를 확인하고 다시 시도하세요.",
+            ),
+        }
+    }
+}
+
 enum Action {
     Connect,
     Create,
@@ -47,29 +80,39 @@ impl Guest {
         if share.is_object() {
             ui.horizontal_wrapped(|ui| {
                 if expired {
-                    chip(ui, "초대 만료", muted());
+                    chip(ui, tr("Guest link expired", "초대 만료"), muted());
                 } else if !enabled {
-                    chip(ui, "비활성", muted());
+                    chip(ui, tr("Disabled", "비활성"), muted());
                 } else if share["guestName"].is_string() {
-                    chip(ui, "참여함", success());
+                    chip(ui, tr("Joined", "참여함"), success());
                 } else {
-                    chip(ui, "초대 중", accent());
+                    chip(ui, tr("Guest link active", "초대 중"), accent());
                 }
-                ui.strong(share["guestName"].as_str().unwrap_or("게스트 한 명"));
-                caption(ui, &format!("{} 만료", date(&share["expiresAt"])));
+                ui.strong(
+                    share["guestName"]
+                        .as_str()
+                        .unwrap_or(tr("Guest", "게스트 한 명")),
+                );
+                caption(
+                    ui,
+                    &message!("Expires {}", "{} 만료", date(&share["expiresAt"])),
+                );
             });
             if enabled && !expired && share["guestName"].is_null() {
                 if self.id == share["id"] && !self.invite.is_empty() {
                     card(ui, |ui| {
-                        ui.label("이 링크를 받은 사람 중 처음 한 명만 참여할 수 있습니다.");
+                        ui.label(tr(
+                            "Only the first person to use this link can join.",
+                            "이 링크를 받은 사람 중 처음 한 명만 참여할 수 있습니다.",
+                        ));
                         ui.horizontal_wrapped(|ui| {
                             if button(
                                 ui,
                                 Icon::Clone,
                                 if self.copied {
-                                    "복사됨"
+                                    tr("Copied", "복사됨")
                                 } else {
-                                    "초대 링크 복사"
+                                    tr("Copy guest link", "초대 링크 복사")
                                 },
                                 false,
                             )
@@ -80,22 +123,38 @@ impl Guest {
                             }
                             caption(ui, s(share, "host"));
                         });
-                        caption(ui, "링크는 이 창에서만 복사할 수 있습니다.");
+                        caption(
+                            ui,
+                            tr(
+                                "You can only copy the link from this window.",
+                                "링크는 이 창에서만 복사할 수 있습니다.",
+                            ),
+                        );
                     });
                 } else {
                     caption(
                         ui,
-                        "초대 주소가 필요하면 링크를 교체하세요. 이전 주소는 취소됩니다.",
+                        tr(
+                            "Replace the link to get a new one. The old link will stop working.",
+                            "초대 주소가 필요하면 링크를 교체하세요. 이전 주소는 취소됩니다.",
+                        ),
                     );
                 }
             }
         }
         if n > 0 {
             ui.add_space(8.);
-            ui.strong(format!("검토할 제안 {n}개"));
+            ui.strong(if n == 1 {
+                tr("1 guest message waiting", "검토할 제안 1개").to_owned()
+            } else {
+                message!("{n} guest messages waiting", "검토할 제안 {n}개")
+            });
             caption(
                 ui,
-                "내용과 첨부를 확인하세요. 전송하면 현재 모델과 권한으로 작업을 실행합니다.",
+                tr(
+                    "Review the message and attachments. Sending it runs a task with your current model and permissions.",
+                    "내용과 첨부를 확인하세요. 전송하면 현재 모델과 권한으로 작업을 실행합니다.",
+                ),
             );
         }
         for msg in rows(share, "messages")
@@ -116,7 +175,7 @@ impl Guest {
                             .div_ceil(1024);
                         if ui
                             .link(format!("{}   ·   {size} KB", s(file, "name")))
-                            .on_hover_text("다른 이름으로 저장")
+                            .on_hover_text(tr("Save as…", "다른 이름으로 저장"))
                             .clicked()
                         {
                             action = Some(Action::Save(file.clone()));
@@ -129,9 +188,9 @@ impl Guest {
                                     ui,
                                     Icon::Send,
                                     if running {
-                                        "대기열에 추가"
+                                        tr("Add to queue", "대기열에 추가")
                                     } else {
-                                        "승인하고 전송"
+                                        tr("Approve and send", "승인하고 전송")
                                     },
                                 )
                             })
@@ -140,7 +199,7 @@ impl Guest {
                         {
                             action = Some(Action::Send(key.into()));
                         }
-                        if ui.button("거절").clicked() {
+                        if ui.button(tr("Dismiss", "거절")).clicked() {
                             action = Some(Action::Dismiss(key.into()));
                         }
                     });
@@ -153,13 +212,21 @@ impl Guest {
             .filter(|v| v["status"] != "pending")
             .collect::<Vec<_>>();
         if !answered.is_empty() {
-            ui.collapsing(format!("처리한 제안 {}", answered.len()), |ui| {
+            // Match the pre-localization identity across language changes.
+            let previous_label = format!("처리한 제안 {}", answered.len());
+            egui::CollapsingHeader::new(message!(
+                "Reviewed ({})",
+                "처리한 제안 {}",
+                answered.len()
+            ))
+            .id_salt(previous_label)
+            .show(ui, |ui| {
                 for message in answered {
                     ui.horizontal(|ui| {
                         if message["status"] == "sent" {
-                            chip(ui, "보냄", success());
+                            chip(ui, tr("Sent", "보냄"), success());
                         } else {
-                            chip(ui, "거절", muted());
+                            chip(ui, tr("Dismissed", "거절"), muted());
                         }
                         ui.add(egui::Label::new(s(message, "text")).truncate());
                     });
@@ -169,8 +236,18 @@ impl Guest {
         ui.add_space(8.);
         ui.separator();
         if !enabled {
-            ui.label("T3 Connect 설정에서 게스트 초대를 켜세요.");
-            if button(ui, Icon::Settings, "연결 설정", false).clicked() {
+            ui.label(tr(
+                "Turn on guest links in T3 Connect settings.",
+                "T3 Connect 설정에서 게스트 초대를 켜세요.",
+            ));
+            if button(
+                ui,
+                Icon::Settings,
+                tr("T3 Connect settings", "연결 설정"),
+                false,
+            )
+            .clicked()
+            {
                 action = Some(Action::Connect);
             }
         }
@@ -178,21 +255,24 @@ impl Guest {
             if next == "close" {
                 ui.colored_label(
                     error_color(),
-                    "공유를 종료하면 모든 접속이 끊기고 대기 중인 제안과 첨부가 삭제됩니다.",
+                    tr("Stopping sharing disconnects all guests and deletes pending messages and their attachments.", "공유를 종료하면 모든 접속이 끊기고 대기 중인 제안과 첨부가 삭제됩니다."),
                 );
             } else {
-                ui.label("게스트가 이 대화의 이전 메시지와 새 메시지, 도구 실행 내역, 첨부 파일을 볼 수 있습니다.");
+                ui.label(tr("Your guest can see past and new messages, tool activity, command output, visible reasoning and attachments in this thread.", "게스트가 이 대화의 이전 메시지와 새 메시지, 도구 실행 내역, 첨부 파일을 볼 수 있습니다."));
                 caption(
                     ui,
-                    "초대는 24시간 유효합니다. 기존 링크와 세션은 즉시 취소됩니다.",
+                    tr(
+                        "The link works once and expires in 24 hours. Creating it immediately revokes the current link and session.",
+                        "초대는 24시간 유효합니다. 기존 링크와 세션은 즉시 취소됩니다.",
+                    ),
                 );
             }
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .button(if next == "close" {
-                        "공유 종료 확인"
+                        tr("Confirm stop sharing", "공유 종료 확인")
                     } else {
-                        "초대 링크 만들기"
+                        tr("Create link", "초대 링크 만들기")
                     })
                     .clicked()
                 {
@@ -203,38 +283,44 @@ impl Guest {
                     });
                     self.confirm = None;
                 }
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     self.confirm = None;
                 }
             });
         } else {
             if enabled && !share.is_object() {
-                ui.label("한 명을 초대해 대화를 함께 보고 메시지 제안을 받을 수 있습니다.");
-                caption(ui, "실행 중인 T3 Connect 터널이 필요합니다.");
+                ui.label(tr("Invite one guest to follow this thread. Their messages wait for your approval.", "한 명을 초대해 대화를 함께 보고 메시지 제안을 받을 수 있습니다."));
+                caption(
+                    ui,
+                    tr(
+                        "A running T3 Connect tunnel is required.",
+                        "실행 중인 T3 Connect 터널이 필요합니다.",
+                    ),
+                );
             }
             ui.horizontal_wrapped(|ui| {
                 if enabled
                     && n == 0
                     && ui
                         .button(if share.is_object() {
-                            "링크 교체"
+                            tr("Replace link", "링크 교체")
                         } else {
-                            "게스트 초대"
+                            tr("Invite guest", "게스트 초대")
                         })
                         .clicked()
                 {
                     self.confirm = Some("open");
                 }
-                if share.is_object() && ui.button("공유 종료").clicked() {
+                if share.is_object() && ui.button(tr("Stop sharing", "공유 종료")).clicked() {
                     self.confirm = Some("close");
                 }
-                if enabled && ui.button("연결 설정").clicked() {
+                if enabled && ui.button(tr("T3 Connect settings", "연결 설정")).clicked() {
                     action = Some(Action::Connect);
                 }
             });
         }
-        if !self.error.is_empty() {
-            ui.colored_label(error_color(), &self.error);
+        if let Some(error) = self.error {
+            ui.colored_label(error_color(), error.label());
         }
         action
     }
@@ -246,9 +332,9 @@ impl App {
             && t["archivedAt"].is_null()
             && ui
                 .button(if t["guestShare"].is_object() {
-                    "게스트 공유 관리"
+                    tr("Manage guest sharing", "게스트 공유 관리")
                 } else {
-                    "게스트 초대…"
+                    tr("Share with guest…", "게스트 초대…")
                 })
                 .clicked()
         {
@@ -263,9 +349,11 @@ impl App {
         }
         let n = count(share);
         let label = if n == 0 {
-            "공유 관리".to_string()
+            tr("Manage sharing", "공유 관리").to_string()
+        } else if n == 1 {
+            tr("1 guest message", "게스트 제안 1").to_owned()
         } else {
-            format!("게스트 제안 {n}")
+            message!("{n} guest messages", "게스트 제안 {n}")
         };
         if button(ui, Icon::Globe, &label, n > 0).clicked() {
             self.guest.open = true;
@@ -282,17 +370,16 @@ impl App {
         self.pending_sync = true;
     }
     pub(crate) fn guest_failed(&mut self, error: &str) {
-        self.guest.error = match error {
-            "disabled" => "게스트 초대가 꺼져 있습니다.",
-            "connect_unavailable" => "T3 Connect 터널이 실행 중인지 확인하세요.",
-            "thread_unavailable" => "보관 중인 대화이거나 처리하지 않은 게스트 제안이 있습니다.",
-            _ => "초대 링크를 만들지 못했습니다. 연결 상태를 확인하고 다시 시도하세요.",
-        }
-        .into();
+        self.guest.error = Some(match error {
+            "disabled" => InviteError::Disabled,
+            "connect_unavailable" => InviteError::Unavailable,
+            "thread_unavailable" => InviteError::Thread,
+            _ => InviteError::Other,
+        });
     }
     pub(super) fn export_attachment(&mut self, file: &Value) {
         if let Some(path) = rfd::FileDialog::new()
-            .set_title("첨부 파일 저장")
+            .set_title(tr("Save attachment", "첨부 파일 저장"))
             .set_file_name(s(file, "name"))
             .save_file()
         {
@@ -315,7 +402,8 @@ impl App {
         let busy = self.jobs.busy(Job::Guest) || self.jobs.busy(Job::Mutate);
         let mut keep = true;
         let mut action = None;
-        egui::Window::new("게스트 공유")
+        egui::Window::new(tr("Share with guest", "게스트 공유"))
+            .id(egui::Id::new("게스트 공유"))
             .open(&mut keep)
             .anchor(Align2::CENTER_CENTER, vec2(0., 0.))
             .collapsible(false)
@@ -341,7 +429,7 @@ impl App {
                 self.show_connect();
             }
             Some(Action::Create) => {
-                self.guest.error.clear();
+                self.guest.error = None;
                 self.load(
                     Job::Guest,
                     "guestShare.create",

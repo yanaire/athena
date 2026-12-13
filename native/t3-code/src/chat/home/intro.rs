@@ -101,7 +101,8 @@ pub(in crate::chat) fn hero(ui: &mut Ui, project: &Value) {
     let name = project_name(project);
     let lane = ui.available_rect_before_wrap();
     let p = ui.painter().with_clip_rect(lane.intersect(ui.clip_rect()));
-    let mut y = lane.bottom() - 6.;
+    let gap = 6.;
+    let mut y = lane.bottom() - gap;
     let width = lane.width().max(1.);
     // The same invitation as the fork; never claim the offline sample
     // can execute real research tools.
@@ -113,13 +114,31 @@ pub(in crate::chat) fn hero(ui: &mut Ui, project: &Value) {
         subtitle.into(),
         font(&p, 14., false),
         muted(),
-        (width - 32.).clamp(1., 512.),
+        // DraftHeroHeadline: max-w-lg includes both px-4 insets.
+        (width.min(512.) - 32.).max(1.),
     );
     job.halign = Align::Center;
     job.sections[0].format.line_height = Some(22.75);
-    let g = p.layout_job(job);
+    let mut g = p.layout_job(job);
+    // Keep the current heading and editor anchors if a localized caption
+    // would spill to an extra line with the tighter insets.
+    if width > 512. && g.rows.len() > 1 {
+        let mut wider = (*g.job).clone();
+        wider.wrap.max_width = (width - 32.).min(512.);
+        let wider = p.layout_job(wider);
+        if wider.rows.len() < g.rows.len() {
+            g = wider;
+        }
+    }
     y -= g.size().y;
-    p.galley(egui::pos2(lane.center().x, y), g, muted());
+    // Align visible ink inside the relaxed line boxes. Keep the layout
+    // anchor independent of the active font's ascent and fallback metrics.
+    let offset = if g.mesh_bounds.is_positive() {
+        (g.rect.center().y - g.mesh_bounds.center().y).clamp(0., gap)
+    } else {
+        0.
+    };
+    p.galley(egui::pos2(lane.center().x, y + offset), g, muted());
     y -= 8.;
     let screen = ui.ctx().content_rect();
     let x = lane.center().x;
