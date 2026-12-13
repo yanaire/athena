@@ -152,9 +152,14 @@ impl App {
     }
     pub(super) fn source_view(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            for (idx, title) in ["복제", "게시", "소스 제어", "이슈 계정"]
-                .iter()
-                .enumerate()
+            for (idx, title) in [
+                tr("Clone", "복제"),
+                tr("Publish", "게시"),
+                tr("Source control", "소스 제어"),
+                tr("Issue trackers", "이슈 계정"),
+            ]
+            .iter()
+            .enumerate()
             {
                 if ui
                     .selectable_value(&mut self.forge.source.tab, idx, *title)
@@ -192,9 +197,9 @@ impl App {
         let busy = self.fetching(Task::Clone) || self.fetching(Task::Publish);
         ui.label(
             RichText::new(if publish {
-                "새 원격 저장소 만들기"
+                tr("Create a remote repository", "새 원격 저장소 만들기")
             } else {
-                "저장소 복제"
+                tr("Clone repository", "저장소 복제")
             })
             .size(20.)
             .strong(),
@@ -219,7 +224,11 @@ impl App {
                     ui.selectable_value(&mut provider, key.to_owned(), label);
                 }
                 if !publish {
-                    ui.selectable_value(&mut provider, "url".into(), "URL · 로컬 경로");
+                    ui.selectable_value(
+                        &mut provider,
+                        "url".into(),
+                        tr("URL or local path", "URL · 로컬 경로"),
+                    );
                 }
             });
             if provider == "url" && publish {
@@ -233,9 +242,12 @@ impl App {
             caption(
                 ui,
                 if url {
-                    "주소 또는 열린 프로젝트 경로"
+                    tr(
+                        "URL or path to an open project",
+                        "주소 또는 열린 프로젝트 경로",
+                    )
                 } else {
-                    "소유자 및 저장소"
+                    tr("Owner/repository", "소유자 및 저장소")
                 },
             );
             if text(
@@ -275,10 +287,13 @@ impl App {
             let mut submit = false;
             let mut lookup = false;
             let mut star = None;
-            let confirm = if publish {
+            if publish {
                 ui.horizontal_wrapped(|ui| {
-                    caption(ui, "공개 범위");
-                    for (key, label) in [("private", "비공개"), ("public", "공개")] {
+                    caption(ui, tr("Visibility", "공개 범위"));
+                    for (key, label) in [
+                        ("private", tr("Private", "비공개")),
+                        ("public", tr("Public", "공개")),
+                    ] {
                         if ui
                             .selectable_label(f.form["visibility"] == key, label)
                             .clicked()
@@ -287,23 +302,15 @@ impl App {
                         }
                     }
                 });
-                caption(ui, "Git 원격 이름");
+                caption(ui, tr("Git remote name", "Git 원격 이름"));
                 text(ui, &mut f.form, "remoteName", "origin", 180.);
                 body["cwd"] = project["workspaceRoot"].clone();
                 body["visibility"] = f.form["visibility"].clone();
                 body["remoteName"] = f.form["remoteName"].clone();
-                format!(
-                    "{repo} 저장소를 {}로 만들고 현재 브랜치를 푸시할까요?",
-                    if body["visibility"] == "public" {
-                        "공개"
-                    } else {
-                        "비공개"
-                    }
-                )
             } else {
-                caption(ui, "저장 위치");
+                caption(ui, tr("Destination", "저장 위치"));
                 ui.horizontal_wrapped(|ui| {
-                    if button(ui, Icon::Folder, "폴더 선택", false).clicked()
+                    if button(ui, Icon::Folder, tr("Choose folder", "폴더 선택"), false).clicked()
                         && let Some(dir) = rfd::FileDialog::new().pick_folder()
                     {
                         match self.jobs.workspace.select_clone_parent(dir) {
@@ -319,7 +326,7 @@ impl App {
                     &mut f.form,
                     "title",
                     if name.is_empty() {
-                        "폴더 이름"
+                        tr("Folder name", "폴더 이름")
                     } else {
                         name
                     },
@@ -336,13 +343,15 @@ impl App {
                     body["destinationPath"] = json!(f.folder.join(dir));
                     body["createdAt"] = json!(chrono::Utc::now().to_rfc3339());
                 }
-                String::new()
-            };
+            }
             ui.add_space(7.);
             ui.horizontal_wrapped(|ui| {
                 if !url && !publish {
                     lookup = ui
-                        .add_enabled(repo.contains('/'), egui::Button::new("저장소 조회"))
+                        .add_enabled(
+                            repo.contains('/'),
+                            egui::Button::new(tr("Look up repository", "저장소 조회")),
+                        )
                         .clicked();
                 }
                 let valid = !repo.is_empty()
@@ -353,9 +362,9 @@ impl App {
                         valid && !busy,
                         egui::Button::new(
                             RichText::new(if publish {
-                                "게시 검토"
+                                tr("Review before publishing", "게시 검토")
                             } else {
-                                "복제 시작"
+                                tr("Start cloning", "복제 시작")
                             })
                             .strong()
                             .color(egui::Color32::WHITE),
@@ -372,8 +381,8 @@ impl App {
                 ui.horizontal_wrapped(|ui|{
                     link(ui,s(&f.lookup,"nameWithOwner"),s(&f.lookup,"url"));
                     if f.access["status"]=="covered"{badge(ui,"approved");}
-                    if f.starred{ui.weak("즐겨찾기 등록됨");}
-                    else if ui.small_button("즐겨찾기 추가").clicked(){star=Some(json!({"provider":f.lookup["provider"],"host":source_host(&f.lookup),"repository":f.lookup["nameWithOwner"]}));}
+                    if f.starred{ui.weak(tr("Starred", "즐겨찾기 등록됨"));}
+                    else if ui.small_button(tr("Star", "즐겨찾기 추가")).clicked(){star=Some(json!({"provider":f.lookup["provider"],"host":source_host(&f.lookup),"repository":f.lookup["nameWithOwner"]}));}
                 });
             }
             if lookup {
@@ -385,7 +394,11 @@ impl App {
             if submit {
                 self.forge.loading_error.clear();
                 if publish {
-                    self.propose_forge("sourceControl.publishRepository", body, confirm);
+                    let prompt = Question::Publish {
+                        repo,
+                        public: body["visibility"] == "public",
+                    };
+                    self.propose_forge("sourceControl.publishRepository", body, prompt);
                 } else {
                     self.fetch(Task::Clone, "projectClone.start", body);
                 }
@@ -403,7 +416,7 @@ impl App {
         if tasks.is_empty() {
             return;
         }
-        caption(ui, "최근 복제");
+        caption(ui, tr("Recent clones", "최근 복제"));
         let running = tasks.iter().any(|v| v["phase"] == "running");
         if running {
             ui.ctx().request_repaint_after(Duration::from_millis(350));
@@ -427,28 +440,31 @@ impl App {
                     "running" => {
                         let progress = v["percent"].as_f64().unwrap_or(0.) as f32 / 100.;
                         let stage = match s(v, "stage") {
-                            "counting" => "개체 계산",
-                            "receiving" => "다운로드",
-                            "resolving" => "변경 적용",
-                            "checkout" => "체크아웃",
-                            _ => "연결 중",
+                            "counting" => tr("Counting objects", "개체 계산"),
+                            "receiving" => tr("Downloading", "다운로드"),
+                            "resolving" => tr("Applying changes", "변경 적용"),
+                            "checkout" => tr("Checking out", "체크아웃"),
+                            _ => tr("Connecting", "연결 중"),
                         };
                         ui.add(egui::ProgressBar::new(progress).animate(true).text(stage));
                         if v["stalled"] == true {
-                            ui.weak("응답을 기다리는 중");
+                            ui.weak(tr("Waiting for a response", "응답을 기다리는 중"));
                         }
-                        if ui.button("중지").clicked() {
+                        if ui.button(tr("Stop", "중지")).clicked() {
                             self.fetch(Task::CloneAction, "projectClone.cancel", args);
                         }
                     }
                     "done" => {
-                        if ui.button("프로젝트 열기").clicked() {
+                        if ui.button(tr("Open project", "프로젝트 열기")).clicked() {
                             self.create(s(v, "projectId").into());
                         }
                     }
                     _ => {
-                        ui.colored_label(error_color(), v["error"].as_str().unwrap_or("중단함"));
-                        if ui.button("재시도").clicked() {
+                        ui.colored_label(
+                            error_color(),
+                            v["error"].as_str().unwrap_or(tr("Stopped", "중단함")),
+                        );
+                        if ui.button(tr("Retry", "재시도")).clicked() {
                             self.forge.source.handoff = s(v, "projectId").into();
                             self.fetch(Task::CloneAction, "projectClone.retry", args);
                         }
@@ -459,7 +475,11 @@ impl App {
     }
 
     fn source_accounts(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("도구 및 계정").size(20.).strong());
+        ui.label(
+            RichText::new(tr("Tools and accounts", "도구 및 계정"))
+                .size(20.)
+                .strong(),
+        );
         if self.fetching(Task::Discovery) {
             ui.spinner();
         }
@@ -478,17 +498,17 @@ impl App {
                     if item["status"] == "available" {
                         ui.weak(option(item, "version"));
                     } else {
-                        ui.weak("설치되지 않음");
+                        ui.weak(tr("Not installed", "설치되지 않음"));
                     }
                     if item["appSignIn"] == true {
                         if self.forge.waiting_for_account {
-                            if ui.button("로그인 중지").clicked() {
+                            if ui.button(tr("Cancel sign-in", "로그인 중지")).clicked() {
                                 self.cancel_sign_in();
                             }
                         } else if ui
                             .add_enabled(
                                 !self.fetching(Task::SignIn),
-                                egui::Button::new("GitHub 연결"),
+                                egui::Button::new(tr("Connect GitHub", "GitHub 연결")),
                             )
                             .clicked()
                         {
@@ -505,10 +525,14 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         ui.spinner();
                         ui.code(s(row, "userCode"));
-                        if ui.small_button("복사").clicked() {
+                        if ui.small_button(tr("Copy", "복사")).clicked() {
                             ui.ctx().copy_text(s(row, "userCode").into());
                         }
-                        link(ui, "기기 승인 열기", s(row, "verificationUri"));
+                        link(
+                            ui,
+                            tr("Open device authorization", "기기 승인 열기"),
+                            s(row, "verificationUri"),
+                        );
                     });
                 }
                 if item["executable"].is_string() {
@@ -519,13 +543,23 @@ impl App {
                 }
             });
         }
-        if ui.button("도구 다시 확인").clicked() {
+        if ui
+            .button(tr("Check tools again", "도구 다시 확인"))
+            .clicked()
+        {
             self.fetch(Task::Discovery, "server.discoverSourceControl", json!({}));
         }
     }
     fn tracker_accounts(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("이슈 계정").size(20.).strong());
-        ui.weak("프로젝트에 연결한 팀의 이슈와 Git 저장소 이슈를 함께 표시합니다.");
+        ui.label(
+            RichText::new(tr("Issue trackers", "이슈 계정"))
+                .size(20.)
+                .strong(),
+        );
+        ui.weak(tr(
+            "See your linked teams’ issues alongside issues from the Git repository.",
+            "프로젝트에 연결한 팀의 이슈와 Git 저장소 이슈를 함께 표시합니다.",
+        ));
         let snapshot = self.forge.source.trackers.clone();
         let accounts = rows(&snapshot, "trackers")
             .iter()
@@ -541,18 +575,18 @@ impl App {
                     ui.strong(s(v,"displayName"));
                     if v["connected"]==true{
                         chip(ui,s(v,"account"),success());ui.weak(s(v,"workspace"));
-                    }else{ui.weak("연결 안 됨");}
-                    if ui.button(if v["connected"]==true{"키 변경"}else{"계정 연결"}).clicked(){
+                    }else{ui.weak(tr("Not connected", "연결 안 됨"));}
+                    if ui.button(if v["connected"]==true{tr("Change key", "키 변경")}else{tr("Connect account", "계정 연결")}).clicked(){
                         self.forge.source.secret.clear();self.forge.source.account=(*v).clone();
                     }
                     if v["connected"]==true{
-                        if v["accountId"].is_null()&&ui.button("계정 추가").clicked(){
+                        if v["accountId"].is_null()&&ui.button(tr("Add account", "계정 추가")).clicked(){
                             self.forge.source.secret.clear();
                             self.forge.source.account=json!({"tracker":v["tracker"],"credential":v["credential"],"fields":{},"addAccount":true});
                         }
-                        if ui.button("연결 해제").clicked(){
+                        if ui.button(tr("Disconnect", "연결 해제")).clicked(){
                             let args=extend(fields(v,&["tracker","accountId"]),json!({"token":null}));
-                            self.propose_forge("issueTrackers.connect",args,format!("{} 계정의 저장된 키와 프로젝트 연결을 삭제할까요?",s(v,"account")));
+                            self.propose_forge("issueTrackers.connect",args,Question::Disconnect(s(v,"account").to_owned()));
                         }
                     }
                 });
@@ -567,12 +601,12 @@ impl App {
                 caption(ui,s(&v["credential"],"label"));
                 ui.add(egui::TextEdit::singleline(&mut f.secret).password(true).desired_width(f32::INFINITY));
                 ui.horizontal_wrapped(|ui|{
-                    link(ui,"키 발급 안내",s(&v["credential"],"helpUrl"));
+                    link(ui,tr("How to get a key", "키 발급 안내"),s(&v["credential"],"helpUrl"));
                 });
                 let mut submit=false;
                 ui.horizontal_wrapped(|ui|{
-                    submit=ui.add_enabled(!f.secret.trim().is_empty()&&!self.jobs.busy(Job::Forge(Task::Connect)),egui::Button::new("검증 후 연결")).clicked();
-                    if ui.button("취소").clicked(){f.account=Value::Null;f.secret.clear();}
+                    submit=ui.add_enabled(!f.secret.trim().is_empty()&&!self.jobs.busy(Job::Forge(Task::Connect)),egui::Button::new(tr("Verify and connect", "검증 후 연결"))).clicked();
+                    if ui.button(tr("Cancel", "취소")).clicked(){f.account=Value::Null;f.secret.clear();}
                 });
                 if submit{
                     let args=extend(fields(&f.account,&["tracker","accountId","addAccount","fields"]),json!({"token":f.secret.trim()}));
@@ -590,7 +624,13 @@ impl App {
         } else {
             &snapshot["bindings"][project]
         };
-        caption(ui, "선택한 프로젝트의 이슈 범위");
+        caption(
+            ui,
+            tr(
+                "Issue scope for the selected project",
+                "선택한 프로젝트의 이슈 범위",
+            ),
+        );
         let mut action = None;
         card(ui, |ui| {
             let bind = &mut self.forge.source.bind;
@@ -625,7 +665,12 @@ impl App {
                             }
                         });
                     extra.retain(|k| k != &bind["scope"]);
-                    ui.collapsing("추가 팀 또는 프로젝트", |ui| {
+                    egui::CollapsingHeader::new(tr(
+                        "Additional teams or projects",
+                        "추가 팀 또는 프로젝트",
+                    ))
+                    .id_salt("추가 팀 또는 프로젝트")
+                    .show(ui, |ui| {
                         for scope in rows(account, "scopes")
                             .iter()
                             .filter(|v| v["key"] != bind["scope"])
@@ -653,13 +698,13 @@ impl App {
                 if ui
                     .add_enabled(
                         bind["scope"].is_string(),
-                        egui::Button::new("프로젝트에 연결"),
+                        egui::Button::new(tr("Link to project", "프로젝트에 연결")),
                     )
                     .clicked()
                 {
                     action = Some(bind.clone());
                 }
-                if current.is_object() && ui.button("연결 해제").clicked() {
+                if current.is_object() && ui.button(tr("Disconnect", "연결 해제")).clicked() {
                     action = Some(Value::Null);
                 }
             });

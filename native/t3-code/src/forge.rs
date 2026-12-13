@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use crate::locale::{message, tr};
 use banner::Banner;
 mod banner;
+mod question;
+use question::Question;
 mod diff;
 mod drafts;
 mod inbox;
@@ -89,7 +91,7 @@ pub struct Forge {
     candidates: Value,
     templates: Value,
     pub review: pulls::Review,
-    confirm: Option<(&'static str, Value, String)>,
+    confirm: Option<(&'static str, Value, Question)>,
     last_update: Option<Instant>,
     pending_link: Option<Value>,
     waiting_for_account: bool,
@@ -216,7 +218,7 @@ impl App {
         self.forge.writing = Some(method);
         self.fetch(Task::Write, method, data);
     }
-    fn propose_forge(&mut self, method: &'static str, body: Value, label: String) {
+    fn propose_forge(&mut self, method: &'static str, body: Value, label: Question) {
         self.forge.confirm = Some((method, body, label));
     }
     pub fn close_forge(&mut self) {
@@ -578,7 +580,7 @@ impl App {
                         .and_then(|(_, _, id)| id);
                     let (mut cancel, mut proceed) = (false, false);
                     card(ui, |ui| {
-                        ui.strong(label);
+                        ui.strong(label.text());
                         ui.horizontal_wrapped(|ui| {
                             cancel = ui.button(tr("Cancel", "취소")).clicked();
                             proceed = crate::settings::confirmation::clicked(

@@ -86,16 +86,22 @@ impl App {
             card(ui, |ui| {
                 ui.colored_label(
                     error_color(),
-                    "리뷰 작성 이후 커밋이 바뀌었습니다. 줄 번호와 내용을 다시 확인하세요.",
+                    tr("The commit changed while you were writing this review. Check the line numbers and content again.", "리뷰 작성 이후 커밋이 바뀌었습니다. 줄 번호와 내용을 다시 확인하세요."),
                 );
-                if ui.button("새 커밋의 변경 줄 확인 완료").clicked() {
+                if ui
+                    .button(tr(
+                        "I checked the changed lines in the new commit",
+                        "새 커밋의 변경 줄 확인 완료",
+                    ))
+                    .clicked()
+                {
                     r.head = self.forge.detail["headSha"].clone();
                 }
             });
         }
         let files = r.files.as_array().map_or(&[][..], Vec::as_slice);
         if files.is_empty() {
-            ui.weak("변경된 파일이 없습니다.");
+            ui.weak(tr("No files changed.", "변경된 파일이 없습니다."));
             return;
         }
         if let Some(path) = r
@@ -110,11 +116,11 @@ impl App {
         let full = r.full;
         ui.horizontal_wrapped(|ui| {
             for (kind, name) in [
-                ("code", "코드"),
-                ("tests", "테스트"),
-                ("mocks", "모의 데이터"),
-                ("docs", "문서"),
-                ("generated", "생성"),
+                ("code", tr("Code", "코드")),
+                ("tests", tr("Tests", "테스트")),
+                ("mocks", tr("Mocks", "모의 데이터")),
+                ("docs", tr("Docs", "문서")),
+                ("generated", tr("Generated", "생성")),
             ] {
                 let totals = &r.breakdown[kind];
                 if totals["additions"].as_u64().unwrap_or(0)
@@ -163,10 +169,10 @@ impl App {
             if button(ui, Icon::Arrow, "", false).clicked() {
                 r.file = (r.file + 1) % files.len();
             }
-            ui.selectable_value(&mut r.full, false, "변경 줄");
-            ui.selectable_value(&mut r.full, true, "전체 파일");
+            ui.selectable_value(&mut r.full, false, tr("Changes", "변경 줄"));
+            ui.selectable_value(&mut r.full, true, tr("Full file", "전체 파일"));
             if r.full {
-                ui.checkbox(&mut r.side_by_side, "나란히");
+                ui.checkbox(&mut r.side_by_side, tr("Side by side", "나란히"));
             }
         });
         let file = files[r.file].clone();
@@ -180,13 +186,13 @@ impl App {
             self.load_diff_blob();
         }
         ui.horizontal_wrapped(|ui| {
-            if ui.checkbox(&mut viewed, "검토함").changed() {
+            if ui.checkbox(&mut viewed, tr("Viewed", "검토함")).changed() {
                 self.mutate_forge(
                     "pullRequests.setFilesViewed",
                     json!({"files":[{"path":path,"viewed":viewed}]}),
                 );
             }
-            if ui.small_button("경로 복사").clicked() {
+            if ui.small_button(tr("Copy path", "경로 복사")).clicked() {
                 ui.ctx().copy_text(path.into());
             }
             ui.colored_label(success(), format!("+{}", file["additions"]));
@@ -194,7 +200,7 @@ impl App {
             if !self.forge.review.full
                 && self.forge.detail["capabilities"]["review"]["inlineComment"] == true
             {
-                ui.weak("줄을 선택해 리뷰 작성");
+                ui.weak(tr("Select a line to comment", "줄을 선택해 리뷰 작성"));
             }
         });
         let review_open = self.forge.review.report["visible"] == true;
@@ -237,9 +243,9 @@ impl App {
                 ui,
                 if review_open { Icon::Back } else { Icon::Check },
                 if review_open {
-                    "파일로 돌아가기"
+                    tr("Back to file", "파일로 돌아가기")
                 } else {
-                    "리뷰 작성"
+                    tr("Write review", "리뷰 작성")
                 },
                 review_open,
             )
@@ -248,7 +254,11 @@ impl App {
                 r.report["visible"] = json!(!review_open);
             }
             if !r.drafts.is_empty() {
-                ui.weak(format!("제출 전 댓글 {}개", r.drafts.len()));
+                ui.weak(message!(
+                    "Pending comments: {}",
+                    "제출 전 댓글 {}개",
+                    r.drafts.len()
+                ));
             }
         });
     }
@@ -259,7 +269,7 @@ impl App {
         }
         let r = &self.forge.review;
         if r.blob.is_null() {
-            if ui.button("파일 다시 읽기").clicked() {
+            if ui.button(tr("Reload file", "파일 다시 읽기")).clicked() {
                 self.load_diff_blob();
             }
             return;
@@ -268,29 +278,35 @@ impl App {
             caption(ui, heading);
             let source = s(&r.blob, field);
             if source.is_empty() {
-                ui.weak("빈 파일");
+                ui.weak(tr("Empty file", "빈 파일"));
                 return;
             }
             let end = source.floor_char_boundary(source.len().min(320 * 1024));
             ui.push_id(field, |ui| markdown::code(ui, "", &source[..end]));
             if end < source.len() {
-                ui.weak("큰 파일의 앞부분을 표시합니다.");
+                ui.weak(tr(
+                    "Showing the beginning of this large file.",
+                    "큰 파일의 앞부분을 표시합니다.",
+                ));
             }
         };
         if r.side_by_side && ui.available_width() > 645. {
             ui.columns(2, |cols| {
-                render(&mut cols[0], "이전", "oldContents");
-                render(&mut cols[1], "이후", "newContents");
+                render(&mut cols[0], tr("Before", "이전"), "oldContents");
+                render(&mut cols[1], tr("After", "이후"), "newContents");
             });
         } else {
-            render(ui, "이전", "oldContents");
-            render(ui, "이후", "newContents");
+            render(ui, tr("Before", "이전"), "oldContents");
+            render(ui, tr("After", "이후"), "newContents");
         }
     }
     fn patch(&mut self, ui: &mut Ui, file: &Value) {
         let patch = s(file, "patch");
         if patch.is_empty() {
-            ui.weak("줄별 변경 내용이 제공되지 않습니다. 전체 파일을 확인하세요.");
+            ui.weak(tr(
+                "No line-by-line diff is available. Check the full file.",
+                "줄별 변경 내용이 제공되지 않습니다. 전체 파일을 확인하세요.",
+            ));
             return;
         }
         let enabled = self.forge.detail["capabilities"]["review"]["inlineComment"] == true;
@@ -367,7 +383,10 @@ impl App {
                 }
             });
         if patch.lines().count() > 6000 {
-            ui.weak("6,000줄까지만 표시했습니다.");
+            ui.weak(tr(
+                "Showing only the first 6,000 lines.",
+                "6,000줄까지만 표시했습니다.",
+            ));
         }
         if let Some(pos) = selected {
             let mut note = json!({"path":file["path"],"position":pos,"body":""});
@@ -403,11 +422,17 @@ impl App {
                     s(item, "path"),
                     position_label(pos)
                 ));
-                ui.weak("Shift + 클릭으로 범위 지정");
+                ui.weak(tr(
+                    "Shift-click to select a range",
+                    "Shift + 클릭으로 범위 지정",
+                ));
             });
             if item["position"]["kind"] == "context" {
                 ui.horizontal(|ui| {
-                    for (side, name) in [("left", "이전 줄"), ("right", "변경 후 줄")] {
+                    for (side, name) in [
+                        ("left", tr("Old line", "이전 줄")),
+                        ("right", tr("New line", "변경 후 줄")),
+                    ] {
                         if ui
                             .selectable_label(item["position"]["side"] == side, name)
                             .clicked()
@@ -417,19 +442,25 @@ impl App {
                     }
                 });
             }
-            multiline(ui, item, "body", "줄에 대한 의견", 3);
+            multiline(
+                ui,
+                item,
+                "body",
+                tr("Comment on this line", "줄에 대한 의견"),
+                3,
+            );
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(
                         !s(item, "body").trim().is_empty(),
-                        egui::Button::new("리뷰에 추가"),
+                        egui::Button::new(tr("Add to review", "리뷰에 추가")),
                     )
                     .clicked()
                 {
                     r.drafts.push(item.take());
                     r.report["visible"] = json!(true);
                 }
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     *item = Value::Null;
                 }
             });
@@ -447,11 +478,11 @@ impl App {
                             s(v, "path"),
                             position_label(&v["position"])
                         ));
-                        if ui.small_button("삭제").clicked() {
+                        if ui.small_button(tr("Delete", "삭제")).clicked() {
                             remove = Some(i);
                         }
                     });
-                    multiline(ui, v, "body", "코드 리뷰", 2);
+                    multiline(ui, v, "body", tr("Code review", "코드 리뷰"), 2);
                 })
             });
         }
@@ -467,9 +498,9 @@ impl App {
                 .filter_map(Value::as_str)
             {
                 let label = match verdict {
-                    "approve" => "승인",
-                    "request-changes" => "수정 요청",
-                    _ => "의견",
+                    "approve" => tr("Approve", "승인"),
+                    "request-changes" => tr("Request changes", "수정 요청"),
+                    _ => tr("Comment", "의견"),
                 };
                 if ui
                     .selectable_label(r.report["verdict"] == verdict, label)
@@ -479,7 +510,13 @@ impl App {
                 }
             }
         });
-        multiline(ui, &mut r.report, "body", "전체 리뷰 의견", 5);
+        multiline(
+            ui,
+            &mut r.report,
+            "body",
+            tr("Review summary", "전체 리뷰 의견"),
+            5,
+        );
         let valid = !s(&r.report, "body").trim().is_empty()
             || r.report["verdict"] == "approve"
             || r.report["verdict"] == "comment" && !r.drafts.is_empty();
@@ -488,7 +525,7 @@ impl App {
                 valid
                     && r.head == self.forge.detail["headSha"]
                     && !rows(&self.forge.detail["viewerPermissions"], "verdicts").is_empty(),
-                egui::Button::new("리뷰 제출 검토"),
+                egui::Button::new(tr("Review before submitting", "리뷰 제출 검토")),
             )
             .clicked()
         {
@@ -496,12 +533,11 @@ impl App {
             if let Some(head) = r.head.as_str() {
                 args["expectedHeadSha"] = json!(head);
             }
-            let message = format!(
-                "{} #{}에 리뷰를 제출할까요?   ·   코드 댓글 {}개",
-                s(&self.forge.detail, "repository"),
-                self.forge.detail["number"],
-                r.drafts.len()
-            );
+            let message = Question::Submit {
+                repo: s(&self.forge.detail, "repository").to_owned(),
+                number: self.forge.detail["number"].to_string(),
+                comments: r.drafts.len(),
+            };
             self.propose_forge("pullRequests.submitReview", args, message);
         }
     }
