@@ -3,6 +3,8 @@ use super::*;
 use crate::locale::{message, tr};
 use forms::{card, date};
 use zeroize::Zeroize;
+mod visit;
+use visit::{Scope, Visit};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub(crate) enum Operation {
@@ -19,6 +21,9 @@ pub(crate) enum Operation {
 }
 use Operation::*;
 impl Operation {
+    fn scoped(self) -> bool {
+        matches!(self, Prepare | Uninstall | Register | Import)
+    }
     fn method(self) -> &'static str {
         match self {
             Search => "server.searchAcpRegistry",
@@ -54,6 +59,7 @@ pub(super) struct View {
     error: String,
     message: Option<(&'static str, &'static str)>,
     confirm: String,
+    visit: Visit,
 }
 struct Backend {
     id: String,
@@ -75,18 +81,20 @@ enum Event {
     Send(Operation, Value),
     Open(String),
     Login,
+    RegisterPrepared,
     Edit(Value),
     Next(Value),
     Prev,
 }
 
-fn field(ui: &mut Ui, name: &str, value: &mut String) {
+fn field(ui: &mut Ui, name: &str, value: &mut String) -> bool {
     ui.label(name);
     ui.add(
         egui::TextEdit::singleline(value)
             .desired_width(f32::INFINITY)
             .margin(egui::Margin::symmetric(10, 7)),
-    );
+    )
+    .changed()
 }
 
 impl Backend {
@@ -191,6 +199,17 @@ impl Backend {
 }
 
 impl View {
+    fn unused_id(config: &Value, key: &str) -> bool {
+        key.len() <= 64
+            && key.starts_with(|c: char| c.is_ascii_alphabetic())
+            && key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+            && !rows(config, "providers")
+                .iter()
+                .any(|p| p["instanceId"] == key)
+    }
+
     fn base(&self) -> Value {
         json!({"instanceId":self.instance,"projectId":self.project})
     }
@@ -248,19 +267,17 @@ impl View {
                         caption(ui, license);
                     }
                 });
-                field(ui, tr("Display name", "표시 이름"), &mut self.name);
+                if field(ui, tr("Display name", "표시 이름"), &mut self.name) {
+                    // The final edit and the install click can share a pass.
+                    // Don’t retain a copy or hash of a user-entered label.
+                    self.visit.invalidate_press();
+                    ui.ctx().request_repaint();
+                }
                 field(ui, tr("Provider ID", "제공자 ID"), &mut self.instance);
                 let key = self.instance.trim();
                 let policy = Policy::from_config(config);
                 let locked = lock_note(ui, policy.setting(&format!("providerInstances.{key}")));
-                let valid = key.len() <= 64
-                    && key.starts_with(|c: char| c.is_ascii_alphabetic())
-                    && key
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
-                    && !rows(config, "providers")
-                        .iter()
-                        .any(|p| p["instanceId"] == key);
+                let valid = Self::unused_id(config, key);
                 if !valid {
                     ui.colored_label(
                         error_color(),
@@ -277,19 +294,36 @@ impl View {
                         "설치하면 외부 제작자의 프로그램이 이 컴퓨터에서 실행됩니다. 출처와 버전을 확인하세요. 앱 전용 폴더에 저장됩니다.",
                     ),
                 );
+                self.visit.notice(ui);
                 ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled_ui(
-                            valid && !locked && !policy.driver_denied("acpRegistry") && !self.name.trim().is_empty(),
-                            |ui| primary(ui, Icon::Plus, tr("Install and add", "설치하고 추가")),
-                        )
-                        .inner
-                        .clicked()
-                    {
-                        action = Some(Event::Send(
-                            Prepare,
-                            json!({"agentId":row["id"],"expectedVersion":row["version"],"expectedDistribution":row["distribution"]}),
-                        ));
+                    let add = self.visit.reviewing();
+                    let label = if add {
+                        tr("Add provider", "제공자 추가")
+                    } else {
+                        tr("Install and add", "설치하고 추가")
+                    };
+                    let enabled = valid
+                        && !locked
+                        && !policy.driver_denied("acpRegistry")
+                        && !self.name.trim().is_empty()
+                        && self.visit.ready
+                        && (self.visit.preparing() || add);
+                    let press = ui
+                        .add_enabled_ui(enabled, |ui| primary(ui, Icon::Plus, label))
+                        .inner;
+                    if self.visit.clicked(press) {
+                        action = Some(if add {
+                            Event::RegisterPrepared
+                        } else {
+                            Event::Send(
+                                Prepare,
+                                json!({
+                                    "agentId": row["id"],
+                                    "expectedVersion": row["version"],
+                                    "expectedDistribution": row["distribution"],
+                                }),
+                            )
+                        });
                     }
                     if ui.button(tr("Back to list", "목록으로")).clicked() {
                         action = Some(Event::Edit(Value::Null));
@@ -410,7 +444,7 @@ impl View {
                         }
                         if resume
                             && (existing.is_none() || copy && row["nativeHistoryPending"] == true)
-                            && button(
+                            && self.visit.clicked(button(
                                 ui,
                                 Icon::Arrow,
                                 if copy {
@@ -419,8 +453,7 @@ impl View {
                                     tr("Resume", "이어서 대화")
                                 },
                                 false,
-                            )
-                            .clicked()
+                            ))
                         {
                             action = Some(Event::Send(Import, input.clone()));
                         }
@@ -543,20 +576,21 @@ impl View {
                 action = Some(Event::Login);
             }
             if !self.agent_id.is_empty() {
-                if ui
-                    .button(if ready {
+                if self.visit.clicked(ui.add_enabled(
+                    self.visit.ready,
+                    egui::Button::new(if ready {
                         tr("Update", "버전 업데이트")
                     } else {
                         tr("Install", "설치")
-                    })
-                    .clicked()
-                {
+                    }),
+                )) {
                     self.confirm = "update".into();
                 }
                 if ready
-                    && ui
-                        .button(tr("Remove managed version", "관리 버전 삭제"))
-                        .clicked()
+                    && self.visit.clicked(ui.add_enabled(
+                        self.visit.ready,
+                        egui::Button::new(tr("Remove managed version", "관리 버전 삭제")),
+                    ))
                 {
                     self.confirm = "uninstall".into();
                 }
@@ -575,14 +609,11 @@ impl View {
                     )
                 });
                 ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button(if update {
-                            tr("Confirm install", "설치 확인")
-                        } else {
-                            tr("Confirm removal", "삭제 확인")
-                        })
-                        .clicked()
-                    {
+                    if self.visit.clicked(ui.button(if update {
+                        tr("Confirm install", "설치 확인")
+                    } else {
+                        tr("Confirm removal", "삭제 확인")
+                    })) {
                         action = Some(Event::Send(
                             if update { Prepare } else { Uninstall },
                             json!({"agentId":self.agent_id}),
@@ -666,6 +697,7 @@ impl View {
 impl App {
     pub(super) fn open_registry(&mut self, provider: Option<&Value>) {
         if self.settings.registry.busy.is_some() {
+            self.leave_registry_visit();
             self.settings.registry.open = true;
             return;
         }
@@ -690,6 +722,17 @@ impl App {
         }
     }
     fn registry_send(&mut self, op: Operation, mut request: Value) {
+        let scope = if op.scoped() {
+            let Some(now) = Scope::capture(self) else {
+                return;
+            };
+            if !self.settings.registry.visit.can_send(op, &now) {
+                return;
+            }
+            Some(now)
+        } else {
+            None
+        };
         if op == Prepare && self.settings.registry.selected.is_object() {
             self.settings.registry.instance = self.settings.registry.instance.trim().to_owned();
         }
@@ -702,12 +745,25 @@ impl App {
         view.message = None;
         view.confirm.clear();
         self.load(Job::Registry(op), op.method(), request);
+        if let Some(scope) = scope {
+            self.settings
+                .registry
+                .visit
+                .issued(self.jobs.last_issued(), scope);
+        }
     }
-    pub(crate) fn registry_result(&mut self, op: Operation, result: Result<Value, String>) {
-        let view = &mut self.settings.registry;
-        if view.busy != Some(op) {
+    pub(crate) fn registry_result(
+        &mut self,
+        op: Operation,
+        serial: u64,
+        result: Result<Value, String>,
+    ) {
+        if self.settings.registry.busy != Some(op)
+            || (op.scoped() && !self.registry_follow_up(op, serial, &result))
+        {
             return;
         }
+        let view = &mut self.settings.registry;
         view.busy = None;
         let data = match result {
             Ok(v) => v,
@@ -726,6 +782,7 @@ impl App {
                 self.registry_send(Register, request);
             }
             Register => {
+                view.visit = Visit::default();
                 view.selected = Value::Null;
                 view.agent_id = s(
                     &data["providerInstances"][&view.instance]["config"],
@@ -765,9 +822,14 @@ impl App {
         }
     }
     pub(super) fn registry_screen(&mut self, ui: &mut Ui) -> bool {
-        let view = &mut self.settings.registry;
-        if !view.open {
+        if !self.settings.registry.open {
             return false;
+        }
+        let now = Scope::capture(self);
+        let view = &mut self.settings.registry;
+        view.visit.observe(ui, now);
+        if !view.visit.ready {
+            view.clear_install_confirm();
         }
         let catalog = view.instance.is_empty() || view.selected.is_object();
         let back = ui
@@ -795,6 +857,7 @@ impl App {
                 });
             });
             if back {
+                view.leave();
                 view.open = false;
             }
             return true;
@@ -817,6 +880,7 @@ impl App {
         match event {
             Some(Event::Send(op, request)) => self.registry_send(op, request),
             Some(Event::Edit(row)) => {
+                view.visit = Visit::default();
                 if row.is_null() {
                     view.instance.clear();
                     view.name.clear();
@@ -844,7 +908,12 @@ impl App {
                 view.error.clear();
                 view.selected = row;
             }
+            Some(Event::RegisterPrepared) => {
+                let request = view.register();
+                self.registry_send(Register, request);
+            }
             Some(Event::Login) => {
+                view.leave();
                 let provider = rows(&self.config, "providers")
                     .iter()
                     .find(|p| p["instanceId"] == view.instance)

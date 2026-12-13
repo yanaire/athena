@@ -239,6 +239,9 @@ impl App {
     }
 
     pub fn open_settings(&mut self, tab: usize) {
+        if !self.settings.visible || self.settings.tab != tab {
+            self.leave_registry_visit();
+        }
         self.settings.enter_form_tab(tab);
         self.settings.codex_check.clear();
         self.settings.visible = true;

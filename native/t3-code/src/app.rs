@@ -535,7 +535,7 @@ impl App {
             return;
         }
         if let Job::Registry(op) = job {
-            self.registry_result(op, reply.result);
+            self.registry_result(op, reply.serial, reply.result);
             return;
         }
         if job == Job::SideSend {
@@ -746,6 +746,7 @@ impl App {
                 self.settings
                     .codex_check
                     .config_changed(&self.config, &data);
+                self.invalidate_registry_configuration();
                 self.invalidate_generator_actions(&data);
                 self.invalidate_provider_removal();
                 self.invalidate_task_actions();
