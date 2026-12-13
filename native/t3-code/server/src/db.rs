@@ -26,6 +26,7 @@ pub struct Database {
     _owner: File,
     pub environment: String,
     pub initial: Value,
+    pub(crate) deferred_archive: Option<Value>,
     pub changes: watch::Sender<i64>,
     pub record_changes: watch::Sender<i64>,
     pub config_changes: watch::Sender<i64>,
@@ -94,6 +95,7 @@ impl Database {
         roots: &Roots,
         selection: &Value,
         import: Option<&Path>,
+        restoring_window: bool,
     ) -> Result<Self> {
         let owner = File::options()
             .read(true)
@@ -145,29 +147,36 @@ impl Database {
         } else {
             project(&tx, &project_id)?
         };
-        let thread:Option<String>=tx.query_row("SELECT id FROM threads WHERE project=? AND summary->>'deletedAt' IS NULL
-            AND summary->>'archivedAt' IS NULL AND coalesce(summary->'lineage'->>'workflowStep',0)=0 ORDER BY summary->>'updatedAt' DESC LIMIT 1",[&project_id],|row|row.get(0)).optional()?;
+        let deferred_archive =
+            (restoring_window && !p["archivedAt"].is_null()).then(|| p["archivedAt"].clone());
         let mut initial = json!({"cwd":cwd,"projectName":p["title"],"bootstrapProjectId":project_id,
             "bootstrapProjectCreated":created});
         let mut changed = created;
-        if let Some(thread_id) = thread {
-            initial["bootstrapThreadId"] = json!(thread_id);
-            initial["bootstrapThreadCreated"] = json!(false);
-        } else if let Some(selection) = bootstrap::model(&Self::settings_from(&tx)?, &p, selection)
-        {
-            let thread_id = id();
-            let projection = Projection::new(
-                &thread_id,
-                &project_id,
-                &json!({
-                    "title":"New thread","createdBy":"system","creationSource":"server","modelSelection":selection,
-                    "runtimeMode":"approval-required","interactionMode":"default","branch":Repo::new(&roots.project).head()
-                }),
-            )?;
-            projection.insert(&tx)?;
-            initial["bootstrapThreadId"] = json!(thread_id);
-            initial["bootstrapThreadCreated"] = json!(true);
-            changed = true;
+        // Keep the remembered folder without entering or creating a conversation
+        // inside an archived project. Do not switch to another project or account.
+        if deferred_archive.is_none() {
+            let thread:Option<String>=tx.query_row("SELECT id FROM threads WHERE project=? AND summary->>'deletedAt' IS NULL
+                AND summary->>'archivedAt' IS NULL AND coalesce(summary->'lineage'->>'workflowStep',0)=0 ORDER BY summary->>'updatedAt' DESC LIMIT 1",[&project_id],|row|row.get(0)).optional()?;
+            if let Some(thread_id) = thread {
+                initial["bootstrapThreadId"] = json!(thread_id);
+                initial["bootstrapThreadCreated"] = json!(false);
+            } else if let Some(selection) =
+                bootstrap::model(&Self::settings_from(&tx)?, &p, selection)
+            {
+                let thread_id = id();
+                let projection = Projection::new(
+                    &thread_id,
+                    &project_id,
+                    &json!({
+                        "title":"New thread","createdBy":"system","creationSource":"server","modelSelection":selection,
+                        "runtimeMode":"approval-required","interactionMode":"default","branch":Repo::new(&roots.project).head()
+                    }),
+                )?;
+                projection.insert(&tx)?;
+                initial["bootstrapThreadId"] = json!(thread_id);
+                initial["bootstrapThreadCreated"] = json!(true);
+                changed = true;
+            }
         }
         // A disabled default can leave a newly registered project without
         // a bootstrap thread. Publish the project, not a substitute account.
@@ -181,6 +190,7 @@ impl Database {
             _owner: owner,
             environment,
             initial,
+            deferred_archive,
             changes: watch::channel(seq).0,
             record_changes: watch::channel(0).0,
             config_changes: watch::channel(0).0,

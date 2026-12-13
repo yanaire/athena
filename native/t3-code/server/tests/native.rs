@@ -47,7 +47,72 @@ async fn desktop_selection_and_drafts_survive_restart_but_do_not_grant_rpc_acces
         .unwrap();
     assert_eq!(desktop.workspace().initial()["bootstrapThreadId"], "one");
     assert_eq!(desktop.workspace().window_state().unwrap(), window);
+
+    // The same selection must stay saved without being entered automatically
+    // if its project was archived while this window was closed.
+    let id = other["projectId"].as_str().unwrap();
+    let mark = |command: &str, archived: bool| {
+        json!({
+            "type":"project.update","commandId":command,"projectId":id,"archived":archived
+        })
+    };
+    let archive = desktop
+        .workspace()
+        .call("projects.mutate", mark("archive-window", true))
+        .await
+        .unwrap();
+    assert!(archive["archivedAt"].is_string());
     desktop.stop().await.unwrap();
+    let counts = || {
+        let db = Connection::open_with_flags(
+            state.join("t3-code.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        db.query_row(
+            "SELECT count(*), (SELECT count(*) FROM outbox) FROM threads WHERE project=?1",
+            [id],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .unwrap()
+    };
+    let before = counts();
+    assert!(before.0 >= 2);
+    let held = NativeHost::restore_window(state.clone(), vec![])
+        .await
+        .unwrap();
+    let waiting = held.workspace();
+    let info = waiting.initial();
+    assert_eq!(info["bootstrapProjectId"], id);
+    assert!(info.get("bootstrapThreadId").is_none());
+    assert_eq!(waiting.window_state().unwrap(), window);
+    assert!(waiting.retain_deferred_selection(id, &window));
+    assert!(!waiting.retain_deferred_selection("unrelated", &window));
+    drop(waiting);
+    held.stop().await.unwrap();
+    assert_eq!(counts(), before);
+
+    // Opening the folder explicitly is not an automatic window restore.
+    let explicit = NativeHost::start(Options::new(project.clone(), state.clone()))
+        .await
+        .unwrap();
+    let current = explicit.workspace();
+    assert_eq!(current.initial()["bootstrapThreadId"], "one");
+    assert!(!current.retain_deferred_selection(id, &window));
+    let unarchive = current
+        .call("projects.mutate", mark("restore-window", false))
+        .await
+        .unwrap();
+    assert!(unarchive["archivedAt"].is_null());
+    drop(current);
+    explicit.stop().await.unwrap();
+    let restored = NativeHost::restore_window(state.clone(), vec![])
+        .await
+        .unwrap();
+    assert_eq!(restored.workspace().initial()["bootstrapThreadId"], "one");
+    assert_eq!(restored.workspace().window_state().unwrap(), window);
+    restored.stop().await.unwrap();
+    assert_eq!(counts(), before);
     let local = t3_server::start(options).await.unwrap();
     assert!(
         local

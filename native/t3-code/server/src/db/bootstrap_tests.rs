@@ -2,6 +2,8 @@
 use super::*;
 use crate::{Options, Workspace, auth, server};
 
+mod restored_window;
+
 fn open(root: &Path) -> Result<Workspace> {
     let work = root.join("project");
     std::fs::create_dir_all(&work)?;
@@ -472,7 +474,7 @@ async fn mobile_launch_fixture(root: &Path) -> Result<(Workspace, Value)> {
         "runtimeMode":"approval-required", "interactionMode":"default"});
     {
         let roots = Roots::new(&project, &[], &profile)?;
-        let seed = Database::open(&profile, &roots, &Value::Null, None)?;
+        let seed = Database::open(&profile, &roots, &Value::Null, None, false)?;
         let project_id = seed.initial["bootstrapProjectId"].as_str().unwrap();
         let other = Projection::new(&id(), project_id, &fields)?;
         seed.transaction(|db, _| other.insert(db))?;

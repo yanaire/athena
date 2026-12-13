@@ -247,6 +247,15 @@ impl App {
         drafts.retain(|_, draft| !draft.text.is_empty() || !draft.attachments.is_empty());
         let mut state = json!({"drafts":drafts,"diffRepositories":self.diff_repositories,"forgeDrafts":self.forge.draft_book(),"cwd":self.project_row()["workspaceRoot"],"thread":self.thread,"hidden":self.hidden,"preferences":self.settings.prefs});
         window_drafts::preserve_unreadable(&self.saved["drafts"], &mut state["drafts"]);
+        if self.generation == 1
+            && self.thread.is_empty()
+            && self
+                .jobs
+                .workspace
+                .retain_deferred_selection(&self.project, &self.saved)
+        {
+            state["thread"] = self.saved["thread"].clone();
+        }
         if state != self.saved {
             match self.jobs.workspace.save_window_state(state.clone()) {
                 Ok(()) => self.saved = state,

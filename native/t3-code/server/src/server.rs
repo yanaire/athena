@@ -139,8 +139,21 @@ pub(crate) fn prepare(path: &Path) -> Result<()> {
     Ok(())
 }
 
+// Existing CLI, service, import and explicit-folder callers keep their startup
+// contract. Only a local desktop with no project argument restores a window.
+pub(crate) enum Startup {
+    Direct(Options),
+    RestoreWindow(Options),
+}
+
+impl From<Options> for Startup {
+    fn from(options: Options) -> Self {
+        Self::Direct(options)
+    }
+}
+
 pub(crate) fn open_host(
-    opts: Options,
+    opts: impl Into<Startup>,
     origin: String,
     token: &str,
     port: u16,
@@ -156,13 +169,17 @@ pub(crate) fn open_host(
 /// An offline control command may update Connect settings but must not run
 /// startup recovery on interrupted agent turns, imports or pending clones.
 pub(crate) fn open_control(
-    opts: Options,
+    startup: impl Into<Startup>,
     origin: String,
     token: &str,
     port: u16,
     shutdown: CancellationToken,
 ) -> Result<Shared> {
     crate::policy::current()?;
+    let (opts, restoring) = match startup.into() {
+        Startup::Direct(opts) => (opts, false),
+        Startup::RestoreWindow(opts) => (opts, true),
+    };
     prepare(&opts.state)?;
     let state = opts.state.canonicalize()?;
     let mut folders = opts.roots;
@@ -173,6 +190,7 @@ pub(crate) fn open_control(
         &roots,
         &config::selection(),
         opts.import_t3.as_deref(),
+        restoring && origin.is_empty() && opts.import_t3.is_none(),
     )?;
     let auth = auth::Auth::new(&database, token, port)?;
     let host = Arc::new(Host {

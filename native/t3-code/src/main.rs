@@ -47,6 +47,12 @@ struct Args {
     smoke: Option<PathBuf>,
 }
 
+impl Args {
+    fn restoring_window(&self) -> bool {
+        self.project.is_none() && self.import_t3.is_none()
+    }
+}
+
 fn main() -> Result<std::process::ExitCode> {
     if t3_server::device_command_selected() {
         return tokio::runtime::Builder::new_current_thread()
@@ -70,22 +76,26 @@ fn main() -> Result<std::process::ExitCode> {
     if args.smoke.is_some() && (args.project.is_none() || args.base_dir.is_none()) {
         anyhow::bail!("Select an isolated test folder and profile");
     }
+    let restoring = args.restoring_window();
     let state = args
         .base_dir
         .or_else(|| env::home_dir().map(|p| p.join(".t3-rust")))
         .context("Use --base-dir to select a profile")?;
     t3_server::launch_selected_release(&state)?;
     let update_profile = state.clone();
-    let project = if let Some(p) = args.project {
-        p
-    } else {
-        NativeHost::default_project(&state)?
-    };
-    let mut opts = Options::new(project, state);
-    opts.roots = args.allow_root;
-    opts.import_t3 = args.import_t3;
     let runtime = tokio::runtime::Runtime::new()?;
-    let service = runtime.block_on(NativeHost::start(opts))?;
+    let service = if restoring {
+        runtime.block_on(NativeHost::restore_window(state, args.allow_root))?
+    } else {
+        let project = match args.project {
+            Some(p) => p,
+            None => NativeHost::default_project(&state)?,
+        };
+        let mut opts = Options::new(project, state);
+        opts.roots = args.allow_root;
+        opts.import_t3 = args.import_t3;
+        runtime.block_on(NativeHost::start(opts))?
+    };
     let workspace = service.workspace();
     let handle = runtime.handle().clone();
     let icon = mark::icon();
@@ -139,4 +149,25 @@ fn main() -> Result<std::process::ExitCode> {
     }
     result.map_err(|e| anyhow::anyhow!("Native window failed: {e}"))?;
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn neither_explicit_folder_nor_import_is_a_window_restore() {
+        for (args, expected) in [
+            (vec!["t3"], true),
+            (vec!["t3", "--base-dir", "fixture"], true),
+            (vec!["t3", "folder"], false),
+            (vec!["t3", "--import-t3", "snapshot"], false),
+            (vec!["t3", "folder", "--import-t3", "snapshot"], false),
+        ] {
+            assert_eq!(
+                Args::try_parse_from(args).unwrap().restoring_window(),
+                expected
+            );
+        }
+    }
 }

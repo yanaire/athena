@@ -1,7 +1,11 @@
 //! Trusted in-process API for Rust windows. The optional connection listener
 //! serves the same workspace only when enabled by a local user.
 use crate::db::records;
-use crate::{Options, Shared, auth, server::open_host, worker};
+use crate::{
+    Options, Shared, auth,
+    server::{Startup, open_host},
+    worker,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use serde_json::json;
@@ -16,6 +20,7 @@ impl Workspace {
     pub fn initial(&self) -> Value {
         let mut info = self.0.database.initial.clone();
         if self.0.origin.is_empty()
+            && self.0.database.deferred_archive.is_none()
             && let Ok(window) = self.window_state()
             && let Some(id) = window["thread"].as_str()
             && let Ok(detail) = self.0.database.detail(id)
@@ -28,6 +33,35 @@ impl Workspace {
             }
         }
         info
+    }
+
+    /// The first empty editor isn't a request to forget a valid saved tab.
+    /// Recheck only its membership; an archive view may omit active rows.
+    pub fn retain_deferred_selection(&self, project: &str, saved: &Value) -> bool {
+        let db = &self.0.database;
+        let Some(stamp) = db.deferred_archive.as_ref().and_then(Value::as_str) else {
+            return false;
+        };
+        let Some(thread) = saved["thread"].as_str().filter(|id| !id.is_empty()) else {
+            return false;
+        };
+        if !self.0.origin.is_empty()
+            || db.initial["bootstrapProjectId"] != project
+            || db.initial["cwd"] != saved["cwd"]
+        {
+            return false;
+        }
+        db.read(|conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM threads t JOIN projects p ON p.id=t.project
+             WHERE t.id=?1 AND t.project=?2 AND p.data->>'archivedAt'=?3
+             AND p.data->>'deletedAt' IS NULL AND t.summary->>'deletedAt' IS NULL
+             AND t.summary->>'archivedAt' IS NULL)",
+                (thread, project, stamp),
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap_or(false)
     }
 
     /// Local window preferences never cross the RPC boundary. Store all dirty
@@ -365,6 +399,17 @@ impl NativeHost {
     }
 
     pub async fn start(options: Options) -> Result<Self> {
+        Self::start_window(Startup::Direct(options)).await
+    }
+
+    /// An ordinary reopen, never an explicit folder or a history import.
+    pub async fn restore_window(state: PathBuf, roots: Vec<PathBuf>) -> Result<Self> {
+        let mut options = Options::new(Self::default_project(&state)?, state);
+        options.roots = roots;
+        Self::start_window(Startup::RestoreWindow(options)).await
+    }
+
+    async fn start_window(options: Startup) -> Result<Self> {
         crate::policy::check_client("desktop")?;
         let host = tokio::task::spawn_blocking(move || -> Result<Shared> {
             let host = open_host(
