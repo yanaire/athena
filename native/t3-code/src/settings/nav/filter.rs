@@ -1,5 +1,5 @@
-//! This filters only the visible section names. Do not search personal fields,
-//! share the keybinding query or issue a navigation while editing.
+//! Only index public labels. Never read profile values or share the shortcut
+//! editor's query; typing in this filter must not open a page.
 use super::{Icon, Id, LABELS, Sense, Ui, WidgetInfo, WidgetType, clicked, font, theme, tr, vec2};
 use egui::{Context, Event, ImeEvent, Key, Modifiers, Rect, TextEdit, Vec2};
 
@@ -24,18 +24,45 @@ pub(in crate::settings) fn clear(ctx: &Context) {
 }
 
 pub(super) struct Filter {
-    needle: String,
+    sections: [bool; LABELS.len()],
     pub(super) blocked: bool,
     pub(super) changed: bool,
 }
 
 impl Filter {
     pub(super) fn matches(&self, tab: usize) -> bool {
-        let (en, ko) = LABELS[tab];
-        self.needle.is_empty()
-            || en.to_ascii_lowercase().contains(&self.needle)
-            || ko.contains(&self.needle)
+        self.sections[tab]
     }
+}
+
+// Section hits still win, including partial names such as "shortcut".
+// As in settingsSearch.ts, every token must belong to ONE option. Only
+// index controls that are always present on the two native pages.
+fn sections(query: &str) -> [bool; LABELS.len()] {
+    let needle = query.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return [true; LABELS.len()];
+    }
+    let mut found =
+        LABELS.map(|(en, ko)| en.to_ascii_lowercase().contains(&needle) || ko.contains(&needle));
+    if !found.contains(&true) {
+        let matches = |option: &str| needle.split_whitespace().all(|word| option.contains(word));
+        found[0] = [
+            "thread notifications response finishes background 대화 알림 스레드 응답 완료",
+            "interface language english korean locale 언어 영어 한국어 로캘",
+            "send shortcut shift + enter return multiline new line 전송 단축키 보내기 여러 줄 줄바꿈",
+        ].into_iter().any(matches);
+        found[4] = [
+            "themes color scheme system light dark mode 테마 색 구성표 시스템 밝게 어둡게 라이트 다크 모드",
+            "accent color 강조색",
+            "zoom 화면 배율",
+            "terminal font size 터미널 글꼴 크기",
+            "chat width default wide full width messages composer 대화 폭 기본 넓게 전체 채팅 너비 메시지 입력창",
+            "group threads by project sidebar 프로젝트별로 대화 묶기 사이드바 그룹화",
+            "compact sidebar 간결한 사이드바",
+        ].into_iter().any(matches);
+    }
+    found
 }
 
 pub(super) fn show(ui: &mut Ui, active: usize) -> Filter {
@@ -139,10 +166,10 @@ pub(super) fn show(ui: &mut Ui, active: usize) -> Filter {
             response.request_focus();
         }
     }
-    let needle = state.query.trim().to_ascii_lowercase();
+    let sections = sections(&state.query);
     ui.data_mut(|d| d.insert_temp(field, state));
     Filter {
-        needle,
+        sections,
         blocked: blocked || changed,
         changed,
     }

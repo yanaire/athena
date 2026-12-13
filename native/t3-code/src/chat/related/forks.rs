@@ -8,7 +8,7 @@ use std::{cmp::Reverse, collections::HashMap};
 #[cfg(test)]
 mod tests;
 
-fn local(t: &Value, owner: &ThreadTarget<'_>) -> bool {
+pub(super) fn local(t: &Value, owner: &ThreadTarget<'_>) -> bool {
     let id = s(t, "id");
     !id.is_empty()
         && id.trim() == id
@@ -150,7 +150,7 @@ struct Last {
     focus: Option<Id>,
 }
 
-fn single(i: &egui::InputState) -> bool {
+pub(super) fn single(i: &egui::InputState) -> bool {
     let (mut press, mut release, mut key, mut space) = (false, false, None, false);
     for ev in &i.raw.events {
         match ev {
@@ -185,7 +185,7 @@ fn single(i: &egui::InputState) -> bool {
         && (key.is_none() || (!press && !release && !i.pointer.any_down()))
 }
 
-fn started_on(i: &egui::InputState, rect: Rect) -> bool {
+pub(super) fn started_on(i: &egui::InputState, rect: Rect) -> bool {
     i.raw.events.iter().any(|e| match e {
         Event::PointerButton {
             pos,

@@ -140,6 +140,7 @@ impl<'a> Results<'a> {
                 .then(|| index - group.matches.start),
             bounds: Some(bounds),
             layer: None,
+            skip: 0,
         }
     }
 }
@@ -152,6 +153,9 @@ pub(crate) struct Mark<'a> {
     jump: bool,
     bounds: Option<&'a Cell<Option<Rect>>>,
     layer: Option<ShapeIdx>,
+    // Byte length of a generated list marker. It is part of the galley
+    // but not of the source text indexed by the web timeline.
+    skip: usize,
 }
 
 fn color(active: bool, dark: bool) -> Color32 {
@@ -189,10 +193,10 @@ impl Mark<'_> {
 
     /// Translate the single reply-wide selected index to each label's
     /// local occurrence, even if earlier paragraphs are off screen.
-    pub(crate) fn take_paragraph(&mut self, body: &str) -> Self {
-        let local = *self;
+    pub(crate) fn take_paragraph(&mut self, body: &str, skip: usize) -> Self {
+        let local = Self { skip, ..*self };
         if let Some(chosen) = self.chosen {
-            let count = folded(body).matches(self.query).count();
+            let count = folded(&body[skip..]).matches(self.query).count();
             self.chosen = chosen.checked_sub(count);
         }
         local
@@ -202,11 +206,14 @@ impl Mark<'_> {
         if !self.active() || galley.elided {
             return;
         }
-        let text = folded(galley.text());
+        let Some((marker, body)) = galley.text().split_at_checked(self.skip) else {
+            return;
+        };
+        let text = folded(body);
         // match_indices returns disjoint byte ranges. Lowercasing İ can
         // change UTF-8 length, but folded preserves scalar positions.
         let mut byte = 0;
-        let mut scalar = 0;
+        let mut scalar = marker.chars().count();
         let mut hits = text
             .match_indices(self.query)
             .map(|(start, found)| {

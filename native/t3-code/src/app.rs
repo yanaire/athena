@@ -458,6 +458,10 @@ impl App {
         }
     }
 
+    pub(crate) fn reply_fork_visit_active(&self, serial: u64) -> bool {
+        !self.archived && serial > self.archive_changed_through
+    }
+
     fn superseded(reply: &Reply, generation: u64, archive_changed_through: u64) -> bool {
         (reply.generation != generation && !matches!(reply.job, Job::Config | Job::Open))
             || (reply.job == Job::Create && reply.serial <= archive_changed_through)

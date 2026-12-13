@@ -18,7 +18,7 @@ fn draw(ctx: &Context, width: f32, owner: Option<Id>, source: &str, events: Vec<
         |ctx| {
             egui::CentralPanel::default()
                 .frame(Frame::NONE)
-                .show(ctx, |ui| code_block(ui, "rust", source, owner));
+                .show(ctx, |ui| code_block(ui, "rust", source, owner, false));
         },
     );
     let text = |value: &str| {

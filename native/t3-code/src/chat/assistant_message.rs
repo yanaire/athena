@@ -8,7 +8,7 @@ pub(super) mod clock;
 pub(super) struct Actions {
     pub file: Option<String>,
     pub listen: bool,
-    pub fork: bool,
+    pub fork: Option<egui::Id>,
     pub side: bool,
 }
 
@@ -43,6 +43,7 @@ pub(super) struct Decor<'a> {
     pub(super) copy: Option<egui::Id>,
     pub(super) mark: crate::commands::find::Mark<'a>,
     pub(super) code_owner: egui::Id,
+    pub(super) fork_owner: &'a dyn Fn() -> Option<egui::Id>,
 }
 
 pub(super) fn show(
@@ -53,6 +54,7 @@ pub(super) fn show(
         copy,
         mark,
         code_owner,
+        fork_owner,
     }: Decor<'_>,
     reading: Option<bool>,
     side_allowed: bool,
@@ -74,7 +76,13 @@ pub(super) fn show(
                 actions.file = if original.trim().is_empty() {
                     crate::markdown::render(ui, message)
                 } else {
-                    crate::markdown::render_reply_marked(ui, message, mark, code_owner)
+                    crate::markdown::render_reply_marked(
+                        ui,
+                        message,
+                        mark,
+                        code_owner,
+                        finished && item["status"] == "completed",
+                    )
                 };
             }
             let visible = !finished
@@ -118,11 +126,8 @@ pub(super) fn show(
                 }
                 if finished {
                     let menu = ui.menu_button("⋯", |ui| {
-                        if ui
-                            .button(crate::locale::tr("Fork from here", "여기서 대화 분기"))
-                            .clicked()
-                        {
-                            actions.fork = true;
+                        actions.fork = related::response::pick(ui, fork_owner());
+                        if actions.fork.is_some() {
                             ui.close();
                         }
                         if side_allowed

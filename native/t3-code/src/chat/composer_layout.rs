@@ -103,7 +103,7 @@ fn idle_blueprint(p: &egui::Painter, rect: Rect) {
     }
 }
 
-fn submit(ui: &mut Ui, enabled: bool, hint: &str) -> bool {
+fn submit(ui: &mut Ui, enabled: bool, hint: impl FnOnce() -> String) -> bool {
     let blueprint = (!enabled
         && ui.is_enabled()
         && !ui.visuals().dark_mode
@@ -127,8 +127,16 @@ fn submit(ui: &mut Ui, enabled: bool, hint: &str) -> bool {
                 ui.painter()
                     .circle_stroke(rect.center(), 15., Stroke::new(1_f32, ink()));
             }
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint));
-            r.on_hover_text(hint).on_disabled_hover_text(hint)
+            // Resolve the live target only when egui asks for a label or tooltip.
+            let hint = std::cell::LazyCell::new(hint);
+            r.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint.as_str())
+            });
+            let tooltip = |ui: &mut Ui| {
+                ui.set_max_width(ui.spacing().tooltip_width);
+                ui.add(egui::Label::new(hint.as_str()));
+            };
+            r.on_hover_ui(tooltip).on_disabled_hover_ui(tooltip)
         })
         .inner;
     enabled && response.clicked()
@@ -171,15 +179,7 @@ pub(super) fn rail(app: &mut App, ui: &mut Ui, running: bool, shortcut: bool) ->
         }
         app.dispatch_options(ui, running);
         if app.runtime != "approval-required" {
-            chip(
-                ui,
-                mode_label(&app.runtime),
-                if app.runtime == "full-access" {
-                    error_color()
-                } else {
-                    muted()
-                },
-            );
+            app.permission_chip(ui);
         }
         if app.plan {
             chip(ui, crate::locale::tr("Plan", "계획"), accent());
@@ -209,7 +209,15 @@ pub(super) fn rail(app: &mut App, ui: &mut Ui, running: bool, shortcut: bool) ->
             } else {
                 crate::locale::tr("Enter to send", "Enter 전송").to_owned()
             };
-            send = (submit(ui, enabled, &hint) || shortcut) && enabled;
+            let describe = enabled && running && ui.is_enabled();
+            let label = || {
+                if describe && let Some(action) = delivery_hint(app) {
+                    format!("{action} · {hint}")
+                } else {
+                    hint
+                }
+            };
+            send = (submit(ui, enabled, label) || shortcut) && enabled;
             app.voice_button(ui);
             if stopping
                 && button(ui, Icon::Stop, "", true)
@@ -222,6 +230,100 @@ pub(super) fn rail(app: &mut App, ui: &mut Ui, running: bool, shortcut: bool) ->
         });
     });
     send
+}
+
+// Show what this button requests, not a promise that the server will
+// accept it. Slash commands can be intercepted before message.dispatch.
+fn delivery_hint(app: &App) -> Option<&'static str> {
+    let prompt = app
+        .draft
+        .text
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if prompt.starts_with('/')
+        || app.thread.is_empty()
+        || app.provider.trim().is_empty()
+        || app.model.trim().is_empty()
+    {
+        return None;
+    }
+    let target = app.command_target()?;
+    app.settings.ready_checkout(&target)?;
+    if !app.jobs.provider_catalog_ready(app.jobs.provider_clock())
+        || [target.row, &app.detail["thread"]].iter().any(|t| {
+            !t["guestShare"].is_null()
+                || matches!(
+                    s(&t["handoff"], "state"),
+                    "pending" | "moving" | "departing" | "departed"
+                )
+        })
+    {
+        return None;
+    }
+    let mut providers = rows(&app.config, "providers")
+        .iter()
+        .filter(|p| p["instanceId"] == app.provider);
+    let provider = providers.next()?;
+    if providers.next().is_some() || provider["installed"] != true || provider["enabled"] != true {
+        return None;
+    }
+    // dispatch_options has already discarded a superseded target this frame.
+    delivery_label(
+        &app.delivery_mode(true),
+        rows(&app.detail, "runs"),
+        &app.thread,
+        |run| {
+            provider["driver"] == "codex"
+                && run["providerInstanceId"] == app.provider
+                && run["modelSelection"] == app.selection()
+        },
+    )
+}
+
+fn delivery_label(
+    mode: &Value,
+    runs: &[Value],
+    thread: &str,
+    can_steer: impl FnOnce(&Value) -> bool,
+) -> Option<&'static str> {
+    use crate::locale::tr;
+    let mut pending = runs
+        .iter()
+        .filter(|r| r["completedAt"].is_null())
+        .peekable();
+    pending.peek()?;
+    let mut active = None;
+    for run in pending {
+        if run["threadId"] != thread || s(run, "id").trim().is_empty() {
+            return None;
+        }
+        match s(run, "status") {
+            "queued" => {}
+            "preparing" | "starting" | "running" | "waiting" if active.is_none() => {
+                active = Some(run)
+            }
+            _ => return None,
+        }
+    }
+    // A held queue is still a queue, not a request to resume or replace it.
+    if mode["type"] == "queue_after_active" {
+        return Some(tr("Queue message", "메시지 대기열에 추가"));
+    }
+    let run = active?;
+    if run["status"] != "running"
+        || run["queueHeld"] == true
+        || run["id"] != mode["targetRunId"]
+        || runs.iter().filter(|r| r["id"] == run["id"]).count() != 1
+    {
+        return None;
+    }
+    match s(mode, "type") {
+        "steer_active" if can_steer(run) => Some(tr("Steer message", "메시지로 방향 조정")),
+        "restart_active" => Some(tr(
+            "Stop this task and run a new request",
+            "현재 작업을 중지하고 새 요청 실행",
+        )),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -349,7 +451,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        hit = submit(ui, enabled, "Send");
+                        hit = submit(ui, enabled, || "Send".into());
                     });
                 },
             );
@@ -364,5 +466,49 @@ mod tests {
         assert!(!frame(true, None));
         assert!(!frame(true, Some(true)));
         assert!(!frame(false, Some(false)));
+    }
+
+    #[test]
+    fn delivery_hints_distinguish_held_queued_steered_and_replaced() {
+        use crate::locale::tr;
+        let queued = json!({"id":"q", "threadId":"t", "status":"queued", "queueHeld":true});
+        let live = json!({"id":"r", "threadId":"t", "status":"running", "queueHeld":false});
+        let label = |kind: &str, runs: &[Value], allowed: bool| {
+            delivery_label(&json!({"type":kind,"targetRunId":"r"}), runs, "t", |_| {
+                allowed
+            })
+        };
+        let held = std::slice::from_ref(&queued);
+        let running = [live.clone(), queued.clone()];
+        let queue = Some(tr("Queue message", "메시지 대기열에 추가"));
+        assert_eq!(label("queue_after_active", held, false), queue);
+        assert_eq!(label("queue_after_active", &running, true), queue);
+        assert_eq!(
+            label("steer_active", &running, true),
+            Some(tr("Steer message", "메시지로 방향 조정"))
+        );
+        assert_eq!(label("steer_active", &running, false), None);
+        assert_eq!(
+            label("restart_active", &running, false),
+            Some(tr(
+                "Stop this task and run a new request",
+                "현재 작업을 중지하고 새 요청 실행"
+            ))
+        );
+        for kind in ["steer_active", "restart_active"] {
+            assert_eq!(label(kind, held, true), None);
+            assert_eq!(label(kind, &[live.clone(), live.clone()], true), None);
+            for (key, value) in [
+                ("threadId", json!("elsewhere")),
+                ("id", json!("other")),
+                ("completedAt", json!("done")),
+                ("queueHeld", json!(true)),
+                ("status", json!("waiting")),
+            ] {
+                let mut stale = live.clone();
+                stale[key] = value;
+                assert_eq!(label(kind, &[stale], true), None);
+            }
+        }
     }
 }

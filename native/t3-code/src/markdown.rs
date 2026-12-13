@@ -4,12 +4,14 @@ use crate::{commands::find::Mark, locale::tr, theme::*};
 use egui::{Color32, FontId, Frame, Label, RichText, Stroke, TextFormat, Ui, text::LayoutJob};
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
+mod segments;
 
 #[derive(Default)]
 struct Block<'a> {
     mark: Mark<'a>,
     job: LayoutJob,
     list: Vec<Option<u64>>,
+    marker: usize,
     quote: usize,
     heading: f32,
     strong: bool,
@@ -67,7 +69,16 @@ impl Block<'_> {
             italics: self.italics,
             line_height: Some(size * 1.5),
             extra_letter_spacing: if self.strong { 0.25 } else { 0. },
-            background: if mono { pale() } else { Color32::TRANSPARENT },
+            // Mark::paint sits behind the selectable galley. Use the same
+            // tint as pale(), but composite it onto the search background
+            // instead of baking a fully opaque canvas into this glyph run.
+            background: if !mono {
+                Color32::TRANSPARENT
+            } else if self.mark.active() {
+                crate::theme::pale_overlay()
+            } else {
+                pale()
+            },
             underline: if self.url.is_some() {
                 Stroke::new(1_f32, fg)
             } else {
@@ -88,7 +99,9 @@ impl Block<'_> {
             return;
         }
         let gap = self.list.len().saturating_sub(1) as f32 * 14.;
-        let mark = self.mark.take_paragraph(&self.job.text);
+        let mark = self
+            .mark
+            .take_paragraph(&self.job.text, std::mem::take(&mut self.marker));
         let label = Label::new(std::mem::take(&mut self.job))
             .selectable(true)
             .wrap();
@@ -99,7 +112,11 @@ impl Block<'_> {
                     .inner_margin(10)
                     .corner_radius(6)
                     .show(ui, |ui| {
-                        ui.add(label);
+                        if mark.active() {
+                            marked_label(ui, label, mark);
+                        } else {
+                            ui.add(label);
+                        }
                     });
             } else if mark.active() {
                 marked_label(ui, label, mark);
@@ -173,8 +190,12 @@ impl Block<'_> {
 }
 
 pub fn code(ui: &mut Ui, lang: &str, source: &str) {
-    code_block(ui, lang, source, None);
+    code_block(ui, lang, source, None, false);
 }
+
+mod json;
+#[cfg(test)]
+mod json_tests;
 
 #[cfg(test)]
 mod wrap_tests;
@@ -289,7 +310,7 @@ fn code_gesture(input: &egui::InputState) -> bool {
         && matches!((down, up, keys), (0 | 1, 0 | 1, 0) | (0, 0, 1))
 }
 
-fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>) {
+fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>, highlight: bool) {
     let mut wrapped = owner
         .is_some_and(|id| ui.data(|d| d.get_temp::<bool>(id.with("code-wrapped")).unwrap_or(true)));
     Frame::new()
@@ -388,6 +409,9 @@ fn code_block(ui: &mut Ui, lang: &str, source: &str, owner: Option<egui::Id>) {
                             },
                         );
                     }
+                    if highlight {
+                        json::tint(ui, source, wrapped, &mut text);
+                    }
                     let label = Label::new(text).selectable(true);
                     ui.add(if wrapped {
                         label.wrap()
@@ -410,6 +434,7 @@ fn render_reply(ui: &mut Ui, text: &str) -> Option<String> {
         text,
         Default::default(),
         egui::Id::new("markdown-test-reply"),
+        true,
     )
 }
 
@@ -471,10 +496,16 @@ pub(crate) fn reply_text(source: &str) -> Option<Cow<'_, str>> {
     let mut started = false;
     for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
         // Leave the common plain-text path allocation free after parsing.
-        if visible.is_none() && started && matches!(event, Event::Start(_) | Event::SoftBreak) {
+        if visible.is_none()
+            && started
+            && matches!(event, Event::Start(_) | Event::SoftBreak | Event::Code(_))
+        {
             visible = Some(source[..source.len() - rest.len()].to_owned());
         }
         match event {
+            Event::Start(Tag::Heading { .. } | Tag::BlockQuote(None) | Tag::List(_)) if !inside => {
+                return segments::structured(source).map(Cow::Owned);
+            }
             Event::Start(Tag::Paragraph) if !inside => {
                 if started {
                     let suffix = rest.trim_start_matches(['\r', '\n']);
@@ -496,6 +527,19 @@ pub(crate) fn reply_text(source: &str) -> Option<Cow<'_, str>> {
                 }
                 if let Some(label) = &mut link_label {
                     *label |= !span.trim().is_empty();
+                }
+            }
+            Event::Code(span) => {
+                // Only exact inline literals. File chips, normalization of
+                // padded spans and embedded line breaks require other maps.
+                let raw = source.get(range.clone())?;
+                if !segments::literal(raw, &span) {
+                    return None;
+                }
+                rest = rest.strip_prefix(raw)?;
+                visible.as_mut()?.push_str(&span);
+                if let Some(label) = &mut link_label {
+                    *label = true;
                 }
             }
             Event::SoftBreak => {
@@ -543,6 +587,7 @@ pub(crate) fn render_reply_marked(
     source: &str,
     mark: crate::commands::find::Mark<'_>,
     code_owner: egui::Id,
+    completed: bool,
 ) -> Option<String> {
     let prose = reply_prose(ui, source);
     // A renderer can be reused outside the timeline. Do not rely on the
@@ -552,7 +597,13 @@ pub(crate) fn render_reply_marked(
     } else {
         mark
     };
-    render_with_prose(ui, source, Some(&prose), Some(code_owner), mark)
+    render_with_prose(
+        ui,
+        source,
+        Some(&prose),
+        Some((code_owner, completed)),
+        mark,
+    )
 }
 
 fn marked_label(ui: &mut Ui, label: Label, mark: Mark<'_>) {
@@ -590,7 +641,7 @@ fn render_with_prose(
     ui: &mut Ui,
     text: &str,
     prose: Option<&TextFormat>,
-    code_owner: Option<egui::Id>,
+    code_owner: Option<(egui::Id, bool)>,
     mark: Mark<'_>,
 ) -> Option<String> {
     let mut block_index = 0_usize;
@@ -601,7 +652,8 @@ fn render_with_prose(
     };
     let mut source = String::new();
     let mut lang = None;
-    for e in Parser::new_ext(text, options) {
+    let mut json = json::Budget::default();
+    for (e, range) in Parser::new_ext(text, options).into_offset_iter() {
         match e {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
@@ -634,6 +686,7 @@ fn render_with_prose(
                         "•  ".into()
                     };
                     b.span(&marker, false);
+                    b.marker = marker.len();
                 }
                 Tag::BlockQuote(_) => {
                     b.flush(ui);
@@ -662,11 +715,17 @@ fn render_with_prose(
                     b.strong = false;
                 }
                 TagEnd::CodeBlock => {
+                    let info = lang.take().unwrap_or_default();
+                    let highlight = code_owner.is_some_and(|(_, done)| done)
+                        && b.quote == 0
+                        && b.list.is_empty()
+                        && json.admit(&info, &source, &text[range]);
                     code_block(
                         ui,
-                        lang.take().as_deref().unwrap_or_default(),
+                        &info,
                         &source,
-                        code_owner.map(|owner| owner.with(block_index)),
+                        code_owner.map(|(owner, _)| owner.with(block_index)),
+                        highlight,
                     );
                     block_index += 1;
                     source.clear();

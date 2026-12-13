@@ -651,8 +651,14 @@ pub fn accent() -> Color32 {
         mix(TINT.get(), Color32::BLACK, 0.9)
     }
 }
+fn pale_ratio() -> f32 {
+    if DARK.get() { 0.22 } else { 0.11 }
+}
 pub fn pale() -> Color32 {
-    mix(accent(), canvas(), if DARK.get() { 0.22 } else { 0.11 })
+    mix(accent(), canvas(), pale_ratio())
+}
+pub(crate) fn pale_overlay() -> Color32 {
+    accent().gamma_multiply(pale_ratio())
 }
 pub fn success() -> Color32 {
     shade([23, 123, 89], [100, 209, 162])

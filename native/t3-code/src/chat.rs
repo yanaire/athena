@@ -441,6 +441,7 @@ impl App {
                             let reply=assistant_message::show(
                                 ui,item,rows(&self.detail,"turnItems"),assistant_message::Decor{
                                     copy,mark,
+                                    fork_owner:&||self.reply_fork_owner(s(item,"id")),
                                     code_owner:egui::Id::new((
                                         "reply-code",self.generation,
                                         s(&self.config["environment"],"environmentId"),
@@ -452,7 +453,7 @@ impl App {
                             );
                             if let Some(file)=reply.file{opened=Some(file);}
                             if reply.listen{speak=Some((s(item,"id").to_owned(),s(item,"text").to_owned()));}
-                            if reply.fork{fork=Some(s(item,"runId").to_owned());}
+                            if let Some(owner)=reply.fork{fork=Some((owner,s(item,"id").to_owned()));}
                             if reply.side{side_question=Some(s(item,"text").to_owned());}
                             ui.add_space(14.);
                         }
@@ -651,8 +652,8 @@ impl App {
         if let Some(item) = rewind {
             self.begin_rewind(&item);
         }
-        if let Some(run) = fork {
-            self.fork_thread(false, Some(run), None);
+        if let Some((owner, item)) = fork {
+            self.fork_response(owner, item);
         }
         if let Some(body) = side_question {
             self.fork_thread(

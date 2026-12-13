@@ -5,6 +5,7 @@ use crate::app::Draft;
 use crate::locale::{message, tr};
 
 mod forks;
+pub(super) mod response;
 
 // T3 composerTrigger.parseSideChatCommand + model.trimMessageText. Keep the
 // indentation of code on subsequent lines, but not slash commands or one-liners.
@@ -51,6 +52,7 @@ struct PendingFork {
     side: bool,
     quote: Option<String>,
     slash: Option<Draft>,
+    response: Option<response::Receipt>,
 }
 
 impl Related {
@@ -93,6 +95,7 @@ impl Related {
             side,
             quote,
             slash: slash.cloned(),
+            response: None,
         });
         Ok(command)
     }
@@ -241,8 +244,12 @@ impl App {
             side,
             quote,
             slash,
+            response,
         }) = self.related.confirmed(&self.draft)
         {
+            if response.is_some_and(|receipt| !receipt.follow(self, &data)) {
+                return;
+            }
             if side {
                 if let Some(slash) = slash {
                     let Some(prompt) = side_prompt(&slash.text) else {

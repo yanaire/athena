@@ -250,7 +250,7 @@ impl Demo {
 }
 
 #[test]
-fn filter_only_uses_visible_section_titles_in_either_language() {
+fn filter_preserves_visible_section_titles_in_either_language() {
     for (language, query, tab) in [
         (Language::English, "  모양 ", 4),
         (Language::Korean, "KeYboArD", 3),
@@ -273,6 +273,60 @@ fn filter_only_uses_visible_section_titles_in_either_language() {
         let out = d.draw(vec![]);
         text(&out, tr("Search sections", "항목 검색"));
     }
+}
+
+#[test]
+fn option_terms_match_one_setting_and_do_not_displace_existing_tabs() {
+    for language in [Language::English, Language::Korean] {
+        let mut d = Demo::new(vec2(1024., 656.), language, false);
+        d.focus_search();
+        for (query, tab) in [
+            (" 한국어 ", 0),
+            ("LANGUAGE english", 0),
+            ("스레드 알림", 0),
+            ("전송  단축키", 0),
+            ("단축키", 3),
+            ("shortcut", 3),
+            ("프로젝트", 1),
+            ("프로젝트별로 묶기", 4),
+            ("다크 모드", 4),
+            ("WiDtH chat", 4),
+            ("compact 사이드바", 4),
+            ("채팅 너비", 4),
+        ] {
+            let out = d.draw(vec![Event::Text(query.into())]);
+            assert_eq!(section_names(&out), [label(tab)], "{query}");
+            d.key(Key::Escape);
+            assert!(d.open);
+        }
+        for query in [
+            "language notifications",
+            "테마 너비",
+            "terminal width",
+            "Test page",
+        ] {
+            let out = d.draw(vec![Event::Text(query.into())]);
+            assert!(section_names(&out).is_empty(), "{query}");
+            d.key(Key::Escape);
+        }
+        assert!(d.requests.is_empty());
+    }
+}
+
+#[test]
+fn matching_an_option_requires_explicit_navigation_to_its_real_tab() {
+    let mut d = Demo::new(vec2(1024., 656.), Language::English, true);
+    let initial = d.page;
+    d.focus_search();
+    let output = d.draw(vec![Event::Text("Dark".into())]);
+    let appearance = text(&output, label(4)).center();
+    d.key(Key::Enter);
+    assert_eq!(d.page, initial);
+    assert!(d.requests.is_empty());
+    d.pointer(appearance, true);
+    d.pointer(appearance, false);
+    assert_eq!(d.requests, [4]);
+    text(&d.draw(vec![]), "Search sections");
 }
 
 #[test]

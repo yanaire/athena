@@ -606,3 +606,137 @@ fn visible_hits_advance_across_paragraphs_but_never_match_across_them() {
         assert!(visit.results(&detail, invalid).is_empty(), "{invalid}")
     }
 }
+
+#[test]
+fn inline_code_uses_visible_positions_without_hiding_the_highlight() {
+    let mut detail = plain_hits();
+    let source = "**기본** `getID`\n\n[기본](https://a.invalid/getid) `getID`";
+    detail["turnItems"][2]["text"] = json!(source);
+    let scope = visit();
+    assert_eq!(scope.results(&detail, "기본 getid").len(), 2);
+    assert!(scope.results(&detail, "`").is_empty());
+    assert!(scope.results(&detail, "invalid").is_empty());
+    let results = scope.results(&detail, "getid");
+    assert_eq!(results.len(), 2);
+    assert_eq!(results.target(1), Some(("c", 1)));
+    for dark in [false, true] {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, dark, [61, 91, 203]);
+        let draw = |wanted: Option<usize>| {
+            let bounds = std::cell::Cell::new(None);
+            let frame = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mark = wanted
+                        .map(|index| results.mark(2, index, true, &bounds))
+                        .unwrap_or_default();
+                    assert!(
+                        crate::markdown::render_reply_marked(
+                            ui,
+                            source,
+                            mark,
+                            egui::Id::new("sample"),
+                            true,
+                        )
+                        .is_none()
+                    );
+                });
+            });
+            assert!(frame.platform_output.commands.is_empty());
+            let mut runs = vec![];
+            for shape in frame.shapes {
+                if let egui::Shape::Text(text) = shape.shape
+                    && text.galley.text() == "기본 getID"
+                {
+                    let part = text.galley.job.sections.last().unwrap();
+                    let background = part.format.background;
+                    assert_eq!(
+                        background,
+                        if wanted.is_some() {
+                            crate::theme::pale_overlay()
+                        } else {
+                            crate::theme::pale()
+                        }
+                    );
+                    assert_eq!(background.is_opaque(), wanted.is_none());
+                    runs.push((text.pos, text.galley.size(), part.format.font_id.clone()));
+                }
+            }
+            assert_eq!(runs.len(), 2);
+            (runs, bounds.get())
+        };
+        let base = draw(None);
+        let first = draw(Some(0));
+        let second = draw(Some(1));
+        assert_eq!(first.0, base.0);
+        assert_eq!(second.0, base.0);
+        assert!(first.1.unwrap().top() < second.1.unwrap().top());
+    }
+}
+
+#[test]
+fn heading_quote_and_list_hits_skip_numbering_without_moving_glyphs() {
+    let source = "## 위치 7.\n\n> 위치 **7.**\n\n7. 위치 7.\n8. [위치](https://a.invalid/7.) 7.\n   - 위치 7.";
+    let mut detail = plain_hits();
+    detail["turnItems"][2]["text"] = json!(source);
+    let scope = visit();
+    let results = scope.results(&detail, "7.");
+    assert_eq!(results.len(), 5);
+    assert!(scope.results(&detail, "invalid").is_empty());
+    assert!(scope.results(&detail, "8.").is_empty());
+    assert!(scope.results(&detail, "•").is_empty());
+    let ctx = egui::Context::default();
+    let render = |wanted: Option<usize>| {
+        let bounds = std::cell::Cell::new(None);
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(240., 640.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mark = wanted
+                        .map(|i| results.mark(2, i, true, &bounds))
+                        .unwrap_or_default();
+                    let link = crate::markdown::render_reply_marked(
+                        ui,
+                        source,
+                        mark,
+                        egui::Id::new("example"),
+                        true,
+                    );
+                    assert!(link.is_none());
+                });
+            },
+        );
+        assert!(out.platform_output.commands.is_empty());
+        let mut labels = vec![];
+        for paint in out.shapes {
+            if let egui::Shape::Text(t) = paint.shape
+                && t.galley.text().contains("위치")
+            {
+                let g = &t.galley;
+                let n = g.text().chars().count() - 2;
+                labels.push((g.text().to_owned(), t.pos, g.size(), g.rows[0].x_offset(n)));
+            }
+        }
+        (labels, bounds.get())
+    };
+    let (base, empty) = render(None);
+    assert!(empty.is_none());
+    assert_eq!(base.len(), 5);
+    assert!(base[2].0.starts_with("7.  "));
+    assert!(base[4].0.starts_with("•  "));
+    for (i, (_, pos, _, dx)) in base.iter().enumerate() {
+        let (labels, active) = render(Some(i));
+        assert_eq!(labels, base);
+        let rect = active.unwrap();
+        assert!(
+            (rect.left() - pos.x - dx).abs() < 1.,
+            "{i} {rect:?} {pos:?} {dx}"
+        );
+        assert!((rect.top() - pos.y).abs() < 1.);
+    }
+}

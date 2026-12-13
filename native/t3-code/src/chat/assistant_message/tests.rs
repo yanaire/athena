@@ -85,6 +85,7 @@ fn draw(
                                     copy,
                                     mark: Default::default(),
                                     code_owner: egui::Id::new("reply-code-fixture"),
+                                    fork_owner: &|| Some(egui::Id::new("reply-fork-fixture")),
                                 },
                                 reading,
                                 true,
@@ -250,7 +251,7 @@ fn more_menu_survives_pointer_departure_and_activates_only_the_selected_item() {
         assert_eq!(
             done.actions,
             Actions {
-                fork,
+                fork: fork.then_some(egui::Id::new("reply-fork-fixture")),
                 side,
                 ..Default::default()
             }

@@ -96,6 +96,10 @@ fn unchanged_plain_paragraphs_borrow_the_source() {
 fn one_paragraph_indexes_only_its_shown_body() {
     for (source, shown) in [
         ("**bold**", "bold"),
+        ("`code`", "code"),
+        ("Double ``a`b``", "Double a`b"),
+        ("**신호** [`value`](https://a.invalid)", "신호 value"),
+        ("x `a * b` and `한글 🙂`", "x a * b and 한글 🙂"),
         (
             "prefix __강조__ 사이 [🙂](https://a.invalid/secret) 끝",
             "prefix 강조 사이 🙂 끝",
@@ -144,10 +148,13 @@ fn unsupported_or_late_markup_keeps_the_regular_renderer() {
         "[Note](notes.md)",
         "![image](notes.md)",
         "<b>inline</b>",
-        "# Heading",
-        "> Quote",
-        "- Item",
-        "`code`",
+        "# Heading ![asset](notes.md)",
+        "> Quote [local](notes.md)",
+        "- Item [local](notes.md)",
+        "`src/main.rs`",
+        "`result.pdf#L8`",
+        "`line\nbreak`",
+        "` padded `",
         "~~~\nblock\n~~~",
         "a | b\n--|--\nc | d",
         "<http://a.invalid>",
@@ -162,7 +169,7 @@ fn unsupported_or_late_markup_keeps_the_regular_renderer() {
         "[user](https://user@a.invalid/demo)",
         "[link](https:///empty)",
         "![image](https://a.invalid)",
-        "[**bold**](https://a.invalid) then `code`",
+        "[**bold**](https://a.invalid) then `C:\\demo.txt`",
         "[ok](https://a.invalid) and [file](local.md)",
         "**visible** :codex-followup[go]{prompt=\"hidden\"}",
         ":codex-file-citation[path]{path=\"a.md\"}",
@@ -215,10 +222,10 @@ fn visible_paragraphs_have_hard_boundaries_and_real_soft_breaks() {
 #[test]
 fn late_non_prose_blocks_leave_the_whole_reply_unmapped() {
     for end in [
-        "# Heading",
-        "- item",
+        "# Heading [x](local.md)",
+        "- [ ] item",
         "    indented",
-        "> Quote",
+        "> Quote ![image](local.md)",
         "~~~\ncode\n~~~",
         "[file](note.rs)",
         "![asset](m)",
@@ -228,5 +235,40 @@ fn late_non_prose_blocks_leave_the_whole_reply_unmapped() {
     ] {
         let source = format!("**right** [here](https://example.invalid)\n\n{end}");
         assert!(reply_text(&source).is_none(), "{source:?}");
+    }
+}
+
+#[test]
+fn simple_blocks_share_the_prose_index_without_markers_or_destinations() {
+    for (raw, shown) in [
+        ("# Heading", "Heading"),
+        ("> Quote", "Quote"),
+        ("- Item", "Item"),
+        (
+            "## **한글** 📚\n\n> *운동* 에너지\n> 두 번째 줄\n\n- 문장\n- [본문](https://a.invalid/path)",
+            "한글 📚\n운동 에너지 두 번째 줄\n문장\n본문",
+        ),
+        (
+            "First\n\n3. foo\n   - bar\n4. last\n\n> End",
+            "First\nfoo\nbar\nlast\nEnd",
+        ),
+        (
+            "# Before\n\n7. number 7.\n8. • actual",
+            "Before\nnumber 7.\n• actual",
+        ),
+        (
+            "## title\n\n> First\n>\n> second\n\n- x\n\n- y\n",
+            "title\nFirst\nsecond\nx\ny",
+        ),
+    ] {
+        assert_eq!(reply_text(raw).as_deref(), Some(shown), "{raw:?}");
+    }
+    for raw in [
+        "# Heading\n\n> [local](x.rs)",
+        "- **item**\n\n~~~\nvalue\n~~~",
+        "> [ ]\n\n![x](pic.jpg)",
+        "# Late :codex-followup[Go]{prompt=\"value\"}",
+    ] {
+        assert!(reply_text(raw).is_none(), "{raw:?}");
     }
 }

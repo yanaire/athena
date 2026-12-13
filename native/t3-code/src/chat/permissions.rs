@@ -140,8 +140,117 @@ impl App {
         {
             return;
         }
-        let menu = self.permission_menu();
-        let id = trigger.id.with(menu.owner);
+        self.permission_menu()
+            .popup(trigger, anchor, requested, |mode| self.request_mode(mode));
+    }
+
+    // This is a second pointer target, not a second consumer of composer.mode.
+    // New-thread context and overflow keep their existing shortcut ownership.
+    pub(super) fn permission_chip(&mut self, ui: &mut Ui) {
+        let color = if self.runtime == "full-access" {
+            error_color()
+        } else {
+            muted()
+        };
+        if self.fresh_composer
+            || !ui.is_enabled()
+            || self.outputs_sheet_layout(ui.ctx())
+            || ui.memory(|m| m.top_modal_layer().is_some())
+        {
+            chip(ui, mode_label(&self.runtime), color);
+            return;
+        }
+        self.permission_menu()
+            .chip(ui, color, |mode| self.request_mode(mode));
+    }
+
+    pub(super) fn render_permission_sync(&mut self, ui: &mut Ui) {
+        if !self.permission_pending() {
+            return;
+        }
+        if self.pending_sync || self.jobs.busy(Job::Thread) || self.jobs.busy(Job::ApplyPermission)
+        {
+            caption(ui, tr("Checking permissions…", "권한 확인 중…"));
+        } else if ui
+            .button(tr("Refresh permissions", "권한 다시 확인"))
+            .clicked()
+        {
+            self.pending_sync = true;
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+impl Menu {
+    fn chip(&self, ui: &mut Ui, color: egui::Color32, choose: impl FnOnce(&'static str)) {
+        let label = mode_label(&self.current);
+        if !self.items.iter().any(|item| item.denial.is_none()) {
+            chip(ui, label, color);
+            return;
+        }
+        // Match theme::chip's frame, including both automatic allocations, so
+        // the sender, plan and model controls do not move or inherit a click.
+        let rect = Frame::new()
+            .fill(color.gamma_multiply(0.09))
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(7, 3))
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(label).size(12.).color(color)).selectable(false),
+                );
+            })
+            .response
+            .rect;
+        // Omit the target during IME or window transitions. egui then drops
+        // a pending press, even when the interruption ends before release.
+        if !ui.clip_rect().contains_rect(rect)
+            || ui.input(|i| {
+                !i.focused
+                    || i.raw
+                        .events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::Ime(_) | egui::Event::WindowFocused(_)))
+            })
+        {
+            return;
+        }
+        // In particular, ⋯ can turn into Queue between press and release.
+        let bounds = [rect.left(), rect.top(), rect.right(), rect.bottom()].map(f32::to_bits);
+        let id = ui.make_persistent_id(("permission-chip", self.owner, label, bounds));
+        let trigger = ui.interact(rect, id, Sense::click());
+        let hint = crate::locale::message!("Permissions: {label}", "권한: {label}");
+        trigger.widget_info(|| WidgetInfo::labeled(WidgetType::Button, trigger.enabled(), &hint));
+        if trigger.hovered() || trigger.has_focus() {
+            ui.painter().rect_stroke(
+                rect,
+                6.,
+                Stroke::new(1_f32, color),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let trigger = trigger
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(hint);
+        let current = Popup::is_id_open(ui.ctx(), id.with(self.owner));
+        let requested = !Popup::is_any_open(ui.ctx())
+            && trigger.clicked()
+            && explicit(ui, &trigger)
+            && super::copy_button::single_action(ui)
+            && ui.input(|i| i.modifiers.is_none());
+        if current || requested {
+            // Like the queue shortcut, only an explicit open requests focus.
+            self.popup(&trigger, PermissionAnchor::Queue, requested, choose);
+        }
+    }
+
+    fn popup(
+        &self,
+        trigger: &Response,
+        anchor: PermissionAnchor,
+        requested: bool,
+        choose: impl FnOnce(&'static str),
+    ) {
+        let id = trigger.id.with(self.owner);
         let mut popup = Popup::menu(trigger).id(id);
         if matches!(anchor, PermissionAnchor::Queue) {
             // Ordinary clicks open the existing overflow menu; the
@@ -170,34 +279,23 @@ impl App {
                 let opening = ui
                     .data(|d| d.get_temp::<u64>(focus_ticket))
                     .is_some_and(|start| pass.saturating_sub(start) <= 2);
-                if !ui.is_sizing_pass() && ui.is_enabled() {
+                // A reused chip area skips the initial sizing pass. The
+                // opening pointer release can still clear radio focus at
+                // the end of that pass. Hand off on the next paint, just
+                // as on first open, without accepting the opening click.
+                let chip_click = matches!(anchor, PermissionAnchor::Queue)
+                    && requested
+                    && trigger.clicked_by(egui::PointerButton::Primary);
+                if !ui.is_sizing_pass() && ui.is_enabled() && !chip_click {
                     ui.data_mut(|d| d.remove::<u64>(focus_ticket));
                 }
-                if let Some(mode) = menu.strip(ui, opening, true) {
-                    self.request_mode(mode);
+                if let Some(mode) = self.strip(ui, opening, true) {
+                    choose(mode);
                     ui.close();
                 }
             });
     }
 
-    pub(super) fn render_permission_sync(&mut self, ui: &mut Ui) {
-        if !self.permission_pending() {
-            return;
-        }
-        if self.pending_sync || self.jobs.busy(Job::Thread) || self.jobs.busy(Job::ApplyPermission)
-        {
-            caption(ui, tr("Checking permissions…", "권한 확인 중…"));
-        } else if ui
-            .button(tr("Refresh permissions", "권한 다시 확인"))
-            .clicked()
-        {
-            self.pending_sync = true;
-            ui.ctx().request_repaint();
-        }
-    }
-}
-
-impl Menu {
     fn strip(&self, ui: &mut Ui, opening: bool, standalone: bool) -> Option<&'static str> {
         let width = (ui.ctx().content_rect().width() - 44.).clamp(120., 272.);
         ui.set_width(width);
@@ -362,3 +460,6 @@ fn explicit(ui: &Ui, r: &Response) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod chip_tests;
