@@ -908,6 +908,13 @@ pre {
 .dot.waiting {
   background: #d59a34;
 }
+.dot.thread-wait {
+  box-sizing: border-box;
+  border: 1px dashed var(--muted);
+}
+.nav-row .thread-wait-label {
+  color: var(--muted);
+}
 .dot.unread {
   background: var(--link);
 }

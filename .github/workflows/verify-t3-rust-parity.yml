@@ -116,3 +116,76 @@ jobs:
           path: native/t3-code/target/parity-artifact/*.png
           if-no-files-found: error
           retention-days: 14
+
+  ios-simulator-fixture:
+    name: Build and launch the offline iOS Simulator fixture
+    runs-on: macos-15
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+        working-directory: native/t3-code/mobile-sim
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare the pinned Simulator target
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios-sim
+          cargo fetch --locked --target aarch64-apple-ios-sim
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-path
+      - name: Install and verify the first frame on a disposable simulator
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t3-ios-fixture"
+          mkdir -p "$out"
+          printf '%s\n' "$GITHUB_SHA" > "$out/commit.txt"
+          APP=$(T3_SIM_FRAME_TRACE=1 ./ios/build-simulator)
+          xcrun simctl list -j devices available > "$out/devices.json"
+          runtime=$(python3 - "$out/devices.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              devices = json.load(source)["devices"]
+          prefix = "com.apple.CoreSimulator.SimRuntime.iOS-"
+          versions = [name for name in devices if name.startswith(prefix) and devices[name]]
+          if not versions:
+              sys.exit("No installed iPhone Simulator runtime with available devices")
+          print(max(versions, key=lambda name: tuple(map(int, name[len(prefix):].split("-")))))
+          PY
+          )
+          xcrun simctl list devicetypes | grep -F 'com.apple.CoreSimulator.SimDeviceType.iPhone-16)'
+          sim=$(xcrun simctl create "T3RustFixture-$GITHUB_RUN_ID" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")
+          [[ "$sim" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]
+          trap 'xcrun simctl shutdown "$sim" || true; xcrun simctl delete "$sim" || true' EXIT
+          printf '%s\n%s\n' "$runtime" "$sim" > "$out/simulator.txt"
+          xcrun simctl bootstatus "$sim" -b
+          xcrun simctl install "$sim" "$APP"
+          xcrun simctl launch "$sim" dev.t3code.simfixture | tee "$out/launch.log"
+          ready=0
+          for _ in {1..20}; do
+            xcrun simctl spawn "$sim" log show --last 2m --style compact --predicate 'process == "T3SimFixture" AND eventMessage CONTAINS "T3Sim draw scene=1"' > "$out/first-frame.log"
+            if grep -Eq 'T3Sim draw scene=1 .*pixels=[1-9][0-9]+x[1-9][0-9]+' "$out/first-frame.log"; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" -eq 1
+          xcrun simctl io "$sim" screenshot "$out/ios-simulator-first-home.png"
+          sips -g pixelWidth -g pixelHeight "$out/ios-simulator-first-home.png"
+      - name: Save Simulator startup evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rust-ios-simulator-first-frame
+          path: |
+            ${{ runner.temp }}/t3-ios-fixture/commit.txt
+            ${{ runner.temp }}/t3-ios-fixture/simulator.txt
+            ${{ runner.temp }}/t3-ios-fixture/launch.log
+            ${{ runner.temp }}/t3-ios-fixture/first-frame.log
+            ${{ runner.temp }}/t3-ios-fixture/ios-simulator-first-home.png
+          if-no-files-found: ignore
+          retention-days: 7

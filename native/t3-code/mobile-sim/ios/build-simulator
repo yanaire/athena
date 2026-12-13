@@ -1,0 +1,47 @@
+#!/bin/sh
+# Prepare an isolated simulator bundle only. Never change an installed app,
+# select a phone, boot a simulator, sign, provision, or download a target.
+set -eu
+cd "$(dirname "$0")/.."
+if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
+    echo "Requires an arm64 macOS host with Xcode and the iOS Simulator SDK" >&2
+    exit 2
+fi
+trace=${T3_SIM_FRAME_TRACE:-0}
+case "$trace" in
+    0|1) ;;
+    *) echo "Use T3_SIM_FRAME_TRACE=0 or 1" >&2; exit 2 ;;
+esac
+target=aarch64-apple-ios-sim
+libdir=$(rustc --target "$target" --print target-libdir)
+if ! ls "$libdir"/libstd-*.rlib >/dev/null 2>&1; then
+    echo "Missing the Rust standard library for $target" >&2
+    exit 2
+fi
+SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
+case "$SDKROOT" in
+    */iPhoneSimulator*.sdk) ;;
+    *) echo "Expected an iOS Simulator SDK" >&2; exit 2 ;;
+esac
+export SDKROOT
+export IPHONEOS_DEPLOYMENT_TARGET=15.0
+out=${CARGO_TARGET_DIR:-"$PWD/target"}
+cargo build --offline --locked --release --target "$target" --target-dir "$out"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/T3Sim.XXXXXX")
+app="$tmp/T3SimFixture.app"
+mkdir "$app"
+cp ios/Info.plist "$app/Info.plist"
+plutil -lint "$app/Info.plist" >&2
+exe="$app/T3SimFixture"
+xcrun --sdk iphonesimulator clang \
+    -target "arm64-apple-ios${IPHONEOS_DEPLOYMENT_TARGET}-simulator" \
+    -isysroot "$SDKROOT" -fobjc-arc -O2 -Wall -DT3_SIM_FRAME_TRACE="$trace" \
+    ios/App.m "$out/$target/release/libt3_mobile_sim.a" \
+    -framework UIKit -framework Foundation -framework CoreFoundation \
+    -framework CoreGraphics -framework Security -liconv -lresolv \
+    -o "$exe"
+test "$(xcrun lipo -archs "$exe")" = arm64
+build=$(xcrun vtool -show-build "$exe")
+printf '%s\n' "$build" >&2
+printf '%s\n' "$build" | grep -Eq 'platform[[:space:]]+(IOSSIMULATOR|7)([[:space:]]|$)'
+printf '%s\n' "$app"

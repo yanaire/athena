@@ -48,6 +48,26 @@ pub fn running_subagents(thread: &Value) -> u64 {
     }
 }
 
+/// A passive thread wait is not a user request and must not change filters,
+/// notifications, or the running-worker count. v0.1.15 shellRuntime assumes
+/// no roster during interruptible work. The Rust shell can keep that roster,
+/// so only infer this wait after the parent finished with no newer activity.
+pub fn awaiting_thread(thread: &Value) -> bool {
+    if thread["latestRunStopRequested"] == true {
+        return false;
+    }
+    let activity = thread["activityRunStatus"].as_str();
+    match activity.unwrap_or_else(|| s(thread, "status")) {
+        "running" => thread["blockedOnThreadWait"] == true && thread["latestRunId"].is_string(),
+        "completed" if thread["activityRunStatus"].is_null() && thread["activeRunId"].is_null() => {
+            rows(thread, "pendingBackgroundTasks")
+                .iter()
+                .any(|task| task["kind"] == "subagent")
+        }
+        _ => false,
+    }
+}
+
 pub fn query(path: &str, fields: &[(&str, &str)]) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(fields)
@@ -173,6 +193,55 @@ mod tests {
         row["runningSubagentCount"] = json!(4);
         assert_eq!(running_subagents(&row), 4);
         assert_eq!(running_subagents(&json!({})), 0);
+    }
+
+    #[test]
+    fn a_finished_parent_awaits_a_child_delivery_independently_of_the_count() {
+        let mut thread = json!({"status":"completed","runningSubagentCount":2});
+        assert!(!awaiting_thread(&thread));
+        thread["pendingBackgroundTasks"] = json!([{"kind":"subagent"}]);
+        for count in [json!(2), json!(1), json!(0), Value::Null] {
+            thread["runningSubagentCount"] = count;
+            assert!(awaiting_thread(&thread));
+        }
+        thread["activeRunId"] = json!("new");
+        assert!(!awaiting_thread(&thread));
+        thread["activeRunId"] = Value::Null;
+        for status in ["running", "waiting", "queued", "starting", "preparing"] {
+            thread["activityRunStatus"] = json!(status);
+            assert!(!awaiting_thread(&thread));
+        }
+        thread["activityRunStatus"] = Value::Null;
+        for kind in ["command", "monitor", "background_task"] {
+            thread["pendingBackgroundTasks"] = json!([{"kind":kind,"awaited":true}]);
+            assert!(!awaiting_thread(&thread));
+        }
+    }
+
+    #[test]
+    fn a_thread_wait_during_a_run_needs_the_explicit_flag_not_a_provider_wait() {
+        let mut row = json!({"latestRunId":"one","status":"running","pendingBackgroundTasks":[{"kind":"subagent"}]});
+        assert!(!awaiting_thread(&row));
+        row["blockedOnThreadWait"] = json!(true);
+        assert!(awaiting_thread(&row));
+        row["latestRunStopRequested"] = json!(true);
+        assert!(!awaiting_thread(&row));
+        row["latestRunStopRequested"] = json!(false);
+        for status in [
+            "waiting",
+            "failed",
+            "interrupted",
+            "cancelled",
+            "rolled_back",
+        ] {
+            row["status"] = json!(status);
+            assert!(!awaiting_thread(&row));
+        }
+        row["activityRunStatus"] = json!("running");
+        row["status"] = json!("completed");
+        assert!(awaiting_thread(&row));
+        row["latestRunId"] = Value::Null;
+        assert!(!awaiting_thread(&row));
     }
 
     #[test]

@@ -300,10 +300,16 @@ impl Home {
         let label = s(t, "title");
         let stage = self.phase(t);
         let later = awareness::snoozed(t, now());
+        let guest = rows(&t["guestShare"], "messages")
+            .iter()
+            .filter(|m| m["status"] == "pending")
+            .count();
         let state = if later {
             "later"
         } else if request(t, stage) {
             "waiting"
+        } else if guest == 0 && stage == Some(Phase::Running) && crate::awaiting_thread(t) {
+            "thread-wait"
         } else if stage.is_some_and(|p| !p.finished()) {
             "running"
         } else if awareness::settled(t) {
@@ -313,10 +319,6 @@ impl Home {
         } else {
             "seen"
         };
-        let guest = rows(&t["guestShare"], "messages")
-            .iter()
-            .filter(|m| m["status"] == "pending")
-            .count();
         let highlighted = result.map(|i| self.hits.active() == Some(i));
         let onmousemove = result.map(|_| {
             let id = key.clone();
@@ -340,6 +342,7 @@ impl Home {
             if guest>0{<span class="tag pending">{guest}</span>}
             else if later{<small>{"나중에"}</small>}
             else if let Some(p)=stage.filter(|p|p.waiting()){<small>{p.label()}</small>}
+            else if state=="thread-wait"{<small class="thread-wait-label">{"대기 중"}</small>}
             else if t["pinnedAt"].is_string(){<small>{"고정"}</small>}
             else{{activity::render(t)}}
         </button>}
