@@ -1,7 +1,10 @@
 use super::*;
 
+mod shortcut;
+
 #[derive(Default)]
 pub struct Queue {
+    shortcut: shortcut::EditShortcut,
     editing: Option<(String, String)>,
     pub(super) fresh: bool,
     dispatch: Option<(&'static str, String)>,
@@ -211,6 +214,7 @@ impl App {
     }
 
     pub(super) fn queue_list(&mut self, ui: &mut Ui) {
+        let focus_latest = self.begin_queue_frame(ui.ctx());
         let pending = rows(&self.detail, "runs")
             .iter()
             .filter(|run| {
@@ -222,6 +226,8 @@ impl App {
             self.queue.editing = None;
             return;
         }
+        let owner = self.queue_edit_owner();
+        let mut tail = shortcut::Tail::default();
         let current = rows(&self.detail, "runs")
             .iter()
             .find(|r| r["status"] == "running");
@@ -244,10 +250,13 @@ impl App {
         egui::ScrollArea::vertical().max_height(120.).id_salt("queue").show(ui,|ui|{
             for (n,r) in pending.iter().enumerate(){
                 let run=s(r,"id");
-                let Some(msg)=rows(&self.detail,"messages").iter().find(|m|m["id"]==r["userMessageId"])else{continue;};
+                let msg=rows(&self.detail,"messages").iter().find(|m|m["id"]==r["userMessageId"]);
+                if owner.is_some(){tail.observe(r,msg);}
+                let Some(msg)=msg else{continue;};
                 ui.push_id(run,|ui|{
                     if let Some((key,text))=&mut self.queue.editing&&key==run{
-                        ui.add(egui::TextEdit::multiline(text).desired_width(f32::INFINITY).desired_rows(2));
+                        let field=ui.add(egui::TextEdit::multiline(text).desired_width(f32::INFINITY).desired_rows(2));
+                        if focus_latest{field.request_focus();field.scroll_to_me(Some(egui::Align::Center));}
                         ui.horizontal(|ui|{
                             if ui.add_enabled(!text.trim().is_empty()||!rows(msg,"attachments").is_empty(),egui::Button::new(crate::locale::tr("Save changes", "수정 저장"))).clicked(){
                                 command=Some(json!({"type":"queued-run.edit","runId":run,"text":text}));
@@ -283,6 +292,18 @@ impl App {
                 });
             }
         });
+        self.queue.shortcut.observe(
+            ui.ctx().cumulative_pass_nr(),
+            tail.stamp(owner, &self.thread),
+        );
+        if self
+            .queue
+            .editing
+            .as_ref()
+            .is_some_and(|(id, _)| id.is_empty())
+        {
+            self.queue.editing = None;
+        }
         ui.separator();
         if let Some(input) = command {
             self.queue.editing = None;

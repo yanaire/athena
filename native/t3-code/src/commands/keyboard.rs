@@ -86,7 +86,6 @@ pub(crate) fn composer_id(thread: &str) -> Id {
 }
 
 impl Commands {
-    #[cfg(any(test, feature = "athena-preview"))]
     pub(crate) fn ime_active(&self) -> bool {
         self.ime_owner.is_some()
     }

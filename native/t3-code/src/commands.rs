@@ -822,6 +822,12 @@ impl App {
                 ctx.input_mut(|i| i.consume_key(mods, key));
                 continue;
             }
+            if command.as_deref() == Some("thread.editQueuedMessage") {
+                if single_key && self.request_queued_edit(ctx, repeat) {
+                    ctx.input_mut(|i| i.consume_key(mods, key));
+                }
+                continue;
+            }
             if command.as_deref() == Some("composer.dictation") {
                 if !repeat {
                     self.shortcut_voice(ctx, Some(key));
