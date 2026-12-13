@@ -116,7 +116,10 @@ iPhone 16을 기본 배율·세로 화면으로 부팅한다. 이름은 `T3RustF
 
 - 393×852pt, 3배율, 같은 프로세스·창에서 첫 홈 → 대화 → 복귀 홈이 그려져야 한다.
   누를 때는 이전 화면이어야 하고, 손을 뗀 뒤에만 다음 화면을 인정한다.
-- 각 단계에서 OS 화면의 1179×2556 이미지 두 장이 연속으로 기준을 충족해야 한다.
+- 앱의 그리기 크기는 1179×2556으로 고정한다. XCUIScreen의 원본 PNG만
+  1179×2556 또는 1178×2556을 허용한다. 한 열이 짧을 때는 폴더나 뒤로 가기 아이콘의
+  첫 픽셀 위치로 왼쪽·오른쪽 중 잘린 쪽을 한 번 정한다. 위치가 불분명하면 실패한다.
+  각 단계에서 같은 폭·위치의 두 장이 연속으로 기존 영역 검사를 통과해야 한다.
   [UIImage의 CGImage](https://developer.apple.com/documentation/uikit/uiimage/cgimage)는 없을 수도 있다.
   따라서 첨부하는 PNG 자체를 [ImageIO](https://developer.apple.com/documentation/imageio/cgimagesource)로
   읽어 머리말과 실제 디코딩 치수를 대조한다. EXIF 방향은 미지정(기록상 0) 또는 정방향(1)만

@@ -74,11 +74,18 @@ def extract(summary, attachments, output):
         image = screens.get(event["screenSHA256"])
         require(image is not None, "screenshot missing or altered")
         geometry = event["png"]
-        require(geometry["headerW"] == geometry["decodedW"] == 1179
+        width = geometry["headerW"]
+        require(width in (1178, 1179) and width == geometry["decodedW"]
                 and geometry["headerH"] == geometry["decodedH"] == 2556
                 and geometry["exifOrientation"] in (0, 1), "invalid PNG decode or orientation")
+        left = geometry["leftTrim"]
+        anchor = 61 if draw["scene"] == 1 else 69
+        require((width == 1179 and left == geometry["anchorX"] == 0)
+                or (width == 1178 and left in (0, 1) and geometry["anchorX"] == anchor-left),
+                "invalid single-column registration")
         data = image.read_bytes()
-        require(data[12:16] == b"IHDR" and struct.unpack(">II", data[16:24]) == (1179, 2556)
+        require(len(data) >= 33 and data[8:16] == b"\x00\x00\x00\x0dIHDR"
+                and struct.unpack(">II", data[16:24]) == (width, 2556)
                 and data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"), "wrong PNG geometry or end")
         observed.append((event, data))
     require(all(observed[i][1] != observed[1][1] for i in (0, 2)),
