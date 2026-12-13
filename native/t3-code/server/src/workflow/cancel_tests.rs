@@ -113,8 +113,9 @@ async fn cancellation_preserves_completed_steps_and_optional_reasons() -> Result
         .call("workflows.start", json!({"workflow":"two","payload":null}))
         .await?;
     ui.0.tick_workflows()?;
+    let former = std::sync::Arc::downgrade(&ui.0);
     drop(ui);
-    let reopened = open()?;
+    let reopened = crate::test_support::reopen_workspace(former, open).await?;
     reopened.0.tick_workflows()?;
     reopened.0.tick_workflows()?;
     let done = reopened.call("workflows.get", active).await?;

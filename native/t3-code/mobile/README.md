@@ -54,6 +54,31 @@ T3 Code v0.1.15 (`4a68c84103da3859d8b363a009216590b1b795ed`)의
 이 단계에서는 이미 준비된 행의 한 시점만 다룬다. 원격 더보기, 검색 순위, 폴더,
 로컬 미전송 카드, 드래그, 종료 직후의 일시적 위치 유지, 상태 갱신 타이머는 제외한다.
 
+## 대화 내용 읽기
+
+호스트는 이미 허용된 대화에 한해 화면이 보이고 `ThreadView::Chat`이 되면
+`bind_timeline`을 호출한다. 읽는 사람이나 권한이 변경될 때마다 다시 호출한다.
+이 함수는 권한을 주거나 확인하는 수단이 아니다. 스플래시가 떠 있거나 포커스가
+없으면 바인딩할 수 없다. 다른 대화로 이동하거나, 선택·포커스를 잃거나, 게스트
+화면으로 전환하면 이전 표는 폐기된다. 같은 환경·대화로 돌아와도 새 표가 필요하다.
+
+`timeline`은 이 표와 같은 환경·대화의 전체 스냅샷을 받아 표시할 행과 알림을
+빌려준다. 읽던 본문·요청·제안은 탐색 상태에 저장하지 않는다. 뒤늦은 읽기에
+새 표를 붙이지 말고, 같은 방문 안의 순서·중복 전송은 호스트에서 정리한다.
+
+- 호스트가 일반 본문과 구조화된 문맥을 구분한다. 전자는 't3-context:' 같은
+  예시도 유지하며, 후자는 `Body::Structured`로만 표시한다. 게스트가 보낸
+  확정 글에서는 전달용 문구 대신 보낸 사람과 본인의 글만 표시한다.
+- 사용자가 직접 쓴 연속된 글만 묶는다. 호스트가 표시하는 별도 구분선·작업 묶음
+  등은 `Entry::Boundary`로 넘긴다. 빈 취소 답변과 첨부만을 위한 내부 문구는
+  구분하되, 첨부 여부 자체는 남긴다.
+- 승인 대기 수와 사용자 답변 대기는 동시에 표시될 수 있다. 작업공간 준비
+  재시도 표시는 같은 실행의 종료 상태·준비 유형과 실패/중단 항목이 맞을 때만
+  나온다. 문구가 비슷한 일반 말풍선은 재시도 근거가 아니다.
+- 운영자가 처리하기 전인 게스트 제안은 제출 순서대로 본문 뒤에 붙인다.
+  읽기 전용은 이 목록을 받지 않으며 `read_only`가 참이다. 게스트용 대화
+  뷰어는 구현하지 않았다. 승인·재시도·전송 동작이나 도구·링크 처리는 없다.
+
 ## 비교한 원본
 
 - `apps/mobile/src/App.tsx`, `Stack.tsx`, `state/shell.ts`,
@@ -65,6 +90,9 @@ T3 Code v0.1.15 (`4a68c84103da3859d8b363a009216590b1b795ed`)의
   `packages/client-runtime/src/state/{threadList,threadInbox,threadStatus,threadSort,threadSettled}.ts`:
   기본 Home 목록 및 행 상태.
 - `packages/client-runtime/src/delayedStatus.ts`: 표시 지연과 최소 표시 시간.
+- `apps/mobile/src/features/threads/{ThreadDetailScreen.tsx,ThreadFeed.tsx,pending-thread-feed.ts,thread-work-log.tsx}`,
+  `packages/client-runtime/src/{userMessage.ts,state/turnItemPresentation.ts}`:
+  대화 발신자·본문, 인접 행 묶기, 게스트 제안, 승인·입력 및 준비 재시도 표시.
 
 딥링크 문자열 파싱, 화면 스택 전체·별도 검사기 화면, 영구 저장소, 알림,
 실제 캐시·네트워크·인증, 메시지 렌더링, iOS/Android 호스트와 패키징은

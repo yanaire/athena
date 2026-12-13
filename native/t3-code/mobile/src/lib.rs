@@ -5,6 +5,7 @@ mod environment;
 pub mod home;
 mod launch;
 mod thread;
+pub mod timeline;
 
 pub use environment::{Environment, Sections, Source, sections};
 pub use launch::RowHold;
@@ -49,7 +50,7 @@ enum Route {
     Home,
     Connections,
     Draft(Visit<DraftKey>),
-    Thread(Visit<ThreadKey>, Conversation),
+    Thread(Visit<ThreadKey>, Conversation, timeline::Audience),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -77,7 +78,7 @@ impl MobileState {
             Route::Home => Scene::Home,
             Route::Connections => Scene::Connections,
             Route::Draft(visit) => Scene::Draft(visit.key()),
-            Route::Thread(visit, conversation) => Scene::Thread(visit.key(), conversation.view),
+            Route::Thread(visit, conversation, _) => Scene::Thread(visit.key(), conversation.view),
         }
     }
 
@@ -140,14 +141,18 @@ impl MobileState {
     pub fn open_thread(&mut self, key: ThreadKey, origin: Origin) -> Visit<ThreadKey> {
         self.launch.settle();
         let visit = Visit(Arc::new(key));
-        self.route = Route::Thread(visit.clone(), Conversation::new(origin));
+        self.route = Route::Thread(
+            visit.clone(),
+            Conversation::new(origin),
+            timeline::Audience::Hidden,
+        );
         visit
     }
 
     /// Next monotonic time at which the host should re-observe the latest snapshot.
     pub fn thread_deadline(&self) -> Option<Duration> {
         match &self.route {
-            Route::Thread(_, state) => state.deadline,
+            Route::Thread(_, state, _) => state.deadline,
             _ => None,
         }
     }
@@ -155,12 +160,16 @@ impl MobileState {
     /// Apply a complete observation from this visit, not a delta. Reject stale or foreign data.
     /// The host re-evaluates with monotonic time at the one-second failed-connection deadline.
     pub fn observe(&mut self, visit: &Visit<ThreadKey>, now: Duration, frame: &Frame<'_>) -> bool {
-        let Route::Thread(current, state) = &mut self.route else {
+        let Route::Thread(current, state, reader) = &mut self.route else {
             return false;
         };
         if !current.is_same_visit(visit) || !frame.matches(current.key()) {
             return false;
         }
-        state.observe(now, frame)
+        if !state.observe(now, frame) {
+            return false;
+        }
+        reader.observe(frame.focused && state.view == ThreadView::Chat);
+        true
     }
 }

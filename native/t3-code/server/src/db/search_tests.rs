@@ -267,3 +267,139 @@ async fn global_search_filters_nested_and_departed_threads_before_limiting_hits(
     assert_eq!(ui.0.database.shell(false)?, before);
     Ok(())
 }
+
+#[tokio::test]
+async fn global_search_waits_for_final_text_but_keeps_the_rest_of_the_conversation() -> Result<()> {
+    for interrupt in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root)?;
+        let open = || {
+            server::open_control(
+                Options::new(root.clone(), dir.path().join("profile")),
+                String::new(),
+                &auth::secret(),
+                0,
+                Default::default(),
+            )
+            .map(Workspace)
+        };
+        let ui = open()?;
+        let thread = required(&ui.initial(), "bootstrapThreadId")?.to_owned();
+        let write = |text: &str, streaming: bool| {
+            ui.0.database.transaction(|db, _| {
+                let mut p = Projection::load(db, &thread)?;
+                p.assistant("run", "answer", text, streaming)?;
+                p.save(db)
+            })
+        };
+
+        // Local projection only. No provider, scheduled task, or worker is started.
+        ui.0.database.transaction(|db, _| {
+            let mut p = Projection::load(db, &thread)?;
+            let time = now();
+            p.0["thread"]["title"] = json!("Galaxy title");
+            p.add(
+                "runs",
+                json!({"id":"run","ordinal":2,"threadId":thread,"rootNodeId":"node",
+                "status":"running","requestedAt":time,"startedAt":time,"completedAt":null}),
+            );
+            p.add(
+                "nodes",
+                json!({
+                    "id":"node","runId":"run","threadId":thread,"status":"running"
+                }),
+            );
+            for (id, role, author, text) in [
+                ("original", "assistant", "agent", "Galaxy baseline"),
+                ("normal", "user", "user", "Question"),
+                ("scheduled", "user", "system", "Schedule"),
+            ] {
+                let mut message = json!({"id":id,"role":role,"threadId":thread,
+                    "createdBy":author,"text":text,"createdAt":time,
+                    "updatedAt":time,"streaming":false});
+                if id == "scheduled" {
+                    message["scheduledTaskId"] = json!("fixture");
+                }
+                p.add("messages", message);
+            }
+            p.save(db)
+        })?;
+        let rpc = "orchestration.searchThreads";
+        write("Galaxy passage", true)?;
+        let changes = ui.revisions();
+        let page = |term: &str| ui.call(rpc, json!({"query":term,"limit":1}));
+        let partial = page("passage").await?;
+        assert!(ids(&partial, "threads", "id").is_empty());
+        assert!(ids(&partial, "matches", "messageId").is_empty());
+        for (query, expected) in [
+            ("Galaxy", "original"),
+            ("Question", "normal"),
+            ("Schedule", "scheduled"),
+        ] {
+            assert_eq!(ids(&page(query).await?, "matches", "messageId"), [expected]);
+        }
+        let title = ui
+            .call(rpc, json!({"query":"Galaxy title","titlesOnly":true}))
+            .await?;
+        assert_eq!(ids(&title, "threads", "id"), [thread.as_str()]);
+        assert!(ids(&title, "matches", "messageId").is_empty());
+        let detail = ui
+            .call(
+                "orchestration.getThreadProjection",
+                json!({"threadId":thread}),
+            )
+            .await?;
+        assert_eq!(detail["messages"][3]["streaming"], true);
+        assert_eq!(detail["messages"][3]["text"], "Galaxy passage");
+        let unchanged = ui.0.database.search_threads(&json!({"query":"passage"}))?;
+        assert_eq!(ids(&unchanged, "matches", "messageId"), ["answer"]);
+        assert!(!changes.has_changed()?);
+
+        let term = if interrupt {
+            ui.call(
+                "orchestration.dispatchCommand",
+                json!({"type":"run.interrupt",
+                "threadId":thread,"runId":"run","commandId":id()}),
+            )
+            .await?;
+            "passage"
+        } else {
+            write("Galaxy passage", false)?;
+            assert_eq!(
+                ids(&page("passage").await?, "matches", "messageId"),
+                ["answer"]
+            );
+            write("Galaxy revision", false)?;
+            assert!(ids(&page("passage").await?, "matches", "messageId").is_empty());
+            ui.0.database.transaction(|db, _| {
+                let mut p = Projection::load(db, &thread)?;
+                p.finish(db, "run", "completed", None)?;
+                p.save(db)
+            })?;
+            "revision"
+        };
+        assert_eq!(ids(&page(term).await?, "matches", "messageId"), ["answer"]);
+        let former = std::sync::Arc::downgrade(&ui.0);
+        drop(ui);
+        let ui = crate::test_support::reopen_workspace(former, open).await?;
+        let restored = ui.call(rpc, json!({"query":term})).await?;
+        assert_eq!(ids(&restored, "matches", "messageId"), ["answer"]);
+        let detail = ui
+            .call(
+                "orchestration.getThreadProjection",
+                json!({"threadId":thread}),
+            )
+            .await?;
+        assert_eq!(detail["messages"][3]["streaming"], false);
+        assert_eq!(
+            detail["runs"][0]["status"],
+            if interrupt {
+                "interrupted"
+            } else {
+                "completed"
+            }
+        );
+    }
+    Ok(())
+}

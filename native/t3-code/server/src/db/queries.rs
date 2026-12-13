@@ -60,20 +60,30 @@ fn find_in_thread(p: &Projection, input: &Value, seq: i64) -> Result<Value> {
 
 impl Database {
     pub fn search_threads(&self, input: &Value) -> Result<Value> {
-        self.search_matching_threads(input, |_| true)
+        self.search_matching_threads(input, |_| true, |_| true)
     }
 
     // The app's global picker lists conversations, not nested work or moved copies.
     // Keep MCP's separate search contract and single-thread history unchanged.
     pub fn search_listed_threads(&self, input: &Value) -> Result<Value> {
-        self.search_matching_threads(input, |thread| {
-            crate::awareness::listed(thread)
-                && !thread["delegatedFrom"].is_object()
-                && thread["handoff"]["state"] != "departed"
-        })
+        self.search_matching_threads(
+            input,
+            |thread| {
+                crate::awareness::listed(thread)
+                    && !thread["delegatedFrom"].is_object()
+                    && thread["handoff"]["state"] != "departed"
+            },
+            // A partial answer may still change. Earlier finished text stays searchable.
+            |message| !flag(message, "streaming"),
+        )
     }
 
-    fn search_matching_threads(&self, input: &Value, include: fn(&Value) -> bool) -> Result<Value> {
+    fn search_matching_threads(
+        &self,
+        input: &Value,
+        include_thread: fn(&Value) -> bool,
+        include_message: fn(&Value) -> bool,
+    ) -> Result<Value> {
         let regex = matcher(input)?;
         let limit = input["limit"].as_u64().unwrap_or(50).min(200) as usize;
         self.read(|db|{
@@ -85,13 +95,14 @@ impl Database {
             let mut matches=Vec::new();
             while let Some(row)=rows.next()?{
                 let summary:Value=serde_json::from_str(&row.get::<_,String>(0)?)?;
-                if !eligible(input,&summary) || !include(&summary) { continue; }
+                if !eligible(input,&summary) || !include_thread(&summary) { continue; }
                 let title=required(&summary,"title")?;
                 let title_match=regex.is_match(title);
                 let mut hit=false;
                 if !flag(input,"titlesOnly") {
                     let messages:Vec<Value>=serde_json::from_str(&row.get::<_,String>(1)?)?;
                     for m in messages.iter().rev().filter(|m|m["role"]=="user"||m["role"]=="assistant"){
+                        if !include_message(m) { continue; }
                         let body=m["text"].as_str().unwrap_or_default();
                         let Some(found)=regex.find(body)else{continue;};
                         let start=body.ceil_char_boundary(found.start().saturating_sub(80));
