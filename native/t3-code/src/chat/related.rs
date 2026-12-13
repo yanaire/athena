@@ -52,6 +52,13 @@ struct PendingFork {
 }
 
 impl Related {
+    pub(crate) fn has_local_input(&self) -> bool {
+        // Ordinary side drafts live in App::drafts and survive switching.
+        self.pending.is_some()
+            || self.draft.is_some()
+            || (!self.target.is_empty() && super::pending_input(&self.detail).blocks_send)
+    }
+
     pub fn cancel_pending(&mut self) {
         self.pending = None;
     }

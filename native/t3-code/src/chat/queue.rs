@@ -12,6 +12,13 @@ pub struct Queue {
 }
 
 impl Queue {
+    pub(crate) fn has_local_input(&self) -> bool {
+        // Close clears the run id. An emptied editor still owns an edit.
+        self.fresh
+            || self.dispatch.is_some()
+            || self.editing.as_ref().is_some_and(|(id, _)| !id.is_empty())
+    }
+
     #[cfg(any(test, feature = "athena-preview"))]
     pub(crate) fn can_append_example(&self) -> bool {
         self.editing.is_none() && self.dispatch.is_none()

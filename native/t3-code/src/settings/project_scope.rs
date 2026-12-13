@@ -82,6 +82,11 @@ impl Editor {
 }
 
 impl Settings {
+    // An explicitly selected archived row still needs both post-profile reads.
+    pub(crate) fn thread_snapshot_ready(&self) -> bool {
+        self.editor.wait_shell.is_none() && self.editor.wait_detail.is_none()
+    }
+
     pub(crate) fn ready_checkout<'a>(&self, target: &'a ThreadTarget<'_>) -> Option<&'a Value> {
         if !self.editor.ready(target) {
             return None;

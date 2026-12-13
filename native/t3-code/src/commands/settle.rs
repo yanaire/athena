@@ -13,12 +13,10 @@ pub(super) struct Guard {
 
 // NativeHost owns this in-process Workspace. The capability and local
 // watches are freshness checks, not grants for a remote session.
-fn owner(app: &App, ctx: &Context, palette: bool) -> Option<Id> {
+pub(super) fn scope(app: &App, ctx: &Context, palette: bool) -> Option<Id> {
     let clock = app.jobs.provider_clock();
-    if app.config["environment"]["capabilities"]["threadSettlement"] != true
-        || !app.jobs.provider_catalog_ready(clock)
+    if !app.jobs.provider_catalog_ready(clock)
         || app.pending_sync
-        || app.archived
         || app.composer_covered()
         || app.commands.picker.open()
         || app.commands.new_thread.is_some()
@@ -104,6 +102,13 @@ fn owner(app: &App, ctx: &Context, palette: bool) -> Option<Id> {
     )))
 }
 
+fn owner(app: &App, ctx: &Context, palette: bool) -> Option<Id> {
+    if app.archived || app.config["environment"]["capabilities"]["threadSettlement"] != true {
+        return None;
+    }
+    scope(app, ctx, palette)
+}
+
 #[derive(PartialEq)]
 enum Gesture {
     Key(Key, Modifiers),
@@ -144,6 +149,7 @@ fn gesture(ctx: &Context) -> Gesture {
                 | Event::WindowFocused(_)
                 | Event::Text(_)
                 | Event::Paste(_)
+                | Event::Copy
                 | Event::Cut
                 | Event::PointerGone => return Gesture::Mixed,
                 _ => continue,
@@ -156,21 +162,34 @@ fn gesture(ctx: &Context) -> Gesture {
 pub(super) fn observe(app: &mut App, ctx: &Context) -> Option<Id> {
     let palette = app.commands.palette;
     let current = owner(app, ctx, palette);
-    let pass = ctx.cumulative_pass_nr();
-    let guard = &mut app.commands.settle;
-    let previous = guard.shown.take();
-    guard.shown = current.map(|id| (pass, id));
-    guard.intent = None;
-    let same =
-        previous.is_some_and(|(last, id)| last.checked_add(1) == Some(pass) && Some(id) == current);
-    if !palette || !same || guard.menu.map(|(_, id)| id) != current {
-        guard.menu = None;
-        guard.pressed = None;
-    }
-    current.filter(|_| !palette && same && matches!(gesture(ctx), Gesture::Key(..)))
+    app.commands.settle.observe(ctx, palette, current)
 }
 
 impl Guard {
+    pub(super) fn observe(
+        &mut self,
+        ctx: &Context,
+        palette: bool,
+        current: Option<Id>,
+    ) -> Option<Id> {
+        let pass = ctx.cumulative_pass_nr();
+        let previous = self.shown.take();
+        self.shown = current.map(|id| (pass, id));
+        self.intent = None;
+        let same = previous
+            .is_some_and(|(last, id)| last.checked_add(1) == Some(pass) && Some(id) == current);
+        if !palette || !same || self.menu.map(|(_, id)| id) != current {
+            self.menu = None;
+            self.pressed = None;
+        }
+        current.filter(|_| !palette && same && matches!(gesture(ctx), Gesture::Key(..)))
+    }
+
+    pub(super) fn consume(&mut self, ctx: &Context) -> Option<(Id, bool)> {
+        let (pass, id, palette) = self.intent.take()?;
+        (pass == ctx.cumulative_pass_nr()).then_some((id, palette))
+    }
+
     pub(super) fn shortcut(&mut self, ctx: &Context, owner: Id) {
         self.intent = Some((ctx.cumulative_pass_nr(), owner, false));
     }
@@ -179,6 +198,10 @@ impl Guard {
         self.menu = self.shown;
         self.intent = None;
         self.pressed = None;
+    }
+
+    pub(super) fn listed(&self) -> bool {
+        self.menu.is_some()
     }
 
     pub(super) fn palette_pick(&mut self, r: &Response, picked: bool) -> bool {
@@ -244,8 +267,8 @@ fn consistent(row: &Value, detail: &Value) -> bool {
 }
 
 pub(super) fn take(app: &mut App, ctx: &Context) -> Option<Value> {
-    let (pass, id, palette) = app.commands.settle.intent.take()?;
-    if ctx.cumulative_pass_nr() != pass || owner(app, ctx, palette)? != id {
+    let (id, palette) = app.commands.settle.consume(ctx)?;
+    if owner(app, ctx, palette)? != id {
         return None;
     }
     let target = app.command_target()?;
@@ -309,6 +332,7 @@ mod tests {
         };
         for events in [
             vec![key.clone(), key.clone()],
+            vec![key.clone(), Event::Copy],
             vec![key.clone(), press(true)],
             vec![press(false), press(true)],
             vec![press(true), Event::Paste("x".into()), press(false)],

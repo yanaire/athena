@@ -62,9 +62,14 @@ impl Picker {
                 let key_name = key_id(*key);
                 // The modal editor is not the composer. Look up the *last
                 // applicable* rule, not just the last provider command.
-                let binding = rows(config, "keybindings").iter().rev().find(|binding| {
-                    fits(binding, &key_name, *modifiers, false) && applies(&binding["whenAst"])
-                })?;
+                let binding = unassigned::resolve(
+                    rows(config, "keybindings"),
+                    &key_name,
+                    *modifiers,
+                    false,
+                    &applies,
+                )
+                .active?;
                 let step = match s(binding, "command") {
                     "modelPicker.previousProvider" => Step::Previous,
                     "modelPicker.nextProvider" => Step::Next,

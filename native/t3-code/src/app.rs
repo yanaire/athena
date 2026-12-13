@@ -903,15 +903,9 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let now = chrono::Utc::now().timestamp_millis();
-                let mut visible = threads
-                    .iter()
-                    .filter(|t| self.inbox.visible(t, self.archived, &query, now))
-                    .collect::<Vec<_>>();
-                if self.archived {
-                    crate::inbox::Inbox::sort_archive(&mut visible);
-                } else if !searching {
-                    self.inbox.sort(&mut visible, now);
-                }
+                let visible = self
+                    .inbox
+                    .sidebar_rows(&threads, self.archived, &query, now);
                 if visible.is_empty() {
                     caption(
                         ui,

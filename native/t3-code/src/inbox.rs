@@ -18,6 +18,7 @@ use t3_server::awareness::{self, Phase};
 mod activity;
 mod card;
 pub(crate) mod chrome;
+pub(crate) mod navigation;
 
 #[derive(Default, PartialEq, Clone, Copy)]
 enum View {
@@ -44,6 +45,7 @@ fn views() -> [(View, &'static str); 7] {
 #[derive(Default)]
 pub struct Inbox {
     view: View,
+    navigation: Option<navigation::Frame>,
     filter: String,
     // The archive is a local title filter, never a search or visit payload.
     archive_query: String,
@@ -493,6 +495,9 @@ impl App {
     }
 
     pub(crate) fn inbox_row(&mut self, ui: &mut Ui, t: &Value) {
+        if let Some(frame) = &mut self.inbox.navigation {
+            frame.note(t);
+        }
         let tid = s(t, "id");
         let r = if self.settings.prefs.compact {
             self.inbox.row(ui, t, tid == self.thread)

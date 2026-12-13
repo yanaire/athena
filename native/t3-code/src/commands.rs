@@ -13,9 +13,12 @@ mod binding_labels;
 mod favorites;
 mod keyboard;
 mod new_thread;
+mod organize;
 mod path_completion;
 mod picker;
 mod settle;
+mod stop;
+mod unassigned;
 pub(crate) use keyboard::{composer_id, insert_suggestion, take_send, take_suggestion};
 
 const COMMANDS: &[(&str, &str, &str)] = &[
@@ -349,6 +352,9 @@ impl PermissionRequest {
 #[derive(Default)]
 pub struct Commands {
     settle: settle::Guard,
+    stop: settle::Guard,
+    pin: settle::Guard,
+    archive: settle::Guard,
     favorite_change: Option<favorites::Change>,
     permission_request: Option<PermissionRequest>,
     pub palette: bool,
@@ -492,11 +498,8 @@ impl App {
         {
             return None;
         }
-        let id = key_id(key);
-        rows(&self.config, "keybindings")
-            .iter()
-            .rev()
-            .find(|b| fits(b, &id, mods, false) && self.shortcut_when(&b["whenAst"], false))
+        self.shortcut_binding(key, mods, false, false)
+            .active
             .map(|b| s(b, "command"))
     }
 
@@ -506,11 +509,14 @@ impl App {
         mods: Modifiers,
         requires_modifier: bool,
         editable: bool,
-    ) -> Option<&Value> {
-        let id = key_id(key);
-        rows(&self.config, "keybindings").iter().rev().find(|b| {
-            fits(b, &id, mods, requires_modifier) && self.shortcut_when(&b["whenAst"], editable)
-        })
+    ) -> unassigned::Decision<'_> {
+        unassigned::resolve(
+            rows(&self.config, "keybindings"),
+            &key_id(key),
+            mods,
+            requires_modifier,
+            |condition| self.shortcut_when(condition, editable),
+        )
     }
 
     fn shortcut_when(&self, v: &Value, editing: bool) -> bool {
@@ -780,7 +786,9 @@ impl App {
             self.commands.permission_request = None;
         }
         let ime = self.commands.begin_keyboard_frame(ctx, &self.thread);
+        let stop_owner = stop::observe(self, ctx);
         let settle_owner = settle::observe(self, ctx);
+        let (pin_owner, archive_owner) = organize::observe(self, ctx);
         let modal = self.moving.is_some() || self.rewind.is_some();
         let settings =
             !ime && !modal && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma));
@@ -823,6 +831,7 @@ impl App {
             }
             return;
         }
+        let previous_order = self.begin_thread_navigation(ctx);
         let events = ctx.input(|i| {
             i.events
                 .iter()
@@ -852,27 +861,47 @@ impl App {
         if !single_key
             && new_thread::cancel_mixed(ctx, |key, mods| {
                 self.shortcut_binding(key, mods, requires_modifier, editable)
+                    .active
                     .is_some_and(|b| b["command"] == "chat.new")
             })
         {
             return;
         }
+        let navigation = self.commands.new_thread.is_none()
+            && self.commands.permission_request.is_none()
+            && self.thread_navigation_owns_keys(ctx);
+        // A navigation chord and Enter in either order must not submit a
+        // draft. Leave unrelated editors and terminal shortcuts alone.
+        if navigation
+            && !single_key
+            && new_thread::cancel_mixed(ctx, |key, mods| {
+                self.shortcut_binding(key, mods, requires_modifier, editable)
+                    .active
+                    .is_some_and(|b| crate::inbox::navigation::handles(s(b, "command")))
+            })
+        {
+            return;
+        }
         for (key, mods, repeat) in events {
-            let binding = self.shortcut_binding(key, mods, requires_modifier, editable);
-            // A queued head owns the resolved shortcut even when it cannot be
-            // steered. Never turn it into a new composer send or a line break.
-            // Recheck this rule only: attachments make the draft nonempty for
-            // Ctrl+Enter on Windows, not for the explicit Mac queue chord.
-            if let Some(rule) = binding
-                && key == Key::Enter
+            let decision = self.shortcut_binding(key, mods, requires_modifier, editable);
+            let binding = decision.active;
+            // A removed secondary send must not fall through to the editor's
+            // primary Enter. fits() has already shifted it if Mod is primary.
+            // A queued head still owns its chord even if steering is disabled.
+            if key == Key::Enter
                 && self.commands.composer_focus
-                && rule["command"] == "thread.steerQueuedMessage"
-                && self.when_with_empty(
-                    &rule["whenAst"],
-                    editable,
-                    self.draft.text.is_empty() && self.draft.attachments.is_empty(),
-                )
-                && queue_owns_enter(&self.detail)
+                && (decision
+                    .removed
+                    .is_some_and(|r| s(r, "command").starts_with("composer.send"))
+                    || decision.removed.or(binding).is_some_and(|rule| {
+                        rule["command"] == "thread.steerQueuedMessage"
+                            && self.when_with_empty(
+                                &rule["whenAst"],
+                                editable,
+                                self.draft.text.is_empty() && self.draft.attachments.is_empty(),
+                            )
+                            && queue_owns_enter(&self.detail)
+                    }))
             {
                 // consume_key also matches extra Shift/Alt on other events.
                 ctx.input_mut(|i| {
@@ -880,6 +909,17 @@ impl App {
                         !matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if *modifiers == mods)
                     });
                 });
+                continue;
+            }
+            // For example, attachment-only drafts don't satisfy the Ctrl
+            // queue claim. Don't promote another secondary send beneath it;
+            // leave this input to the same primary editor as before.
+            if key == Key::Enter
+                && self.commands.composer_focus
+                && decision
+                    .removed
+                    .is_some_and(|r| r["command"] == "thread.steerQueuedMessage")
+            {
                 continue;
             }
             if binding.is_some_and(|b| b["command"] == "chat.new") {
@@ -891,6 +931,18 @@ impl App {
                 continue;
             }
             let command = binding.map(|b| s(b, "command").to_owned());
+            if let Some(cmd) = command
+                .as_deref()
+                .filter(|cmd| crate::inbox::navigation::handles(cmd))
+            {
+                if navigation {
+                    ctx.input_mut(|i| i.consume_key(mods, key));
+                    if single_key && !repeat {
+                        self.navigate_thread_shortcut(ctx, cmd, previous_order);
+                    }
+                }
+                continue;
+            }
             let opens_menu = matches!(
                 command.as_deref(),
                 Some("composer.mode" | "composer.effort")
@@ -977,7 +1029,16 @@ impl App {
                 });
                 continue;
             }
-            if command.as_deref() == Some("thread.settle") {
+            if let Some(
+                action @ ("thread.settle" | "thread.pin" | "thread.archive" | "thread.stop"),
+            ) = command.as_deref()
+            {
+                let (guard, owner) = match action {
+                    "thread.stop" => (&mut self.commands.stop, stop_owner),
+                    "thread.pin" => (&mut self.commands.pin, pin_owner),
+                    "thread.archive" => (&mut self.commands.archive, archive_owner),
+                    _ => (&mut self.commands.settle, settle_owner),
+                };
                 // Do not turn the former modified-S save collision into
                 // a different write. Unrelated custom bindings still win.
                 let collision = key == Key::S
@@ -987,10 +1048,10 @@ impl App {
                 if single_key
                     && !repeat
                     && !collision
-                    && let Some(owner) = settle_owner
+                    && let Some(owner) = owner
                 {
-                    self.commands.settle.shortcut(ctx, owner);
-                    self.perform(ctx, "thread.settle");
+                    guard.shortcut(ctx, owner);
+                    self.perform(ctx, action);
                 }
                 ctx.input_mut(|i| {
                     i.events.retain(|e| {
@@ -1056,6 +1117,9 @@ impl App {
     }
 
     pub fn perform(&mut self, ctx: &Context, cmd: &str) -> bool {
+        if matches!(cmd, "thread.pin" | "thread.archive") && !organize::claim(self, ctx, cmd) {
+            return false;
+        }
         match cmd{
             "commandPalette.toggle"=>self.show_palette(),
             "chat.new"|"chat.newLocal"=>{
@@ -1131,7 +1195,10 @@ impl App {
             }
             "thread.next"=>self.step_thread(1,None),
             "thread.previous"=>self.step_thread(-1,None),
-            "thread.stop"=>self.command(Job::Mutate,json!({"type":"thread.stop"})),
+            "thread.stop"=>{
+                if !stop::take(self,ctx) {return false;}
+                self.command(Job::Mutate,json!({"type":"thread.stop"}));
+            }
             "thread.pin"=>self.command(Job::Mutate,json!({"type":if self.detail["thread"]["pinnedAt"].is_string(){"thread.unpin"}else{"thread.pin"}})),
             "thread.archive"=>self.command(Job::Mutate,json!({"type":if self.detail["thread"]["archivedAt"].is_string(){"thread.unarchive"}else{"thread.archive"}})),
             "thread.settle"=>{
@@ -1285,6 +1352,9 @@ impl Commands {
         self.palette = true;
         self.picker.close();
         self.settle.open_palette();
+        self.stop.open_palette();
+        self.pin.open_palette();
+        self.archive.open_palette();
         self.palette_visit = Some(visit);
         self.palette_sequence = shell["snapshotSequence"].as_u64();
         self.highlighted = None;
@@ -1370,10 +1440,23 @@ impl Commands {
                             PaletteTarget::Thread { .. } => Icon::Chat,
                             PaletteTarget::Command(_) => Icon::Arrow,
                         };
+                        let guard = match key {
+                            PaletteTarget::Command("thread.stop") => Some(&mut self.stop),
+                            PaletteTarget::Command("thread.settle") => Some(&mut self.settle),
+                            PaletteTarget::Command("thread.pin") => Some(&mut self.pin),
+                            PaletteTarget::Command("thread.archive") => Some(&mut self.archive),
+                            _ => None,
+                        };
                         let response = ui
                             .scope_builder(
                                 egui::UiBuilder::new().id(("palette-row", visit, key)),
-                                |ui| row(ui, icon, text, active),
+                                |ui| {
+                                    // Keep the row and keyboard cursor in place when the target expires.
+                                    if guard.as_ref().is_some_and(|g| !g.listed()) {
+                                        ui.disable();
+                                    }
+                                    row(ui, icon, text, active)
+                                },
                             )
                             .inner;
                         let visible = ui.clip_rect().contains(response.rect.center());
@@ -1393,9 +1476,7 @@ impl Commands {
                                     && ui.clip_rect().contains(pos)
                             });
                         let picked = !composing && (clicked || (active && enter && visible));
-                        if *key == PaletteTarget::Command("thread.settle")
-                            && !self.settle.palette_pick(&response, picked)
-                        {
+                        if guard.is_some_and(|g| !g.palette_pick(&response, picked)) {
                             continue;
                         }
                         if picked {
