@@ -746,6 +746,7 @@ impl App {
                 self.settings
                     .codex_check
                     .config_changed(&self.config, &data);
+                self.invalidate_generator_actions(&data);
                 self.invalidate_provider_removal();
                 self.invalidate_task_actions();
                 self.config = data;

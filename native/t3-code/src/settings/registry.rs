@@ -1,5 +1,6 @@
 //! ACP catalog, account-specific session history and backend configuration.
 use super::*;
+use crate::locale::{message, tr};
 use forms::{card, date};
 use zeroize::Zeroize;
 
@@ -51,7 +52,7 @@ pub(super) struct View {
     settings: bool,
     busy: Option<Operation>,
     error: String,
-    message: String,
+    message: Option<(&'static str, &'static str)>,
     confirm: String,
 }
 struct Backend {
@@ -111,17 +112,19 @@ impl Backend {
     fn show(&mut self, ui: &mut Ui, input: &mut Value) -> (bool, bool) {
         let mut done = (false, false);
         card(ui, |ui| {
-            ui.strong(format!("{} 연결 설정", self.id));
+            ui.strong(message!("{} provider settings", "{} 연결 설정", self.id));
             ui.horizontal_wrapped(|ui| {
-                ui.label("API 방식");
+                ui.label(tr("Protocol", "API 방식"));
                 for protocol in &self.supported {
                     ui.selectable_value(&mut self.protocol, protocol.clone(), protocol);
                 }
             });
-            field(ui, "기본 주소", &mut self.base);
+            field(ui, tr("Base URL", "기본 주소"), &mut self.base);
             ui.horizontal_wrapped(|ui| {
-                ui.strong("요청 헤더");
-                if self.headers.len() < 64 && button(ui, Icon::Plus, "추가", false).clicked() {
+                ui.strong(tr("Request headers", "요청 헤더"));
+                if self.headers.len() < 64
+                    && button(ui, Icon::Plus, tr("Add", "추가"), false).clicked()
+                {
                     self.headers.push(Default::default());
                 }
             });
@@ -141,7 +144,7 @@ impl Backend {
                             .password(true)
                             .char_limit(8192),
                     );
-                    if ui.button("삭제").clicked() {
+                    if ui.button(tr("Delete", "삭제")).clicked() {
                         remove = Some(idx);
                     }
                 });
@@ -152,7 +155,10 @@ impl Backend {
             }
             caption(
                 ui,
-                "헤더는 에이전트에 전달됩니다. 기존에 저장된 값은 읽어 오지 않습니다.",
+                tr(
+                    "Headers are sent to the agent. Previously saved values are never read back.",
+                    "헤더는 에이전트에 전달됩니다. 기존에 저장된 값은 읽어 오지 않습니다.",
+                ),
             );
             let valid = !self.protocol.is_empty()
                 && !self.base.trim().is_empty()
@@ -162,7 +168,7 @@ impl Backend {
                     .all(|(k, v)| !k.trim().is_empty() && !v.is_empty());
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled_ui(valid, |ui| primary(ui, Icon::Check, "저장"))
+                    .add_enabled_ui(valid, |ui| primary(ui, Icon::Check, tr("Save", "저장")))
                     .inner
                     .clicked()
                 {
@@ -177,7 +183,7 @@ impl Backend {
                     }
                     done.0 = true;
                 }
-                done.1 = ui.button("취소").clicked();
+                done.1 = ui.button(tr("Cancel", "취소")).clicked();
             });
         });
         done
@@ -201,11 +207,14 @@ impl View {
             let entry = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .desired_width(width)
-                    .hint_text("에이전트 이름, 제작자 또는 설명 검색")
+                    .hint_text(tr(
+                        "Search agents by name, author, or description",
+                        "에이전트 이름, 제작자 또는 설명 검색",
+                    ))
                     .margin(egui::Margin::symmetric(10, 8))
                     .char_limit(120),
             );
-            if button(ui, Icon::Search, "검색", false).clicked()
+            if button(ui, Icon::Search, tr("Search", "검색"), false).clicked()
                 || entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
             {
                 action = Some(Event::Send(
@@ -227,7 +236,10 @@ impl View {
                 });
                 ui.label(s(row, "description"));
                 ui.horizontal_wrapped(|ui| {
-                    for (k, label) in [("website", "웹사이트"), ("repository", "저장소")] {
+                    for (k, label) in [
+                        ("website", tr("Website", "웹사이트")),
+                        ("repository", tr("Repository", "저장소")),
+                    ] {
                         if let Some(link) = row[k].as_str() {
                             ui.hyperlink_to(label, link);
                         }
@@ -236,8 +248,8 @@ impl View {
                         caption(ui, license);
                     }
                 });
-                field(ui, "표시 이름", &mut self.name);
-                field(ui, "제공자 ID", &mut self.instance);
+                field(ui, tr("Display name", "표시 이름"), &mut self.name);
+                field(ui, tr("Provider ID", "제공자 ID"), &mut self.instance);
                 let key = self.instance.trim();
                 let policy = Policy::from_config(config);
                 let locked = lock_note(ui, policy.setting(&format!("providerInstances.{key}")));
@@ -250,17 +262,38 @@ impl View {
                         .iter()
                         .any(|p| p["instanceId"] == key);
                 if !valid {
-                    ui.colored_label(error_color(),"사용하지 않은 ID가 필요합니다. 영문자로 시작하고 영문, 숫자, -와 _를 사용할 수 있습니다.");
+                    ui.colored_label(
+                        error_color(),
+                        tr(
+                            "Choose an unused ID. Start with a letter (A–Z or a–z) and use only letters, digits, hyphens, or underscores.",
+                            "사용하지 않은 ID가 필요합니다. 영문자로 시작하고 영문, 숫자, -와 _를 사용할 수 있습니다.",
+                        ),
+                    );
                 }
                 caption(
                     ui,
-                    "설치하면 외부 제작자의 프로그램이 이 컴퓨터에서 실행됩니다. 출처와 버전을 확인하세요. 앱 전용 폴더에 저장됩니다.",
+                    tr(
+                        "Installing this agent runs third-party software on this computer. Check the source and version first. The software is stored in an app-specific folder.",
+                        "설치하면 외부 제작자의 프로그램이 이 컴퓨터에서 실행됩니다. 출처와 버전을 확인하세요. 앱 전용 폴더에 저장됩니다.",
+                    ),
                 );
-                ui.horizontal_wrapped(|ui|{
-                    if ui.add_enabled_ui(valid&&!locked&&!policy.driver_denied("acpRegistry")&&!self.name.trim().is_empty(),|ui|primary(ui,Icon::Plus,"설치하고 추가")).inner.clicked(){
-                        action=Some(Event::Send(Prepare,json!({"agentId":row["id"],"expectedVersion":row["version"],"expectedDistribution":row["distribution"]})));
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled_ui(
+                            valid && !locked && !policy.driver_denied("acpRegistry") && !self.name.trim().is_empty(),
+                            |ui| primary(ui, Icon::Plus, tr("Install and add", "설치하고 추가")),
+                        )
+                        .inner
+                        .clicked()
+                    {
+                        action = Some(Event::Send(
+                            Prepare,
+                            json!({"agentId":row["id"],"expectedVersion":row["version"],"expectedDistribution":row["distribution"]}),
+                        ));
                     }
-                    if ui.button("목록으로").clicked(){action=Some(Event::Edit(Value::Null));}
+                    if ui.button(tr("Back to list", "목록으로")).clicked() {
+                        action = Some(Event::Edit(Value::Null));
+                    }
                 });
             });
             return action;
@@ -269,14 +302,27 @@ impl View {
         if self.results.is_null() {
             caption(
                 ui,
-                "검색을 누르면 공식 ACP 레지스트리에서 이 컴퓨터와 호환되는 에이전트를 조회합니다.",
+                tr(
+                    "Select Search to find agents in the official ACP Registry that work on this computer.",
+                    "검색을 누르면 공식 ACP 레지스트리에서 이 컴퓨터와 호환되는 에이전트를 조회합니다.",
+                ),
             );
         } else if results.is_empty() {
-            caption(ui, "일치하는 에이전트가 없습니다.");
+            caption(
+                ui,
+                tr(
+                    "No compatible agents found",
+                    "일치하는 에이전트가 없습니다.",
+                ),
+            );
         } else {
             caption(
                 ui,
-                &format!("이 컴퓨터에서 사용할 수 있는 에이전트 {}개", results.len()),
+                &message!(
+                    "Compatible agents on this computer: {}",
+                    "이 컴퓨터에서 사용할 수 있는 에이전트 {}개",
+                    results.len()
+                ),
             );
         }
         for row in results {
@@ -289,7 +335,7 @@ impl View {
                         if row["integrity"] == "sha256" {
                             chip(ui, "SHA-256", success());
                         }
-                        if button(ui, Icon::Plus, "추가", false).clicked() {
+                        if button(ui, Icon::Plus, tr("Add", "추가"), false).clicked() {
                             action = Some(Event::Edit(row.clone()));
                         }
                     });
@@ -319,14 +365,29 @@ impl View {
         if !copy && resume {
             caption(
                 ui,
-                "이 에이전트는 과거 메시지 없이 이어서 대화할 수 있습니다.",
+                tr(
+                    "This agent can resume a session without loading past messages.",
+                    "이 에이전트는 과거 메시지 없이 이어서 대화할 수 있습니다.",
+                ),
             );
         }
         if !resume {
-            caption(ui, "이 에이전트는 저장된 세션을 이어서 사용할 수 없습니다.");
+            caption(
+                ui,
+                tr(
+                    "This agent can’t resume saved sessions.",
+                    "이 에이전트는 저장된 세션을 이어서 사용할 수 없습니다.",
+                ),
+            );
         }
         if rows(page, "sessions").is_empty() {
-            caption(ui, "이 프로젝트에서 시작한 세션이 없습니다.");
+            caption(
+                ui,
+                tr(
+                    "No sessions started in this project.",
+                    "이 프로젝트에서 시작한 세션이 없습니다.",
+                ),
+            );
         }
         for row in rows(page, "sessions") {
             let id = s(row, "sessionId");
@@ -335,11 +396,15 @@ impl View {
             ui.push_id(id, |ui| {
                 card(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.strong(row["title"].as_str().unwrap_or("제목 없는 대화"));
+                        ui.strong(
+                            row["title"]
+                                .as_str()
+                                .unwrap_or(tr("Untitled conversation", "제목 없는 대화")),
+                        );
                         caption(ui, &date(&row["updatedAt"]));
                         let existing = row["importedThreadId"].as_str();
                         if let Some(thread) = existing
-                            && button(ui, Icon::Chat, "열기", false).clicked()
+                            && button(ui, Icon::Chat, tr("Open", "열기"), false).clicked()
                         {
                             action = Some(Event::Open(thread.into()));
                         }
@@ -349,9 +414,9 @@ impl View {
                                 ui,
                                 Icon::Arrow,
                                 if copy {
-                                    "기록 가져오기"
+                                    tr("Import history", "기록 가져오기")
                                 } else {
-                                    "이어서 대화"
+                                    tr("Resume", "이어서 대화")
                                 },
                                 false,
                             )
@@ -362,15 +427,21 @@ impl View {
                         if existing.is_none() && page["canDelete"] == true {
                             if self.confirm == format!("delete:{id}") {
                                 if ui
-                                    .button(RichText::new("원본 삭제 확인").color(error_color()))
+                                    .button(
+                                        RichText::new(tr(
+                                            "Permanently delete native session",
+                                            "원본 삭제 확인",
+                                        ))
+                                        .color(error_color()),
+                                    )
                                     .clicked()
                                 {
                                     action = Some(Event::Send(Delete, input));
                                 }
-                                if ui.button("취소").clicked() {
+                                if ui.button(tr("Cancel", "취소")).clicked() {
                                     self.confirm.clear();
                                 }
-                            } else if ui.button("삭제").clicked() {
+                            } else if ui.button(tr("Delete", "삭제")).clicked() {
                                 self.confirm = format!("delete:{id}");
                             }
                         }
@@ -380,13 +451,15 @@ impl View {
             });
         }
         ui.horizontal_wrapped(|ui| {
-            if !self.pages.is_empty() && button(ui, Icon::Back, "이전", false).clicked() {
+            if !self.pages.is_empty()
+                && button(ui, Icon::Back, tr("Previous", "이전"), false).clicked()
+            {
                 action = Some(Event::Prev);
             }
             if let Some(next) = page["longNextCursor"]
                 .as_str()
                 .or(page["nextCursor"].as_str())
-                && button(ui, Icon::Arrow, "다음", false).clicked()
+                && button(ui, Icon::Arrow, tr("Next", "다음"), false).clicked()
             {
                 action = Some(Event::Next(json!(next)));
             }
@@ -408,7 +481,13 @@ impl View {
             return None;
         }
         if self.backends.is_object() && rows(&self.backends, "providers").is_empty() {
-            caption(ui, "이 에이전트에 설정 가능한 연결이 없습니다.");
+            caption(
+                ui,
+                tr(
+                    "This agent has no configurable providers.",
+                    "이 에이전트에 설정 가능한 연결이 없습니다.",
+                ),
+            );
         }
         for row in rows(&self.backends, "providers") {
             let id = s(row, "providerId");
@@ -417,21 +496,21 @@ impl View {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(id);
                         if row["required"] == true {
-                            chip(ui, "필수", muted());
+                            chip(ui, tr("Required", "필수"), muted());
                         }
                         if row["current"].is_object() {
                             chip(ui, s(&row["current"], "apiType"), success());
                         }
-                        if ui.button("편집").clicked() {
+                        if ui.button(tr("Edit", "편집")).clicked() {
                             self.edit = Some(Backend::new(row));
                         }
                         if row["required"] != true && row["current"].is_object() {
                             let confirm = self.confirm == format!("disable:{id}");
                             if ui
                                 .button(if confirm {
-                                    "연결 해제 확인"
+                                    tr("Confirm disable", "연결 해제 확인")
                                 } else {
-                                    "연결 해제"
+                                    tr("Disable", "연결 해제")
                                 })
                                 .clicked()
                             {
@@ -460,21 +539,25 @@ impl View {
             p["instanceId"] == self.instance && p["enabled"] == true && p["installed"] == true
         });
         ui.horizontal_wrapped(|ui| {
-            if ready && ui.button("계정 관리").clicked() {
+            if ready && ui.button(tr("Manage account", "계정 관리")).clicked() {
                 action = Some(Event::Login);
             }
             if !self.agent_id.is_empty() {
                 if ui
                     .button(if ready {
-                        "버전 업데이트"
+                        tr("Update", "버전 업데이트")
                     } else {
-                        "설치"
+                        tr("Install", "설치")
                     })
                     .clicked()
                 {
                     self.confirm = "update".into();
                 }
-                if ready && ui.button("관리 버전 삭제").clicked() {
+                if ready
+                    && ui
+                        .button(tr("Remove managed version", "관리 버전 삭제"))
+                        .clicked()
+                {
                     self.confirm = "uninstall".into();
                 }
             }
@@ -483,13 +566,20 @@ impl View {
             let update = self.confirm == "update";
             card(ui, |ui| {
                 ui.strong(&self.agent_id);
-                ui.label(if update{"공식 ACP 레지스트리에 등록된 최신 프로그램을 설치합니다."}else{"이 에이전트를 사용하는 모든 인스턴스에서 앱이 관리하는 실행 파일이 삭제됩니다. 대화와 설정은 유지됩니다."});
+                ui.label(if update {
+                    tr("This will install the latest version from the official ACP Registry.", "공식 ACP 레지스트리에 등록된 최신 프로그램을 설치합니다.")
+                } else {
+                    tr(
+                        "This removes the app-managed executable for every instance that uses this agent. Conversations and settings are kept.",
+                        "이 에이전트를 사용하는 모든 인스턴스에서 앱이 관리하는 실행 파일이 삭제됩니다. 대화와 설정은 유지됩니다.",
+                    )
+                });
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .button(if update {
-                            "설치 확인"
+                            tr("Confirm install", "설치 확인")
                         } else {
-                            "삭제 확인"
+                            tr("Confirm removal", "삭제 확인")
                         })
                         .clicked()
                     {
@@ -498,7 +588,7 @@ impl View {
                             json!({"agentId":self.agent_id}),
                         ));
                     }
-                    if ui.button("취소").clicked() {
+                    if ui.button(tr("Cancel", "취소")).clicked() {
                         self.confirm.clear();
                     }
                 });
@@ -506,7 +596,13 @@ impl View {
             return action;
         }
         if !ready {
-            caption(ui, "세션을 보려면 에이전트를 설치하고 활성화하세요.");
+            caption(
+                ui,
+                tr(
+                    "Install and enable the agent to view its sessions.",
+                    "세션을 보려면 에이전트를 설치하고 활성화하세요.",
+                ),
+            );
             return action;
         }
         let before = self.project.clone();
@@ -523,7 +619,7 @@ impl View {
                 .iter()
                 .find(|p| p["id"] == self.project)
                 .map(title)
-                .unwrap_or_else(|| "프로젝트 선택".into());
+                .unwrap_or_else(|| tr("Select a project", "프로젝트 선택").into());
             egui::ComboBox::from_id_salt("acp-project")
                 .selected_text(label)
                 .show_ui(ui, |ui| {
@@ -532,7 +628,10 @@ impl View {
                             .on_hover_text(s(p, "workspaceRoot"));
                     }
                 });
-            for (tab, label) in [(false, "저장된 대화"), (true, "API 연결")] {
+            for (tab, label) in [
+                (false, tr("Native sessions", "저장된 대화")),
+                (true, tr("Agent providers", "API 연결")),
+            ] {
                 if ui.selectable_label(self.settings == tab, label).clicked() {
                     self.settings = tab;
                     self.edit = None;
@@ -540,7 +639,8 @@ impl View {
                     action = Some(Event::Send(if tab { Providers } else { List }, self.base()));
                 }
             }
-            if button(ui, Icon::Refresh, "다시 읽기", false).clicked() || before != self.project
+            if button(ui, Icon::Refresh, tr("Refresh", "다시 읽기"), false).clicked()
+                || before != self.project
             {
                 self.edit = None;
                 self.sessions = Value::Null;
@@ -599,7 +699,7 @@ impl App {
         let view = &mut self.settings.registry;
         view.busy = Some(op);
         view.error.clear();
-        view.message.clear();
+        view.message = None;
         view.confirm.clear();
         self.load(Job::Registry(op), op.method(), request);
     }
@@ -632,17 +732,19 @@ impl App {
                     "agentId",
                 )
                 .into();
-                view.message = "설치했습니다. 계정을 연결한 뒤 저장된 대화를 불러오세요.".into();
+                view.message = Some((
+                    "Installation complete. Connect your account, then import your native sessions.",
+                    "설치했습니다. 계정을 연결한 뒤 저장된 대화를 불러오세요.",
+                ));
                 self.config["settings"] = data;
                 self.load(Job::Config, "server.getConfig", json!({}));
             }
             Prepare | Uninstall => {
-                view.message = if op == Uninstall {
-                    "관리 버전을 삭제했습니다."
+                view.message = Some(if op == Uninstall {
+                    ("Managed version removed.", "관리 버전을 삭제했습니다.")
                 } else {
-                    "설치했습니다."
-                }
-                .into();
+                    ("Installation complete.", "설치했습니다.")
+                });
                 self.load(Job::Config, "server.getConfig", json!({}));
             }
             List => view.sessions = data,
@@ -670,9 +772,9 @@ impl App {
         let catalog = view.instance.is_empty() || view.selected.is_object();
         let back = ui
             .horizontal_wrapped(|ui| {
-                let back = button(ui, Icon::Back, "제공자", false).clicked();
+                let back = button(ui, Icon::Back, tr("Providers", "제공자"), false).clicked();
                 ui.strong(if catalog {
-                    "ACP 레지스트리"
+                    tr("ACP Registry", "ACP 레지스트리")
                 } else {
                     &view.name
                 });
@@ -686,10 +788,10 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(match op {
-                    Prepare => "에이전트를 설치하는 중",
-                    Register => "제공자를 등록하는 중",
-                    Import => "대화를 가져오는 중",
-                    _ => "응답을 기다리는 중",
+                    Prepare => tr("Installing agent…", "에이전트를 설치하는 중"),
+                    Register => tr("Adding provider…", "제공자를 등록하는 중"),
+                    Import => tr("Importing session…", "대화를 가져오는 중"),
+                    _ => tr("Waiting for a response…", "응답을 기다리는 중"),
                 });
             });
             if back {
@@ -704,8 +806,8 @@ impl App {
         if !view.error.is_empty() {
             ui.colored_label(error_color(), &view.error);
         }
-        if !view.message.is_empty() {
-            ui.colored_label(success(), &view.message);
+        if let Some((english, korean)) = view.message {
+            ui.colored_label(success(), tr(english, korean));
         }
         let event = if catalog {
             view.search(ui, &self.config)
