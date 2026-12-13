@@ -14,8 +14,116 @@ pub struct Accounts {
     report: Option<String>,
     send: bool,
     result: Option<Notice>,
-    modes: Value,
+    modes: Option<ModeRead>,
 }
+
+// The server returns only { limits: [...] }; neither an absent reply nor
+// another visit's empty list proves that the current folder is unrestricted.
+#[derive(PartialEq)]
+struct ModeOwner {
+    environment: String,
+    generation: u64,
+    project: String,
+    root: String,
+    thread: String,
+    cwd: String,
+    instance: String,
+    clock: (i64, u64),
+}
+
+struct ModeRead {
+    owner: ModeOwner,
+    serial: u64,
+    reply: Option<Value>,
+}
+
+fn mode_driver<'a>(config: &'a Value, id: &str) -> Option<&'a str> {
+    let mut matches = rows(config, "providers")
+        .iter()
+        .filter(|p| p["instanceId"] == id);
+    let row = matches.next()?;
+    let driver = row["driver"].as_str()?;
+    let settings = &config["settings"];
+    let entry = &settings["providerInstances"][id];
+    if id.trim().is_empty()
+        || driver.trim().is_empty()
+        || matches.next().is_some()
+        || entry
+            .get("driver")
+            .map_or((driver == "claudeAgent") != (id == "claudeAgent"), |d| {
+                d != driver
+            })
+    {
+        return None;
+    }
+    if driver == "claudeAgent" {
+        let base = &settings["providers"][driver];
+        if row["enabled"] != true
+            || !settings.is_object()
+            || [
+                settings.get("providerInstances"),
+                settings.get("providers"),
+                settings["providerInstances"].get(id),
+                settings["providers"].get(driver),
+                entry.get("config"),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_object())
+            || [entry, base]
+                .iter()
+                .any(|v| v.get("enabled").is_some_and(|e| e != true))
+            || Policy::from_config(config).driver_denied(driver)
+        {
+            return None;
+        }
+    }
+    Some(driver)
+}
+
+fn valid_mode_limits(data: &Value) -> bool {
+    let Some(rules) = data.get("limits").and_then(Value::as_array) else {
+        return false;
+    };
+    data.as_object().is_some_and(|fields| fields.len() == 1)
+        && rules.len() <= 2
+        && rules.iter().all(|rule| {
+            rule.as_object().is_some_and(|fields| fields.len() == 2)
+                && matches!(s(rule, "mode"), "auto" | "full-access")
+                && matches!(
+                    s(rule, "reason"),
+                    "managed-settings" | "project-settings" | "user-settings"
+                )
+        })
+        && (rules.len() != 2 || rules[0]["mode"] != rules[1]["mode"])
+}
+
+impl Accounts {
+    fn receive_limits(&mut self, serial: u64, owner: Option<&ModeOwner>, data: Value) {
+        let Some(read) = self.modes.as_mut() else {
+            return;
+        };
+        if read.serial != serial || read.reply.is_some() {
+            return;
+        }
+        if owner == Some(&read.owner) {
+            // Preserve identified denials for blocked() even on an unfamiliar
+            // response. Only a complete, known shape may enable a mode.
+            read.reply = Some(data);
+        } else {
+            self.modes = None;
+        }
+    }
+
+    fn limits_ready(&self, owner: Option<&ModeOwner>) -> bool {
+        self.modes.as_ref().is_some_and(|read| {
+            owner == Some(&read.owner) && read.reply.as_ref().is_some_and(valid_mode_limits)
+        })
+    }
+}
+
+#[cfg(test)]
+mod mode_limits_tests;
 
 // Render local copy in the current window language, even if it changed after
 // a reply arrived. Never use server warnings, errors or IDs as translation keys.
@@ -66,10 +174,10 @@ impl Accounts {
         self.report = None;
         self.send = false;
         self.result = None;
-        self.modes = Value::Null;
+        self.modes = None;
     }
     pub fn blocked(&self, mode: &str) -> Option<&'static str> {
-        let rule = rows(&self.modes, "limits")
+        let rule = rows(self.modes.as_ref()?.reply.as_ref()?, "limits")
             .iter()
             .find(|v| v["mode"] == mode)?;
         Some(match s(rule, "reason") {
@@ -419,23 +527,73 @@ impl App {
             json!({"fresh":true,"refreshModels":true,"reloadSecrets":true,"omitProviders":true}),
         );
     }
+    fn mode_owner(&self) -> Option<ModeOwner> {
+        let target = self.command_target()?;
+        let project = self.settings.ready_checkout(&target)?;
+        let clock = self.jobs.provider_clock();
+        if !self.jobs.provider_catalog_ready(clock)
+            || target.detail["thread"]["modelSelection"]["instanceId"] != self.provider
+            || mode_driver(&self.config, &self.provider) != Some("claudeAgent")
+        {
+            return None;
+        }
+        Some(ModeOwner {
+            environment: target.env.into(),
+            generation: target.generation,
+            project: target.project.into(),
+            root: s(project, "workspaceRoot").into(),
+            thread: target.thread.into(),
+            cwd: self.cwd(),
+            instance: self.provider.clone(),
+            clock,
+        })
+    }
+
+    pub(crate) fn permission_limits_ready(&self) -> bool {
+        match mode_driver(&self.config, &self.provider) {
+            Some("claudeAgent") => {
+                // The thread projection may arrive before the sidebar. A
+                // contradictory shell cannot authorize a mode change.
+                !self.jobs.busy(Job::ModeLimits)
+                    && self.command_target().is_some_and(|t| {
+                        t.row
+                            .get("modelSelection")
+                            .is_none_or(|m| m["instanceId"] == self.provider)
+                    })
+                    && self
+                        .settings
+                        .accounts
+                        .limits_ready(self.mode_owner().as_ref())
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
     pub(crate) fn check_modes(&mut self) {
-        self.settings.accounts.modes = Value::Null;
+        self.settings.accounts.modes = None;
         if rows(&self.config, "providers").iter().any(|p| {
             p["instanceId"] == self.provider && p["driver"] == "claudeAgent" && p["enabled"] == true
         }) {
+            let owner = self.mode_owner();
             self.load(
                 Job::ModeLimits,
                 "server.getProviderRuntimeModeLimits",
                 json!({"instanceId":self.provider,"cwd":self.cwd()}),
             );
+            let serial = self.jobs.last_issued();
+            self.settings.accounts.modes = owner.map(|owner| ModeRead {
+                owner,
+                serial,
+                reply: None,
+            });
         }
     }
 
     pub(crate) fn account_error(&mut self, job: Job, error: String) {
         let state = &mut self.settings.accounts;
         match job {
-            Job::ModeLimits => state.modes = Value::Null,
+            Job::ModeLimits => state.modes = None,
             Job::CodexFeedback => {
                 state.result = Some(Notice::Error(error));
                 state.send = false;
@@ -444,13 +602,16 @@ impl App {
         }
     }
 
-    pub(crate) fn receive_account(&mut self, job: Job, data: Value) {
+    pub(crate) fn receive_account(&mut self, job: Job, serial: u64, data: Value) {
+        if job == Job::ModeLimits {
+            let owner = self.mode_owner();
+            self.settings
+                .accounts
+                .receive_limits(serial, owner.as_ref(), data);
+            return;
+        }
         let state = &mut self.settings.accounts;
         match job {
-            Job::ModeLimits => {
-                state.modes = data;
-                return;
-            }
             Job::CodexFeedback => {
                 state.report = None;
                 state.result = Some(Notice::Sent(s(&data, "feedbackId").to_owned()));

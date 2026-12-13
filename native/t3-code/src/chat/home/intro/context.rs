@@ -113,6 +113,10 @@ fn glyph(p: &Painter, at: Pos2, mark: Mark, color: Color32) {
     }
 }
 
+pub(in crate::chat) fn permission_glyph(p: &Painter, at: Pos2, mode: &str, color: Color32) {
+    glyph(p, at, permission(mode), color);
+}
+
 fn label(ui: &Ui, text: &str, color: Color32) -> LayoutJob {
     let mut job =
         LayoutJob::simple_singleline(text.to_owned(), font(ui.painter(), 12., false), color);
@@ -255,13 +259,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, composer: Rect) {
         mode,
         &crate::locale::message!("Permissions: {mode}", "권한: {mode}"),
     );
-    if permissions.enabled() {
-        egui::Popup::menu(&permissions).show(|ui| {
-            ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                app.permission_control(ui);
-            });
-        });
-    }
+    app.permission_popup(&permissions, crate::commands::PermissionAnchor::Context);
     // Git status can arrive between mouse down and release. Keep the editor
     // fixed and provide access to the existing diff in its own clipped lane.
     if dirty {

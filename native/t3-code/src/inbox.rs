@@ -82,6 +82,10 @@ fn clock() -> i64 {
     Utc::now().timestamp_millis()
 }
 impl Inbox {
+    pub(crate) fn tag_dialog_open(&self) -> bool {
+        self.tags.is_some()
+    }
+
     fn changed_caption(&mut self, language: crate::locale::Language) -> Option<&'static str> {
         // inbox_tick runs before Settings::apply. Use this window's profile,
         // not the language of whichever window rendered the previous frame.

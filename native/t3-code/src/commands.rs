@@ -56,7 +56,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "Voice and read-aloud settings",
         "음성 입력과 읽어주기 설정",
     ),
-    ("composer.mode", "Toggle plan mode", "계획 모드 전환"),
+    ("composer.mode", "Open permissions", "권한 메뉴 열기"),
     (
         "composer.workspace",
         "Choose workspace and branch",
@@ -296,8 +296,54 @@ impl PaletteVisit {
     }
 }
 
+/// Only the permission trigger in the current composer owns this gesture.
+/// A new-thread trigger that is not visible never redirects to the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PermissionAnchor {
+    Context,
+    Queue,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct PermissionVisit {
+    route: PaletteVisit,
+    anchor: PermissionAnchor,
+    profile: egui::Id,
+}
+
+struct PermissionRequest {
+    visit: PermissionVisit,
+    pass: u64,
+    from_palette: bool,
+}
+
+impl PermissionRequest {
+    // A peek from the earlier Queue rail must not steal a Context request.
+    // A stale claim, on the other hand, is always terminal.
+    fn claim(
+        slot: &mut Option<Self>,
+        pass: u64,
+        current: Option<PermissionVisit>,
+        anchor: PermissionAnchor,
+    ) -> bool {
+        let Some(request) = slot.as_ref() else {
+            return false;
+        };
+        if request.pass != pass || Some(&request.visit) != current.as_ref() {
+            *slot = None;
+            return false;
+        }
+        if request.visit.anchor != anchor {
+            return false;
+        }
+        *slot = None;
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct Commands {
+    permission_request: Option<PermissionRequest>,
     pub palette: bool,
     pub(crate) picker: picker::Picker,
     pub(crate) paths: path_completion::Completion,
@@ -424,9 +470,234 @@ impl App {
         }
     }
 
+    // Opening a menu is not a runtime-mode choice. Its controls independently
+    // revalidate policy and folder restrictions before handling a user pick.
+    fn permission_visit(&self, ctx: &Context, from_palette: bool) -> Option<PermissionVisit> {
+        let palette = egui::Id::new("command-palette");
+        if self.outputs_sheet_layout(ctx)
+            || egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| {
+                m.top_modal_layer()
+                    .is_some_and(|l| !from_palette || l.id != palette)
+            })
+            || ctx.input(|i| {
+                !i.focused
+                    || i.events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::Ime(_) | egui::Event::WindowFocused(_)))
+            })
+        {
+            return None;
+        }
+        if ctx.wants_keyboard_input()
+            && let Some(id) = ctx.memory(|m| m.focused())
+            && id != composer_id(&self.thread)
+            && !(from_palette
+                && ctx
+                    .read_response(id)
+                    .is_some_and(|r| r.layer_id.id == palette))
+        {
+            return None;
+        }
+        self.permission_menu_scope()
+    }
+
+    // Pointer, shortcut and final selection must all start from a live,
+    // writable checkout. A known but no longer supported *current* mode is
+    // not a reason to hide an otherwise valid alternative.
+    pub(crate) fn permission_menu_ready(&self) -> bool {
+        self.permission_menu_scope().is_some()
+    }
+
+    pub(crate) fn permission_owner_id(&self) -> Option<egui::Id> {
+        self.permission_menu_scope().map(egui::Id::new)
+    }
+
+    fn permission_menu_scope(&self) -> Option<PermissionVisit> {
+        if self.commands.ime_owner.is_some()
+            || self.permission_pending()
+            || self.guest.dialog_open()
+            || self.inbox.tag_dialog_open()
+            || self.tools.review.dialog_open()
+            || self.jobs.busy(Job::ApplyPermission)
+            || !self.permission_limits_ready()
+            || self.settings.visible
+            || self.commands.palette
+            || self.commands.picker.open()
+            || self.commands.find
+            || self.rename.is_some()
+            || self.stash_open
+            || self.moving.is_some()
+            || self.rewind.is_some()
+            || self.forge.open()
+            || self.tools.panel == Panel::Device
+            || (self.tools.panel != Panel::None && self.commands.maximized)
+            || (self.tools.panel == Panel::Terminal && self.tools.terminals.focused)
+            || (self.tools.panel == Panel::Browser && self.tools.browser.focused)
+            || self.sending.is_some()
+            || self.voice.busy()
+            || [
+                Job::Setup,
+                Job::Attachment,
+                Job::Create,
+                Job::Mutate,
+                Job::Send,
+                Job::Access,
+                Job::GrantFolder,
+                Job::Guest,
+                Job::Rewind,
+                Job::ModeLimits,
+            ]
+            .into_iter()
+            .any(|job| self.jobs.busy(job))
+        {
+            return None;
+        }
+        let t = self.command_target()?;
+        let p = self.settings.ready_checkout(&t)?;
+        let thread = &t.detail["thread"];
+        let route = self.palette_visit();
+        let selection = &thread["modelSelection"];
+        if !self.jobs.provider_catalog_ready(route.clock)
+            || crate::chat::prompt_pending(t.row, t.detail)
+            || [t.row, thread].iter().any(|row| {
+                !row["guestShare"].is_null()
+                    || matches!(
+                        s(&row["handoff"], "state"),
+                        "pending" | "moving" | "departing" | "departed"
+                    )
+                    || row
+                        .get("providerInstanceId")
+                        .is_some_and(|v| v != &self.provider)
+                    || row.get("runtimeMode").is_some_and(|v| v != &self.runtime)
+                    || row.get("modelSelection").is_some_and(|v| {
+                        v["instanceId"] != self.provider || v["model"] != self.model
+                    })
+            })
+            || selection["instanceId"] != self.provider
+            || selection["model"] != self.model
+            || self.model.trim().is_empty()
+            || thread["runtimeMode"] != self.runtime
+            || crate::chat::known_mode_label(&self.runtime).is_none()
+        {
+            return None;
+        }
+        let config = &self.config;
+        let mut entries = rows(config, "providers")
+            .iter()
+            .filter(|row| row["instanceId"] == self.provider);
+        let entry = entries.next()?;
+        let policy = crate::settings::Policy::from_config(config);
+        let modes = rows(entry, "supportedRuntimeModes");
+        if entries.next().is_some()
+            || !picker::eligible(config, entry, t.project)
+            || !modes.iter().filter_map(Value::as_str).any(|mode| {
+                crate::chat::known_mode_label(mode).is_some()
+                    && !policy.mode_denied(mode)
+                    && self.settings.accounts.blocked(mode).is_none()
+            })
+        {
+            return None;
+        }
+        let restricted = [
+            "approval-required",
+            "auto-accept-edits",
+            "auto",
+            "full-access",
+        ]
+        .map(|mode| self.settings.accounts.blocked(mode).is_some());
+        let settings = &config["settings"];
+        let driver = s(entry, "driver");
+        Some(PermissionVisit {
+            route,
+            anchor: if self.fresh_composer {
+                PermissionAnchor::Context
+            } else {
+                PermissionAnchor::Queue
+            },
+            profile: egui::Id::new((
+                &p["workspaceRoot"],
+                &thread["worktreePath"],
+                selection,
+                &self.runtime,
+                driver,
+                restricted,
+                &entry["auth"],
+                &entry["supportedRuntimeModes"],
+                &config["managedPolicy"],
+                &settings["providers"][driver],
+                &settings["providerInstances"][self.provider.as_str()],
+                &settings["projectSettingsOverrides"][t.project]["providerInstances"]
+                    [self.provider.as_str()],
+            )),
+        })
+    }
+
+    fn request_permission_menu(&mut self, ctx: &Context, from_palette: bool) {
+        self.commands.permission_request = None;
+        let Some(visit) = self.permission_visit(ctx, from_palette) else {
+            return;
+        };
+        // Shortcuts run before the composer. A palette pick is made after the
+        // composer, so only that path gets the immediately following pass.
+        let Some(pass) = ctx
+            .cumulative_pass_nr()
+            .checked_add(u64::from(from_palette))
+        else {
+            return;
+        };
+        self.commands.permission_request = Some(PermissionRequest {
+            visit,
+            pass,
+            from_palette,
+        });
+        if from_palette {
+            ctx.request_repaint();
+        }
+    }
+
+    pub(crate) fn take_permission_menu_request(
+        &mut self,
+        ctx: &Context,
+        anchor: PermissionAnchor,
+    ) -> bool {
+        let Some(request) = self.commands.permission_request.as_ref() else {
+            return false;
+        };
+        let current = self.permission_visit(ctx, request.from_palette);
+        PermissionRequest::claim(
+            &mut self.commands.permission_request,
+            ctx.cumulative_pass_nr(),
+            current,
+            anchor,
+        )
+    }
+
     pub fn shortcuts(&mut self, ctx: &Context) {
+        // An unused palette intent expires on any intervening input, including
+        // an IME Commit, Escape or a click intended for the old popup.
+        if let Some(request) = &self.commands.permission_request
+            && (request.pass != ctx.cumulative_pass_nr()
+                || ctx.input(|i| {
+                    i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            egui::Event::Key { pressed: true, .. }
+                                | egui::Event::PointerButton { .. }
+                                | egui::Event::Ime(_)
+                                | egui::Event::Text(_)
+                                | egui::Event::Paste(_)
+                                | egui::Event::Cut
+                                | egui::Event::WindowFocused(_)
+                        )
+                    })
+                }))
+        {
+            self.commands.permission_request = None;
+        }
         let ime = self.commands.begin_keyboard_frame(ctx, &self.thread);
         let settings = !ime && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma));
+        let permission_closed = self.displace_permission_menu(ctx, settings);
         let displaced = self
             .commands
             .picker
@@ -435,7 +706,7 @@ impl App {
             self.open_settings(0);
             return;
         }
-        if ime || displaced || self.settings.visible || self.rename.is_some() {
+        if ime || displaced || permission_closed || self.settings.visible || self.rename.is_some() {
             return;
         }
         if self.commands.palette || self.commands.picker.open() {
@@ -485,6 +756,7 @@ impl App {
                 .prefs
                 .send_shortcut
                 .requires_modifier(&self.draft.text);
+        let single_key = events.len() == 1;
         for (key, mods, repeat) in events {
             let id = key_id(key);
             let command = rows(&self.config, "keybindings")
@@ -495,6 +767,24 @@ impl App {
                         && self.shortcut_when(&b["whenAst"], editable)
                 })
                 .map(|b| s(b, "command").to_owned());
+            if command.as_deref() == Some("composer.mode")
+                && (repeat
+                    || !single_key
+                    || ctx.input(|i| {
+                        i.events.iter().any(|e| {
+                            matches!(
+                                e,
+                                egui::Event::PointerButton { .. }
+                                    | egui::Event::Text(_)
+                                    | egui::Event::Paste(_)
+                                    | egui::Event::Cut
+                            )
+                        })
+                    }))
+            {
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                continue;
+            }
             if command.as_deref() == Some("composer.stash")
                 && (!self.commands.composer_focus || repeat)
             {
@@ -639,10 +929,7 @@ impl App {
             "git.actions"=>self.open_commit(),
             "composer.branch"|"composer.workspace"|"git.branches"|"composer.previousWorktree"=>self.show_branches(),
             "modelPicker.toggle"|"composer.host"=>self.open_models(),
-            "composer.mode"=>{
-                self.plan= !self.plan;
-                self.command(Job::Mutate,json!({"type":"thread.interaction-mode.set","interactionMode":if self.plan{"plan"}else{"default"}}));
-            }
+            "composer.mode"=>self.request_permission_menu(ctx, false),
             "composer.stash"=>self.stash(),
             "composer.sendAndNewThread"|"composer.sendAndNextThread"|"composer.sendBackground"|"composer.sendAlternate"=>{
                 if !self.commands.composer_focus || !self.can_send_draft(){return false;}
@@ -666,6 +953,9 @@ impl App {
     }
 
     pub fn command_windows(&mut self, ctx: &Context) {
+        // Both real composer anchors have now had their chance. Never reopen
+        // an omitted or hidden menu when the conversation becomes visible.
+        self.commands.permission_request = None;
         if self.commands.picker.open() {
             self.model_window(ctx);
         }
@@ -677,6 +967,9 @@ impl App {
                 && self.palette_visit() == visit
             {
                 match target {
+                    PaletteTarget::Command("composer.mode") => {
+                        self.request_permission_menu(ctx, true)
+                    }
                     PaletteTarget::Command(cmd) => {
                         self.perform(ctx, cmd);
                     }
@@ -1191,6 +1484,95 @@ mod palette_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_visible_permission_anchor_can_consume_the_current_pass() {
+        use PermissionAnchor::{Context, Queue};
+        let visit = |anchor| PermissionVisit {
+            route: PaletteVisit {
+                environment: "e".into(),
+                project: "p".into(),
+                thread: "a".into(),
+                generation: 7,
+                clock: (2, 3),
+                archived: false,
+            },
+            anchor,
+            profile: egui::Id::new("demo"),
+        };
+        for (owner, other) in [(Context, Queue), (Queue, Context)] {
+            let mut pending = Some(PermissionRequest {
+                visit: visit(owner),
+                pass: 11,
+                from_palette: false,
+            });
+            assert!(!PermissionRequest::claim(
+                &mut pending,
+                11,
+                Some(visit(owner)),
+                other
+            ));
+            assert!(PermissionRequest::claim(
+                &mut pending,
+                11,
+                Some(visit(owner)),
+                owner
+            ));
+            assert!(!PermissionRequest::claim(
+                &mut pending,
+                11,
+                Some(visit(owner)),
+                owner
+            ));
+        }
+        let owner = Queue;
+        for (pass, current) in [
+            (12, Some(visit(owner))),
+            (11, None),
+            (11, Some(visit(Context))),
+            (
+                11,
+                Some(PermissionVisit {
+                    profile: egui::Id::new("changed"),
+                    ..visit(owner)
+                }),
+            ),
+            (
+                11,
+                Some(PermissionVisit {
+                    route: PaletteVisit {
+                        generation: 9,
+                        ..visit(owner).route
+                    },
+                    ..visit(owner)
+                }),
+            ),
+            (
+                11,
+                Some(PermissionVisit {
+                    route: PaletteVisit {
+                        clock: (2, 4),
+                        ..visit(owner).route
+                    },
+                    ..visit(owner)
+                }),
+            ),
+        ] {
+            let mut pending = Some(PermissionRequest {
+                visit: visit(owner),
+                pass: 11,
+                from_palette: true,
+            });
+            assert!(!PermissionRequest::claim(
+                &mut pending,
+                pass,
+                current,
+                owner
+            ));
+            assert!(pending.is_none());
+        }
+    }
+
     #[test]
     fn palette_language_changes_labels_not_order_ids_or_search_hits() {
         use crate::locale::{Language, activate};

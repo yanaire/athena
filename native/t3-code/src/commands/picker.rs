@@ -96,7 +96,7 @@ fn valid_instance_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 
-fn eligible(config: &Value, provider: &Value, project: &str) -> bool {
+pub(super) fn eligible(config: &Value, provider: &Value, project: &str) -> bool {
     let id = s(provider, "instanceId");
     let driver = s(provider, "driver");
     let settings = &config["settings"];

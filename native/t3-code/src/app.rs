@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 #[cfg(test)]
 mod create_navigation_tests;
+mod permission_sync;
 mod rename;
 mod window_drafts;
 
@@ -133,6 +134,7 @@ pub struct App {
     pub results: Value,
     pub last_git: Instant,
     pub pending_sync: bool,
+    permission_write: Option<permission_sync::PermissionWrite>,
     pub logo: egui::TextureHandle,
     pub reply: crate::chat::Answers,
     pub related: crate::chat::Related,
@@ -212,6 +214,7 @@ impl App {
             results: Value::Null,
             last_git: Instant::now(),
             pending_sync: false,
+            permission_write: None,
             logo,
             reply: Default::default(),
             related: Default::default(),
@@ -478,6 +481,10 @@ impl App {
 
     fn receive(&mut self, reply: Reply) {
         let job = reply.job;
+        if job == Job::ApplyPermission {
+            self.permission_reply(reply);
+            return;
+        }
         if let Job::Forge(task) = job {
             self.receive_forge(task, reply.generation, reply.result);
             return;
@@ -676,6 +683,7 @@ impl App {
                 }
             }
             Job::Thread => {
+                self.mode_observed(reply.serial, &data["thread"]);
                 let first = self.detail.is_null();
                 if first
                     || self.detail["thread"]["modelSelection"] != data["thread"]["modelSelection"]
@@ -800,7 +808,7 @@ impl App {
             | Job::UsageSettings
             | Job::UseReset
             | Job::CodexFeedback
-            | Job::ModeLimits => self.receive_account(job, data),
+            | Job::ModeLimits => self.receive_account(job, reply.serial, data),
             Job::Usage
             | Job::Telemetry
             | Job::ProcessInfo

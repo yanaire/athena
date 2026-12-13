@@ -158,7 +158,7 @@ pub(in crate::chat) fn hero(ui: &mut Ui, project: &Value) {
     }
 }
 
-mod context;
+pub(in crate::chat) mod context;
 pub(in crate::chat) fn controls(app: &mut App, ui: &mut Ui, composer: Rect) {
     context::draw(app, ui, composer);
 }

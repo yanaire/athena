@@ -53,6 +53,7 @@ pub enum Job {
     UseReset,
     CodexFeedback,
     ModeLimits,
+    ApplyPermission,
     Usage,
     Telemetry,
     ProcessInfo,

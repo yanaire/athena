@@ -12,6 +12,12 @@ pub struct Guest {
     error: String,
     copied: bool,
 }
+impl Guest {
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.open
+    }
+}
+
 impl Drop for Guest {
     fn drop(&mut self) {
         self.invite.zeroize();

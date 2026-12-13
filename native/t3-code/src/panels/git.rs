@@ -1128,6 +1128,9 @@ impl Review {
     }
 }
 impl Review {
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.branch_picker || self.commit_window || self.pending.is_some()
+    }
     pub fn default_worktree(&mut self) {
         self.worktree = true;
         self.base = "HEAD".to_owned();

@@ -63,9 +63,10 @@ impl App {
             _ if running => crate::locale::tr("Queue", "대기"),
             _ => "⋯",
         };
-        ui.menu_button(RichText::new(label).color(muted()), |ui| {
+        let trigger = ui.menu_button(RichText::new(label).color(muted()), |ui| {
+            self.permission_section(ui);
+            ui.separator();
             ui.horizontal_wrapped(|ui| {
-                self.permission_control(ui);
                 self.model_options(ui);
                 if ui
                     .toggle_value(&mut self.plan, crate::locale::tr("Plan", "계획"))
@@ -195,12 +196,12 @@ impl App {
                 }
                 ui.close();
             }
-        })
-        .response
-        .on_hover_text(crate::locale::tr(
+        });
+        let trigger = trigger.response.on_hover_text(crate::locale::tr(
             "Permissions, reasoning, plan, tools and delivery",
             "권한 · 추론 수준 · 계획 · 도구 · 전송 방식",
         ));
+        self.permission_popup(&trigger, crate::commands::PermissionAnchor::Queue);
     }
 
     pub(super) fn queue_list(&mut self, ui: &mut Ui) {

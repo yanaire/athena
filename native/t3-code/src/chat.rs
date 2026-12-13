@@ -17,6 +17,7 @@ mod pages;
 pub(crate) use pages::Pages;
 mod feedback;
 mod guest;
+mod permissions;
 mod private;
 mod rewind;
 pub use guest::Guest;
@@ -491,6 +492,7 @@ impl App {
             && !self.jobs.busy(Job::Attachment)
             && !self.voice.busy()
             && !self.awaiting_composer_reply()
+            && !self.permission_pending()
     }
 
     fn composer_completion(&mut self, ui: &mut Ui, input_id: egui::Id, running: bool) {
@@ -593,6 +595,7 @@ impl App {
                 }
                 return;
             }
+            self.render_permission_sync(ui);
             self.voice_controls(ui);
             if running {
                 self.queue_list(ui);
@@ -681,50 +684,8 @@ impl App {
         }
     }
 
-    fn permission_control(&mut self, ui: &mut Ui) {
-        let old = self.runtime.clone();
-        egui::ComboBox::from_id_salt("runtime")
-            .width(95.)
-            .selected_text(mode_label(&old))
-            .show_ui(ui, |ui| {
-                let entry = rows(&self.config, "providers")
-                    .iter()
-                    .find(|p| p["instanceId"] == self.provider);
-                let policy = crate::settings::Policy::from_config(&self.config);
-                if let Some(reason) = policy.ceiling() {
-                    caption(ui, &reason);
-                }
-                for mode in [
-                    "approval-required",
-                    "auto-accept-edits",
-                    "auto",
-                    "full-access",
-                ] {
-                    if entry.is_some_and(|p| {
-                        !rows(p, "supportedRuntimeModes").iter().any(|v| v == mode)
-                    }) {
-                        continue;
-                    }
-                    if policy.mode_denied(mode) {
-                        ui.add_enabled(false, egui::Button::new(mode_label(mode)));
-                    } else if let Some(reason) = self.settings.accounts.blocked(mode) {
-                        ui.add_enabled(false, egui::Button::new(mode_label(mode)))
-                            .on_disabled_hover_text(reason);
-                    } else {
-                        ui.selectable_value(&mut self.runtime, mode.into(), mode_label(mode));
-                    }
-                }
-            });
-        if self.runtime != old {
-            self.command(
-                Job::Mutate,
-                json!({"type":"thread.runtime-mode.set","runtimeMode":self.runtime}),
-            );
-        }
-    }
-
     pub fn send_message(&mut self, running: bool) {
-        if self.awaiting_composer_reply() {
+        if self.awaiting_composer_reply() || self.permission_pending() {
             return;
         }
         if matches!(
