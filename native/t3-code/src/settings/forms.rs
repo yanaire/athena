@@ -1,6 +1,8 @@
 //! Small controls shared by task, workflow and project editors.
 use super::*;
 
+pub(crate) mod keybindings;
+
 pub(crate) fn text(
     ui: &mut Ui,
     value: &mut Value,

@@ -783,13 +783,19 @@ impl App {
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let mut enabled = task["enabled"] == true;
+                let can_toggle = ready && (!denied || enabled);
                 if ui
-                    .add_enabled(
-                        !denied || enabled,
-                        egui::Checkbox::new(&mut enabled, tr("Enabled", "활성화")),
-                    )
-                    .changed()
+                    .push_id((epoch, project_id, "toggle", can_toggle, enabled), |ui| {
+                        ui.add_enabled(
+                            can_toggle,
+                            egui::Checkbox::new(&mut enabled, tr("Enabled", "활성화")),
+                        )
+                        .changed()
+                    })
+                    .inner
+                    && self.task_actions_ready()
                 {
+                    self.invalidate_task_actions();
                     self.load(
                         Job::TaskAction,
                         "scheduledTasks.setEnabled",

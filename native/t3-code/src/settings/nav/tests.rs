@@ -195,7 +195,7 @@ fn switching_into_a_wide_form_and_back_preserves_the_real_page_selection() {
         (8, 954_f32),
         (7, 820.),
         (2, 820.),
-        (3, 820.),
+        (3, 640.),
         (11, 820.),
         (12, 820.),
     ] {
@@ -208,7 +208,11 @@ fn switching_into_a_wide_form_and_back_preserves_the_real_page_selection() {
         assert_eq!(d.requests, vec![tab]);
         let (id, form) = d.page.unwrap();
         assert!(form.width() >= min.min(942.));
-        assert!(text(&out, label(tab)).bottom() < form.top());
+        if tab == 3 {
+            assert!(text(&out, label(tab)).right() < form.left());
+        } else {
+            assert!(text(&out, label(tab)).bottom() < form.top());
+        }
         d.view = vec2(1440., 900.);
         d.draw(vec![]);
         let out = d.draw(vec![]);

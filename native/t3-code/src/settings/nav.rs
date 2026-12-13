@@ -43,7 +43,7 @@ fn desktop_size(view: Vec2, tab: usize) -> Option<Vec2> {
     let inner = (view - Vec2::splat(2. * inset)).min(vec2(1280., 960.)) - Vec2::splat(2.);
     // Never squeeze the existing wide editors/grids just to show the rail.
     let min_page = match tab {
-        0 | 4 => 640.,
+        0 | 3 | 4 => 640.,
         8 => 954.,
         _ => 820.,
     };

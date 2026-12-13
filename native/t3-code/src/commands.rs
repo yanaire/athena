@@ -1046,93 +1046,42 @@ impl App {
     }
 
     pub fn shortcut_settings(&mut self, ui: &mut Ui) {
-        crate::settings::heading(ui, tr("Custom shortcuts", "사용자 단축키"));
-        for issue in rows(&self.config, "issues") {
-            ui.colored_label(error_color(), s(issue, "message"));
-        }
-        for binding in rows(&self.settings.custom, "bindings").to_vec() {
-            ui.horizontal_wrapped(|ui| {
-                ui.monospace(s(&binding, "key"));
-                ui.label(s(&binding, "command"));
-                caption(ui, s(&binding, "when"));
-                if ui.small_button(tr("Remove", "삭제")).clicked() {
-                    self.request_binding("server.removeKeybinding", binding.clone());
-                }
-            });
-        }
-        ui.horizontal_wrapped(|ui| {
-            let st = &mut self.settings;
-            egui::ComboBox::from_id_salt("command-choice")
-                .selected_text(if st.command.is_empty() {
-                    tr("Choose command", "명령 선택")
-                } else {
-                    &st.command
-                })
-                .show_ui(ui, |ui| {
-                    for &(cmd, en, ko) in COMMANDS {
-                        ui.selectable_value(&mut st.command, cmd.to_string(), tr(en, ko));
-                    }
-                });
-            ui.add(
-                egui::TextEdit::singleline(&mut st.key)
-                    .desired_width(130.)
-                    .hint_text("mod+shift+k"),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut st.condition)
-                    .desired_width(154.)
-                    .hint_text(tr("Condition (optional)", "조건 (선택 사항)")),
-            );
-            if ui
-                .add_enabled(
-                    !st.command.is_empty() && !st.key.trim().is_empty(),
-                    egui::Button::new(tr("Save", "저장")),
-                )
-                .clicked()
-            {
-                let mut input = json!({"key":st.key,"command":st.command});
-                if !st.condition.trim().is_empty() {
-                    input["when"] = json!(st.condition.trim());
-                }
-                self.request_binding("server.upsertKeybinding", input);
-            }
-        });
-        caption(
+        use crate::settings::forms::keybindings::{Scope, show};
+        let root = s(&self.config, "keybindingsConfigPath");
+        let environment = s(&self.config["environment"], "environmentId");
+        let ready = !root.is_empty()
+            && !environment.is_empty()
+            && ![Job::Bindings, Job::CustomKeys, Job::Config]
+                .into_iter()
+                .any(|job| self.jobs.busy(job));
+        // A button press must still belong to this visit and this list on release.
+        // Keep the editors independent so a refresh never discards typed text.
+        let target = ui.id().with((
+            self.generation,
+            self.jobs.provider_clock(),
+            &self.project,
+            &self.thread,
+            self.archived,
+            environment,
+            root,
+            &self.config["keybindings"],
+            &self.settings.custom["bindings"],
+        ));
+        let scope = Scope {
+            target,
+            ready,
+            composing: self.commands.ime_owner.is_some(),
+        };
+        if let Some((method, input)) = show(
             ui,
-            tr(
-                "Use mod for ⌘ on macOS and Ctrl elsewhere.",
-                "mod 키는 macOS에서 ⌘, 그 외 운영체제에서는 Ctrl입니다.",
-            ),
-        );
-        ui.separator();
-        crate::settings::heading(ui, tr("Current shortcuts", "현재 단축키"));
-        ui.add(
-            egui::TextEdit::singleline(&mut self.settings.query)
-                .hint_text(tr("Search actions or keys", "동작 또는 키 검색"))
-                .desired_width(f32::INFINITY),
-        );
-        let query = self.settings.query.trim().to_lowercase();
-        let mut entries = Vec::new();
-        for row in rows(&self.config, "keybindings").iter().rev() {
-            let command = s(row, "command");
-            let keys = label(row);
-            if let Some(title) = binding_title(command, &keys, &query) {
-                entries.push((title, command, keys));
-            }
+            &mut self.settings,
+            &self.config,
+            scope,
+            COMMANDS,
+            binding_title,
+        ) {
+            self.request_binding(method, input);
         }
-        egui::Grid::new("shortcuts-grid")
-            .striped(true)
-            .min_col_width(170.)
-            .show(ui, |ui| {
-                for (title, command, keys) in entries {
-                    ui.label(title).on_hover_text(command);
-                    ui.label(RichText::new(keys).monospace().color(accent()));
-                    if ui.small_button(tr("Assign", "지정")).clicked() {
-                        self.settings.command = command.into();
-                    }
-                    ui.end_row();
-                }
-            });
     }
 }
 
