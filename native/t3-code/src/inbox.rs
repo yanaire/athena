@@ -448,6 +448,9 @@ impl App {
                 ui.close();
             }
         }
+        if action.is_none() {
+            self.thread_project_menu(ui, t);
+        }
         if context {
             ui.separator();
             if ui.button("대화 ID 복사").clicked() {

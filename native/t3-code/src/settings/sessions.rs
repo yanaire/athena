@@ -9,6 +9,18 @@ pub(super) struct Sessions {
     report: Value,
 }
 
+impl Sessions {
+    pub(super) fn has_pending_selection(&self) -> bool {
+        !self.selected.is_null()
+    }
+
+    pub(super) fn hide_idle_view(&mut self) {
+        if !self.has_pending_selection() {
+            self.visible = false;
+        }
+    }
+}
+
 impl App {
     pub fn receive_sessions(&mut self, job: Job, value: Value) {
         let view = &mut self.settings.sessions;
@@ -183,5 +195,27 @@ impl App {
             ui.label("일치하는 세션이 없습니다.");
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod project_entry_tests {
+    use super::*;
+
+    #[test]
+    fn pending_import_is_not_closed_and_idle_view_keeps_its_data() {
+        let mut sessions = Sessions {
+            visible: true,
+            selected: json!({"path":"/sample"}),
+            query: "sample".into(),
+            ..Default::default()
+        };
+        sessions.hide_idle_view();
+        assert!(sessions.visible && sessions.has_pending_selection());
+        assert_eq!(sessions.selected["path"], "/sample");
+        sessions.selected = Value::Null;
+        sessions.hide_idle_view();
+        assert!(!sessions.visible);
+        assert_eq!(sessions.query, "sample");
     }
 }

@@ -57,6 +57,7 @@ pub(crate) mod registry;
 mod sessions;
 mod setup;
 mod tasks;
+mod thread_project;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 #[serde(default)]
@@ -274,13 +275,17 @@ impl App {
         self.settings.workspace = self.project_row().clone();
         self.settings.query.clear();
         self.load(Job::CustomKeys, "desktop.customShortcuts", json!({}));
+        self.load_project_layout();
+        self.scan_workspace();
+        self.load(Job::Config, "server.getConfig", json!({}));
+    }
+
+    fn load_project_layout(&mut self) {
         self.load(
             Job::Layout,
             "workspace.layoutCommands",
             json!({"projectId":self.project}),
         );
-        self.scan_workspace();
-        self.load(Job::Config, "server.getConfig", json!({}));
     }
 
     pub fn settings_window(&mut self, ctx: &Context) {
