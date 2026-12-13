@@ -334,7 +334,10 @@ impl Picker {
                     // in this field instead of taking it back after a blur.
                     .return_key(None)
                     .desired_width(f32::INFINITY)
-                    .hint_text("제공자 · 모델 검색"),
+                    .hint_text(crate::locale::tr(
+                        "Search providers and models",
+                        "제공자 · 모델 검색",
+                    )),
             );
             if !search.focused {
                 field.request_focus();
@@ -361,7 +364,10 @@ impl Picker {
                 cursor = index;
             }
             if entries.is_empty() {
-                caption(ui, "일치하는 항목이 없습니다.");
+                caption(
+                    ui,
+                    crate::locale::tr("No matches found.", "일치하는 항목이 없습니다."),
+                );
                 return;
             }
             if !composing

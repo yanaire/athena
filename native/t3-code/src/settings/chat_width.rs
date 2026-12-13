@@ -45,16 +45,22 @@ impl ChatWidth {
 
     pub(super) fn controls(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.label("대화 폭");
+            ui.label(crate::locale::tr("Chat width", "대화 폭"));
             for (choice, label) in [
-                (Self::Comfortable, "기본"),
-                (Self::Wide, "넓게"),
-                (Self::Full, "전체 폭"),
+                (Self::Comfortable, crate::locale::tr("Default", "기본")),
+                (Self::Wide, crate::locale::tr("Wide", "넓게")),
+                (Self::Full, crate::locale::tr("Full width", "전체 폭")),
             ] {
                 ui.selectable_value(self, choice, label);
             }
         });
-        super::caption(ui, "넓은 창에서 메시지와 입력창의 최대 너비를 정합니다.");
+        super::caption(
+            ui,
+            crate::locale::tr(
+                "Set the maximum message and composer width in wide windows.",
+                "넓은 창에서 메시지와 입력창의 최대 너비를 정합니다.",
+            ),
+        );
     }
 }
 

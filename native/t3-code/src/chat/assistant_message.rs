@@ -24,10 +24,10 @@ fn body<'a>(item: &'a Value, items: &[Value]) -> &'a str {
     }) {
         return "";
     }
-    "(빈 응답)"
+    crate::locale::tr("(Empty response)", "(빈 응답)")
 }
 
-fn engaged(ui: &Ui, area: egui::Rect) -> bool {
+pub(super) fn engaged(ui: &Ui, area: egui::Rect) -> bool {
     if ui.rect_contains_pointer(area) || ui.input(|i| i.has_touch_screen()) {
         return true;
     }
@@ -72,31 +72,41 @@ pub(super) fn show(
                     ui.set_opacity(0.);
                 }
                 if interrupted {
-                    chip(ui, "중단됨", muted());
+                    chip(ui, crate::locale::tr("Interrupted", "중단됨"), muted());
                 }
                 if streaming {
                     ui.spinner();
                 }
-                if ui.small_button("복사").clicked() && visible {
+                if ui.small_button(crate::locale::tr("Copy", "복사")).clicked() && visible {
                     ui.ctx().copy_text(original.into());
                 }
                 if let Some(on) = reading.filter(|_| !streaming) {
                     actions.listen = button(ui, if on { Icon::Stop } else { Icon::Listen }, "", on)
                         .on_hover_text(if on {
-                            "읽기 중지"
+                            crate::locale::tr("Stop reading", "읽기 중지")
                         } else {
-                            "소리 내어 읽기"
+                            crate::locale::tr("Read aloud", "소리 내어 읽기")
                         })
                         .clicked()
                         && visible;
                 }
                 if finished {
                     let menu = ui.menu_button("⋯", |ui| {
-                        if ui.button("여기서 대화 분기").clicked() {
+                        if ui
+                            .button(crate::locale::tr("Fork from here", "여기서 대화 분기"))
+                            .clicked()
+                        {
                             actions.fork = true;
                             ui.close();
                         }
-                        if side_allowed && ui.button("사이드 채팅에서 질문").clicked() {
+                        if side_allowed
+                            && ui
+                                .button(crate::locale::tr(
+                                    "Ask in side chat",
+                                    "사이드 채팅에서 질문",
+                                ))
+                                .clicked()
+                        {
                             actions.side = true;
                             ui.close();
                         }

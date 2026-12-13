@@ -1,7 +1,7 @@
 //! Keep display times independent of the sidebar's ordering and read receipts.
 //! v0.1.15: client-runtime/state/{models,threadSort}.ts. Shell snapshots are
 //! flat; search results can also carry a nested latestRun.
-use super::{awareness::time, s};
+use super::{awareness::time, s, tr};
 use serde_json::Value;
 
 fn completed(t: &Value) -> Option<i64> {
@@ -43,10 +43,10 @@ fn relative(at: i64, now: i64) -> String {
     let minute = now.saturating_sub(now.rem_euclid(60_000));
     let age = minute.saturating_sub(at).max(0) / 60_000;
     match age {
-        0 => "지금".to_owned(),
-        1..60 => format!("{age}분"),
-        60..1440 => format!("{}시간", age / 60),
-        _ => format!("{}일", age / 1440),
+        0 => tr("now", "지금").to_owned(),
+        1..60 => format!("{age}{}", tr("m", "분")),
+        60..1440 => format!("{}{}", age / 60, tr("h", "시간")),
+        _ => format!("{}{}", age / 1440, tr("d", "일")),
     }
 }
 
@@ -57,11 +57,15 @@ pub(super) fn last(t: &Value, now: i64, settled: bool) -> (String, String) {
     };
     let label = relative(at, now);
     let kind = if settled_at.is_some() {
-        "정리 시각"
+        tr("Settled", "정리 시각")
     } else {
-        "최근 활동"
+        tr("Last activity", "최근 활동")
     };
-    let suffix = if label == "지금" { "" } else { " 전" };
+    let suffix = if label == tr("now", "지금") {
+        ""
+    } else {
+        tr(" ago", " 전")
+    };
     let detail = format!("{kind} {label}{suffix}");
     (label, detail)
 }
@@ -86,9 +90,15 @@ fn working_start(t: &Value) -> Option<i64> {
 fn duration(at: i64, now: i64) -> String {
     let seconds = now.saturating_sub(at).max(0) / 1000;
     match seconds {
-        0..60 => format!("{seconds}초"),
-        60..3600 => format!("{}분", seconds / 60),
-        _ => format!("{}시간 {}분", seconds / 3600, seconds / 60 % 60),
+        0..60 => format!("{seconds}{}", tr("s", "초")),
+        60..3600 => format!("{}{}", seconds / 60, tr("m", "분")),
+        _ => format!(
+            "{}{} {}{}",
+            seconds / 3600,
+            tr("h", "시간"),
+            seconds / 60 % 60,
+            tr("m", "분")
+        ),
     }
 }
 
@@ -107,6 +117,7 @@ mod tests {
     use serde_json::json;
     #[test]
     fn activity_survives_title_edits_and_missing_or_invalid_timestamps() {
+        crate::locale::activate(crate::locale::Language::Korean);
         let mut row = json!({
             "latestRunId":"run","latestUserMessageAt":"1970-01-01T09:04:00+09:00",
             "latestRunRequestedAt":"1970-01-01T00:01:00Z","latestRunStartedAt":"1970-01-01T00:02:00Z",
@@ -132,6 +143,7 @@ mod tests {
     }
     #[test]
     fn null_and_omitted_fields_are_not_the_same_legacy_run() {
+        crate::locale::activate(crate::locale::Language::Korean);
         let mut row = json!({"status":"completed","latestRunId":"a","activeRunId":"a","latestRunRequestedAt":"1970-01-01T00:01:00Z","updatedAt":"1970-01-01T00:02:00Z"});
         assert_eq!(timestamp(&row), Some(120_000));
         assert_eq!(working_start(&row), None);
@@ -155,6 +167,7 @@ mod tests {
     }
     #[test]
     fn minute_and_elapsed_boundaries_include_future_clock_skew() {
+        crate::locale::activate(crate::locale::Language::Korean);
         assert_eq!(relative(59_000, 119_999), "지금");
         assert_eq!(relative(59_000, 120_000), "1분");
         for (minute, label) in [
@@ -179,5 +192,37 @@ mod tests {
         ] {
             assert_eq!(duration(0, ms), label);
         }
+    }
+
+    #[test]
+    fn locale_changes_units_not_time_boundaries_or_settled_precedence() {
+        crate::locale::activate(crate::locale::Language::English);
+        for (minute, expected) in [
+            (-1, "now"),
+            (0, "now"),
+            (1, "1m"),
+            (59, "59m"),
+            (60, "1h"),
+            (1439, "23h"),
+            (1440, "1d"),
+            (270 * 1440, "270d"),
+        ] {
+            assert_eq!(relative(0, minute * 60_000), expected);
+        }
+        for (ms, expected) in [
+            (-1, "0s"),
+            (59_999, "59s"),
+            (60_000, "1m"),
+            (3_600_000, "1h 0m"),
+            (7_260_000, "2h 1m"),
+        ] {
+            assert_eq!(duration(0, ms), expected);
+        }
+        let t = json!({"updatedAt":"1970-01-01T00:01:00Z","settledAt":"1970-01-01T00:02:00Z"});
+        assert_eq!(last(&t, 120_000, false).1, "Last activity 1m ago");
+        assert_eq!(last(&t, 120_000, true).1, "Settled now");
+        crate::locale::activate(crate::locale::Language::Korean);
+        assert_eq!(last(&t, 120_000, false).1, "최근 활동 1분 전");
+        assert_eq!(last(&t, 120_000, true).1, "정리 시각 지금");
     }
 }

@@ -6,6 +6,7 @@ use serde_json::json;
 
 #[test]
 fn empty_state_defers_to_history_work_approvals_and_pending_transfers() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let base = json!({"thread":{"id":"a"}});
     assert!(idle(&base));
     assert!(!idle(&Value::Null));
@@ -43,6 +44,7 @@ fn text_rect(out: &egui::FullOutput, label: &str) -> Rect {
 
 #[test]
 fn single_localized_empty_message_centers_in_the_chat_lane() {
+    crate::locale::activate(crate::locale::Language::Korean);
     for dark in [false, true] {
         let ctx = Context::default();
         crate::theme::apply(&ctx, dark, [61, 91, 203]);
@@ -93,6 +95,7 @@ fn shortcuts(ctx: &Context, events: Vec<Event>) -> (egui::FullOutput, Option<Sta
 
 #[test]
 fn shortcuts_still_require_a_direct_pointer_or_keyboard_choice() {
+    crate::locale::activate(crate::locale::Language::Korean);
     for (label, expected) in [
         (
             "프로젝트 파악",

@@ -86,6 +86,7 @@ fn controls(ctx: &Context, mode: &mut ChatWidth, label: &str, events: Vec<Event>
 
 #[test]
 fn appearance_choices_accept_pointer_and_keyboard() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let ctx = Context::default();
     crate::theme::apply(&ctx, false, [61, 91, 203]);
     let mut mode = Comfortable;

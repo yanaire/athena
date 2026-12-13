@@ -569,22 +569,22 @@ pub fn surface() -> Color32 {
     shade([255, 255, 255], [31, 32, 36])
 }
 pub fn canvas() -> Color32 {
-    shade([253, 253, 254], [19, 20, 23])
+    shade([252, 252, 252], [19, 20, 23])
 }
 pub fn side() -> Color32 {
-    shade([243, 244, 247], [26, 27, 31])
+    shade([249, 249, 249], [26, 27, 31])
 }
 pub fn ink() -> Color32 {
-    shade([32, 35, 45], [241, 241, 244])
+    shade([24, 24, 27], [241, 241, 244])
 }
 pub fn text_color() -> Color32 {
-    shade([67, 72, 86], [209, 211, 220])
+    shade([63, 63, 70], [209, 211, 220])
 }
 pub fn muted() -> Color32 {
-    shade([104, 112, 129], [157, 162, 178])
+    shade([113, 113, 123], [157, 162, 178])
 }
 pub fn border() -> Color32 {
-    shade([224, 226, 233], [49, 52, 59])
+    shade([228, 228, 231], [49, 52, 59])
 }
 pub fn accent_color() -> Color32 {
     TINT.get()
@@ -606,7 +606,7 @@ pub fn error_color() -> Color32 {
     shade([181, 55, 65], [247, 123, 131])
 }
 pub(crate) fn hover_fill() -> Color32 {
-    shade([232, 234, 242], [46, 48, 53])
+    shade([241, 241, 243], [46, 48, 53])
 }
 fn primary_label() -> Color32 {
     let c = accent_color();

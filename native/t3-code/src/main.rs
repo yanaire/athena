@@ -9,6 +9,7 @@ mod commands;
 mod forge;
 mod inbox;
 mod jobs;
+mod locale;
 mod mark;
 mod markdown;
 mod panels;

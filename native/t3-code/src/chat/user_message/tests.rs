@@ -6,6 +6,7 @@ const EDIT: &str = "여기서 수정";
 
 #[test]
 fn only_own_plain_turns_take_the_short_path() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let turn = json!({"createdBy":"user","inputIntent":"turn_start","text":PROMPT});
     assert!(plain(&turn));
     for (key, value) in [
@@ -64,7 +65,9 @@ fn frame(ctx: &Context, width: f32, text: &str, editable: bool, events: Vec<Even
         .shapes
         .iter()
         .find_map(|paint| match &paint.shape {
-            Shape::Rect(r) if r.fill == side() && r.rect.contains_rect(body) => Some(r.rect),
+            Shape::Rect(r) if r.fill == bubble_color(false) && r.rect.contains_rect(body) => {
+                Some(r.rect)
+            }
             _ => None,
         })
         .unwrap();
@@ -80,6 +83,7 @@ fn frame(ctx: &Context, width: f32, text: &str, editable: bool, events: Vec<Even
 
 #[test]
 fn short_body_hugs_its_text_and_long_text_wraps_without_clipping() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let ctx = Context::default();
     crate::theme::apply(&ctx, false, [61, 91, 203]);
     let short = frame(&ctx, 736., PROMPT, true, vec![]);
@@ -95,7 +99,15 @@ fn short_body_hugs_its_text_and_long_text_wraps_without_clipping() {
             assert!(row.lines > 1);
             assert!((row.bubble.right() - width).abs() <= 1.);
             assert!(row.bubble.width() <= width * 0.8 + 1.);
-            let edit = row.edit.unwrap();
+            let edit = frame(
+                &ctx,
+                width,
+                &text,
+                true,
+                vec![Event::PointerMoved(row.body.center())],
+            )
+            .edit
+            .unwrap();
             assert!(edit.top() > row.bubble.bottom() && edit.left() >= 0. && edit.right() <= width);
         }
     }
@@ -125,11 +137,15 @@ fn key(key: Key) -> Vec<Event> {
 
 #[test]
 fn only_the_visible_edit_control_can_request_a_rewind() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let ctx = Context::default();
     crate::theme::apply(&ctx, false, [61, 91, 203]);
     let draw = |can_edit, events| frame(&ctx, 196., PROMPT, can_edit, events);
     let initial = draw(true, vec![]);
-    let pos = initial.edit.unwrap().center();
+    let pos = draw(true, vec![Event::PointerMoved(initial.body.center())])
+        .edit
+        .unwrap()
+        .center();
     for pressed in [true, false] {
         assert!(!draw(true, button(initial.body.center(), pressed)).clicked);
     }

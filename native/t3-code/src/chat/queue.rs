@@ -49,18 +49,58 @@ impl App {
         {
             self.queue.dispatch = None;
         }
+        let steering = matches!(self.queue.dispatch, Some(("steer_active", _)));
+        let replacing = matches!(self.queue.dispatch, Some(("restart_active", _)));
         let label = match self.queue.dispatch {
-            Some(("steer_active", _)) => "지시",
-            Some(("restart_active", _)) => "교체",
-            _ if self.queue.fresh => "새 문맥",
-            _ if running => "대기",
+            Some(("steer_active", _)) => crate::locale::tr("Steer", "지시"),
+            Some(("restart_active", _)) => crate::locale::tr("Replace", "교체"),
+            _ if self.queue.fresh => crate::locale::tr("Fresh context", "새 문맥"),
+            _ if running => crate::locale::tr("Queue", "대기"),
             _ => "⋯",
         };
-        ui.menu_button(label, |ui| {
+        ui.menu_button(RichText::new(label).color(muted()), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                self.permission_control(ui);
+                self.model_options(ui);
+                if ui
+                    .toggle_value(&mut self.plan, crate::locale::tr("Plan", "계획"))
+                    .changed()
+                {
+                    let mode = if self.plan { "plan" } else { "default" };
+                    self.command(
+                        Job::Mutate,
+                        json!({"type":"thread.interaction-mode.set","interactionMode":mode}),
+                    );
+                }
+            });
+            if ui
+                .button(crate::locale::tr(
+                    "MCP servers and skills",
+                    "MCP 서버와 스킬",
+                ))
+                .clicked()
+            {
+                self.open_agent_tools();
+                ui.close();
+            }
+            if ui
+                .button(crate::locale::tr(
+                    "Workspace and branches",
+                    "작업 폴더 및 브랜치",
+                ))
+                .clicked()
+            {
+                self.show_branches();
+                ui.close();
+            }
+            ui.separator();
             if let Some(run) = current {
                 let target = s(run, "id");
                 if ui
-                    .selectable_label(self.queue.dispatch.is_none(), "다음 순서에 실행")
+                    .selectable_label(
+                        self.queue.dispatch.is_none(),
+                        crate::locale::tr("Queue next", "다음 순서에 실행"),
+                    )
                     .clicked()
                 {
                     self.queue.dispatch = None;
@@ -69,7 +109,10 @@ impl App {
                 if self.steerable(run)
                     && run["modelSelection"] == self.selection()
                     && ui
-                        .selectable_label(label == "지시", "현재 작업에 추가 지시")
+                        .selectable_label(
+                            steering,
+                            crate::locale::tr("Steer the current task", "현재 작업에 추가 지시"),
+                        )
                         .clicked()
                 {
                     self.queue.dispatch = Some(("steer_active", target.into()));
@@ -77,7 +120,13 @@ impl App {
                     ui.close();
                 }
                 if ui
-                    .selectable_label(label == "교체", "현재 작업을 중지하고 새 요청 실행")
+                    .selectable_label(
+                        replacing,
+                        crate::locale::tr(
+                            "Stop this task and run a new request",
+                            "현재 작업을 중지하고 새 요청 실행",
+                        ),
+                    )
                     .clicked()
                 {
                     self.queue.dispatch = Some(("restart_active", target.into()));
@@ -86,18 +135,33 @@ impl App {
                 ui.separator();
             }
             if ui
-                .checkbox(&mut self.queue.fresh, "이전 대화 없이 새 컨텍스트로 전송")
+                .checkbox(
+                    &mut self.queue.fresh,
+                    crate::locale::tr(
+                        "Send with fresh context",
+                        "이전 대화 없이 새 컨텍스트로 전송",
+                    ),
+                )
                 .changed()
                 && self.queue.fresh
-                && label == "지시"
+                && steering
             {
                 self.queue.dispatch = None;
             }
-            if ui.button("작성 중인 메시지 보관 / 복원").clicked() {
+            if ui
+                .button(crate::locale::tr(
+                    "Stash or restore a draft",
+                    "작성 중인 메시지 보관 / 복원",
+                ))
+                .clicked()
+            {
                 self.stash();
                 ui.close();
             }
-            if ui.button("제공자 설정").clicked() {
+            if ui
+                .button(crate::locale::tr("Provider settings", "제공자 설정"))
+                .clicked()
+            {
                 self.open_settings(2);
                 ui.close();
             }
@@ -117,7 +181,10 @@ impl App {
             }
         })
         .response
-        .on_hover_text("전송 방식 및 빠른 시작");
+        .on_hover_text(crate::locale::tr(
+            "Permissions, reasoning, plan, tools and delivery",
+            "권한 · 추론 수준 · 계획 · 도구 · 전송 방식",
+        ));
     }
 
     pub(super) fn queue_list(&mut self, ui: &mut Ui) {
@@ -139,8 +206,15 @@ impl App {
         let held = pending.iter().any(|r| r["queueHeld"] == true);
         let mut command = None;
         ui.horizontal(|ui| {
-            caption(ui, &format!("대기열 · {}개", pending.len()));
-            if held && ui.small_button("보류한 작업 재개").clicked() {
+            caption(
+                ui,
+                &crate::locale::message!("Queue · {}", "대기열 · {}개", pending.len()),
+            );
+            if held
+                && ui
+                    .small_button(crate::locale::tr("Resume held queue", "보류한 작업 재개"))
+                    .clicked()
+            {
                 command = Some(json!({"type":"queue.resume"}));
             }
         });
@@ -152,35 +226,35 @@ impl App {
                     if let Some((key,text))=&mut self.queue.editing&&key==run{
                         ui.add(egui::TextEdit::multiline(text).desired_width(f32::INFINITY).desired_rows(2));
                         ui.horizontal(|ui|{
-                            if ui.add_enabled(!text.trim().is_empty()||!rows(msg,"attachments").is_empty(),egui::Button::new("수정 저장")).clicked(){
+                            if ui.add_enabled(!text.trim().is_empty()||!rows(msg,"attachments").is_empty(),egui::Button::new(crate::locale::tr("Save changes", "수정 저장"))).clicked(){
                                 command=Some(json!({"type":"queued-run.edit","runId":run,"text":text}));
                             }
-                            if ui.button("닫기").clicked(){*key=String::new();}
+                            if ui.button(crate::locale::tr("Close", "닫기")).clicked(){*key=String::new();}
                         });
                         return;
                     }
                     ui.horizontal(|ui|{
-                        if r["queueHeld"]==true{chip(ui,"보류",muted());}
+                        if r["queueHeld"]==true{chip(ui,crate::locale::tr("Held", "보류"),muted());}
                         let text=s(msg,"text");
-                        let preview=if text.is_empty(){"첨부 파일"}else{text};
+                        let preview=if text.is_empty(){crate::locale::tr("Attachments", "첨부 파일")}else{text};
                         let width=(ui.available_width()-64.).max(80.);
                         ui.add_sized([width,22.],egui::Label::new(preview).truncate()).on_hover_text(text);
                         ui.menu_button("⋯",|ui|{
-                            if msg["context"]["guest"].is_null()&&ui.button("수정").clicked(){self.queue.editing=Some((run.to_owned(),text.to_owned()));ui.close();}
+                            if msg["context"]["guest"].is_null()&&ui.button(crate::locale::tr("Edit", "수정")).clicked(){self.queue.editing=Some((run.to_owned(),text.to_owned()));ui.close();}
                             if let Some(active)=current&&active["modelSelection"]==r["modelSelection"]&&r["freshContext"]!=true&&
-                                ui.button("현재 작업에 추가 지시").clicked(){
+                                ui.button(crate::locale::tr("Steer the current task", "현재 작업에 추가 지시")).clicked(){
                                 command=Some(json!({"type":"queued-message.promote-to-steer","queuedRunId":run,"targetRunId":active["id"]}));ui.close();
                             }
-                            if ui.button("먼저 실행").clicked(){
+                            if ui.button(crate::locale::tr("Run first", "먼저 실행")).clicked(){
                                 command=Some(json!({"type":"queued-run.start","runId":run}));ui.close();
                             }
-                            if n>0&&ui.button("위로 이동").clicked(){
+                            if n>0&&ui.button(crate::locale::tr("Move up", "위로 이동")).clicked(){
                                 command=Some(json!({"type":"queued-run.reorder","runId":run,"beforeRunId":pending[n-1]["id"]}));ui.close();
                             }
-                            if n+1<pending.len()&&ui.button("아래로 이동").clicked(){
+                            if n+1<pending.len()&&ui.button(crate::locale::tr("Move down", "아래로 이동")).clicked(){
                                 command=Some(json!({"type":"queued-run.reorder","runId":run,"beforeRunId":pending.get(n+2).map(|v|&v["id"])}));ui.close();
                             }
-                            if ui.button("대기 취소").clicked(){command=Some(json!({"type":"queued-run.cancel","runId":run}));ui.close();}
+                            if ui.button(crate::locale::tr("Cancel queued message", "대기 취소")).clicked(){command=Some(json!({"type":"queued-run.cancel","runId":run}));ui.close();}
                         });
                     });
                 });

@@ -3,6 +3,7 @@
 use crate::{
     app::{App, id, rows, s, title_of},
     jobs::Job,
+    locale::{is_ko, tr},
     theme::*,
 };
 use chrono::{TimeDelta, Utc};
@@ -29,15 +30,17 @@ enum View {
     Settled,
     Tagged,
 }
-const VIEWS: [(View, &str); 7] = [
-    (View::All, "모든 대화"),
-    (View::Active, "진행 중"),
-    (View::Requests, "응답 필요"),
-    (View::Unread, "읽지 않음"),
-    (View::Snoozed, "나중에 보기"),
-    (View::Settled, "정리됨"),
-    (View::Tagged, "태그 있음"),
-];
+fn views() -> [(View, &'static str); 7] {
+    [
+        (View::All, tr("All threads", "모든 대화")),
+        (View::Active, tr("Active", "진행 중")),
+        (View::Requests, tr("Needs a response", "응답 필요")),
+        (View::Unread, tr("Unread", "읽지 않음")),
+        (View::Snoozed, tr("Snoozed", "나중에 보기")),
+        (View::Settled, tr("Settled", "정리됨")),
+        (View::Tagged, tr("Tagged", "태그 있음")),
+    ]
+}
 #[derive(Default)]
 pub struct Inbox {
     view: View,
@@ -195,10 +198,10 @@ impl Inbox {
 
     fn filter_label(&self) -> String {
         if self.filter.is_empty() {
-            VIEWS
+            views()
                 .iter()
                 .find(|v| v.0 == self.view)
-                .map_or("대화", |v| v.1)
+                .map_or(tr("Threads", "대화"), |v| v.1)
                 .to_owned()
         } else {
             format!("#{}", self.filter)
@@ -207,7 +210,7 @@ impl Inbox {
 
     fn filter_menu(&mut self, ui: &mut Ui, shell: &Value) {
         ui.set_min_width(156.);
-        for (view, name) in VIEWS {
+        for (view, name) in views() {
             if ui
                 .selectable_label(self.view == view && self.filter.is_empty(), name)
                 .clicked()
@@ -224,7 +227,7 @@ impl Inbox {
             .collect::<std::collections::BTreeSet<_>>();
         if !tags.is_empty() {
             ui.separator();
-            caption(ui, "태그로 찾기");
+            caption(ui, tr("Filter by tag", "태그로 찾기"));
             egui::ScrollArea::vertical()
                 .max_height(170.)
                 .show(ui, |ui| {
@@ -263,16 +266,20 @@ impl Inbox {
         let requests = phase.is_some_and(Phase::waiting);
         let (dot, caption, timing) = if awareness::snoozed(t, now) {
             ic = Icon::Clock;
-            (None, "나중에 보기", Timing::Activity)
+            (None, tr("Snoozed", "나중에 보기"), Timing::Activity)
         } else if guest(t) && !(layout.is_some() && requests) {
-            (Some(accent()), "게스트 메시지 확인", Timing::Status)
+            (
+                Some(accent()),
+                tr("Guest message", "게스트 메시지 확인"),
+                Timing::Status,
+            )
         } else if layout.is_some()
             && !requests
             && t["archivedAt"].is_null()
             && (t["blockedOnThreadWait"] == true && phase == Some(Phase::Running)
                 || awareness::holding(t) && t["status"] != "failed")
         {
-            (Some(muted()), "대기 중", Timing::Waiting)
+            (Some(muted()), tr("Waiting", "대기 중"), Timing::Waiting)
         } else if let Some(stage) = phase.filter(|p| !p.finished() || awareness::unread(t)) {
             let dot = match stage {
                 Phase::Approval | Phase::Input => Color32::from_rgb(217, 148, 45),
@@ -284,11 +291,19 @@ impl Inbox {
                 Phase::Starting | Phase::Running => Timing::Working,
                 _ => Timing::Status,
             };
-            (Some(dot), stage.label(), mode)
+            let english = match stage {
+                Phase::Starting => "Setting up",
+                Phase::Running => "Working",
+                Phase::Approval => "Approval",
+                Phase::Input => "Input",
+                Phase::Completed => "Done",
+                Phase::Failed => "Failed",
+            };
+            (Some(dot), tr(english, stage.label()), mode)
         } else if !active && awareness::unread(t) {
-            (Some(accent()), "읽지 않음", Timing::Activity)
+            (Some(accent()), tr("Unread", "읽지 않음"), Timing::Activity)
         } else if awareness::settled(t) {
-            (None, "정리됨", Timing::Activity)
+            (None, tr("Settled", "정리됨"), Timing::Activity)
         } else {
             (None, "", Timing::Activity)
         };
@@ -299,19 +314,18 @@ impl Inbox {
             .collect::<Vec<_>>()
             .join("  ");
         let workers = running_subagents(t);
-        let status = if workers > 0 {
-            format!("서브에이전트 {workers}개 실행 중")
-        } else {
-            String::new()
+        let status = match workers {
+            0 => String::new(),
+            _ if is_ko() => format!("서브에이전트 {workers}개 실행 중"),
+            1 => "1 subagent running".to_owned(),
+            _ => format!("{workers} subagents running"),
         };
         let card = layout.map(|layout| card::Details::new(t, layout, caption, timing));
-        let title = match title_of(t) {
-            "" if card.is_some() => "새 대화",
-            title => title,
-        };
+        let title = title_of(t);
         let tip = [
             title,
             card.as_ref().map_or("", |c| c.project),
+            card.as_ref().map_or("", |c| c.environment),
             card.as_ref().map_or(caption, |c| c.description.as_str()),
             &status,
             card.as_ref().map_or("", |c| c.links.as_str()),
@@ -367,7 +381,11 @@ impl App {
                 UserAttentionType::Reset,
             ));
             ctx.send_viewport_cmd(ViewportCommand::Title(
-                "Code · Rust  |  비공식 T3 Code 포크".into(),
+                tr(
+                    "Code · Rust  |  Unofficial T3 Code fork",
+                    "Code · Rust  |  비공식 T3 Code 포크",
+                )
+                .into(),
             ));
             self.inbox.raised = false;
         }
@@ -375,7 +393,9 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
                 UserAttentionType::Informational,
             ));
-            ctx.send_viewport_cmd(ViewportCommand::Title("● Code · Rust · 새 활동".into()));
+            ctx.send_viewport_cmd(ViewportCommand::Title(
+                tr("● Code · Rust · New activity", "● Code · Rust · 새 활동").into(),
+            ));
             self.inbox.raised = true;
         }
         if !focused
@@ -426,7 +446,8 @@ impl App {
         let r = if self.settings.prefs.compact {
             self.inbox.row(ui, t, tid == self.thread)
         } else {
-            let layout = card::Layout::new(&self.shell, t, clock(), !self.query.trim().is_empty());
+            let layout = card::Layout::new(&self.shell, t, clock(), !self.query.trim().is_empty())
+                .with_config(&self.config, t);
             self.inbox
                 .render_row(ui, t, tid == self.thread, Some(layout))
         };
@@ -457,9 +478,9 @@ impl App {
                 let pinned = t["pinnedAt"].is_string();
                 if ui
                     .button(if pinned {
-                        "고정 해제"
+                        tr("Unpin thread", "고정 해제")
                     } else {
-                        "대화 고정"
+                        tr("Pin thread", "대화 고정")
                     })
                     .clicked()
                 {
@@ -468,33 +489,58 @@ impl App {
             }
             if t["latestRunCompletedAt"].is_string() {
                 if awareness::unread(t) {
-                    if ui.button("읽음으로 표시").clicked() {
+                    if ui.button(tr("Mark as read", "읽음으로 표시")).clicked() {
                         action = Some(json!({"type":"thread.visit","visitedAt":Utc::now()}));
                     }
-                } else if ui.button("읽지 않음으로 표시").clicked() {
+                } else if ui
+                    .button(tr("Mark as unread", "읽지 않음으로 표시"))
+                    .clicked()
+                {
                     if tid == self.thread {
                         self.inbox.suppressed = Some(s(t, "latestRunCompletedAt").to_owned());
                     }
                     action = Some(json!({"type":"thread.mark-unread"}));
                 }
             }
-            if awareness::snoozed(t, clock()) && ui.button("나중에 보기 해제").clicked() {
+            if awareness::snoozed(t, clock())
+                && ui
+                    .button(tr("Wake thread now", "나중에 보기 해제"))
+                    .clicked()
+            {
                 action = Some(json!({"type":"thread.unsnooze","reason":"user"}));
             }
-            ui.menu_button("나중에 보기",|ui|{
-                for (minutes,label) in [(30,"30분 후"),(60,"1시간 후"),(180,"3시간 후"),(1440,"하루 뒤"),(7*1440,"일주일 뒤")]{
-                    if ui.button(label).clicked(){
-                        action=Some(json!({"type":"thread.snooze","snoozedUntil":Utc::now()+TimeDelta::minutes(minutes)}));
+            ui.menu_button(tr("Snooze thread", "나중에 보기"), |ui| {
+                for (minutes, label) in [
+                    (30, tr("In 30 minutes", "30분 후")),
+                    (60, tr("In 1 hour", "1시간 후")),
+                    (180, tr("In 3 hours", "3시간 후")),
+                    (1440, tr("In 1 day", "하루 뒤")),
+                    (7 * 1440, tr("In 1 week", "일주일 뒤")),
+                ] {
+                    if ui.button(label).clicked() {
+                        action = Some(json!({
+                            "type":"thread.snooze",
+                            "snoozedUntil":Utc::now() + TimeDelta::minutes(minutes)
+                        }));
                     }
                 }
             });
             if t["settledOverride"] == "settled" {
-                if ui.button("진행 중으로 되돌리기").clicked() {
+                if ui
+                    .button(tr("Un-settle thread", "진행 중으로 되돌리기"))
+                    .clicked()
+                {
                     action = Some(json!({"type":"thread.unsettle","reason":"user"}));
                 }
             } else if ui
-                .add_enabled(!running, egui::Button::new("대화 정리"))
-                .on_hover_text("진행 중 목록에서 빼고 정리됨에 표시합니다.")
+                .add_enabled(
+                    !running,
+                    egui::Button::new(tr("Settle thread", "대화 정리")),
+                )
+                .on_hover_text(tr(
+                    "Move this thread from Active to Settled.",
+                    "진행 중 목록에서 빼고 정리됨에 표시합니다.",
+                ))
                 .clicked()
             {
                 let mut a = json!({"type":"thread.settle"});
@@ -504,10 +550,13 @@ impl App {
                 action = Some(a);
             }
             let mut enabled = t["autoSettleDisabledAt"].is_null();
-            if ui.checkbox(&mut enabled, "자동 정리 허용").changed() {
+            if ui
+                .checkbox(&mut enabled, tr("Allow auto-settle", "자동 정리 허용"))
+                .changed()
+            {
                 action = Some(json!({"type":"thread.auto-settle.set","enabled":enabled}));
             }
-            if ui.button("태그 편집…").clicked() {
+            if ui.button(tr("Edit tags…", "태그 편집…")).clicked() {
                 self.inbox.tags = Some((tid.to_owned(), String::new()));
                 ui.close();
             }
@@ -517,7 +566,7 @@ impl App {
         }
         if context {
             ui.separator();
-            if ui.button("대화 ID 복사").clicked() {
+            if ui.button(tr("Copy thread ID", "대화 ID 복사")).clicked() {
                 ui.ctx().copy_text(tid.into());
                 ui.close();
             }
@@ -525,9 +574,9 @@ impl App {
                 .add_enabled(
                     !running,
                     egui::Button::new(if t["archivedAt"].is_null() {
-                        "보관함으로 이동"
+                        tr("Archive thread", "보관함으로 이동")
                     } else {
-                        "보관함에서 꺼내기"
+                        tr("Unarchive thread", "보관함에서 꺼내기")
                     }),
                 )
                 .clicked()
@@ -554,7 +603,8 @@ impl App {
         };
         let mut show = true;
         let mut edit = None;
-        egui::Window::new("대화 태그")
+        egui::Window::new(tr("Thread tags", "대화 태그"))
+            .id(egui::Id::new(("thread-tags", &key)))
             .collapsible(false)
             .resizable(false)
             .default_width(360.)
@@ -569,7 +619,7 @@ impl App {
                         for tag in existing.iter().filter_map(Value::as_str) {
                             if ui
                                 .button(RichText::new(format!("#{tag}   ×")).color(accent()))
-                                .on_hover_text("태그 삭제")
+                                .on_hover_text(tr("Remove tag", "태그 삭제"))
                                 .clicked()
                             {
                                 edit = Some((tag.to_owned(), false));
@@ -582,13 +632,15 @@ impl App {
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut entry)
                             .desired_width(270.)
-                            .hint_text("새 태그 입력")
+                            .hint_text(tr("New tag", "새 태그 입력"))
                             .char_limit(64),
                     );
                     let valid = !entry.trim().is_empty()
                         && entry.trim().encode_utf16().count() <= 64
                         && !existing.iter().any(|v| v == entry.trim());
-                    if ui.add_enabled(valid, egui::Button::new("추가")).clicked()
+                    if ui
+                        .add_enabled(valid, egui::Button::new(tr("Add", "추가")))
+                        .clicked()
                         || valid
                             && field.lost_focus()
                             && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -607,7 +659,7 @@ impl App {
                     .collect::<std::collections::BTreeSet<_>>();
                 if !other.is_empty() {
                     ui.add_space(10.);
-                    caption(ui, "다른 대화의 태그");
+                    caption(ui, tr("Tags from other threads", "다른 대화의 태그"));
                     ui.horizontal_wrapped(|ui| {
                         for tag in other.into_iter().take(12) {
                             if ui.button(format!("+ {tag}")).clicked() {

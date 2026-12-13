@@ -58,17 +58,32 @@ fn draw(ui: &mut Ui, view: State, hidden: bool, compact: bool) -> bool {
             return false;
         }
         State::Unavailable => (
-            "대화를 불러오지 못했어요",
-            "사이드바에서 프로젝트와 대화 목록을 확인하세요.",
+            crate::locale::tr("Couldn’t load this thread", "대화를 불러오지 못했어요"),
+            crate::locale::tr(
+                "Check your projects and threads in the sidebar.",
+                "사이드바에서 프로젝트와 대화 목록을 확인하세요.",
+            ),
         ),
         State::NoThread => (
-            "열린 대화가 없어요",
-            "지난 대화는 사이드바의 보관함에서 찾아보세요.\n새 대화가 열리지 않으면 설정 → 제공자에서 기본 모델을 확인하세요.",
+            crate::locale::tr("No open threads", "열린 대화가 없어요"),
+            crate::locale::tr(
+                "Find older threads in the sidebar archive.\nIf a new thread won’t open, check the default model in Settings → Providers.",
+                "지난 대화는 사이드바의 보관함에서 찾아보세요.\n새 대화가 열리지 않으면 설정 → 제공자에서 기본 모델을 확인하세요.",
+            ),
         ),
-        State::PickThread => ("선택한 대화가 없어요", "사이드바에서 대화를 선택하세요."),
+        State::PickThread => (
+            crate::locale::tr("No thread selected", "선택한 대화가 없어요"),
+            crate::locale::tr(
+                "Select a thread in the sidebar.",
+                "사이드바에서 대화를 선택하세요.",
+            ),
+        ),
         State::EmptyArchive => (
-            "보관된 대화가 없어요",
-            "사이드바에서 보관함을 닫으면 대화 목록으로 돌아갑니다.",
+            crate::locale::tr("No archived threads", "보관된 대화가 없어요"),
+            crate::locale::tr(
+                "Close the sidebar archive to return to your threads.",
+                "사이드바에서 보관함을 닫으면 대화 목록으로 돌아갑니다.",
+            ),
         ),
     };
     let mut expand = false;
@@ -80,9 +95,14 @@ fn draw(ui: &mut Ui, view: State, hidden: bool, compact: bool) -> bool {
             ui.label(hint);
             ui.add_space(10.);
             if compact {
-                ui.label("사이드바를 보려면 도구 패널을 닫거나 창을 넓히세요.");
+                ui.label(crate::locale::tr(
+                    "Close the tools panel or widen the window to show the sidebar.",
+                    "사이드바를 보려면 도구 패널을 닫거나 창을 넓히세요.",
+                ));
             } else if hidden {
-                expand = ui.button("사이드바 보기").clicked();
+                expand = ui
+                    .button(crate::locale::tr("Show sidebar", "사이드바 보기"))
+                    .clicked();
             }
         });
     });
@@ -154,7 +174,9 @@ mod tests {
                 },
             );
             let button = out.shapes.into_iter().find_map(|item| match item.shape {
-                Shape::Text(text) if text.galley.text() == "사이드바 보기" => {
+                Shape::Text(text)
+                    if text.galley.text() == crate::locale::tr("Show sidebar", "사이드바 보기") =>
+                {
                     Some(text.pos + text.galley.size() * 0.5)
                 }
                 _ => None,

@@ -15,31 +15,90 @@ pub(super) struct Layout<'a> {
     project: &'a str,
     pub now: i64,
     search: bool,
+    environment: &'a str,
+    portable: bool,
+    provider: &'static str,
+    local: bool,
+    scope: Option<&'a str>,
 }
 
 impl<'a> Layout<'a> {
-    pub fn new(shell: &'a Value, t: &Value, now: i64, search: bool) -> Self {
+    pub fn new(shell: &'a Value, t: &'a Value, now: i64, search: bool) -> Self {
         let id = s(t, "projectId");
-        let project = rows(shell, "projects")
+        let mut projects = rows(shell, "projects")
             .iter()
-            .find(|p| {
-                !id.is_empty()
-                    && p["id"] == id
-                    && p["deletedAt"].is_null()
-                    && (t["environmentId"].is_null()
-                        || p["environmentId"].is_null()
-                        || p["environmentId"] == t["environmentId"])
-            })
-            .map(|p| s(p, "title").trim())
-            .filter(|title| {
-                !title.is_empty() && *title != id && !title.contains(['/', '\\', '\n', '\r'])
-            })
-            .unwrap_or("프로젝트");
+            .filter(|p| !id.is_empty() && p["id"] == id);
+        let project = projects
+            .next()
+            .filter(|p| projects.next().is_none() && p["deletedAt"].is_null());
+        let scope = project.and_then(|p| {
+            let mut scope = None;
+            for row in [shell, p, t] {
+                if let Some(env) = row.get("environmentId") {
+                    let env = env.as_str().filter(|id| !id.trim().is_empty())?;
+                    if scope.is_some_and(|id| id != env) {
+                        return None;
+                    }
+                    scope = Some(env);
+                }
+            }
+            Some(scope)
+        });
         Self {
-            project,
+            project: project
+                .filter(|_| scope.is_some())
+                .map_or(tr("Project", "프로젝트"), chrome::paint::project_name),
             now,
             search,
+            provider: "",
+            environment: "",
+            portable: false,
+            local: scope.is_some(),
+            scope: scope.flatten(),
         }
+    }
+
+    /// Native snapshots can omit the local environment id. A conflict,
+    /// invalid explicit id or unknown project cannot inherit local metadata.
+    pub fn with_config(mut self, config: &'a Value, t: &Value) -> Self {
+        let env = &config["environment"];
+        let id = s(env, "environmentId");
+        if !self.local || id.trim().is_empty() || self.scope.is_some_and(|e| e != id) {
+            return self;
+        }
+        let settings = &config["settings"];
+        self.environment = [s(settings, "environmentName"), s(env, "label")]
+            .into_iter()
+            .map(str::trim)
+            .find(|label| {
+                !label.is_empty() && *label != id && !label.contains(['/', '\\', '\n', '\r'])
+            })
+            .unwrap_or_default();
+        self.portable = settings["environmentIcon"]
+            .as_str()
+            .unwrap_or_else(|| s(&env["platform"], "machine"))
+            == "laptop";
+        let instance = t["runtime"]["providerInstanceId"]
+            .as_str()
+            .unwrap_or_else(|| s(&t["modelSelection"], "instanceId"));
+        if !instance.trim().is_empty() {
+            let mut providers = rows(config, "providers")
+                .iter()
+                .filter(|p| p["instanceId"] == instance);
+            if let Some(p) = providers.next().filter(|p| {
+                providers.next().is_none() && p.get("environmentId").is_none_or(|e| e == id)
+            }) {
+                self.provider = match s(p, "driver") {
+                    "codex" => "<>",
+                    "claudeAgent" => "C",
+                    "gemini" => "G",
+                    "opencode" => "O",
+                    "pi" => "π",
+                    _ => "",
+                };
+            }
+        }
+        self
     }
 }
 
@@ -49,6 +108,9 @@ pub(super) struct Details<'a> {
     pub links: String,
     top: String,
     status: bool,
+    pub environment: &'a str,
+    portable: bool,
+    provider: &'static str,
 }
 
 // Only counts are displayed. Never print a repository, tracker key, URL,
@@ -82,12 +144,26 @@ fn linked_counts(t: &Value) -> String {
         .iter()
         .filter(|v| !s(v, "displayKey").is_empty())
         .count();
-    match (pr, issues) {
-        (0, 0) => String::new(),
-        (n, 0) => format!("PR {n}개"),
-        (0, n) => format!("이슈 {n}개"),
-        (n, m) => format!("PR {n}개  이슈 {m}개"),
+    let mut counts = Vec::new();
+    if pr > 0 {
+        counts.push(if is_ko() {
+            format!("PR {pr}개")
+        } else if pr == 1 {
+            "1 PR".to_owned()
+        } else {
+            format!("{pr} PRs")
+        });
     }
+    if issues > 0 {
+        counts.push(if is_ko() {
+            format!("이슈 {issues}개")
+        } else if issues == 1 {
+            "1 issue".to_owned()
+        } else {
+            format!("{issues} issues")
+        });
+    }
+    counts.join("  ")
 }
 
 impl<'a> Details<'a> {
@@ -116,6 +192,9 @@ impl<'a> Details<'a> {
             top: if status { notice } else { relative },
             status,
             links: linked_counts(t),
+            environment: layout.environment,
+            portable: layout.portable,
+            provider: layout.provider,
         }
     }
 }
@@ -156,11 +235,14 @@ pub(super) fn show(
     row: &ThreadDecoration<'_>,
     card: &Details<'_>,
 ) -> Response {
-    let footer = row.workers > 0 || !card.links.is_empty();
+    let footer = row.workers > 0
+        || !card.links.is_empty()
+        || !card.environment.is_empty()
+        || !card.provider.is_empty();
     let height = if footer { 78. } else { 60. };
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
-    // Match 2 pt on each side of adjacent rows without moving the first row.
-    ui.add_space((4. - ui.spacing().item_spacing.y).max(0.));
+    // The 78 pt expanded row starts every 83 pt, including the separator gap.
+    ui.add_space((5. - ui.spacing().item_spacing.y).max(0.));
     let r = ui.interact(rect, row.id, Sense::click());
     r.widget_info(|| {
         WidgetInfo::selected(
@@ -176,12 +258,20 @@ pub(super) fn show(
     }
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     if active || r.hovered() {
-        p.rect_filled(rect, 7, if active { pale() } else { hover_fill() });
+        p.rect_filled(rect, 6, if active { surface() } else { hover_fill() });
+        if active {
+            p.rect_stroke(
+                rect,
+                6,
+                Stroke::new(1_f32, border().gamma_multiply(0.7)),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
     if r.has_focus() {
         p.rect_stroke(
             rect,
-            7,
+            6,
             Stroke::new(1_f32, accent()),
             egui::StrokeKind::Inside,
         );
@@ -193,24 +283,28 @@ pub(super) fn show(
         )
     };
     let mut header = band(8., 20.);
-    let lead = if ic == Icon::Chat { Icon::Folder } else { ic };
-    icon(ui, header.left_center() + vec2(8., 0.), lead, muted());
+    let at = header.left_center() + vec2(8., 0.);
+    if ic == Icon::Chat {
+        chrome::paint::monogram(&p, at, card.project, 16.);
+    } else {
+        icon(ui, at, ic, muted());
+    }
     header.min.x += 22.;
     let slot = Rect::from_min_max(pos2(header.left() + 22., header.top()), header.max);
     let tone = if card.status { text_color() } else { muted() };
-    let left = line(&p, slot, &card.top, 12., tone, true);
+    let left = line(&p, slot, &card.top, 12.5, tone, true);
     header.max.x = left - 6.;
     if let Some(color) = row.dot {
         p.circle_filled(header.right_center() - vec2(3.5, 0.), 3.5, color);
         header.max.x -= 13.;
     }
-    line(&p, header, card.project, 12., muted(), false);
+    line(&p, header, card.project, 13., muted(), false);
     line(
         &p,
-        band(32., 20.),
+        band(31., 20.),
         title,
-        14.,
-        if active { accent() } else { ink() },
+        14.5,
+        if active { ink() } else { text_color() },
         false,
     );
     if footer {
@@ -224,7 +318,105 @@ pub(super) fn show(
         }
         if row.workers > 0 {
             worker_badge(&p, bottom, row.workers);
+        } else {
+            if !card.provider.is_empty() && bottom.width() >= 18. {
+                let c = bottom.right_center() - vec2(7., 0.);
+                let clip = Rect::from_center_size(c, vec2(14., 14.));
+                p.rect_stroke(
+                    clip.shrink(0.75),
+                    4,
+                    Stroke::new(1_f32, muted().gamma_multiply(0.65)),
+                    egui::StrokeKind::Inside,
+                );
+                p.with_clip_rect(clip).text(
+                    c,
+                    Align2::CENTER_CENTER,
+                    card.provider,
+                    FontId::monospace(9.),
+                    muted(),
+                );
+                bottom.max.x -= 20.;
+            }
+            if !card.environment.is_empty() && bottom.width() >= 36. {
+                chrome::paint::machine(&p, bottom.left_center() + vec2(7., 0.), card.portable);
+                bottom.min.x += 20.;
+                line(&p, bottom, card.environment, 13., muted(), false);
+            }
         }
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn details(config: &Value, shell: &Value) -> (String, String, String, bool) {
+        let t = &shell["threads"][0];
+        let layout = Layout::new(shell, t, 0, false).with_config(config, t);
+        let d = Details::new(t, layout, "", Timing::Activity);
+        (
+            d.project.into(),
+            d.environment.into(),
+            d.provider.into(),
+            d.portable,
+        )
+    }
+
+    #[test]
+    fn local_metadata_resolves_runtime_before_model_and_never_displays_server_keys() {
+        let mut config = json!({"environment":{"environmentId":"private-env","label":"Render scenarios","platform":{"machine":"laptop"}},
+                              "providers":[{"instanceId":"private-1","driver":"codex"},{"instanceId":"private-2","driver":"gemini"}]});
+        let mut shell = json!({"projects":[{"id":"private-p","title":"Sample Project"}],
+                             "threads":[{"id":"private-t","projectId":"private-p","modelSelection":{"instanceId":"private-1"}}]});
+        assert_eq!(
+            details(&config, &shell),
+            (
+                "Sample Project".into(),
+                "Render scenarios".into(),
+                "<>".into(),
+                true
+            )
+        );
+        shell["threads"][0]["runtime"] = json!({"providerInstanceId":"private-2"});
+        config["settings"] = json!({"environmentName":" 로컬 ","environmentIcon":"server"});
+        assert_eq!(
+            details(&config, &shell),
+            ("Sample Project".into(), "로컬".into(), "G".into(), false)
+        );
+        config["settings"]["environmentName"] = json!(" /private/root ");
+        config["environment"]["label"] = json!("private-env");
+        assert_eq!(details(&config, &shell).1, "");
+        config["providers"][1]["environmentId"] = json!("other");
+        assert_eq!(details(&config, &shell).2, "");
+        config["providers"][1]["environmentId"] = json!("private-env");
+        let duplicate = config["providers"][1].clone();
+        config["providers"].as_array_mut().unwrap().push(duplicate);
+        assert_eq!(details(&config, &shell).2, "");
+    }
+
+    #[test]
+    fn explicit_foreign_or_unknown_sources_cannot_borrow_local_metadata() {
+        let config = json!({"environment":{"environmentId":"local","label":"내 환경"},"providers":[{"instanceId":"team","driver":"codex"}]});
+        let shell = json!({"projects":[{"id":"p","title":"작업"}],
+                         "threads":[{"id":"t","projectId":"p","modelSelection":{"instanceId":"team"}}]});
+        for replacement in [json!("next"), Value::Null, json!(""), json!(3)] {
+            for at in ["", "/projects/0", "/threads/0"] {
+                let mut invalid = shell.clone();
+                invalid.pointer_mut(at).unwrap()["environmentId"] = replacement.clone();
+                let (_, env, driver, _) = details(&config, &invalid);
+                assert!(env.is_empty() && driver.is_empty());
+            }
+        }
+        for projects in [
+            json!([]),
+            json!([{"id":"p"},{"id":"p"}]),
+            json!([{"id":"p","deletedAt":"yesterday"}]),
+        ] {
+            let mut invalid = shell.clone();
+            invalid["projects"] = projects;
+            let (_, env, driver, _) = details(&config, &invalid);
+            assert!(env.is_empty() && driver.is_empty());
+        }
+    }
 }

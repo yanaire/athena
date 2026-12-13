@@ -52,9 +52,9 @@ fn tall_and_folded_cards_keep_titles_status_and_worker_counts_separate() {
                 }
                 assert!(out.shapes.iter().any(|s|matches!(&s.shape,Shape::Circle(c) if b.contains(c.center) && c.fill==Color32::from_rgb(217,148,45))));
                 assert!(
-                    out.shapes
-                        .iter()
-                        .any(|s| matches!(&s.shape,Shape::Rect(r) if r.rect==a && r.fill==pale()))
+                    out.shapes.iter().any(
+                        |s| matches!(&s.shape,Shape::Rect(r) if r.rect==a && r.fill==surface())
+                    )
                 );
             }
         }
@@ -215,4 +215,71 @@ fn unlinked_or_dismissed_requests_do_not_hold_the_footer_open() {
     d.shell["threads"][0]["branchPullRequest"] = json!({"number":22});
     d.frame(vec![]);
     assert_eq!(d.regions["private-a"].1.height(), 78.);
+}
+
+#[test]
+fn locale_keeps_approval_selection_tags_and_exact_counts_in_both_languages() {
+    use crate::locale::{Language, activate};
+    let mut d = cards();
+    d.width = 239.;
+    d.shell["threads"][0]["title"] = json!("새 대화");
+    d.shell["threads"][0]["pullRequests"] = json!([{"number":579}]);
+    d.shell["threads"][0]["issues"] =
+        json!([{"displayKey":"private-x"},{"displayKey":"private-y"}]);
+    d.shell["threads"][1]["title"] = json!("New thread");
+    d.frame(vec![]);
+    let (id, b) = d.regions["private-b"];
+    d.ctx.memory_mut(|m| m.request_focus(id));
+    for (lang, minutes, approval, count, workers, links) in [
+        (
+            Language::English,
+            "1m",
+            "Approval",
+            1,
+            "1 subagent running",
+            "1 PR  2 issues",
+        ),
+        (
+            Language::Korean,
+            "1분",
+            "승인 필요",
+            2,
+            "서브에이전트 2개 실행 중",
+            "PR 1개  이슈 2개",
+        ),
+        (
+            Language::English,
+            "1m",
+            "Approval",
+            12,
+            "12 subagents running",
+            "1 PR  2 issues",
+        ),
+    ] {
+        activate(lang);
+        d.shell["threads"][1]["runningSubagentCount"] = json!(count);
+        let out = d.frame(vec![]);
+        let a = d.regions["private-a"].1;
+        assert_eq!(d.regions["private-b"], (id, b));
+        assert_eq!(d.ctx.memory(|m| m.focused()), Some(id));
+        for label in ["새 대화", "연구 문서", minutes, links] {
+            assert!(has(&out, a, label), "{label}");
+        }
+        assert!(has(&out, b, "New thread") && has(&out, b, approval));
+        let out = d.key(Key::Enter);
+        assert!(
+            out.platform_output
+                .events
+                .iter()
+                .filter_map(|e| e.widget_info().label.as_deref())
+                .any(|label| label.contains(workers)
+                    && label.contains(approval)
+                    && label.contains("#검토")
+                    && !label.contains("private-"))
+        );
+    }
+    assert_eq!(
+        d.visits,
+        vec![("private-q".to_owned(), "private-b".to_owned()); 3]
+    );
 }

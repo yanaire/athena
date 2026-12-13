@@ -1,0 +1,271 @@
+//! With one native side panel, keep the terminal and right-panel toggles
+//! directly accessible. Additional views retain their original entry points.
+use super::*;
+use crate::panels::Panel;
+
+pub(crate) const WORKSPACE_MARGIN: egui::Margin = egui::Margin {
+    left: 20,
+    right: 13,
+    top: 0,
+    bottom: 0,
+};
+const TOOLS: f32 = 3. * ICON + 2. * GAP;
+
+pub(crate) struct Workspace<'a> {
+    pub project: &'a Value,
+    pub thread: &'a Value,
+    pub config: &'a Value,
+    pub generation: u64,
+    pub hidden: bool,
+    pub panel: Panel,
+    pub previous: Panel,
+}
+
+pub(crate) struct Bar {
+    pub title: Response,
+    pub reveal: bool,
+    pub panel: Option<Panel>,
+}
+
+fn label(config: &Value, command: &str, name: &str) -> String {
+    rows(config, "keybindings")
+        .iter()
+        .rev()
+        .find(|r| r["command"] == command)
+        .filter(|r| !s(&r["shortcut"], "key").is_empty())
+        .map_or_else(
+            || name.into(),
+            |r| format!("{name}   {}", crate::commands::label(r)),
+        )
+}
+
+fn text(ui: &Ui, rect: Rect, title: &str, color: Color32, size: f32) {
+    if rect.width() < 4. {
+        return;
+    }
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(title.into(), FontId::proportional(size), color);
+    job.wrap.max_width = rect.width();
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let p = ui.painter().with_clip_rect(rect);
+    let g = p.layout_job(job);
+    p.galley(
+        rect.left_center() - vec2(0., g.size().y / 2. + 0.5),
+        g,
+        color,
+    );
+}
+
+fn panel_choice(active: Panel, previous: Panel) -> Panel {
+    match active {
+        Panel::Terminal | Panel::None => match previous {
+            Panel::Device | Panel::Browser | Panel::Diff | Panel::Files => previous,
+            _ => Panel::Files,
+        },
+        other => other,
+    }
+}
+
+impl Workspace<'_> {
+    pub(crate) fn draw(&self, ui: &mut Ui) -> Bar {
+        let scope = ui.make_persistent_id((
+            "workspace-bar",
+            s(&self.config["environment"], "environmentId"),
+            s(self.project, "id"),
+            s(self.thread, "id"),
+            self.generation,
+        ));
+        ui.spacing_mut().item_spacing.x = GAP;
+        let reveal = if self.hidden {
+            let r = action(
+                ui,
+                Glyph::Show,
+                "show-sidebar",
+                tr("Show sidebar", "사이드바 열기"),
+            );
+            r.on_hover_text(label(
+                self.config,
+                "sidebar.toggle",
+                tr("Show sidebar", "사이드바 열기"),
+            ))
+            .clicked()
+        } else {
+            false
+        };
+        let measure = |label: &str, size: f32| {
+            ui.painter()
+                .layout_no_wrap(label.into(), FontId::proportional(size), ink())
+                .size()
+                .x
+                .ceil()
+        };
+        let project = paint::project_name(self.project);
+        let available = (ui.available_width() - TOOLS - 12.).max(0.);
+        let project_width = (measure(project, 15.) + 20.)
+            .min(available * 0.42)
+            .min(available - 78.);
+        let name = title_of(self.thread);
+        let width = measure(name, 14.5) + 19.;
+        if self.project.is_object() && project_width >= 24. {
+            let (r, response) = ui.allocate_exact_size(vec2(project_width, ICON), Sense::hover());
+            paint::monogram(ui.painter(), r.left_center() + vec2(7., 0.), project, 14.);
+            text(
+                ui,
+                Rect::from_min_max(r.min + vec2(20., 0.), r.max),
+                project,
+                muted(),
+                15.,
+            );
+            response.on_hover_text(project);
+            let (sep, _) = ui.allocate_exact_size(vec2(22., ICON), Sense::hover());
+            ui.painter().text(
+                sep.center(),
+                Align2::CENTER_CENTER,
+                "/",
+                FontId::proportional(14.),
+                muted(),
+            );
+        }
+        let width = width.min((ui.available_width() - TOOLS - 8.).max(ICON));
+        let (_, rect) = ui.allocate_space(vec2(width, ICON));
+        let title = ui.interact(rect, scope.with("title"), Sense::click());
+        title.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                true,
+                format!("{}: {name}", tr("Thread settings", "대화 설정")),
+            )
+        });
+        if title.has_focus() {
+            ui.painter().rect_stroke(
+                rect,
+                4,
+                Stroke::new(1_f32, accent()),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let end = rect.right_center() - vec2(8., 0.);
+        text(
+            ui,
+            Rect::from_min_max(rect.min, rect.max - vec2(18., 0.)),
+            name,
+            ink(),
+            14.5,
+        );
+        if self.thread["titleRegeneration"].is_object() {
+            egui::Spinner::new().paint_at(ui, Rect::from_center_size(end, vec2(14., 14.)));
+        } else if title.hovered() || title.has_focus() || name.is_empty() {
+            ui.painter().add(egui::Shape::line(
+                vec![end - vec2(4., 2.), end + vec2(0., 2.), end + vec2(4., -2.)],
+                Stroke::new(1.3_f32, muted()),
+            ));
+        }
+        let title = title
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!("{name}\n{}", tr("Thread settings", "대화 설정")));
+        ui.add_space((ui.available_width() - TOOLS).max(0.));
+        let panel = ui
+            .push_id(scope.with("panels"), |ui| self.actions(ui))
+            .inner;
+        Bar {
+            title,
+            reveal,
+            panel,
+        }
+    }
+
+    fn actions(&self, ui: &mut Ui) -> Option<Panel> {
+        let mut next = None;
+        let active = self.panel;
+        let open = !matches!(active, Panel::None | Panel::Terminal);
+        let entries = [
+            (Panel::Files, tr("Files", "파일"), ""),
+            (Panel::Diff, tr("Changes", "변경 사항"), "diff.toggle"),
+            (Panel::Device, tr("Device", "기기"), "device.toggle"),
+            (Panel::Browser, tr("Browser", "브라우저"), "preview.toggle"),
+        ];
+        let details = control(
+            ui,
+            ICON,
+            "thread-details",
+            tr("Thread details and tools", "대화 세부정보 및 도구"),
+        );
+        let expanded =
+            egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&details));
+        decorate(ui, &details, Glyph::Details, expanded, false);
+        let details = details.on_hover_text(tr(
+            "Thread details · Files · Changes · Device · Browser",
+            "대화 세부정보 · 파일 · 변경 사항 · 기기 · 브라우저",
+        ));
+        egui::Popup::menu(&details).show(|ui| {
+            ui.set_min_width(192.);
+            ui.add(egui::Label::new(RichText::new(title_of(self.thread)).strong()).truncate());
+            ui.add(
+                egui::Label::new(RichText::new(paint::project_name(self.project)).color(muted()))
+                    .truncate(),
+            );
+            ui.separator();
+            for (p, name, command) in entries {
+                if ui
+                    .selectable_label(p == active, label(self.config, command, name))
+                    .clicked()
+                {
+                    next = Some(p);
+                    ui.close();
+                }
+            }
+        });
+        let terminal = control(ui, ICON, "terminal", tr("Terminal", "터미널"));
+        decorate(
+            ui,
+            &terminal,
+            Glyph::Bottom,
+            active == Panel::Terminal,
+            false,
+        );
+        if terminal
+            .on_hover_text(label(
+                self.config,
+                "terminal.toggle",
+                tr("Terminal", "터미널"),
+            ))
+            .clicked()
+        {
+            next = Some(Panel::Terminal);
+        }
+        let choice = panel_choice(active, self.previous);
+        let name = entries
+            .iter()
+            .find(|(p, _, _)| *p == choice)
+            .map_or(tr("Side chat", "사이드 채팅"), |(_, name, _)| *name);
+        let text = if is_ko() {
+            format!(
+                "오른쪽 패널 · {name} {}",
+                if open { "닫기" } else { "열기" }
+            )
+        } else {
+            format!(
+                "{} right panel · {name}",
+                if open { "Close" } else { "Open" }
+            )
+        };
+        let right = control(
+            ui,
+            ICON,
+            ("right", open, std::mem::discriminant(&choice)),
+            &text,
+        );
+        decorate(ui, &right, Glyph::Right, open, false);
+        if right
+            .on_hover_text(label(self.config, "rightPanel.toggle", &text))
+            .clicked()
+        {
+            next = Some(choice);
+        }
+        next
+    }
+}
+
+#[cfg(test)]
+mod tests;

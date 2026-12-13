@@ -58,7 +58,7 @@ impl Driver {
             d.render();
             assert_eq!(d.matches(), ["codex"]);
             assert!(d.sent.is_empty());
-            let all = d.tab_pos("전체");
+            let all = d.tab_pos(crate::locale::tr("All", "전체"));
             d.click(all);
         }
         d.render();
@@ -759,7 +759,7 @@ fn only_exact_visible_favorites_override_the_initial_pointer_filter() {
     ]);
     d.trigger();
     assert_eq!(d.matches(), ["codex"]);
-    d.browse("즐겨찾기");
+    d.browse(crate::locale::tr("Favorites", "즐겨찾기"));
     assert!(d.matches().is_empty());
     d.press(Key::Enter);
     assert!(d.sent.is_empty());

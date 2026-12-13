@@ -47,6 +47,7 @@ struct Driver {
 
 impl Driver {
     fn new() -> Self {
+        crate::locale::activate(crate::locale::Language::Korean);
         let mut d = Self {
             width: 174.,
             active: "private-a".into(),
@@ -292,3 +293,27 @@ fn hovered_description_tracks_an_older_server_without_disclosing_task_or_run_ids
 }
 
 mod cards;
+
+#[test]
+fn locale_provides_only_missing_titles_and_never_translates_saved_titles() {
+    let ctx = Context::default();
+    for (preferences, fallback) in [
+        (json!({}), "New thread"),
+        (json!({"locale":"ko"}), "새 대화"),
+        (json!({"locale":"en"}), "New thread"),
+    ] {
+        crate::settings::Settings::new(&json!({"preferences":preferences})).apply(&ctx);
+        for saved in [
+            "New thread",
+            "새 대화",
+            "  New thread  ",
+            "표본 프로젝트",
+            "Sample Project",
+        ] {
+            assert_eq!(title_of(&json!({"title":saved})), saved);
+        }
+        assert_eq!(title_of(&json!({"id":"private","title":""})), fallback);
+        assert_eq!(title_of(&json!({"id":"private"})), fallback);
+        assert_eq!(title_of(&Value::Null), "");
+    }
+}

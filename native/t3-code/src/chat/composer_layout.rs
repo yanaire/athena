@@ -1,0 +1,238 @@
+//! Desktop lane geometry and the composer action rail. The existing model,
+//! permission, dispatch and voice handlers stay authoritative.
+use super::*;
+use egui::{Color32, Rect};
+
+pub(super) fn frame(dark: bool) -> Frame {
+    Frame::new()
+        .fill(surface())
+        .corner_radius(16)
+        .inner_margin(Margin {
+            left: 7,
+            right: 7,
+            top: 13,
+            bottom: 7,
+        })
+        .stroke(Stroke::new(
+            1_f32,
+            if dark {
+                border()
+            } else {
+                Color32::from_gray(235)
+            },
+        ))
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 1],
+            blur: 3,
+            spread: 0,
+            color: Color32::from_black_alpha(14),
+        })
+}
+
+// Local workspaces without a repository have no branch rail in T3. Keep
+// the picker in the options menu; never hide a setup in progress, guest
+// request, or workspace change just because a refresh has not finished.
+fn needs_footer(git: &Value, detail: &Value, worktree: bool) -> bool {
+    worktree
+        || !s(git, "refName").is_empty()
+        || !rows(&git["workingTree"], "files").is_empty()
+        || detail["thread"]["guestShare"].is_object()
+        || detail["thread"]["worktreePath"].is_string()
+        || rows(detail, "runs").last().is_some_and(|run| {
+            run["status"] == "running" && run["workspacePreparation"]["type"] == "worktree"
+        })
+}
+
+pub(super) fn footer(app: &mut App, ui: &mut Ui, rect: Rect) -> f32 {
+    if !needs_footer(&app.git, &app.detail, app.worktree_strategy().is_some()) {
+        return rect.bottom() - 20.;
+    }
+    let footer = Rect::from_min_size(
+        egui::pos2(rect.left(), rect.bottom() - 41.),
+        vec2(rect.width(), 28.),
+    );
+    let mut bar = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(footer)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    app.workspace_button(&mut bar);
+    let files = rows(&app.git["workingTree"], "files");
+    if !files.is_empty()
+        && bar
+            .link(crate::locale::message!(
+                "Changes: {}",
+                "변경 {}개",
+                files.len()
+            ))
+            .clicked()
+    {
+        app.toggle_panel(Panel::Diff);
+    }
+    app.guest_badge(&mut bar);
+    footer.top() - 6.
+}
+
+fn submit(ui: &mut Ui, enabled: bool, hint: &str) -> bool {
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, r) = ui.allocate_exact_size(vec2(32., 32.), egui::Sense::click());
+            let fill = if enabled {
+                accent_color()
+            } else {
+                Color32::from_rgb(93, 147, 250)
+            };
+            ui.painter().circle_filled(rect.center(), 16., fill);
+            icon(ui, rect.center(), Icon::Send, Color32::WHITE);
+            if r.has_focus() || r.hovered() {
+                ui.painter()
+                    .circle_stroke(rect.center(), 15., Stroke::new(1_f32, ink()));
+            }
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint));
+            r.on_hover_text(hint).on_disabled_hover_text(hint)
+        })
+        .inner;
+    enabled && response.clicked()
+}
+
+pub(super) fn rail(app: &mut App, ui: &mut Ui, running: bool, shortcut: bool) -> bool {
+    let stopping = running
+        || rows(&app.detail, "subagents")
+            .iter()
+            .any(|t| t["completedAt"].is_null());
+    let custom = app.runtime != "approval-required"
+        || app.plan
+        || !s(&app.options, "reasoningEffort").is_empty();
+    let narrow = ui.available_width()
+        < if stopping || custom || running || app.queue.fresh {
+            410.
+        } else {
+            304.
+        };
+    let mut send = false;
+    let left = |app: &mut App, ui: &mut Ui| {
+        if button(ui, Icon::Paperclip, "", false)
+            .on_hover_text(crate::locale::tr("Attach file", "파일 첨부"))
+            .clicked()
+            && !app.jobs.busy(Job::Attachment)
+            && let Some(file) = rfd::FileDialog::new().pick_file()
+        {
+            app.load(Job::Attachment, "", json!(file));
+        }
+        app.dispatch_options(ui, running);
+        if app.runtime != "approval-required" {
+            chip(
+                ui,
+                mode_label(&app.runtime),
+                if app.runtime == "full-access" {
+                    error_color()
+                } else {
+                    muted()
+                },
+            );
+        }
+        if app.plan {
+            chip(ui, crate::locale::tr("Plan", "계획"), accent());
+        }
+        if !s(&app.options, "reasoningEffort").is_empty() {
+            app.model_options(ui);
+        }
+    };
+    if narrow {
+        ui.horizontal_wrapped(|ui| left(app, ui));
+    }
+    ui.horizontal(|ui| {
+        ui.set_height(32.);
+        ui.spacing_mut().item_spacing.x = 4.;
+        if !narrow {
+            left(app, ui);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let enabled = app.can_send_draft();
+            let hint = if app
+                .settings
+                .prefs
+                .send_shortcut
+                .requires_modifier(&app.draft.text)
+            {
+                crate::locale::message!("{} to send", "{} 전송", crate::settings::MOD_ENTER)
+            } else {
+                crate::locale::tr("Enter to send", "Enter 전송").to_owned()
+            };
+            send = (submit(ui, enabled, &hint) || shortcut) && enabled;
+            app.voice_button(ui);
+            if stopping
+                && button(ui, Icon::Stop, "", true)
+                    .on_hover_text(crate::locale::tr("Stop task", "작업 중지"))
+                    .clicked()
+            {
+                app.command(Job::Mutate, json!({"type":"thread.stop"}));
+            }
+            app.models(ui);
+        });
+    });
+    send
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, Event, Modifiers, PointerButton, RawInput};
+    #[test]
+    fn reserve_footer_for_workspace_details_or_guest_state() {
+        let empty = json!({});
+        assert!(!needs_footer(&empty, &empty, false));
+        assert!(needs_footer(&json!({"refName":"main"}), &empty, false));
+        assert!(needs_footer(
+            &json!({"workingTree":{"files":[{"path":"demo"}]}}),
+            &empty,
+            false
+        ));
+        for d in [
+            json!({"thread":{"guestShare":{}}}),
+            json!({"thread":{"worktreePath":"/demo"}}),
+            json!({"runs":[{"status":"running","workspacePreparation":{"type":"worktree"}}]}),
+        ] {
+            assert!(needs_footer(&empty, &d, false));
+        }
+        assert!(needs_footer(&empty, &empty, true));
+    }
+    #[test]
+    fn click_requires_a_fresh_release_while_enabled() {
+        let ctx = Context::default();
+        let pos = egui::pos2(24., 24.);
+        let frame = |enabled, pressed: Option<bool>| {
+            let mut hit = false;
+            let mut events = vec![Event::PointerMoved(pos)];
+            if let Some(pressed) = pressed {
+                events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        hit = submit(ui, enabled, "Send");
+                    });
+                },
+            );
+            hit
+        };
+        assert!(!frame(false, None));
+        assert!(!frame(false, Some(true)));
+        assert!(!frame(false, Some(false)));
+        assert!(!frame(true, None));
+        assert!(!frame(true, Some(true)));
+        assert!(frame(true, Some(false)));
+        assert!(!frame(true, None));
+        assert!(!frame(true, Some(true)));
+        assert!(!frame(false, Some(false)));
+    }
+}

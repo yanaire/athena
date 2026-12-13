@@ -10,6 +10,7 @@ fn item() -> Value {
 
 #[test]
 fn blank_fallback_is_per_finished_run_and_excludes_embedded_results() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let mut msg = item();
     msg["text"] = json!("  \n ");
     let mut html = json!({"type":"dynamic_tool","status":"completed","runId":"sample","output":{"structuredContent":{"htmlRender":{"attachmentId":"link"}}}});
@@ -115,6 +116,7 @@ fn button_at(pos: Pos2, pressed: bool) -> Event {
 }
 #[test]
 fn hover_and_copy_do_not_move_the_answer_or_trigger_an_action() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let ctx = Context::default();
     let reply = item();
     let draw = |events| frame(&ctx, &reply, 736., Some(false), events);
@@ -140,6 +142,7 @@ fn hover_and_copy_do_not_move_the_answer_or_trigger_an_action() {
 
 #[test]
 fn keyboard_navigation_and_reading_keep_the_footer_visible() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let ctx = Context::default();
     let reply = item();
     let draw = |events| frame(&ctx, &reply, 250., Some(false), events);
@@ -176,6 +179,7 @@ fn keyboard_navigation_and_reading_keep_the_footer_visible() {
 }
 #[test]
 fn inline_file_actions_survive_wrap_without_leaking_tool_events() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let ctx = Context::default();
     let mut reply = item();
     reply["text"] = json!(format!("{}\n\n[Note](notes.md)", ANSWER.repeat(8)));
@@ -197,6 +201,7 @@ fn inline_file_actions_survive_wrap_without_leaking_tool_events() {
 }
 #[test]
 fn more_menu_survives_pointer_departure_and_activates_only_the_selected_item() {
+    crate::locale::activate(crate::locale::Language::Korean);
     for (label, fork, side) in [
         ("여기서 대화 분기", true, false),
         ("사이드 채팅에서 질문", false, true),
@@ -231,6 +236,7 @@ fn more_menu_survives_pointer_departure_and_activates_only_the_selected_item() {
 
 #[test]
 fn streaming_and_voice_rows_keep_their_controls_and_never_auto_submit() {
+    crate::locale::activate(crate::locale::Language::Korean);
     let mut reply = item();
     reply["streaming"] = json!(true);
     let streaming = frame(&Context::default(), &reply, 252., Some(false), vec![]);

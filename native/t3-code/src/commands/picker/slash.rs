@@ -167,13 +167,24 @@ impl Completion {
                     .show(ui, |ui| {
                         ui.set_width((field.interact_rect.width() - 20.).max(1.));
                         if owner.is_some() {
-                            row(ui, Icon::Chat, "/model   이 대화의 모델 선택", true)
+                            row(
+                                ui,
+                                Icon::Chat,
+                                crate::locale::tr(
+                                    "/model   Choose a model for this thread",
+                                    "/model   이 대화의 모델 선택",
+                                ),
+                                true,
+                            )
                         } else {
                             ui.disable();
                             row(
                                 ui,
                                 Icon::Chat,
-                                "모델 선택 불가 · 다시 입력하거나 Esc",
+                                crate::locale::tr(
+                                    "Model picker unavailable · Retype or press Esc",
+                                    "모델 선택 불가 · 다시 입력하거나 Esc",
+                                ),
                                 false,
                             )
                         }

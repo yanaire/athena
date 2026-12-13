@@ -3,7 +3,7 @@ use crate::{
     panels::{Panel, Tools},
     theme::*,
 };
-use egui::{Context, Frame, Margin, RichText, Stroke, Ui, vec2};
+use egui::{Context, Frame, Ui, vec2};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -81,7 +81,7 @@ pub fn s<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 pub(crate) fn title_of(row: &Value) -> &str {
     match s(row, "title") {
-        "New thread" => "새 대화",
+        "" if row.is_object() => crate::locale::tr("New thread", "새 대화"),
         value => value,
     }
 }
@@ -374,7 +374,11 @@ impl App {
     }
 
     pub fn create(&mut self, project: String) {
-        self.create_in(project, json!({"type":"root"}), "새 대화");
+        self.create_in(
+            project,
+            json!({"type":"root"}),
+            crate::locale::tr("New thread", "새 대화"),
+        );
     }
     pub fn create_in(&mut self, project: String, strategy: Value, title: &str) {
         if self.tools.dirty() {
@@ -781,12 +785,18 @@ impl App {
             self.logo.id(),
             &self.shell,
             &self.project,
-            self.archived,
+            chrome::ListMode {
+                archived: self.archived,
+                grouped: self.settings.prefs.grouped,
+            },
             &mut self.query,
         );
         #[cfg(feature = "smoke")]
         if let Some(smoke) = &mut self.smoke {
             smoke.observe_new_button(controls.new_thread.id);
+        }
+        if controls.collapse.clicked() {
+            self.hidden = true;
         }
         if controls.open.clicked() {
             self.pick_folder();
@@ -836,9 +846,19 @@ impl App {
                     self.inbox.sort(&mut visible, now);
                 }
                 if visible.is_empty() {
-                    caption(ui, "표시할 대화가 없습니다.");
+                    caption(
+                        ui,
+                        crate::locale::tr("No threads found", "표시할 대화가 없습니다."),
+                    );
                 }
-                if !self.settings.prefs.grouped {
+                // A single expanded project is already identified on every
+                // card. Never drop a collapsed, empty or compact group.
+                let single = projects.len() == 1
+                    && !visible.is_empty()
+                    && !self.settings.prefs.compact
+                    && !self.inbox.collapsed.contains(s(&projects[0], "id"))
+                    && visible.iter().all(|t| t["projectId"] == projects[0]["id"]);
+                if !self.settings.prefs.grouped || single {
                     for t in visible {
                         self.inbox_row(ui, t);
                     }
@@ -856,7 +876,8 @@ impl App {
                     }
                     let mut expanded = true;
                     ui.horizontal(|ui| {
-                        let r = control_project(ui, s(project, "title"), pid == self.project);
+                        let name = chrome::paint::project_name(project);
+                        let r = control_project(ui, name, pid == self.project);
                         let collapse = !searching && self.inbox.collapsed.contains(pid);
                         expanded = !collapse;
                         if collapse {
@@ -881,8 +902,11 @@ impl App {
                             }
                         } else if r
                             .on_hover_text(format!(
-                                "{}\n폴더 아이콘으로 목록 접기 및 펼치기",
-                                s(project, "workspaceRoot")
+                                "{name}\n{}",
+                                crate::locale::tr(
+                                    "Use the folder icon to expand or collapse this project",
+                                    "폴더 아이콘으로 목록 접기 및 펼치기"
+                                )
                             ))
                             .clicked()
                         {
@@ -901,10 +925,17 @@ impl App {
                             egui::WidgetInfo::labeled(
                                 egui::WidgetType::Button,
                                 add.enabled(),
-                                format!("{}에 대화 추가", s(project, "title")),
+                                if crate::locale::is_ko() {
+                                    format!("{name}에 대화 추가")
+                                } else {
+                                    format!("New thread in {name}")
+                                },
                             )
                         });
-                        if add.on_hover_text("여기에 대화 추가").clicked() {
+                        if add
+                            .on_hover_text(crate::locale::tr("New thread here", "여기에 대화 추가"))
+                            .clicked()
+                        {
                             self.create(pid.into());
                         }
                     });
@@ -916,14 +947,14 @@ impl App {
                     ui.add_space(12.);
                 }
             });
-        let line = ui.cursor().left_top() + vec2(0., 1.);
-        ui.painter().line_segment(
-            [line, line + vec2(ui.available_width(), 0.)],
-            Stroke::new(1_f32, border()),
-        );
+        self.inbox
+            .settled_bar(ui, &self.shell, !self.archived && !searching);
         let utilities = chrome::footer(ui, |ui| self.forge_nav(ui));
         if utilities.settings.clicked() {
             self.open_settings(0);
+        }
+        if utilities.usage.clicked() {
+            self.open_settings(6);
         }
         if utilities.project.clicked() {
             self.open_settings(1);
@@ -939,42 +970,20 @@ impl App {
             return;
         }
         ui.horizontal_centered(|ui| {
-            if button(ui, Icon::Back, "", self.hidden)
-                .on_hover_text("사이드바  ⌘B")
-                .clicked()
-            {
-                self.hidden = !self.hidden;
+            let bar = crate::inbox::chrome::Workspace {
+                project: self.project_row(),
+                thread: &self.detail["thread"],
+                config: &self.config,
+                generation: self.generation,
+                hidden: self.hidden,
+                panel: self.tools.panel,
+                previous: self.commands.previous_panel,
             }
-            let project_title = s(self.project_row(), "title");
-            let project_text = RichText::new(project_title).color(muted()).size(13.);
-            ui.add_sized(
-                vec2((ui.available_width() * 0.22).min(180.), 25.),
-                egui::Label::new(project_text)
-                    .truncate()
-                    .halign(egui::Align::Min),
-            )
-            .on_hover_text(project_title);
-            ui.label(RichText::new("/").color(border()));
-            let title = title_of(&self.detail["thread"]);
-            let label = egui::Label::new(RichText::new(title).size(14.).strong())
-                .truncate()
-                .halign(egui::Align::Min);
-            let width = ui
-                .painter()
-                .layout_no_wrap(title.to_owned(), egui::FontId::proportional(14.), ink())
-                .size()
-                .x
-                + 8.;
-            ui.add_sized(
-                vec2(width.min((ui.available_width() - 265.).max(32.)), 25.),
-                label,
-            )
-            .on_hover_text(title);
-            if self.detail["thread"]["titleRegeneration"].is_object() {
-                ui.spinner();
+            .draw(ui);
+            if bar.reveal {
+                self.hidden = false;
             }
-            let more = button(ui, Icon::More, "", false).on_hover_text("대화 설정");
-            egui::Popup::menu(&more).show(|ui| {
+            egui::Popup::menu(&bar.title).show(|ui| {
                 if let Some(t) = rows(&self.shell, "threads")
                     .iter()
                     .find(|row| row["id"] == self.thread)
@@ -991,7 +1000,10 @@ impl App {
                     .add_enabled(
                         !rows(&self.detail, "messages").is_empty()
                             && self.detail["thread"]["titleRegeneration"].is_null(),
-                        egui::Button::new("모델로 제목 다시 생성"),
+                        egui::Button::new(crate::locale::tr(
+                            "Regenerate title with model",
+                            "모델로 제목 다시 생성",
+                        )),
                     )
                     .clicked()
                 {
@@ -1004,15 +1016,18 @@ impl App {
                 if self.detail["thread"]["lastTitleRegeneration"]["status"] == "failed" {
                     ui.colored_label(
                         error_color(),
-                        "제목 생성에 실패했습니다. 제공자 설정을 확인하세요.",
+                        crate::locale::tr(
+                            "Could not generate a title. Check your provider settings.",
+                            "제목 생성에 실패했습니다. 제공자 설정을 확인하세요.",
+                        ),
                     );
                 }
                 let pinned = self.detail["thread"]["pinnedAt"].is_string();
                 if ui
                     .button(if pinned {
-                        "고정 해제"
+                        crate::locale::tr("Unpin thread", "고정 해제")
                     } else {
-                        "대화 고정"
+                        crate::locale::tr("Pin thread", "대화 고정")
                     })
                     .clicked()
                 {
@@ -1025,9 +1040,9 @@ impl App {
                 let archived = self.detail["thread"]["archivedAt"].is_string();
                 if ui
                     .button(if archived {
-                        "보관함에서 꺼내기"
+                        crate::locale::tr("Unarchive thread", "보관함에서 꺼내기")
                     } else {
-                        "보관함으로 이동"
+                        crate::locale::tr("Archive thread", "보관함으로 이동")
                     })
                     .clicked()
                 {
@@ -1038,28 +1053,12 @@ impl App {
                     ui.close();
                 }
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let compact = ui.available_width() < 495.;
-                for (panel, ic, label) in [
-                    (Panel::Terminal, Icon::Terminal, "터미널"),
-                    (Panel::Browser, Icon::Globe, "브라우저"),
-                    (Panel::Device, Icon::Device, "기기"),
-                    (Panel::Diff, Icon::Branch, "변경"),
-                    (Panel::Files, Icon::Files, "파일"),
-                ] {
-                    if button(
-                        ui,
-                        ic,
-                        if compact { "" } else { label },
-                        self.tools.panel == panel,
-                    )
-                    .on_hover_text(label)
-                    .clicked()
-                    {
-                        self.toggle_panel(panel);
-                    }
+            if let Some(panel) = bar.panel {
+                if panel == self.tools.panel && !matches!(panel, Panel::Terminal | Panel::Side) {
+                    self.commands.previous_panel = panel;
                 }
-            });
+                self.toggle_panel(panel);
+            }
         });
     }
 
@@ -1151,8 +1150,10 @@ impl eframe::App for App {
                 || ctx.content_rect().width() > 800.)
         {
             egui::SidePanel::left("threads")
-                .default_width(244.)
-                .width_range(204.0..=(ctx.content_rect().width() - 610.).clamp(204., 360.))
+                .default_width(256.)
+                .width_range(crate::inbox::chrome::width_range(
+                    ctx.content_rect().width(),
+                ))
                 .resizable(true)
                 .frame(
                     Frame::new()
@@ -1162,11 +1163,12 @@ impl eframe::App for App {
                 .show(ctx, |ui| self.sidebar(ui));
         }
         egui::TopBottomPanel::top("header")
-            .exact_height(57.)
+            .exact_height(52.)
+            .show_separator_line(false)
             .frame(
                 Frame::new()
                     .fill(canvas())
-                    .inner_margin(Margin::symmetric(15, 0)),
+                    .inner_margin(crate::inbox::chrome::WORKSPACE_MARGIN),
             )
             .show(ctx, |ui| self.header(ui));
         if let Some(message) = self.error.clone() {

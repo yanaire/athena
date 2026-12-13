@@ -65,11 +65,59 @@ pub(super) fn title(config: &Value, active: (&str, &str)) -> String {
     format!("{provider} · {name}")
 }
 
+fn compact_title<'a>(config: &'a Value, active: (&str, &str), full: &'a str) -> &'a str {
+    let providers = rows(config, "providers");
+    let mut selected = providers.iter().filter(|p| p["instanceId"] == active.0);
+    let Some(p) = selected.next().filter(|_| selected.next().is_none()) else {
+        return full;
+    };
+    let Some(model) = rows(p, "models").iter().find(|m| m["slug"] == active.1) else {
+        return full;
+    };
+    let name = s(model, "name");
+    if name.trim().is_empty()
+        || !valid_instance_id(active.0)
+        || full.starts_with('[')
+        || providers
+            .iter()
+            .flat_map(|p| rows(p, "models"))
+            .filter(|m| m["name"] == name || m["slug"] == active.1)
+            .count()
+            != 1
+    {
+        return full;
+    }
+    if s(p, "driver") == "codex"
+        && let Some(short) = name.strip_prefix("GPT-")
+        && short.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && !providers
+            .iter()
+            .flat_map(|row| rows(row, "models"))
+            .any(|m| m["name"] == short)
+    {
+        return short;
+    }
+    name
+}
+
 impl Picker {
     pub(super) fn trigger(&mut self, ui: &mut Ui, config: &Value, active: (&str, &str)) {
         let label = title(config, active);
+        // Keep duplicate accounts explicit. Only abbreviate the provider
+        // when its model is unique, retaining the qualified tooltip.
+        let condensed = compact_title(config, active, &label);
         let size = egui::vec2(
-            ui.available_width().clamp(72., 144.),
+            (ui.painter()
+                .layout_no_wrap(
+                    condensed.to_owned(),
+                    egui::FontId::proportional(14.),
+                    crate::theme::ink(),
+                )
+                .size()
+                .x
+                + 24.)
+                .clamp(72., 184.)
+                .min(ui.available_width().max(36.)),
             ui.spacing().interact_size.y,
         );
         let button = ui
@@ -77,9 +125,17 @@ impl Picker {
                 if self.visit.is_none() {
                     ui.disable();
                 }
-                ui.add_sized(size, egui::Button::new(&label).truncate())
-                    .on_hover_text(&label)
-                    .on_disabled_hover_text("모델 목록을 확인하고 있습니다.")
+                ui.add_sized(
+                    size,
+                    egui::Button::new(egui::RichText::new(condensed).size(14.))
+                        .frame(false)
+                        .truncate(),
+                )
+                .on_hover_text(&label)
+                .on_disabled_hover_text(crate::locale::tr(
+                    "Checking the model catalog.",
+                    "모델 목록을 확인하고 있습니다.",
+                ))
             })
             .inner;
         #[cfg(feature = "smoke")]
@@ -211,8 +267,8 @@ impl Search {
                             self.visible = false;
                         }
                     };
-                    tab(Scope::All, "전체");
-                    tab(Scope::Favorites, "즐겨찾기");
+                    tab(Scope::All, crate::locale::tr("All", "전체"));
+                    tab(Scope::Favorites, crate::locale::tr("Favorites", "즐겨찾기"));
                     let mut previous = None;
                     for entry in entries {
                         if previous != Some(&entry.key.instance) {
@@ -225,5 +281,32 @@ impl Search {
         let mut list = ui.new_child(egui::UiBuilder::new().id_salt("models").max_rect(body));
         list.set_clip_rect(body.intersect(ui.clip_rect()));
         list
+    }
+}
+
+#[cfg(test)]
+mod compact_tests {
+    use super::compact_title;
+    use serde_json::json;
+    #[test]
+    fn abbreviate_only_unique_codex_models_and_never_hide_ambiguous_accounts() {
+        let mut config = json!({"providers":[{"instanceId":"codex","driver":"codex","models":[{"slug":"test","name":"GPT-6 Astra"}]}]});
+        let label = "Codex · GPT-6 Astra";
+        let active = ("codex", "test");
+        assert_eq!(compact_title(&config, active, label), "6 Astra");
+        assert_eq!(
+            compact_title(&config, active, "[codex] Team · GPT-6 Astra"),
+            "[codex] Team · GPT-6 Astra"
+        );
+        config["providers"][0]["models"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"slug":"another","name":"6 Astra"}));
+        assert_eq!(compact_title(&config, active, label), "GPT-6 Astra");
+        config["providers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"instanceId":"team","models":[{"slug":"test","name":"GPT-6 Astra"}]}));
+        assert_eq!(compact_title(&config, active, label), label);
     }
 }

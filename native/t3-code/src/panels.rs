@@ -75,7 +75,13 @@ impl App {
 
     pub fn file_search(&mut self, content: bool) {
         if self.tools.dirty() {
-            self.error = Some("편집 중인 파일을 먼저 저장해 주세요.".into());
+            self.error = Some(
+                crate::locale::tr(
+                    "Save your edited file first.",
+                    "편집 중인 파일을 먼저 저장해 주세요.",
+                )
+                .into(),
+            );
             return;
         }
         self.tools.file.clear();
@@ -153,12 +159,12 @@ impl App {
 
     pub fn side_panel(&mut self, ctx: &Context) {
         let label = match self.tools.panel {
-            Panel::Files => "프로젝트 파일",
-            Panel::Diff => "변경 사항",
-            Panel::Terminal => "터미널",
-            Panel::Side => "사이드 채팅",
-            Panel::Browser => "브라우저",
-            Panel::Device => "기기",
+            Panel::Files => crate::locale::tr("Project files", "프로젝트 파일"),
+            Panel::Diff => crate::locale::tr("Changes", "변경 사항"),
+            Panel::Terminal => crate::locale::tr("Terminal", "터미널"),
+            Panel::Side => crate::locale::tr("Side chat", "사이드 채팅"),
+            Panel::Browser => crate::locale::tr("Browser", "브라우저"),
+            Panel::Device => crate::locale::tr("Devices", "기기"),
             Panel::None => return,
         };
         let max_width = if self.commands.maximized {
@@ -188,7 +194,7 @@ impl App {
                     ui.label(RichText::new(label).size(16.).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if button(ui, Icon::Close, "", false)
-                            .on_hover_text("패널 닫기")
+                            .on_hover_text(crate::locale::tr("Close panel", "패널 닫기"))
                             .clicked()
                         {
                             self.close_side();
@@ -197,13 +203,16 @@ impl App {
                             self.commands.maximized = false;
                         }
                         if button(ui, Icon::Arrow, "", self.commands.maximized)
-                            .on_hover_text("패널 확대 / 축소")
+                            .on_hover_text(crate::locale::tr(
+                                "Expand or restore panel",
+                                "패널 확대 / 축소",
+                            ))
                             .clicked()
                         {
                             self.commands.maximized = !self.commands.maximized;
                         }
                         if button(ui, Icon::Refresh, "", false)
-                            .on_hover_text("새로고침")
+                            .on_hover_text(crate::locale::tr("Refresh", "새로고침"))
                             .clicked()
                         {
                             self.load_panel();
@@ -245,8 +254,13 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 if button(ui, Icon::Back, "", false).clicked() {
                     if self.tools.dirty() {
-                        self.error =
-                            Some("저장하거나 변경을 취소한 뒤 파일 목록으로 돌아가세요.".into());
+                        self.error = Some(
+                            crate::locale::tr(
+                                "Save or discard changes before returning to the file list.",
+                                "저장하거나 변경을 취소한 뒤 파일 목록으로 돌아가세요.",
+                            )
+                            .into(),
+                        );
                     } else {
                         self.tools.file.clear();
                         self.load_panel();
@@ -259,24 +273,39 @@ impl App {
             }
             ui.horizontal(|ui| {
                 if self.tools.preview {
-                    caption(ui, "이 파일은 미리보기만 가능합니다.");
+                    caption(
+                        ui,
+                        crate::locale::tr(
+                            "This file is read-only.",
+                            "이 파일은 미리보기만 가능합니다.",
+                        ),
+                    );
                 } else if self.tools.dirty() {
                     if ui
-                        .add_enabled(!self.jobs.busy(Job::Save), egui::Button::new("저장   ⌘S"))
+                        .add_enabled(
+                            !self.jobs.busy(Job::Save),
+                            egui::Button::new(crate::locale::tr("Save   ⌘S", "저장   ⌘S")),
+                        )
                         .clicked()
                     {
                         self.save_file();
                     }
                     if ui
-                        .add_enabled(!self.jobs.busy(Job::Save), egui::Button::new("변경 취소"))
+                        .add_enabled(
+                            !self.jobs.busy(Job::Save),
+                            egui::Button::new(crate::locale::tr("Discard changes", "변경 취소")),
+                        )
                         .clicked()
                     {
                         self.tools.text = self.tools.saved.clone();
                     }
                 } else {
-                    chip(ui, "저장됨", success());
+                    chip(ui, crate::locale::tr("Saved", "저장됨"), success());
                 }
-                caption(ui, &format!("{}줄", self.tools.text.lines().count()));
+                caption(
+                    ui,
+                    &crate::locale::message!("{} lines", "{}줄", self.tools.text.lines().count()),
+                );
             });
             ui.separator();
             let mut scroll = egui::ScrollArea::both().auto_shrink([false, false]);
@@ -302,28 +331,39 @@ impl App {
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
             changed |= ui
-                .selectable_value(&mut self.tools.content_search, false, "파일 이름")
+                .selectable_value(
+                    &mut self.tools.content_search,
+                    false,
+                    crate::locale::tr("File name", "파일 이름"),
+                )
                 .changed();
             changed |= ui
-                .selectable_value(&mut self.tools.content_search, true, "내용")
+                .selectable_value(
+                    &mut self.tools.content_search,
+                    true,
+                    crate::locale::tr("Content", "내용"),
+                )
                 .changed();
             if self.tools.content_search {
                 changed |= ui
                     .toggle_value(&mut self.tools.case_sensitive, "Aa")
-                    .on_hover_text("대소문자 구분")
+                    .on_hover_text(crate::locale::tr("Case sensitive", "대소문자 구분"))
                     .changed();
                 changed |= ui
-                    .toggle_value(&mut self.tools.whole_word, "단어")
+                    .toggle_value(
+                        &mut self.tools.whole_word,
+                        crate::locale::tr("Whole word", "단어"),
+                    )
                     .changed();
                 changed |= ui
                     .toggle_value(&mut self.tools.regex, ".*")
-                    .on_hover_text("정규식")
+                    .on_hover_text(crate::locale::tr("Regex", "정규식"))
                     .changed();
             }
         });
         let r = ui.add(
             egui::TextEdit::singleline(&mut self.tools.search)
-                .hint_text("프로젝트에서 검색")
+                .hint_text(crate::locale::tr("Search project", "프로젝트에서 검색"))
                 .desired_width(f32::INFINITY),
         );
         if self.tools.focus_search {
@@ -338,18 +378,25 @@ impl App {
             let matches = rows(result, "matches");
             caption(
                 ui,
-                &format!(
+                &crate::locale::message!(
+                    "Matching lines: {}{}",
                     "{}개의 일치하는 줄{}",
                     matches.len(),
                     if result["truncated"] == true {
-                        " (일부 생략)"
+                        crate::locale::tr(" (truncated)", " (일부 생략)")
                     } else {
                         ""
                     }
                 ),
             );
             if result["regexFallbackError"].is_string() {
-                caption(ui, "정규식을 해석할 수 없어 일반 텍스트로 검색했습니다.");
+                caption(
+                    ui,
+                    crate::locale::tr(
+                        "Invalid regular expression. Showing plain text matches instead.",
+                        "정규식을 해석할 수 없어 일반 텍스트로 검색했습니다.",
+                    ),
+                );
             }
             let mut open = None;
             egui::ScrollArea::vertical().show(ui, |ui| {
@@ -385,7 +432,7 @@ impl App {
         if !self.tools.directory.is_empty() {
             ui.horizontal(|ui| {
                 if button(ui, Icon::Back, "", false)
-                    .on_hover_text("상위 폴더")
+                    .on_hover_text(crate::locale::tr("Parent folder", "상위 폴더"))
                     .clicked()
                 {
                     self.tools.directory = Path::new(&self.tools.directory)
@@ -406,7 +453,10 @@ impl App {
                 if self.jobs.busy(Job::Files) {
                     ui.spinner();
                 } else if entries.is_empty() {
-                    caption(ui, "표시할 파일이 없습니다.");
+                    caption(
+                        ui,
+                        crate::locale::tr("No files to display.", "표시할 파일이 없습니다."),
+                    );
                 }
                 ui.spacing_mut().item_spacing.y = 1.;
                 for entry in &entries {

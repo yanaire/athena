@@ -47,27 +47,27 @@ impl App {
         };
         let previous = s(&self.options, "reasoningEffort").to_owned();
         let label = |v: &str| match v {
-            "" => "기본",
-            "low" => "낮음",
-            "medium" => "보통",
-            "high" => "높음",
-            "xhigh" => "더 높음",
-            "minimal" => "최소",
-            "max" => "최대",
-            _ => "끔",
+            "" => crate::locale::tr("Default", "기본"),
+            "low" => crate::locale::tr("Low", "낮음"),
+            "medium" => crate::locale::tr("Medium", "보통"),
+            "high" => crate::locale::tr("High", "높음"),
+            "xhigh" => crate::locale::tr("Extra high", "더 높음"),
+            "minimal" => crate::locale::tr("Minimal", "최소"),
+            "max" => crate::locale::tr("Max", "최대"),
+            _ => crate::locale::tr("Off", "끔"),
         };
         let mut next = previous.clone();
         egui::ComboBox::from_id_salt("effort")
             .width(65.)
             .selected_text(label(&next))
             .show_ui(ui, |ui| {
-                caption(ui, "추론 수준");
+                caption(ui, crate::locale::tr("Reasoning effort", "추론 수준"));
                 for level in levels {
                     ui.selectable_value(&mut next, (*level).into(), label(level));
                 }
             })
             .response
-            .on_hover_text("추론 수준");
+            .on_hover_text(crate::locale::tr("Reasoning effort", "추론 수준"));
         if next != previous {
             if next.is_empty() {
                 if let Some(map) = self.options.as_object_mut() {

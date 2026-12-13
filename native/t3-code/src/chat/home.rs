@@ -26,9 +26,16 @@ pub(super) fn idle(detail: &Value) -> bool {
 pub(super) fn message(ui: &mut Ui) {
     ui.centered_and_justified(|ui| {
         ui.add(
-            egui::Label::new(RichText::new(EMPTY).size(14.).color(muted()))
-                .halign(egui::Align::Center)
-                .wrap(),
+            egui::Label::new(
+                RichText::new(crate::locale::tr(
+                    "Send a message to start the conversation.",
+                    EMPTY,
+                ))
+                .size(14.)
+                .color(muted()),
+            )
+            .halign(egui::Align::Center)
+            .wrap(),
         );
     });
 }
@@ -41,17 +48,26 @@ pub(super) enum Start {
 
 pub(super) fn quick_start(ui: &mut Ui) -> Option<Start> {
     ui.separator();
-    ui.weak("빠른 시작");
+    ui.weak(crate::locale::tr("Quick start", "빠른 시작"));
     for (label, action) in [
         (
-            "프로젝트 파악",
-            Start::Draft("프로젝트 구조와 주요 진입점을 설명해 주세요."),
+            crate::locale::tr("Explore project", "프로젝트 파악"),
+            Start::Draft(crate::locale::tr(
+                "Explain the project structure and its main entry points.",
+                "프로젝트 구조와 주요 진입점을 설명해 주세요.",
+            )),
         ),
         (
-            "코드 리뷰",
-            Start::Draft("현재 변경 내역에서 오류나 회귀 가능성을 찾아 주세요."),
+            crate::locale::tr("Review code", "코드 리뷰"),
+            Start::Draft(crate::locale::tr(
+                "Check the current changes for bugs or regressions.",
+                "현재 변경 내역에서 오류나 회귀 가능성을 찾아 주세요.",
+            )),
         ),
-        ("터미널 열기", Start::Terminal),
+        (
+            crate::locale::tr("Open terminal", "터미널 열기"),
+            Start::Terminal,
+        ),
     ] {
         if ui.button(label).clicked() {
             return Some(action);

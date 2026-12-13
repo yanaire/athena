@@ -12,9 +12,13 @@ pub(super) fn plain(item: &Value) -> bool {
 }
 
 pub(super) fn bubble(ui: &mut Ui, text: &str, editable: bool) -> bool {
+    let previous = ui.response().rect;
     ui.with_layout(Layout::top_down(Align::RIGHT), |ui| {
         ui.set_max_width(ui.available_width() * 0.8);
-        let bubble = Frame::new().fill(side()).corner_radius(16).inner_margin(12);
+        let bubble = Frame::new()
+            .fill(bubble_color(ui.visuals().dark_mode))
+            .corner_radius(16)
+            .inner_margin(12);
         // Align the whole bubble to the right, not the text on each line.
         // Let egui wrap long words and keep its usual selectable Label.
         // ChatMarkdown uses text-sm with leading-relaxed in the pinned UI.
@@ -29,16 +33,33 @@ pub(super) fn bubble(ui: &mut Ui, text: &str, editable: bool) -> bool {
         ui.spacing_mut().item_spacing.y = 4.;
         bubble.show(ui, |ui| ui.label(body));
 
-        // The edit target stays visible and focusable outside the text.
+        // Keep the keyboard target in the layout even when its toolbar is at rest.
+        let active = super::assistant_message::engaged(ui, previous)
+            || super::assistant_message::engaged(ui, ui.min_rect());
         ui.spacing_mut().interact_size.y = ui.text_style_height(&egui::TextStyle::Button);
         ui.horizontal_wrapped(|ui| {
-            let edit = editable && ui.small_button("여기서 수정").clicked();
-            caption(ui, "나");
+            if !active {
+                ui.set_opacity(0.);
+            }
+            let edit = editable
+                && ui
+                    .small_button(crate::locale::tr("Edit from here", "여기서 수정"))
+                    .clicked()
+                && active;
+            caption(ui, crate::locale::tr("You", "나"));
             edit
         })
         .inner
     })
     .inner
+}
+
+fn bubble_color(dark: bool) -> egui::Color32 {
+    if dark {
+        side()
+    } else {
+        egui::Color32::from_rgb(235, 235, 237)
+    }
 }
 
 #[cfg(test)]

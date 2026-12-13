@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 mod answers;
 mod assistant_message;
+mod composer_layout;
 mod landing;
 mod pages;
 pub(crate) use pages::Pages;
@@ -34,10 +35,10 @@ mod user_message;
 
 fn mode_label(mode: &str) -> &'static str {
     match mode {
-        "auto-accept-edits" => "편집 허용",
-        "auto" => "자동 검토",
-        "full-access" => "전체 접근",
-        _ => "승인 필요",
+        "auto-accept-edits" => crate::locale::tr("Allow edits", "편집 허용"),
+        "auto" => crate::locale::tr("Auto review", "자동 검토"),
+        "full-access" => crate::locale::tr("Full access", "전체 접근"),
+        _ => crate::locale::tr("Ask for approval", "승인 필요"),
     }
 }
 
@@ -75,42 +76,13 @@ impl App {
                     .find(|t| t["secretStatus"] == "pending" && t["completedAt"].is_null())
             })
             .cloned();
-        let footer = egui::Rect::from_min_size(
-            egui::pos2(rect.left(), rect.bottom() - 41.),
-            vec2(rect.width(), 28.),
-        );
-        let mut bar = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(footer)
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        self.workspace_button(&mut bar);
-        let files = rows(&self.git["workingTree"], "files");
-        if !files.is_empty() && bar.link(format!("변경 {}개", files.len())).clicked() {
-            self.toggle_panel(Panel::Diff);
-        }
-        self.guest_badge(&mut bar);
-        if bar.available_width() > 125. {
-            bar.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let chord = if self
-                    .settings
-                    .prefs
-                    .send_shortcut
-                    .requires_modifier(&self.draft.text)
-                {
-                    crate::settings::MOD_ENTER
-                } else {
-                    "Enter"
-                };
-                caption(ui, &format!("{chord} 전송"));
-            });
-        }
+        let bottom = composer_layout::footer(self, ui, rect);
         let id = ui.id().with(("input-height", pending.is_some()));
         let height = ui
             .data(|d| d.get_temp::<f32>(id))
-            .unwrap_or(134.)
+            .unwrap_or(112.)
             .min(rect.height() - 88.);
-        let top = footer.top() - height - 6.;
+        let top = bottom - height;
         let composer =
             egui::Rect::from_min_size(egui::pos2(rect.left(), top), vec2(rect.width(), height));
         let mut input = ui.new_child(
@@ -185,7 +157,7 @@ impl App {
         egui::ScrollArea::vertical().id_salt(("chat",&self.thread)).stick_to_bottom(true)
             .auto_shrink([false,false]).show(ui,|ui|{
                 ui.set_width(ui.available_width());
-                ui.add_space(14.);
+                ui.add_space(24.);
                 self.inherited_history(ui);
                 for item in rows(&self.detail,"turnItems"){
                     let kind=s(item,"type");
@@ -195,7 +167,7 @@ impl App {
                             if user_message::bubble(ui,s(item,"text"),can_rewind){
                                 rewind=Some(item.clone());
                             }
-                            ui.add_space(8.);
+                            ui.add_space(10.);
                         }
                         "user_message"=>{
                             Frame::new().fill(side()).corner_radius(11).inner_margin(Margin::symmetric(16,12)).show(ui,|ui|{
@@ -203,20 +175,20 @@ impl App {
                                 ui.horizontal(|ui|{
                                     let guest=&item["context"]["guest"];
                                     if guest.is_object(){
-                                        chip(ui,"게스트",accent());
+                                        chip(ui,crate::locale::tr("Guest", "게스트"),accent());
                                         ui.strong(s(guest,"name"));
-                                    }else{ui.label(RichText::new(match s(item,"createdBy"){"agent"=>"에이전트","system"=>"시스템",_=>"나"}).color(muted()).size(12.));}
-                                    if item["inputIntent"]=="queued_turn"{chip(ui,"취소됨",muted());}
-                                    if matches!(s(item,"inputIntent"),"steer"|"promoted_queued_to_steer"){chip(ui,"추가 지시",accent());}
-                                    if item["freshContext"]==true{chip(ui,"새 컨텍스트",muted());}
-                                    if can_rewind&&item["inputIntent"]=="turn_start"&&ui.small_button("여기서 수정").clicked(){
+                                    }else{ui.label(RichText::new(match s(item,"createdBy"){"agent"=>crate::locale::tr("Agent", "에이전트"),"system"=>crate::locale::tr("System", "시스템"),_=>crate::locale::tr("You", "나")}).color(muted()).size(12.));}
+                                    if item["inputIntent"]=="queued_turn"{chip(ui,crate::locale::tr("Canceled", "취소됨"),muted());}
+                                    if matches!(s(item,"inputIntent"),"steer"|"promoted_queued_to_steer"){chip(ui,crate::locale::tr("Steer", "추가 지시"),accent());}
+                                    if item["freshContext"]==true{chip(ui,crate::locale::tr("Fresh context", "새 컨텍스트"),muted());}
+                                    if can_rewind&&item["inputIntent"]=="turn_start"&&ui.small_button(crate::locale::tr("Edit from here", "여기서 수정")).clicked(){
                                         rewind=Some(item.clone());
                                     }
                                 });
                                 let text=item["context"]["guest"]["text"].as_str().unwrap_or_else(||s(item,"text"));
                                 if !text.is_empty(){ui.label(RichText::new(text).size(15.));}
                                 for a in rows(item,"attachments"){
-                                    if ui.link(s(a,"name")).on_hover_text("첨부 파일 저장").clicked(){export=Some(a.clone());}
+                                    if ui.link(s(a,"name")).on_hover_text(crate::locale::tr("Save attachment", "첨부 파일 저장")).clicked(){export=Some(a.clone());}
                                 }
                             });
                             ui.add_space(8.);
@@ -252,32 +224,32 @@ impl App {
                         }
                         "handoff_request"=>{
                             card().show(ui,|ui|{
-                                ui.strong("대화 이동 요청");
+                                ui.strong(crate::locale::tr("Thread transfer request", "대화 이동 요청"));
                                 if let Some(label)=item["label"].as_str(){caption(ui,label);}
                                 match s(item,"handoffStatus"){
                                     "pending"=>{ui.horizontal_wrapped(|ui|{
-                                        if primary(ui,Icon::Arrow,"대상 선택").clicked(){move_request=Some(item.clone());}
-                                        if ui.button("거절").clicked(){refuse_move=Some(item["id"].clone());}
+                                        if primary(ui,Icon::Arrow,crate::locale::tr("Choose destination", "대상 선택")).clicked(){move_request=Some(item.clone());}
+                                        if ui.button(crate::locale::tr("Decline", "거절")).clicked(){refuse_move=Some(item["id"].clone());}
                                     });}
-                                    "accepted"=>caption(ui,&format!("승인됨 · {}",s(item,"acceptedLabel"))),
-                                    "declined"=>caption(ui,"거절됨"),
-                                    _=>caption(ui,"취소됨"),
+                                    "accepted"=>caption(ui,&crate::locale::message!("Accepted · {}", "승인됨 · {}",s(item,"acceptedLabel"))),
+                                    "declined"=>caption(ui,crate::locale::tr("Declined", "거절됨")),
+                                    _=>caption(ui,crate::locale::tr("Canceled", "취소됨")),
                                 }
                             });
                         }
                         "link_request"=>{
                             card().show(ui,|ui|{
-                                ui.strong("다른 환경 연결 요청");
+                                ui.strong(crate::locale::tr("Environment connection request", "다른 환경 연결 요청"));
                                 ui.label(s(item,"reason"));
                                 if let Some(target)=item["url"].as_str().or(item["hint"].as_str()).or(item["environmentId"].as_str()){
                                     caption(ui,target);
                                 }
                                 match s(item,"linkStatus"){
-                                    "pending"=>if primary(ui,Icon::Arrow,"권한 검토").clicked(){link_request=Some(item.clone());},
-                                    "linked"=>{ui.label(format!("연결됨 · {}",s(item,"linkedLabel")));},
+                                    "pending"=>if primary(ui,Icon::Arrow,crate::locale::tr("Review permissions", "권한 검토")).clicked(){link_request=Some(item.clone());},
+                                    "linked"=>{ui.label(crate::locale::message!("Connected · {}", "연결됨 · {}",s(item,"linkedLabel")));},
                                     "failed"=>{ui.colored_label(error_color(),s(item,"failure"));},
-                                    "declined"=>caption(ui,"거절됨"),
-                                    _=>caption(ui,"취소됨"),
+                                    "declined"=>caption(ui,crate::locale::tr("Declined", "거절됨")),
+                                    _=>caption(ui,crate::locale::tr("Canceled", "취소됨")),
                                 }
                             });
                         }
@@ -286,7 +258,7 @@ impl App {
                         }
                         "secret_request"=>{
                             ui.horizontal_wrapped(|ui|{
-                                let state=match s(item,"secretStatus"){"saved"=>"전달됨","declined"=>"거절됨","pending"=>"입력 대기",_=>"취소됨"};
+                                let state=match s(item,"secretStatus"){"saved"=>crate::locale::tr("Delivered", "전달됨"),"declined"=>crate::locale::tr("Declined", "거절됨"),"pending"=>crate::locale::tr("Awaiting input", "입력 대기"),_=>crate::locale::tr("Canceled", "취소됨")};
                                 chip(ui,state,muted());
                                 ui.strong(s(item,"label"));
                             });
@@ -297,23 +269,23 @@ impl App {
                                 ui.set_min_width((ui.available_width()-2.).max(20.));
                                 ui.horizontal_wrapped(|ui|{
                                     let label=match s(item,"status"){
-                                        "completed"=>"완료","interrupted"=>"중지됨","failed"=>"실패","cancelled"=>"취소됨","waiting"=>"대기 중",_=>"작업 중",
+                                        "completed"=>crate::locale::tr("Completed", "완료"),"interrupted"=>crate::locale::tr("Stopped", "중지됨"),"failed"=>crate::locale::tr("Failed", "실패"),"cancelled"=>crate::locale::tr("Canceled", "취소됨"),"waiting"=>crate::locale::tr("Pending", "대기 중"),_=>crate::locale::tr("Working", "작업 중"),
                                     };
                                     if busy{ui.spinner();}
                                     chip(ui,label,if item["status"]=="failed"{error_color()}else{accent()});
-                                    ui.strong(item["title"].as_str().unwrap_or("하위 작업"));
+                                    ui.strong(item["title"].as_str().unwrap_or(crate::locale::tr("Subtask", "하위 작업")));
                                     if let Some(target)=item["childThreadId"].as_str()
-                                        &&button(ui,Icon::Chat,"대화 열기",false).clicked(){
+                                        &&button(ui,Icon::Chat,crate::locale::tr("Open thread", "대화 열기"),false).clicked(){
                                         open_agent=Some(target.to_owned());
                                     }
                                     let remote=&item["remoteChild"];
                                     if remote["threadId"].is_string(){
-                                        if button(ui,Icon::Chat,s(remote,"label"),false).on_hover_text("연결된 환경에서 대화 보기").clicked(){
+                                        if button(ui,Icon::Chat,s(remote,"label"),false).on_hover_text(crate::locale::tr("View thread in connected environment", "연결된 환경에서 대화 보기")).clicked(){
                                             open_remote=Some(remote.clone());
                                         }
-                                        if remote["stoppedThere"]==false{ui.small("원격 중지 요청 중");}
+                                        if remote["stoppedThere"]==false{ui.small(crate::locale::tr("Requesting remote stop", "원격 중지 요청 중"));}
                                     }
-                                    if busy&&(item["origin"]=="app_owned"||item["driver"]=="claudeAgent")&&button(ui,Icon::Stop,"중지",false).clicked(){
+                                    if busy&&(item["origin"]=="app_owned"||item["driver"]=="claudeAgent")&&button(ui,Icon::Stop,crate::locale::tr("Stop", "중지"),false).clicked(){
                                         stop_agent=Some(json!({"type":"subagent.stop","runId":item["runId"],"subagentId":item["subagentId"]}));
                                     }
                                 });
@@ -321,15 +293,15 @@ impl App {
                                     let wf=&task["workflow"];
                                     if wf.is_object(){
                                         ui.horizontal_wrapped(|ui|{
-                                            chip(ui,wf["name"].as_str().unwrap_or("워크플로"),muted());
-                                            if let Some(count)=wf["totalTokens"].as_u64(){ui.small(format!("{count} 토큰"));}
-                                            if let Some(count)=wf["toolCalls"].as_u64(){ui.small(format!("도구 {count}회"));}
-                                            if let Some(ms)=wf["durationMs"].as_u64(){ui.small(format!("{:.1}초",ms as f64/1000.));}
+                                            chip(ui,wf["name"].as_str().unwrap_or(crate::locale::tr("Workflow", "워크플로")),muted());
+                                            if let Some(count)=wf["totalTokens"].as_u64(){ui.small(crate::locale::message!("{count} tokens", "{count} 토큰"));}
+                                            if let Some(count)=wf["toolCalls"].as_u64(){ui.small(crate::locale::message!("Tool calls: {count}", "도구 {count}회"));}
+                                            if let Some(ms)=wf["durationMs"].as_u64(){ui.small(crate::locale::message!("{:.1}s", "{:.1}초",ms as f64/1000.));}
                                         });
                                     }
                                     if busy&&let Some(progress)=task["progress"].as_str().filter(|s|*s!=task["title"]){ui.label(progress);}
                                 }
-                                ui.collapsing(if item["result"].is_string(){"요청과 결과"}else{"요청 내용"},|ui|{
+                                ui.collapsing(if item["result"].is_string(){crate::locale::tr("Request and result", "요청과 결과")}else{crate::locale::tr("Request", "요청 내용")},|ui|{
                                     ui.label(s(item,"prompt"));
                                     if let Some(result)=item["result"].as_str(){
                                         ui.separator();
@@ -342,7 +314,7 @@ impl App {
                             pages.show(ui,&self.jobs,&self.thread,item);
                         }
                         "checkpoint"=>{
-                            if button(ui,Icon::Branch,&format!("{} · 변경 파일 {}개",item["title"].as_str().unwrap_or("체크포인트"),rows(item,"files").len()),false).clicked(){
+                            if button(ui,Icon::Branch,&crate::locale::message!("{} · Files changed: {}", "{} · 변경 파일 {}개",item["title"].as_str().unwrap_or(crate::locale::tr("Checkpoint", "체크포인트")),rows(item,"files").len()),false).clicked(){
                                 turn=rows(&self.detail,"checkpoints").iter().find(|cp|cp["id"]==item["checkpointId"]).and_then(|cp|cp["appRunOrdinal"].as_u64());
                             }
                         }
@@ -422,7 +394,13 @@ impl App {
         }
         if let Some(file) = opened {
             if self.tools.dirty() {
-                self.error = Some("편집 중인 파일을 먼저 저장해 주세요.".into());
+                self.error = Some(
+                    crate::locale::tr(
+                        "Save your edited file first.",
+                        "편집 중인 파일을 먼저 저장해 주세요.",
+                    )
+                    .into(),
+                );
             } else {
                 self.tools.panel = Panel::Files;
                 self.load(
@@ -491,14 +469,20 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .selectable_label(false, RichText::new(&text).color(accent()))
-                .on_hover_text("Tab 또는 →로 입력하기")
+                .on_hover_text(crate::locale::tr(
+                    "Tab or → to accept",
+                    "Tab 또는 →로 입력하기",
+                ))
                 .clicked()
             {
                 decision = Some(Decision::Accept);
             }
             chip(ui, "Tab · →", muted());
             if button(ui, Icon::Close, "", false)
-                .on_hover_text("이 추천 닫기 · Esc")
+                .on_hover_text(crate::locale::tr(
+                    "Dismiss suggestion · Esc",
+                    "이 추천 닫기 · Esc",
+                ))
                 .clicked()
             {
                 decision = Some(Decision::Dismiss);
@@ -521,78 +505,99 @@ impl App {
             .any(|r| r["completedAt"].is_null());
         let archived = self.detail["thread"]["archivedAt"].is_string();
         let mut send = false;
-        card().corner_radius(16).show(ui,|ui|{
+        composer_layout::frame(ui.visuals().dark_mode).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.;
             ui.set_min_width(ui.available_width());
-            if archived{
-                if ui.button("이 대화를 보관함에서 꺼내기").clicked(){self.command(Job::Mutate,json!({"type":"thread.unarchive"}));}
+            if archived {
+                if ui
+                    .button(crate::locale::tr(
+                        "Restore this thread from the archive",
+                        "이 대화를 보관함에서 꺼내기",
+                    ))
+                    .clicked()
+                {
+                    self.command(Job::Mutate, json!({"type":"thread.unarchive"}));
+                }
                 return;
             }
             self.voice_controls(ui);
-            if running{self.queue_list(ui);}
-            if !self.draft.attachments.is_empty(){
-                let mut remove=None;
-                ui.horizontal_wrapped(|ui|{
-                    for (index,item) in self.draft.attachments.iter().enumerate(){
-                        if button(ui,Icon::Close,s(item,"name"),true).clicked(){remove=Some(index);}
+            if running {
+                self.queue_list(ui);
+            }
+            if !self.draft.attachments.is_empty() {
+                let mut remove = None;
+                ui.horizontal_wrapped(|ui| {
+                    for (index, item) in self.draft.attachments.iter().enumerate() {
+                        if button(ui, Icon::Close, s(item, "name"), true).clicked() {
+                            remove = Some(index);
+                        }
                     }
                 });
-                if let Some(index)=remove{
-                    let a=self.draft.attachments.remove(index);
-                    self.load(Job::Mutate,"attachments.delete",json!({"attachmentId":a["id"]}));
+                if let Some(index) = remove {
+                    let a = self.draft.attachments.remove(index);
+                    self.load(
+                        Job::Mutate,
+                        "attachments.delete",
+                        json!({"attachmentId":a["id"]}),
+                    );
                 }
             }
-            self.model_command_input(ui.ctx(),input_id);
-            self.composer_completion(ui,input_id,running);
-            let shortcut=take_send(ui.ctx(),input_id,self.settings.prefs.send_shortcut,&self.draft.text);
-            let mut output=egui::ScrollArea::vertical().max_height(137.).id_salt("draft").show(ui,|ui|{
-                egui::TextEdit::multiline(&mut self.draft.text).id(input_id).desired_rows(3)
-                    .desired_width(f32::INFINITY).frame(false).font(egui::FontId::proportional(15.))
-                    .hint_text(if running{"다음 메시지를 대기열에 추가하세요"}else{"질문하거나 작업을 요청하세요"}).show(ui)
-            }).inner;
+            self.model_command_input(ui.ctx(), input_id);
+            self.composer_completion(ui, input_id, running);
+            let shortcut = take_send(
+                ui.ctx(),
+                input_id,
+                self.settings.prefs.send_shortcut,
+                &self.draft.text,
+            );
+            let mut output = egui::ScrollArea::vertical()
+                .max_height(137.)
+                .id_salt("draft")
+                .show(ui, |ui| {
+                    egui::TextEdit::multiline(&mut self.draft.text)
+                        .id(input_id)
+                        .desired_rows(2)
+                        .min_size(vec2(0., 54.))
+                        .margin(Margin::symmetric(8, 3))
+                        .desired_width(f32::INFINITY)
+                        .frame(false)
+                        .font(egui::FontId::proportional(14.))
+                        .hint_text(
+                            RichText::new(if running {
+                                crate::locale::tr(
+                                    "Queue a follow-up message",
+                                    "다음 메시지를 대기열에 추가하세요",
+                                )
+                            } else {
+                                crate::locale::tr(
+                                    "Ask anything. /model to choose a model",
+                                    "무엇이든 물어보세요. /model로 모델 선택",
+                                )
+                            })
+                            .color(muted()),
+                        )
+                        .show(ui)
+                })
+                .inner;
             self.voice.selected(&mut output);
             self.commands.recall.observe(&output);
             self.model_command_menu(&output);
-            let response=output.response;
-            if self.focus{response.request_focus();self.focus=false;}
-            self.commands.composer_focus=response.has_focus();
-            send=shortcut&&response.has_focus();
-            ui.add_space(3.);
-            let compact=ui.available_width()<598.;
-            let tiny=ui.available_width()<305.;
-            let controls=|app:&mut App,ui:&mut Ui|{
-                if button(ui,Icon::Paperclip,"",false).on_hover_text("파일 첨부").clicked() && !app.jobs.busy(Job::Attachment)
-                    && let Some(file)=rfd::FileDialog::new().pick_file(){
-                    app.load(Job::Attachment,"",json!(file));
-                }
-                if button(ui,Icon::More,"",false).on_hover_text("이 대화의 MCP 서버와 스킬").clicked(){app.open_agent_tools();}
-                if tiny{app.voice_button(ui);}
-                app.dispatch_options(ui,running);
-                app.models(ui);
-                if !tiny{app.model_options(ui);}
-            };
-            if compact{ui.horizontal(|ui|{controls(self,ui);});}
-            ui.horizontal(|ui|{
-                if !compact{controls(self,ui);}
-                if tiny{
-                    ui.menu_button(mode_label(&self.runtime),|ui|{
-                        self.model_options(ui);
-                        self.permission_control(ui);
-                    });
-                }else{self.permission_control(ui);}
-                if ui.toggle_value(&mut self.plan,"계획").changed(){
-                    self.command(Job::Mutate,json!({"type":"thread.interaction-mode.set","interactionMode":if self.plan{"plan"}else{"default"}}));
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                    let enabled=self.can_send_draft();
-                    if !tiny{self.voice_button(ui);}
-                    if ui.add_enabled_ui(enabled,|ui|primary(ui,Icon::Send,"").on_hover_text("전송")).inner.clicked(){send=true;}
-                    send&=enabled;
-                    if (running||rows(&self.detail,"subagents").iter().any(|t|t["completedAt"].is_null())) && button(ui,Icon::Stop,"",true).on_hover_text("작업 중지").clicked(){
-                        self.command(Job::Mutate,json!({"type":"thread.stop"}));
-                    }
-                });
-            });
-            if self.runtime=="full-access"{ui.colored_label(error_color(),"전체 접근 모드에서는 명령을 자동으로 실행할 수 있습니다.");}
+            let response = output.response;
+            if self.focus {
+                response.request_focus();
+                self.focus = false;
+            }
+            self.commands.composer_focus = response.has_focus();
+            send = composer_layout::rail(self, ui, running, shortcut && response.has_focus());
+            if self.runtime == "full-access" {
+                ui.colored_label(
+                    error_color(),
+                    crate::locale::tr(
+                        "Full access allows commands to run automatically.",
+                        "전체 접근 모드에서는 명령을 자동으로 실행할 수 있습니다.",
+                    ),
+                );
+            }
         });
         if send {
             self.send_message(running);
@@ -654,7 +659,13 @@ impl App {
         if !rows(&self.config, "providers").iter().any(|p| {
             p["instanceId"] == self.provider && p["installed"] == true && p["enabled"] == true
         }) {
-            self.error = Some("선택한 제공자의 CLI를 먼저 설치하고 로그인해 주세요.".into());
+            self.error = Some(
+                crate::locale::tr(
+                    "Install the selected provider’s CLI and sign in first.",
+                    "선택한 제공자의 CLI를 먼저 설치하고 로그인해 주세요.",
+                )
+                .into(),
+            );
             return;
         }
         self.commands.recall = Default::default();

@@ -22,6 +22,7 @@ struct Driver {
 
 impl Driver {
     fn new() -> Self {
+        crate::locale::activate(crate::locale::Language::Korean);
         let mut d = Self {
             width: 204.,
             height: 460.,
@@ -64,7 +65,10 @@ impl Driver {
                             TextureId::default(),
                             &self.shell,
                             &self.project,
-                            self.archived,
+                            ListMode {
+                                archived: self.archived,
+                                grouped: self.grouped,
+                            },
                             &mut self.query,
                         );
                         if controls.archive.clicked() {
@@ -95,6 +99,11 @@ impl Driver {
                                     self.first.get_or_insert(r.rect);
                                 }
                             });
+                        self.inbox.settled_bar(
+                            ui,
+                            &self.shell,
+                            !self.archived && self.query.trim().is_empty(),
+                        );
                         self.utilities = Some(footer(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.;
@@ -174,7 +183,7 @@ fn first_row_and_fixed_tools_fit_even_at_minimum_width_and_low_height() {
                 let first = d.first.unwrap();
                 assert_eq!(first.top(), if grouped { 136. } else { 102. });
                 assert!(head.search.rect.right() < head.open.rect.left());
-                assert!(head.open.rect.right() < head.new_thread.rect.left());
+                assert!(head.open.rect.right() <= head.new_thread.rect.left());
                 assert!(head.new_thread.rect.bottom() < first.top());
                 assert!(foot.settings.rect.right() < foot.project.rect.left());
                 assert!(foot.project.rect.right() < foot.palette.rect.left());
@@ -213,7 +222,7 @@ fn search_clear_archive_and_filters_stay_independent_when_keyboard_focus_moves()
     assert_eq!(d.query, "검토");
     assert_eq!(d.ctx.memory(|m| m.focused()), Some(search));
     assert_eq!(d.header().archive.rect.center(), archive);
-    let clear = d.header().open.rect.center() - vec2(ICON + GAP, 0.);
+    let clear = d.header().open.rect.center() - vec2(ICON + 12., 0.);
     assert!(named(&d.click(clear), "검색 지우기"));
     assert!(d.query.is_empty());
     assert_eq!(d.ctx.memory(|m| m.focused()), Some(search));
@@ -310,4 +319,113 @@ fn popup_tag_filter_survives_an_archive_round_trip() {
     assert!(!d.archived);
     assert_eq!(d.inbox.filter, "긴 태그");
     assert_eq!(d.hits, ["archive", "archive"]);
+}
+
+#[test]
+fn chrome_matches_256pt_rail_and_does_not_navigate_on_its_own() {
+    let mut d = Driver::new();
+    d.width = 256.;
+    d.height = 656.;
+    d.frame(vec![]);
+    assert!(d.hits.is_empty());
+    assert_eq!(d.header().collapse.rect.center(), egui::pos2(24., 26.));
+    assert_eq!(d.header().open.rect.center(), egui::pos2(205., 76.));
+    assert_eq!(d.header().new_thread.rect.center(), egui::pos2(233., 76.));
+    assert_eq!(d.header().search.rect.left(), 40.);
+    assert_eq!(d.header().search.rect.right(), 179.);
+    assert_eq!(d.footer().settings.rect.center(), egui::pos2(24., 632.));
+    assert_eq!(d.footer().usage.rect.center(), egui::pos2(96., 632.));
+    assert!(named(&d.click(egui::pos2(24., 26.)), "사이드바 접기"));
+    assert!(named(&d.click(egui::pos2(96., 632.)), "사용량"));
+    assert!(named(&d.click(egui::pos2(60., 632.)), "이슈 · PR · 저장소"));
+    d.frame(vec![]);
+    let out = d.frame(vec![]);
+    for label in ["이슈", "PR"] {
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text()==label))
+        );
+    }
+    d.key(Key::Escape);
+    d.frame(vec![]);
+    d.click(egui::pos2(36., 588.));
+    assert!(d.inbox.view == View::Settled);
+    d.click(egui::pos2(36., 588.));
+    assert!(d.inbox.view == View::All);
+    d.query = "검색 중".into();
+    d.frame(vec![]);
+    d.click(egui::pos2(36., 588.));
+    assert!(d.inbox.view == View::All);
+}
+
+#[test]
+fn width_uses_the_main_content_floor_and_single_group_can_still_fold() {
+    for (w, expected) in [
+        (768., 208.),
+        (820., 208.),
+        (864., 224.),
+        (900., 256.),
+        (1024., 256.),
+        (1440., 256.),
+    ] {
+        let range = width_range(w);
+        assert_eq!(256_f32.clamp(*range.start(), *range.end()), expected);
+    }
+    let mut d = Driver::new();
+    d.grouped = true;
+    d.frame(vec![]);
+    for (name, collapsed) in [("프로젝트 접기", true), ("프로젝트 펼치기", false)] {
+        let menu = d.header().archive.rect.center() - vec2(ICON + GAP, 0.);
+        d.click(menu);
+        d.frame(vec![]);
+        let out = d.frame(vec![]);
+        let pt = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == name => Some(t.pos + t.galley.size() / 2.),
+                _ => None,
+            })
+            .unwrap();
+        d.click(pt);
+        assert_eq!(d.inbox.collapsed.contains("current"), collapsed);
+        d.frame(vec![]);
+    }
+    assert!(d.hits.is_empty());
+}
+
+#[test]
+fn locale_keeps_toolbar_focus_filters_search_and_pending_actions() {
+    use crate::locale::{Language, activate};
+    let mut d = Driver::new();
+    let create = d.header().new_thread.id;
+    d.ctx.memory_mut(|m| m.request_focus(create));
+    activate(Language::English);
+    let out = d.frame(vec![]);
+    for label in ["Search", "Settled", "오프라인 예시"] {
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()==label)),
+            "{label}"
+        );
+    }
+    assert_eq!(d.ctx.memory(|m| m.focused()), Some(create));
+    assert!(named(&d.key(Key::Enter), "New thread"));
+    let pending = d.header().archive.rect.center() - vec2(2. * (ICON + GAP), 0.);
+    assert!(named(&d.click(pending), "1 thread needs a response"));
+    assert_eq!(d.inbox.filter_label(), "Needs a response");
+    activate(Language::Korean);
+    d.frame(vec![]);
+    assert_eq!(d.inbox.filter_label(), "응답 필요");
+    d.query = "Search 검색".into();
+    let search = d.header().search.id;
+    d.ctx.memory_mut(|m| m.request_focus(search));
+    activate(Language::English);
+    d.frame(vec![]);
+    assert_eq!(d.ctx.memory(|m| m.focused()), Some(search));
+    assert_eq!(d.query, "Search 검색");
+    assert!(named(&d.click(d.header().archive.rect.center()), "Archive"));
+    assert_eq!(d.hits, ["new", "archive"]);
 }
