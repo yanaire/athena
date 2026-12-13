@@ -102,6 +102,8 @@ impl Workspace<'_> {
         } else {
             false
         };
+        // Keep hit targets stable across font installation, language fallback
+        // and held clicks. Only the paint pass uses the named UI faces.
         let measure = |label: &str, size: f32| {
             ui.painter()
                 .layout_no_wrap(label.into(), FontId::proportional(size), ink())
@@ -122,22 +124,22 @@ impl Workspace<'_> {
         if self.project.is_object() && project_width >= 24. {
             let (r, response) = ui.allocate_exact_size(vec2(project_width, ICON), Sense::hover());
             paint::monogram(ui.painter(), r.left_center() + vec2(7., 0.), project, 14.);
-            text(
-                ui,
-                Rect::from_min_max(r.min + vec2(20., 0.), r.max),
+            labels::line(
+                ui.painter(),
+                // One point of the existing gutter absorbs fractional advances.
+                Rect::from_min_max(r.min + vec2(20., 1.), r.max + vec2(1., 1.)),
                 project,
+                labels::Face::Title(true),
                 muted(),
-                15.,
+                false,
             );
             response.on_hover_text(project);
             let (sep, _) = ui.allocate_exact_size(vec2(22., ICON), Sense::hover());
-            ui.painter().text(
-                sep.center(),
-                Align2::CENTER_CENTER,
-                "/",
-                FontId::proportional(14.),
-                muted(),
-            );
+            let slash =
+                ui.painter()
+                    .layout_job(labels::Face::Title(false).job(ui.painter(), "/", muted()));
+            ui.painter()
+                .galley(sep.center() - slash.size() / 2., slash, muted());
         }
         let width = width.min((ui.available_width() - slot.trailing - 8.).max(ICON));
         let (_, rect) = ui.allocate_space(vec2(width, ICON));
@@ -158,12 +160,13 @@ impl Workspace<'_> {
             );
         }
         let end = rect.right_center() - vec2(8., 0.);
-        text(
-            ui,
-            Rect::from_min_max(rect.min, rect.max - vec2(18., 0.)),
+        labels::line(
+            ui.painter(),
+            Rect::from_min_max(rect.min, rect.max - vec2(16., 0.)),
             name,
+            labels::Face::Title(true),
             ink(),
-            14.5,
+            false,
         );
         if self.thread["titleRegeneration"].is_object() {
             egui::Spinner::new().paint_at(ui, Rect::from_center_size(end, vec2(14., 14.)));

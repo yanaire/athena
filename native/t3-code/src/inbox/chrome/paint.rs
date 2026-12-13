@@ -155,12 +155,6 @@ pub(super) fn backdrop(ui: &Ui) {
     }
 }
 
-// The built-in proportional face is lighter than the web's UI face.
-// Compensate locally; never change content or the theme's global text.
-pub(in crate::inbox) fn label_color() -> Color32 {
-    blend(muted(), ink(), 0.55)
-}
-
 fn blend(front: Color32, back: Color32, strength: f32) -> Color32 {
     let channel = |a, b| (f32::from(a) * strength + f32::from(b) * (1. - strength)).round() as u8;
     Color32::from_rgb(

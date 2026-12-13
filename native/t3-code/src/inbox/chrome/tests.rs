@@ -429,3 +429,58 @@ fn locale_keeps_toolbar_focus_filters_search_and_pending_actions() {
     assert!(named(&d.click(d.header().archive.rect.center()), "Archive"));
     assert_eq!(d.hits, ["new", "archive"]);
 }
+
+#[test]
+fn inter_brand_and_small_labels_leave_sidebar_buttons_and_typed_search_unchanged() {
+    let mut d = Driver::new();
+    crate::locale::activate(crate::locale::Language::English);
+    d.width = 256.;
+    let bounds = |d: &Driver| {
+        let h = d.header();
+        let f = d.footer();
+        [
+            &h.collapse,
+            &h.archive,
+            &h.search,
+            &h.open,
+            &h.new_thread,
+            &f.settings,
+            &f.project,
+            &f.palette,
+        ]
+        .map(|r| (r.id, r.rect, r.interact_rect))
+    };
+    d.frame(vec![]);
+    let expected = bounds(&d);
+    let mut fonts = egui::FontDefinitions::default();
+    heading::install(&mut fonts);
+    d.ctx.set_fonts(fonts);
+    let out = d.frame(vec![]);
+    assert_eq!(bounds(&d), expected);
+    for (label, size) in [("Athena", 14.), ("Search", 14.), ("Settled", 12.)] {
+        let painted = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == label => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        let f = &painted.galley.job.sections[0].format;
+        assert!(
+            matches!(f.font_id.family, egui::FontFamily::Name(_)),
+            "{label}"
+        );
+        assert_eq!(f.font_id.size, size);
+        assert!(!painted.galley.elided);
+        if label == "Athena" {
+            assert!((painted.galley.size().x - 44.906).abs() < 1.);
+        }
+    }
+    d.header().search.request_focus();
+    let out = d.frame(vec![Event::Text("혼합 Query".into())]);
+    assert_eq!(d.query, "혼합 Query");
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+        Shape::Text(t) if t.galley.text()==d.query
+        && t.galley.job.sections[0].format.font_id.family == egui::FontFamily::Proportional)));
+}

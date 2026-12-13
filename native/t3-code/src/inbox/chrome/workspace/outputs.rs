@@ -194,12 +194,13 @@ impl Workspace<'_> {
             if active { ink() } else { muted() },
         );
         if width > ICON {
-            text(
-                ui,
-                Rect::from_min_max(r.rect.min + vec2(26., 0.), r.rect.max - vec2(3., 0.)),
+            labels::line(
+                p,
+                Rect::from_min_max(r.rect.min + vec2(26., 1.), r.rect.max + vec2(-3., 1.)),
                 caption(),
+                labels::Face::Title(true),
                 if r.enabled() { ink() } else { muted() },
-                14.5,
+                false,
             );
         }
         r.on_hover_cursor(egui::CursorIcon::PointingHand)

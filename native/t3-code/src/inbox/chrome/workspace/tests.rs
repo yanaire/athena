@@ -565,3 +565,60 @@ mod sample {
         assert!(d.hits == [Panel::AthenaPreview]);
     }
 }
+
+#[test]
+fn inter_header_preserves_hit_rects_focus_and_the_outputs_breakpoint() {
+    use crate::locale::{Language, activate};
+    for locale in [Language::English, Language::Korean] {
+        let mut d = Driver::new();
+        activate(locale);
+        let outputs = tr("Outputs", "결과물");
+        d.thread["title"] = json!("New thread");
+        let bounds = |d: &Driver| {
+            [d.title(), d.outputs()].map(|r| (r.id, r.rect, r.interact_rect, r.enabled()))
+        };
+        let widths = [1440., 1024., 1023., 840., 532.];
+        let before = widths.map(|w| {
+            d.width = w;
+            d.frame(vec![]);
+            bounds(&d)
+        });
+        d.title().request_focus();
+        let mut fonts = egui::FontDefinitions::default();
+        heading::install(&mut fonts);
+        d.ctx.set_fonts(fonts);
+        for dark in [false, true] {
+            apply(&d.ctx, dark, [61, 91, 203]);
+            for (w, old) in widths.into_iter().zip(before) {
+                d.width = w;
+                let out = d.frame(vec![]);
+                assert_eq!(bounds(&d), old);
+                assert!(d.title().has_focus());
+                let mut seen = Vec::new();
+                for s in &out.shapes {
+                    if let Shape::Text(t) = &s.shape {
+                        let value = t.galley.text();
+                        if ["Sample Project", "New thread", outputs].contains(&value) {
+                            let f = &t.galley.job.sections[0].format;
+                            assert!(matches!(f.font_id.family, egui::FontFamily::Name(_)));
+                            assert_eq!((f.font_id.size, f.line_height), (14., Some(20.)));
+                            assert_eq!(t.galley.rows.len(), 1);
+                            if w >= 840. {
+                                assert!(!t.galley.elided, "{value} at {w}");
+                            }
+                            if value == outputs {
+                                let rect = Rect::from_min_size(t.pos, t.galley.size());
+                                assert!(d.outputs().rect.contains_rect(rect));
+                            }
+                            seen.push(value);
+                        }
+                    }
+                }
+                assert_eq!(seen.contains(&outputs), w >= 1024.);
+                if w >= 840. {
+                    assert!(seen.contains(&"Sample Project") && seen.contains(&"New thread"));
+                }
+            }
+        }
+    }
+}

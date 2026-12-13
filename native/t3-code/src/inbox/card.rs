@@ -1,7 +1,8 @@
 //! Default 16 px sidebar layout: 8 pt inset, 20 pt project line, 4+20 pt
 //! title, optional 2+16 pt metadata. Compact mode keeps the old single row.
 use super::*;
-use egui::{Align2, FontId, Painter, Rect, Response, Sense, Stroke, WidgetInfo, WidgetType, pos2};
+use chrome::labels::{Face, line};
+use egui::{Align2, FontId, Rect, Response, Sense, Stroke, WidgetInfo, WidgetType, pos2};
 
 #[derive(Clone, Copy)]
 pub(super) enum Timing {
@@ -215,37 +216,6 @@ impl<'a> Details<'a> {
     }
 }
 
-fn line(p: &Painter, area: Rect, label: &str, size: f32, color: Color32, right: bool) -> f32 {
-    if label.is_empty() || area.width() < 5. {
-        return area.right();
-    }
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        label.to_owned(),
-        FontId::proportional(size),
-        color,
-    );
-    // Use the fork's 12/14 pt hierarchy. The bundled proportional face
-    // runs narrower than Inter; keep the extra tracking inside elision.
-    job.sections[0].format.extra_letter_spacing = if size >= 14. { 0.33 } else { 0.45 };
-    job.wrap.max_width = area.width();
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let galley = p.layout_job(job);
-    let pos = if right {
-        area.right_center()
-    } else {
-        area.left_center()
-    };
-    let align = if right {
-        Align2::RIGHT_CENTER
-    } else {
-        Align2::LEFT_CENTER
-    };
-    let rect = align.anchor_size(pos, galley.size());
-    p.with_clip_rect(area).galley(rect.min, galley, color);
-    rect.left()
-}
-
 pub(super) fn show(
     ui: &mut Ui,
     active: bool,
@@ -308,25 +278,24 @@ pub(super) fn show(
     } else {
         icon(ui, at, ic, muted());
     }
+    // A 1pt inset at either edge keeps the small Inter labels inside the card gutter.
     header.min.x += 23.;
-    let slot = Rect::from_min_max(
-        pos2(header.left() + 22., header.top()),
-        header.max - vec2(1., 0.),
-    );
-    let label = chrome::paint::label_color();
+    header.max.x -= 1.;
+    let slot = Rect::from_min_max(pos2(header.left() + 22., header.top()), header.max);
+    let label = muted();
     let tone = if card.status { text_color() } else { label };
-    let left = line(&p, slot, &card.top, 12.5, tone, true);
+    let left = line(&p, slot, &card.top, Face::Small(false), tone, true);
     header.max.x = left - 6.;
     if let Some(color) = row.dot {
         p.circle_filled(header.right_center() - vec2(3.5, 0.), 3.5, color);
         header.max.x -= 13.;
     }
-    line(&p, header, card.project, 12., label, false);
+    line(&p, header, card.project, Face::Small(false), label, false);
     line(
         &p,
-        band(31., 20.),
+        band(32., 20.),
         title,
-        14.,
+        Face::Title(active),
         if active {
             ink()
         } else {
@@ -341,7 +310,14 @@ pub(super) fn show(
             if row.workers > 0 {
                 area.min.x += 48.;
             }
-            bottom.max.x = line(&p, area, &card.links, 12., text_color(), true) - 8.;
+            bottom.max.x = line(
+                &p,
+                area,
+                &card.links,
+                Face::Small(false),
+                text_color(),
+                true,
+            ) - 8.;
         }
         if row.workers > 0 {
             worker_badge(&p, bottom, row.workers);
@@ -367,7 +343,14 @@ pub(super) fn show(
             if !card.environment.is_empty() && bottom.width() >= 36. {
                 chrome::paint::card_machine(&p, bottom.left_center() + vec2(7., 0.), card.portable);
                 bottom.min.x += 20.;
-                line(&p, bottom, card.environment, 12., label, false);
+                line(
+                    &p,
+                    bottom,
+                    card.environment,
+                    Face::Small(false),
+                    label,
+                    false,
+                );
             }
         }
     }

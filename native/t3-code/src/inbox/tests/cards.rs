@@ -283,3 +283,35 @@ fn locale_keeps_approval_selection_tags_and_exact_counts_in_both_languages() {
         vec![("private-q".to_owned(), "private-b".to_owned()); 3]
     );
 }
+
+#[test]
+fn inter_title_weight_follows_the_selected_thread_without_moving_the_hit_target() {
+    let mut d = cards();
+    let before = d.regions.clone();
+    let mut fonts = egui::FontDefinitions::default();
+    heading::install(&mut fonts);
+    d.ctx.set_fonts(fonts);
+    let mut previous = None;
+    for (selected, other) in [("private-a", "private-b"), ("private-b", "private-a")] {
+        d.active = selected.into();
+        let out = d.frame(vec![]);
+        assert_eq!(d.regions, before);
+        let face = |id: &str| {
+            let card = d.regions[id].1;
+            let t = texts(&out)
+                .find(|s| card.contains(s.pos) && s.galley.text() == TITLE)
+                .unwrap();
+            let format = &t.galley.job.sections[0].format;
+            assert!(t.galley.elided && t.galley.rows.len() == 1);
+            assert_eq!(format.line_height, Some(20.));
+            assert_eq!(format.font_id.size, 14.);
+            assert!(card.contains_rect(Rect::from_min_size(t.pos, t.galley.size())));
+            format.font_id.family.clone()
+        };
+        let pair = (face(selected), face(other));
+        assert_ne!(pair.0, pair.1);
+        if let Some(old) = previous.replace(pair.clone()) {
+            assert_eq!(pair, old);
+        }
+    }
+}

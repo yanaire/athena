@@ -6,6 +6,7 @@ use egui::{
 };
 
 pub(crate) mod details;
+pub(super) mod labels;
 pub(crate) mod paint;
 mod workspace;
 use paint::{Glyph, glyph};
@@ -178,11 +179,11 @@ impl Inbox {
             } else {
                 Color32::WHITE
             };
-            let name = p.layout_no_wrap(
-                title.clone(),
-                FontId::proportional(if home { 14. } else { 15. }),
-                color,
-            );
+            let name = if home {
+                p.layout_job(labels::Face::Brand.job(&p, &title, color))
+            } else {
+                p.layout_no_wrap(title.clone(), FontId::proportional(15.), color)
+            };
             // A waiting-count badge may leave room for the name but not
             // both marks. Drop only the image, never half the wordmark.
             let show_mark = home && width >= 30. + name.size().x;
@@ -195,7 +196,7 @@ impl Inbox {
                 );
             }
             let offset = if show_mark {
-                vec2(30., -1.)
+                vec2(30., 0.)
             } else {
                 vec2(5., 0.)
             };
@@ -318,14 +319,13 @@ impl Inbox {
                             egui::TextEdit::singleline(query)
                                 .id_salt("sidebar-search")
                                 .margin(egui::Margin {
-                                    left: 1,
+                                    right: 1,
                                     ..egui::Margin::ZERO
                                 })
                                 .hint_text(
                                     RichText::new(tr("Search", "검색"))
-                                        .color(paint::label_color())
-                                        .size(14.5)
-                                        .extra_letter_spacing(0.4),
+                                        .color(muted())
+                                        .font(heading::font(ui.painter(), 14., true)),
                                 )
                                 .desired_width((ui.available_width() - trailing - 1.).max(1.))
                                 .frame(false),
@@ -414,26 +414,18 @@ impl Inbox {
             if r.hovered() || r.has_focus() || selected {
                 ui.painter().rect_filled(rect, 6, hover_fill());
             }
-            let color = if selected {
-                ink()
-            } else {
-                paint::label_color()
-            };
-            ui.painter().text(
-                rect.left_center() + vec2(10.5, 0.),
-                Align2::LEFT_CENTER,
-                label,
-                FontId::proportional(12.25),
-                color,
-            );
+            let color = if selected { ink() } else { muted() };
+            let mut area = Rect::from_min_max(rect.min + vec2(10., 0.), rect.max - vec2(10., 0.));
             if available {
-                ui.painter().text(
-                    rect.right_center() - vec2(30.5, 0.),
-                    Align2::RIGHT_CENTER,
-                    count.to_string(),
-                    FontId::proportional(12.5),
+                area.max.x = rect.right() - 30.;
+                area.max.x = labels::line(
+                    ui.painter(),
+                    area,
+                    &count.to_string(),
+                    labels::Face::Small(false),
                     color,
-                );
+                    true,
+                ) - 6.;
                 glyph(
                     ui,
                     rect.right_center() - vec2(16., 0.),
@@ -441,6 +433,14 @@ impl Inbox {
                     color.gamma_multiply(0.60),
                 );
             }
+            labels::line(
+                ui.painter(),
+                area,
+                label,
+                labels::Face::Small(true),
+                color,
+                false,
+            );
             r
         });
         if r.on_hover_cursor(egui::CursorIcon::PointingHand)
