@@ -194,17 +194,15 @@ impl App {
     fn fetching(&self, task: Task) -> bool {
         self.jobs.busy(Job::Forge(task))
     }
+    fn pr_account_ready(&self) -> bool {
+        self.forge
+            .review_ready(self.fetching(Task::Identity) || self.fetching(Task::Detail))
+    }
     fn mutate_forge(&mut self, method: &'static str, body: Value) {
         if self.fetching(Task::Write) {
             return;
         }
-        if method.starts_with("pullRequests.")
-            && (self.fetching(Task::Identity)
-                || self.fetching(Task::Detail)
-                || !self.forge.reference["expectedAccountId"].is_string()
-                || self.forge.review.identity["accountId"]
-                    != self.forge.reference["expectedAccountId"])
-        {
+        if method.starts_with("pullRequests.") && !self.pr_account_ready() {
             self.forge.loading_error = Banner::Local(
                 "Verify your account before changing this pull request. Refresh and try again.",
                 "PR을 변경하기 전에 계정을 확인하세요. 새로고침 후 다시 시도하세요.",
@@ -313,6 +311,10 @@ impl App {
                 if task == Task::Wait || task == Task::SignIn {
                     self.forge.waiting_for_account = false;
                 }
+                if task == Task::Identity {
+                    self.forge.review.identity = Value::Null;
+                    self.forge.confirm = None;
+                }
                 if task == Task::ReadGuide {
                     self.forge.review.guide = Value::Null;
                 }
@@ -342,15 +344,32 @@ impl App {
                 self.forge.detail = value;
                 if self.forge.pr() && self.forge.review.identity.is_object() {
                     self.verify_actor();
+                    if self.forge.review.identity.is_null() {
+                        self.forge.confirm = None;
+                    }
                 }
             }
             Task::Identity => {
-                self.forge.reference["expectedAccountId"] = value["accountId"].clone();
+                if !self.forge.accepts_review_account(&value) {
+                    self.forge.review.identity = Value::Null;
+                    self.forge.confirm = None;
+                    self.forge.loading_error = Banner::Local(
+                        "Could not verify the pull request account. Refresh and try again.",
+                        "PR 계정을 확인하지 못했습니다. 새로고침 후 다시 시도하세요.",
+                    );
+                    return;
+                }
                 self.forge.review.identity = value;
-                self.forge.open_draft();
                 if self.forge.detail.is_object() {
                     self.verify_actor();
+                    if self.forge.review.identity.is_null() {
+                        self.forge.confirm = None;
+                        return;
+                    }
                 }
+                self.forge.reference["expectedAccountId"] =
+                    self.forge.review.identity["accountId"].clone();
+                self.forge.open_draft();
             }
             Task::Linked => self.forge.linked = value,
             Task::Link => {

@@ -24,6 +24,17 @@ impl Forge {
             ..Default::default()
         }
     }
+    // The initial routing reply pins the draft owner. A refresh may confirm the
+    // same account but must never silently switch an in-progress review.
+    pub(super) fn accepts_review_account(&self, routed: &Value) -> bool {
+        let pin = &self.reference["expectedAccountId"];
+        !s(routed, "accountId").trim().is_empty() && (pin.is_null() || pin == &routed["accountId"])
+    }
+    pub(super) fn review_ready(&self, pending: bool) -> bool {
+        !pending
+            && self.reference["expectedAccountId"].is_string()
+            && self.accepts_review_account(&self.review.identity)
+    }
     fn key(&self) -> Option<String> {
         if !self.selected() {
             return None;
@@ -194,6 +205,26 @@ mod tests {
         f.open_draft();
         f
     }
+    #[test]
+    fn routing_can_pin_a_review_once_but_must_not_replace_its_owner() {
+        let mut f = page("one");
+        let first = json!({"accountId":"one","viewer":"shared"});
+        let other = json!({"accountId":"two","viewer":"shared"});
+        assert!(!f.review_ready(false));
+        f.review.identity = first.clone();
+        assert!(f.review_ready(false));
+        assert!(!f.review_ready(true));
+        assert!(!f.accepts_review_account(&other));
+        f.review.identity = other;
+        assert!(!f.review_ready(false));
+        f.reference["expectedAccountId"] = Value::Null;
+        assert!(!f.review_ready(false));
+        assert!(f.accepts_review_account(&first));
+        for bad in [Value::Null, json!(1), json!(" "), json!("")] {
+            assert!(!f.accepts_review_account(&json!({"accountId":bad})));
+        }
+    }
+
     #[test]
     fn drafts_follow_author_and_pin_original_commit() {
         let mut f = page("one");

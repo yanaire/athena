@@ -81,6 +81,8 @@ impl App {
             ui.spinner();
             return;
         }
+        // Routing restores the saved review. Don't let it replace a new draft mid-edit.
+        let editable = self.pr_account_ready();
         let r = &mut self.forge.review;
         if r.changed_head(&self.forge.detail["headSha"]) {
             card(ui, |ui| {
@@ -89,10 +91,13 @@ impl App {
                     tr("The commit changed while you were writing this review. Check the line numbers and content again.", "리뷰 작성 이후 커밋이 바뀌었습니다. 줄 번호와 내용을 다시 확인하세요."),
                 );
                 if ui
-                    .button(tr(
-                        "I checked the changed lines in the new commit",
-                        "새 커밋의 변경 줄 확인 완료",
-                    ))
+                    .add_enabled(
+                        editable,
+                        egui::Button::new(tr(
+                            "I checked the changed lines in the new commit",
+                            "새 커밋의 변경 줄 확인 완료",
+                        )),
+                    )
                     .clicked()
                 {
                     r.head = self.forge.detail["headSha"].clone();
@@ -197,13 +202,27 @@ impl App {
             }
             ui.colored_label(success(), format!("+{}", file["additions"]));
             ui.colored_label(error_color(), format!("−{}", file["deletions"]));
-            if !self.forge.review.full
+            if !editable {
+                ui.weak(
+                    if self.fetching(Task::Identity) || self.fetching(Task::Detail) {
+                        tr(
+                            "Verifying your account before you can edit this review…",
+                            "리뷰 작성 전 계정을 확인하고 있습니다…",
+                        )
+                    } else {
+                        tr(
+                            "Refresh to verify your account and edit this review.",
+                            "리뷰를 작성하려면 새로고침하여 계정을 확인하세요.",
+                        )
+                    },
+                );
+            } else if !self.forge.review.full
                 && self.forge.detail["capabilities"]["review"]["inlineComment"] == true
             {
                 ui.weak(tr("Select a line to comment", "줄을 선택해 리뷰 작성"));
             }
         });
-        let review_open = self.forge.review.report["visible"] == true;
+        let review_open = editable && self.forge.review.report["visible"] == true;
         let max = (ui.available_height() - 48.).max(100.);
         ScrollArea::vertical()
             .id_salt((
@@ -222,9 +241,9 @@ impl App {
                     if self.forge.review.full {
                         self.full_file(ui);
                     } else {
-                        self.patch(ui, &file);
+                        self.patch(ui, &file, editable);
                     }
-                    if self.forge.review.inline["path"] == path {
+                    if editable && self.forge.review.inline["path"] == path {
                         self.inline_editor(ui);
                     }
                     let activity = self.forge.review.activity.clone();
@@ -239,6 +258,9 @@ impl App {
         ui.separator();
         let r = &mut self.forge.review;
         ui.horizontal_wrapped(|ui| {
+            if !editable {
+                ui.disable();
+            }
             if button(
                 ui,
                 if review_open { Icon::Back } else { Icon::Check },
@@ -300,7 +322,7 @@ impl App {
             render(ui, tr("After", "이후"), "newContents");
         }
     }
-    fn patch(&mut self, ui: &mut Ui, file: &Value) {
+    fn patch(&mut self, ui: &mut Ui, file: &Value, editable: bool) {
         let patch = s(file, "patch");
         if patch.is_empty() {
             ui.weak(tr(
@@ -309,7 +331,8 @@ impl App {
             ));
             return;
         }
-        let enabled = self.forge.detail["capabilities"]["review"]["inlineComment"] == true;
+        let enabled =
+            editable && self.forge.detail["capabilities"]["review"]["inlineComment"] == true;
         let mut selected = None;
         let width = ui.available_width();
         ScrollArea::horizontal()
