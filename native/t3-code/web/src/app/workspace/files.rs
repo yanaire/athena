@@ -13,7 +13,17 @@ pub(super) struct Props {
     pub project: String,
     pub thread: String,
     pub close: Callback<()>,
+    pub closed_terminal: Callback<String>,
     pub error: Callback<String>,
+}
+pub(super) fn terminal_scope(
+    session: &Session,
+    environment: &str,
+    project: &str,
+    thread: &str,
+    cwd: &str,
+) -> String {
+    json!([session.auth["sessionId"], environment, project, thread, cwd]).to_string()
 }
 #[function_component(Side)]
 pub(super) fn side(props: &Props) -> Html {
@@ -37,9 +47,11 @@ pub(super) fn side(props: &Props) -> Html {
             Panel::Terminal if thread.is_empty()=>html!{<p class="empty">{"첫 메시지를 보낸 뒤 터미널을 사용할 수 있습니다."}</p>},
             Panel::Terminal=>{
                 let environment=props.environment.clone();
-                let identity=json!([session.auth["sessionId"], environment, props.project, thread, cwd]).to_string();
+                let identity=terminal_scope(&session,&environment,&props.project,&thread,&cwd);
+                let route=identity.clone();
+                let closed_last=props.closed_terminal.reform(move |()| route.clone());
                 let preference=crate::terminal_tabs::key(&session.auth,&environment,&props.project,&thread);
-                html!{<terminal::Terminal key={identity} {environment} {preference} {thread} {cwd} {session} {error}/>}
+                html!{<terminal::Terminal key={identity} {closed_last} {environment} {preference} {thread} {cwd} {session} {error}/>}
             },
             Panel::Files|Panel::Changes=>{
                 let diff = (props.panel==Panel::Changes).then(|| changes::Scope {

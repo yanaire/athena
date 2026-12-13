@@ -80,6 +80,7 @@ pub(super) enum Msg {
     New(String),
     History,
     SelectPanel(Panel),
+    LastTerminalClosed(String),
     Settings,
     SendShortcut(SendShortcut),
     Visit,
@@ -774,6 +775,27 @@ impl Component for Home {
                 self.settings = !self.settings;
                 self.mobile = false;
             }
+            Msg::LastTerminalClosed(route) => {
+                // Unlike Escape, a delayed acknowledgement must never dismiss
+                // a settings dialog, another panel or a different thread.
+                let project = record(&self.shell, "projects", &self.project);
+                let cwd = self.selected()["worktreePath"]
+                    .as_str()
+                    .unwrap_or_else(|| s(project, "workspaceRoot"));
+                if self.panel != Panel::Terminal
+                    || !ctx.props().permits("terminal:operate")
+                    || files::terminal_scope(
+                        ctx.props(),
+                        s(&self.config["environment"], "environmentId"),
+                        &self.project,
+                        &self.thread,
+                        cwd,
+                    ) != route
+                {
+                    return false;
+                }
+                self.panel = Panel::Closed;
+            }
             Msg::SelectPanel(panel) => {
                 self.panel = if self.panel == panel {
                     Panel::Closed
@@ -917,6 +939,7 @@ impl Component for Home {
                             config={self.config.clone()} thread={self.thread.clone()} onpick={link.callback(|(p,t)|Msg::Pick(p,t))} error={link.callback(Msg::Error)}/>
                         if open{
                             <files::Side session={session.clone()} panel={self.panel} cwd={cwd.to_owned()}
+                                closed_terminal={link.callback(Msg::LastTerminalClosed)}
                                 task={t["worktreePath"].is_string()}
                                 environment={s(&self.config["environment"],"environmentId").to_owned()}
                                 thread={self.thread.clone()} project={self.project.clone()} close={link.callback(|_|Msg::Close)} error={link.callback(Msg::Error)}/>

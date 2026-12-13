@@ -64,7 +64,8 @@ impl Database {
         let limit = input["limit"].as_u64().unwrap_or(50).min(200) as usize;
         self.read(|db|{
             let mut stmt=db.prepare("SELECT summary,threads.data->'messages' FROM threads JOIN projects ON projects.id=threads.project
-                WHERE summary->>'deletedAt' IS NULL AND projects.data->>'deletedAt' IS NULL ORDER BY summary->>'updatedAt' DESC")?;
+                WHERE summary->>'deletedAt' IS NULL AND summary->>'archivedAt' IS NULL
+                    AND projects.data->>'deletedAt' IS NULL ORDER BY summary->>'updatedAt' DESC")?;
             let mut rows=stmt.query([])?;
             let mut threads=Vec::new();
             let mut matches=Vec::new();

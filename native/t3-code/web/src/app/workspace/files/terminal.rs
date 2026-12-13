@@ -1,5 +1,5 @@
 use super::*;
-use crate::terminal_tabs::{Cycle, Tabs, cycle_shortcut};
+use crate::terminal_tabs::{Cycle, LastClose, Tabs, cycle_shortcut};
 use std::collections::VecDeque;
 use vt100::{Cell, Parser};
 use web_sys::HtmlElement;
@@ -16,11 +16,13 @@ pub(super) struct Params {
     pub preference: Option<String>,
     pub cwd: String,
     pub error: Callback<String>,
+    pub closed_last: Callback<()>,
 }
 pub(super) struct Terminal {
     _metadata: Option<Subscription>,
     session: Option<Subscription>,
     tabs: Tabs,
+    closing: LastClose,
     listed: bool,
     attached: bool,
     active: String,
@@ -41,6 +43,8 @@ pub(super) enum Msg {
     Cycle(Cycle),
     Update(String, Reply),
     Close,
+    Closed(u64, Reply),
+    CloseExpired(u64),
     Clear,
     Key(String),
     Sent(String, Reply),
@@ -179,6 +183,7 @@ impl Terminal {
 
     fn attach(&mut self, ctx: &Context<Self>, key: String, restart: bool) {
         let p = ctx.props();
+        self.closing.cancel();
         self.active = key.clone();
         self.focus = true;
         let (height, width) = self.parser.screen().size();
@@ -255,6 +260,7 @@ impl Component for Terminal {
             _metadata: metadata,
             session: None,
             tabs: Tabs::default(),
+            closing: LastClose::default(),
             listed: false,
             attached: false,
             active: String::new(),
@@ -277,6 +283,12 @@ impl Component for Terminal {
                 let Some(tabs) = Tabs::snapshot(&value, &p.environment, &p.thread) else {
                     return false;
                 };
+                let hide = self.closing.observe(&tabs);
+                if self.closing.pending() && self.active.is_empty() && !tabs.ids.is_empty() {
+                    // A stale listing after the stream's closed event must not
+                    // reattach the just-closed ID and implicitly start a shell.
+                    return false;
+                }
                 let initial = !self.listed;
                 let replaced = self.listed && self.tabs.manager != tabs.manager;
                 let removed = self.tabs.has(&self.active) && !tabs.has(&self.active);
@@ -295,6 +307,9 @@ impl Component for Terminal {
                 } else if self.attached && self.tabs.has(&self.active) {
                     // A newly created tab's snapshot may predate its listing.
                     self.remember(p);
+                }
+                if hide {
+                    p.closed_last.emit(());
                 }
             }
             Msg::Cycle(direction) => {
@@ -336,6 +351,7 @@ impl Component for Terminal {
                 }
                 "exited" => {
                     // Exited is not removed. Its history remains selectable.
+                    self.closing.cancel();
                     self.pid = None;
                     self.buffered.clear();
                 }
@@ -381,12 +397,49 @@ impl Component for Terminal {
                 }
             }
             Msg::Close => {
-                if window()
-                    .confirm_with_message("이 터미널의 프로세스를 종료할까요?")
-                    .unwrap_or(false)
+                if self.closing.pending()
+                    || self.active.is_empty()
+                    || self.pid.is_none()
+                    || !p.session.permits("terminal:operate")
+                    || !window()
+                        .confirm_with_message("이 터미널의 프로세스를 종료할까요?")
+                        .unwrap_or(false)
                 {
-                    self.action(ctx, "terminal.close", self.data(ctx));
+                    return false;
                 }
+                let data = self.data(ctx);
+                if let Some(token) = self.closing.start(&self.tabs, &self.active) {
+                    let api = p.session.bus.clone();
+                    ctx.link().send_future(async move {
+                        Msg::Closed(token, api.request("terminal.close", data).await)
+                    });
+                } else {
+                    self.action(ctx, "terminal.close", data);
+                }
+            }
+            Msg::Closed(token, result) => {
+                if !self.closing.current(token) {
+                    return false;
+                }
+                if let Err(reason) = result {
+                    self.closing.cancel();
+                    p.error.emit(reason);
+                } else if self.closing.acknowledge(token) {
+                    p.closed_last.emit(());
+                } else {
+                    // A lost inventory must not leave the button disabled or
+                    // allow an unrelated, much later removal to hide a panel.
+                    ctx.link().send_future(async move {
+                        gloo_timers::future::TimeoutFuture::new(10_000).await;
+                        Msg::CloseExpired(token)
+                    });
+                }
+            }
+            Msg::CloseExpired(token) => {
+                if !self.closing.current(token) {
+                    return false;
+                }
+                self.closing.cancel();
             }
             Msg::Focus => self.focus = true,
             Msg::Clear => self.action(ctx, "terminal.clear", self.data(ctx)),
@@ -454,7 +507,7 @@ impl Component for Terminal {
                 <button class="subtle" onclick={link.callback(|_|Msg::Attach(id(),true))}>{"+ 새 셸"}</button>
                 if self.pid.is_some(){
                     <button class="subtle" onclick={link.callback(|_|Msg::Clear)}>{"비우기"}</button>
-                    <button class="subtle" onclick={link.callback(|_|Msg::Close)}>{"종료"}</button>
+                    <button class="subtle" disabled={self.closing.pending()} onclick={link.callback(|_|Msg::Close)}>{"종료"}</button>
                 }else if !self.active.is_empty(){
                     <button onclick={link.callback(move|_|Msg::Attach(restart.clone(),true))}>{"재시작"}</button>
                 }

@@ -156,18 +156,24 @@ async function scenario({ origin, cookie, workspace }) {
     page.once("dialog", (dialog) => dialog.accept());
     await button("종료").click();
     await options.first().waitFor({ state: "detached" });
-    await button("+ 새 셸").waitFor();
+    await page.locator(".terminal").waitFor({ state: "detached" });
+    assert.equal(await button("터미널").getAttribute("aria-pressed"), "false");
+    assert.equal(await page.locator(".side-panel").count(), 0);
     assert.equal(await button("종료").count(), 0);
     assert.equal(await button("재시작").count(), 0);
+
+    // Explicitly reopening an empty drawer starts the single default shell.
+    // It can reuse the ID "main"; its previous output must not come back.
+    await button("터미널").click();
+    await button("종료").waitFor();
+    await options.first().waitFor({ state: "attached" });
+    assert.equal(await options.count(), 1);
+    const fresh = await tabs.inputValue();
+    assert.ok(fresh && (fresh !== original || fresh === "main"));
     assert.doesNotMatch(await page.locator(".vt").innerText(), /t3_term_23/);
 
     // Rust UI regression: keep an exited tab, its output and explicit restart.
     // The original writable drawer instead closes the tab on process exit.
-    await button("+ 새 셸").click();
-    await button("종료").waitFor();
-    await options.first().waitFor({ state: "attached" });
-    const fresh = await tabs.inputValue();
-    assert.ok(fresh && fresh !== original);
     await term.focus();
     await page.keyboard.insertText("printf 't3_exit_%d\\n' 47; exit 0");
     await page.keyboard.press("Enter");

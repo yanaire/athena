@@ -141,9 +141,10 @@ try {
       const detail = tag === "orchestration.getThreadProjection";
       const diff = ["workspace.listFolders", "workspace.taskFolder", "review.getDiffPreview", "review.getBranchCommits"].includes(tag);
       if (tag === "review.getDiffPreview") previews.push(payload);
-      if (tag === "server.updateSettings" || resume || detail || diff) {
+      const closing = tag === "terminal.close";
+      if (tag === "server.updateSettings" || resume || detail || diff || closing) {
         const finish = (exit) => ws.send(JSON.stringify({ _tag: "Exit", requestId, exit }));
-        return events.emit(diff ? "diff:" + tag : detail ? "queue-detail" : resume ? "queue-resume" : "favorite", {
+        return events.emit(closing ? "terminal-close" : diff ? "diff:" + tag : detail ? "queue-detail" : resume ? "queue-resume" : "favorite", {
           payload,
           ok: (value) => finish({ _tag: "Success", value }),
           fail: (message = "rejected") => finish({ _tag: "Failure", cause: [{error:{message}}] }),

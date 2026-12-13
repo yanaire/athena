@@ -65,8 +65,9 @@ async fn list_subject_includes_only_matching_issue_and_pr_touches_after_reopen()
         }
         Ok(())
     })?;
+    let former = std::sync::Arc::downgrade(&initial.0);
     drop(initial);
-    let ui = open()?;
+    let ui = crate::test_support::reopen_workspace(former, open).await?;
     let all = ui.call("workflows.list", json!({})).await?;
     assert_eq!(
         all["runs"],

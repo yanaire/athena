@@ -234,3 +234,155 @@ mod tests {
         }
     }
 }
+
+/// Only a confirmed close of the last listed terminal can hide the panel.
+/// The RPC and the inventory stream run independently. A terminal's own
+/// "closed" or "exited" event is not evidence that the inventory is empty.
+#[derive(Default)]
+pub struct LastClose {
+    sequence: u64,
+    pending: Option<Attempt>,
+}
+
+struct Attempt {
+    manager: String,
+    target: String,
+    acknowledged: bool,
+    empty: bool,
+}
+
+impl LastClose {
+    pub fn start(&mut self, tabs: &Tabs, active: &str) -> Option<u64> {
+        if self.pending.is_some()
+            || active.is_empty()
+            || tabs.manager.trim().is_empty()
+            || tabs.ids.len() != 1
+            || !tabs.has(active)
+        {
+            return None;
+        }
+        self.sequence = self.sequence.wrapping_add(1);
+        self.pending = Some(Attempt {
+            manager: tabs.manager.clone(),
+            target: active.to_owned(),
+            acknowledged: false,
+            empty: false,
+        });
+        Some(self.sequence)
+    }
+
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn current(&self, id: u64) -> bool {
+        self.pending() && self.sequence == id
+    }
+
+    pub fn cancel(&mut self) {
+        self.pending = None;
+    }
+
+    pub fn acknowledge(&mut self, id: u64) -> bool {
+        if self.current(id)
+            && let Some(request) = &mut self.pending
+        {
+            request.acknowledged = true;
+            return self.finish();
+        }
+        false
+    }
+
+    pub fn observe(&mut self, tabs: &Tabs) -> bool {
+        let Some(request) = &mut self.pending else {
+            return false;
+        };
+        // Another terminal, manager rollover or ID reuse after removal
+        // supersedes the previous close. Do not close the new surface.
+        if request.manager != tabs.manager
+            || (!tabs.ids.is_empty()
+                && (request.empty || tabs.ids.len() != 1 || !tabs.has(&request.target)))
+        {
+            self.cancel();
+            return false;
+        }
+        request.empty = tabs.ids.is_empty();
+        self.finish()
+    }
+
+    fn finish(&mut self) -> bool {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|r| r.acknowledged && r.empty)
+        {
+            self.cancel();
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod last_close_tests {
+    use super::*;
+
+    fn list(manager: &str, ids: &[&str]) -> Tabs {
+        Tabs {
+            manager: manager.to_owned(),
+            ids: ids.iter().map(|id| id.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn requires_empty_inventory_and_matching_ack_in_either_order_exactly_once() {
+        let mut close = LastClose::default();
+        let one = list("one", &["t"]);
+        let empty = list("one", &[]);
+        assert!(!close.observe(&empty));
+        let id = close.start(&one, "t").unwrap();
+        assert!(close.start(&one, "t").is_none());
+        assert!(!close.acknowledge(id));
+        assert!(!close.observe(&one));
+        assert!(close.observe(&empty));
+        assert!(!close.observe(&empty));
+        let next = close.start(&one, "t").unwrap();
+        assert!(!close.observe(&empty));
+        assert!(!close.acknowledge(id));
+        assert!(close.acknowledge(next));
+        assert!(!close.acknowledge(next));
+    }
+
+    #[test]
+    fn changed_managers_siblings_reused_ids_and_cancelled_requests_never_hide_the_drawer() {
+        let one = list("one", &["t"]);
+        let empty = list("one", &[]);
+        let mut close = LastClose::default();
+        for invalid in [
+            list("", &["t"]),
+            list("one", &["u"]),
+            list("one", &["t", "u"]),
+            list("one", &[]),
+        ] {
+            assert!(close.start(&invalid, "t").is_none());
+        }
+        for changed in [
+            list("other", &[]),
+            list("one", &["t", "u"]),
+            list("one", &["u"]),
+        ] {
+            let id = close.start(&one, "t").unwrap();
+            assert!(!close.observe(&changed));
+            assert!(!close.observe(&empty));
+            assert!(!close.acknowledge(id));
+        }
+        let reuse = close.start(&one, "t").unwrap();
+        assert!(!close.observe(&empty));
+        assert!(!close.observe(&one));
+        assert!(!close.acknowledge(reuse));
+        let rejected = close.start(&one, "t").unwrap();
+        close.cancel();
+        assert!(!close.current(rejected));
+        assert!(!close.observe(&empty));
+    }
+}
