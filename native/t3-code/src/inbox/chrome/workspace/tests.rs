@@ -9,6 +9,7 @@ struct Driver {
     width: f32,
     generation: u64,
     hidden: bool,
+    inline: bool,
     project: Value,
     thread: Value,
     config: Value,
@@ -70,6 +71,9 @@ impl Driver {
                                 hidden: self.hidden,
                                 panel: self.active,
                                 previous: self.previous,
+                                inline: self.inline.then(|| {
+                                    details::Toggle::for_thread(ctx, egui::Id::new("one-thread"))
+                                }),
                             }
                             .draw(ui);
                             self.menu = false;
@@ -294,4 +298,23 @@ fn locale_keeps_details_open_preserves_shortcuts_and_respects_the_selected_panel
     ));
     assert!(named(&d.click(pos2(965., 26.)), "Terminal"));
     assert!(d.hits == [Panel::Browser, Panel::Browser, Panel::Terminal]);
+}
+
+#[test]
+fn switching_inline_mode_during_a_press_cannot_open_the_adjacent_tool() {
+    use crate::locale::{Language, activate};
+    let mut d = Driver::new();
+    activate(Language::English);
+    d.inline = true;
+    d.frame(vec![]);
+    d.click(pos2(933., 26.));
+    d.frame(vec![]);
+    let out = d.frame(vec![]);
+    position(&out, "Hide thread details");
+    let files = position(&out, "Files");
+    d.pointer(files, true);
+    d.inline = false;
+    d.frame(vec![]);
+    d.pointer(files, false);
+    assert!(d.hits.is_empty());
 }

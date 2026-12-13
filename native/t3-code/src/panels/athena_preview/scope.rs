@@ -100,12 +100,23 @@ impl Snapshot {
     }
 }
 
+// A handoff can reach the list and the open thread in different frames.
+fn moving(row: &serde_json::Value, detail: &serde_json::Value) -> bool {
+    [row, detail].iter().any(|r| {
+        matches!(
+            s(&r["handoff"], "state"),
+            "pending" | "departing" | "departed" | "moving"
+        )
+    })
+}
+
 impl App {
     pub(super) fn sample_visit(&self) -> Option<Visit> {
         let t = self.command_target()?;
         let project = self.settings.ready_checkout(&t)?;
         let clock = self.jobs.provider_clock();
-        if !self.jobs.provider_catalog_ready(clock)
+        if moving(t.row, &self.detail["thread"])
+            || !self.jobs.provider_catalog_ready(clock)
             || self.jobs.busy(Job::Thread)
             || self.jobs.busy(Job::Shell)
         {
@@ -135,6 +146,17 @@ mod tests {
             shell: &shell,
         };
         Visit::current(&t, t.resolve().unwrap(), (1, 0))
+    }
+
+    #[test]
+    fn stop_the_preview_if_either_copy_of_the_thread_is_leaving() {
+        let stable = json!({"id":"same"});
+        assert!(!moving(&stable, &stable));
+        for state in ["pending", "departing", "departed", "moving"] {
+            let moving_copy = json!({"id":"same","handoff":{"state":state}});
+            assert!(moving(&moving_copy, &stable));
+            assert!(moving(&stable, &moving_copy));
+        }
     }
 
     #[test]

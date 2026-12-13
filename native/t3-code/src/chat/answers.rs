@@ -1,4 +1,5 @@
 use super::*;
+use crate::locale::tr;
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -27,10 +28,10 @@ impl Answers {
         card().show(ui,|ui|{
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui|{
-                chip(ui,"응답 필요",accent());
+                chip(ui,tr("Response required", "응답 필요"),accent());
                 caption(ui,s(item,"requestKind"));
                 ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                    if button(ui,Icon::Stop,"중지",false).clicked(){result=Some(json!({"type":"thread.stop"}));}
+                    if button(ui,Icon::Stop,tr("Stop", "중지"),false).clicked(){result=Some(json!({"type":"thread.stop"}));}
                 });
             });
             egui::ScrollArea::vertical().id_salt(req).max_height(210.).show(ui,|ui|{
@@ -57,7 +58,7 @@ impl Answers {
                                 }else{ui.radio_value(answer,value.to_owned(),label).on_hover_text(hint);}
                             }
                             if q["allowCustomAnswer"]==true||rows(q,"options").is_empty(){
-                                ui.add(egui::TextEdit::singleline(answer).hint_text("직접 입력").desired_width(f32::INFINITY));
+                                ui.add(egui::TextEdit::singleline(answer).hint_text(tr("Type your answer", "직접 입력")).desired_width(f32::INFINITY));
                             }
                             let mut all=chosen.clone();
                             if !answer.trim().is_empty(){all.push(answer.trim().to_string());}
@@ -66,7 +67,12 @@ impl Answers {
                             answers[key]=if multi{json!(all)}else{json!(answer.trim())};
                         });
                     }
-                    if ui.add_enabled(complete,egui::Button::new("답변 보내기")).clicked(){
+                    let submit = if rows(item, "questions").len() > 1 {
+                        tr("Submit answers", "답변 보내기")
+                    } else {
+                        tr("Submit answer", "답변 보내기")
+                    };
+                    if ui.add_enabled(complete,egui::Button::new(submit)).clicked(){
                         result=Some(json!({"type":"runtime-request.respond","requestId":req,"answers":answers}));
                     }
                 }else{
@@ -74,7 +80,13 @@ impl Answers {
                     ui.horizontal_wrapped(|ui|{
                         for option in rows(item,"options"){
                             let choice=s(option,"decision");
-                            let label=match choice{"decline"=>"거절","accept"=>"한 번 허용","acceptForSession"=>"세션 동안 허용","cancel"=>"취소",_=>s(option,"label")};
+                            let label = match choice {
+                                "decline" => tr("Decline", "거절"),
+                                "accept" => tr("Approve", "한 번 허용"),
+                                "acceptForSession" => tr("Always allow this session", "세션 동안 허용"),
+                                "cancel" => tr("Cancel", "취소"),
+                                _ => s(option,"label"),
+                            };
                             if button(ui,if choice.starts_with("accept"){Icon::Check}else{Icon::Close},label,choice=="accept").clicked(){
                                 result=Some(json!({"type":"runtime-request.respond","requestId":req,"decision":choice}));
                             }
@@ -86,3 +98,6 @@ impl Answers {
         result
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -329,7 +329,13 @@ impl App {
         self.stash_open = false;
         self.guest = Default::default();
         if self.tools.dirty() {
-            self.error = Some("편집 중인 파일을 저장하거나 변경 내용을 취소해 주세요.".into());
+            self.error = Some(
+                crate::locale::tr(
+                    "Save or discard your file changes before switching threads.",
+                    "편집 중인 파일을 저장하거나 변경 내용을 취소해 주세요.",
+                )
+                .into(),
+            );
             return;
         }
         self.close_forge();
@@ -382,7 +388,13 @@ impl App {
     }
     pub fn create_in(&mut self, project: String, strategy: Value, title: &str) {
         if self.tools.dirty() {
-            self.error = Some("파일을 먼저 저장해 주세요.".into());
+            self.error = Some(
+                crate::locale::tr(
+                    "Save the file before creating a new thread.",
+                    "파일을 먼저 저장해 주세요.",
+                )
+                .into(),
+            );
             return;
         }
         if self.jobs.busy(Job::Create) {
@@ -412,7 +424,13 @@ impl App {
         let selection=preferred.cloned().or_else(||selected.and_then(|p|Some(json!({"instanceId":p["instanceId"],"model":rows(p,"models").first()?["slug"]}))))
             .unwrap_or_else(||self.detail["thread"]["modelSelection"].clone());
         if selection.is_null() {
-            self.error = Some("사용 가능한 제공자가 없습니다.".into());
+            self.error = Some(
+                crate::locale::tr(
+                    "No providers are available.",
+                    "사용 가능한 제공자가 없습니다.",
+                )
+                .into(),
+            );
             return;
         }
         self.load(Job::Create,"orchestration.launchThread",json!({"commandId":id(),"threadId":id(),"projectId":project,
@@ -978,6 +996,7 @@ impl App {
                 hidden: self.hidden,
                 panel: self.tools.panel,
                 previous: self.commands.previous_panel,
+                inline: self.details_toggle(ui),
             }
             .draw(ui);
             if bar.reveal {
@@ -1064,7 +1083,10 @@ impl App {
 
     pub fn pick_folder(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .set_title("프로젝트 폴더 열기")
+            .set_title(crate::locale::tr(
+                "Open project folder",
+                "프로젝트 폴더 열기",
+            ))
             .pick_folder()
         {
             self.open(path);
@@ -1190,7 +1212,7 @@ impl eframe::App for App {
             if self.tools.panel == Panel::None || !self.commands.maximized {
                 egui::CentralPanel::default()
                     .frame(Frame::new().fill(canvas()))
-                    .show(ctx, |ui| self.chat(ui));
+                    .show(ctx, |ui| self.chat_canvas(ui));
             }
         }
         self.git_windows(ctx);

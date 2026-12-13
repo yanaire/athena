@@ -19,6 +19,7 @@ pub(crate) struct Workspace<'a> {
     pub hidden: bool,
     pub panel: Panel,
     pub previous: Panel,
+    pub inline: Option<details::Toggle>,
 }
 
 pub(crate) struct Bar {
@@ -39,7 +40,7 @@ fn label(config: &Value, command: &str, name: &str) -> String {
         )
 }
 
-fn text(ui: &Ui, rect: Rect, title: &str, color: Color32, size: f32) {
+pub(super) fn text(ui: &Ui, rect: Rect, title: &str, color: Color32, size: f32) {
     if rect.width() < 4. {
         return;
     }
@@ -193,6 +194,9 @@ impl Workspace<'_> {
         );
         let expanded =
             egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&details));
+        if self.inline.is_some_and(|i| i.open) {
+            ui.painter().rect_filled(details.rect, 6, hover_fill());
+        }
         decorate(ui, &details, Glyph::Details, expanded, false);
         let details = details.on_hover_text(tr(
             "Thread details · Files · Changes · Device · Browser",
@@ -206,11 +210,19 @@ impl Workspace<'_> {
                     .truncate(),
             );
             ui.separator();
+            if let Some(card) = self.inline {
+                card.menu(ui);
+                ui.separator();
+            }
             for (p, name, command) in entries {
-                if ui
-                    .selectable_label(p == active, label(self.config, command, name))
-                    .clicked()
-                {
+                // The optional details toggle can appear while a menu is open.
+                // A held press must not transfer to the row that takes its place.
+                let choice = ui
+                    .push_id(("panel-choice", std::mem::discriminant(&p)), |ui| {
+                        ui.selectable_label(p == active, label(self.config, command, name))
+                    })
+                    .inner;
+                if choice.clicked() && row_release_is_valid(&choice) {
                     next = Some(p);
                     ui.close();
                 }

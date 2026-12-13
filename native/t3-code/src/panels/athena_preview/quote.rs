@@ -2,7 +2,7 @@
 //! before the composer. Only apply after the composer has handled that frame.
 use super::{App, Visit};
 use crate::{
-    app::{Draft, rows, s},
+    app::{Draft, rows},
     commands::composer_id,
     jobs::Job,
     panels::Panel,
@@ -79,10 +79,6 @@ impl App {
             ]
             .into_iter()
             .any(|j| self.jobs.busy(j))
-            && !matches!(
-                s(&self.detail["thread"]["handoff"], "state"),
-                "departed" | "moving" | "pending"
-            )
             && !rows(&self.detail, "runtimeRequests")
                 .iter()
                 .any(|r| r["status"] == "pending")

@@ -22,6 +22,23 @@ pub(super) struct Layout<'a> {
     scope: Option<&'a str>,
 }
 
+// Call only after checking the current environment and checkout.
+pub(super) fn environment(config: &Value) -> (&str, bool) {
+    let env = &config["environment"];
+    let id = s(env, "environmentId");
+    let settings = &config["settings"];
+    let label = [s(settings, "environmentName"), s(env, "label")]
+        .into_iter()
+        .map(str::trim)
+        .find(|label| !label.is_empty() && *label != id && !label.contains(['/', '\\', '\n', '\r']))
+        .unwrap_or_default();
+    let portable = settings["environmentIcon"]
+        .as_str()
+        .unwrap_or_else(|| s(&env["platform"], "machine"))
+        == "laptop";
+    (label, portable)
+}
+
 impl<'a> Layout<'a> {
     pub fn new(shell: &'a Value, t: &'a Value, now: i64, search: bool) -> Self {
         let id = s(t, "projectId");
@@ -66,18 +83,7 @@ impl<'a> Layout<'a> {
         if !self.local || id.trim().is_empty() || self.scope.is_some_and(|e| e != id) {
             return self;
         }
-        let settings = &config["settings"];
-        self.environment = [s(settings, "environmentName"), s(env, "label")]
-            .into_iter()
-            .map(str::trim)
-            .find(|label| {
-                !label.is_empty() && *label != id && !label.contains(['/', '\\', '\n', '\r'])
-            })
-            .unwrap_or_default();
-        self.portable = settings["environmentIcon"]
-            .as_str()
-            .unwrap_or_else(|| s(&env["platform"], "machine"))
-            == "laptop";
+        (self.environment, self.portable) = environment(config);
         let instance = t["runtime"]["providerInstanceId"]
             .as_str()
             .unwrap_or_else(|| s(&t["modelSelection"], "instanceId"));

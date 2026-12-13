@@ -5,6 +5,7 @@ use egui::{
     Align, Align2, FontId, Layout, Rect, Response, Sense, Stroke, TextureId, WidgetInfo, WidgetType,
 };
 
+pub(crate) mod details;
 pub(crate) mod paint;
 mod workspace;
 use paint::{Glyph, glyph};
