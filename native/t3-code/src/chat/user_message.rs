@@ -1,0 +1,45 @@
+//! Own, plain turns use a content-sized bubble, as in TimelineUserMessageRow.
+//! Keep the existing status, attribution and file controls on rich rows.
+use super::*;
+
+pub(super) fn plain(item: &Value) -> bool {
+    item["createdBy"] == "user"
+        && item["inputIntent"] == "turn_start"
+        && item["freshContext"] != true
+        && item["context"]["guest"].is_null()
+        && rows(item, "attachments").is_empty()
+        && !s(item, "text").trim().is_empty()
+}
+
+pub(super) fn bubble(ui: &mut Ui, text: &str, editable: bool) -> bool {
+    ui.with_layout(Layout::top_down(Align::RIGHT), |ui| {
+        ui.set_max_width(ui.available_width() * 0.8);
+        let bubble = Frame::new().fill(side()).corner_radius(16).inner_margin(12);
+        // Align the whole bubble to the right, not the text on each line.
+        // Let egui wrap long words and keep its usual selectable Label.
+        // ChatMarkdown uses text-sm with leading-relaxed in the pinned UI.
+        let size = egui::TextStyle::Body.resolve(ui.style()).size;
+        let body = egui::WidgetText::from(RichText::new(text).line_height(Some(size * 1.625)))
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Wrap),
+                (ui.available_width() - bubble.total_margin().sum().x).max(1.),
+                egui::TextStyle::Body,
+            );
+        ui.spacing_mut().item_spacing.y = 4.;
+        bubble.show(ui, |ui| ui.label(body));
+
+        // The edit target stays visible and focusable outside the text.
+        ui.spacing_mut().interact_size.y = ui.text_style_height(&egui::TextStyle::Button);
+        ui.horizontal_wrapped(|ui| {
+            let edit = editable && ui.small_button("여기서 수정").clicked();
+            caption(ui, "나");
+            edit
+        })
+        .inner
+    })
+    .inner
+}
+
+#[cfg(test)]
+mod tests;

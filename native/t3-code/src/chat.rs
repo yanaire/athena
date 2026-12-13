@@ -27,6 +27,7 @@ mod models;
 mod queue;
 pub use queue::Queue;
 mod timeline;
+mod user_message;
 
 fn mode_label(mode: &str) -> &'static str {
     match mode {
@@ -249,6 +250,12 @@ impl App {
                     let kind=s(item,"type");
                     if kind=="user_message"&&item["inputIntent"]=="queued_turn"&&rows(&self.detail,"runs").iter().any(|r|r["id"]==item["runId"]&&r["completedAt"].is_null()){continue;}
                     let rendered=ui.push_id(s(item,"id"),|ui|match kind{
+                        "user_message" if user_message::plain(item)=>{
+                            if user_message::bubble(ui,s(item,"text"),can_rewind){
+                                rewind=Some(item.clone());
+                            }
+                            ui.add_space(8.);
+                        }
                         "user_message"=>{
                             Frame::new().fill(side()).corner_radius(11).inner_margin(Margin::symmetric(16,12)).show(ui,|ui|{
                                 ui.set_min_width((ui.available_width()-1.).max(20.));
