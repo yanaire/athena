@@ -1,4 +1,5 @@
 use super::*;
+use crate::locale::{message, tr};
 mod usage;
 use std::time::{Duration, Instant};
 
@@ -77,7 +78,13 @@ impl App {
             Job::NativeUpdate => m.prepared = data,
             Job::Triage => {
                 if self.jobs.busy(Job::Create) || self.tools.dirty() {
-                    self.error = Some("파일을 저장하고 다시 시도해 주세요.".into());
+                    self.error = Some(
+                        tr(
+                            "Save your file and try again.",
+                            "파일을 저장하고 다시 시도해 주세요.",
+                        )
+                        .into(),
+                    );
                     return;
                 }
                 let prompt = s(&data, "prompt").to_owned();
@@ -129,7 +136,7 @@ impl App {
         ui.ctx().request_repaint_after(Duration::from_secs(3));
         let m = &mut self.settings.metrics;
         let processes = &m.processes;
-        heading(ui, "실행 중인 프로세스");
+        heading(ui, tr("Running processes", "실행 중인 프로세스"));
         ui.horizontal_wrapped(|ui| {
             chip(
                 ui,
@@ -141,10 +148,16 @@ impl App {
             );
             chip(
                 ui,
-                &format!("메모리 {}", size(processes, "totalRssBytes")),
+                &message!("Memory {}", "메모리 {}", size(processes, "totalRssBytes")),
                 success(),
             );
-            caption(ui, "최근 10분 · 진단 창이 열려 있는 동안 갱신");
+            caption(
+                ui,
+                tr(
+                    "Last 10 minutes · Updates while Diagnostics is open",
+                    "최근 10분 · 진단 창이 열려 있는 동안 갱신",
+                ),
+            );
         });
         let series = rows(&m.history, "buckets")
             .iter()
@@ -155,7 +168,13 @@ impl App {
             .min_col_width(96.)
             .striped(true)
             .show(ui, |ui| {
-                for title in ["PID", "프로그램", "CPU", "메모리", "실행 시간"] {
+                for title in [
+                    "PID",
+                    tr("Process", "프로그램"),
+                    "CPU",
+                    tr("Memory", "메모리"),
+                    tr("Elapsed", "실행 시간"),
+                ] {
                     ui.strong(title);
                 }
                 ui.end_row();
@@ -172,10 +191,11 @@ impl App {
                 }
             });
         ui.separator();
-        heading(ui, "저장 공간");
+        heading(ui, tr("Storage", "저장 공간"));
         caption(
             ui,
-            &format!(
+            &message!(
+                "Database {} · Reclaimable {} · Free disk space {}",
                 "데이터베이스 {} · 회수 가능 {} · 남은 디스크 {}",
                 size(&m.storage, "databaseBytes"),
                 size(&m.storage, "reclaimableBytes"),
@@ -186,17 +206,23 @@ impl App {
             caption(
                 ui,
                 if method == "server.runStorageCleanup" {
-                    "30일이 지난 앱 생성 로그와 캡처를 삭제합니다."
+                    tr(
+                        "Delete app-generated logs and captures older than 30 days?",
+                        "30일이 지난 앱 생성 로그와 캡처를 삭제합니다.",
+                    )
                 } else {
-                    "SQLite 파일을 다시 작성해 빈 공간을 회수합니다."
+                    tr(
+                        "Rewrite the SQLite file to reclaim unused space?",
+                        "SQLite 파일을 다시 작성해 빈 공간을 회수합니다.",
+                    )
                 },
             );
             let mut run = false;
             ui.horizontal(|ui| {
-                if ui.button("취소").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     m.confirm = None;
                 }
-                if ui.button("확인").clicked() {
+                if ui.button(tr("Confirm", "확인")).clicked() {
                     m.confirm = None;
                     run = true;
                 }
@@ -207,10 +233,16 @@ impl App {
             }
         } else {
             ui.horizontal(|ui| {
-                if ui.button("오래된 파일 정리…").clicked() {
+                if ui
+                    .button(tr("Clean up old files…", "오래된 파일 정리…"))
+                    .clicked()
+                {
                     m.confirm = Some("server.runStorageCleanup");
                 }
-                if ui.button("데이터베이스 압축…").clicked() {
+                if ui
+                    .button(tr("Compact database…", "데이터베이스 압축…"))
+                    .clicked()
+                {
                     m.confirm = Some("server.reclaimDatabaseSpace");
                 }
             });
@@ -218,27 +250,31 @@ impl App {
         if !m.report.is_null() {
             caption(
                 ui,
-                &format!(
+                &message!(
+                    "Files removed: {} · {}",
                     "정리한 파일 {}개 · {}",
                     m.report["counts"]["removed"],
                     size(&m.report, "bytesFreed")
                 ),
             );
         }
-        egui::CollapsingHeader::new("작업별 응답 시간").show(ui, |ui| {
-            for span in rows(&m.traces, "topSpansByCount") {
-                caption(
-                    ui,
-                    &format!(
-                        "{}  ·  {}회  ·  {:.1} ms  ·  실패 {}회",
-                        s(span, "name"),
-                        span["count"],
-                        span["averageDurationMs"].as_f64().unwrap_or_default(),
-                        span["failureCount"]
-                    ),
-                );
-            }
-        });
+        egui::CollapsingHeader::new(tr("Trace diagnostics", "작업별 응답 시간"))
+            .id_salt("작업별 응답 시간")
+            .show(ui, |ui| {
+                for span in rows(&m.traces, "topSpansByCount") {
+                    caption(
+                        ui,
+                        &message!(
+                            "{}  ·  Count: {}  ·  {:.1} ms  ·  Failures: {}",
+                            "{}  ·  {}회  ·  {:.1} ms  ·  실패 {}회",
+                            s(span, "name"),
+                            span["count"],
+                            span["averageDurationMs"].as_f64().unwrap_or_default(),
+                            span["failureCount"]
+                        ),
+                    );
+                }
+            });
     }
 }
 impl App {
@@ -257,9 +293,9 @@ impl App {
             if ui
                 .add_enabled(
                     !self.jobs.busy(Job::Triage) && !self.jobs.busy(Job::Create),
-                    egui::Button::new("문제 진단 대화 준비"),
+                    egui::Button::new(tr("Prepare triage thread","문제 진단 대화 준비")),
                 )
-                .on_hover_text("최근 요청 통계를 기록하고 새 대화에 진단용 초안을 만듭니다.")
+                .on_hover_text(tr("Record recent request statistics and create an unsent diagnostic draft in a new thread.","최근 요청 통계를 기록하고 새 대화에 진단용 초안을 만듭니다."))
                 .clicked()
             {
                 self.load(
@@ -272,7 +308,7 @@ impl App {
             if button(
                 ui,
                 Icon::Settings,
-                "OTLP 수집기",
+                tr("OTLP collector","OTLP 수집기"),
                 self.settings.metrics.collector.is_some(),
             )
             .clicked()
@@ -286,7 +322,7 @@ impl App {
             if ui
                 .add_enabled(
                     updates_allowed && !self.jobs.busy(Job::Release),
-                    egui::Button::new("T3 원본 버전 조회"),
+                    egui::Button::new(tr("Check upstream T3 version","T3 원본 버전 조회")),
                 )
                 .clicked()
             {
@@ -309,10 +345,10 @@ impl App {
             let mut test = None;
             let mut save = None;
             egui::Frame::new().fill(side()).corner_radius(8).inner_margin(12.).show(ui,|ui|{
-                ui.strong("원격 진단 데이터 전송");
-                caption(ui,"주소를 저장하면 요청 이름과 처리 시간, 성공 여부를 전송합니다. 비워 두면 전송하지 않습니다.");
+                ui.strong(tr("OpenTelemetry export","원격 진단 데이터 전송"));
+                caption(ui,tr("Saving an endpoint sends request names, durations and success or failure status to it. Leave it blank to disable export.","주소를 저장하면 요청 이름과 처리 시간, 성공 여부를 전송합니다. 비워 두면 전송하지 않습니다."));
                 ui.horizontal_wrapped(|ui|{
-                    for (i,name) in ["트레이스","메트릭","로그"].iter().enumerate(){
+                    for (i,name) in [tr("Traces","트레이스"),tr("Metrics","메트릭"),tr("Logs","로그")].iter().enumerate(){
                         ui.selectable_value(&mut form.current,i,*name);
                         if !form.urls[i].is_empty(){ui.colored_label(success(),"●");}
                     }
@@ -326,10 +362,10 @@ impl App {
                     let field=egui::TextEdit::singleline(&mut form.urls[i]).hint_text(format!("http://localhost:4318/v1/{}",["traces","metrics","logs"][i]))
                         .password(!form.reveal).desired_width((ui.available_width()-85.).max(140.));
                     if ui.add_enabled(!busy&&!locked,field).changed(){form.checked=None;}
-                    ui.checkbox(&mut form.reveal,"표시");
+                    ui.checkbox(&mut form.reveal,tr("Show","표시"));
                 });
                 ui.horizontal_wrapped(|ui|{
-                    if ui.add_enabled(!busy&&!locked&&!form.urls[i].trim().is_empty(),egui::Button::new("연결 테스트")).clicked(){
+                    if ui.add_enabled(!busy&&!locked&&!form.urls[i].trim().is_empty(),egui::Button::new(tr("Test connection","연결 테스트"))).clicked(){
                         test=Some(json!({"signal":(["traces","metrics","logs"][i]),"url":form.urls[i].trim()}));
                         form.checked=Some(i);form.response=Value::Null;
                     }
@@ -337,13 +373,13 @@ impl App {
                     if form.checked==Some(i){
                         let result=&form.response;
                         match s(result,"_tag"){
-                            "Accepted"=>chip(ui,&format!("응답 {} ms",result["latencyMs"]),success()),
+                            "Accepted"=>chip(ui,&message!("Response: {} ms","응답 {} ms",result["latencyMs"]),success()),
                             "Rejected"=>chip(ui,&format!("HTTP {}",result["status"]),error_color()),
-                            "Unreachable"=>chip(ui,if result["timedOut"]==true{"시간 초과"}else{"연결할 수 없음"},error_color()),
+                            "Unreachable"=>chip(ui,if result["timedOut"]==true{tr("Timed out","시간 초과")}else{tr("Unreachable","연결할 수 없음")},error_color()),
                             _=>{}
                         }
                     }
-                    if ui.add_enabled(!busy&&!locked&&!self.jobs.busy(Job::Settings),egui::Button::new("주소 저장")).clicked(){
+                    if ui.add_enabled(!busy&&!locked&&!self.jobs.busy(Job::Settings),egui::Button::new(tr("Save endpoints","주소 저장"))).clicked(){
                         let mut data=json!({});
                         for (field,url) in fields.into_iter().zip(&form.urls) {
                             if policy.setting(&format!("observability.{field}")).is_none() {
@@ -369,10 +405,10 @@ impl App {
         let busy = self.jobs.busy(Job::NativeUpdate);
         let data = &mut self.settings.metrics;
         let mut action = None;
-        ui.collapsing("Rust 앱 업데이트", |ui| {
+        egui::CollapsingHeader::new(tr("Update the Rust app","Rust 앱 업데이트")).id_salt("Rust 앱 업데이트").show(ui, |ui| {
             caption(
                 ui,
-                "설정된 배포처의 디지털 서명과 파일을 확인한 다음, 설치 시 앱을 재시작합니다.",
+                tr("The app verifies the file and digital signature from the configured source, then restarts to install the update.","설정된 배포처의 디지털 서명과 파일을 확인한 다음, 설치 시 앱을 재시작합니다."),
             );
             if busy {
                 ui.spinner();
@@ -383,17 +419,16 @@ impl App {
                 .map(str::to_owned)
             {
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong(format!(
-                        "{} 설치 준비 완료",
+                    ui.strong(message!("{} is ready to install","{} 설치 준비 완료",
                         s(&data.prepared, "targetVersion")
                     ));
                     if ui
-                        .add_enabled(!self.tools.dirty(), egui::Button::new("적용 후 재시작"))
+                        .add_enabled(!self.tools.dirty(), egui::Button::new(tr("Apply and restart","적용 후 재시작")))
                         .clicked()
                     {
                         action = Some(("server.commitDesktopUpdate", json!({"requestId":token})));
                     }
-                    if ui.button("닫기").clicked() {
+                    if ui.button(tr("Close","닫기")).clicked() {
                         data.prepared = Value::Null;
                     }
                 });
@@ -402,7 +437,7 @@ impl App {
                     ui.add(
                         egui::TextEdit::singleline(&mut data.update_version)
                             .desired_width(156.)
-                            .hint_text("버전 번호"),
+                            .hint_text(tr("Version number","버전 번호")),
                     );
                     let nightly =
                         !lock_note(ui, Policy::from_config(&self.config).denial("nightly"));
@@ -413,7 +448,7 @@ impl App {
                     if ui
                         .add_enabled(
                             !data.update_version.trim().is_empty(),
-                            egui::Button::new("다운로드 및 검증"),
+                            egui::Button::new(tr("Download and verify","다운로드 및 검증")),
                         )
                         .clicked()
                     {
