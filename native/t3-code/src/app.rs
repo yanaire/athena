@@ -340,6 +340,7 @@ impl App {
         self.commands.recall = Default::default();
         self.draft = self.drafts.remove(&thread).unwrap_or_default();
         self.settings.park_project();
+        let tools = self.tools_after_switch();
         self.generation += 1;
         self.commands.picker.reset();
         self.inbox.switched();
@@ -348,7 +349,7 @@ impl App {
         self.detail = Value::Null;
         self.queue = Default::default();
         self.git = Value::Null;
-        self.tools = Tools::default();
+        self.tools = tools;
         self.error = None;
         self.rename = None;
         self.reply = Default::default();
@@ -669,6 +670,7 @@ impl App {
                     .codex_check
                     .config_changed(&self.config, &data);
                 self.config = data;
+                self.check_terminal_profile();
                 if changed {
                     self.settings
                         .replace_project_profile(self.jobs.last_issued());

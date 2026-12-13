@@ -4,9 +4,12 @@ use egui::{Color32, Event, FontId, Key, Modifiers, Rect, Sense, StrokeKind};
 use std::collections::BTreeMap;
 use vt100::{Color, Parser};
 
+mod selection;
+
 #[derive(Default)]
 pub struct Terminals {
     panes: BTreeMap<String, Pane>,
+    selection: selection::Selection,
     active: String,
     secondary: Option<String>,
     columns: bool,
@@ -363,8 +366,9 @@ impl App {
     }
 
     pub(super) fn terminal_received(&mut self, data: Value) {
-        let terms = &mut self.tools.terminals;
         let list = rows(&data, "terminals");
+        self.terminal_choices_received(list);
+        let terms = &mut self.tools.terminals;
         terms
             .panes
             .retain(|key, _| list.iter().any(|entry| entry["terminalId"] == *key));
@@ -378,6 +382,7 @@ impl App {
         }
         if !terms.panes.contains_key(&terms.active) && !self.jobs.busy(Job::PtyOpen) {
             terms.active = terms.panes.keys().next().cloned().unwrap_or_default();
+            terms.selection.chosen = false;
         }
         if terms
             .secondary
@@ -397,6 +402,7 @@ impl App {
             && self.tools.panel == Panel::Terminal
         {
             self.new_terminal(None, None);
+            self.tools.terminals.selection.chosen = false;
         }
         self.tools.terminals.opened = true;
     }
@@ -409,7 +415,9 @@ impl App {
         if cwd.is_empty() {
             return;
         }
+        self.begin_terminal_visit(false);
         let terms = &mut self.tools.terminals;
+        terms.selection.chosen = true;
         let key = if terms.active.is_empty() && terms.panes.is_empty() {
             "term-1".to_string()
         } else {
@@ -447,6 +455,7 @@ impl App {
             .position(|k| k == &terms.active)
             .unwrap_or_default() as isize;
         terms.active = ids[(index + delta).rem_euclid(ids.len() as isize) as usize].clone();
+        terms.selection.chosen = true;
         terms.secondary = None;
         terms.focus = true;
     }
@@ -497,6 +506,7 @@ impl App {
             .inner;
         terms.focused |= result.focus;
         if result.selected && terms.active != key {
+            terms.selection.chosen = true;
             terms.secondary = Some(std::mem::replace(&mut terms.active, key.to_owned()));
         }
         if let Some((rows, cols)) = result.resize {
@@ -547,6 +557,7 @@ impl App {
                 });
             if active != self.tools.terminals.active {
                 self.tools.terminals.active.clone_from(&active);
+                self.tools.terminals.selection.chosen = true;
                 self.tools.terminals.secondary = None;
                 self.tools.terminals.focus = true;
             }

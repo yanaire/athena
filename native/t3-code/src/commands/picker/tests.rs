@@ -14,6 +14,7 @@ struct Driver {
     generation: u64,
     clock: (i64, u64),
     sent: Vec<(String, String)>,
+    painted: Vec<String>,
 }
 
 fn key(key: Key) -> Event {
@@ -46,6 +47,7 @@ impl Driver {
             generation: 1,
             clock: (1, 1),
             sent: vec![],
+            painted: vec![],
         };
         d.render();
         if palette {
@@ -78,7 +80,7 @@ impl Driver {
     }
     fn frame(&mut self, events: Vec<Event>) {
         let ctx = self.ctx.clone();
-        let _ = ctx.run(
+        let output = ctx.run(
             RawInput {
                 events,
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1360., 880.))),
@@ -92,7 +94,7 @@ impl Driver {
                 let combo = egui::CentralPanel::default()
                     .show(ctx, |ui| picker.combo(ui, &self.config, ("codex", "first")))
                     .inner;
-                let window = picker.window(ctx, &self.config);
+                let window = picker.window(ctx, &self.config, self.commands.ime_owner.is_some());
                 for request in [combo, window].into_iter().flatten() {
                     if let Some(pair) =
                         self.commands
@@ -104,6 +106,21 @@ impl Driver {
                 }
             },
         );
+        // Check the visible label in the real clipped output, independently
+        // of the picker's own hit rectangles and activation guard.
+        self.painted = output
+            .shapes
+            .into_iter()
+            .filter_map(|clip| {
+                let egui::Shape::Text(text) = clip.shape else {
+                    return None;
+                };
+                let (_, label) = text.galley.job.text.split_once("   /   ")?;
+                clip.clip_rect
+                    .contains(text.pos + text.galley.size() * 0.5)
+                    .then(|| label.to_owned())
+            })
+            .collect();
     }
     fn render(&mut self) {
         for _ in 0..3 {
@@ -428,4 +445,252 @@ fn modified_repeat_and_new_query_enters_do_not_activate_rows() {
         d.render();
         assert!(d.sent.is_empty(), "{kind}");
     }
+}
+
+impl Driver {
+    fn query(&mut self, text: &str) {
+        self.frame(vec![Event::Text(text.into())]);
+        self.render();
+        assert!(self.sent.is_empty());
+    }
+    fn matches(&self) -> Vec<&str> {
+        self.commands
+            .picker
+            .points
+            .iter()
+            .map(|row| row.0.as_str())
+            .collect()
+    }
+}
+
+#[test]
+fn search_combines_real_provider_model_and_slug_fields_but_not_other_rows() {
+    for (query, wanted) in [
+        ("copilot opus", true),
+        ("coplt op", true),
+        ("codex opus", true),
+        ("copilot shared", true),
+        ("연구팀 opus", true),
+        ("ct opus", false),
+        ("copilot first", false),
+        ("copilot absent", false),
+        ("expected opus", false),
+    ] {
+        let mut d = Driver::new(true);
+        d.config["providers"][1]["displayName"] = json!("연구팀 GitHub Copilot");
+        d.config["providers"][1]["models"][0]["name"] = json!("Claude Opus 4.7");
+        let before = d.config.clone();
+        d.query(query);
+        if wanted {
+            assert_eq!(d.matches(), ["expected"], "{query}");
+            d.frame(vec![key(Key::Enter)]);
+            assert_eq!(d.sent, [("expected".into(), "shared".into())]);
+        } else {
+            assert!(d.matches().is_empty(), "{query}");
+            d.frame(vec![key(Key::Enter)]);
+            assert!(d.sent.is_empty());
+        }
+        assert_eq!(d.config, before);
+    }
+}
+
+#[test]
+fn search_exact_name_precedes_version_extensions_and_highlight_stays_on_key() {
+    for pointer in [false, true] {
+        let mut d = Driver::new(true);
+        d.config["providers"][0]["models"][0]["name"] = json!("GPT-6.1 Sol");
+        d.config["providers"][1]["models"][0]["name"] = json!("GPT-6 Sol");
+        d.config["settings"]["favorites"] = json!([{"provider":"codex","model":"first"}]);
+        d.query(" gpt-6   SOL ");
+        assert_eq!(d.matches(), ["expected", "codex"]);
+        let pos = d.expected();
+        if pointer {
+            d.mouse(pos, true);
+        }
+        d.config["providers"][0]["models"][0]["name"] = json!("GPT-6 Sol");
+        d.config["providers"][1]["models"][0]["name"] = json!("GPT-6.1 Sol");
+        d.render();
+        assert_eq!(d.matches(), ["codex", "expected"]);
+        if pointer {
+            d.mouse(pos, false);
+            assert!(d.sent.is_empty());
+        } else {
+            d.frame(vec![key(Key::Enter)]);
+            assert_eq!(d.sent, [("expected".into(), "shared".into())]);
+        }
+    }
+}
+
+#[test]
+fn search_does_not_promote_a_neighbor_after_the_highlight_stops_matching() {
+    for hide in [false, true] {
+        let mut d = Driver::new(true);
+        d.config["settings"]["favorites"] = json!([{"provider":"other","model":"shared"}]);
+        d.render();
+        assert_eq!(d.matches(), ["codex", "expected", "other"]);
+        d.query("codex shared");
+        assert_eq!(d.matches(), ["other", "expected"]);
+        if hide {
+            d.config["settings"]["providerModelPreferences"] =
+                json!({"other":{"hiddenModels":["shared"]}});
+        } else {
+            d.config["providers"][2]["models"][0]["slug"] = json!("gone");
+        }
+        d.frame(vec![key(Key::Enter)]);
+        assert!(d.sent.is_empty());
+        assert!(!d.commands.picker.open());
+    }
+}
+
+#[test]
+fn optional_subprovider_and_short_name_are_only_matched_when_present() {
+    let mut d = Driver::new(true);
+    d.config["providers"][1]["models"][0]["subProvider"] = json!("GitHub Copilot");
+    d.config["providers"][1]["models"][0]["shortName"] = json!("Opus");
+    d.query("coplt op");
+    assert_eq!(d.matches(), ["expected"]);
+    d.config["providers"][1]["models"][0]["subProvider"] = Value::Null;
+    d.frame(vec![key(Key::Enter)]);
+    assert!(d.sent.is_empty());
+    assert!(!d.commands.picker.open());
+}
+
+#[test]
+fn pasted_terms_are_not_truncated_into_a_valid_selection() {
+    let mut d = Driver::new(true);
+    d.query(&("same ".repeat(64) + "missing"));
+    assert!(d.matches().is_empty());
+    d.frame(vec![key(Key::Enter)]);
+    assert!(d.sent.is_empty());
+}
+
+fn long_palette() -> Driver {
+    let mut d = Driver::new(true);
+    let models: Vec<_> = (0..72)
+        .map(|i| {
+            let slug = if i == 0 {
+                "first".to_owned()
+            } else {
+                format!("m{i}")
+            };
+            let name = if i == 43 {
+                "Research".to_owned()
+            } else {
+                format!("Research mode {i}")
+            };
+            json!({"slug":slug,"name":name})
+        })
+        .collect();
+    d.config["providers"][0]["models"] = json!(models);
+    d.render();
+    d
+}
+
+impl Driver {
+    fn settle(&mut self) {
+        for _ in 0..30 {
+            self.frame(vec![]);
+        }
+    }
+    fn press(&mut self, k: Key) {
+        self.frame(vec![key(k)]);
+        let mut release = key(k);
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        self.frame(vec![release]);
+    }
+    fn highlight(&self) -> (&str, bool) {
+        let state = self.commands.picker.search.as_ref().unwrap();
+        (&state.highlighted.as_ref().unwrap().slug, state.visible)
+    }
+}
+
+#[test]
+fn query_and_keyboard_navigation_reveal_the_selected_row_in_a_long_palette() {
+    let mut d = long_palette();
+    for _ in 0..25 {
+        d.press(Key::ArrowDown);
+    }
+    d.settle();
+    assert_eq!(d.highlight(), ("m25", true));
+    assert!(d.painted.iter().any(|v| v == "Research mode 25"));
+    d.query("Research");
+    d.settle();
+    assert_eq!(d.highlight(), ("m43", true));
+    assert!(d.painted.iter().any(|v| v == "Research"));
+    assert!(d.sent.is_empty());
+    d.press(Key::Enter);
+    assert_eq!(d.sent, [("codex".into(), "m43".into())]);
+}
+
+#[test]
+fn a_hidden_row_requires_a_second_enter_after_it_is_visible() {
+    let mut d = long_palette();
+    d.query("Research");
+    d.settle();
+    assert_eq!(d.highlight(), ("m43", true));
+    assert!(d.painted.iter().any(|v| v == "Research"));
+    // A live title update moves the active pair far down without changing
+    // its key. It must not cause an automatic selection or pin the scrollbar.
+    d.config["providers"][0]["models"][43]["name"] = json!("Research mode 43");
+    d.settle();
+    assert_eq!(d.highlight(), ("m43", false));
+    assert!(!d.painted.iter().any(|v| v == "Research mode 43"));
+    d.press(Key::Enter);
+    assert!(d.sent.is_empty());
+    d.settle();
+    assert_eq!(d.highlight(), ("m43", true));
+    assert!(d.painted.iter().any(|v| v == "Research mode 43"));
+    d.press(Key::Enter);
+    assert_eq!(d.sent, [("codex".into(), "m43".into())]);
+}
+
+#[test]
+fn scroll_does_not_follow_an_uncommitted_query_or_take_focus() {
+    let mut d = long_palette();
+    for _ in 0..25 {
+        d.press(Key::ArrowDown);
+    }
+    d.settle();
+    let focus = d.ctx.memory(|m| m.focused()).unwrap();
+    d.frame(vec![
+        Event::Ime(ImeEvent::Enabled),
+        Event::Ime(ImeEvent::Preedit("Research".into())),
+        key(Key::Enter),
+    ]);
+    d.settle();
+    assert_eq!(d.commands.ime_owner, Some(focus));
+    assert!(!d.painted.iter().any(|v| v == "Research"));
+    d.frame(vec![
+        Event::Ime(ImeEvent::Commit("Research".into())),
+        key(Key::Enter),
+    ]);
+    d.settle();
+    assert_eq!(d.ctx.memory(|m| m.focused()), Some(focus));
+    assert!(d.painted.iter().any(|v| v == "Research"));
+    assert!(d.sent.is_empty());
+}
+
+#[test]
+fn manual_wheel_scroll_does_not_snap_back_until_an_explicit_key() {
+    let mut d = long_palette();
+    d.query("Research");
+    d.settle();
+    let p = d.commands.picker.points[0].2;
+    d.frame(vec![
+        Event::PointerMoved(p),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0., -435.),
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    d.settle();
+    assert!(!d.painted.iter().any(|v| v == "Research"));
+    assert_eq!(d.highlight(), ("m43", false));
+    d.press(Key::Enter);
+    d.settle();
+    assert!(d.painted.iter().any(|v| v == "Research"));
+    assert!(d.sent.is_empty());
 }

@@ -64,6 +64,9 @@ impl App {
             return;
         }
         self.tools.panel = panel;
+        if panel == Panel::Terminal {
+            self.begin_terminal_visit(true);
+        }
         if panel == Panel::Diff && self.begin_repository_restore() {
             return;
         }

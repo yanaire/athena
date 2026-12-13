@@ -8,6 +8,8 @@ use crate::{
 use egui::Id;
 use std::collections::HashSet;
 
+mod search;
+
 #[derive(PartialEq)]
 struct Visit {
     environment: String,
@@ -50,13 +52,17 @@ struct KeyPair {
     profile: Id,
 }
 
-struct Item {
+struct Item<'a> {
     key: KeyPair,
     provider: String,
     name: String,
+    driver: &'a str,
+    label: &'a str,
+    short: &'a str,
+    sub: &'a str,
 }
 
-impl Item {
+impl Item<'_> {
     fn title(&self) -> String {
         format!("{}   /   {}", self.provider, self.name)
     }
@@ -121,7 +127,7 @@ fn duplicate_keys<'a>(rows: &'a [Value], field: &str) -> HashSet<&'a str> {
         .collect()
 }
 
-fn items(config: &Value, project: &str) -> Vec<Item> {
+fn items<'a>(config: &'a Value, project: &str) -> Vec<Item<'a>> {
     let providers = rows(config, "providers");
     let duplicates = duplicate_keys(providers, "instanceId");
     let names = duplicate_keys(providers, "displayName");
@@ -188,6 +194,10 @@ fn items(config: &Value, project: &str) -> Vec<Item> {
                     profile,
                 },
                 provider: provider.clone(),
+                driver: s(p, "driver"),
+                label: if label.trim().is_empty() { id } else { label },
+                short: s(m, "shortName"),
+                sub: s(m, "subProvider"),
                 name: if name.trim().is_empty() {
                     slug.into()
                 } else {
@@ -215,6 +225,8 @@ struct Search {
     query: String,
     highlighted: Option<KeyPair>,
     focused: bool,
+    visible: bool,
+    reveal: bool,
 }
 
 #[derive(Default)]
@@ -333,7 +345,7 @@ impl Picker {
         selected
     }
 
-    fn window(&mut self, ctx: &Context, config: &Value) -> Option<Ticket> {
+    fn window(&mut self, ctx: &Context, config: &Value, composing: bool) -> Option<Ticket> {
         let search = self.search.as_mut()?;
         let visit = self.visit.as_ref()?;
         let mut selected = None;
@@ -342,6 +354,9 @@ impl Picker {
             ui.set_width(515_f32.min(ctx.content_rect().width() - 100.));
             let field = ui.add(
                 egui::TextEdit::singleline(&mut search.query)
+                    // Enter may need to reveal the result first. Keep focus
+                    // in this field instead of taking it back after a blur.
+                    .return_key(None)
                     .desired_width(f32::INFINITY)
                     .hint_text("제공자 · 모델 검색"),
             );
@@ -349,12 +364,7 @@ impl Picker {
                 field.request_focus();
                 search.focused = true;
             }
-            let query = search.query.trim().to_lowercase();
-            let mut entries = items(config, &visit.project);
-            entries.retain(|entry| {
-                entry.title().to_lowercase().contains(&query)
-                    || entry.key.slug.to_lowercase().contains(&query)
-            });
+            let entries = search::ranked(items(config, &visit.project), config, &search.query);
             if field.changed() {
                 search.highlighted = None;
             }
@@ -371,7 +381,6 @@ impl Picker {
                 caption(ui, "일치하는 항목이 없습니다.");
                 return;
             }
-            let previous = cursor;
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown)) {
                 cursor = (cursor + 1) % entries.len();
             }
@@ -380,10 +389,14 @@ impl Picker {
             }
             // Don't treat a simultaneous query change, focus transfer or
             // keyboard repeat as acceptance of a newly highlighted result.
-            let enter = search.highlighted.is_some()
+            let moved = search.highlighted.as_ref() != Some(&entries[cursor].key);
+            let enter = !moved
+                && !composing
+                && field.has_focus()
                 && ui.memory(|m| m.had_focus_last_frame(field.id))
                 && ui.input(plain_enter);
             search.highlighted = Some(entries[cursor].key.clone());
+            search.reveal |= moved;
             egui::ScrollArea::vertical()
                 .max_height(370.)
                 .show(ui, |ui| {
@@ -399,10 +412,34 @@ impl Picker {
                             item.provider.clone(),
                             response.interact_rect.center(),
                         ));
-                        if cursor == i && previous != cursor {
-                            response.scroll_to_me(None);
+                        // A pointer already hit this row. Keyboard/AX can also
+                        // produce clicked(), even on a completely clipped row.
+                        let pointer = response.clicked_by(egui::PointerButton::Primary);
+                        let clicked = response.clicked() && !pointer;
+                        let mut accept = pointer;
+                        if cursor == i || clicked {
+                            let center = response.rect.center();
+                            let visible = response.interact_rect.contains(center)
+                                && ctx.content_rect().contains(center)
+                                && ctx.layer_id_at(center) == Some(response.layer_id);
+                            if !composing {
+                                if (cursor == i && (search.reveal || (enter && !visible)))
+                                    || (clicked && !visible)
+                                {
+                                    response.scroll_to_me_animation(
+                                        None,
+                                        egui::style::ScrollAnimation::none(),
+                                    );
+                                }
+                                accept |= visible
+                                    && (clicked || (cursor == i && enter && search.visible));
+                            }
+                            if cursor == i {
+                                search.visible = visible;
+                                search.reveal &= composing;
+                            }
                         }
-                        if response.clicked() || (cursor == i && enter) {
+                        if accept {
                             selected = Some(Ticket(self.epoch, item.key.clone()));
                         }
                     }
@@ -459,7 +496,11 @@ impl App {
 
     pub(super) fn model_window(&mut self, ctx: &Context) {
         self.observe_model_picker();
-        if let Some(ticket) = self.commands.picker.window(ctx, &self.config) {
+        if let Some(ticket) =
+            self.commands
+                .picker
+                .window(ctx, &self.config, self.commands.ime_owner.is_some())
+        {
             self.choose_model(ticket);
         }
     }
