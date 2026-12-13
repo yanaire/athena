@@ -97,15 +97,33 @@ fn plain_text(text: &str) -> Option<Cow<'_, str>> {
 fn entry<'a>(thread: &str, row: &'a Value) -> Option<(&'a str, Cow<'a, str>)> {
     let item = &row["item"];
     let id = item["messageId"].as_str()?;
+    let direct_source = match item["creationSource"].as_str() {
+        Some("web" | "desktop" | "cli") => true,
+        // Rust keeps queued_turn on held or removed rows; begin() changes it
+        // to turn_start on release. Never recall queued or automated mobile rows.
+        Some("mobile") => {
+            matches!(
+                item["inputIntent"].as_str(),
+                Some("turn_start" | "steer" | "promoted_queued_to_steer")
+            ) && item["watchEvent"] != true
+                && [
+                    "idleCompaction",
+                    "workflowScript",
+                    "workflowStep",
+                    "notification",
+                    "delegatedCompletion",
+                ]
+                .into_iter()
+                .all(|key| item[key].is_null())
+        }
+        _ => false,
+    };
     if row["visibility"] != "local"
         || row["sourceThreadId"] != thread
         || item["threadId"] != thread
         || item["type"] != "user_message"
         || item["createdBy"] != "user"
-        || !matches!(
-            item["creationSource"].as_str(),
-            Some("web" | "desktop" | "cli")
-        )
+        || !direct_source
         || !item["scheduledTaskId"].is_null()
         || !item["context"]["guest"].is_null()
         || !item["linkedSender"].is_null()
@@ -257,6 +275,91 @@ mod tests {
         foreign["sourceThreadId"] = json!("a");
         foreign["visibility"] = json!("inherited");
         assert!(entry("a", &foreign).is_none());
+    }
+
+    fn mobile(id: &str, text: &str, intent: &str) -> Value {
+        let mut message = row(id, text);
+        message["item"]["creationSource"] = json!("mobile");
+        message["item"]["inputIntent"] = json!(intent);
+        message
+    }
+
+    #[test]
+    fn direct_mobile_prompts_join_local_recall_without_overwriting_edits() {
+        // ChatView → session-logic → composerPromptHistory (v0.1.15).
+        let rows = [
+            row("old", "노트북에서 보낸 글"),
+            row("web", "표를 정리해 줘"),
+            mobile("phone", "표를 정리해 줘", "turn_start"),
+            mobile("follow", "한글로", "steer"),
+            mobile("held", "대기 중", "queued_turn"),
+        ];
+        let mut h = History::default();
+        assert_eq!(h.step(Backward, "a", "내 초안", &rows), Ignore);
+        assert_eq!(h.step(Backward, "a", "", &rows), Replace("한글로".into()));
+        assert_eq!(h.step(Backward, "a", "한글로 수정", &rows), Ignore);
+        assert_eq!(
+            h.step(Backward, "a", "한글로", &rows),
+            Replace("표를 정리해 줘".into())
+        );
+        assert_eq!(h.active.as_ref().unwrap().message, "phone");
+        assert_eq!(
+            h.step(Backward, "a", "표를 정리해 줘", &rows),
+            Replace("노트북에서 보낸 글".into())
+        );
+        assert_eq!(
+            h.step(Forward, "a", "노트북에서 보낸 글", &rows),
+            Replace("표를 정리해 줘".into())
+        );
+        assert_eq!(
+            h.step(Forward, "a", "표를 정리해 줘", &rows),
+            Replace("한글로".into())
+        );
+        assert_eq!(
+            h.step(Forward, "a", "한글로", &rows),
+            Replace(String::new())
+        );
+    }
+
+    #[test]
+    fn mobile_origin_alone_is_not_evidence_of_direct_authorship() {
+        let sent = mobile("phone", "질문", "promoted_queued_to_steer");
+        assert_eq!(entry("a", &sent).unwrap().1, "질문");
+        for (pointer, value) in [
+            ("visibility", json!("inherited")),
+            ("sourceThreadId", json!("other")),
+            ("item/threadId", json!("other")),
+            ("item/type", json!("assistant_message")),
+            ("item/createdBy", json!("agent")),
+            ("item/createdBy", json!("system")),
+            ("item/createdBy", Value::Null),
+            ("item/context", json!({"guest":{"text":"guest"}})),
+            ("item/scheduledTaskId", json!("job")),
+            (
+                "item/messageId",
+                json!("scheduled-task-message:job:1:scheduled"),
+            ),
+            ("item/senderThreadId", json!("sender")),
+            ("item/linkedSender", json!({})),
+            ("item/inlineContextLength", json!(3)),
+            ("item/inputIntent", json!("queued_turn")),
+            ("item/inputIntent", json!("unknown")),
+            ("item/inputIntent", Value::Null),
+            ("item/idleCompaction", json!("onReturn")),
+            ("item/workflowScript", json!({})),
+            ("item/workflowStep", json!("step")),
+            ("item/notification", json!({})),
+            ("item/delegatedCompletion", json!({})),
+            ("item/watchEvent", json!(true)),
+        ] {
+            let mut r = sent.clone();
+            if let Some(key) = pointer.strip_prefix("item/") {
+                r["item"][key] = value;
+            } else {
+                r[pointer] = value;
+            }
+            assert!(entry("a", &r).is_none(), "{pointer}");
+        }
     }
 
     #[test]
