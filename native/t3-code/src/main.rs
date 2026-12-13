@@ -17,6 +17,8 @@ mod prompt_history;
 #[path = "../common/prompt_stash.rs"]
 mod prompt_stash;
 mod settings;
+#[cfg(any(target_os = "macos", test))]
+mod shutdown;
 #[cfg(feature = "smoke")]
 mod smoke;
 #[path = "../common/prompt_suggestion.rs"]
@@ -96,18 +98,38 @@ fn main() -> Result<std::process::ExitCode> {
         persist_window: false,
         ..Default::default()
     };
+    #[cfg(target_os = "macos")]
+    let shutdown = std::rc::Rc::new(shutdown::Shutdown::new(async move {
+        let restart = service.workspace().restart_ready();
+        service.stop().await?;
+        Ok(restart)
+    }));
+    #[cfg(target_os = "macos")]
+    let on_exit = std::rc::Rc::clone(&shutdown);
     let result = eframe::run_native(
         "Code · Rust  |  비공식 T3 Code 포크",
         options,
         Box::new(move |cc| {
-            let app = app::App::new(&cc.egui_ctx, workspace, handle);
+            let app = app::App::new(
+                &cc.egui_ctx,
+                workspace,
+                handle,
+                #[cfg(target_os = "macos")]
+                on_exit,
+            );
             #[cfg(feature = "smoke")]
             let app = app.with_smoke(args.smoke);
             Ok(Box::new(app))
         }),
     );
-    let restart = service.workspace().restart_ready();
-    runtime.block_on(service.stop())?;
+    #[cfg(target_os = "macos")]
+    let restart = runtime.block_on(shutdown.finish())?;
+    #[cfg(not(target_os = "macos"))]
+    let restart = {
+        let restart = service.workspace().restart_ready();
+        runtime.block_on(service.stop())?;
+        restart
+    };
     drop(runtime);
     if restart {
         t3_server::launch_selected_release(&update_profile)?;

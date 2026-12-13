@@ -95,6 +95,8 @@ pub struct Draft {
 }
 
 pub struct App {
+    #[cfg(target_os = "macos")]
+    shutdown: std::rc::Rc<crate::shutdown::Shutdown>,
     pub inbox: crate::inbox::Inbox,
     pub pages: crate::chat::Pages,
     pub guest: crate::chat::Guest,
@@ -144,7 +146,12 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ctx: &Context, workspace: Workspace, handle: tokio::runtime::Handle) -> Self {
+    pub fn new(
+        ctx: &Context,
+        workspace: Workspace,
+        handle: tokio::runtime::Handle,
+        #[cfg(target_os = "macos")] shutdown: std::rc::Rc<crate::shutdown::Shutdown>,
+    ) -> Self {
         setup(ctx);
 
         let initial = workspace.initial();
@@ -166,6 +173,8 @@ impl App {
             Default::default(),
         );
         let mut app = Self {
+            #[cfg(target_os = "macos")]
+            shutdown,
             inbox: Default::default(),
             pages: Default::default(),
             forge: crate::forge::Forge::from_window(&saved),
@@ -1139,6 +1148,8 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.remember();
+        #[cfg(target_os = "macos")]
+        self.shutdown.on_exit(&self.jobs.runtime);
     }
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {

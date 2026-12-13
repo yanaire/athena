@@ -198,6 +198,43 @@ class WindowsExit:
         )
 
 
+class MacShutdown:
+    """Read only a fixed receipt from the isolated child; never publish stderr."""
+
+    def __init__(self, pipe):
+        self.verdict = "unknown"
+        self.reader = threading.Thread(target=self.drain, args=(pipe,), daemon=True)
+        self.reader.start()
+
+    def drain(self, pipe):
+        try:
+            data = bytearray()
+            overflow = False
+            with pipe:
+                while chunk := pipe.read(4096):
+                    # Fail closed on truncation but keep draining to avoid a blocked writer.
+                    if len(chunk) > 16384 - len(data):
+                        overflow = True
+                        data.clear()
+                    elif not overflow:
+                        data.extend(chunk)
+            if not overflow:
+                flags = [line for line in data.splitlines(keepends=True)
+                         if line.startswith(b"T3_NATIVE_SHUTDOWN=")]
+                if len(flags) == 1:
+                    for name in ("ok", "failed", "timeout", "disconnected"):
+                        if flags[0] == b"T3_NATIVE_SHUTDOWN=" + name.encode("ascii") + b"\n":
+                            self.verdict = name
+        except Exception:
+            self.verdict = "unknown"
+
+    def verify(self, removed):
+        self.reader.join(timeout=.5)
+        verdict = "unknown" if self.reader.is_alive() else self.verdict
+        if not removed or verdict != "ok":
+            raise SystemExit(f"macOS Quit unverified: stop={verdict} marker_removed={removed}")
+
+
 def ready(state, project, phases=None):
     # Only aggregate counts from this synthetic profile. Do not read local-control.json.
     db = state / "t3-code.sqlite"
@@ -267,13 +304,18 @@ def verify(root, app, version, expected, digest):
         raise SystemExit("Unexpected GUI input")
     marker = state / "local-control.json"
     diagnostics = None
-    capture = dict(stderr=subprocess.PIPE, bufsize=0) if windows else dict(stderr=subprocess.DEVNULL)
+    receipt = None
+    if not windows:
+        env["T3_NATIVE_SHUTDOWN_REPORT"] = "1"
+    capture = dict(stderr=subprocess.PIPE, bufsize=0)
     child = subprocess.Popen([str(app), str(project), "--base-dir", str(state)],
                              cwd=project, env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, **capture)
     try:
         if windows:
             diagnostics = WindowsExit(child.stderr)
+        else:
+            receipt = MacShutdown(child.stderr)
         deadline, previous = time.monotonic() + 30, 0
         while time.monotonic() < deadline:
             code = child.poll()
@@ -301,14 +343,19 @@ def verify(root, app, version, expected, digest):
         removed = not marker.exists()
         if windows and not removed:
             raise SystemExit("Host did not stop after WM_CLOSE")
-        if not removed:
-            print("macOS process exited; local host marker remained. Clean shutdown not verified.")
-        return dict(form="portable-exe" if windows else "direct-app-bundle",
-                    matched_window_samples=2, exit_code=0, host_marker_removed=removed,
-                    matching_window_records=1, pending_runs=0, native_sessions=0)
+        if not windows:
+            receipt.verify(removed)
+        report = dict(form="portable-exe" if windows else "direct-app-bundle",
+                      matched_window_samples=2, exit_code=0, host_marker_removed=removed,
+                      matching_window_records=1, pending_runs=0, native_sessions=0)
+        if not windows:
+            report["host_stop_acknowledged"] = True
+        return report
     finally:
         if child.poll() is None:  # error cleanup only; never count this as a normal exit
             child.kill()
             child.wait(timeout=5)
         if diagnostics:
             diagnostics.reader.join(timeout=.5)
+        elif receipt:
+            receipt.reader.join(timeout=.5)
