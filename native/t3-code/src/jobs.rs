@@ -48,6 +48,7 @@ pub enum Job {
     Delivery,
     HookListener,
     CheckProviders,
+    CheckCodex((i64, u64)),
     UsageSettings,
     UseReset,
     CodexFeedback,
@@ -112,7 +113,7 @@ pub struct Reply {
     pub job: Job,
     pub generation: u64,
     pub result: Result<Value, String>,
-    serial: u64,
+    pub(crate) serial: u64,
 }
 
 #[derive(Clone)]
@@ -138,6 +139,7 @@ pub struct Jobs {
     active: HashMap<Job, u64>,
     revisions: tokio::sync::watch::Receiver<i64>,
     configuration: tokio::sync::watch::Receiver<i64>,
+    config_revision: Option<i64>,
     access: tokio::sync::watch::Receiver<u64>,
     focus: tokio::sync::watch::Receiver<Option<String>>,
     terminal_output: tokio::sync::watch::Receiver<()>,
@@ -238,6 +240,7 @@ impl Jobs {
             active: HashMap::new(),
             revisions,
             configuration,
+            config_revision: None,
             terminal_output,
             next: 0,
             tty,
@@ -268,6 +271,31 @@ impl Jobs {
         result
     }
 
+    pub(crate) fn provider_clock(&self) -> (i64, u64) {
+        (*self.configuration.borrow(), *self.access.borrow())
+    }
+
+    pub(crate) fn can_check_codex(&self, clock: (i64, u64)) -> bool {
+        self.config_revision == Some(clock.0)
+            && self.provider_clock() == clock
+            && matches!(self.configuration.has_changed(), Ok(false))
+            && self.access.has_changed().is_ok()
+            && !self.active.keys().any(|job| {
+                matches!(
+                    job,
+                    Job::CheckCodex(_)
+                        | Job::Config
+                        | Job::CheckProviders
+                        | Job::Settings
+                        | Job::ProviderSettings
+                        | Job::ProviderInstall
+                        | Job::ProviderSignIn
+                        | Job::UsageSettings
+                        | Job::UseReset
+                )
+            })
+    }
+
     pub fn config_changed(&mut self) -> bool {
         let updated = self.configuration.has_changed().unwrap_or(false);
         self.configuration.borrow_and_update();
@@ -281,6 +309,10 @@ impl Jobs {
         } else {
             false
         }
+    }
+
+    pub(crate) fn last_issued(&self) -> u64 {
+        self.next
     }
 
     pub fn busy(&self, job: Job) -> bool {
@@ -309,6 +341,10 @@ impl Jobs {
         self.next += 1;
         let serial = self.next;
         self.active.insert(job, serial);
+        // Do not act on a card from a stale or failed config read.
+        if job == Job::Config {
+            self.config_revision = Some(*self.configuration.borrow());
+        }
         let sender = self.sender.clone();
         if job == Job::PtyWrite {
             if self.tty.try_send((serial, generation, input)).is_err() {
@@ -324,6 +360,12 @@ impl Jobs {
         let target = self.workspace.clone();
         self.runtime.spawn(async move {
             let result = match job {
+                Job::CheckCodex((version, access))
+                    if *target.config_changes().borrow() != version
+                        || *target.access_changes().borrow() != access =>
+                {
+                    Ok(Value::Null)
+                }
                 Job::ImportHistory => target.import_folder_history(input).await,
                 Job::GrantFolder => target.track_folder(input).await,
                 Job::Attachment => {
@@ -351,6 +393,9 @@ impl Jobs {
         while let Ok(reply) = self.rx.try_recv() {
             if self.active.get(&reply.job) == Some(&reply.serial) {
                 self.active.remove(&reply.job);
+                if reply.job == Job::Config && reply.result.is_err() {
+                    self.config_revision = None;
+                }
                 return Some(reply);
             }
             if reply.result.is_err() && matches!(reply.job, Job::Mutate | Job::PtyWrite) {

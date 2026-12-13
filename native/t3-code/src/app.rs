@@ -28,18 +28,14 @@ pub(crate) struct ThreadTarget<'a> {
 // A stale search row is not authoritative. Require the current shell and
 // detail to agree as well. A native shell can omit the environment field.
 impl ThreadTarget<'_> {
-    pub(crate) fn resolve(&self) -> Option<&Value> {
-        let live = |row: &Value| {
-            row["deletedAt"].is_null()
-                && row["archivedAt"].is_null()
-                && row.get("environmentId").is_none_or(|id| id == self.env)
-        };
-        if [self.env, self.project, self.thread]
-            .iter()
-            .any(|s| s.trim().is_empty())
-            || !live(self.shell)
-            || !live(self.detail)
-        {
+    fn live(&self, row: &Value) -> bool {
+        row["deletedAt"].is_null()
+            && row["archivedAt"].is_null()
+            && row.get("environmentId").is_none_or(|id| id == self.env)
+    }
+
+    pub(crate) fn resolve_project(&self) -> Option<&Value> {
+        if [self.env, self.project].iter().any(|s| s.trim().is_empty()) || !self.live(self.shell) {
             return None;
         }
         let mut projects = rows(self.shell, "projects")
@@ -47,9 +43,17 @@ impl ThreadTarget<'_> {
             .filter(|p| p["id"] == self.project);
         let project = projects.next()?;
         if projects.next().is_some()
-            || !live(project)
+            || !self.live(project)
             || s(project, "workspaceRoot").trim().is_empty()
         {
+            return None;
+        }
+        Some(project)
+    }
+
+    pub(crate) fn resolve(&self) -> Option<&Value> {
+        let project = self.resolve_project()?;
+        if self.thread.trim().is_empty() || !self.live(self.detail) {
             return None;
         }
         let mut threads = rows(self.shell, "threads")
@@ -60,7 +64,7 @@ impl ThreadTarget<'_> {
             || self.row["updatedAt"] != current["updatedAt"]
             || ![self.row, current, &self.detail["thread"]]
                 .into_iter()
-                .all(|t| t["id"] == self.thread && t["projectId"] == self.project && live(t))
+                .all(|t| t["id"] == self.thread && t["projectId"] == self.project && self.live(t))
         {
             return None;
         }
@@ -318,6 +322,7 @@ impl App {
             .insert(self.thread.clone(), std::mem::take(&mut self.draft));
         self.commands.recall = Default::default();
         self.draft = self.drafts.remove(&thread).unwrap_or_default();
+        self.settings.park_project();
         self.generation += 1;
         self.inbox.switched();
         self.project = project;
@@ -458,12 +463,30 @@ impl App {
             }
             return;
         }
+        // Consume diagnostic errors here: never route raw CLI output to the
+        // app-wide error banner, or a scoped row into the model picker.
+        if matches!(job, Job::CheckCodex(_)) {
+            self.settings.codex_check.finish(
+                &self.config,
+                self.generation,
+                self.jobs.provider_clock(),
+                reply.result,
+            );
+            return;
+        }
         if let Job::Device(op) = job {
             self.device_reply(op, reply.result);
             return;
         }
         if matches!(job, Job::MoveOptions | Job::Handoff) {
             self.receive_move(job, reply.result);
+            return;
+        }
+        if matches!(
+            job,
+            Job::Layout | Job::Scan | Job::GrantFolder | Job::UpdateProject | Job::MoveThread
+        ) && !self.accepts_project_reply(job, reply.serial, reply.result.as_ref().ok())
+        {
             return;
         }
         let data = match reply.result {
@@ -624,8 +647,13 @@ impl App {
                 let changed = !self.config.is_null()
                     && self.config["environment"]["environmentId"]
                         != data["environment"]["environmentId"];
+                self.settings
+                    .codex_check
+                    .config_changed(&self.config, &data);
                 self.config = data;
                 if changed {
+                    self.settings
+                        .replace_project_profile(self.jobs.last_issued());
                     self.invalidate_checkout();
                     if !self.detail.is_null()
                         && !(self.tools.panel == Panel::Diff && self.begin_repository_restore())
@@ -711,6 +739,7 @@ impl App {
         }
         if matches!(job, Job::Shell | Job::Thread | Job::Config) {
             self.discard_stale_rename();
+            self.observe_project_scope(job, reply.serial);
         }
     }
 
@@ -793,6 +822,7 @@ impl App {
                     .on_hover_text("보관함")
                     .clicked()
                 {
+                    self.settings.park_project();
                     self.archived = !self.archived;
                     self.query.clear();
                     self.refresh();

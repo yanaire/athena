@@ -52,6 +52,7 @@ pub(crate) mod forms;
 mod generation;
 mod metrics;
 mod peers;
+mod project_scope;
 mod providers;
 pub(crate) mod registry;
 mod sessions;
@@ -104,6 +105,7 @@ pub struct Settings {
     pub tab: usize,
     pub prefs: Preferences,
     applied: Option<(bool, [u8; 3], u32)>,
+    editor: project_scope::Editor,
     workspace: Value,
     scan: Value,
     pub layout: Value,
@@ -124,6 +126,7 @@ pub struct Settings {
     connect: connect::Page,
     peers: peers::Page,
     provider_edit: Option<providers::Editor>,
+    pub(crate) codex_check: providers::Check,
     provider_setup: Option<setup::Panel>,
     pub tasks: tasks::Tasks,
     pub flows: flows::Flows,
@@ -207,7 +210,7 @@ impl App {
                         self.new_scratch();
                     }
                 } else {
-                    self.settings.workspace = data;
+                    self.settings.updated_workspace(data);
                     self.scan_workspace();
                 }
             }
@@ -228,6 +231,7 @@ impl App {
     }
 
     pub fn open_settings(&mut self, tab: usize) {
+        self.settings.codex_check.clear();
         self.settings.visible = true;
         self.settings.tab = tab;
         if tab != 2 {
@@ -271,17 +275,24 @@ impl App {
         } else {
             self.reset_agent_tools();
         }
-        self.settings.removing = false;
-        self.settings.workspace = self.project_row().clone();
+        if tab == 1 && !self.archived {
+            let after = self.jobs.last_issued();
+            let (editor, target) = self.project_parts();
+            editor.bind_project(&target, after);
+        } else {
+            self.settings.park_project();
+        }
         self.settings.query.clear();
         self.load(Job::CustomKeys, "desktop.customShortcuts", json!({}));
-        self.load_project_layout();
+        if self.project_visit().is_some() {
+            self.load_project_layout();
+        }
         self.scan_workspace();
         self.load(Job::Config, "server.getConfig", json!({}));
     }
 
     fn load_project_layout(&mut self) {
-        self.load(
+        self.project_request(
             Job::Layout,
             "workspace.layoutCommands",
             json!({"projectId":self.project}),
@@ -290,6 +301,10 @@ impl App {
 
     pub fn settings_window(&mut self, ctx: &Context) {
         if !self.settings.visible {
+            if self.settings.workspace.is_object() {
+                self.settings.park_project();
+            }
+            self.settings.codex_check.clear();
             return;
         }
         let mut open = true;
@@ -373,6 +388,7 @@ impl App {
                     });
             });
         if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.settings.codex_check.clear();
             self.settings.visible = false;
             self.leave_device_settings();
             self.settings.metrics.collector = None;
@@ -383,6 +399,7 @@ impl App {
             self.settings.access.leave();
             self.settings.peers.leave();
             self.leave_connect();
+            self.settings.park_project();
         }
     }
 
@@ -567,18 +584,24 @@ impl App {
         patch["type"] = json!("project.update");
         patch["projectId"] = json!(self.project);
         patch["commandId"] = json!(id());
-        self.load(Job::UpdateProject, "projects.mutate", patch);
+        self.project_request(Job::UpdateProject, "projects.mutate", patch);
     }
 
     fn project_settings(&mut self, ui: &mut Ui) {
         if self.session_import(ui) {
             return;
         }
-        let root = s(&self.settings.workspace, "workspaceRoot").to_owned();
-        if root.is_empty() {
-            caption(ui, "프로젝트를 여세요.");
+        let Some(visit) = self.project_visit() else {
+            self.settings.park_project();
+            caption(ui, "현재 프로젝트를 확인한 뒤 프로젝트 탭을 다시 여세요.");
             return;
-        }
+        };
+        // Never reuse a closed editor's implicit widget IDs or undo history.
+        ui.push_id(visit, |ui| self.project_form(ui));
+    }
+
+    fn project_form(&mut self, ui: &mut Ui) {
+        let root = s(&self.settings.workspace, "workspaceRoot").to_owned();
         heading(ui, "프로젝트 정보");
         caption(ui, &root);
         let mut title = s(&self.settings.workspace, "title").to_owned();
@@ -606,6 +629,9 @@ impl App {
         ui.separator();
         heading(ui, "연결된 폴더 및 저장소");
         for folder in rows(&self.tools.review.folders, "folders").to_vec() {
+            if !self.settings.project_folder(&folder) {
+                continue;
+            }
             ui.horizontal_wrapped(|ui| {
                 let path = s(&folder, "path");
                 chip(
@@ -629,14 +655,14 @@ impl App {
             if ui.button("폴더 추가").clicked()
                 && let Some(path) = rfd::FileDialog::new().pick_folder()
             {
-                self.load(
+                self.project_request(
                     Job::GrantFolder,
                     "",
                     json!({"path":path,"projectId":self.project,"commandId":id()}),
                 );
             }
             if ui.button("워크스페이스 파일 찾기").clicked() {
-                self.load(
+                self.project_request(
                     Job::Scan,
                     "workspace.scanFolders",
                     json!({"workspaceRoot":root}),
@@ -670,7 +696,7 @@ impl App {
                 ui.monospace(format!("{}   {}",s(&layout,"kind"),s(&layout,"command")));
                 let mut approve=layout["approved"]==true;
                 if ui.add_enabled(!locked,egui::Checkbox::new(&mut approve,"워크트리 스크립트 허용")).changed(){
-                    self.load(Job::Layout,"workspace.approveLayoutCommands",json!({"projectId":self.project,
+                    self.project_request(Job::Layout,"workspace.approveLayoutCommands",json!({"projectId":self.project,
                         "approvals":[{"kind":layout["kind"],"command":approve.then_some(&layout["command"])}]}));
                 }
             });
@@ -683,7 +709,8 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label(s(script, "name"))
                     .on_hover_text(s(script, "command"));
-                if ui.small_button("터미널에서 실행").clicked() {
+                if ui.small_button("터미널에서 실행").clicked() && self.project_visit().is_some()
+                {
                     self.settings.visible = false;
                     self.new_terminal(None, Some(s(script, "command").to_owned()));
                 }
@@ -723,7 +750,7 @@ impl App {
                 }
             });
             if let Some(target) = target {
-                self.load(
+                self.project_request(
                     Job::MoveThread,
                     "threads.moveWorkspace",
                     json!({"threadId":self.thread,"target":target}),
@@ -732,7 +759,7 @@ impl App {
             if self.config["scratchWorkspaceRoot"] == root
                 && ui.button("이 대화를 프로젝트로 전환").clicked()
             {
-                self.load(
+                self.project_request(
                     Job::MoveThread,
                     "projects.createFromThread",
                     json!({"threadId":self.thread}),
@@ -755,7 +782,7 @@ impl App {
             );
             ui.horizontal(|ui|{
                 if ui.button("취소").clicked(){self.settings.removing=false;}
-                if ui.button("제거 확인").clicked(){self.load(Job::UpdateProject,"projects.mutate",
+                if ui.button("제거 확인").clicked(){self.project_request(Job::UpdateProject,"projects.mutate",
                     json!({"type":"project.delete","commandId":id(),"projectId":self.project,"force":true}));}
             });
         }

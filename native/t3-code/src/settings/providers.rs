@@ -1,5 +1,8 @@
 use super::*;
 
+mod check;
+pub(crate) use check::Check;
+
 const DRIVERS: &[(&str, &str)] = &[
     ("codex", "Codex"),
     ("claudeAgent", "Claude Code"),
@@ -446,9 +449,11 @@ enum Action {
 impl App {
     pub(super) fn provider_settings(&mut self, ui: &mut Ui) {
         if self.provider_setup_screen(ui) || self.registry_screen(ui) || self.writing_screen(ui) {
+            self.settings.codex_check.clear();
             return;
         }
         if let Some(edit) = &mut self.settings.provider_edit {
+            self.settings.codex_check.clear();
             if self.jobs.busy(Job::ProviderSettings) {
                 ui.spinner();
                 return;
@@ -512,6 +517,17 @@ impl App {
             caption(ui, &policy.reason());
         }
         let default_locked = lock_note(ui, policy.setting("defaultModelSelection"));
+        let clock = self.jobs.provider_clock();
+        let view = check::View {
+            config: &self.config,
+            generation: self.generation,
+            clock,
+            ready: self.jobs.can_check_codex(clock),
+        };
+        self.settings
+            .codex_check
+            .retain(&self.config, self.generation, clock);
+        let mut request = None;
         let initial = &self.config["settings"]["defaultModelSelection"];
         for p in rows(&self.config, "providers") {
             let instance = s(p, "instanceId");
@@ -549,9 +565,17 @@ impl App {
                         ).clicked(){setup=Some(p.clone());}
                     });
                 });
+                self.settings.codex_check.card(ui, view, instance, |value| request = Some(value));
                 if pinned{caption(ui,&policy.reason());}
                 if let Some(message)=p["message"].as_str(){caption(ui,message);}
             });
+        }
+        if let Some(input) = request {
+            if self.jobs.can_check_codex(clock) {
+                self.load(Job::CheckCodex(clock), "server.refreshProviders", input);
+            } else {
+                self.settings.codex_check.clear();
+            }
         }
         if let Some(p) = registry {
             self.open_registry(p.is_object().then_some(&p));

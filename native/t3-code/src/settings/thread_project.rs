@@ -10,8 +10,11 @@ impl Settings {
         ui: &mut Ui,
         target: Target<'_>,
         blocked: bool,
+        after: u64,
     ) -> Option<egui::Response> {
         if blocked
+            || target.thread.is_empty()
+            || !self.editor.ready(&target)
             || self.visible
             || self.sessions.has_pending_selection()
             || (self.workspace["id"].is_string()
@@ -20,23 +23,22 @@ impl Settings {
         {
             return None;
         }
-        let project = target.resolve()?;
+        let project = target.editable_project()?;
         let scope = (
             "thread-project",
             target.env,
             target.project,
             target.thread,
             target.generation,
+            s(project, "workspaceRoot"),
+            s(&target.detail["thread"], "worktreePath"),
         );
         let response = ui.push_id(scope, |ui| ui.button("프로젝트 설정")).inner;
         if response.clicked() {
             // Same controls as the existing Project tab. Don't run the generic
             // tab transition: it tears down previews and aborts pending logins.
             self.sessions.hide_idle_view();
-            self.removing = false;
-            self.workspace = project.clone();
-            self.scan = Value::Null;
-            self.layout = Value::Null;
+            self.bind_project(&target, after);
             self.tab = 1;
             self.visible = true;
             ui.close();
@@ -75,7 +77,7 @@ impl App {
         };
         if self
             .settings
-            .project_menu_button(ui, target, blocked)
+            .project_menu_button(ui, target, blocked, self.jobs.last_issued())
             .is_some_and(|r| r.clicked())
         {
             // Use the already loaded policy and folder catalog, never change
@@ -197,7 +199,8 @@ mod tests {
                         let mut active = target(&shell, &detail, &row);
                         active.generation = self.generation;
                         if let Some(item) =
-                            self.settings.project_menu_button(ui, active, self.blocked)
+                            self.settings
+                                .project_menu_button(ui, active, self.blocked, 0)
                         {
                             self.entry = Some(item.interact_rect.center());
                             self.focused = item.has_focus();
