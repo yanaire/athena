@@ -110,3 +110,58 @@ fn a_changed_mode_or_policy_never_silently_substitutes_another() {
     assert!(!form(&cfg, "full-access", 600.).0);
     assert!(form(&cfg, "approval-required", 600.).0);
 }
+
+#[test]
+fn a_narrow_permission_row_moves_whole_buttons_instead_of_stacking_letters() {
+    let mut config = config();
+    config["providers"][0]["supportedRuntimeModes"] = json!([
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access"
+    ]);
+    let mut item = json!({
+        "modelSelection":{"instanceId":"demo","model":"Demo"},
+        "runtimeMode":"approval-required", "interactionMode":"default"
+    });
+    let before = item.clone();
+    for language in [Language::English, Language::Korean] {
+        activate(language);
+        let ctx = Context::default();
+        crate::theme::apply(&ctx, false, [61, 91, 203]);
+        for width in [282., 320., 363., 387., 412., 436., 468., 492., 570., 648.] {
+            let out = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(width, 650.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        assert!(model(ui, &config, &mut item));
+                    });
+                },
+            );
+            for mode in rows(&config["providers"][0], "supportedRuntimeModes") {
+                let title = known_mode_label(mode.as_str().unwrap()).unwrap();
+                assert!(
+                    out.shapes.iter().any(|s| {
+                        let Shape::Text(t) = &s.shape else {
+                            return false;
+                        };
+                        t.galley.text() == title
+                            && t.galley.rows.len() == 1
+                            && s.clip_rect
+                                .expand(0.5)
+                                .contains_rect(Rect::from_min_size(t.pos, t.galley.size()))
+                    }),
+                    "{width}: {title} was clipped or split"
+                );
+            }
+            assert_eq!(item, before);
+        }
+    }
+    activate(Language::default());
+}

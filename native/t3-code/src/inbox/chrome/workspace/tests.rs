@@ -544,6 +544,78 @@ mod sample {
     }
 
     #[test]
+    fn split_reserves_the_current_thread_before_truncating_the_project() {
+        let mut d = ready();
+        d.active = Panel::AthenaPreview;
+        d.project["title"] = json!("Very long project name ".repeat(12));
+        d.thread["title"] = json!("Long conversation ".repeat(12));
+        d.frame(vec![]);
+        let ids = [d.title().id, d.outputs().id];
+        d.title().request_focus();
+        for width in [1024., 1023., 1170.] {
+            d.width = width;
+            for panel in [360., 408.] {
+                let rect = Rect::from_min_size(pos2(width - panel, 52.), vec2(panel, 408.));
+                d.ctx.data_mut(|data| {
+                    data.insert_persisted(
+                        Id::new("athena-outputs"),
+                        egui::containers::panel::PanelState { rect },
+                    )
+                });
+                let out = d.frame(vec![]);
+                assert_eq!([d.title().id, d.outputs().id], ids);
+                assert!(d.title().has_focus());
+                assert_eq!(d.title().rect.width(), 40.);
+                assert_eq!(d.title().rect.right() + 12., d.outputs().rect.left());
+                assert_eq!(d.outputs().rect.width() > ICON, width >= 1024.);
+                let project = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Text(t) if t.galley.text() == paint::project_name(&d.project) => {
+                            Some(s.clip_rect)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(project.right() + 29., d.title().rect.left());
+            }
+        }
+    }
+
+    #[test]
+    fn resizing_over_a_held_title_cannot_open_its_menu_or_toggle_outputs() {
+        let mut d = ready();
+        d.active = Panel::AthenaPreview;
+        d.thread["title"] = json!("Long title for a resizable panel".repeat(4));
+        let resize = |d: &Driver, width| {
+            let rect = Rect::from_min_size(pos2(d.width - width, 52.), vec2(width, 408.));
+            d.ctx.data_mut(|data| {
+                data.insert_persisted(
+                    Id::new("athena-outputs"),
+                    egui::containers::panel::PanelState { rect },
+                )
+            });
+        };
+        resize(&d, 360.);
+        d.frame(vec![]);
+        d.frame(vec![]);
+        let title = d.title().id;
+        let p = d.title().rect.right_center() - vec2(20., 0.);
+        d.pointer(p, true);
+        resize(&d, 408.);
+        d.pointer(p, false);
+        assert!(d.outputs().rect.contains(p));
+        assert!(!d.title().rect.contains(p));
+        d.frame(vec![]);
+        assert!(!d.menu && d.hits.is_empty());
+        assert_eq!(title, d.title().id);
+        d.title().request_focus();
+        d.key(Key::Enter);
+        assert!(d.menu && d.hits.is_empty());
+    }
+
+    #[test]
     fn focus_loss_and_autorepeat_do_not_retoggle_outputs() {
         let mut d = ready();
         let key = |key, pressed| Event::Key {

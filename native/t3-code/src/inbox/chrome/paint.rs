@@ -183,7 +183,14 @@ pub(super) enum Glyph {
 
 pub(super) fn glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
     let p = ui.painter();
+    let panel = matches!(glyph, Glyph::Details | Glyph::Bottom | Glyph::Right);
+    let color = if panel && color == text_color() {
+        ink().gamma_multiply(0.8)
+    } else {
+        color
+    };
     let width: f32 = match glyph {
+        Glyph::Details | Glyph::Bottom | Glyph::Right => 1.,
         Glyph::Gear | Glyph::Pull | Glyph::Usage | Glyph::Search => 1.05,
         Glyph::Chevron => 0.9,
         _ => 1.15,
@@ -202,12 +209,17 @@ pub(super) fn glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
         } else {
             at
         };
-        p.rect_stroke(
+        let mut frame = egui::epaint::RectShape::stroke(
             Rect::from_center_size(center, vec2(12., 12.)),
-            2,
+            if panel { 1 } else { 2 },
             pen,
             StrokeKind::Middle,
         );
+        if panel {
+            // Keep the centered one-point strokes symmetric at DPR 1.
+            frame.round_to_pixels = Some(false);
+        }
+        p.add(frame);
     };
     match glyph {
         Glyph::Hide | Glyph::Show => {
@@ -257,17 +269,17 @@ pub(super) fn glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
         }
         Glyph::Details => {
             square();
-            for y in [-3., 0., 3.] {
-                path(&[(-3.25, y), (3.25, y)]);
+            for y in [-8. / 3., 0., 8. / 3.] {
+                path(&[(-3., y), (3., y)]);
             }
         }
         Glyph::Bottom => {
             square();
-            path(&[(-6., 1.8), (6., 1.8)]);
+            path(&[(-6., 2.), (6., 2.)]);
         }
         Glyph::Right => {
             square();
-            path(&[(1.8, -6.), (1.8, 6.)]);
+            path(&[(2., -6.), (2., 6.)]);
         }
         Glyph::Gear => {
             // Six teeth with a short flat on the tip of each one.

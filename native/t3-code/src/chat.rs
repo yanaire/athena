@@ -80,6 +80,34 @@ fn dialog_cover(ui: &Ui, editor: egui::Id, focus: &mut bool) -> egui::UiBuilder 
         .disabled()
 }
 
+// Dialogs are painted after chat. Isolate the underlying card on their
+// very first frame, before egui knows that a modal owns input.
+fn pending_card(
+    ui: &mut Ui,
+    answers: &mut Answers,
+    request: &Value,
+    config: &Value,
+    private_enabled: bool,
+    covered: bool,
+) -> Option<Value> {
+    let mut draw = |ui: &mut Ui| {
+        if request["type"] == "secret_request" {
+            answers.private_card(ui, request, config, private_enabled)
+        } else {
+            answers.draw(ui, request)
+        }
+    };
+    if covered {
+        let guard = egui::UiBuilder::new()
+            .id_salt("pending-behind-dialog")
+            .disabled();
+        ui.scope_builder(guard, draw);
+        None
+    } else {
+        draw(ui)
+    }
+}
+
 // A refreshed projection arrives before keyboard shortcuts, while egui can
 // still report focus on the previous frame's composer. A pending request owns
 // input even when its matching card hasn't arrived in the timeline yet.
@@ -177,21 +205,24 @@ impl App {
         );
         let moved = self.move_status(&mut input);
         if let Some(request) = pending {
-            if request["type"] == "secret_request" {
-                if let Some(answer) = self.reply.private_card(
-                    &mut input,
-                    &request,
-                    &self.config,
-                    !self.jobs.busy(Job::Mutate),
-                ) {
+            let covered = self.composer_covered();
+            if let Some(answer) = pending_card(
+                &mut input,
+                &mut self.reply,
+                &request,
+                &self.config,
+                !self.jobs.busy(Job::Mutate),
+                covered,
+            ) {
+                if request["type"] == "secret_request" {
                     self.load(
                         Job::Mutate,
                         "secrets.answerRequest",
                         json!({"threadId":self.thread,"turnItemId":request["id"],"answer":answer}),
                     );
+                } else {
+                    self.command(Job::Mutate, answer);
                 }
-            } else if let Some(reply) = self.reply.draw(&mut input, &request) {
-                self.command(Job::Mutate, reply);
             }
         } else if !moved {
             self.reply = Default::default();

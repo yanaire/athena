@@ -116,9 +116,16 @@ impl Workspace<'_> {
         #[cfg(feature = "athena-preview")]
         let expand_outputs = outputs::panel_badge(ui, scope, &slot);
         let available = (ui.available_width() - slot.trailing - 12.).max(0.);
-        let project_width = (measure(project, 15.) + 20.)
-            .min(available * 0.42)
-            .min(available - 78.);
+        // ChatHeader lets the project shrink only after reserving min-w-10
+        // for the current thread. The split view has no spare right gutter.
+        const SEPARATOR: f32 = 22.;
+        let split = slot.tools > TOOLS;
+        let limit = if split {
+            available - (SEPARATOR + 2. * GAP) - 40.
+        } else {
+            (available * 0.42).min(available - 78.)
+        };
+        let project_width = (measure(project, 15.) + 20.).min(limit);
         let name = title_of(self.thread);
         let width = measure(name, 14.5) + 19.;
         if self.project.is_object() && project_width >= 24. {
@@ -134,16 +141,37 @@ impl Workspace<'_> {
                 false,
             );
             response.on_hover_text(project);
-            let (sep, _) = ui.allocate_exact_size(vec2(22., ICON), Sense::hover());
+            let (sep, _) = ui.allocate_exact_size(vec2(SEPARATOR, ICON), Sense::hover());
             let slash =
                 ui.painter()
                     .layout_job(labels::Face::Title(false).job(ui.painter(), "/", muted()));
-            ui.painter()
-                .galley(sep.center() - slash.size() / 2., slash, muted());
+            ui.painter().galley(
+                sep.center() + vec2(0.5, 1.) - slash.size() / 2.,
+                slash,
+                muted(),
+            );
         }
-        let width = width.min((ui.available_width() - slot.trailing - 8.).max(ICON));
+        let gap = if split { 12. } else { 8. };
+        let width = width.min((ui.available_width() - slot.trailing - gap).max(ICON));
         let (_, rect) = ui.allocate_space(vec2(width, ICON));
-        let title = ui.interact(rect, scope.with("title"), Sense::click());
+        // egui resolves clicks against the previous pass. A panel resize can
+        // put Outputs under the old title before App opens the title menu.
+        let title_id = scope.with("title");
+        let moved_away = ui.input(|i| i.pointer.primary_released())
+            && ui.ctx().read_response(title_id).is_some_and(|previous| {
+                previous.rect != rect
+                    && previous.clicked_by(egui::PointerButton::Primary)
+                    && previous
+                        .interact_pointer_pos()
+                        .is_none_or(|p| !rect.contains(p))
+            });
+        let sense = if moved_away {
+            ui.ctx().request_repaint();
+            Sense::focusable_noninteractive()
+        } else {
+            Sense::click()
+        };
+        let title = ui.interact(rect, title_id, sense);
         title.widget_info(|| {
             WidgetInfo::labeled(
                 WidgetType::Button,
@@ -160,15 +188,19 @@ impl Workspace<'_> {
             );
         }
         let end = rect.right_center() - vec2(8., 0.);
+        let spinning = self.thread["titleRegeneration"].is_object();
+        // In the minimum thread slot, keep room for one glyph and an ellipsis.
+        // The larger regeneration indicator still needs the full inset.
+        let inset = if split && !spinning { 14. } else { 16. };
         labels::line(
             ui.painter(),
-            Rect::from_min_max(rect.min, rect.max - vec2(16., 0.)),
+            Rect::from_min_max(rect.min, rect.max - vec2(inset, 0.)),
             name,
             labels::Face::Title(true),
             ink(),
             false,
         );
-        if self.thread["titleRegeneration"].is_object() {
+        if spinning {
             egui::Spinner::new().paint_at(ui, Rect::from_center_size(end, vec2(14., 14.)));
         } else if title.hovered() || title.has_focus() || name.is_empty() {
             ui.painter().add(egui::Shape::line(
@@ -183,7 +215,7 @@ impl Workspace<'_> {
         let outputs = self.outputs_button(ui, scope, slot.width);
         ui.add_space((ui.available_width() - slot.tools).max(0.));
         let panel = ui
-            .push_id(scope.with("panels"), |ui| self.actions(ui))
+            .push_id(scope.with("panels"), |ui| self.actions(ui, split))
             .inner
             .or_else(|| outputs::request(&outputs));
         Bar {
@@ -197,7 +229,7 @@ impl Workspace<'_> {
         }
     }
 
-    fn actions(&self, ui: &mut Ui) -> Option<Panel> {
+    fn actions(&self, ui: &mut Ui, split: bool) -> Option<Panel> {
         let mut next = None;
         let active = self.panel;
         let open = !matches!(active, Panel::None | Panel::Terminal);
@@ -294,7 +326,10 @@ impl Workspace<'_> {
             ("right", open, std::mem::discriminant(&choice)),
             &text,
         );
-        decorate(ui, &right, Glyph::Right, open, false);
+        if split {
+            ui.painter().rect_filled(right.rect, 8, outputs::tab_fill());
+        }
+        decorate(ui, &right, Glyph::Right, open && !split, false);
         if right
             .on_hover_text(label(self.config, "rightPanel.toggle", &text))
             .clicked()

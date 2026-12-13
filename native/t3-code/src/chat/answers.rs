@@ -6,6 +6,8 @@ use std::collections::HashMap;
 pub struct Answers {
     pub(super) private: super::private::Secret,
     request: String,
+    // First and last consecutive egui passes belonging to this visit.
+    visit: Option<(u64, u64)>,
     typed: HashMap<String, String>,
     selected: HashMap<String, Vec<String>>,
 }
@@ -24,8 +26,18 @@ impl Answers {
                 }
             }
         }
+        // The scroll salt only isolates the scroll state, not its buttons.
+        // Retire every old widget (including Stop) on return or response.
+        // Keep unfinished ordinary answers, not a private value from another card.
+        self.private = Default::default();
+        let pass = ui.ctx().cumulative_pass_nr();
+        let active = ui.is_enabled() && ui.memory(|m| m.allows_interaction(ui.layer_id()));
+        let visit = match self.visit {
+            Some((start, last)) if active && last.checked_add(1) == Some(pass) => start,
+            _ => pass,
+        };
         let mut result = None;
-        card().show(ui,|ui|{
+        ui.push_id(("answer-visit", visit), |ui| card().show(ui,|ui|{
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui|{
                 chip(ui,tr("Response required", "응답 필요"),accent());
@@ -94,7 +106,8 @@ impl Answers {
                     });
                 }
             });
-        });
+        }));
+        self.visit = (active && result.is_none()).then_some((visit, pass));
         result
     }
 }

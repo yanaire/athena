@@ -81,7 +81,11 @@ fn description(schedule: &Value) -> String {
 fn choose_schedule(ui: &mut Ui, schedule: &mut Value, hooks: bool) {
     ui.horizontal_wrapped(|ui|{
         for (key,label) in [("interval",tr("Every interval", "일정 간격")),("fixed_time",tr("At a time", "요일과 시각")),("once",tr("Once", "한 번")),("webhook",tr("Webhook", "웹훅"))]{
-            if ui.add_enabled_ui(hooks || key!="webhook",|ui|ui.selectable_label(schedule["type"]==key,label)).inner.clicked()&&schedule["type"]!=key{
+            if ui.add_enabled(
+                hooks || key!="webhook",
+                egui::Button::selectable(schedule["type"]==key,label)
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            ).clicked()&&schedule["type"]!=key{
                 *schedule=match key{
                     "interval"=>json!({"type":key,"everyMs":3600000}),
                     "fixed_time"=>json!({"type":key,"timeOfDay":"09:00","weekdays":[]}),

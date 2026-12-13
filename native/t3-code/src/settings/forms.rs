@@ -98,9 +98,17 @@ pub(crate) fn model(ui: &mut Ui, config: &Value, value: &mut Value) -> bool {
             if let Some(title) = known_mode_label(mode)
                 && supported.iter().any(|v| v == mode)
             {
-                ui.add_enabled_ui(!policy.mode_denied(mode), |ui| {
-                    ui.selectable_value(&mut value["runtimeMode"], json!(mode), title);
-                });
+                // A child UI only sees the tail left on this row. Let the
+                // wrapping parent move the whole permission button instead.
+                let mut button = ui.add_enabled(
+                    !policy.mode_denied(mode),
+                    egui::Button::selectable(value["runtimeMode"] == mode, title)
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                );
+                if button.clicked() && value["runtimeMode"] != mode {
+                    value["runtimeMode"] = json!(mode);
+                    button.mark_changed();
+                }
             }
         }
         ui.separator();

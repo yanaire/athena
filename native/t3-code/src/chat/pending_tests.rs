@@ -98,3 +98,102 @@ fn an_unrecognized_mode_never_claims_supervised_permissions() {
         assert_ne!(super::mode_label(k), super::mode_label("approval-required"));
     }
 }
+
+#[test]
+fn newly_covered_cards_ignore_released_clicks_and_keep_the_unfinished_input() {
+    use crate::locale::{Language, activate};
+    use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
+    use std::collections::HashMap;
+    activate(Language::English);
+    for (request, action, hint) in [
+        (
+            json!({"type":"approval_request","id":"approval","options":[{"decision":"accept"}]}),
+            "Approve",
+            None,
+        ),
+        (
+            json!({"type":"user_input_request","id":"ask","questions":[{"id":"q","question":"Example"}]}),
+            "Submit answer",
+            Some("Type your answer"),
+        ),
+        (
+            json!({"type":"secret_request","id":"private","placeholder":"Example field"}),
+            "Share reference",
+            Some("Example field"),
+        ),
+    ] {
+        let ctx = Context::default();
+        let mut answers = super::Answers::default();
+        let mut frame = |covered, events: Vec<Event>| {
+            let mut answer = None;
+            let output = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(560., 440.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        answer = super::pending_card(
+                            ui,
+                            &mut answers,
+                            &request,
+                            &json!({}),
+                            true,
+                            covered,
+                        );
+                    });
+                    if covered {
+                        egui::Modal::new(egui::Id::new("preferences"))
+                            .show(ctx, |ui| ui.label("Fixture"));
+                    }
+                },
+            );
+            let mut labels = HashMap::new();
+            for shape in output.shapes {
+                if let Shape::Text(t) = shape.shape {
+                    labels.insert(
+                        t.galley.text().to_string(),
+                        t.pos + t.galley.rect.center().to_vec2(),
+                    );
+                }
+            }
+            (answer, labels)
+        };
+        let tap = |pos, pressed| {
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        };
+        frame(false, vec![]);
+        let (_, screen) = frame(false, vec![]);
+        if let Some(placeholder) = hint {
+            let pos = screen[placeholder];
+            frame(false, tap(pos, true));
+            frame(false, tap(pos, false));
+            frame(false, vec![Event::Text("sample".into())]);
+            let prior = ctx.memory(|m| m.focused()).unwrap();
+            assert!(frame(true, vec![Event::Text("dialog".into())]).0.is_none());
+            assert_ne!(ctx.memory(|m| m.focused()), Some(prior));
+            frame(false, vec![]);
+        }
+        let pos = frame(false, vec![]).1[action];
+        assert!(frame(false, tap(pos, true)).0.is_none());
+        assert!(frame(true, tap(pos, false)).0.is_none());
+        frame(false, vec![]);
+        frame(false, vec![]);
+        assert!(frame(false, tap(pos, true)).0.is_none());
+        let answer = frame(false, tap(pos, false)).0.unwrap();
+        match action {
+            "Approve" => assert_eq!(answer["decision"], "accept"),
+            "Submit answer" => assert_eq!(answer["answers"]["q"], "sample"),
+            _ => assert!(answer["secret"] == "sample"),
+        }
+    }
+}

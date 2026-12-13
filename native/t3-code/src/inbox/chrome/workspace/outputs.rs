@@ -86,6 +86,10 @@ fn tip(enabled: bool, active: bool) -> &'static str {
     }
 }
 
+pub(super) fn tab_fill() -> Color32 {
+    hover_fill().lerp_to_gamma(side(), 0.35)
+}
+
 // The preview is intentionally not a second, editable workspace. No
 // import tab or research action is exposed while its engine is disconnected.
 #[cfg(feature = "athena-preview")]
@@ -98,15 +102,19 @@ pub(super) fn panel_badge(ui: &Ui, scope: Id, slot: &Slot) -> bool {
     let row = Rect::from_center_size(egui::pos2(x, center), vec2(1., 52.));
     let pen = Stroke::new(1_f32, crate::theme::border());
     ui.painter().vline(x, row.y_range(), pen);
-    let rect = Rect::from_center_size(egui::pos2(x + 73., center), vec2(128., 24.));
-    ui.painter().rect_filled(rect, 6, crate::theme::side());
-    flask(ui.painter(), rect.left_center() + vec2(13., 0.), muted());
-    text(
-        ui,
-        Rect::from_min_max(rect.min + vec2(26., 0.), rect.max),
-        tr("Athena · Preview", "아테나 · 미리보기"),
+    let label = tr("Athena · Preview", "아테나 · 미리보기");
+    let p = ui.painter();
+    let title = p.layout_job(labels::Face::Small(false).job(p, label, ink()));
+    let rect = Rect::from_min_size(
+        egui::pos2(x + 9., center - 12.),
+        vec2(title.size().x.ceil() + 32., 24.),
+    );
+    p.rect_filled(rect, 6, tab_fill());
+    flask(p, rect.left_center() + vec2(14., 0.), ink(), 0.75);
+    p.galley(
+        rect.left_center() + vec2(24., -title.size().y / 2.),
+        title,
         ink(),
-        12.,
     );
     let hit = Rect::from_center_size(
         egui::pos2(
@@ -121,7 +129,7 @@ pub(super) fn panel_badge(ui: &Ui, scope: Id, slot: &Slot) -> bool {
     if r.hovered() || r.has_focus() {
         ui.painter().rect_filled(hit, 6, hover_fill());
     }
-    let pen = Stroke::new(1.2_f32, ink());
+    let pen = Stroke::new(1.2_f32, ink().gamma_multiply(0.8));
     for d in [-1., 1.] {
         let point = hit.center() + vec2(d * 5.5, -d * 5.5);
         ui.painter()
@@ -135,9 +143,9 @@ pub(super) fn panel_badge(ui: &Ui, scope: Id, slot: &Slot) -> bool {
     r.clicked() && row_release_is_valid(&r)
 }
 
-fn flask(p: &egui::Painter, at: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.2_f32, color);
-    let pt = |x, y| at + vec2(x, y);
+fn flask(p: &egui::Painter, at: Pos2, color: Color32, scale: f32) {
+    let stroke = Stroke::new(1.2_f32 * scale, color);
+    let pt = |x, y| at + vec2(x, y) * scale;
     p.line_segment([pt(-2.6, -6.4), pt(2.6, -6.4)], stroke);
     p.add(egui::Shape::line(
         vec![
@@ -188,10 +196,16 @@ impl Workspace<'_> {
                 r.show_tooltip_text(tip);
             }
         }
+        let foreground = if active {
+            ink().lerp_to_gamma(text_color(), 0.38)
+        } else {
+            ink()
+        };
         flask(
             p,
             r.rect.left_center() + vec2(14., 0.),
-            if active { ink() } else { muted() },
+            if active { foreground } else { muted() },
+            1.,
         );
         if width > ICON {
             labels::line(
@@ -199,7 +213,7 @@ impl Workspace<'_> {
                 Rect::from_min_max(r.rect.min + vec2(26., 1.), r.rect.max + vec2(-3., 1.)),
                 caption(),
                 labels::Face::Title(true),
-                if r.enabled() { ink() } else { muted() },
+                if r.enabled() { foreground } else { muted() },
                 false,
             );
         }
