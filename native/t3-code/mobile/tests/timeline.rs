@@ -662,3 +662,6 @@ fn rejects_foreign_rows_in_every_section_and_conflicting_ids() {
 
 #[path = "timeline/pending.rs"]
 mod pending;
+
+#[path = "timeline/history.rs"]
+mod history;

@@ -100,6 +100,28 @@ T3 Code v0.1.15 (`4a68c84103da3859d8b363a009216590b1b795ed`)의
   메시지에는 시작 중 표시를 둔다. 첫 메시지·문맥 정리 명령·진행 중인 작업은
   예외다. Zen에서는 접힘 자리를 두지 않는다. 게스트 제안은 마지막이다.
 
+## 이전 활동 더보기
+
+`history`는 현재 읽기 표가 유효한 동안만 사용할 수 있다. 호스트가 확정한 새
+스냅샷에 `replace`를 한 번 적용하면 커서가 같아도 앞서 발급한 요청은 무효다.
+`control`은 버튼·로딩·실패 표시만 반환한다. 최초 읽기나 네트워크 요청은 없다.
+
+- 버튼을 누른 경우에만 `begin`으로 요청 표를 만든다. 같은 표는 한 번만
+  처리한다. 실패하면 `failed`로 잠금을 풀고 사용자가 다시 누를 때까지 기다린다.
+- `apply`에는 현재 화면의 행 ID와 해당 요청으로 받은 연속된 과거 행을 넘긴다.
+  같은 환경·같은 대화의 행만 허용한다. 호스트는 최신 취소·되돌리기·권한
+  상태를 먼저 반영해 `eligible`을 설정한다. 중복은 현재 행을 우선하고 남은
+  과거 행은 바로 뒤에서 겹치는 행 앞에 끼운다. 호스트는 반환된 위치 목록을
+  **입력한 두 배열에 즉시 적용**한다. 본문·첨부·저장소는 수정하지 않는다.
+- `follow_up`은 같은 클릭에서 다음 페이지가 필요한지 나타낸다. 이전 사용자
+  메시지가 더 있다는 신호가 없으면 알림, 사람의 입력 또는 새 턴에서 멈춘다.
+  16페이지, 4,000개 원시 항목, 직렬화한 항목 배열의 UTF-16 단위 합계
+  8,388,608 중 하나에 도달하면 받은 페이지까지 반영하고 멈춘다. 이 단위는 원본의
+  `JSON.stringify(items).length`로, UTF-8 바이트 수가 아니다.
+- 범위가 분리된 페이지, 빈 커서와 같은 클릭 중 재방문한 커서는 적용하지 않는다.
+  원본의 중간 구간 채우기·특정 항목 이동·다른 대화에서 이어받은 행·스크롤 자동
+  조회는 대상이 아니다. 잘못된 응답은 일반적인 더보기에서 엄격히 거절한다.
+
 ## 비교한 원본
 
 - `apps/mobile/src/App.tsx`, `Stack.tsx`, `state/shell.ts`,
@@ -117,6 +139,9 @@ T3 Code v0.1.15 (`4a68c84103da3859d8b363a009216590b1b795ed`)의
 - `apps/mobile/src/state/{use-thread-composer-state.ts,pending-thread-creation.ts}`와
   `packages/client-runtime/src/state/threadState.ts`: 현재 대화의 접수·대기 행 선택.
   `pending-thread-feed.ts`와 `ThreadFeed.tsx`: 순서, 중복 제거, 대기 표시.
+- `apps/mobile/src/features/threads/{ThreadRouteScreen.tsx,ThreadFeed.tsx}` 및
+  `packages/client-runtime/src/state/{threadHistoryMerge,threads}.ts`:
+  이전 활동 표시와 연속된 페이지의 중복·진행·중단 판단.
 
 딥링크 문자열 파싱, 화면 스택 전체·별도 검사기 화면, 영구 저장소, 알림,
 실제 캐시·네트워크·인증, 메시지 렌더링, iOS/Android 호스트와 패키징은

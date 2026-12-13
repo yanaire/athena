@@ -21,7 +21,12 @@ pub enum Reader {
 
 pub(super) enum Audience {
     Hidden,
-    Visible(Option<Visit<Reader>>),
+    Visible(Option<Binding>),
+}
+
+pub(super) struct Binding {
+    pub reader: Visit<Reader>,
+    pub earlier: Box<crate::history::State>,
 }
 
 impl Audience {
@@ -202,8 +207,11 @@ impl MobileState {
             return None;
         }
         *bound = (self.launch.hidden && state.view == ThreadView::Chat && reader != Reader::Guest)
-            .then(|| Visit(Arc::new(reader)));
-        bound.clone()
+            .then(|| Binding {
+                reader: Visit(Arc::new(reader)),
+                earlier: Box::default(),
+            });
+        bound.as_ref().map(|slot| slot.reader.clone())
     }
 
     /// The result borrows both the current route and its host-provided text. No message
@@ -236,7 +244,9 @@ impl MobileState {
             return Err(FeedError::StaleVisit);
         };
         if state.view != ThreadView::Chat
-            || !bound.as_ref().is_some_and(|r| r.is_same_visit(reader))
+            || !bound
+                .as_ref()
+                .is_some_and(|r| r.reader.is_same_visit(reader))
         {
             return Err(FeedError::StaleVisit);
         }
