@@ -1,5 +1,38 @@
 use super::*;
 
+impl Forge {
+    pub(crate) fn awaiting_link(&self) -> bool {
+        self.pending_link.is_some()
+    }
+
+    // Read before launching and again *before* switch() clears this visit.
+    // The existing pending link owns its payload. Do not copy it into a ticket.
+    pub(crate) fn link_visit(&self, project: &str) -> Option<u64> {
+        let (kind, keys): (_, &[&str]) = match self.page {
+            Page::Issues => ("thread.issue.link", &["host", "tracker", "scope", "key"]),
+            Page::Pulls => (
+                "thread.pull-request.link",
+                &["host", "repository", "number"],
+            ),
+            _ => return None,
+        };
+        if self.reference["projectId"] != project || s(&self.detail, "url").trim().is_empty() {
+            return None;
+        }
+        if let Some(link) = &self.pending_link
+            && (link["type"] != kind
+                || link["url"] != self.detail["url"]
+                || (self.page == Page::Issues && link["projectId"] != project)
+                || keys
+                    .iter()
+                    .any(|&key| link[key].is_null() || link[key] != self.reference[key]))
+        {
+            return None;
+        }
+        Some(self.epoch)
+    }
+}
+
 impl App {
     pub(super) fn fetch_list(&mut self, more: bool) {
         let pulls = self.forge.pr();

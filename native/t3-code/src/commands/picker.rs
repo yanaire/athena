@@ -13,6 +13,7 @@ mod cycle;
 mod display;
 mod filters;
 mod handoff;
+mod jumps;
 mod launch;
 mod transfer;
 use transfer::Barrier;
@@ -274,6 +275,7 @@ struct Search {
     visible: bool,
     reveal: bool,
     star_press: Option<Id>,
+    jumps: Option<(u64, Id)>,
 }
 
 #[derive(Default)]
@@ -311,6 +313,7 @@ struct WindowInput {
     composing: bool,
     allow_favorites: bool,
     step: Option<cycle::Step>,
+    jump_labels: jumps::Labels,
 }
 
 use crate::chat::prompt_pending;
@@ -423,6 +426,7 @@ impl Picker {
             composing,
             allow_favorites,
             step,
+            jump_labels,
         } = input;
         let search = self.search.as_mut()?;
         #[cfg(test)]
@@ -454,9 +458,13 @@ impl Picker {
             && current.is_some_and(|item| item.local_environment);
         let mut invalid = false;
         let popup = search.popup_id(self.epoch);
-        // A provider command never accepts a model, including a mixed
-        // pointer, Enter or IME frame. Check the old account before moving.
+        // A menu shortcut owns this frame. Only a resolved, fresh jump can
+        // accept a model; simultaneous clicks or Enter must not pick another.
         let opening = !search.focused || step.is_some();
+        let jump = match step {
+            Some(cycle::Step::Jump(index)) => Some(index),
+            _ => None,
+        };
         if let Some(step) = step
             && !composing
         {
@@ -525,6 +533,13 @@ impl Picker {
                 }
                 cursor = Some(index);
             }
+            let target = search.jump(ctx, &entries, jump, &jump_labels);
+            if let Some(key) = target
+                && !composing
+                && !field.changed()
+            {
+                selected = Some(Ticket(self.epoch, key));
+            }
             if entries.is_empty() {
                 caption(
                     ui,
@@ -566,7 +581,13 @@ impl Picker {
             egui::ScrollArea::vertical()
                 .max_height(ui.available_height())
                 .show(ui, |ui| {
+                    let mut hints = jump_labels.iter();
                     for (i, item) in entries.iter().enumerate() {
+                        let hint = if enabled(item) {
+                            hints.next().and_then(Option::as_deref)
+                        } else {
+                            None
+                        };
                         let highlighted = cursor == Some(i);
                         let saved = Scope::Favorites.includes(item, &favorites);
                         let editable = can_star && enabled(item) && item.local_environment;
@@ -587,6 +608,7 @@ impl Picker {
                                         hover_only: search.scope == Scope::Favorites
                                             && search.query.trim().is_empty(),
                                     },
+                                    hint,
                                 )
                             })
                             .inner;
@@ -727,10 +749,11 @@ impl App {
         } else {
             self.commands
                 .picker
-                .provider_step(ctx, &self.config, composing, |when| {
+                .menu_step(ctx, &self.config, composing, |when| {
                     self.shortcut_when(when, editing)
                 })
         };
+        let jump_labels = jumps::labels(&self.config, |when| self.shortcut_when(when, editing));
         match self.commands.picker.window(
             ctx,
             &self.config,
@@ -747,6 +770,7 @@ impl App {
                 composing,
                 allow_favorites,
                 step,
+                jump_labels,
             },
         )? {
             Pick::Model(ticket) => {

@@ -215,7 +215,7 @@ fn popup_font(ui: &Ui, value: &str, size: f32, width: f32) -> Option<FontId> {
     (!galley.elided && galley.size().x <= width).then_some(font)
 }
 
-fn label(ui: &Ui, rect: Rect, value: &str, font: FontId, color: Color32) -> f32 {
+fn label(ui: &Ui, rect: Rect, value: &str, font: FontId, color: Color32) -> (f32, bool) {
     let mut job = egui::text::LayoutJob::simple_singleline(value.into(), font, color);
     job.wrap.max_width = rect.width().max(1.);
     job.wrap.max_rows = 1;
@@ -223,12 +223,13 @@ fn label(ui: &Ui, rect: Rect, value: &str, font: FontId, color: Color32) -> f32 
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let text = p.layout_job(job);
     let end = rect.left() + text.size().x;
+    let elided = text.elided;
     p.galley(
         pos2(rect.left(), rect.center().y - text.size().y * 0.5),
         text,
         color,
     );
-    end
+    (end, elided)
 }
 
 fn note(ui: &mut Ui, rect: Rect, value: &str, size: f32, right: bool) {
@@ -495,6 +496,39 @@ pub(super) fn tab(
     response.on_hover_text(name)
 }
 
+// The desktop star owns the last 36 points, even when it is not painted.
+// Draw this optional keycap in existing free space only. No new responses,
+// hit targets, labels for disabled actions, or extra model-name truncation.
+fn jump_hint(ui: &Ui, pick: Rect, occupied: f32, text: &str) {
+    if !ui.is_enabled()
+        || pick.width() < 200.
+        || text.is_empty()
+        || text.len() > 32
+        || text.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return;
+    }
+    let font = crate::theme::heading::font(ui.painter(), 12., true);
+    if !ui.fonts_mut(|f| f.has_glyphs(&font, text)) {
+        return;
+    }
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, muted());
+    let width = (galley.size().x + 8.).max(20.);
+    let key = Rect::from_center_size(
+        pick.right_center() - vec2(5. + width / 2., 0.),
+        vec2(width, 20.),
+    );
+    if key.left() < occupied + 6.
+        || galley.size().y > key.height()
+        || !ui.clip_rect().contains_rect(key)
+    {
+        return;
+    }
+    ui.painter().rect_filled(key, 4, ink().gamma_multiply(0.07));
+    ui.painter()
+        .galley(key.center() - galley.size() * 0.5, galley, muted());
+}
+
 pub(super) struct Star {
     pub(super) saved: bool,
     pub(super) editable: bool,
@@ -512,6 +546,7 @@ pub(super) fn model(
         editable,
         hover_only,
     }: Star,
+    jump_label: Option<&str>,
 ) -> (Response, Response) {
     let (id, r) = ui.allocate_space(vec2(ui.available_width(), 32.));
     // Permanently reserve the right edge; a read-only star is not a model
@@ -587,13 +622,16 @@ pub(super) fn model(
         let value = if qualified { &title } else { &item.name };
         let font = popup_font(ui, value, 14., caption.width())
             .unwrap_or_else(|| FontId::proportional(14.));
-        let end = label(ui, caption, value, font, ink());
+        let (end, elided) = label(ui, caption, value, font, ink());
         if active {
             let p = pos2(end + 15., r.center().y);
             ui.painter().add(egui::Shape::line(
                 vec![p + vec2(-4., 0.), p + vec2(-1., 3.), p + vec2(5., -3.)],
                 Stroke::new(1.2_f32, muted()),
             ));
+        }
+        if !elided && let Some(key) = jump_label {
+            jump_hint(ui, pick, end + if active { 20. } else { 0. }, key);
         }
         if (favorite && !hover_only) || highlight || hover || button.has_focus() {
             let color = if favorite {
@@ -689,3 +727,6 @@ impl Search {
 
 #[cfg(test)]
 mod typography;
+
+#[cfg(test)]
+mod jump_hint_tests;

@@ -20,6 +20,7 @@ mod card;
 pub(crate) mod chrome;
 mod menu;
 pub(crate) mod navigation;
+mod search;
 
 #[derive(Default, PartialEq, Clone, Copy)]
 enum View {
@@ -47,6 +48,7 @@ fn views() -> [(View, &'static str); 7] {
 pub struct Inbox {
     view: View,
     menu: menu::Guard,
+    search: search::Search,
     navigation: Option<navigation::Frame>,
     filter: String,
     // The archive is a local title filter, never a search or visit payload.
@@ -102,6 +104,7 @@ impl Inbox {
 
     pub fn switched(&mut self) {
         self.menu = menu::Guard::default();
+        self.search.visit_changed();
         self.visit = None;
         self.suppressed = None;
     }
@@ -512,6 +515,7 @@ impl App {
             self.inbox
                 .render_row(ui, t, tid == self.thread, Some(layout))
         };
+        self.inbox.search.paint(ui, &r, t);
         if !row_release_is_valid(&r) {
             return;
         }

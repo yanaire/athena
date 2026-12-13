@@ -13,6 +13,7 @@ use std::{
 use t3_server::Workspace;
 use uuid::Uuid;
 
+mod create_navigation;
 #[cfg(test)]
 mod create_navigation_tests;
 mod permission_sync;
@@ -144,6 +145,7 @@ pub struct App {
     pub rename: Option<rename::Rename>,
     pub archived: bool,
     archive_changed_through: u64,
+    pending_create: Option<create_navigation::Ticket>,
     pub commands: crate::commands::Commands,
     pub settings: crate::settings::Settings,
     pub saved: Value,
@@ -224,6 +226,7 @@ impl App {
             rename: None,
             archived: false,
             archive_changed_through: 0,
+            pending_create: None,
             commands: Default::default(),
             hidden: saved["hidden"] == true,
             settings,
@@ -421,6 +424,7 @@ impl App {
         if self.jobs.busy(Job::Create) {
             return;
         }
+        let clock = self.jobs.provider_clock();
         let Some(selection) = self.new_thread_selection(&project) else {
             self.error = Some(
                 crate::locale::tr(
@@ -430,9 +434,13 @@ impl App {
             );
             return;
         };
-        self.load(Job::Create,"orchestration.launchThread",json!({"commandId":id(),"threadId":id(),"projectId":project,
+        let thread = id();
+        self.load(Job::Create,"orchestration.launchThread",json!({"commandId":id(),"threadId":thread,"projectId":project,
             "creationSource":"web","title":title,"modelSelection":selection,
             "runtimeMode":self.config["settings"]["defaultRuntimeMode"].as_str().unwrap_or("approval-required"),"interactionMode":"default","workspaceStrategy":strategy}));
+        self.pending_create = Some(create_navigation::Ticket::issued(
+            self, project, thread, clock,
+        ));
     }
 
     pub fn open(&mut self, path: PathBuf) {
@@ -520,9 +528,7 @@ impl App {
         }
         if Self::superseded(&reply, self.generation, self.archive_changed_through) {
             if job == Job::Create {
-                self.commands.force_local = false;
-                self.finish_forge_thread(false);
-                self.settings.metrics.triage = None;
+                self.discard_create();
             }
             return;
         }
@@ -599,8 +605,7 @@ impl App {
                     return;
                 }
                 if job == Job::Create {
-                    self.finish_forge_thread(false);
-                    self.settings.metrics.triage = None;
+                    self.discard_create();
                 }
                 if job == Job::Fork {
                     self.related.cancel_pending();
@@ -736,6 +741,9 @@ impl App {
                 self.invalidate_generator_actions(&data);
                 self.invalidate_provider_removal();
                 self.invalidate_task_actions();
+                if changed || self.forge.awaiting_link() {
+                    self.pending_create = None;
+                }
                 self.config = data;
                 self.check_terminal_profile();
                 if changed {
@@ -768,33 +776,7 @@ impl App {
                     self.create(project);
                 }
             }
-            Job::Create => {
-                let previous = self.generation;
-                self.archived = false;
-                self.query.clear();
-                self.switch(
-                    s(&data["projection"]["thread"], "projectId").to_owned(),
-                    s(&data, "threadId").to_owned(),
-                );
-                if self.generation != previous && self.thread == s(&data, "threadId") {
-                    self.fresh_composer = true;
-                }
-                self.finish_forge_thread(true);
-                if let Some(prompt) = self.settings.metrics.triage.take() {
-                    let target = s(&data, "threadId");
-                    if self.thread == target {
-                        self.draft.text = prompt;
-                        self.focus = true;
-                    } else {
-                        self.drafts.entry(target.to_owned()).or_default().text = prompt;
-                    }
-                }
-                if !std::mem::take(&mut self.commands.force_local)
-                    && self.project_row()["defaultThreadEnvMode"] == "worktree"
-                {
-                    self.tools.review.default_worktree();
-                }
-            }
+            Job::Create => self.complete_create(reply.serial, &data),
             Job::Search => self.receive_inbox_search(reply.serial, data),
             Job::Attachment => self.draft.attachments.push(data),
             Job::Guest => self.received_invite(&data),
@@ -837,6 +819,7 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut Ui) {
         use crate::inbox::chrome;
+        let key = self.search_key(ui.ctx());
         let controls = self.inbox.sidebar_header(
             ui,
             self.logo.id(),
@@ -906,6 +889,7 @@ impl App {
                 let visible = self
                     .inbox
                     .sidebar_rows(&threads, self.archived, &query, now);
+                self.search_results(&controls.search, &visible, key);
                 if visible.is_empty() {
                     caption(
                         ui,

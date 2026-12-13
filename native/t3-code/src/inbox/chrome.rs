@@ -387,6 +387,7 @@ impl Inbox {
         if archived {
             self.archive_field = Some(search.id);
         } else if search.changed() {
+            self.search = Default::default();
             self.menu.search_changed(query);
         }
         ui.add_space(7.);

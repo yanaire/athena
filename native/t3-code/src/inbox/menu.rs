@@ -40,7 +40,7 @@ impl Choices {
     }
 }
 
-fn unique<'a>(source: &'a Value, id: &str) -> Option<&'a Value> {
+pub(super) fn unique<'a>(source: &'a Value, id: &str) -> Option<&'a Value> {
     let mut matches = rows(source, "threads").iter().filter(|t| t["id"] == id);
     let thread = matches.next()?;
     matches.next().is_none().then_some(thread)
@@ -118,8 +118,14 @@ impl App {
 
     // Called only after existing serial / generation / archive rejection.
     pub(crate) fn receive_inbox_search(&mut self, serial: u64, data: Value) {
+        let owner = self.inbox_profile().with(self.query.trim());
         let guard = &mut self.inbox.menu;
         guard.received = guard.issued.take().map(|key| (key, serial));
+        let accepted = guard
+            .received
+            .filter(|(id, _)| *id == owner)
+            .map(|(_, n)| n);
+        self.remember_search_reply(accepted);
         self.results = data;
     }
 

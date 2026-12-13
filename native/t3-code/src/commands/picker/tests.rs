@@ -6,6 +6,7 @@ mod docked;
 mod effort;
 mod favorite_order;
 mod interrupted;
+mod jump_keys;
 mod query_left;
 mod stars;
 
@@ -145,12 +146,11 @@ impl Driver {
                 let composing = self.commands.ime_owner.is_some();
                 // The harness has no application or workspace. Test the
                 // normal modelPickerOpen rule and competing inactive rules.
-                let step = picker.provider_step(ctx, &self.config, composing, |when| {
-                    when.is_null() || s(when, "name") == "modelPickerOpen"
-                });
+                let step = picker.menu_step(ctx, &self.config, composing, jump_keys::applies);
                 let input = WindowInput {
                     composing,
                     allow_favorites: self.allow_favorites,
+                    jump_labels: jumps::labels(&self.config, jump_keys::applies),
                     step,
                 };
                 match picker.window(ctx, &self.config, active, self.status, input) {

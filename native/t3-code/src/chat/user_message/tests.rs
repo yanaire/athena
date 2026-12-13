@@ -33,9 +33,23 @@ struct Row {
     lines: usize,
     edit: Option<Rect>,
     clicked: bool,
+    copy: Option<Rect>,
+    copied: Vec<String>,
 }
 
 fn frame(ctx: &Context, width: f32, text: &str, editable: bool, events: Vec<Event>) -> Row {
+    draw(ctx, width, &prompt(text), editable, 1, events)
+}
+
+fn draw(
+    ctx: &Context,
+    width: f32,
+    item: &Value,
+    editable: bool,
+    generation: u64,
+    events: Vec<Event>,
+) -> Row {
+    let text = s(item, "text");
     let mut clicked = false;
     let out = ctx.run(
         RawInput {
@@ -47,7 +61,7 @@ fn frame(ctx: &Context, width: f32, text: &str, editable: bool, events: Vec<Even
             egui::CentralPanel::default()
                 .frame(Frame::NONE)
                 .show(ctx, |ui| {
-                    clicked = bubble(ui, text, editable);
+                    clicked = bubble(ui, item, editable, generation);
                 });
         },
     );
@@ -71,13 +85,26 @@ fn frame(ctx: &Context, width: f32, text: &str, editable: bool, events: Vec<Even
             _ => None,
         })
         .unwrap();
-    let edit = label(EDIT).map(|t| t.galley.rect.translate(t.pos.to_vec2()));
+    let edit = label(crate::locale::tr("Edit from here", EDIT))
+        .map(|t| t.galley.rect.translate(t.pos.to_vec2()));
     Row {
         bubble,
         body,
         lines: glyphs.galley.rows.len(),
         edit,
         clicked,
+        copy: copy::target(item, generation)
+            .and_then(|id| ctx.read_response(id))
+            .map(|r| r.rect),
+        copied: out
+            .platform_output
+            .commands
+            .into_iter()
+            .filter_map(|cmd| match cmd {
+                egui::OutputCommand::CopyText(text) => Some(text),
+                _ => None,
+            })
+            .collect(),
     }
 }
 
@@ -174,4 +201,151 @@ fn only_the_visible_edit_control_can_request_a_rewind() {
     assert!(!tab(key(Key::Tab)));
     assert!(tab(key(Key::Enter)));
     assert!(!tab(vec![]));
+}
+
+fn prompt(text: &str) -> Value {
+    json!({"type":"user_message","createdBy":"user","inputIntent":"turn_start","creationSource":"web","id":"row","threadId":"thread","messageId":"msg","updatedAt":"stable","attachments":[],"text":text})
+}
+
+#[test]
+fn copy_is_limited_to_the_visible_text_of_ordinary_turns() {
+    for (key, value) in [
+        ("creationSource", json!("mcp")),
+        ("createdBy", json!("agent")),
+        ("createdBy", json!("system")),
+        ("inputIntent", json!("queued_turn")),
+        ("inputIntent", json!("steer")),
+        ("freshContext", json!(true)),
+        ("context", json!({"guest":{"text":"guest"}})),
+        ("context", json!({"records":[]})),
+        ("attachments", json!([{"id":"a"}])),
+        ("attachments", json!({})),
+        ("inlineContextLength", json!(7)),
+        ("scheduledTaskId", json!("task")),
+        ("linkedSender", json!({})),
+        ("text", json!(" ")),
+        ("text", json!("x\n<terminal_context>")),
+        ("text", json!("[alias](t3-context://item)")),
+        ("id", Value::Null),
+        ("messageId", json!("")),
+        ("threadId", json!(" ")),
+        ("updatedAt", Value::Null),
+        ("type", json!("assistant_message")),
+    ] {
+        let mut item = prompt(PROMPT);
+        item[key] = value;
+        assert!(copy::target(&item, 1).is_none(), "{key}");
+    }
+    let mut mobile = prompt(PROMPT);
+    mobile["creationSource"] = json!("mobile");
+    assert!(copy::target(&mobile, 1).is_some());
+}
+
+#[test]
+fn copy_keeps_exact_text_and_edit_order_at_narrow_widths() {
+    use crate::locale::Language::{English, Korean};
+    let text = "  한 줄 👩‍🔬\n**Second line**  ";
+    for language in [English, Korean] {
+        crate::locale::activate(language);
+        for width in [152., 196., 264., 408., 736.] {
+            for editable in [false, true] {
+                let ctx = Context::default();
+                crate::theme::apply(&ctx, false, [61, 91, 203]);
+                let show = |events| frame(&ctx, width, text, editable, events);
+                let idle = show(vec![]);
+                let visible = show(vec![Event::PointerMoved(idle.body.center())]);
+                let rect = visible.copy.unwrap();
+                assert_eq!((idle.bubble, idle.body), (visible.bubble, visible.body));
+                assert!(
+                    rect.left() >= 0.
+                        && rect.right() <= width
+                        && rect.top() >= idle.bubble.bottom()
+                );
+                assert_eq!(visible.edit.is_some(), editable);
+                if let Some(edit) = visible.edit {
+                    assert!(edit.right() < rect.left());
+                }
+                assert!(show(button(rect.center(), true)).copied.is_empty());
+                let done = show(button(rect.center(), false));
+                assert!(!done.clicked);
+                assert_eq!(done.copied, [text]);
+                assert!(show(vec![]).copied.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn copy_has_its_own_keyboard_target_and_cannot_follow_another_visit() {
+    crate::locale::activate(crate::locale::Language::English);
+    for editable in [true, false] {
+        let ctx = Context::default();
+        crate::theme::apply(&ctx, false, [61, 91, 203]);
+        let show = |events| frame(&ctx, 408., PROMPT, editable, events);
+        show(vec![]);
+        if editable {
+            show(key(Key::Tab));
+        }
+        show(key(Key::Tab));
+        let enter = show(key(Key::Enter));
+        assert!(!enter.clicked);
+        assert_eq!(enter.copied, [PROMPT]);
+    }
+    let item = prompt(PROMPT);
+    for change in ["messageId", "updatedAt", "threadId", "visit"] {
+        let ctx = Context::default();
+        crate::theme::apply(&ctx, false, [61, 91, 203]);
+        let show = |item, visit, events| draw(&ctx, 408., item, true, visit, events);
+        let pos = show(&item, 1, vec![]).copy.unwrap().center();
+        show(&item, 1, button(pos, true));
+        let mut next = item.clone();
+        let visit = if change == "visit" {
+            3
+        } else {
+            next[change] = json!("next");
+            1
+        };
+        let released = show(&next, visit, button(pos, false));
+        assert!(!released.clicked && released.copied.is_empty());
+    }
+}
+
+#[test]
+fn copy_respects_selection_and_competing_input() {
+    crate::locale::activate(crate::locale::Language::English);
+    let ctx = Context::default();
+    crate::theme::apply(&ctx, false, [61, 91, 203]);
+    let show = |events| frame(&ctx, 408., PROMPT, true, events);
+    let row = show(vec![]);
+    let hit = row.copy.unwrap().center();
+    let edit = show(vec![Event::PointerMoved(hit)]).edit.unwrap().center();
+    for (left, right) in [(edit, hit), (hit, edit)] {
+        let mut events = button(left, true);
+        events.extend(button(left, false));
+        events.extend(button(right, true));
+        events.extend(button(right, false));
+        let mixed = show(events);
+        assert!(!mixed.clicked && mixed.copied.is_empty());
+    }
+    let begin = row.body.left_center() + vec2(2., 0.);
+    show(button(begin, true));
+    let moved = show(vec![Event::PointerMoved(row.body.center())]);
+    let selected = show(button(row.body.center(), false));
+    assert!(moved.copied.is_empty() && selected.copied.is_empty());
+    let selection = show(vec![Event::Copy]);
+    assert_eq!(selection.copied.len(), 1);
+    assert_ne!(selection.copied[0], PROMPT);
+    show(button(hit, true));
+    let mut scroll = button(hit, false);
+    scroll.push(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0., 80.),
+        modifiers: Modifiers::NONE,
+    });
+    let canceled = show(scroll);
+    assert!(!canceled.clicked && canceled.copied.is_empty());
+    show(button(hit, true));
+    let mut ime = button(hit, false);
+    ime.push(Event::Ime(egui::ImeEvent::Enabled));
+    assert!(show(ime).copied.is_empty());
 }

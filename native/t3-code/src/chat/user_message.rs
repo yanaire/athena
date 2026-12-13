@@ -2,6 +2,8 @@
 //! Keep the existing status, attribution and file controls on rich rows.
 use super::*;
 
+mod copy;
+
 pub(super) fn plain(item: &Value) -> bool {
     item["createdBy"] == "user"
         && item["inputIntent"] == "turn_start"
@@ -19,10 +21,12 @@ fn hangul_prose(text: &str) -> bool {
         .all(|ch| matches!(ch, '가'..='힣' | ' ' | '\n' | '.' | ',' | '!' | '?'))
 }
 
-pub(super) fn bubble(ui: &mut Ui, text: &str, editable: bool) -> bool {
+pub(super) fn bubble(ui: &mut Ui, item: &Value, editable: bool, generation: u64) -> bool {
+    let text = s(item, "text");
     let previous = ui.response().rect;
     ui.with_layout(Layout::top_down(Align::RIGHT), |ui| {
-        ui.set_max_width(ui.available_width() * 0.8);
+        let lane = ui.available_width();
+        ui.set_max_width(lane * 0.8);
         let mut bubble = Frame::new()
             .fill(bubble_color(ui.visuals().dark_mode))
             .corner_radius(16)
@@ -94,17 +98,30 @@ pub(super) fn bubble(ui: &mut Ui, text: &str, editable: bool) -> bool {
         let active = super::assistant_message::engaged(ui, previous)
             || super::assistant_message::engaged(ui, ui.min_rect());
         ui.spacing_mut().interact_size.y = ui.text_style_height(&egui::TextStyle::Button);
+        let copy_id = copy::target(item, generation);
+        if copy_id.is_some() {
+            // The actions can use the whole lane even though the bubble is narrower.
+            ui.set_max_width(lane);
+        }
         ui.horizontal_wrapped(|ui| {
             if !active {
                 ui.set_opacity(0.);
             }
+            let copy = copy_id.map(|id| (copy::reserve(ui), id));
             let edit = editable
                 && ui
                     .small_button(crate::locale::tr("Edit from here", "여기서 수정"))
                     .clicked()
                 && active;
+            let copy = copy.is_some_and(|(rect, id)| copy::clicked(ui, rect, id, active));
             caption(ui, crate::locale::tr("You", "나"));
-            edit
+            if (copy || edit) && copy_id.is_some() && !copy::single_action(ui) {
+                return false;
+            }
+            if copy && !edit {
+                ui.ctx().copy_text(text.to_owned());
+            }
+            edit && !copy
         })
         .inner
     })

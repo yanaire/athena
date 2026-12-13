@@ -144,16 +144,8 @@ impl App {
             })
     }
 
-    pub(crate) fn navigate_thread_shortcut(
-        &mut self,
-        ctx: &Context,
-        command: &str,
-        previous: Option<Id>,
-    ) {
-        let Some(previous) = previous else { return };
-        if self.archived
-            || !self.query.trim().is_empty()
-            || self.tools.dirty()
+    pub(super) fn thread_navigation_blocked(&self) -> bool {
+        self.tools.dirty()
             || self.tools.panel != Panel::None
             || self.sending.is_some()
             || self.voice.busy()
@@ -191,6 +183,18 @@ impl App {
             ]
             .into_iter()
             .any(|job| self.jobs.busy(job))
+    }
+
+    pub(crate) fn navigate_thread_shortcut(
+        &mut self,
+        ctx: &Context,
+        command: &str,
+        previous: Option<Id>,
+    ) {
+        let Some(previous) = previous else { return };
+        if self.archived
+            || !self.query.trim().is_empty()
+            || self.thread_navigation_blocked()
             || !ctx.input(|i| {
                 i.focused
                     && !i.pointer.any_down()
@@ -213,6 +217,17 @@ impl App {
     }
 
     fn thread_destination(&self, command: &str, previous: Id) -> Option<(String, String)> {
+        let list = self
+            .inbox
+            .keyboard_rows(&self.shell, self.settings.prefs.grouped, clock());
+        if !self.hidden && list.iter().copied().fold(Id::NULL, append) != previous {
+            return None;
+        }
+        let row = destination(&list, &self.thread, command)?;
+        self.validated_destination(row)
+    }
+
+    pub(super) fn validated_destination(&self, row: &Value) -> Option<(String, String)> {
         let scope = ThreadTarget {
             env: s(&self.config["environment"], "environmentId"),
             project: &self.project,
@@ -232,13 +247,6 @@ impl App {
                 return None;
             }
         }
-        let list = self
-            .inbox
-            .keyboard_rows(&self.shell, self.settings.prefs.grouped, clock());
-        if !self.hidden && list.iter().copied().fold(Id::NULL, append) != previous {
-            return None;
-        }
-        let row = destination(&list, &self.thread, command)?;
         let thread = s(row, "id");
         let project = s(row, "projectId");
         if thread.trim().is_empty()

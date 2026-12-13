@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 mod answers;
 mod assistant_message;
+mod attachments;
 mod composer_layout;
 mod landing;
 mod pages;
@@ -327,7 +328,7 @@ impl App {
                     if kind=="user_message"&&item["inputIntent"]=="queued_turn"&&rows(&self.detail,"runs").iter().any(|r|r["id"]==item["runId"]&&r["completedAt"].is_null()){continue;}
                     let rendered=ui.push_id(s(item,"id"),|ui|match kind{
                         "user_message" if user_message::plain(item)=>{
-                            if user_message::bubble(ui,s(item,"text"),can_rewind){
+                            if user_message::bubble(ui,item,can_rewind,self.generation){
                                 rewind=Some(item.clone());
                             }
                             ui.add_space(10.);
@@ -705,24 +706,7 @@ impl App {
             if running {
                 self.queue_list(ui);
             }
-            if !self.draft.attachments.is_empty() {
-                let mut remove = None;
-                ui.horizontal_wrapped(|ui| {
-                    for (index, item) in self.draft.attachments.iter().enumerate() {
-                        if button(ui, Icon::Close, s(item, "name"), true).clicked() {
-                            remove = Some(index);
-                        }
-                    }
-                });
-                if let Some(index) = remove {
-                    let a = self.draft.attachments.remove(index);
-                    self.load(
-                        Job::Mutate,
-                        "attachments.delete",
-                        json!({"attachmentId":a["id"]}),
-                    );
-                }
-            }
+            self.draft_attachments(ui);
             // The completion handlers also consider *last* frame's focus.
             // Do not consume any keys belonging to the settings editor.
             let shortcut = !covered && {
