@@ -6,9 +6,10 @@ use crate::{
 use egui::{Align2, Context, RichText, Ui, vec2};
 use serde_json::{Value, json};
 
+mod desktop_policy;
 #[path = "../common/managed_ui.rs"]
 mod managed_ui;
-pub(crate) use managed_ui::Policy;
+pub(crate) use desktop_policy::Policy;
 #[path = "../common/send_shortcut.rs"]
 mod shortcut;
 pub(crate) use shortcut::SendShortcut;

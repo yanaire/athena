@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     jobs::{Job, Jobs},
+    locale::{message, tr},
     settings::{forms::card, heading},
 };
 use std::collections::HashMap;
@@ -24,7 +25,7 @@ pub(super) struct Manager {
     progress: HashMap<String, u64>,
     open: bool,
     last: Instant,
-    feedback: Option<String>,
+    feedback: Option<(&'static str, &'static str)>,
     failure: Option<String>,
     model_search: String,
     language_filter: bool,
@@ -135,14 +136,11 @@ impl Manager {
                             .insert(p.split('/').nth(1).unwrap().into(), value);
                     }
                     _ => {
-                        self.feedback = Some(
-                            if value["cancelled"] == true {
-                                "다운로드를 취소했습니다."
-                            } else {
-                                "변경 사항을 적용했습니다."
-                            }
-                            .into(),
-                        );
+                        self.feedback = Some(if value["cancelled"] == true {
+                            ("Download canceled.", "다운로드를 취소했습니다.")
+                        } else {
+                            ("Changes applied.", "변경 사항을 적용했습니다.")
+                        });
                         if path.ends_with("/code") || path.ends_with("/key") {
                             self.auth = Value::Null;
                         }
@@ -171,7 +169,7 @@ impl Manager {
 }
 fn title(id: &str) -> &str {
     match id {
-        "auto" => "자동 감지",
+        "auto" => tr("Auto", "자동 감지"),
         "ko" => "한국어",
         "en" => "English",
         "ja" => "日本語",
@@ -180,31 +178,32 @@ fn title(id: &str) -> &str {
         "es" => "Español",
         "de" => "Deutsch",
         "ru" => "Русский",
-        "toggle" => "한 번씩 눌러 전환",
-        "hold" => "누르는 동안",
-        "off" => "사용 안 함",
-        "system" => "시스템 음성",
-        "local" => "이 컴퓨터",
+        "toggle" => tr("Toggle", "한 번씩 눌러 전환"),
+        "hold" => tr("Hold", "누르는 동안"),
+        "off" => tr("Off", "사용 안 함"),
+        "system" => tr("System voices", "시스템 음성"),
+        "local" => tr("On this device", "이 컴퓨터"),
         "openai" => "OpenAI",
         "xai" => "xAI",
         "openrouter" => "OpenRouter",
         "elevenlabs" => "ElevenLabs",
         "cpu" => "CPU",
-        "never" => "계속 유지",
-        "immediately" => "즉시",
-        "min_2" => "2분",
-        "min_5" => "5분",
-        "min_10" => "10분",
-        "min_15" => "15분",
-        "hour_1" => "1시간",
+        "never" => tr("Never", "계속 유지"),
+        "immediately" => tr("Immediately", "즉시"),
+        "min_2" => tr("After 2 minutes", "2분"),
+        "min_5" => tr("After 5 minutes", "5분"),
+        "min_10" => tr("After 10 minutes", "10분"),
+        "min_15" => tr("After 15 minutes", "15분"),
+        "hour_1" => tr("After 1 hour", "1시간"),
         _ => id,
     }
 }
-fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[&str]) -> bool {
+// Keep the original ID salt when the UI language changes mid-selection.
+fn choice(ui: &mut Ui, (en, ko): (&str, &str), value: &mut String, items: &[&str]) -> bool {
     let before = value.clone();
     ui.horizontal_wrapped(|ui| {
-        ui.label(label);
-        egui::ComboBox::from_id_salt(label)
+        ui.label(tr(en, ko));
+        egui::ComboBox::from_id_salt(ko)
             .selected_text(title(value))
             .show_ui(ui, |ui| {
                 for id in items {
@@ -215,7 +214,7 @@ fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[&str]) -> bool 
     before != *value
 }
 
-fn select_model(ui: &mut Ui, label: &str, id: &mut String, catalog: &Value) -> bool {
+fn select_model(ui: &mut Ui, (en, ko): (&str, &str), id: &mut String, catalog: &Value) -> bool {
     let old = id.clone();
     let list = rows(catalog, "models");
     if list.is_empty() {
@@ -224,10 +223,12 @@ fn select_model(ui: &mut Ui, label: &str, id: &mut String, catalog: &Value) -> b
     let selected = list
         .iter()
         .find(|item| item["id"] == *id)
-        .map_or("모델 선택", |item| s(item, "name"));
+        .map_or(tr("Select a model", "모델 선택"), |item| {
+            s(item, "name")
+        });
     ui.horizontal_wrapped(|ui| {
-        ui.label(label);
-        egui::ComboBox::from_id_salt(label)
+        ui.label(tr(en, ko));
+        egui::ComboBox::from_id_salt(ko)
             .selected_text(selected)
             .width(218.)
             .show_ui(ui, |ui| {
@@ -235,7 +236,7 @@ fn select_model(ui: &mut Ui, label: &str, id: &mut String, catalog: &Value) -> b
                     let state = if model["install"].is_object()
                         && model["install"]["state"] != "installed"
                     {
-                        " · 설치 필요"
+                        tr(" · Download required", " · 설치 필요")
                     } else {
                         ""
                     };
@@ -258,9 +259,14 @@ impl App {
         let mut patch = None;
         let mut preview = None;
         ui.horizontal_wrapped(|ui| {
-            for (i, label) in ["받아쓰기", "읽어주기", "로컬 모델", "클라우드 키"]
-                .iter()
-                .enumerate()
+            for (i, label) in [
+                tr("Transcription", "받아쓰기"),
+                tr("Read aloud", "읽어주기"),
+                tr("Local models", "로컬 모델"),
+                tr("Cloud keys", "클라우드 키"),
+            ]
+            .iter()
+            .enumerate()
             {
                 if ui.selectable_label(t.tab == i, *label).clicked() {
                     t.tab = i;
@@ -271,7 +277,7 @@ impl App {
                 }
             }
             if button(ui, Icon::Refresh, "", false)
-                .on_hover_text("새로고침")
+                .on_hover_text(tr("Refresh", "새로고침"))
                 .clicked()
             {
                 t.refresh(jobs, ui.ctx());
@@ -282,65 +288,79 @@ impl App {
         });
         if let Some(message) = &t.failure {
             ui.colored_label(error_color(), message);
-        } else if let Some(message) = &t.feedback {
-            ui.colored_label(success(), message);
+        } else if let Some((en, ko)) = t.feedback {
+            ui.colored_label(success(), tr(en, ko));
         }
         match t.tab {
             0 => {
-                heading(ui, "음성 입력");
+                heading(ui, tr("Input", "음성 입력"));
                 card(ui, |ui| {
                     choice(
                         ui,
-                        "음성 인식",
+                        ("Transcribe with", "음성 인식"),
                         &mut prefs.service,
                         &["local", "openai", "xai", "openrouter", "elevenlabs"],
                     );
                     if prefs.service == "local" {
                         ui.horizontal_wrapped(|ui| {
                             let label = match s(&t.status, "state") {
-                                "missing-model" => "모델 설치 필요",
-                                "transcribing" => "인식 중",
-                                "ready" => "준비됨",
-                                _ => "확인 중",
+                                "missing-model" => tr("Model required", "모델 설치 필요"),
+                                "transcribing" => tr("Transcribing…", "인식 중"),
+                                "ready" => tr("Ready", "준비됨"),
+                                _ => tr("Checking…", "확인 중"),
                             };
                             chip(
                                 ui,
                                 label,
-                                if label == "준비됨" {
+                                if t.status["state"] == "ready" {
                                     success()
                                 } else {
                                     muted()
                                 },
                             );
                             ui.label(s(&t.status, "model"));
-                            if ui.link("모델 관리").clicked() {
+                            if ui.link(tr("Manage models", "모델 관리")).clicked() {
                                 t.tab = 2;
                                 t.tts = false;
                             }
                         });
-                        caption(ui, "로컬 모델로 받아쓴 음성은 이 컴퓨터에서 처리합니다.");
+                        caption(
+                            ui,
+                            tr(
+                                "Local models transcribe audio on this device.",
+                                "로컬 모델로 받아쓴 음성은 이 컴퓨터에서 처리합니다.",
+                            ),
+                        );
                     } else {
                         ui.horizontal_wrapped(|ui| {
                             if t.keys[&prefs.service] != true {
-                                ui.colored_label(error_color(), "연결된 API 키가 없습니다.");
-                                if ui.link("키 등록").clicked() {
+                                ui.colored_label(error_color(), tr("No API key is set.", "연결된 API 키가 없습니다."));
+                                if ui.link(tr("Add key", "키 등록")).clicked() {
                                     t.tab = 3;
                                     t.service = prefs.service.clone();
                                 }
                             }
                             caption(
                                 ui,
-                                &format!(
-                                    "녹음 후 {}에 음성 파일과 인식 힌트를 보냅니다.",
+                                &message!(
+                                    "After recording, your audio and transcription hints are sent to {}.", "녹음 후 {}에 음성 파일과 인식 힌트를 보냅니다.",
                                     title(&prefs.service)
                                 ),
                             );
                         });
                         if prefs.service == "openrouter" {
-                            if ui.button("받아쓰기 모델 조회").clicked() {
+                            if ui
+                                .button(tr("Load transcription models", "받아쓰기 모델 조회"))
+                                .clicked()
+                            {
                                 t.request(jobs, ui.ctx(), "cloud/openrouter/models", json!({}));
                             }
-                            select_model(ui, "모델", &mut prefs.remote_model, &t.remote_models);
+                            select_model(
+                                ui,
+                                ("Model", "모델"),
+                                &mut prefs.remote_model,
+                                &t.remote_models,
+                            );
                             if t.remote_models.is_null() {
                                 ui.text_edit_singleline(&mut prefs.remote_model);
                             }
@@ -348,7 +368,7 @@ impl App {
                     }
                     choice(
                         ui,
-                        "입력 언어",
+                        ("Language", "입력 언어"),
                         &mut prefs.language,
                         &[
                             "auto", "ko", "en", "ja", "zh", "de", "fr", "es", "ru", "it", "pt",
@@ -356,15 +376,15 @@ impl App {
                         ],
                     );
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("마이크 우선순위");
-                        if ui.button("장치 찾기").clicked() {
+                        ui.label(tr("Microphone priority", "마이크 우선순위"));
+                        if ui.button(tr("Refresh microphones", "장치 찾기")).clicked() {
                             match audio::microphones() {
                                 Ok(all) => t.devices = all,
                                 Err(e) => t.failure = Some(e.to_string()),
                             }
                         }
                         if !t.devices.is_empty() {
-                            ui.menu_button("장치 추가", |ui| {
+                            ui.menu_button(tr("Add microphone", "장치 추가"), |ui| {
                                 for name in &t.devices {
                                     if ui
                                         .add_enabled(
@@ -384,10 +404,10 @@ impl App {
                     for i in 0..prefs.devices.len() {
                         ui.horizontal(|ui| {
                             ui.label(format!("{}. {}", i + 1, prefs.devices[i]));
-                            if i > 0 && ui.small_button("위로").clicked() {
+                            if i > 0 && ui.small_button(tr("Move up", "위로")).clicked() {
                                 prefs.devices.swap(i - 1, i);
                             }
-                            if ui.small_button("제거").clicked() {
+                            if ui.small_button(tr("Remove", "제거")).clicked() {
                                 remove = Some(i);
                             }
                         });
@@ -397,62 +417,86 @@ impl App {
                     }
                     caption(
                         ui,
-                        "목록에서 연결된 첫 장치를 사용합니다. 목록이 비어 있으면 시스템 기본 마이크로 녹음합니다.",
+                        tr(
+                            "The first connected microphone in the list is used. An empty list uses the system default.",
+                            "목록에서 연결된 첫 장치를 사용합니다. 목록이 비어 있으면 시스템 기본 마이크로 녹음합니다.",
+                        ),
                     );
                     choice(
                         ui,
-                        "받아쓰기 단축키",
+                        ("Dictation shortcut", "받아쓰기 단축키"),
                         &mut prefs.mode,
                         &["auto", "hold", "toggle"],
                     );
                     caption(
                         ui,
-                        "자동 모드에서 단축키를 짧게 누르면 녹음이 전환됩니다. 0.3초 이상 누르면 놓을 때 종료됩니다.",
+                        tr(
+                            "In Auto mode, tap to start or stop. Hold for at least 0.3 seconds to record until you release.",
+                            "자동 모드에서 단축키를 짧게 누르면 녹음이 전환됩니다. 0.3초 이상 누르면 놓을 때 종료됩니다.",
+                        ),
                     );
                     ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(&mut prefs.filter, "무음 걸러내기");
-                        ui.checkbox(&mut prefs.fillers, "추임새 제거");
+                        ui.checkbox(&mut prefs.filter, tr("Silence filtering", "무음 걸러내기"));
+                        ui.checkbox(&mut prefs.fillers, tr("Remove filler words", "추임새 제거"));
                         if prefs.service == "local" {
-                            ui.checkbox(&mut prefs.stream, "실시간 인식");
+                            ui.checkbox(
+                                &mut prefs.stream,
+                                tr("Streaming transcription", "실시간 인식"),
+                            );
                             ui.add_enabled(
                                 t.status["supportsTranslation"] == true,
-                                egui::Checkbox::new(&mut prefs.translate, "영어로 번역"),
+                                egui::Checkbox::new(
+                                    &mut prefs.translate,
+                                    tr("Translate to English", "영어로 번역"),
+                                ),
                             );
                         }
                     });
                 });
-                heading(ui, "사용자 사전");
+                heading(ui, tr("Your dictionary", "사용자 사전"));
                 card(ui, |ui| {
                     caption(
                         ui,
-                        "한 줄에 한 단어를 적으세요. 등호 다음에 쉼표로 구분한 발음을 적으면 해당 단어로 바뀝니다.",
+                        tr(
+                            "Enter one term per line. After the equals sign, list alternate spellings separated by commas.",
+                            "한 줄에 한 단어를 적으세요. 등호 다음에 쉼표로 구분한 발음을 적으면 해당 단어로 바뀝니다.",
+                        ),
                     );
                     ui.add(
                         egui::TextEdit::multiline(&mut prefs.dictionary)
                             .desired_width(f32::INFINITY)
                             .desired_rows(3)
-                            .hint_text("T3 Code = 티쓰리 코드, 티 스리 코드\nRust = 러스트"),
+                            .hint_text(tr(
+                                "T3 Code = T three code, tea three code\nRust = rust",
+                                "T3 Code = 티쓰리 코드, 티 스리 코드\nRust = 러스트",
+                            )),
                     );
                     ui.checkbox(
                         &mut prefs.cleanup,
-                        "받아쓴 문장을 텍스트 생성 모델로 다듬기",
+                        tr(
+                            "Clean up transcripts",
+                            "받아쓴 문장을 텍스트 생성 모델로 다듬기",
+                        ),
                     );
                     if prefs.cleanup {
                         ui.colored_label(
                             accent(),
-                            "받아쓴 내용, 현재 초안과 사용자 사전이 선택한 모델로 전송됩니다.",
+                            tr("The transcript, current draft and dictionary are sent to the selected cleanup model.", "받아쓴 내용, 현재 초안과 사용자 사전이 선택한 모델로 전송됩니다."),
                         );
                         ui.horizontal_wrapped(|ui| {
-                            ui.label("정정 신호");
+                            ui.label(tr("Correction cue", "정정 신호"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut prefs.correction)
-                                    .hint_text("다시 말할게")
+                                    .hint_text(tr("scratch that", "다시 말할게"))
                                     .desired_width(155.),
                             );
                         });
                         ui.add(
                             egui::TextEdit::multiline(&mut prefs.instructions)
-                                .hint_text("다듬기 지침 · 비워두면 기본 지침 적용")
+                                .hint_text(tr(
+                                    "Cleanup instructions · Leave blank to use the default",
+                                    "다듬기 지침 · 비워두면 기본 지침 적용",
+                                ))
                                 .desired_rows(2)
                                 .desired_width(f32::INFINITY),
                         );
@@ -462,7 +506,13 @@ impl App {
                                 .setting("speechPostProcessingModelSelection"),
                         );
                         if ui
-                            .add_enabled(!locked, egui::Button::new("현재 대화 모델로 다듬기"))
+                            .add_enabled(
+                                !locked,
+                                egui::Button::new(tr(
+                                    "Use the current chat model",
+                                    "현재 대화 모델로 다듬기",
+                                )),
+                            )
                             .clicked()
                         {
                             patch = Some(
@@ -470,7 +520,13 @@ impl App {
                             );
                         }
                         if ui
-                            .add_enabled(!locked, egui::Button::new("텍스트 생성 기본값으로 복원"))
+                            .add_enabled(
+                                !locked,
+                                egui::Button::new(tr(
+                                    "Use the default text generation model",
+                                    "텍스트 생성 기본값으로 복원",
+                                )),
+                            )
                             .clicked()
                         {
                             patch = Some(json!({"speechPostProcessingModelSelection":null}));
@@ -479,11 +535,11 @@ impl App {
                 });
             }
             1 => {
-                heading(ui, "답변 읽어주기");
+                heading(ui, tr("Read aloud", "답변 읽어주기"));
                 card(ui, |ui| {
                     if choice(
                         ui,
-                        "음성 제공자",
+                        ("Speech provider", "음성 제공자"),
                         &mut prefs.speaker,
                         &["off", "system", "local", "xai", "openrouter", "elevenlabs"],
                     ) {
@@ -500,23 +556,32 @@ impl App {
                     let provider = prefs.speaker.as_str();
                     if !matches!(provider, "off" | "system") {
                         if provider == "local" {
-                            if ui.link("로컬 음성 모델 관리").clicked() {
+                            if ui
+                                .link(tr("Manage local speech models", "로컬 음성 모델 관리"))
+                                .clicked()
+                            {
                                 t.tab = 2;
                                 t.tts = true;
                             }
                         } else {
                             caption(
                                 ui,
-                                &format!(
+                                &message!(
+                                    "When you select Read aloud, the reply text is sent to {}.",
                                     "읽기를 누르면 답변 본문을 {}로 전송합니다.",
                                     title(provider)
                                 ),
                             );
-                            if t.keys[provider] != true && ui.button("API 키 등록").clicked() {
+                            if t.keys[provider] != true
+                                && ui.button(tr("Add API key", "API 키 등록")).clicked()
+                            {
                                 t.tab = 3;
                                 t.service = provider.to_string();
                             }
-                            if ui.button("사용할 수 있는 목소리 조회").clicked() {
+                            if ui
+                                .button(tr("Load available voices", "사용할 수 있는 목소리 조회"))
+                                .clicked()
+                            {
                                 t.request(
                                     jobs,
                                     ui.ctx(),
@@ -530,7 +595,12 @@ impl App {
                         } else {
                             t.catalogs.get(provider)
                         } {
-                            if select_model(ui, "읽기 모델", &mut prefs.model, catalog) {
+                            if select_model(
+                                ui,
+                                ("Read-aloud model", "읽기 모델"),
+                                &mut prefs.model,
+                                catalog,
+                            ) {
                                 prefs.voice.clear();
                             }
                             if let Some(model) = rows(catalog, "models")
@@ -538,15 +608,21 @@ impl App {
                                 .find(|m| m["id"] == prefs.model)
                             {
                                 if model["install"]["state"] == "downloadable" {
-                                    ui.colored_label(error_color(), "먼저 이 모델을 설치하세요.");
+                                    ui.colored_label(
+                                        error_color(),
+                                        tr(
+                                            "Download this model first.",
+                                            "먼저 이 모델을 설치하세요.",
+                                        ),
+                                    );
                                 }
                                 let voices = rows(model, "voices");
                                 if !voices.is_empty() {
                                     ui.horizontal_wrapped(|ui| {
-                                        ui.label("목소리");
+                                        ui.label(tr("Voice", "목소리"));
                                         egui::ComboBox::from_id_salt("read-voice")
                                             .selected_text(if prefs.voice.is_empty() {
-                                                "기본 목소리"
+                                                tr("Default voice", "기본 목소리")
                                             } else {
                                                 &prefs.voice
                                             })
@@ -571,18 +647,27 @@ impl App {
                         ui.add(
                             egui::Slider::new(&mut prefs.speed, 0.7..=1.5)
                                 .step_by(0.05)
-                                .text("재생 속도")
+                                .text(tr("Speed", "재생 속도"))
                                 .suffix("×"),
                         );
-                        ui.checkbox(&mut prefs.skip_code, "코드 블록 건너뛰기");
-                        ui.checkbox(&mut prefs.background, "다른 앱을 사용할 때도 계속 재생");
+                        ui.checkbox(
+                            &mut prefs.skip_code,
+                            tr("Skip code blocks", "코드 블록 건너뛰기"),
+                        );
+                        ui.checkbox(
+                            &mut prefs.background,
+                            tr(
+                                "Keep playing in the background",
+                                "다른 앱을 사용할 때도 계속 재생",
+                            ),
+                        );
                         if button(
                             ui,
                             Icon::Listen,
                             if self.voice.reading.is_some() {
-                                "듣기 중지"
+                                tr("Stop", "듣기 중지")
                             } else {
-                                "미리 듣기"
+                                tr("Preview", "미리 듣기")
                             },
                             false,
                         )
@@ -594,7 +679,13 @@ impl App {
                                 "Listen to your code review while you work."
                             });
                         }
-                        caption(ui, "완료된 답변 옆 스피커를 누르면 읽기가 시작됩니다.");
+                        caption(
+                            ui,
+                            tr(
+                                "Select the speaker next to a completed reply to read it aloud.",
+                                "완료된 답변 옆 스피커를 누르면 읽기가 시작됩니다.",
+                            ),
+                        );
                     }
                 });
             }
@@ -625,10 +716,10 @@ impl Manager {
     fn models_ui(&mut self, ui: &mut Ui, jobs: &Jobs, prefs: &Preferences) {
         ui.horizontal_wrapped(|ui| {
             if ui
-                .selectable_value(&mut self.tts, false, "음성 인식")
+                .selectable_value(&mut self.tts, false, tr("Transcription", "음성 인식"))
                 .clicked()
                 || ui
-                    .selectable_value(&mut self.tts, true, "음성 합성")
+                    .selectable_value(&mut self.tts, true, tr("Speech synthesis", "음성 합성"))
                     .clicked()
             {
                 self.remove = None;
@@ -645,7 +736,7 @@ impl Manager {
                 ui.horizontal_wrapped(|ui| {
                     let label = s(&self.status, "model");
                     ui.strong(if label.is_empty() {
-                        "기본 모델"
+                        tr("Default model", "기본 모델")
                     } else {
                         label
                     });
@@ -654,20 +745,20 @@ impl Manager {
                     chip(
                         ui,
                         if loaded {
-                            "메모리에 로드됨"
+                            tr("Loaded", "메모리에 로드됨")
                         } else if available {
-                            "사용 가능"
+                            tr("Available", "사용 가능")
                         } else {
-                            "설치 필요"
+                            tr("Download required", "설치 필요")
                         },
                         if available { success() } else { muted() },
                     );
                     if available
                         && ui
                             .button(if loaded {
-                                "메모리 비우기"
+                                tr("Unload now", "메모리 비우기")
                             } else {
-                                "미리 불러오기"
+                                tr("Preload", "미리 불러오기")
                             })
                             .clicked()
                     {
@@ -686,8 +777,8 @@ impl Manager {
                 let mut acceleration = s(&self.status, "acceleration").to_owned();
                 let old = acceleration.clone();
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("가속");
-                    ui.selectable_value(&mut acceleration, "auto".into(), "자동");
+                    ui.label(tr("Hardware", "가속"));
+                    ui.selectable_value(&mut acceleration, "auto".into(), tr("Auto", "자동"));
                     ui.selectable_value(&mut acceleration, "cpu".into(), "CPU");
                     for device in rows(&self.status, "gpuDevices") {
                         ui.selectable_value(
@@ -708,7 +799,7 @@ impl Manager {
                 let mut timeout = s(&self.status, "modelUnloadTimeout").to_owned();
                 if choice(
                     ui,
-                    "미사용 시 메모리 비우기",
+                    ("Unload model", "미사용 시 메모리 비우기"),
                     &mut timeout,
                     &[
                         "never",
@@ -733,15 +824,26 @@ impl Manager {
             ui.add(
                 egui::TextEdit::singleline(&mut self.model_search)
                     .desired_width(175.)
-                    .hint_text("모델 검색"),
+                    .hint_text(tr("Search models", "모델 검색")),
             );
             if prefs.language != "auto" {
-                ui.checkbox(&mut self.language_filter, "입력 언어 지원");
+                ui.checkbox(
+                    &mut self.language_filter,
+                    tr("Supports the selected language", "입력 언어 지원"),
+                );
             }
-            ui.checkbox(&mut self.show_all, "전체 목록");
-            if button(ui, Icon::Folder, "기존 폴더 연결", false)
-                .on_hover_text("확인된 파일만 연결합니다. 필요한 실행 엔진은 내려받습니다.")
-                .clicked()
+            ui.checkbox(&mut self.show_all, tr("Show all", "전체 목록"));
+            if button(
+                ui,
+                Icon::Folder,
+                tr("Use existing folder", "기존 폴더 연결"),
+                false,
+            )
+            .on_hover_text(tr(
+                "Only verified files are linked. Required speech engines will be downloaded.",
+                "확인된 파일만 연결합니다. 필요한 실행 엔진은 내려받습니다.",
+            ))
+            .clicked()
                 && let Some(path) = rfd::FileDialog::new().pick_folder()
             {
                 self.request(
@@ -754,7 +856,10 @@ impl Manager {
         });
         caption(
             ui,
-            "모델은 이 컴퓨터에 저장됩니다. 설치할 때 일치하는 음성 엔진도 함께 내려받습니다.",
+            tr(
+                "Models are stored on this device. Installation also downloads the matching speech engine.",
+                "모델은 이 컴퓨터에 저장됩니다. 설치할 때 일치하는 음성 엔진도 함께 내려받습니다.",
+            ),
         );
         let catalog = if self.tts { &self.local } else { &self.models };
         let mut list: Vec<_> = rows(catalog, "models")
@@ -786,10 +891,16 @@ impl Manager {
             )
         });
         if self.tts && catalog["wordTimingModel"].is_object() {
-            list.push(json!({"id":"word-timing","name":"단어별 재생 위치 맞추기","description":"음성과 텍스트를 대조해 읽는 위치의 정확도를 높입니다.","install":catalog["wordTimingModel"]}));
+            list.push(json!({"id":"word-timing","name":tr("Word timing", "단어별 재생 위치 맞추기"),"description":tr("Aligns the audio and text to highlight each word more accurately.", "음성과 텍스트를 대조해 읽는 위치의 정확도를 높입니다."),"install":catalog["wordTimingModel"]}));
         }
         if list.is_empty() {
-            caption(ui, "표시할 모델이 없습니다. 검색어나 필터를 확인하세요.");
+            caption(
+                ui,
+                tr(
+                    "No models match. Check your search or filters.",
+                    "표시할 모델이 없습니다. 검색어나 필터를 확인하세요.",
+                ),
+            );
         }
         for m in list {
             let id = s(&m, "id");
@@ -803,18 +914,22 @@ impl Manager {
                         ui.strong(s(&m, "name"));
                         chip(ui, &bytes(size), muted());
                         if m["active"] == true {
-                            chip(ui, "선택됨", success());
+                            chip(ui, tr("Selected", "선택됨"), success());
                         } else if m["recommended"] == true {
-                            chip(ui, "추천", accent());
+                            chip(ui, tr("Recommended", "추천"), accent());
                         }
                         if m["supportsStreaming"] == true {
-                            chip(ui, "실시간", accent());
+                            chip(ui, tr("Streaming", "실시간"), accent());
                         }
                         if ready {
-                            if !self.tts && m["active"] != true && ui.button("선택").clicked() {
+                            if !self.tts
+                                && m["active"] != true
+                                && ui.button(tr("Use model", "선택")).clicked()
+                            {
                                 self.request(jobs, ui.ctx(), "models/select", input.clone());
                             }
-                            if self.tts && ui.button("미리 불러오기").clicked() {
+                            if self.tts && ui.button(tr("Preload", "미리 불러오기")).clicked()
+                            {
                                 self.request(
                                     jobs,
                                     ui.ctx(),
@@ -823,7 +938,7 @@ impl Manager {
                                 );
                             }
                             if self.remove.as_deref() == Some(id) {
-                                if ui.button("제거 확인").clicked() {
+                                if ui.button(tr("Confirm removal", "제거 확인")).clicked() {
                                     self.request(
                                         jobs,
                                         ui.ctx(),
@@ -832,21 +947,21 @@ impl Manager {
                                     );
                                     self.remove = None;
                                 }
-                                if ui.button("유지").clicked() {
+                                if ui.button(tr("Keep", "유지")).clicked() {
                                     self.remove = None;
                                 }
                             } else if ui
                                 .small_button(if installed["linkedFrom"].is_string() {
-                                    "연결 해제"
+                                    tr("Unlink", "연결 해제")
                                 } else {
-                                    "제거"
+                                    tr("Remove", "제거")
                                 })
                                 .clicked()
                             {
                                 self.remove = Some(id.into());
                             }
                         } else if self.install.as_ref().is_some_and(|e| e.0 == id) {
-                            if ui.button("취소").clicked() {
+                            if ui.button(tr("Cancel", "취소")).clicked() {
                                 self.request(
                                     jobs,
                                     ui.ctx(),
@@ -855,7 +970,10 @@ impl Manager {
                                 );
                             }
                         } else if ui
-                            .add_enabled(self.install.is_none(), egui::Button::new("다운로드"))
+                            .add_enabled(
+                                self.install.is_none(),
+                                egui::Button::new(tr("Download", "다운로드")),
+                            )
                             .clicked()
                         {
                             self.failure = None;
@@ -876,7 +994,7 @@ impl Manager {
                     if let Some(n) = installed["downloaded"].as_u64() {
                         ui.add(egui::ProgressBar::new(n as f32 / size.max(1) as f32).text(
                             if installed["state"] == "verifying" {
-                                "검증 중".to_owned()
+                                tr("Verifying download…", "검증 중").to_owned()
                             } else {
                                 bytes(n)
                             },
@@ -887,7 +1005,7 @@ impl Manager {
         }
     }
     fn cloud_ui(&mut self, ui: &mut Ui, jobs: &Jobs) {
-        heading(ui, "클라우드 음성 서비스");
+        heading(ui, tr("Cloud speech services", "클라우드 음성 서비스"));
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 for name in ["openai", "xai", "openrouter", "elevenlabs"] {
@@ -906,37 +1024,51 @@ impl Manager {
             ui.horizontal_wrapped(|ui| {
                 chip(
                     ui,
-                    if saved { "키 등록됨" } else { "미연결" },
+                    if saved {
+                        tr("Key saved", "키 등록됨")
+                    } else {
+                        tr("Not connected", "미연결")
+                    },
                     if saved { success() } else { muted() },
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut *self.key)
                         .desired_width(240.)
                         .password(true)
-                        .hint_text("API 키"),
+                        .hint_text(tr("API key", "API 키")),
                 );
                 let path = format!("cloud/{}/key", self.service);
                 if ui
                     .add_enabled(
                         !self.key.trim().is_empty(),
-                        egui::Button::new(if saved { "키 교체" } else { "저장" }),
+                        egui::Button::new(if saved {
+                            tr("Replace key", "키 교체")
+                        } else {
+                            tr("Save", "저장")
+                        }),
                     )
                     .clicked()
                 {
                     self.request(jobs, ui.ctx(), &path, json!({"key":self.key.trim()}));
                     self.key.zeroize();
                 }
-                if saved && ui.button("키 삭제").clicked() {
+                if saved && ui.button(tr("Delete key", "키 삭제")).clicked() {
                     self.request(jobs, ui.ctx(), &path, json!({"key":null}));
                 }
             });
             caption(
                 ui,
-                "키는 호스트 프로필에 암호화해 저장합니다. 등록 후에는 화면에 표시되지 않습니다.",
+                tr(
+                    "Keys are encrypted in the host profile and are not shown after you save them.",
+                    "키는 호스트 프로필에 암호화해 저장합니다. 등록 후에는 화면에 표시되지 않습니다.",
+                ),
             );
             if self.service == "openrouter" {
                 ui.separator();
-                if ui.button("OpenRouter에서 로그인").clicked() {
+                if ui
+                    .button(tr("Sign in with OpenRouter", "OpenRouter에서 로그인"))
+                    .clicked()
+                {
                     self.request(
                         jobs,
                         ui.ctx(),
@@ -945,16 +1077,22 @@ impl Manager {
                     );
                 }
                 if let Some(state) = self.auth["state"].as_str().map(str::to_owned) {
-                    ui.hyperlink_to("인증 페이지 다시 열기", s(&self.auth, "authorizationUrl"));
+                    ui.hyperlink_to(
+                        tr("Reopen sign-in page", "인증 페이지 다시 열기"),
+                        s(&self.auth, "authorizationUrl"),
+                    );
                     ui.horizontal_wrapped(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut *self.code)
                                 .desired_width(240.)
                                 .password(true)
-                                .hint_text("일회용 인증 코드"),
+                                .hint_text(tr("One-time code", "일회용 인증 코드")),
                         );
                         if ui
-                            .add_enabled(!self.code.trim().is_empty(), egui::Button::new("인증"))
+                            .add_enabled(
+                                !self.code.trim().is_empty(),
+                                egui::Button::new(tr("Verify", "인증")),
+                            )
                             .clicked()
                         {
                             self.request(
