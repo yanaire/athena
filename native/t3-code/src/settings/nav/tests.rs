@@ -383,3 +383,48 @@ fn search_result_only_opens_after_keyboard_focus_leaves_the_field() {
     d.key(Key::Enter);
     assert_eq!(d.requests, vec![3]);
 }
+
+#[test]
+fn backdrop_rejects_drag_across_the_frame_and_only_closes_on_real_outside_click() {
+    for width in [840., 1024., 1280.] {
+        let mut d = Demo::new(vec2(width, 656.), Language::English, false);
+        let layer = d.ctx.memory(|m| m.top_modal_layer()).unwrap();
+        assert_eq!(layer.id, Id::new("preferences"));
+        let outside = egui::pos2(5., 21.);
+        let inside = text(&d.draw(vec![]), label(4)).center();
+        d.pointer(inside, true);
+        d.pointer(outside, false);
+        assert!(d.open);
+        assert!(d.requests.is_empty());
+        d.pointer(outside, true);
+        d.pointer(inside, false);
+        assert!(d.open);
+        assert!(d.requests.is_empty());
+        d.pointer(outside, true);
+        d.pointer(outside, false);
+        assert!(!d.open);
+        assert!(d.requests.is_empty());
+    }
+}
+
+#[test]
+fn repeated_escape_and_ime_cancellation_do_not_dismiss_settings() {
+    let mut d = Demo::new(vec2(1024., 656.), Language::Korean, true);
+    let key = |pressed, repeat| Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: Modifiers::NONE,
+    };
+    // egui derives repeat from the down-state, not the incoming repeat bit.
+    // Keep Esc physically down while the IME cancellation frame passes.
+    d.draw(vec![Event::Ime(egui::ImeEvent::Disabled), key(true, false)]);
+    assert!(d.open);
+    d.draw(vec![key(true, true)]);
+    d.draw(vec![key(false, false)]);
+    assert!(d.open);
+    d.key(Key::Escape);
+    assert!(!d.open);
+    assert!(d.requests.is_empty());
+}

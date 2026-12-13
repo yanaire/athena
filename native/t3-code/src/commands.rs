@@ -1053,7 +1053,7 @@ impl App {
                 ui.label(s(&binding, "command"));
                 caption(ui, s(&binding, "when"));
                 if ui.small_button(tr("Remove", "삭제")).clicked() {
-                    self.load(Job::Bindings, "server.removeKeybinding", binding.clone());
+                    self.request_binding("server.removeKeybinding", binding.clone());
                 }
             });
         }
@@ -1091,7 +1091,7 @@ impl App {
                 if !st.condition.trim().is_empty() {
                     input["when"] = json!(st.condition.trim());
                 }
-                self.load(Job::Bindings, "server.upsertKeybinding", input);
+                self.request_binding("server.upsertKeybinding", input);
             }
         });
         caption(

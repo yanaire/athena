@@ -90,6 +90,7 @@ impl Settings {
     }
 
     pub(crate) fn replace_project_profile(&mut self, after: u64) {
+        self.form_replies = Default::default();
         self.park_project();
         self.editor = Editor {
             wait_shell: Some(after),

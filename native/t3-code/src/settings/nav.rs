@@ -6,8 +6,8 @@ use crate::{
     theme::{self, Icon, heading::font},
 };
 use egui::{
-    Context, Frame, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo,
-    WidgetType, Window, vec2,
+    Context, Frame, Id, Modal, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo,
+    WidgetType, vec2,
 };
 
 mod filter;
@@ -58,76 +58,114 @@ pub(super) fn show(
 ) {
     let size = ctx.content_rect().size();
     let desktop = desktop_size(size, active);
-    let mut window = Window::new(tr("Athena · Settings", "Athena · 설정"))
-        .id(Id::new("preferences"))
-        .open(open)
-        .collapsible(false)
-        .resizable(false);
-    if let Some(inner) = desktop {
-        // Do not center using the *previous* window size for the first frame after a resize.
+    // Match the route modal: the dimmed workspace stays visible, not interactive.
+    // Keep the preferences area and page ids as the layout changes.
+    let id = Id::new("preferences");
+    let area = if let Some(inner) = desktop {
         let outer = Rect::from_center_size(ctx.content_rect().center(), inner + Vec2::splat(2.));
-        window = window
+        egui::Area::new(id)
+            .kind(egui::UiKind::Modal)
+            .sense(Sense::hover())
+            .order(egui::Order::Foreground)
             .fixed_pos(outer.min)
+            .default_size(outer.size())
             .constrain(false)
-            .title_bar(false)
-            .frame(
-                Frame::window(&ctx.style())
-                    .inner_margin(0)
-                    .corner_radius(16)
-                    .fill(theme::canvas()),
-            );
+            .movable(false)
     } else {
         clear_search(ctx);
-        window = window.anchor(Align2::CENTER_CENTER, Vec2::ZERO);
-    }
+        Modal::default_area(id)
+    };
+    let tint = if ctx.style().visuals.dark_mode {
+        0.64
+    } else {
+        0.60
+    };
+    let frame = Frame::window(&ctx.style())
+        .inner_margin(if desktop.is_some() { 0 } else { 10 })
+        .corner_radius(16)
+        .fill(theme::canvas());
     let mut close_clicked = false;
-    window.show(ctx, |ui| {
-        let (rect, height, next) = if let Some(inner) = desktop {
-            ui.set_width(inner.x);
-            ui.set_height(inner.y);
-            let mut rect = Rect::from_min_size(ui.next_widget_position(), inner);
-            // A previous, smaller window can clip the last row for a single frame.
-            // This top-level window has exact new bounds; never draw outside them.
-            ui.set_clip_rect(rect.intersect(ctx.content_rect()));
-            let mut rail = rect;
-            rail.max.x = rail.left() + RAIL;
-            let next = sidebar(ui, rail, active);
-            rect.min.x = rail.right();
-            close_clicked = header(ui, rect, next.unwrap_or(active));
-            rect.min.y += HEADER;
-            rect = rect.shrink2(vec2(24., 16.));
-            (rect, rect.height(), next)
-        } else {
-            // Keep the wrapped tabs and built-in close button in narrow windows.
-            let top = ui.next_widget_position().y;
-            ui.set_width((size.x - 82.).clamp(340., if active == 8 { 954. } else { 820. }));
-            let mut next = None;
-            ui.horizontal_wrapped(|ui| {
-                for i in 0..LABELS.len() {
-                    if clicked(&ui.selectable_label(active == i, label(i))) {
-                        next = Some(i);
+    let modal = Modal::new(id)
+        .area(area)
+        .frame(frame)
+        .backdrop_color(theme::canvas().gamma_multiply(tint))
+        .show(ctx, |ui| {
+            let (rect, height, next) = if let Some(inner) = desktop {
+                ui.set_width(inner.x);
+                ui.set_height(inner.y);
+                let mut rect = Rect::from_min_size(ui.next_widget_position(), inner);
+                // A previous, smaller window can clip the last row for a single frame.
+                // This top-level window has exact new bounds; never draw outside them.
+                ui.set_clip_rect(rect.intersect(ctx.content_rect()));
+                let mut rail = rect;
+                rail.max.x = rail.left() + RAIL;
+                let next = sidebar(ui, rail, active);
+                rect.min.x = rail.right();
+                close_clicked = header(ui, rect, next.unwrap_or(active));
+                rect.min.y += HEADER;
+                rect = rect.shrink2(vec2(24., 16.));
+                (rect, rect.height(), next)
+            } else {
+                // Wrapped sections retain a keyboard-accessible close control.
+                let top = ui.next_widget_position().y;
+                ui.set_width((size.x - 82.).clamp(340., if active == 8 { 954. } else { 820. }));
+                let (_, bar) = ui.allocate_space(vec2(ui.available_width(), HEADER));
+                close_clicked = header(ui, bar, active);
+                let mut next = None;
+                ui.horizontal_wrapped(|ui| {
+                    for i in 0..LABELS.len() {
+                        if clicked(&ui.selectable_label(active == i, label(i))) {
+                            next = Some(i);
+                        }
                     }
-                }
-            });
-            ui.separator();
-            // Account for every wrapped line at high zoom instead of assuming two.
-            let mut body = ui.available_rect_before_wrap();
-            let height = (size.y - 64. - (body.top() - top)).clamp(96., 690.);
-            body.max.y = body.top() + height;
-            (body, height, next)
-        };
-        if next.is_some() {
-            clear_search(ctx);
-        }
-        // Anchor editor/undo state to a page, independent of the responsive chrome.
-        ui.scope_builder(
-            UiBuilder::new()
-                .id(("preferences-page", next.unwrap_or(active)))
-                .max_rect(rect),
-            |ui| page(ui, height, next),
-        );
+                });
+                ui.separator();
+                // Account for every wrapped line at high zoom instead of assuming two.
+                let mut body = ui.available_rect_before_wrap();
+                let height = (size.y - 64. - (body.top() - top)).clamp(96., 690.);
+                body.max.y = body.top() + height;
+                (body, height, next)
+            };
+            if next.is_some() {
+                clear_search(ctx);
+            }
+            // Anchor editor/undo state to a page, independent of the responsive chrome.
+            ui.scope_builder(
+                UiBuilder::new()
+                    .id(("preferences-page", next.unwrap_or(active)))
+                    .max_rect(rect),
+                |ui| page(ui, height, next),
+            );
+        });
+    if !modal.is_top_modal || modal.any_popup_open || egui::Popup::is_any_open(ctx) {
+        return;
+    }
+    // A drag from inside the panel, an IME cancellation, and repeated Esc from
+    // a nested menu are not requests to dismiss the parent.
+    let outside = modal
+        .backdrop_response
+        .clicked_by(egui::PointerButton::Primary)
+        && modal
+            .backdrop_response
+            .interact_pointer_pos()
+            .is_some_and(|pos| !modal.response.rect.contains(pos));
+    let escape = ctx.input_mut(|i| {
+        i.focused
+            && !i.events.iter().any(|e| matches!(e, egui::Event::Ime(_)))
+            && i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })
+            && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
     });
-    *open &= !close_clicked;
+    *open &= !(close_clicked || outside || escape);
 }
 
 fn clicked(r: &egui::Response) -> bool {

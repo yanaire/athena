@@ -58,6 +58,7 @@ mod peers;
 mod project_scope;
 mod providers;
 pub(crate) mod registry;
+mod reply_owner;
 mod sessions;
 mod setup;
 mod tasks;
@@ -114,6 +115,7 @@ pub struct Settings {
     pub prefs: Preferences,
     applied: Option<(bool, [u8; 3], u32)>,
     editor: project_scope::Editor,
+    form_replies: reply_owner::Replies,
     workspace: Value,
     scan: Value,
     pub layout: Value,
@@ -207,11 +209,6 @@ impl App {
                 self.config["settings"] = data;
                 self.load(Job::Config, "server.getConfig", json!({}));
             }
-            Job::Bindings => {
-                self.config["keybindings"] = data["keybindings"].clone();
-                self.load(Job::CustomKeys, "desktop.customShortcuts", json!({}));
-                self.settings.key.clear();
-            }
             Job::CustomKeys => self.settings.custom = data,
             Job::Layout => self.settings.layout = data,
             Job::Scan => self.settings.scan = data,
@@ -231,14 +228,6 @@ impl App {
                     self.scan_workspace();
                 }
             }
-            Job::NewProject => {
-                self.settings.visible = false;
-                self.settings.name.clear();
-                self.create(s(&data, "projectId").to_owned());
-                if let Some(message) = data["commitError"].as_str() {
-                    self.error = Some(message.into());
-                }
-            }
             Job::MoveThread => {
                 self.settings.visible = false;
                 self.switch(s(&data, "projectId").into(), self.thread.clone());
@@ -248,6 +237,7 @@ impl App {
     }
 
     pub fn open_settings(&mut self, tab: usize) {
+        self.settings.enter_form_tab(tab);
         self.settings.codex_check.clear();
         self.settings.visible = true;
         self.settings.tab = tab;
@@ -323,6 +313,7 @@ impl App {
                 self.settings.park_project();
             }
             self.settings.codex_check.clear();
+            self.observe_form_edits();
             return;
         }
         let mut open = true;
@@ -371,7 +362,7 @@ impl App {
                     }
                 });
         });
-        if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !open {
             nav::clear_search(ctx);
             self.settings.codex_check.clear();
             self.settings.visible = false;
@@ -386,6 +377,7 @@ impl App {
             self.leave_connect();
             self.settings.park_project();
         }
+        self.observe_form_edits();
     }
 
     fn general(&mut self, ui: &mut Ui) {
@@ -587,11 +579,7 @@ impl App {
                     && ui.input(|i| i.key_pressed(egui::Key::Enter))
                     && !self.settings.name.trim().is_empty()
             {
-                self.load(
-                    Job::NewProject,
-                    "projects.createNew",
-                    json!({"name":self.settings.name.trim()}),
-                );
+                self.request_project(true);
             }
         });
         caption(ui, s(&self.config, "newProjectsRoot"));
@@ -624,7 +612,7 @@ impl App {
     }
 
     pub fn new_scratch(&mut self) {
-        self.load(Job::NewProject, "projects.ensureScratch", json!({}));
+        self.request_project(false);
     }
 
     pub fn update_project(&mut self, mut patch: Value) {

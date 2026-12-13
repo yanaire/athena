@@ -576,6 +576,10 @@ impl App {
         {
             return;
         }
+        if matches!(job, Job::Bindings | Job::NewProject) {
+            self.receive_form_reply(reply, self.archive_changed_through);
+            return;
+        }
         let data = match reply.result {
             Ok(data) => data,
             Err(error) => {
