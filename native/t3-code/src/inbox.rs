@@ -549,6 +549,7 @@ impl App {
         self.inbox.search.paint(ui, &r, t);
         if tid == self.thread {
             self.reveal_sidebar_row(ui, &r, t);
+            crate::commands::areas::row(self, &r, t);
         }
         r
     }

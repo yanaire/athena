@@ -11,6 +11,8 @@ use std::{path::Path, time::Duration};
 mod athena_preview;
 pub(crate) mod browser;
 pub(crate) mod device;
+#[cfg(test)]
+mod file_editor_tests;
 #[cfg(feature = "athena-preview")]
 mod outputs_sheet;
 mod terminal;
@@ -47,10 +49,16 @@ pub struct Tools {
     directory: String,
     files: Value,
     file: String,
+    file_owner: Option<FileScope>,
+    opening: Option<FileRead>,
     text: String,
     saved: String,
     saving: Option<String>,
     preview: bool,
+    reset_file_editor: bool,
+    no_wrap: bool,
+    toggle_wrap: bool,
+    wrap_anchor: Option<egui::text::CCursor>,
     search: String,
     content_search: bool,
     case_sensitive: bool,
@@ -64,7 +72,176 @@ pub struct Tools {
     preview_revision: Option<String>,
 }
 
+// Jobs already rejects superseded serials of the same kind. Read and
+// Save are independent, and the checkout can change without a switch.
+struct FileScope {
+    generation: u64,
+    environment: String,
+    project: String,
+    cwd: String,
+}
+
+impl FileScope {
+    fn current(&self, app: &App) -> bool {
+        self.generation == app.generation
+            && !self.environment.is_empty()
+            && self.environment == s(&app.config["environment"], "environmentId")
+            && !self.project.is_empty()
+            && self.project == app.project
+            && !self.cwd.is_empty()
+            && self.cwd == app.cwd()
+    }
+}
+
+struct FileRead {
+    scope: FileScope,
+    path: String,
+    line: Option<u64>,
+}
+
 impl Tools {
+    fn edit_file(&mut self, ui: &mut Ui) {
+        // One live editor per Files pane. A new read, even of the same path,
+        // must not inherit undo, IME or a pointer release from the previous view.
+        let (slot, mut editor) = Self::file_editor_ids(ui);
+        let fresh = std::mem::take(&mut self.reset_file_editor);
+        if fresh {
+            self.wrap_anchor = None;
+            self.toggle_wrap = false;
+            ui.memory_mut(|m| m.surrender_focus(editor));
+            let next = slot.with(ui.ctx().cumulative_pass_nr());
+            ui.data_mut(|d| {
+                d.remove::<egui::text_edit::TextEditState>(editor);
+                d.insert_temp(slot, next);
+            });
+            editor = next;
+        }
+        let anchor = self.wrap_anchor.take();
+        let line = self.line.take();
+        let h = ui.text_style_height(&egui::TextStyle::Monospace);
+        const SCROLL: &str = "project-file-scroll";
+        if anchor.is_some() || line.is_some() {
+            // A fixed offset alone does not cancel a previous cursor animation.
+            let id = ui.make_persistent_id(egui::Id::new(SCROLL));
+            egui::scroll_area::State::default().store(ui.ctx(), id);
+        }
+        let mut scroll = egui::ScrollArea::both()
+            .id_salt(SCROLL)
+            .auto_shrink([false, false])
+            .animated(anchor.is_none() && line.is_none());
+        // Keep the previous best effort if a truncated preview does not
+        // contain the requested row. Measured rows override this below.
+        if let Some(line) = line {
+            scroll = scroll.vertical_scroll_offset((line.saturating_sub(4) as f32) * h);
+        }
+        if fresh || !self.no_wrap {
+            scroll = scroll.horizontal_scroll_offset(0.);
+        }
+        let margin = Margin::symmetric(4, 2);
+        let width = ui.available_width() - ui.spacing().scroll.allocated_width() - margin.sum().x;
+        scroll.show_viewport(ui, |ui, viewport| {
+            let mut no_wrap = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
+                let font = egui::TextStyle::Monospace.resolve(ui.style());
+                let visuals = ui.visuals();
+                let color = visuals
+                    .override_text_color
+                    .unwrap_or_else(|| visuals.widgets.inactive.text_color());
+                ui.fonts_mut(|fonts| fonts.layout_no_wrap(text.as_str().to_owned(), font, color))
+            };
+            let mut editor = egui::TextEdit::multiline(&mut self.text)
+                .id(editor)
+                .font(egui::TextStyle::Monospace)
+                .margin(margin)
+                .desired_width(width)
+                .interactive(!self.preview)
+                .lock_focus(true)
+                .frame(false)
+                .code_editor();
+            if self.no_wrap {
+                editor = editor.layouter(&mut no_wrap);
+            }
+            let edit = editor.show(ui);
+            // Invalidate on the first edit, even if Undo restores the
+            // original text before the pending read gets here.
+            if edit.response.changed() {
+                self.opening = None;
+            }
+            // Search hits count hard line breaks, not soft wraps. Anchor a
+            // reflow to a character in view, without retaining text or layout.
+            let lead = (3. * h).min(viewport.height() * 0.4);
+            let galley = &edit.galley;
+            let target = line
+                .and_then(|line| Self::line_origin(galley, line))
+                .or_else(|| anchor.map(|cursor| galley.pos_from_cursor(cursor).min));
+            if let Some(pos) = target {
+                let x = if self.no_wrap {
+                    (pos.x - viewport.width() * 0.1).max(0.)
+                } else {
+                    0.
+                };
+                // Preserve the existing reveal exactly if rounding leaves
+                // the requested row within one line of its expected spot.
+                let y = (pos.y - lead).max(0.);
+                if anchor.is_some() || (viewport.top() - y).abs() >= h.min(lead) {
+                    ui.scroll_with_delta(viewport.min.to_vec2() - vec2(x, y));
+                }
+            }
+            if std::mem::take(&mut self.toggle_wrap) {
+                let context = if viewport.top() > 0. { lead } else { 0. };
+                let at = viewport.min.to_vec2() + vec2(0., context + h * 0.5);
+                self.wrap_anchor = Some(galley.cursor_from_pos(at));
+                self.no_wrap = !self.no_wrap;
+                ui.ctx().request_repaint();
+            }
+        });
+    }
+
+    fn line_origin(galley: &egui::Galley, line: u64) -> Option<egui::Pos2> {
+        let mut logical = 1;
+        for row in &galley.rows {
+            if logical == line {
+                return Some(row.pos);
+            }
+            logical += u64::from(row.ends_with_newline);
+        }
+        None
+    }
+
+    fn file_editor_ids(ui: &Ui) -> (egui::Id, egui::Id) {
+        let slot = ui.make_persistent_id("project-file-editor");
+        (
+            slot,
+            ui.data(|d| d.get_temp::<egui::Id>(slot)).unwrap_or(slot),
+        )
+    }
+
+    fn wrap_button(&mut self, ui: &mut Ui, editor: egui::Id) {
+        ui.push_id(("wrap", editor), |ui| {
+            let label = if self.no_wrap {
+                crate::locale::tr("Enable word wrap", "자동 줄바꿈 켜기")
+            } else {
+                crate::locale::tr("Disable word wrap", "자동 줄바꿈 끄기")
+            };
+            if ui
+                .add_enabled(
+                    !self.reset_file_editor,
+                    egui::Button::new(label).selected(!self.no_wrap),
+                )
+                .clicked()
+            {
+                self.toggle_wrap = true;
+            }
+        });
+    }
+
+    fn leave_file(&mut self) {
+        self.file.clear();
+        self.file_owner = None;
+        self.opening = None;
+        self.saving = None;
+        self.line = None;
+    }
+
     // A single layout switch keeps panel width, header and message lane in step.
     pub(crate) fn inline_outputs(&self, ctx: &Context, maximized: bool) -> bool {
         #[cfg(feature = "athena-preview")]
@@ -128,7 +305,7 @@ impl App {
             );
             return;
         }
-        self.tools.file.clear();
+        self.tools.leave_file();
         self.tools.search.clear();
         self.tools.content_search = content;
         self.tools.focus_search = true;
@@ -190,16 +367,58 @@ impl App {
             | Job::BrowserStore => self.browser_response(job, data),
             Job::Files => self.tools.files = data,
             Job::Read => {
-                self.tools.file = s(&data, "relativePath").to_owned();
+                let Some(opening) = self.tools.opening.take() else {
+                    return;
+                };
+                if self.tools.panel != Panel::Files
+                    || !opening.scope.current(self)
+                    || self.tools.dirty()
+                    || self.tools.saving.is_some()
+                {
+                    return;
+                }
+                if opening.path != s(&data, "relativePath")
+                    || !data["contents"].is_string()
+                    || !data["lossy"].is_boolean()
+                    || !data["truncated"].is_boolean()
+                    || s(&data, "revision").trim().is_empty()
+                {
+                    self.error = Some(
+                        crate::locale::tr(
+                            "Could not verify the file read.",
+                            "파일 읽기 결과를 확인할 수 없습니다.",
+                        )
+                        .into(),
+                    );
+                    return;
+                }
+                self.tools.reset_file_editor = true;
+                self.tools.file_owner = Some(opening.scope);
+                self.tools.line = opening.line;
+                self.tools.file = opening.path;
                 self.tools.text = s(&data, "contents").to_owned();
                 self.tools.saved = self.tools.text.clone();
                 self.tools.preview = data["truncated"] == true || data["lossy"] == true;
                 self.tools.preview_revision = data["revision"].as_str().map(String::from);
             }
             Job::Save => {
-                if let Some(saved) = self.tools.saving.take() {
-                    self.tools.saved = saved;
+                let Some(saved) = self.tools.saving.take() else {
+                    return;
+                };
+                if !self.owns_file()
+                    || Path::new(s(&data, "relativePath")) != Path::new(&self.tools.file)
+                    || s(&data, "revision").trim().is_empty()
+                {
+                    self.error = Some(
+                        crate::locale::tr(
+                            "Could not verify the save. Your edits are still here.",
+                            "저장 결과를 확인할 수 없습니다. 편집 내용은 그대로 유지했습니다.",
+                        )
+                        .into(),
+                    );
+                    return;
                 }
+                self.tools.saved = saved;
                 self.tools.preview_revision = data["revision"].as_str().map(String::from);
                 self.git_refresh();
             }
@@ -328,6 +547,17 @@ impl App {
         {
             return;
         }
+        if !self.owns_file() {
+            self.error = Some(
+                crate::locale::tr(
+                    "File location changed. Keep a copy of your edits and reopen the file.",
+                    "파일 위치가 바뀌었습니다. 편집 내용을 따로 보관하고 파일을 다시 열어 주세요.",
+                )
+                .into(),
+            );
+            return;
+        }
+        self.tools.opening = None;
         self.tools.saving = Some(self.tools.text.clone());
         self.load(
             Job::Save,
@@ -335,6 +565,61 @@ impl App {
             json!({"cwd":self.cwd(),"relativePath":self.tools.file,
             "contents":self.tools.text,"expectedRevision":self.tools.preview_revision}),
         );
+    }
+
+    fn owns_file(&self) -> bool {
+        self.tools
+            .file_owner
+            .as_ref()
+            .is_some_and(|owner| owner.current(self))
+    }
+
+    pub(crate) fn begin_file_read(&mut self, input: &Value) {
+        let line = self.tools.line.take();
+        let path = s(input, "relativePath");
+        self.tools.opening = (!path.is_empty()
+            && self.tools.panel == Panel::Files
+            && !self.tools.dirty()
+            && self.tools.saving.is_none())
+        .then(|| FileRead {
+            scope: FileScope {
+                generation: self.generation,
+                environment: s(&self.config["environment"], "environmentId").to_owned(),
+                project: self.project.clone(),
+                cwd: s(input, "cwd").to_owned(),
+            },
+            path: path.to_owned(),
+            line,
+        });
+    }
+
+    pub(crate) fn finish_file_error(&mut self, job: Job) {
+        match job {
+            Job::Read => self.tools.opening = None,
+            Job::Save => self.tools.saving = None,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn observe_file_scope(&mut self) {
+        if self
+            .tools
+            .opening
+            .as_ref()
+            .is_some_and(|read| !read.scope.current(self))
+        {
+            self.tools.opening = None;
+        }
+        if !self.owns_file() {
+            self.tools.file_owner = None;
+            self.tools.saving = None;
+        }
+    }
+
+    pub(crate) fn end_file_frame(&mut self) {
+        if self.tools.panel != Panel::Files {
+            self.tools.opening = None;
+        }
     }
 
     fn files(&mut self, ui: &mut Ui) {
@@ -350,7 +635,7 @@ impl App {
                             .into(),
                         );
                     } else {
-                        self.tools.file.clear();
+                        self.tools.leave_file();
                         self.load_panel();
                     }
                 }
@@ -359,7 +644,8 @@ impl App {
             if self.tools.file.is_empty() {
                 return;
             }
-            ui.horizontal(|ui| {
+            let (_, editor) = Tools::file_editor_ids(ui);
+            ui.horizontal_wrapped(|ui| {
                 if self.tools.preview {
                     caption(
                         ui,
@@ -392,6 +678,7 @@ impl App {
                         )
                         .clicked()
                     {
+                        self.tools.opening = None;
                         self.tools.text = self.tools.saved.clone();
                     }
                 } else {
@@ -403,26 +690,10 @@ impl App {
                 } else {
                     caption(ui, &crate::locale::message!("{lines} lines", "{lines}줄"));
                 }
+                self.tools.wrap_button(ui, editor);
             });
             ui.separator();
-            let mut scroll = egui::ScrollArea::both().auto_shrink([false, false]);
-            if let Some(line) = self.tools.line.take() {
-                scroll = scroll.vertical_scroll_offset(
-                    (line.saturating_sub(4) as f32)
-                        * ui.text_style_height(&egui::TextStyle::Monospace),
-                );
-            }
-            scroll.show(ui, |ui| {
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.tools.text)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(f32::INFINITY)
-                        .interactive(!self.tools.preview)
-                        .lock_focus(true)
-                        .frame(false)
-                        .code_editor(),
-                );
-            });
+            self.tools.edit_file(ui);
             return;
         }
         let mut changed = false;

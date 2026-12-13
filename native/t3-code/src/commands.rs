@@ -10,6 +10,7 @@ use egui::{Context, Key, Modifiers, RichText, Ui};
 use serde_json::{Value, json};
 
 mod alternate;
+pub(crate) mod areas;
 mod binding_labels;
 mod favorites;
 pub(crate) mod find;
@@ -19,6 +20,7 @@ mod new_thread;
 mod organize;
 mod path_completion;
 mod picker;
+mod recent;
 mod reference;
 mod settle;
 mod stop;
@@ -247,6 +249,10 @@ enum PaletteTarget {
 }
 
 impl PaletteVisit {
+    fn show_recent(&self, query: &str) -> bool {
+        !self.archived && query.trim().is_empty()
+    }
+
     fn results(
         &self,
         query: &str,
@@ -303,12 +309,9 @@ impl PaletteVisit {
         let threads = rows(shell, "threads");
         let unique = index(threads);
         let query = query.trim().to_lowercase();
-        for row in threads {
+        let candidates = threads.iter().filter_map(|row| {
             let id = s(row, "id");
-            let project = s(row, "projectId");
-            let Some(Some(owner)) = projects.get(project) else {
-                continue;
-            };
+            let owner = projects.get(s(row, "projectId")).copied().flatten()?;
             let root = s(owner, "workspaceRoot");
             if !matches!(unique.get(id), Some(Some(_)))
                 || !valid(row)
@@ -316,19 +319,29 @@ impl PaletteVisit {
                 || root.trim().is_empty()
                 || row["archivedAt"].is_null() == self.archived
             {
-                continue;
+                return None;
             }
+            Some((owner, row))
+        });
+        let append = |(owner, row): (&Value, &Value)| {
             let title = format!("{}   /   {}", s(owner, "title"), s(row, "title"));
-            if title.to_lowercase().contains(&query) {
+            if query.is_empty() || title.to_lowercase().contains(&query) {
                 entries.push((
                     PaletteTarget::Thread {
-                        project: project.into(),
-                        root: root.into(),
-                        thread: id.into(),
+                        project: s(row, "projectId").into(),
+                        root: s(owner, "workspaceRoot").into(),
+                        thread: s(row, "id").into(),
                     },
                     title,
                 ));
             }
+        };
+        if self.show_recent(&query) {
+            if shell["archivedAt"].is_null() {
+                recent::ranked(candidates, &self.thread, &config["settings"]).for_each(append);
+            }
+        } else {
+            candidates.for_each(append);
         }
         entries
     }
@@ -902,6 +915,33 @@ impl App {
                 .send_shortcut
                 .requires_modifier(&self.draft.text);
         let single_key = events.len() == 1;
+        // Reject a mixed focus shortcut before another command can use Enter.
+        // A focused sidebar row would otherwise also simulate a Space click.
+        if !single_key
+            && self.tools.panel == Panel::None
+            && !self.forge.open()
+            && new_thread::cancel_mixed(ctx, |key, mods| {
+                self.shortcut_binding(key, mods, requires_modifier, editable)
+                    .active
+                    .is_some_and(|b| {
+                        areas::handles(s(b, "command")) || b["command"] == "threadPanel.toggle"
+                    })
+            })
+        {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        egui::Event::Key {
+                            key: Key::Space,
+                            pressed: true,
+                            ..
+                        }
+                    )
+                })
+            });
+            return;
+        }
         if !single_key
             && new_thread::cancel_mixed(ctx, |key, mods| {
                 self.shortcut_binding(key, mods, requires_modifier, editable)
@@ -976,6 +1016,17 @@ impl App {
                 continue;
             }
             let command = binding.map(|b| s(b, "command").to_owned());
+            if let Some(action) = command.as_deref()
+                && areas::handles(action)
+                && self.tools.panel == Panel::None
+                && !self.forge.open()
+            {
+                if single_key && !repeat {
+                    areas::begin(self, ctx, action == "workspace.focusPrevious");
+                }
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                continue;
+            }
             if command.as_deref() == Some("threadPanel.toggle") {
                 if single_key
                     && !repeat
@@ -1503,7 +1554,12 @@ impl Commands {
             egui::ScrollArea::vertical()
                 .max_height(370.)
                 .show(ui, |ui| {
+                    let mut heading = visit.show_recent(&self.query);
                     for (i, (key, text)) in entries.iter().enumerate() {
+                        if heading && matches!(key, PaletteTarget::Thread { .. }) {
+                            recent::heading(ui);
+                            heading = false;
+                        }
                         let active = cursor == Some(i);
                         let icon = match key {
                             PaletteTarget::Thread { .. } => Icon::Chat,

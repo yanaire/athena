@@ -318,6 +318,12 @@ impl App {
                 .layout(Layout::top_down(Align::Min)),
         );
         area.set_clip_rect(space.intersect(ui.clip_rect()));
+        crate::commands::areas::conversation(
+            &area,
+            composer,
+            composer_id(&self.thread),
+            self.generation,
+        );
         if intro.is_some() && self.sending.is_none() {
             home::intro::hero(&mut area, self.project_row());
             // Wait for the new composer measurement before adding hot areas.

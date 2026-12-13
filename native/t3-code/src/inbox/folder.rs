@@ -1,10 +1,11 @@
 //! The main grouped list previews six active threads per folder.
 //! It never derives extra rows from the selection or persists disclosure state.
-use super::{App, Inbox, chrome::labels, is_ko, row_release_is_valid, s, tr};
-use crate::theme::{hover_fill, muted, text_color};
+use super::{App, Inbox, chrome::labels, is_ko, navigation, row_release_is_valid, s, tr};
+use crate::theme::{Icon, accent, error_color, hover_fill, icon, ink, muted, success, text_color};
 use egui::{Id, Sense, Stroke, Ui, WidgetInfo, WidgetType, vec2};
 use serde_json::Value;
-use t3_server::awareness;
+use std::collections::HashMap;
+use t3_server::awareness::{self, Phase};
 
 const PREVIEW: usize = 6;
 
@@ -21,9 +22,149 @@ pub(crate) struct Folder<'a> {
     pub(crate) hidden: usize,
     pub(crate) collapsed: bool,
     toggle: Option<(Id, bool)>,
+    dot: Option<Dot>,
+}
+
+// As in the fork, only the highest-priority hidden activity is shown.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Dot {
+    Working,
+    Unread,
+    Failed,
+    Attention,
+}
+
+impl Dot {
+    fn badge(self) -> (egui::Color32, &'static str) {
+        match self {
+            Self::Attention => (
+                egui::Color32::from_rgb(217, 148, 45),
+                tr("Needs a response", "응답 필요"),
+            ),
+            Self::Failed => (error_color(), tr("Failed", "실패")),
+            Self::Unread => (success(), tr("Completed (unread)", "완료(읽지 않음)")),
+            Self::Working => (accent(), tr("Working", "작업 중")),
+        }
+    }
+}
+
+impl Inbox {
+    fn hidden_dot(&self, row: &Value) -> Option<Dot> {
+        if self.pending(row) {
+            return Some(Dot::Attention);
+        }
+        match self.phase(row)? {
+            Phase::Failed if awareness::unread(row) => Some(Dot::Failed),
+            Phase::Completed
+                if awareness::unread(row) && awareness::time(row, "lastVisitedAt").is_some() =>
+            {
+                Some(Dot::Unread)
+            }
+            Phase::Starting => Some(Dot::Working),
+            Phase::Running if row["blockedOnThreadWait"] != true && !awareness::holding(row) => {
+                Some(Dot::Working)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Folder<'_> {
+    pub(crate) fn description(&self, name: &str) -> String {
+        match self.dot {
+            None => name.to_owned(),
+            Some(dot) => format!("{name} · {}", dot.badge().1),
+        }
+    }
+
+    pub(crate) fn heading(&self, ui: &mut Ui, name: &str, active: bool) -> egui::Response {
+        let (rect, r) = ui.allocate_exact_size(
+            vec2((ui.available_width() - 39.).max(20.), 31.),
+            egui::Sense::click(),
+        );
+        let color = if active { ink() } else { text_color() };
+        icon(ui, rect.left_center() + vec2(10., 0.), Icon::Folder, color);
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let mut title = rect;
+        title.min.x += 26.;
+        if self.collapsed {
+            let count = painter.text(
+                title.right_center(),
+                egui::Align2::RIGHT_CENTER,
+                self.hidden.to_string(),
+                egui::FontId::proportional(11.),
+                muted(),
+            );
+            title.max.x = count.left() - 6.;
+        }
+        if let Some(dot) = self.dot {
+            let (fill, _) = dot.badge();
+            painter.circle_filled(title.right_center() - vec2(4., 0.), 3., fill);
+            title.max.x -= 13.;
+        }
+        if title.width() >= 5. {
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                name.to_owned(),
+                egui::FontId::proportional(14.),
+                color,
+            );
+            job.wrap.max_width = title.width();
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = painter.layout_job(job);
+            let at = title.left_center() - vec2(0., galley.size().y * 0.5);
+            painter.with_clip_rect(title).galley(at, galley, color);
+        }
+        r.widget_info(|| {
+            WidgetInfo::labeled(WidgetType::Button, r.enabled(), self.description(name))
+        });
+        r.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
 }
 
 impl App {
+    // Partition once, exactly as keyboard navigation does. Only the painted
+    // headers aggregate omissions. Reuse the pins/shelf scope check once
+    // across all folders, not a shell scan per hidden row.
+    pub(crate) fn project_folders<'a>(
+        &self,
+        projects: &[Value],
+        local: &[&'a Value],
+        preview: Option<Preview>,
+        searching: bool,
+    ) -> Vec<Folder<'a>> {
+        let mut hidden = Vec::new();
+        let mut folders = projects
+            .iter()
+            .map(|project| {
+                self.inbox
+                    .partition_folder(project, local, preview, searching, |row| hidden.push(row))
+            })
+            .collect::<Vec<_>>();
+        if hidden.is_empty()
+            || self.pending_sync
+            || !self.settings.thread_snapshot_ready()
+            || self.archived
+            || self.inbox.filtered()
+        {
+            return folders;
+        }
+        let env = s(&self.config["environment"], "environmentId");
+        let mut dots = HashMap::new();
+        for row in navigation::take_scoped(&mut hidden, &self.shell, env, |row| {
+            awareness::listed(row) && !navigation::leaving(row) && row["id"] != self.thread
+        }) {
+            if let Some(dot) = self.inbox.hidden_dot(row) {
+                let entry = dots.entry(s(row, "projectId")).or_insert(dot);
+                *entry = dot.max(*entry);
+            }
+        }
+        for (project, folder) in projects.iter().zip(&mut folders) {
+            folder.dot = dots.get(s(project, "id")).copied();
+        }
+        folders
+    }
+
     pub(crate) fn folder_preview(&self, now: i64) -> Option<Preview> {
         // The Settled shelf also uses this checked selection in flat mode.
         // Only grouped lists call folder(), which applies the six-row cap.
@@ -108,6 +249,17 @@ impl Inbox {
         preview: Option<Preview>,
         searching: bool,
     ) -> Folder<'a> {
+        self.partition_folder(project, local, preview, searching, |_| {})
+    }
+
+    fn partition_folder<'a>(
+        &self,
+        project: &Value,
+        local: &[&'a Value],
+        preview: Option<Preview>,
+        searching: bool,
+        mut omitted: impl FnMut(&'a Value),
+    ) -> Folder<'a> {
         let pid = s(project, "id");
         let collapsed = !searching && self.collapsed.contains(pid);
         let mut shown = local
@@ -127,10 +279,10 @@ impl Inbox {
             shown.retain(|row| {
                 // Parked rows stay outside this preview's count. The current
                 // live row is kept even when outside the first six.
-                let keep = if awareness::snoozed(row, mode.now)
+                let parked = awareness::snoozed(row, mode.now)
                     || awareness::settled(row)
-                    || !row["pinnedAt"].is_null()
-                {
+                    || !row["pinnedAt"].is_null();
+                let keep = if parked {
                     !collapsed
                 } else {
                     active += 1;
@@ -139,6 +291,9 @@ impl Inbox {
                 };
                 if !keep {
                     hidden += 1;
+                    if !all && !parked && !searching {
+                        omitted(row);
+                    }
                 }
                 keep || all
             });
@@ -155,6 +310,7 @@ impl Inbox {
             hidden,
             collapsed,
             toggle,
+            dot: None,
         }
     }
 }
@@ -163,6 +319,72 @@ impl Inbox {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn only_clipped_active_rows_except_the_selected_one_contribute() {
+        let project = json!({"id":"p","workspaceRoot":"/p"});
+        let mut rows = (1..=8)
+            .map(|i| json!({"id":i.to_string(),"projectId":"p"}))
+            .collect::<Vec<_>>();
+        rows.extend([
+            json!({"id":"pin","projectId":"p","pinnedAt":"now"}),
+            json!({"id":"shelf","projectId":"p","settledOverride":"settled"}),
+            json!({"id":"later","projectId":"p","snoozedUntil":"2026-01-01T00:00:00Z"}),
+        ]);
+        let local = rows.iter().collect::<Vec<_>>();
+        let mut inbox = Inbox::default();
+        let preview = Some(Preview {
+            owner: Id::NULL,
+            current: Some(Id::new(("p", "8"))),
+            now: 0,
+        });
+        let omissions = |inbox: &Inbox, preview: Option<Preview>| {
+            let mut keys = Vec::new();
+            let view = inbox.partition_folder(&project, &local, preview, false, |row| {
+                keys.push(s(row, "id"))
+            });
+            (view.toggle, keys)
+        };
+        let (toggle, clipped) = omissions(&inbox, preview);
+        assert_eq!(clipped, ["7"]);
+        inbox.show_all.insert(toggle.unwrap().0);
+        assert!(omissions(&inbox, preview).1.is_empty());
+        inbox.collapsed.insert("p".into());
+        assert_eq!(
+            omissions(&inbox, preview).1,
+            ["1", "2", "3", "4", "5", "6", "7"]
+        );
+        assert!(omissions(&inbox, None).1.is_empty());
+    }
+
+    #[test]
+    fn folder_signals_use_pending_and_unseen_status_not_arrival_order() {
+        let inbox = Inbox::default();
+        let mut row = json!({"status":"completed","latestRunCompletedAt":"2026-01-01T00:00:04Z"});
+        assert_eq!(inbox.hidden_dot(&row), None);
+        row["lastVisitedAt"] = json!("2026-01-01T00:00:03Z");
+        let done = inbox.hidden_dot(&row);
+        row["status"] = json!("failed");
+        let failed = inbox.hidden_dot(&row);
+        row["lastVisitedAt"] = row["latestRunCompletedAt"].clone();
+        assert_eq!(inbox.hidden_dot(&row), None);
+        row["status"] = json!("running");
+        let busy = inbox.hidden_dot(&row);
+        row["blockedOnThreadWait"] = json!(true);
+        assert_eq!(inbox.hidden_dot(&row), None);
+        row["pendingRuntimeRequest"] = json!({"kind":"user_input"});
+        let request = inbox.hidden_dot(&row);
+        assert_eq!(
+            [busy, done, failed, request],
+            [
+                Some(Dot::Working),
+                Some(Dot::Unread),
+                Some(Dot::Failed),
+                Some(Dot::Attention)
+            ]
+        );
+        assert!(busy < done && done < failed && failed < request);
+    }
+
     #[test]
     fn the_open_tail_row_is_not_hidden_or_double_counted() {
         let project = json!({"id":"p","workspaceRoot":"/p"});

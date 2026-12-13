@@ -288,3 +288,166 @@ fn focused_approval_does_not_carry_to_next_request_or_repeat() {
         }
     }
 }
+
+fn scoped_request(kind: &str, label: &str) -> Value {
+    let mut item = request_sample("scope");
+    item["requestKind"] = json!(kind);
+    item["options"][0]["label"] = json!(label);
+    item
+}
+
+#[test]
+fn exact_approval_scopes_keep_the_original_choice_in_each_language() {
+    for language in [Language::English, Language::Korean] {
+        activate(language);
+        for (kind, en, ko) in [
+            ("command", "Allow once", "한 번 허용"),
+            ("file-change", "Allow once", "한 번 허용"),
+            ("permission", "Allow for this turn", "이번 턴 동안 허용"),
+        ] {
+            let item = scoped_request(kind, en);
+            let mut card = Card::shown(&item);
+            let label = if language == Language::Korean { ko } else { en };
+            assert_eq!(
+                card.click(&item, label),
+                Some(json!({
+                    "type":"runtime-request.respond", "requestId":"scope", "decision":"accept"
+                }))
+            );
+            assert!(card.frame(&item, vec![]).is_none());
+        }
+        for item in [
+            scoped_request("command", "Allow for this turn"),
+            scoped_request("permission", "Allow for this turn "),
+            scoped_request("permission", "Allow this"),
+            request_sample("missing"),
+        ] {
+            let card = Card::shown(&item);
+            assert!(card.labels.contains_key(tr("Approve", "한 번 허용")));
+            assert!(
+                !card
+                    .labels
+                    .contains_key(tr("Allow for this turn", "이번 턴 동안 허용"))
+            );
+        }
+    }
+    activate(Language::English);
+}
+
+#[test]
+fn an_approval_cannot_outlive_its_displayed_scope_or_position() {
+    activate(Language::English);
+    let once = scoped_request("command", "Allow once");
+    let turn = scoped_request("permission", "Allow for this turn");
+    let mut reordered = once.clone();
+    reordered["options"].as_array_mut().unwrap().swap(0, 2);
+    for (a, label, b) in [
+        (&once, "Allow once", &turn),
+        (&turn, "Allow for this turn", &once),
+        (&once, "Allow once", &reordered),
+        (&once, "Decline", &reordered),
+    ] {
+        for back in [false, true] {
+            let mut card = Card::shown(a);
+            let p = card.labels[label];
+            assert!(card.frame(a, gesture(p, true)).is_none());
+            let current = if back {
+                assert!(card.frame(b, vec![]).is_none());
+                a
+            } else {
+                b
+            };
+            assert!(card.frame(current, gesture(p, false)).is_none());
+        }
+    }
+    for key in [egui::Key::Enter, egui::Key::Space] {
+        let mut card = Card::shown(&once);
+        for _ in 0..2 {
+            assert!(
+                card.frame(&once, keystroke(egui::Key::Tab, false))
+                    .is_none()
+            );
+            assert!(card.frame(&once, vec![]).is_none());
+        }
+        assert!(card.frame(&turn, keystroke(key, false)).is_none());
+    }
+}
+
+fn approval_focus(item: &Value, stops: usize) -> Card {
+    let mut card = Card::shown(item);
+    for _ in 0..stops {
+        assert!(card.frame(item, keystroke(egui::Key::Tab, false)).is_none());
+        assert!(card.frame(item, vec![]).is_none());
+    }
+    card
+}
+
+#[test]
+fn explicit_approvals_require_one_fresh_activation() {
+    use egui::{ImeEvent, Key};
+    let item = scoped_request("permission", "Allow for this turn");
+    for (tabs, decision) in [(2, "accept"), (3, "acceptForSession")] {
+        for key in [Key::Enter, Key::Space] {
+            let mut c = approval_focus(&item, tabs);
+            let down = keystroke(key, false)[0].clone();
+            let up = keystroke(key, false)[1].clone();
+            // A held key in a rejected batch stays a repeat until the matching release.
+            assert!(c.frame(&item, vec![down.clone(), Event::Copy]).is_none());
+            assert!(c.frame(&item, vec![down, up]).is_none());
+            for other in [
+                Event::Ime(ImeEvent::Commit("한".into())),
+                Event::Text("x".into()),
+                Event::Cut,
+                Event::Paste("test".into()),
+            ] {
+                let mut mixed = keystroke(key, false);
+                mixed.push(other);
+                assert!(c.frame(&item, mixed).is_none());
+            }
+            let mut both = keystroke(key, false);
+            both.extend(keystroke(Key::Enter, false));
+            assert!(c.frame(&item, both).is_none());
+            assert!(
+                c.frame(&item, vec![Event::Ime(ImeEvent::Preedit("ㅎ".into()))])
+                    .is_none()
+            );
+            assert!(c.frame(&item, keystroke(key, false)).is_none());
+            assert!(
+                c.frame(&item, vec![Event::Ime(ImeEvent::Disabled)])
+                    .is_none()
+            );
+            let mut clean = keystroke(key, false);
+            if key == Key::Space {
+                clean.push(Event::Text(" ".into()));
+            }
+            assert_eq!(
+                c.frame(&item, clean),
+                Some(json!({
+                    "type":"runtime-request.respond", "requestId":"scope", "decision":decision
+                }))
+            );
+        }
+    }
+}
+
+#[test]
+fn approval_rejects_a_mixed_mouse_down_hold_or_release() {
+    activate(Language::English);
+    let item = scoped_request("command", "Allow once");
+    for label in ["Allow once", "Always allow this session"] {
+        for noise in 0..3 {
+            let mut card = Card::shown(&item);
+            let p = card.labels[label];
+            for (index, mut events) in [gesture(p, true), vec![], gesture(p, false)]
+                .into_iter()
+                .enumerate()
+            {
+                if noise == index {
+                    events.push(Event::Ime(egui::ImeEvent::Commit("한".into())));
+                }
+                assert!(card.frame(&item, events).is_none());
+            }
+            assert!(card.click(&item, label).is_some());
+        }
+    }
+}

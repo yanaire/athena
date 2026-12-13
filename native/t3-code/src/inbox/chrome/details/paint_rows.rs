@@ -169,6 +169,7 @@ impl Card<'_> {
                 Sense::hover()
             },
         );
+        crate::commands::areas::details(&r);
         let hint = match action {
             Action::Files => format!("{label} · {}", tr("Open files", "파일 열기")),
             Action::Editor if !self.editor => tr(

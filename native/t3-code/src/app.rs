@@ -292,6 +292,9 @@ impl App {
     }
 
     pub fn load(&mut self, job: Job, method: &'static str, input: Value) {
+        if job == Job::Read {
+            self.begin_file_read(&input);
+        }
         self.jobs.submit(job, self.generation, method, input);
         self.observe_draft_job(job);
     }
@@ -601,6 +604,7 @@ impl App {
         let data = match reply.result {
             Ok(data) => data,
             Err(error) => {
+                self.finish_file_error(job);
                 if job == Job::Guest {
                     self.guest_failed(&error);
                     return;
@@ -838,6 +842,7 @@ impl App {
             _ => self.receive_tools(job, data),
         }
         if matches!(job, Job::Shell | Job::Thread | Job::Config) {
+            self.observe_file_scope();
             self.discard_stale_rename();
             self.observe_project_scope(job, reply.serial);
             self.reconcile_draft_marks(true);
@@ -863,6 +868,7 @@ impl App {
         if let Some(smoke) = &mut self.smoke {
             smoke.observe_new_button(controls.new_thread.id);
         }
+        crate::commands::areas::sidebar(ui, &controls.search);
         if controls.collapse.clicked() {
             self.hidden = true;
         }
@@ -953,9 +959,9 @@ impl App {
                 for t in pins {
                     self.inbox_row(ui, t);
                 }
-                for project in &projects {
+                let folders = self.project_folders(&projects, local, preview, searching);
+                for (project, folder) in projects.iter().zip(folders) {
                     let pid = s(project, "id");
-                    let folder = self.inbox.folder(project, local, preview, searching);
                     if single {
                         self.show_folder(ui, folder);
                         break;
@@ -994,18 +1000,9 @@ impl App {
                                     collapse,
                                     target,
                                 ),
-                                |ui| control_project(ui, name, pid == self.project),
+                                |ui| folder.heading(ui, name, pid == self.project),
                             )
                             .inner;
-                        if collapse {
-                            ui.painter().text(
-                                r.rect.right_center(),
-                                egui::Align2::RIGHT_CENTER,
-                                folder.hidden.to_string(),
-                                egui::FontId::proportional(11.),
-                                muted(),
-                            );
-                        }
                         if r.secondary_clicked()
                             || r.clicked()
                                 && (collapse
@@ -1019,7 +1016,8 @@ impl App {
                             }
                         } else if r
                             .on_hover_text(format!(
-                                "{name}\n{}",
+                                "{}\n{}",
+                                folder.description(name),
                                 crate::locale::tr(
                                     "Use the folder icon to expand or collapse this project",
                                     "폴더 아이콘으로 목록 접기 및 펼치기"
@@ -1178,24 +1176,6 @@ impl App {
     }
 }
 
-fn control_project(ui: &mut Ui, name: &str, active: bool) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(
-        vec2((ui.available_width() - 39.).max(20.), 31.),
-        egui::Sense::click(),
-    );
-    let color = if active { ink() } else { text_color() };
-    icon(ui, rect.left_center() + vec2(10., 0.), Icon::Folder, color);
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    painter.text(
-        rect.left_center() + vec2(26., 0.),
-        egui::Align2::LEFT_CENTER,
-        name,
-        egui::FontId::proportional(14.),
-        color,
-    );
-    r.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 impl eframe::App for App {
     #[cfg(feature = "smoke")]
     fn raw_input_hook(&mut self, _ctx: &Context, input: &mut egui::RawInput) {
@@ -1302,6 +1282,7 @@ impl eframe::App for App {
                     .show(ctx, |ui| self.chat_canvas(ui));
             }
         }
+        self.end_file_frame();
         self.git_windows(ctx);
         self.settings_window(ctx);
         self.handoff_dialog(ctx);
@@ -1310,6 +1291,7 @@ impl eframe::App for App {
         self.command_windows(ctx);
         self.history_windows(ctx);
         self.rename_window(ctx);
+        crate::commands::areas::finish(self, ctx);
         #[cfg(any(test, feature = "athena-preview"))]
         self.apply_sample_quote(ctx);
         #[cfg(feature = "smoke")]

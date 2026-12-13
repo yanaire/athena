@@ -2,14 +2,32 @@ use super::*;
 use crate::locale::tr;
 use std::collections::HashMap;
 
+mod approval;
+
 #[derive(Default)]
 pub struct Answers {
     pub(super) private: super::private::Secret,
     request: String,
+    approval: approval::Guard,
     // First and last consecutive egui passes belonging to this visit.
-    visit: Option<(u64, u64)>,
+    visit: Option<(u64, u64, Option<egui::Id>)>,
     typed: HashMap<String, String>,
     selected: HashMap<String, Vec<String>>,
+}
+
+// The same wire decision can grant one operation or the entire current turn.
+// Interpret only exact, known approval labels, never an arbitrary provider string.
+fn scoped_accept(item: &Value, option: &Value) -> Option<&'static str> {
+    if item["type"] != "approval_request" || option["decision"] != "accept" {
+        return None;
+    }
+    match s(option, "label") {
+        "Allow once" => Some(tr("Allow once", "한 번 허용")),
+        "Allow for this turn" if item["requestKind"] == "permission" => {
+            Some(tr("Allow for this turn", "이번 턴 동안 허용"))
+        }
+        _ => None,
+    }
 }
 
 impl Answers {
@@ -32,9 +50,30 @@ impl Answers {
         self.private = Default::default();
         let pass = ui.ctx().cumulative_pass_nr();
         let active = ui.is_enabled() && ui.memory(|m| m.allows_interaction(ui.layer_id()));
+        // A same-id redraw can change the scope or shift a neighboring decision.
+        // Retire the old press/focus even if the original choices return before release.
+        let offer = (item["type"] == "approval_request").then(|| {
+            rows(item, "options")
+                .iter()
+                .fold(egui::Id::new("approval"), |id, option| {
+                    id.with((s(option, "decision"), scoped_accept(item, option)))
+                })
+        });
         let visit = match self.visit {
-            Some((start, last)) if active && last.checked_add(1) == Some(pass) => start,
+            Some((start, last, previous))
+                if active && previous == offer && last.checked_add(1) == Some(pass) =>
+            {
+                start
+            }
             _ => pass,
+        };
+        if visit == pass {
+            self.approval = approval::Guard::default();
+        }
+        let gesture = if active && offer.is_some() {
+            ui.input(|input| self.approval.observe(input))
+        } else {
+            approval::Gesture::None
         };
         let mut result = None;
         ui.push_id(("answer-visit", visit), |ui| card().show(ui,|ui|{
@@ -94,12 +133,14 @@ impl Answers {
                             let choice=s(option,"decision");
                             let label = match choice {
                                 "decline" => tr("Decline", "거절"),
-                                "accept" => tr("Approve", "한 번 허용"),
+                                "accept" => scoped_accept(item, option).unwrap_or_else(|| tr("Approve", "한 번 허용")),
                                 "acceptForSession" => tr("Always allow this session", "세션 동안 허용"),
                                 "cancel" => tr("Cancel", "취소"),
                                 _ => s(option,"label"),
                             };
-                            if button(ui,if choice.starts_with("accept"){Icon::Check}else{Icon::Close},label,choice=="accept").clicked(){
+                            let response = button(ui,if choice.starts_with("accept"){Icon::Check}else{Icon::Close},label,choice=="accept");
+                            let approval = offer.is_some() && matches!(choice, "accept" | "acceptForSession");
+                            if response.clicked() && (!approval || gesture.permits(&response)){
                                 result=Some(json!({"type":"runtime-request.respond","requestId":req,"decision":choice}));
                             }
                         }
@@ -107,7 +148,7 @@ impl Answers {
                 }
             });
         }));
-        self.visit = (active && result.is_none()).then_some((visit, pass));
+        self.visit = (active && result.is_none()).then_some((visit, pass, offer));
         result
     }
 }
