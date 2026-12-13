@@ -584,6 +584,14 @@ impl App {
             self.receive_form_reply(reply, self.archive_changed_through);
             return;
         }
+        // Neither a hit nor an error from a previous search belongs in the archive.
+        if job == Job::Search
+            && (self.archived
+                || self.query.trim().is_empty()
+                || reply.serial <= self.archive_changed_through)
+        {
+            return;
+        }
         let data = match reply.result {
             Ok(data) => data,
             Err(error) => {
@@ -887,10 +895,11 @@ impl App {
             // even if the user toggles back before its reply arrives.
             self.archive_changed_through = self.jobs.last_issued();
             self.archived = !self.archived;
+            self.inbox.clear_archive_search(ui.ctx());
             self.query.clear();
             self.results = Value::Null;
             self.refresh();
-        } else if controls.search.changed() {
+        } else if !self.archived && controls.search.changed() {
             if self.query.trim().is_empty() {
                 self.results = Value::Null;
             } else {
@@ -901,8 +910,13 @@ impl App {
                 );
             }
         }
-        let searching = !self.query.trim().is_empty();
-        let threads = if !searching {
+        let query = self
+            .inbox
+            .sidebar_query(self.archived, &self.query)
+            .to_lowercase();
+        let searching = !query.is_empty();
+        // Global search intentionally excludes archived conversations.
+        let threads = if self.archived || !searching {
             rows(&self.shell, "threads")
         } else {
             rows(&self.results, "threads")
@@ -917,9 +931,11 @@ impl App {
                 let now = chrono::Utc::now().timestamp_millis();
                 let mut visible = threads
                     .iter()
-                    .filter(|t| self.inbox.visible(t, self.archived, self.query.trim(), now))
+                    .filter(|t| self.inbox.visible(t, self.archived, &query, now))
                     .collect::<Vec<_>>();
-                if !searching {
+                if self.archived {
+                    crate::inbox::Inbox::sort_archive(&mut visible);
+                } else if !searching {
                     self.inbox.sort(&mut visible, now);
                 }
                 if visible.is_empty() {

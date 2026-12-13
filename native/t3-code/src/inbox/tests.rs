@@ -27,6 +27,32 @@ fn explicit_zero_beats_stale_delivery_and_only_absent_or_null_counts_fall_back()
     assert_eq!(running_subagents(&Value::Null), 0);
 }
 
+#[test]
+fn archive_titles_never_cross_the_live_list_or_inherit_its_filters() {
+    let mut inbox = Inbox {
+        view: View::Requests,
+        filter: "tag".into(),
+        archive_query: "  ExAMPle 검색  ".into(),
+        ..Default::default()
+    };
+    let live = json!({"id":"live","title":"Example 검색"});
+    let old = json!({"id":"a","title":"EXAMPLE 검색","archivedAt":"2026-01-01T00:00:00Z","pinnedAt":"now"});
+    let new = json!({"id":"b","title":"example 검색","archivedAt":"2026-02-01T00:00:00Z"});
+    let key = inbox.sidebar_query(true, "ignored").to_lowercase();
+    assert!(inbox.visible(&old, true, &key, 0));
+    assert!(!inbox.visible(&old, true, "payload", 0));
+    assert!(!inbox.visible(&old, false, &key, 0));
+    assert!(!inbox.visible(&live, true, "", 0));
+    assert!(inbox.visible(&live, false, "matches message", 0));
+    let mut rows = [&old, &new];
+    Inbox::sort_archive(&mut rows);
+    assert_eq!(rows, [&new, &old]);
+    inbox.clear_archive_search(&Context::default());
+    assert_eq!(inbox.sidebar_query(true, "ignored"), "");
+    assert_eq!(inbox.sidebar_query(false, "live"), "live");
+    assert!(!inbox.visible(&live, false, "", 0));
+}
+
 const TITLE: &str =
     "긴 제목이 잘려도 대화의 선택과 승인 상태는 유지되어야 합니다 / Long conversation title";
 

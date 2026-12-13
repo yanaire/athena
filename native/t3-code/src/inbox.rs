@@ -45,6 +45,9 @@ fn views() -> [(View, &'static str); 7] {
 pub struct Inbox {
     view: View,
     filter: String,
+    // The archive is a local title filter, never a search or visit payload.
+    archive_query: String,
+    archive_field: Option<egui::Id>,
     pub collapsed: HashSet<String>,
     tags: Option<(String, String)>,
     history: HashMap<String, String>,
@@ -158,11 +161,32 @@ impl Inbox {
     pub fn filtered(&self) -> bool {
         self.view != View::All || !self.filter.is_empty()
     }
+    pub(crate) fn sidebar_query<'a>(&'a self, archived: bool, live: &'a str) -> &'a str {
+        if archived { &self.archive_query } else { live }.trim()
+    }
+
+    pub(crate) fn clear_archive_search(&mut self, ctx: &Context) {
+        self.archive_query.clear();
+        if let Some(id) = self.archive_field.take() {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+            // Forget undo and composition state too, not just the visible string.
+            ctx.data_mut(|data| data.remove::<egui::text_edit::TextEditState>(id));
+        }
+    }
+
     pub fn visible(&self, t: &Value, archived: bool, query: &str, now: i64) -> bool {
-        if !listed(t) {
+        // A list switch can be painted before the matching shell arrives.
+        if !listed(t) || !t["deletedAt"].is_null() {
             return false;
         }
-        if archived || !query.is_empty() {
+        if archived {
+            return !s(t, "archivedAt").trim().is_empty()
+                && (query.is_empty() || title_of(t).to_lowercase().contains(query));
+        }
+        if !t["archivedAt"].is_null() {
+            return false;
+        }
+        if !query.is_empty() {
             return true;
         }
         let later = awareness::snoozed(t, now);
@@ -180,6 +204,14 @@ impl Inbox {
             View::Active => !later && (!awareness::settled(t) || self.pending(t)),
         }
     }
+    pub(crate) fn sort_archive(group: &mut [&Value]) {
+        group.sort_by(|a, b| {
+            s(b, "archivedAt")
+                .cmp(s(a, "archivedAt"))
+                .then_with(|| s(b, "id").cmp(s(a, "id")))
+        });
+    }
+
     pub fn sort(&self, group: &mut [&Value], now: i64) {
         group.sort_by(|a, b| {
             let bucket = |t: &Value| {
@@ -381,6 +413,9 @@ fn row_release_is_valid(r: &egui::Response) -> bool {
 
 impl App {
     pub(crate) fn inbox_tick(&mut self, ctx: &Context) {
+        if !self.archived || self.hidden {
+            self.inbox.clear_archive_search(ctx);
+        }
         let now = Instant::now();
         let focused = ctx.input(|i| i.focused);
         if self.inbox.defer.values().any(|time| *time <= now) {
@@ -451,7 +486,8 @@ impl App {
         let r = if self.settings.prefs.compact {
             self.inbox.row(ui, t, tid == self.thread)
         } else {
-            let layout = card::Layout::new(&self.shell, t, clock(), !self.query.trim().is_empty())
+            let query = self.inbox.sidebar_query(self.archived, &self.query);
+            let layout = card::Layout::new(&self.shell, t, clock(), !query.is_empty())
                 .with_config(&self.config, t);
             self.inbox
                 .render_row(ui, t, tid == self.thread, Some(layout))

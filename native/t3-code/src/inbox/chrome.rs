@@ -141,7 +141,7 @@ impl Inbox {
     ) -> Header {
         let ListMode { archived, grouped } = mode;
         ui.spacing_mut().item_spacing.y = 3.;
-        let searching = !query.trim().is_empty();
+        let searching = !self.sidebar_query(archived, query).is_empty();
         paint::backdrop(ui);
         let (collapse, archive) = bar(ui, |ui| {
             let hover = ui.rect_contains_pointer(ui.max_rect());
@@ -299,6 +299,15 @@ impl Inbox {
         });
 
         ui.add_space(15.);
+        let (query, search_id, hint) = if archived {
+            (
+                &mut self.archive_query,
+                "sidebar-archive-search",
+                tr("Search titles", "제목 검색"),
+            )
+        } else {
+            (query, "sidebar-search", tr("Search", "검색"))
+        };
         let (search, open, new_thread) = bar(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 0.;
             let width = (ui.available_width() - ICON * 2. - 12.).max(1.);
@@ -317,16 +326,16 @@ impl Inbox {
                         let trailing = if query.is_empty() { 0. } else { ICON };
                         let r = ui.add(
                             egui::TextEdit::singleline(query)
-                                .id_salt("sidebar-search")
+                                .id_salt(search_id)
                                 .margin(egui::Margin {
                                     right: 1,
                                     ..egui::Margin::ZERO
                                 })
-                                .hint_text(
-                                    RichText::new(tr("Search", "검색"))
-                                        .color(muted())
-                                        .font(heading::font(ui.painter(), 14., true)),
-                                )
+                                .hint_text(RichText::new(hint).color(muted()).font(heading::font(
+                                    ui.painter(),
+                                    14.,
+                                    true,
+                                )))
                                 .desired_width((ui.available_width() - trailing - 1.).max(1.))
                                 .frame(false),
                         );
@@ -375,6 +384,9 @@ impl Inbox {
                 ));
             (search, open, new_thread)
         });
+        if archived {
+            self.archive_field = Some(search.id);
+        }
         ui.add_space(7.);
         Header {
             new_thread,
