@@ -110,6 +110,7 @@
             isa = XCBuildConfiguration;
             buildSettings = {
                 GENERATE_INFOPLIST_FILE = YES;
+                OTHER_LDFLAGS = ("$(inherited)", "-framework", ImageIO,);
                 LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks",);
                 PRODUCT_BUNDLE_IDENTIFIER = dev.t3code.simfixture.tests;
                 PRODUCT_NAME = "$(TARGET_NAME)";

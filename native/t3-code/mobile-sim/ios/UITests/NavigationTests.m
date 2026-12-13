@@ -3,7 +3,9 @@
 #import <XCTest/XCTest.h>
 #import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <ImageIO/ImageIO.h>
 #import <math.h>
+#import <string.h>
 #import "ScreenMask.h"
 
 #if !TARGET_OS_SIMULATOR || !TARGET_OS_IOS || !defined(__arm64__)
@@ -31,10 +33,7 @@ static NSDictionary *observation(XCUIElement *element) {
     return [result isKindOfClass:NSDictionary.class] ? result : nil;
 }
 
-static int compareScreen(XCUIScreenshot *shot, NSDictionary *trace, int scene) {
-    CGImageRef image = shot.image.CGImage;
-    if (!image || CGImageGetWidth(image) != 1179 || CGImageGetHeight(image) != 2556)
-        return -10;
+static int compareRaster(CGImageRef image, NSDictionary *trace, int scene) {
     NSMutableData *buffer = [NSMutableData dataWithLength:4*1179*2556];
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (!space) return -11;
@@ -47,6 +46,58 @@ static int compareScreen(XCUIScreenshot *shot, NSDictionary *trace, int scene) {
     return t3_screen_mask(buffer.bytes, buffer.length, 1179, 2556,
         (int)lround(3*[trace[@"top"] doubleValue]),
         (int)lround(3*[trace[@"bottom"] doubleValue]), scene);
+}
+
+// XCUIScreenshot's PNG bytes are also the evidence we attach and hash.
+// UIImage may be backed by Core Image and have no CGImage. Its point size
+// or backing scale is not a measurement of the encoded screenshot.
+typedef struct {
+    uint32_t headerW, headerH;
+    size_t decodedW, decodedH;
+    NSInteger orientation;  // ImageIO/EXIF: 0 absent, 1 upright
+} T3Capture;
+
+static uint32_t readBE32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static int compareScreen(NSData *png, NSDictionary *trace, int scene, T3Capture *capture) {
+    *capture = (T3Capture){0};
+    static const uint8_t header[] = {
+        137,80,78,71,13,10,26,10, 0,0,0,13, 'I','H','D','R'
+    };
+    if (png.length < 33 || png.length > 32u*1024u*1024u ||
+        memcmp(png.bytes, header, sizeof header) != 0) return -13;
+    const uint8_t *bytes = png.bytes;
+    capture->headerW = readBE32(bytes+16);
+    capture->headerH = readBE32(bytes+20);
+
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)png, NULL);
+    if (!source) return -14;
+    if (CGImageSourceGetCount(source) != 1) {
+        CFRelease(source);
+        return -14;
+    }
+    NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source,0,NULL));
+    NSNumber *orientation = properties[(__bridge NSString *)kCGImagePropertyOrientation];
+    capture->orientation = orientation.integerValue;
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source,0,NULL);
+    CFRelease(source);
+    if (!image) return -14;
+    capture->decodedW = CGImageGetWidth(image);
+    capture->decodedH = CGImageGetHeight(image);
+    int mask;
+    if (capture->headerW != 1179 || capture->headerH != 2556 ||
+        capture->decodedW != capture->headerW || capture->decodedH != capture->headerH) {
+        mask = -10;
+    } else if (orientation && capture->orientation != 1) {
+        mask = -15;
+    } else {
+        mask = compareRaster(image, trace, scene);
+    }
+    CGImageRelease(image);
+    return mask;
 }
 
 @interface T3NavigationTests : XCTestCase
@@ -80,6 +131,8 @@ static int compareScreen(XCUIScreenshot *shot, NSDictionary *trace, int scene) {
         NSString *name = names[step];
         NSDictionary *trace = nil;
         XCUIScreenshot *shot = nil;
+        NSData *png = nil;
+        T3Capture capture = {0};
         double deadline = tick() + (step == 0 ? 12.0 : 8.0);
         int stable = 0, mask = -99;
         while (tick() < deadline && stable < 2) {
@@ -92,7 +145,8 @@ static int compareScreen(XCUIScreenshot *shot, NSDictionary *trace, int scene) {
                     [trace[@"downs"] intValue] == step && [trace[@"ups"] intValue] == step &&
                     [trace[@"top"] doubleValue] > 0 && [trace[@"bottom"] doubleValue] > 0) {
                     shot = XCUIScreen.mainScreen.screenshot;
-                    mask = compareScreen(shot, trace, scene);
+                    png = shot.PNGRepresentation;
+                    mask = compareScreen(png, trace, scene, &capture);
                     stable = mask == 0 ? stable+1 : 0;
                 } else {
                     stable = 0;
@@ -101,14 +155,20 @@ static int compareScreen(XCUIScreenshot *shot, NSDictionary *trace, int scene) {
             }
         }
         if (stable != 2) {
-            if (app.state == XCUIApplicationStateRunningForeground && app.alerts.count == 0) {
-                [self keep:XCUIScreen.mainScreen.screenshot.PNGRepresentation
+            if (png.length && app.state == XCUIApplicationStateRunningForeground && app.alerts.count == 0) {
+                [self keep:png
                       type:@"public.png" name:[@"failed-" stringByAppendingString:name]];
             }
-            XCTFail(@"%@ missing stable OS frame; mask=%d, trace=%@",name,mask,trace);
+            UIImage *preview = shot.image;  // Diagnostic only; never used to accept a frame.
+            XCTFail(@"%@ missing stable OS frame; mask=%d PNG=%ux%u decoded=%zux%zu EXIF=%ld "
+                    @"preview=%.1fx%.1fpt@%.1f orientation=%ld scene=%d frame=%ld touches=%d/%d",
+                    name,mask,(unsigned)capture.headerW,(unsigned)capture.headerH,
+                    capture.decodedW,capture.decodedH,(long)capture.orientation,
+                    preview.size.width,preview.size.height,preview.scale,(long)preview.imageOrientation,
+                    [trace[@"scene"] intValue],(long)[trace[@"frame"] integerValue],
+                    [trace[@"downs"] intValue],[trace[@"ups"] intValue]);
             return;
         }
-        NSData *png = shot.PNGRepresentation;
         [self keep:png type:@"public.png" name:name];
         XCTAssertGreaterThan(png.length, 0U);
         if (step == 0) first = trace;
@@ -142,11 +202,16 @@ static int compareScreen(XCUIScreenshot *shot, NSDictionary *trace, int scene) {
         NSDictionary *event = @{
             @"kind":@"t3-navigation-v1", @"stage":name, @"draw":trace,
             @"tapTime":@(sent), @"observedTime":@(tick()), @"tapX":@(target.x), @"tapY":@(target.y),
+            @"png":@{@"headerW":@(capture.headerW), @"headerH":@(capture.headerH),
+                     @"decodedW":@(capture.decodedW), @"decodedH":@(capture.decodedH),
+                     @"exifOrientation":@(capture.orientation)},
             @"screenSHA256":digest(png), @"matches":@(stable), @"mask":@(mask)
         };
         [self keep:[NSJSONSerialization dataWithJSONObject:event options:0 error:NULL]
               type:@"public.json" name:[name stringByAppendingString:@"-trace"]];
-        NSLog(@"T3Navigation %@ pid=%@ draw=%@ scene=%@ (%@,%@) mask=%d",name,
+        NSLog(@"T3Navigation %@ PNG=%ux%u decoded=%zux%zu EXIF=%ld pid=%@ draw=%@ scene=%@ (%@,%@) mask=%d",
+              name,(unsigned)capture.headerW,(unsigned)capture.headerH,
+              capture.decodedW,capture.decodedH,(long)capture.orientation,
               trace[@"pid"],trace[@"frame"],trace[@"scene"],trace[@"upX"],trace[@"upY"],mask);
 
         if (step == 2) break;

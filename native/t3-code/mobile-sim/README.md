@@ -117,7 +117,10 @@ iPhone 16을 기본 배율·세로 화면으로 부팅한다. 이름은 `T3RustF
 - 393×852pt, 3배율, 같은 프로세스·창에서 첫 홈 → 대화 → 복귀 홈이 그려져야 한다.
   누를 때는 이전 화면이어야 하고, 손을 뗀 뒤에만 다음 화면을 인정한다.
 - 각 단계에서 OS 화면의 1179×2556 이미지 두 장이 연속으로 기준을 충족해야 한다.
-  안전 영역 기준의 글자·아이콘 분포, 화살표 방향과 잔상을 검사한다.
+  [UIImage의 CGImage](https://developer.apple.com/documentation/uikit/uiimage/cgimage)는 없을 수도 있다.
+  따라서 첨부하는 PNG 자체를 [ImageIO](https://developer.apple.com/documentation/imageio/cgimagesource)로
+  읽어 머리말과 실제 디코딩 치수를 대조한다. EXIF 방향은 미지정(기록상 0) 또는 정방향(1)만
+  허용하고 회전·리사이즈 없이 안전 영역 기준의 글자·아이콘 분포, 화살표 방향과 잔상을 검사한다.
   `ScreenMask.h`는 고정 예시용 텍스트 배치 검사다. OCR이나 원본 앱과의 픽셀 비교는 아니다.
 - [테스트 첨부물](https://developer.apple.com/documentation/xctest/adding-attachments-to-tests-activities-and-issues)의
   PNG 바이트와 관측 기록을 SHA-256으로 짝지어 판정한다. 하나의 테스트가 통과하고
