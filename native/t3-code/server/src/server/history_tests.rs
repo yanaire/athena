@@ -118,7 +118,7 @@ async fn ordinary_history_stops_at_the_nearest_human_turn_without_hiding_older_r
             .as_object_mut()
             .unwrap()
             .remove("hasEarlierUserMessage");
-        assert_eq!(old, (size == 100).then(|| json!(true)));
+        assert_eq!(old, (size == 100).then_some(json!(true)));
         hints.push(
             page.as_object_mut()
                 .unwrap()

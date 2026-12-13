@@ -249,6 +249,7 @@ mod tests {
         if executable().is_none() {
             return Ok(());
         }
+        let _fixture = crate::preview::cdp::BROWSER_FIXTURE.lock().await;
         let source = r##"<style>h2{font-size:18px}#card{height:154px}</style><h2>테스트</h2><div id="card">Before</div><script>document.querySelector("#card").textContent="ready";console.log("inline-ok");</script>"##;
         let result = preview(source, &json!({"appearance":"light"}), 410).await?;
         assert_eq!(result["width"], 410);
@@ -271,6 +272,7 @@ mod tests {
         if executable().is_none() {
             return Ok(());
         }
+        let _fixture = crate::preview::cdp::BROWSER_FIXTURE.lock().await;
         let source = "<style>article{height:220px}@media (max-width:450px){article{height:420px}}</style><article></article>";
         let theme = json!({"appearance":"light"});
         let values = heights(source, &theme).await?;

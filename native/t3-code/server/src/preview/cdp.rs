@@ -447,6 +447,11 @@ async fn transport(
     Ok(guard)
 }
 
+// These fixtures bypass the host's render pool and each start a fresh
+// Chromium instance. Keep their cold starts and teardown from overlapping.
+#[cfg(test)]
+pub(super) static BROWSER_FIXTURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,6 +460,7 @@ mod tests {
         if executable().is_none() {
             return;
         }
+        let _fixture = BROWSER_FIXTURE.lock().await;
         let browser = Browser::launch(None, true).await.unwrap();
         let page = browser.page().await.unwrap();
         page.size(517, 433, 1.).await.unwrap();
