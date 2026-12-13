@@ -21,6 +21,23 @@ struct Block {
 }
 
 impl Block {
+    fn prose(&mut self, text: &str, style: Option<&TextFormat>) {
+        if let Some(style) = style
+            && self.heading == 0.
+            && self.quote == 0
+            && self.list.is_empty()
+            && !self.in_table
+            && self.url.is_none()
+            && !self.strong
+            && !self.italics
+            && !self.strike
+        {
+            self.job.append(text, 0., style.clone());
+        } else {
+            self.span(text, false);
+        }
+    }
+
     fn span(&mut self, text: &str, mono: bool) {
         let size = if self.heading > 0. {
             self.heading
@@ -194,6 +211,35 @@ pub fn code(ui: &mut Ui, lang: &str, source: &str) {
 }
 
 pub fn render(ui: &mut Ui, text: &str) -> Option<String> {
+    render_with_prose(ui, text, None)
+}
+
+// Match the reply body without restyling tool results or other Markdown panels.
+pub(crate) fn render_reply(ui: &mut Ui, text: &str) -> Option<String> {
+    let style = ui.style();
+    let mut font = egui::FontSelection::Default.resolve(style);
+    if style.override_font_id.is_none()
+        && style.override_text_style.is_none()
+        && font.family == egui::FontFamily::Proportional
+    {
+        let face = heading::font(ui.painter(), font.size, false);
+        if matches!(face.family, egui::FontFamily::Name(_))
+            && (!text.contains(|ch: char| ('가'..='힣').contains(&ch))
+                || ui.fonts_mut(|f| f.has_glyph(&face, '가')))
+        {
+            font = face;
+        }
+    }
+    let prose = TextFormat {
+        color: ink().gamma_multiply(0.9),
+        line_height: Some(font.size * 1.625),
+        font_id: font,
+        ..Default::default()
+    };
+    render_with_prose(ui, text, Some(&prose))
+}
+
+fn render_with_prose(ui: &mut Ui, text: &str, prose: Option<&TextFormat>) -> Option<String> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH
@@ -295,13 +341,13 @@ pub fn render(ui: &mut Ui, text: &str) -> Option<String> {
                 _ => {}
             },
             Event::Text(s) if lang.is_some() => source.push_str(&s),
-            Event::Text(s)
-            | Event::Html(s)
-            | Event::InlineHtml(s)
-            | Event::FootnoteReference(s) => b.span(&s, false),
+            Event::Text(s) => b.prose(&s, prose),
+            Event::Html(s) | Event::InlineHtml(s) | Event::FootnoteReference(s) => {
+                b.span(&s, false)
+            }
             Event::Code(s) | Event::InlineMath(s) | Event::DisplayMath(s) => b.span(&s, true),
-            Event::SoftBreak => b.span(" ", false),
-            Event::HardBreak => b.span("\n", false),
+            Event::SoftBreak => b.prose(" ", prose),
+            Event::HardBreak => b.prose("\n", prose),
             Event::Rule => {
                 b.flush(ui);
                 ui.separator();
@@ -312,3 +358,6 @@ pub fn render(ui: &mut Ui, text: &str) -> Option<String> {
     b.flush(ui);
     b.selected
 }
+
+#[cfg(test)]
+mod tests;

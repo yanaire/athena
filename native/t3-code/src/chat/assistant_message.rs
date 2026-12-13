@@ -58,7 +58,11 @@ pub(super) fn show(
             ui.set_width(ui.available_width());
             let message = body(item, items);
             if !message.is_empty() {
-                actions.file = crate::markdown::render(ui, message);
+                actions.file = if original.trim().is_empty() {
+                    crate::markdown::render(ui, message)
+                } else {
+                    crate::markdown::render_reply(ui, message)
+                };
             }
             let visible = !finished
                 || interrupted
