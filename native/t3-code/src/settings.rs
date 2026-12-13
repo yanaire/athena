@@ -46,6 +46,7 @@ pub(crate) fn managed_checkbox(
 mod access;
 mod accounts;
 pub(crate) mod agents;
+mod chat_width;
 mod connect;
 mod flows;
 pub(crate) mod forms;
@@ -69,6 +70,8 @@ pub struct Preferences {
     pub editor: String,
     pub voice: crate::voice::Preferences,
     pub compact: bool,
+    #[serde(rename = "chatWidth")]
+    pub(crate) chat_width: chat_width::ChatWidth,
     #[serde(rename = "sendShortcut")]
     pub send_shortcut: SendShortcut,
     pub auto_title: bool,
@@ -88,6 +91,7 @@ impl Default for Preferences {
             scale: 1.,
             editor: "file-manager".into(),
             compact: false,
+            chat_width: Default::default(),
             send_shortcut: SendShortcut::default(),
             auto_title: false,
             show_tools: true,
@@ -824,6 +828,7 @@ impl App {
                 .step_by(1.)
                 .text("터미널 글꼴"),
         );
+        p.chat_width.controls(ui);
         ui.checkbox(&mut p.grouped, "프로젝트별로 대화 묶기");
         ui.checkbox(&mut p.compact, "간결한 사이드바");
         if ui.button("모양 초기화").clicked() {
@@ -832,6 +837,7 @@ impl App {
             p.theme = initial.theme;
             p.scale = initial.scale;
             p.terminal_font = initial.terminal_font;
+            p.chat_width = initial.chat_width;
         }
     }
 

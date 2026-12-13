@@ -1,6 +1,6 @@
 //! Desktop palette only. Rank already eligible rows; don't expand aliases,
 //! fetch providers, or change the stored selection as a side effect of search.
-use super::{HashSet, Item, Value, rows, s};
+use super::{Item, Value};
 
 fn normalized(value: &str) -> String {
     // No NFC table on this path. Canonically decomposed inputs can still differ.
@@ -93,10 +93,7 @@ pub(super) fn ranked<'a>(items: Vec<Item<'a>>, config: &Value, query: &str) -> V
     if tokens.len() > MAX_TERMS {
         return vec![];
     }
-    let favorites: HashSet<_> = rows(&config["settings"], "favorites")
-        .iter()
-        .map(|row| (s(row, "provider"), s(row, "model")))
-        .collect();
+    let favorites = super::filters::favorites(config);
     let mut found: Vec<_> = items
         .into_iter()
         .filter_map(|item| {

@@ -54,9 +54,10 @@ impl App {
             });
             return;
         }
-        let outer = ui.available_width();
-        let gutter = ((outer - 760.) / 2.).max(if outer < 435. { 12. } else { 22. });
-        let rect = ui.max_rect().shrink2(vec2(gutter, 0.));
+        let rect = self.settings.prefs.chat_width.lane(
+            ui.available_rect_before_wrap(),
+            ui.ctx().content_rect().width(),
+        );
         let pending = rows(&self.detail, "runtimeRequests")
             .iter()
             .find(|r| r["status"] == "pending")

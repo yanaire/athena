@@ -8,7 +8,9 @@ use crate::{
 use egui::Id;
 use std::collections::HashSet;
 
+mod filters;
 mod search;
+use filters::Scope;
 
 #[derive(PartialEq)]
 struct Visit {
@@ -222,6 +224,11 @@ fn plain_enter(input: &egui::InputState) -> bool {
 
 #[derive(Default)]
 struct Search {
+    scope: Scope,
+    anchor: Option<egui::Rect>,
+    current: Option<Id>,
+    #[cfg(test)]
+    tabs: Vec<(String, egui::Pos2)>,
     query: String,
     highlighted: Option<KeyPair>,
     focused: bool,
@@ -282,78 +289,43 @@ impl Picker {
         Some((key.instance, key.slug))
     }
 
-    fn combo(&mut self, ui: &mut Ui, config: &Value, active: (&str, &str)) -> Option<Ticket> {
-        let mut selected = None;
-        let providers = rows(config, "providers");
-        let provider = providers.iter().find(|p| p["instanceId"] == active.0);
-        let name = provider
-            .and_then(|p| rows(p, "models").iter().find(|m| m["slug"] == active.1))
-            .map(|m| s(m, "name"))
-            .unwrap_or(active.1);
-        let current = if valid_instance_id(active.0)
-            && provider.is_some_and(|p| {
-                providers
-                    .iter()
-                    .any(|q| q["displayName"] == p["displayName"] && q["instanceId"] != active.0)
-            }) {
-            format!("[{}] {name}", active.0)
-        } else {
-            name.to_owned()
-        };
-        let _combo = egui::ComboBox::from_id_salt(("model", self.epoch))
-            .selected_text(current)
-            .truncate()
-            .width(ui.available_width().clamp(72., 144.))
-            .show_ui(ui, |ui| {
-                let Some(visit) = self.visit.as_ref() else {
-                    caption(ui, "모델 목록을 확인하고 있습니다.");
-                    return;
-                };
-                let entries = items(config, &visit.project);
-                let mut previous = None;
-                for item in &entries {
-                    if previous != Some(&item.key.instance) {
-                        caption(ui, &item.provider);
-                        previous = Some(&item.key.instance);
-                    }
-                    let response = ui
-                        .push_id((self.epoch, &item.key), |ui| {
-                            ui.selectable_label(
-                                item.key.instance == active.0 && item.key.slug == active.1,
-                                &item.name,
-                            )
-                        })
-                        .inner;
-                    #[cfg(test)]
-                    self.points.push((
-                        item.key.instance.clone(),
-                        item.provider.clone(),
-                        response.interact_rect.center(),
-                    ));
-                    if response.clicked() {
-                        selected = Some(Ticket(self.epoch, item.key.clone()));
-                    }
-                }
-                if entries.is_empty() {
-                    caption(ui, "선택할 수 있는 모델이 없습니다.");
-                }
-            });
-        #[cfg(test)]
-        {
-            self.control = _combo.response.interact_rect.center();
-        }
-        selected
-    }
-
-    fn window(&mut self, ctx: &Context, config: &Value, composing: bool) -> Option<Ticket> {
+    fn window(
+        &mut self,
+        ctx: &Context,
+        config: &Value,
+        composing: bool,
+        active: (&str, &str),
+    ) -> Option<Ticket> {
         let search = self.search.as_mut()?;
         let visit = self.visit.as_ref()?;
+        let entries = items(config, &visit.project);
+        let current = entries
+            .iter()
+            .find(|v| v.key.instance == active.0 && v.key.slug == active.1);
+        let bound = Id::new((active, current.map(|v| v.key.profile)));
+        let favorites = filters::favorites(config);
+        if search.current.replace(bound).is_some_and(|id| id != bound)
+            || (matches!(search.scope, Scope::Instance(_, _))
+                && !entries
+                    .iter()
+                    .any(|row| search.scope.includes(row, &favorites)))
+        {
+            self.close();
+            return None;
+        }
         let mut selected = None;
         let mut invalid = false;
-        let modal = egui::Modal::new(Id::new(("model-palette", self.epoch))).show(ctx, |ui| {
-            ui.set_width(515_f32.min(ctx.content_rect().width() - 100.));
+        let opening = !search.focused;
+        let popup = Id::new(("model-palette", self.epoch, search.anchor.is_some()));
+        let modal = filters::popup(popup, ctx, search.anchor).show(ctx, |ui| {
+            let room = ctx.content_rect().size() - egui::vec2(32., 32.);
+            ui.set_width(room.x.clamp(1., 515.));
+            ui.set_height(room.y.clamp(1., 370.));
+            let mut pane = search.list_area(ui, &entries, composing);
+            let ui = &mut pane;
             let field = ui.add(
                 egui::TextEdit::singleline(&mut search.query)
+                    .id(popup.with("query"))
                     // Enter may need to reveal the result first. Keep focus
                     // in this field instead of taking it back after a blur.
                     .return_key(None)
@@ -364,7 +336,14 @@ impl Picker {
                 field.request_focus();
                 search.focused = true;
             }
-            let entries = search::ranked(items(config, &visit.project), config, &search.query);
+            let entries = if search.query.trim().is_empty() {
+                entries
+                    .into_iter()
+                    .filter(|v| search.scope.includes(v, &favorites))
+                    .collect()
+            } else {
+                search::ranked(entries, config, &search.query)
+            };
             if field.changed() {
                 search.highlighted = None;
             }
@@ -381,10 +360,16 @@ impl Picker {
                 caption(ui, "일치하는 항목이 없습니다.");
                 return;
             }
-            if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown)) {
+            if !composing
+                && field.has_focus()
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown))
+            {
                 cursor = (cursor + 1) % entries.len();
             }
-            if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp)) {
+            if !composing
+                && field.has_focus()
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp))
+            {
                 cursor = (cursor + entries.len() - 1) % entries.len();
             }
             // Don't treat a simultaneous query change, focus transfer or
@@ -398,12 +383,22 @@ impl Picker {
             search.highlighted = Some(entries[cursor].key.clone());
             search.reveal |= moved;
             egui::ScrollArea::vertical()
-                .max_height(370.)
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
                     for (i, item) in entries.iter().enumerate() {
                         let response = ui
                             .push_id((self.epoch, &item.key), |ui| {
-                                row(ui, Icon::Chat, &item.title(), cursor == i)
+                                let icon =
+                                    if item.key.instance == active.0 && item.key.slug == active.1 {
+                                        Icon::Check
+                                    } else {
+                                        Icon::Chat
+                                    };
+                                row(ui, icon, &item.title(), cursor == i).on_hover_text(format!(
+                                    "{} · {}",
+                                    item.title(),
+                                    item.key.slug
+                                ))
                             })
                             .inner;
                         #[cfg(test)]
@@ -439,13 +434,13 @@ impl Picker {
                                 search.reveal &= composing;
                             }
                         }
-                        if accept {
+                        if accept && !opening && !composing && !field.changed() {
                             selected = Some(Ticket(self.epoch, item.key.clone()));
                         }
                     }
                 });
         });
-        if invalid || modal.should_close() || selected.is_some() {
+        if invalid || (!opening && modal.should_close()) || selected.is_some() {
             self.close();
         }
         selected
@@ -485,22 +480,19 @@ impl App {
 
     pub(crate) fn models(&mut self, ui: &mut Ui) {
         self.observe_model_picker();
-        if let Some(ticket) =
-            self.commands
-                .picker
-                .combo(ui, &self.config, (&self.provider, &self.model))
-        {
-            self.choose_model(ticket);
-        }
+        self.commands
+            .picker
+            .trigger(ui, &self.config, (&self.provider, &self.model));
     }
 
     pub(super) fn model_window(&mut self, ctx: &Context) {
         self.observe_model_picker();
-        if let Some(ticket) =
-            self.commands
-                .picker
-                .window(ctx, &self.config, self.commands.ime_owner.is_some())
-        {
+        if let Some(ticket) = self.commands.picker.window(
+            ctx,
+            &self.config,
+            self.commands.ime_owner.is_some(),
+            (&self.provider, &self.model),
+        ) {
             self.choose_model(ticket);
         }
     }

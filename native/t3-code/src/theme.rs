@@ -376,12 +376,19 @@ fn control(
 ) -> Response {
     decorated(ui, ic, label, size, selected, primary, None)
 }
-pub fn thread_row(
+pub(crate) struct ThreadDecoration<'a> {
+    pub id: egui::Id,
+    pub dot: Option<Color32>,
+    pub workers: u64,
+    pub description: &'a str,
+}
+
+pub(crate) fn thread_row(
     ui: &mut Ui,
     ic: Icon,
     label: &str,
     selected: bool,
-    dot: Option<Color32>,
+    thread: Option<ThreadDecoration<'_>>,
 ) -> Response {
     decorated(
         ui,
@@ -390,9 +397,48 @@ pub fn thread_row(
         vec2(ui.available_width(), 34.),
         selected,
         false,
-        dot,
+        thread,
     )
 }
+
+// Paint instead of adding another widget: clicks, keyboard focus, and
+// secondary clicks over the badge all belong to the enclosing thread.
+fn worker_badge(p: &egui::Painter, area: Rect, count: u64) -> f32 {
+    let color = text_color();
+    let layout = |size| p.layout_no_wrap(count.to_string(), FontId::proportional(size), color);
+    let mut number = layout(12.);
+    // Keep the full count, even for an unusually long number at minimum width.
+    let limit = (area.width() - 40.).max(12.);
+    if number.size().x > limit {
+        number = layout(12. * limit / number.size().x);
+    }
+    let x = area.right() - number.size().x;
+    p.galley(
+        pos2(x, area.center().y - number.size().y / 2.),
+        number,
+        color,
+    );
+
+    // 14 pt Bot icon, matching the web row, with 4 pt before the count.
+    let center = pos2(x - 11., area.center().y);
+    let pen = Stroke::new(1.2_f32, muted());
+    let pt = |x: f32, y: f32| center + vec2(x, y);
+    p.rect_stroke(
+        Rect::from_center_size(pt(0., 1.), vec2(9.4, 7.6)),
+        1.8,
+        pen,
+        egui::StrokeKind::Middle,
+    );
+    p.add(egui::Shape::line(
+        vec![pt(-1.8, -5.4), pt(0., -5.4), pt(0., -2.8)],
+        pen,
+    ));
+    for dx in [-6., -1.8, 1.8, 6.] {
+        p.line_segment([pt(dx, 0.), pt(dx, 1.8)], pen);
+    }
+    center.x - 13.
+}
+
 fn decorated(
     ui: &mut Ui,
     ic: Icon,
@@ -400,9 +446,14 @@ fn decorated(
     size: Vec2,
     selected: bool,
     primary: bool,
-    dot: Option<Color32>,
+    thread: Option<ThreadDecoration<'_>>,
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, response) = if let Some(row) = &thread {
+        let (_, rect) = ui.allocate_space(size);
+        (rect, ui.interact(rect, row.id, Sense::click()))
+    } else {
+        ui.allocate_exact_size(size, Sense::click())
+    };
     let hover = response.hovered();
     let color = if primary {
         primary_label()
@@ -428,14 +479,31 @@ fn decorated(
     };
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     p.rect_filled(rect, 7, fill);
-    let center = if label.is_empty() {
+    if thread.is_some() && response.has_focus() {
+        p.rect_stroke(
+            rect,
+            7,
+            Stroke::new(1_f32, accent()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let center = if label.is_empty() && thread.is_none() {
         rect.center()
     } else {
         pos2(rect.left() + 17., rect.center().y)
     };
     icon(ui, center, ic, color);
-    if let Some(dot) = dot {
-        p.circle_filled(rect.right_center() - vec2(11., 0.), 3.5, dot);
+    let mut area = rect;
+    area.min.x += 33.;
+    area.max.x -= 6.;
+    if let Some(row) = &thread {
+        if let Some(dot) = row.dot {
+            p.circle_filled(rect.right_center() - vec2(11., 0.), 3.5, dot);
+            area.max.x -= 16.;
+        }
+        if row.workers > 0 {
+            area.max.x = worker_badge(&p, area, row.workers);
+        }
     }
     if !label.is_empty() {
         let mut job = egui::text::LayoutJob::simple_singleline(
@@ -443,18 +511,27 @@ fn decorated(
             FontId::proportional(13.5),
             color,
         );
-        job.wrap.max_width = (rect.width() - if dot.is_some() { 55. } else { 39. }).max(5.);
+        job.wrap.max_width = area.width().max(5.);
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let galley = p.layout_job(job);
         p.galley(
-            pos2(rect.left() + 33., rect.center().y - galley.size().y / 2.),
+            pos2(area.left(), area.center().y - galley.size().y / 2.),
             galley,
             color,
         );
     }
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+        if let Some(row) = &thread {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                selected,
+                row.description,
+            )
+        } else {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+        }
     });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

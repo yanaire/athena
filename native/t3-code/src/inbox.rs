@@ -52,6 +52,18 @@ pub struct Inbox {
 fn guest(t: &Value) -> bool {
     t["pendingGuestMessageCount"].as_u64().unwrap_or(0) > 0
 }
+// v0.1.15 client-runtime/state/models.ts: a finished worker can still be
+// waiting to deliver its result. Only older snapshots need the task list.
+fn running_subagents(t: &Value) -> u64 {
+    match &t["runningSubagentCount"] {
+        Value::Null => rows(t, "pendingBackgroundTasks")
+            .iter()
+            .filter(|task| task["kind"] == "subagent")
+            .count() as u64,
+        count => count.as_u64().unwrap_or_default(),
+    }
+}
+
 fn listed(t: &Value) -> bool {
     let lineage = &t["lineage"];
     lineage["sideChat"] != true
@@ -250,7 +262,7 @@ impl Inbox {
             self.filter.clear();
         }
     }
-    fn badge(&self, t: &Value, active: bool) -> (Icon, Option<Color32>, String) {
+    fn row(&self, ui: &mut Ui, t: &Value, active: bool) -> egui::Response {
         let mut ic = if !t["pinnedAt"].is_null() {
             Icon::Pin
         } else if awareness::settled(t) {
@@ -287,12 +299,38 @@ impl Inbox {
             .map(|v| format!("#{v}"))
             .collect::<Vec<_>>()
             .join("  ");
-        let tip = [s(t, "title"), caption, &tags]
+        let workers = running_subagents(t);
+        let status = if workers > 0 {
+            format!("서브에이전트 {workers}개 실행 중")
+        } else {
+            String::new()
+        };
+        let tip = [title_of(t), caption, &status, &tags]
             .into_iter()
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        (ic, dot, tip)
+        // Keep focus and the context menu on the same conversation, even
+        // when another thread's approval changes the sidebar order.
+        let id = ui.make_persistent_id((
+            "inbox-thread",
+            s(t, "environmentId"),
+            s(t, "projectId"),
+            s(t, "id"),
+        ));
+        thread_row(
+            ui,
+            ic,
+            title_of(t),
+            active,
+            Some(ThreadDecoration {
+                id,
+                dot,
+                workers,
+                description: &tip,
+            }),
+        )
+        .on_hover_text(tip)
     }
 }
 
@@ -366,11 +404,9 @@ impl App {
 
     pub(crate) fn inbox_row(&mut self, ui: &mut Ui, t: &Value) {
         let tid = s(t, "id");
-        let active = tid == self.thread;
-        let (ic, dot, tooltip) = self.inbox.badge(t, active);
-        let r = thread_row(ui, ic, title_of(t), active, dot);
+        let r = self.inbox.row(ui, t, tid == self.thread);
         r.context_menu(|ui| self.inbox_menu(ui, t, true));
-        if r.on_hover_text(tooltip).clicked() {
+        if r.clicked() {
             self.switch(s(t, "projectId").into(), tid.into());
         }
     }
@@ -587,3 +623,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

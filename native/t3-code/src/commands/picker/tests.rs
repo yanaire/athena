@@ -55,6 +55,11 @@ impl Driver {
         } else {
             let p = d.commands.picker.control;
             d.click(p);
+            d.render();
+            assert_eq!(d.matches(), ["codex"]);
+            assert!(d.sent.is_empty());
+            let all = d.tab_pos("전체");
+            d.click(all);
         }
         d.render();
         assert!(d.sent.is_empty());
@@ -91,18 +96,17 @@ impl Driver {
                 self.commands.picker.observe(self.visit());
                 let picker = &mut self.commands.picker;
                 picker.points.clear();
-                let combo = egui::CentralPanel::default()
-                    .show(ctx, |ui| picker.combo(ui, &self.config, ("codex", "first")))
-                    .inner;
-                let window = picker.window(ctx, &self.config, self.commands.ime_owner.is_some());
-                for request in [combo, window].into_iter().flatten() {
-                    if let Some(pair) =
+                let active = ("codex", "first");
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| picker.trigger(ui, &self.config, active));
+                if let Some(request) =
+                    picker.window(ctx, &self.config, self.commands.ime_owner.is_some(), active)
+                    && let Some(pair) =
                         self.commands
                             .picker
                             .checked(self.visit(), &self.config, request)
-                    {
-                        self.sent.push(pair);
-                    }
+                {
+                    self.sent.push(pair);
                 }
             },
         );
@@ -141,6 +145,18 @@ impl Driver {
     fn click(&mut self, p: Pos2) {
         self.mouse(p, true);
         self.mouse(p, false);
+    }
+    fn tab_pos(&self, label: &str) -> Pos2 {
+        self.commands
+            .picker
+            .search
+            .as_ref()
+            .unwrap()
+            .tabs
+            .iter()
+            .find(|t| t.0 == label)
+            .unwrap()
+            .1
     }
     fn expected(&self) -> Pos2 {
         self.commands
@@ -693,4 +709,161 @@ fn manual_wheel_scroll_does_not_snap_back_until_an_explicit_key() {
     d.settle();
     assert!(d.painted.iter().any(|v| v == "Research"));
     assert!(d.sent.is_empty());
+}
+impl Driver {
+    fn trigger(&mut self) {
+        self.press(Key::Escape);
+        self.render();
+        assert!(!self.commands.picker.open());
+        self.click(self.commands.picker.control);
+        self.render();
+        assert!(self.commands.picker.open());
+        assert!(self.sent.is_empty());
+    }
+    fn browse(&mut self, label: &str) {
+        self.click(self.tab_pos(label));
+        self.render();
+        assert!(self.sent.is_empty());
+    }
+}
+
+#[test]
+fn pointer_opens_active_then_account_filter_searches_everywhere_and_restores() {
+    let mut d = Driver::new(false);
+    let before = d.config.clone();
+    d.trigger();
+    assert_eq!(d.matches(), ["codex"]);
+    d.browse("[expected] Same provider");
+    assert_eq!(d.matches(), ["expected"]);
+    d.query("other");
+    assert_eq!(d.matches(), ["other"]);
+    assert!(d.commands.picker.search.as_ref().unwrap().tabs.is_empty());
+    for _ in 0..5 {
+        d.press(Key::Backspace);
+    }
+    d.render();
+    assert_eq!(d.matches(), ["expected"]);
+    d.press(Key::Enter);
+    assert_eq!(d.sent, [("expected".into(), "shared".into())]);
+    assert_eq!(d.config, before);
+}
+
+#[test]
+fn only_exact_visible_favorites_override_the_initial_pointer_filter() {
+    let mut d = Driver::new(true);
+    d.config["settings"]["providerModelPreferences"] =
+        json!({"expected":{"hiddenModels":["shared"]}});
+    d.config["settings"]["favorites"] = json!([
+        {"provider":"expected","model":"shared"},
+        {"provider":"other","model":"unknown"}
+    ]);
+    d.trigger();
+    assert_eq!(d.matches(), ["codex"]);
+    d.browse("즐겨찾기");
+    assert!(d.matches().is_empty());
+    d.press(Key::Enter);
+    assert!(d.sent.is_empty());
+    d.config["settings"]["favorites"] = json!([{"provider":"other","model":"shared"}]);
+    let before = d.config.clone();
+    d.trigger();
+    assert_eq!(d.matches(), ["other"]);
+    d.query("first");
+    assert_eq!(d.matches(), ["codex"]);
+    d.press(Key::Escape);
+    assert!(!d.commands.picker.open());
+    assert!(d.sent.is_empty());
+    assert_eq!(d.config, before);
+}
+
+#[test]
+fn provider_change_and_ime_keys_are_not_model_actions() {
+    for palette in [false, true] {
+        let mut d = Driver::new(palette);
+        d.browse("[other] Same provider");
+        assert_eq!(d.matches(), ["other"]);
+        d.frame(vec![
+            Event::Ime(ImeEvent::Preedit("ㅎ".into())),
+            key(Key::Enter),
+        ]);
+        d.frame(vec![
+            key(Key::Escape),
+            Event::Ime(ImeEvent::Commit("한".into())),
+        ]);
+        d.render();
+        assert!(d.sent.is_empty());
+        assert!(d.commands.picker.open());
+        d.press(Key::Escape);
+        assert!(!d.commands.picker.open());
+        assert!(d.sent.is_empty());
+    }
+}
+
+#[test]
+fn selected_account_must_remain_available_even_while_query_is_global() {
+    for change in ["auth", "provider", "active", "policy"] {
+        let mut d = Driver::new(false);
+        d.browse("[expected] Same provider");
+        d.query("other");
+        assert_eq!(d.matches(), ["other"]);
+        match change {
+            "auth" => {
+                d.config["providers"][1]["auth"] = json!({"status":"authenticated","source":"new"})
+            }
+            "provider" => {
+                d.config["settings"]["providerInstances"]["expected"]["enabled"] = json!(false)
+            }
+            "active" => d.config["providers"][0]["auth"] = json!({"status":"unauthenticated"}),
+            _ => {
+                d.config["managedPolicy"] = json!({"organization":"Lab","lockedSettings":[],"limits":{"providers":{"allowedDrivers":["pi"]}}})
+            }
+        }
+        d.press(Key::Enter);
+        assert!(!d.commands.picker.open(), "{change}");
+        assert!(d.sent.is_empty(), "{change}");
+    }
+}
+
+#[test]
+fn a_removed_or_reordered_provider_tab_cannot_switch_to_a_neighbor_on_release() {
+    for hide in [true, false] {
+        let mut d = Driver::new(false);
+        let p = d.tab_pos("[expected] Same provider");
+        d.mouse(p, true);
+        if hide {
+            d.config["providers"][1]["enabled"] = json!(false);
+        } else {
+            d.reverse();
+        }
+        d.frame(vec![]);
+        d.mouse(p, false);
+        d.render();
+        assert!(d.sent.is_empty());
+        assert!(matches!(
+            d.commands.picker.search.as_ref().unwrap().scope,
+            Scope::All
+        ));
+    }
+}
+#[test]
+fn pointer_highlights_current_slug_even_if_not_first_and_uses_only_display_labels() {
+    let mut d = Driver::new(true);
+    d.config["providers"][0]["models"] = json!([
+        {"slug":"another","name":"Another"},
+        {"slug":"first","name":"Current"}
+    ]);
+    d.config["providers"][0]["auth"] = json!({"status":"authenticated","source":"not-for-display"});
+    d.config["settings"]["providers"]["codex"] = json!({"localFolder":"private-directory"});
+    let before = d.config.clone();
+    d.trigger();
+    assert_eq!(d.highlight(), ("first", true));
+    assert_eq!(
+        filters::title(&d.config, ("codex", "first")),
+        "[codex] Same provider · Current"
+    );
+    assert_eq!(d.matches(), ["codex", "codex"]);
+    d.query("not-for-display");
+    assert!(d.matches().is_empty());
+    d.press(Key::Escape);
+    assert!(d.sent.is_empty());
+    assert_eq!(d.config, before);
 }
