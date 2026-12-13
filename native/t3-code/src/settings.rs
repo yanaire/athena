@@ -51,6 +51,7 @@ mod chat_width;
 mod connect;
 mod flows;
 pub(crate) mod forms;
+mod general_rows;
 mod generation;
 mod metrics;
 mod nav;
@@ -381,226 +382,260 @@ impl App {
     }
 
     fn general(&mut self, ui: &mut Ui) {
-        crate::locale::control(ui, &mut self.settings.prefs.locale);
-        ui.separator();
-        heading(ui, crate::locale::tr("Chat", "대화"));
-        let mut suggest = self.config["settings"]["promptSuggestionsEnabled"] == true;
-        if managed_checkbox(
-            ui,
-            &self.config,
-            "promptSuggestionsEnabled",
-            &mut suggest,
-            crate::locale::tr(
-                "Suggest a follow-up after each response (may use more model credits)",
-                "답변 뒤에 다음 메시지 추천 (모델 사용량이 추가될 수 있음)",
-            ),
-        ) {
-            self.load(
-                Job::Settings,
-                "server.updateSettings",
-                json!({"patch":{"promptSuggestionsEnabled":suggest}}),
-            );
-        }
-        let p = &mut self.settings.prefs;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(crate::locale::tr("Send shortcut", "전송 단축키"));
-            ui.selectable_value(&mut p.send_shortcut, SendShortcut::Enter, "Enter");
-            ui.selectable_value(
-                &mut p.send_shortcut,
-                SendShortcut::Multiline,
-                crate::locale::message!(
-                    "{MOD_ENTER} for multiline messages",
-                    "여러 줄일 때만 {MOD_ENTER}"
+        use crate::locale::tr;
+        use general_rows::{choices, pressed, section};
+        ui.add_space(8.);
+        section(ui, tr("Notifications", "알림"), |rows| {
+            rows.toggle(
+                "notifications",
+                tr("Thread notifications", "대화 알림"),
+                tr(
+                    "Notify me when a response finishes or approval is needed while the window is in the background.",
+                    "창이 뒤에 있을 때 응답 완료 및 승인 필요 시 창 표시줄에서 알립니다.",
                 ),
-            );
-            ui.selectable_value(
-                &mut p.send_shortcut,
-                SendShortcut::Modified,
-                crate::locale::message!("Always use {MOD_ENTER}", "항상 {MOD_ENTER}"),
+                &mut self.settings.prefs.notifications,
+                None,
             );
         });
-        caption(
-            ui,
-            crate::locale::tr("Shift + Enter for a new line", "Shift + Enter로 줄바꿈"),
-        );
-        ui.checkbox(
-            &mut p.auto_title,
-            crate::locale::tr(
-                "Name threads from the first message (one extra model request)",
-                "첫 메시지로 대화 제목 자동 생성 (모델 요청 1회 추가)",
-            ),
-        );
-        ui.checkbox(
-            &mut p.show_tools,
-            crate::locale::tr(
-                "Show tool calls and commands",
-                "도구 호출과 명령 실행 내역 표시",
-            ),
-        );
-        ui.checkbox(
-            &mut p.notifications,
-            crate::locale::tr(
-                "Notify me when a response finishes or approval is needed",
-                "응답 완료 및 승인 필요 시 창 표시줄에서 알림",
-            ),
-        );
-        let policy = Policy::from_config(&self.config);
-        let locked = policy.setting("defaultRuntimeMode");
-        let current = self.config["settings"]["defaultRuntimeMode"]
-            .as_str()
-            .unwrap_or("approval-required");
-        let mut mode = current;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(crate::locale::tr("New thread permissions", "새 대화 권한"));
-            for (key, label) in [
-                (
-                    "approval-required",
-                    crate::locale::tr("Ask for approval", "승인 필요"),
-                ),
-                (
-                    "auto-accept-edits",
-                    crate::locale::tr("Allow edits", "편집 허용"),
-                ),
-                ("auto", crate::locale::tr("Auto review", "자동 검토")),
-                ("full-access", crate::locale::tr("Full access", "전체 접근")),
-            ] {
-                ui.add_enabled_ui(locked.is_none() && !policy.mode_denied(key), |ui| {
-                    ui.selectable_value(&mut mode, key, label);
-                });
-            }
+        section(ui, tr("Display", "표시"), |rows| {
+            rows.language(&mut self.settings.prefs.locale);
         });
-        lock_note(ui, locked.or_else(|| policy.ceiling()));
-        let full_access = mode == "full-access";
-        if mode != current {
-            self.load(
-                Job::Settings,
-                "server.updateSettings",
-                json!({"patch":{"defaultRuntimeMode":mode}}),
-            );
-        }
-        if full_access {
-            ui.colored_label(
-                error_color(),
-                crate::locale::tr(
-                    "New threads can run commands without asking you first.",
-                    "새 대화에서 별도 승인 없이 명령을 실행할 수 있습니다.",
+        section(ui, tr("Chat", "대화"), |rows| {
+            let mut suggest = self.config["settings"]["promptSuggestionsEnabled"] == true;
+            if rows.toggle(
+                "promptSuggestionsEnabled",
+                tr("Follow-up suggestions", "다음 메시지 추천"),
+                tr(
+                    "Suggest a follow-up after each response (may use more model credits)",
+                    "답변 뒤에 다음 메시지 추천 (모델 사용량이 추가될 수 있음)",
                 ),
-            );
-        }
-        ui.separator();
-        heading(ui, crate::locale::tr("Agent feedback", "에이전트 피드백"));
-        let mut mode = self.config["settings"]["agentFeedback"]["mode"]
-            .as_str()
-            .unwrap_or("off")
-            .to_string();
-        let previous = mode.clone();
-        let feedback_lock = Policy::from_config(&self.config).setting("agentFeedback.mode");
-        ui.horizontal_wrapped(|ui| {
-            if feedback_lock.is_some() {
-                ui.disable();
+                &mut suggest,
+                Policy::from_config(&self.config).setting("promptSuggestionsEnabled"),
+            ) {
+                self.load(
+                    Job::Settings,
+                    "server.updateSettings",
+                    json!({"patch":{"promptSuggestionsEnabled":suggest}}),
+                );
             }
-            for (key, label) in [
-                ("off", crate::locale::tr("Off", "사용 안 함")),
-                (
-                    "on-request",
-                    crate::locale::tr("On request", "내가 요청할 때"),
+            let p = &mut self.settings.prefs;
+            rows.block(|ui| {
+                choices(
+                    ui,
+                    tr("Send shortcut", "전송 단축키"),
+                    tr("Shift + Enter for a new line", "Shift + Enter로 줄바꿈"),
+                    &mut p.send_shortcut,
+                    &[
+                        (SendShortcut::Enter, "Enter", true),
+                        (
+                            SendShortcut::Multiline,
+                            &crate::locale::message!(
+                                "{MOD_ENTER} for multiline messages",
+                                "여러 줄일 때만 {MOD_ENTER}"
+                            ),
+                            true,
+                        ),
+                        (
+                            SendShortcut::Modified,
+                            &crate::locale::message!("Always use {MOD_ENTER}", "항상 {MOD_ENTER}"),
+                            true,
+                        ),
+                    ],
+                );
+            });
+            rows.toggle(
+                "auto-title",
+                tr("Automatic thread titles", "대화 제목 자동 생성"),
+                tr(
+                    "Name threads from the first message (one extra model request)",
+                    "첫 메시지로 대화 제목 자동 생성 (모델 요청 1회 추가)",
                 ),
-                ("auto", crate::locale::tr("Automatic", "자동")),
-            ] {
-                ui.selectable_value(&mut mode, key.to_string(), label);
-            }
-        });
-        lock_note(ui, feedback_lock);
-        if let Some(destination) = self.config["feedbackDestination"].as_str() {
-            caption(
-                ui,
-                &crate::locale::message!("Destination: {destination}", "전송 대상  {destination}"),
+                &mut p.auto_title,
+                None,
             );
-            caption(
-                ui,
-                crate::locale::tr(
-                    "Automatic reports include categories and tool names only. Conversation text is included only when you select it.",
-                    "자동 보고는 분류와 도구 이름만 전송합니다. 대화 본문은 직접 선택한 경우에만 포함됩니다.",
+            rows.toggle(
+                "tool-calls",
+                tr(
+                    "Show tool calls and commands",
+                    "도구 호출과 명령 실행 내역 표시",
                 ),
+                "",
+                &mut p.show_tools,
+                None,
             );
-        } else {
-            caption(
-                ui,
-                crate::locale::tr(
-                    "No reporting server is configured. Reports stay on this device.",
-                    "전송 서버가 설정되지 않았습니다. 보고서는 이 기기에만 저장됩니다.",
-                ),
-            );
-        }
-        if mode != previous {
-            self.load(
-                Job::Settings,
-                "server.updateSettings",
-                json!({"patch":{"agentFeedback":{"mode":mode}}}),
-            );
-        }
-        ui.separator();
-        heading(ui, crate::locale::tr("Workspace", "작업 폴더"));
-        ui.horizontal_wrapped(|ui| {
-            if button(
-                ui,
-                Icon::Folder,
-                crate::locale::tr("Open an existing folder", "기존 폴더 열기"),
-                false,
-            )
-            .clicked()
-            {
-                self.settings.visible = false;
-                self.pick_folder();
-            }
-            if button(
-                ui,
-                Icon::Plus,
-                crate::locale::tr("Start without a project", "프로젝트 없이 시작"),
-                false,
-            )
-            .clicked()
-            {
-                self.new_scratch();
-            }
-        });
-        ui.horizontal(|ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.settings.name)
-                    .hint_text(crate::locale::tr("New project name", "새 프로젝트 이름")),
-            );
-            if ui
-                .add_enabled(
-                    !self.settings.name.trim().is_empty() && !self.jobs.busy(Job::NewProject),
-                    egui::Button::new(crate::locale::tr("Create project", "프로젝트 만들기")),
-                )
-                .clicked()
-                || field.lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    && !self.settings.name.trim().is_empty()
-            {
-                self.request_project(true);
-            }
-        });
-        caption(ui, s(&self.config, "newProjectsRoot"));
-        ui.separator();
-        heading(ui, crate::locale::tr("External editor", "외부 편집기"));
-        egui::ComboBox::from_id_salt("favorite-editor")
-            .selected_text(&self.settings.prefs.editor)
-            .show_ui(ui, |ui| {
-                for editor in rows(&self.config, "availableEditors")
-                    .iter()
-                    .filter_map(Value::as_str)
-                {
-                    ui.selectable_value(&mut self.settings.prefs.editor, editor.into(), editor);
+            rows.block(|ui| {
+                let policy = Policy::from_config(&self.config);
+                let locked = policy.setting("defaultRuntimeMode");
+                let current = self.config["settings"]["defaultRuntimeMode"]
+                    .as_str()
+                    .unwrap_or("approval-required");
+                let mut mode = current;
+                let modes = [
+                    ("approval-required", tr("Ask for approval", "승인 필요")),
+                    ("auto-accept-edits", tr("Allow edits", "편집 허용")),
+                    ("auto", tr("Auto review", "자동 검토")),
+                    ("full-access", tr("Full access", "전체 접근")),
+                ]
+                .map(|(key, label)| (key, label, locked.is_none() && !policy.mode_denied(key)));
+                choices(
+                    ui,
+                    tr("New thread permissions", "새 대화 권한"),
+                    "",
+                    &mut mode,
+                    &modes,
+                );
+                lock_note(ui, locked.or_else(|| policy.ceiling()));
+                let full_access = mode == "full-access";
+                if mode != current {
+                    self.load(
+                        Job::Settings,
+                        "server.updateSettings",
+                        json!({"patch":{"defaultRuntimeMode":mode}}),
+                    );
+                }
+                if full_access {
+                    ui.colored_label(
+                        error_color(),
+                        tr(
+                            "New threads can run commands without asking you first.",
+                            "새 대화에서 별도 승인 없이 명령을 실행할 수 있습니다.",
+                        ),
+                    );
                 }
             });
-        if ui
-            .button(crate::locale::tr("Open current folder", "현재 폴더 열기"))
-            .clicked()
-        {
-            self.open_editor();
-        }
+        });
+        section(ui, tr("Agent feedback", "에이전트 피드백"), |rows| {
+            rows.block(|ui| {
+                let previous = self.config["settings"]["agentFeedback"]["mode"]
+                    .as_str()
+                    .unwrap_or("off");
+                let mut mode = previous;
+                let feedback_lock = Policy::from_config(&self.config).setting("agentFeedback.mode");
+                let enabled = feedback_lock.is_none();
+                choices(
+                    ui,
+                    tr("Send reports", "보고서 전송"),
+                    "",
+                    &mut mode,
+                    &[
+                        ("off", tr("Off", "사용 안 함"), enabled),
+                        ("on-request", tr("On request", "내가 요청할 때"), enabled),
+                        ("auto", tr("Automatic", "자동"), enabled),
+                    ],
+                );
+                lock_note(ui, feedback_lock);
+                if let Some(destination) = self.config["feedbackDestination"].as_str() {
+                    caption(
+                        ui,
+                        &crate::locale::message!("Destination: {destination}", "전송 대상  {destination}"),
+                    );
+                    caption(
+                        ui,
+                        crate::locale::tr(
+                            "Automatic reports include categories and tool names only. Conversation text is included only when you select it.",
+                            "자동 보고는 분류와 도구 이름만 전송합니다. 대화 본문은 직접 선택한 경우에만 포함됩니다.",
+                        ),
+                    );
+                } else {
+                    caption(
+                        ui,
+                        crate::locale::tr(
+                            "No reporting server is configured. Reports stay on this device.",
+                            "전송 서버가 설정되지 않았습니다. 보고서는 이 기기에만 저장됩니다.",
+                        ),
+                    );
+                }
+                if mode != previous {
+                    self.load(
+                        Job::Settings,
+                        "server.updateSettings",
+                        json!({"patch":{"agentFeedback":{"mode":mode}}}),
+                    );
+                }
+            });
+        });
+        section(ui, tr("Workspace", "작업 폴더"), |card| {
+            card.block(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if pressed(&button(
+                        ui,
+                        Icon::Folder,
+                        crate::locale::tr("Open an existing folder", "기존 폴더 열기"),
+                        false,
+                    )) {
+                        self.settings.visible = false;
+                        self.pick_folder();
+                    }
+                    // Scratch and named creation share one in-flight reply owner.
+                    if self.jobs.busy(Job::NewProject) {
+                        ui.disable();
+                    }
+                    if pressed(&button(
+                        ui,
+                        Icon::Plus,
+                        crate::locale::tr("Start without a project", "프로젝트 없이 시작"),
+                        false,
+                    )) {
+                        self.new_scratch();
+                    }
+                });
+                ui.horizontal(|ui| {
+                    let create = tr("Create project", "프로젝트 만들기");
+                    let button_width = ui
+                        .painter()
+                        .layout_no_wrap(
+                            create.into(),
+                            egui::TextStyle::Button.resolve(ui.style()),
+                            ink(),
+                        )
+                        .size()
+                        .x
+                        .ceil()
+                        + 2. * ui.spacing().button_padding.x;
+                    let width =
+                        (ui.available_width() - button_width - ui.spacing().item_spacing.x - 2.)
+                            .clamp(48., ui.spacing().text_edit_width);
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut self.settings.name)
+                            .desired_width(width)
+                            .hint_text(crate::locale::tr("New project name", "새 프로젝트 이름")),
+                    );
+                    let ready =
+                        !self.settings.name.trim().is_empty() && !self.jobs.busy(Job::NewProject);
+                    let submit = ui.add_enabled(ready, egui::Button::new(create));
+                    if pressed(&submit)
+                        || ready
+                            && field.lost_focus()
+                            && field.interact_rect.is_positive()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    {
+                        self.request_project(true);
+                    }
+                });
+                caption(ui, s(&self.config, "newProjectsRoot"));
+            });
+        });
+        section(ui, tr("External editor", "외부 편집기"), |card| {
+            card.block(|ui| {
+                egui::ComboBox::from_id_salt("favorite-editor")
+                    .selected_text(&self.settings.prefs.editor)
+                    .show_ui(ui, |ui| {
+                        for editor in rows(&self.config, "availableEditors")
+                            .iter()
+                            .filter_map(Value::as_str)
+                        {
+                            ui.selectable_value(
+                                &mut self.settings.prefs.editor,
+                                editor.into(),
+                                editor,
+                            );
+                        }
+                    });
+                if pressed(&ui.button(tr("Open current folder", "현재 폴더 열기"))) {
+                    self.open_editor();
+                }
+            });
+        });
     }
 
     pub fn open_editor(&mut self) {

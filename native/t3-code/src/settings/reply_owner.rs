@@ -138,6 +138,9 @@ impl App {
     }
 
     pub(super) fn request_project(&mut self, named: bool) {
+        if self.jobs.busy(Job::NewProject) {
+            return;
+        }
         let name = self.settings.name.clone();
         if named {
             self.load(

@@ -1,6 +1,9 @@
 use super::*;
+use crate::locale::{message, tr};
 
 mod check;
+#[cfg(test)]
+mod removal_tests;
 pub(crate) use check::Check;
 
 const DRIVERS: &[(&str, &str)] = &[
@@ -29,6 +32,15 @@ pub(super) struct Editor {
     args: String,
     env: Vec<(String, String, bool)>,
     existing: Value,
+    removal: Option<Removal>,
+}
+
+// A removal is bound to the editor that showed this registration, not
+// just the reusable instance ID. Never retain authentication data here.
+struct Removal {
+    environment: String,
+    generation: u64,
+    clock: check::Clock,
     confirm: bool,
 }
 
@@ -98,8 +110,41 @@ impl Editor {
             args: lines("commandArgs"),
             env,
             existing,
-            confirm: false,
+            removal: None,
         }
+    }
+
+    fn matches_registration(&self, config: &Value) -> bool {
+        let mut matches = rows(config, "providers")
+            .iter()
+            .filter(|p| p["instanceId"] == self.id);
+        let Some(row) = matches.next() else {
+            return false;
+        };
+        let policy = Policy::from_config(config);
+        // Host::providers uses the built-in title, or the instance ID for
+        // a custom ACP entry, when the registration has no display name.
+        let name = s(&self.existing, "displayName");
+        let display = if !name.trim().is_empty() {
+            name
+        } else if matches!(self.driver.as_str(), "acp" | "acpRegistry") {
+            &self.id
+        } else {
+            title(&self.driver)
+        };
+        matches.next().is_none()
+            && !self.new
+            && !self.id.is_empty()
+            && self.id.trim() == self.id
+            && self.existing.is_object()
+            && self.existing == config["settings"]["providerInstances"][&self.id]
+            && !self.driver.trim().is_empty()
+            && self.existing["driver"] == self.driver
+            && row["driver"] == self.driver
+            && row["displayName"] == display
+            && self.name == name
+            && !policy.driver_denied(&self.driver)
+            && !policy.locked(&format!("providerInstances.{}", self.id))
     }
 
     fn request(&self, remove: bool, policy: Policy<'_>) -> Value {
@@ -198,9 +243,9 @@ impl Editor {
         heading(
             ui,
             if self.new {
-                "제공자 추가"
+                tr("Add provider", "제공자 추가")
             } else {
-                "제공자 편집"
+                tr("Edit provider", "제공자 편집")
             },
         );
         ui.horizontal_wrapped(|ui| {
@@ -220,7 +265,10 @@ impl Editor {
                     });
                 ui.add(
                     egui::TextEdit::singleline(&mut self.id)
-                        .hint_text("고유 ID (예: work-codex)")
+                        .hint_text(tr(
+                            "Unique ID (e.g. work-codex)",
+                            "고유 ID (예: work-codex)",
+                        ))
                         .desired_width(240.),
                 );
             } else {
@@ -228,7 +276,7 @@ impl Editor {
             }
             ui.add_enabled(
                 !policy.driver_denied(&self.driver),
-                egui::Checkbox::new(&mut self.enabled, "사용"),
+                egui::Checkbox::new(&mut self.enabled, tr("Enabled", "사용")),
             );
         });
         let locked = |field: &str| policy.provider_locked(&self.driver, field);
@@ -237,7 +285,10 @@ impl Editor {
                 !locked("config.setupMode"),
                 egui::Checkbox::new(
                     &mut self.managed,
-                    "T3에서 ChatGPT 연결과 Codex 실행 파일 관리",
+                    tr(
+                        "Let the app manage the ChatGPT connection and the Codex executable",
+                        "T3에서 ChatGPT 연결과 Codex 실행 파일 관리",
+                    ),
                 ),
             );
             if locked("config.setupMode") {
@@ -246,7 +297,10 @@ impl Editor {
             if self.managed {
                 caption(
                     ui,
-                    "앱에서 관리하는 버전을 설치하고 ChatGPT에 로그인하세요. 계정마다 설정을 분리합니다. 저장하면 이 인스턴스의 사용자 지정 경로와 환경 변수가 해제됩니다.",
+                    tr(
+                        "Install the app-managed version and sign in to ChatGPT. Each account has separate settings. Saving will clear this instance’s custom paths and environment variables.",
+                        "앱에서 관리하는 버전을 설치하고 ChatGPT에 로그인하세요. 계정마다 설정을 분리합니다. 저장하면 이 인스턴스의 사용자 지정 경로와 환경 변수가 해제됩니다.",
+                    ),
                 );
             }
         }
@@ -261,7 +315,7 @@ impl Editor {
                     (ui.available_width() - if picker.is_some() { 100. } else { 5. }).max(90.);
                 ui.add(egui::TextEdit::singleline(field).desired_width(width));
                 if let Some(dir) = picker
-                    && ui.button("찾기").clicked()
+                    && ui.button(tr("Browse", "찾기")).clicked()
                 {
                     let dialog = rfd::FileDialog::new();
                     if let Some(path) = if dir {
@@ -277,10 +331,10 @@ impl Editor {
                 caption(ui, &policy.reason());
             }
         };
-        edit("표시 이름", &mut self.name, None, false);
+        edit(tr("Display name", "표시 이름"), &mut self.name, None, false);
         if !managed {
             edit(
-                "실행 파일",
+                tr("Executable", "실행 파일"),
                 &mut self.command,
                 Some(false),
                 locked("config.binaryPath") || locked("config.commandPath"),
@@ -293,7 +347,7 @@ impl Editor {
             )
         {
             edit(
-                "설정 폴더",
+                tr("Config folder", "설정 폴더"),
                 &mut self.home,
                 Some(true),
                 locked("config.homePath"),
@@ -302,7 +356,10 @@ impl Editor {
         if self.driver == "acpRegistry" {
             caption(
                 ui,
-                "실행 인수를 한 줄에 하나씩 입력하세요. 셸을 거치지 않고 그대로 전달됩니다.",
+                tr(
+                    "Enter one argument per line. Arguments are passed directly, without a shell.",
+                    "실행 인수를 한 줄에 하나씩 입력하세요. 셸을 거치지 않고 그대로 전달됩니다.",
+                ),
             );
             let args_locked = locked("config.commandArgs") || locked("config.launchArgs");
             if args_locked {
@@ -316,7 +373,13 @@ impl Editor {
                     .code_editor(),
             );
         }
-        caption(ui, "추가 모델 ID를 한 줄에 하나씩 입력하세요.");
+        caption(
+            ui,
+            tr(
+                "Enter one additional model ID per line.",
+                "추가 모델 ID를 한 줄에 하나씩 입력하세요.",
+            ),
+        );
         ui.add(
             egui::TextEdit::multiline(&mut self.models)
                 .desired_width(f32::INFINITY)
@@ -327,12 +390,14 @@ impl Editor {
         if !managed {
             let all_env = locked("environment");
             ui.horizontal_wrapped(|ui| {
-                ui.label("환경 변수");
+                ui.label(tr("Environment variables", "환경 변수"));
                 if all_env {
                     caption(ui, &policy.reason());
                 }
                 if ui
-                    .add_enabled_ui(!all_env, |ui| button(ui, Icon::Plus, "추가", false))
+                    .add_enabled_ui(!all_env, |ui| {
+                        button(ui, Icon::Plus, tr("Add", "추가"), false)
+                    })
                     .inner
                     .clicked()
                 {
@@ -342,7 +407,10 @@ impl Editor {
             if !self.env.is_empty() {
                 caption(
                     ui,
-                    "비밀 값은 시스템 환경 변수의 이름으로 참조합니다. 일반 값은 로컬 설정에 저장됩니다.",
+                    tr(
+                        "Reference secrets by the name of a system environment variable. Plain values are saved in local settings.",
+                        "비밀 값은 시스템 환경 변수의 이름으로 참조합니다. 일반 값은 로컬 설정에 저장됩니다.",
+                    ),
                 );
                 let mut remove = None;
                 for (i, (name, value, secret)) in self.env.iter_mut().enumerate() {
@@ -362,17 +430,20 @@ impl Editor {
                         ui.horizontal_wrapped(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(name)
-                                    .hint_text("이름")
+                                    .hint_text(tr("Name", "이름"))
                                     .desired_width(142.),
                             );
-                            ui.checkbox(secret, "참조");
+                            ui.checkbox(secret, tr("Reference", "참조"));
                             ui.add(
                                 egui::TextEdit::singleline(value)
                                     .desired_width(214.)
                                     .hint_text(if *secret {
-                                        "시스템 환경 변수 이름"
+                                        tr(
+                                            "System environment variable name",
+                                            "시스템 환경 변수 이름",
+                                        )
                                     } else {
-                                        "일반 값"
+                                        tr("Plain value", "일반 값")
                                     }),
                             );
                             if button(ui, Icon::Close, "", false).clicked() {
@@ -383,7 +454,10 @@ impl Editor {
                     if locked(&format!("environment.{}", name.trim())) {
                         caption(
                             ui,
-                            "관리자가 사용하는 변수 이름입니다. 다른 이름을 지정하세요.",
+                            tr(
+                                "Your administrator uses this variable name. Choose a different name.",
+                                "관리자가 사용하는 변수 이름입니다. 다른 이름을 지정하세요.",
+                            ),
                         );
                         collision = true;
                     }
@@ -406,47 +480,68 @@ impl Editor {
                 && !self.id.trim().is_empty()
                 && (!self.new || self.driver != "acpRegistry" || !self.command.trim().is_empty());
             if ui
-                .add_enabled_ui(valid, |ui| primary(ui, Icon::Check, "저장"))
+                .add_enabled_ui(valid, |ui| primary(ui, Icon::Check, tr("Save", "저장")))
                 .inner
                 .clicked()
             {
                 action = Some(Action::Save(self.request(false, policy)));
             }
-            if ui.button("취소").clicked() {
+            if ui.button(tr("Cancel", "취소")).clicked() {
                 action = Some(Action::Close);
             }
-            if !self.new && self.existing.is_object() {
+            if self.name != s(&self.existing, "displayName") {
+                self.removal = None;
+            }
+            if let Some(target) = &mut self.removal {
                 let label = if self.id == self.driver {
-                    "설정 초기화"
+                    tr("Reset settings", "설정 초기화")
                 } else {
-                    "등록 해제"
+                    tr("Remove provider", "등록 해제")
                 };
                 if ui
-                    .button(if self.confirm {
-                        "확인 후 진행"
+                    .button(if target.confirm {
+                        tr("Confirm", "확인 후 진행")
                     } else {
                         label
                     })
                     .clicked()
                 {
-                    if self.confirm {
-                        action = Some(Action::Save(self.request(true, policy)));
+                    if target.confirm {
+                        target.confirm = false;
+                        action = Some(Action::Remove);
                     } else {
-                        self.confirm = true;
+                        target.confirm = true;
                     }
                 }
             }
         });
+        if !self.new && self.existing.is_object() && self.removal.is_none() {
+            caption(
+                ui,
+                tr(
+                    "Removal or reset is on hold. Reopen the provider and confirm again. Cancel discards unsaved edits.",
+                    "삭제 또는 초기화를 보류했습니다. 제공자를 다시 열어 확인하세요. 취소하면 저장하지 않은 수정 내용은 사라집니다.",
+                ),
+            );
+        }
         action
     }
 }
 
 enum Action {
     Close,
+    Remove,
     Save(Value),
 }
 
 impl App {
+    // Even an identical Config reply can represent a re-registered account.
+    pub(crate) fn invalidate_provider_removal(&mut self) {
+        if let Some(edit) = &mut self.settings.provider_edit {
+            edit.removal = None;
+        }
+    }
+
     pub(super) fn provider_settings(&mut self, ui: &mut Ui) {
         if self.provider_setup_screen(ui) || self.registry_screen(ui) || self.writing_screen(ui) {
             self.settings.codex_check.clear();
@@ -454,12 +549,30 @@ impl App {
         }
         if let Some(edit) = &mut self.settings.provider_edit {
             self.settings.codex_check.clear();
+            let clock = self.jobs.provider_clock();
+            if edit.removal.as_ref().is_some_and(|target| {
+                target.generation != self.generation
+                    || target.clock != clock
+                    || target.environment != self.config["environment"]["environmentId"]
+                    || !self.jobs.provider_catalog_ready(clock)
+                    || !edit.matches_registration(&self.config)
+            }) {
+                edit.removal = None;
+            }
             if self.jobs.busy(Job::ProviderSettings) {
                 ui.spinner();
                 return;
             }
-            match edit.form(ui, Policy::from_config(&self.config)) {
+            let policy = Policy::from_config(&self.config);
+            match edit.form(ui, policy) {
+                Some(Action::Remove) => {
+                    if edit.removal.take().is_some() && self.jobs.provider_catalog_ready(clock) {
+                        let value = edit.request(true, policy);
+                        self.load(Job::ProviderSettings, "server.updateSettings", value);
+                    }
+                }
                 Some(Action::Save(value)) => {
+                    edit.removal = None;
                     self.load(Job::ProviderSettings, "server.updateSettings", value)
                 }
                 Some(Action::Close) => self.settings.provider_edit = None,
@@ -479,21 +592,23 @@ impl App {
         let acp_denied = policy.driver_denied("acpRegistry");
         let can_add = !all_pinned && DRIVERS.iter().any(|(key, _)| !policy.driver_denied(key));
         ui.horizontal_wrapped(|ui| {
-            heading(ui, "코딩 에이전트");
+            heading(ui, tr("Coding agents", "코딩 에이전트"));
             if ui
                 .add_enabled_ui(!all_pinned && !acp_denied, |ui| {
-                    button(ui, Icon::Search, "ACP 찾기", false)
+                    button(ui, Icon::Search, tr("Browse ACP", "ACP 찾기"), false)
                 })
                 .inner
                 .clicked()
             {
                 registry = Some(Value::Null);
             }
-            if button(ui, Icon::Chat, "텍스트 생성", false).clicked() {
+            if button(ui, Icon::Chat, tr("Text generation", "텍스트 생성"), false).clicked() {
                 self.open_writing();
             }
             if ui
-                .add_enabled_ui(can_add, |ui| button(ui, Icon::Plus, "제공자 추가", false))
+                .add_enabled_ui(can_add, |ui| {
+                    button(ui, Icon::Plus, tr("Add provider", "제공자 추가"), false)
+                })
                 .inner
                 .clicked()
             {
@@ -501,16 +616,26 @@ impl App {
             }
             if self.jobs.busy(Job::CheckProviders) {
                 ui.spinner();
-            } else if button(ui, Icon::Refresh, "다시 확인", false).clicked() {
+            } else if button(
+                ui,
+                Icon::Refresh,
+                tr("Refresh provider status", "다시 확인"),
+                false,
+            )
+            .clicked()
+            {
                 self.refresh_accounts();
             }
-            if ui.button("사용 한도").clicked() {
+            if ui.button(tr("Usage limits", "사용 한도")).clicked() {
                 self.open_limits();
             }
         });
         caption(
             ui,
-            "CLI 로그인은 각 제공자의 환경을 사용합니다. 계정을 분리하려면 다른 설정 폴더를 지정하세요.",
+            tr(
+                "CLI sign-in uses each provider’s environment. Choose a different config folder for each account to keep them separate.",
+                "CLI 로그인은 각 제공자의 환경을 사용합니다. 계정을 분리하려면 다른 설정 폴더를 지정하세요.",
+            ),
         );
         let policy = Policy::from_config(&self.config);
         if !can_add || acp_denied {
@@ -537,13 +662,13 @@ impl App {
                 ui.separator();
                 ui.horizontal_wrapped(|ui|{
                     ui.label(RichText::new(s(p,"displayName")).strong());
-                    if denied{chip(ui,"조직 정책으로 사용 불가",muted());}
-                    else if p["enabled"]==false{chip(ui,"사용 안 함",muted());}
-                    else if p["installed"]==true{chip(ui,"설치됨",success());}
-                    else{chip(ui,"실행 파일 없음",muted());}
+                    if denied{chip(ui,tr("Blocked by organization policy", "조직 정책으로 사용 불가"),muted());}
+                    else if p["enabled"]==false{chip(ui,tr("Disabled", "사용 안 함"),muted());}
+                    else if p["installed"]==true{chip(ui,tr("Installed", "설치됨"),success());}
+                    else{chip(ui,tr("Executable not found", "실행 파일 없음"),muted());}
                     if !denied && p["enabled"]==true&&p["installed"]==true{
-                        ui.menu_button(format!("모델 {}개",rows(p,"models").len()),|ui|{
-                            caption(ui,"새 대화의 기본 모델");
+                        ui.menu_button(message!("Models ({})", "모델 {}개",rows(p,"models").len()),|ui|{
+                            caption(ui,tr("Default model for new threads", "새 대화의 기본 모델"));
                             if default_locked {caption(ui,&policy.reason());ui.disable();}
                             egui::ScrollArea::vertical().max_height(240.).show(ui,|ui|{
                                 for model in rows(p,"models"){
@@ -555,13 +680,13 @@ impl App {
                             });
                         });
                     }
-                    if initial["instanceId"]==instance{caption(ui,&format!("기본 모델 · {}",s(initial,"model")));}
+                    if initial["instanceId"]==instance{caption(ui,&message!("Default model · {}", "기본 모델 · {}",s(initial,"model")));}
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                         if denied {ui.disable();}
-                        if p["driver"]=="acpRegistry"&&ui.button("ACP 관리").clicked(){registry=Some(p.clone());}
-                        if ui.add_enabled(!pinned,egui::Button::new("편집")).clicked(){edit=Some(p.clone());}
+                        if p["driver"]=="acpRegistry"&&ui.button(tr("Manage ACP", "ACP 관리")).clicked(){registry=Some(p.clone());}
+                        if ui.add_enabled(!pinned,egui::Button::new(tr("Edit", "편집"))).clicked(){edit=Some(p.clone());}
                         if (p["setup"]["canAuthenticate"]==true||p["setup"]["canInstall"]==true)&&ui.button(
-                            if p["installed"]!=true{"설치"}else if p["auth"]["status"]=="authenticated"{"계정 관리"}else if p["setup"]["canAuthenticate"]==true{"로그인"}else{"설치 관리"}
+                            if p["installed"]!=true{tr("Install", "설치")}else if p["auth"]["status"]=="authenticated"{tr("Manage account", "계정 관리")}else if p["setup"]["canAuthenticate"]==true{tr("Sign in", "로그인")}else{tr("Manage installation", "설치 관리")}
                         ).clicked(){setup=Some(p.clone());}
                     });
                 });
@@ -584,7 +709,20 @@ impl App {
             self.open_provider_setup(&p);
         }
         if let Some(p) = edit {
-            self.settings.provider_edit = Some(Editor::open(&self.config, &p));
+            let mut editor = Editor::open(&self.config, &p);
+            let environment = s(&self.config["environment"], "environmentId");
+            if !environment.trim().is_empty()
+                && self.jobs.provider_catalog_ready(clock)
+                && editor.matches_registration(&self.config)
+            {
+                editor.removal = Some(Removal {
+                    environment: environment.into(),
+                    generation: self.generation,
+                    clock,
+                    confirm: false,
+                });
+            }
+            self.settings.provider_edit = Some(editor);
         }
         if let Some(choice) = preferred {
             self.load(
