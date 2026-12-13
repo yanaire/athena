@@ -17,6 +17,10 @@ struct Visit {
     checkout: String,
     generation: u64,
     original_title: String,
+    displayed_title: String,
+    title_edited: bool,
+    #[cfg(test)]
+    title_points: [egui::Pos2; 2],
     widget: egui::Id,
     after: u64,
 }
@@ -144,6 +148,10 @@ impl Settings {
             checkout: s(&target.detail["thread"], "worktreePath").into(),
             generation: target.generation,
             original_title: s(project, "title").into(),
+            displayed_title: s(&self.workspace, "title").into(),
+            title_edited: false,
+            #[cfg(test)]
+            title_points: Default::default(),
             widget: egui::Id::new(id()),
             after,
         });
@@ -164,6 +172,42 @@ impl Settings {
             .then_some(v)
     }
 
+    // The server baseline can change during a visit. A restored draft is
+    // also initially displayed text, not a new edit in the new window.
+    fn title_candidate(&self, target: &ThreadTarget<'_>) -> Option<&str> {
+        let v = self.visit(target)?;
+        let next = s(&self.workspace, "title").trim();
+        (v.title_edited
+            && !next.is_empty()
+            && next != v.displayed_title.trim()
+            && next != v.original_title.trim()
+            && next != s(target.editable_project()?, "title").trim())
+        .then_some(next)
+    }
+
+    pub(super) fn project_title(
+        &mut self,
+        ui: &mut Ui,
+        target: &ThreadTarget<'_>,
+        busy: bool,
+    ) -> Option<String> {
+        let mut title = s(&self.workspace, "title").to_owned();
+        let field = ui.text_edit_singleline(&mut title);
+        if field.changed() {
+            self.editor.active.as_mut()?.title_edited = true;
+            self.workspace["title"] = json!(title);
+        }
+        let candidate = self.title_candidate(target).filter(|_| !busy);
+        let save = ui.add_enabled(candidate.is_some(), egui::Button::new("이름 저장"));
+        let output = candidate.filter(|_| save.clicked()).map(str::to_owned);
+        #[cfg(test)]
+        {
+            self.editor.active.as_mut()?.title_points =
+                [field.interact_rect.center(), save.interact_rect.center()];
+        }
+        output
+    }
+
     fn allowed(&self, target: &ThreadTarget<'_>, job: Job, input: &Value) -> bool {
         let Some(v) = self.visit(target) else {
             return false;
@@ -172,8 +216,14 @@ impl Settings {
             Job::Layout | Job::GrantFolder => input["projectId"] == v.owner.project,
             Job::UpdateProject => {
                 input["projectId"] == v.owner.project
-                    && (input["type"] == "project.update"
-                        || (input["type"] == "project.delete" && self.removing))
+                    && match input["type"].as_str() {
+                        Some("project.update") => input.get("title").is_none_or(|sent| {
+                            self.title_candidate(target)
+                                .is_some_and(|candidate| sent == candidate)
+                        }),
+                        Some("project.delete") => self.removing,
+                        _ => false,
+                    }
             }
             Job::Scan => input["workspaceRoot"] == v.owner.root,
             Job::MoveThread => !v.thread.is_empty() && input["threadId"] == v.thread,
@@ -231,6 +281,9 @@ impl Settings {
             let title = s(&data, "title").to_owned();
             if current != v.original_title && current.trim() != title {
                 data["title"] = json!(current);
+            } else {
+                v.title_edited = false;
+                v.displayed_title.clone_from(&title);
             }
             v.original_title = title;
         }

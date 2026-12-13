@@ -54,6 +54,8 @@ impl Local {
 fn commands_are_scoped_at_dispatch_and_never_retargeted() {
     let mut local = Local::sample();
     let mut settings = local.open();
+    settings.workspace["title"] = json!("A draft");
+    settings.editor.active.as_mut().unwrap().title_edited = true;
     let title = json!({"type":"project.update","projectId":"a","title":"A draft"});
     let remove = json!({"type":"project.delete","projectId":"a","force":true});
     assert!(!settings.allowed(&local.target(), Job::UpdateProject, &remove));
@@ -319,3 +321,5 @@ fn stale_catalog_or_scan_cannot_surface_as_current_folder_actions() {
         Some(&json!({"workspaceRoot":"/b"}))
     ));
 }
+
+mod title;

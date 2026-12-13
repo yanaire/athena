@@ -604,16 +604,11 @@ impl App {
         let root = s(&self.settings.workspace, "workspaceRoot").to_owned();
         heading(ui, "프로젝트 정보");
         caption(ui, &root);
-        let mut title = s(&self.settings.workspace, "title").to_owned();
         ui.horizontal_wrapped(|ui| {
-            if ui.text_edit_singleline(&mut title).changed() {
-                self.settings.workspace["title"] = json!(title);
-            }
-            if ui
-                .add_enabled(!title.trim().is_empty(), egui::Button::new("이름 저장"))
-                .clicked()
-            {
-                self.update_project(json!({"title":title.trim()}));
+            let busy = self.jobs.busy(Job::UpdateProject);
+            let (editor, target) = self.project_parts();
+            if let Some(title) = editor.project_title(ui, &target, busy) {
+                self.update_project(json!({"title":title}));
             }
             let mut pinned = self.settings.workspace["pinnedAt"].is_string();
             if ui.checkbox(&mut pinned, "상단 고정").changed() {

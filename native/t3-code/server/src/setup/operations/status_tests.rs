@@ -64,6 +64,7 @@ fn failed_checks_do_not_display_cached_account_or_process_details() {
         CheckFailure::Launch,
         CheckFailure::Initialize,
         CheckFailure::Timeout,
+        CheckFailure::Unavailable,
     ] {
         let mut row = json!({"installed":true,"status":"ready","message":"placeholder",
             "auth":{"status":"authenticated","email":"stale@example.invalid"},
@@ -135,5 +136,61 @@ async fn desktop_explicit_check_does_not_cache_a_launch_failure() -> Result<()> 
         ))?,
         0
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn desktop_explicit_check_distinguishes_local_setup_failure_from_discovery() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?.join("PRIVATE-host");
+    let project = root.join("project");
+    let home = root.join("home");
+    std::fs::create_dir_all(&project)?;
+    std::fs::create_dir(&home)?;
+    let file = root.join(format!("codex{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&file, b"inert fixture")?;
+    let host = crate::server::open_control(
+        Options::new(project, root.join("state")),
+        String::new(),
+        &crate::auth::secret(),
+        0,
+        Default::default(),
+    )?;
+    let ui = Workspace(host.clone());
+    ui.call(
+        "server.updateSettings",
+        json!({"patch":{"providers":{"codex":{
+            "setupMode":"existing","binaryPath":file,"homePath":home
+        }}}}),
+    )
+    .await?;
+    // A plain file where the work folder should be stops status() before
+    // any version or app-server command. No platform-specific permissions.
+    let blocker = host.state.join("provider-setup");
+    std::fs::File::create_new(&blocker)?;
+    let action = "server.refreshProviders";
+    let before = ui.call("server.getConfig", json!({})).await?;
+    assert_eq!(codex(&before)["status"], "ready");
+    let read = request(&host, action, &query(), false).await?;
+    assert_eq!(codex(&read)["status"], "ready");
+    let checked = ui.call(action, query()).await?;
+    let row = codex(&checked);
+    assert_eq!(row["status"], "error");
+    assert_eq!(row["installed"], true);
+    assert_eq!(row["auth"], json!({"status":"unknown"}));
+    assert_eq!(
+        row["message"],
+        "Could not complete the Codex provider status check."
+    );
+    assert_eq!(row["skills"], json!([]));
+    assert_eq!(row["slashCommands"], json!([]));
+    assert!(row["version"].is_null() && row.get("usageLimits").is_none());
+    assert!(!checked.to_string().contains("PRIVATE-host"));
+    assert!(!checked.to_string().contains("provider-setup"));
+    assert!(blocker.is_file());
+    let after = ui.call("server.getConfig", json!({})).await?;
+    for key in ["installed", "enabled", "status", "models", "auth", "setup"] {
+        assert_eq!(codex(&after)[key], codex(&before)[key], "{key}");
+    }
     Ok(())
 }

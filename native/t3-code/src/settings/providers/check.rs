@@ -110,6 +110,7 @@ impl Outcome {
             (true, "Timed out while checking Codex app-server provider status.") => {
                 Some(Self::Timeout)
             }
+            (true, "Could not complete the Codex provider status check.") => Some(Self::Unknown),
             _ => None,
         }
     }

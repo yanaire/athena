@@ -105,6 +105,14 @@ fn matches_only_known_single_row_reply_shapes() {
         assert_eq!(Outcome::from_reply(&result, "work"), None);
     }
     assert_eq!(Outcome::from_reply(&json!({"providers":[]}), "work"), None);
+    let mut unavailable = response(Outcome::Unknown);
+    assert_eq!(Outcome::from_reply(&unavailable, "work"), None);
+    unavailable["providers"][0]["message"] =
+        json!("Could not complete the Codex provider status check.");
+    assert_eq!(
+        Outcome::from_reply(&unavailable, "work"),
+        Some(Outcome::Unknown)
+    );
 }
 
 struct Demo {

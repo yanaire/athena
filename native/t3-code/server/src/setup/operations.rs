@@ -16,6 +16,7 @@ enum CheckFailure {
     Launch,
     Initialize,
     Timeout,
+    Unavailable,
 }
 
 impl std::fmt::Display for CheckFailure {
@@ -24,6 +25,7 @@ impl std::fmt::Display for CheckFailure {
             Self::Launch => "Could not start Codex CLI. Check the executable and its permissions.",
             Self::Initialize => "Codex app-server did not complete initialization.",
             Self::Timeout => "Timed out while checking Codex app-server provider status.",
+            Self::Unavailable => "Could not complete the Codex provider status check.",
         })
     }
 }
@@ -307,7 +309,13 @@ async fn refresh(host: &Shared, input: &Value, manage: bool) -> Result<Value> {
             let key = p.check_key();
             let failure = match tokio::time::timeout(CHECK_TIMEOUT, p.status(host, input)).await {
                 Err(_) => Some(CheckFailure::Timeout),
-                Ok(Err(e)) => e.downcast_ref::<CheckFailure>().copied(),
+                // A local setup or cache failure is not a successful check.
+                // Keep its OS error (which may include paths) off the wire.
+                Ok(Err(e)) => Some(
+                    e.downcast_ref::<CheckFailure>()
+                        .copied()
+                        .unwrap_or(CheckFailure::Unavailable),
+                ),
                 Ok(Ok(())) => None,
             };
             diagnostic = Some((key, failure));
