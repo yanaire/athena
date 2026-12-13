@@ -1,13 +1,17 @@
-//! Complete the exact local /model command at the end of a live edit.
+//! A single typed slash offers the same local choice as the exact /model token.
 //! No provider calls, trigger state in saved drafts, or command execution.
 use super::*;
 use egui::{Event, Rect, text_edit::TextEditOutput};
 
 const MODEL: &str = "/model";
 
-fn matches(text: &str) -> bool {
+fn token_start(text: &str) -> Option<usize> {
+    if text == "/" {
+        return Some(0);
+    }
     text.strip_suffix(MODEL)
-        .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with(char::is_whitespace))
+        .filter(|prefix| prefix.is_empty() || prefix.ends_with(char::is_whitespace))
+        .map(str::len)
 }
 
 struct Offer {
@@ -37,6 +41,19 @@ impl Completion {
         if !focused || !ctx.input(|i| i.focused) {
             return;
         }
+        // A lone slash replacing a selection must not submit the old draft in
+        // the same batch. Appending a slash to a path is still ordinary input.
+        let replaces_all = text.is_empty()
+            || (!offered
+                && ctx.input(|i| {
+                    (i.key_pressed(Key::Enter) || i.key_pressed(Key::Tab))
+                        && i.events
+                            .iter()
+                            .any(|e| matches!(e, Event::Text(t) | Event::Paste(t) if t == "/"))
+                })
+                && egui::TextEdit::load_state(ctx, editor)
+                    .and_then(|state| state.cursor.char_range())
+                    .is_some_and(|r| r.as_sorted_char_range() == (0..text.chars().count())));
         let mut escape = false;
         let mut tab = false;
         ctx.input_mut(|i| {
@@ -56,14 +73,19 @@ impl Completion {
                     })
                     .flatten()
                     .peekable();
-                if inserted.peek().is_none() {
-                    return;
-                }
-                let mut tail = inserted.chain(text.chars().rev());
-                if !MODEL.chars().rev().all(|c| tail.next() == Some(c))
-                    || tail.next().is_some_and(|c| !c.is_whitespace())
+                if !(replaces_all
+                    && inserted.peek() == Some(&'/')
+                    && inserted.clone().nth(1).is_none())
                 {
-                    return;
+                    if inserted.peek().is_none() {
+                        return;
+                    }
+                    let mut tail = inserted.chain(text.chars().rev());
+                    if !MODEL.chars().rev().all(|c| tail.next() == Some(c))
+                        || tail.next().is_some_and(|c| !c.is_whitespace())
+                    {
+                        return;
+                    }
                 }
             }
             let mut actions = 0;
@@ -118,13 +140,28 @@ impl Completion {
         }
     }
 
-    fn after(&mut self, output: &TextEditOutput, text: &str, owner: Option<Id>) -> bool {
+    fn after(&mut self, output: &TextEditOutput, text: &str, owner: Option<Id>) -> Option<usize> {
         let prior = self.offer.take();
+        let start = token_start(text)?;
         let field = &output.response;
         let ctx = &field.ctx;
 
-        if !matches(text) || !field.interact_rect.is_positive() || !ctx.input(|i| i.focused) {
-            return false;
+        if !field.interact_rect.is_positive() || !ctx.input(|i| i.focused) {
+            return None;
+        }
+        // Paste and composition preserve the literal slash, never prime or
+        // confirm a choice. Keep /model's existing pasted-token behavior.
+        if text == "/"
+            && ctx.input(|i| {
+                i.events.iter().any(|e| match e {
+                    Event::Paste(_) | Event::Cut => true,
+                    Event::Ime(event) => !matches!(event, egui::ImeEvent::Enabled),
+                    Event::Text(t) => t != "/",
+                    _ => false,
+                })
+            })
+        {
+            return None;
         }
         let frame = ctx.cumulative_frame_nr();
         let key = Id::new(("model-command", field.id, text));
@@ -141,7 +178,7 @@ impl Completion {
         // A restored draft, cursor move, programmatic update or IME preedit
         // isn't a typed command. Escape remains dismissed until the next edit.
         if !edit && prior.is_none() {
-            return false;
+            return None;
         }
         let pointer = prior.as_ref().is_some_and(|old| {
             ctx.input(|i| {
@@ -155,7 +192,7 @@ impl Completion {
             .cursor_range
             .is_some_and(|r| r.is_empty() && r.primary.index == text.chars().count());
         if !(pointer || (field.has_focus() && end)) {
-            return false;
+            return None;
         }
         let response = egui::Area::new(key.with(owner))
             .order(egui::Order::Foreground)
@@ -171,8 +208,8 @@ impl Completion {
                                 ui,
                                 Icon::Chat,
                                 crate::locale::tr(
-                                    "/model   Choose a model for this thread",
-                                    "/model   이 대화의 모델 선택",
+                                    "/model   Switch response model for this thread",
+                                    "/model   이 스레드의 응답 모델 전환",
                                 ),
                                 true,
                             )
@@ -212,7 +249,7 @@ impl Completion {
                 visible,
             });
         }
-        confirmed
+        confirmed.then_some(start)
     }
 }
 
@@ -231,7 +268,13 @@ impl App {
         self.commands.ime_owner.is_none()
             && !self.commands.palette
             && !self.commands.picker.open()
-            && !self.settings.visible
+            && !self.composer_covered()
+            && !self.commands.find
+            && !self.guest.dialog_open()
+            && !self.inbox.tag_dialog_open()
+            && !self.tools.review.dialog_open()
+            && !self.permission_pending()
+            && ctx.memory(|m| m.top_modal_layer().is_none())
             && self.rename.is_none()
             && !self.stash_open
             && self.sending.is_none()
@@ -241,7 +284,12 @@ impl App {
     }
 
     pub(crate) fn model_command_input(&mut self, ctx: &Context, editor: Id) {
-        if self.model_command_available(ctx) {
+        // A newly opened dialog can still leave the composer focused for
+        // this frame. Consume its old offer, never a different field's keys.
+        if self.model_command_available(ctx)
+            || (self.commands.picker.completion.offer.is_some()
+                && ctx.memory(|m| m.has_focus(editor)))
+        {
             self.commands
                 .picker
                 .completion
@@ -250,7 +298,9 @@ impl App {
     }
 
     pub(crate) fn model_command_menu(&mut self, output: &TextEditOutput) {
-        if !matches(&self.draft.text) || !self.model_command_available(&output.response.ctx) {
+        if token_start(&self.draft.text).is_none()
+            || !self.model_command_available(&output.response.ctx)
+        {
             self.commands.picker.completion = Completion::default();
             return;
         }
@@ -259,7 +309,7 @@ impl App {
             .commands
             .picker
             .command_owner(&self.config, (&self.provider, &self.model));
-        if self
+        if let Some(start) = self
             .commands
             .picker
             .completion
@@ -271,9 +321,7 @@ impl App {
                 (&self.provider, &self.model),
             );
             if self.commands.picker.open() {
-                self.draft
-                    .text
-                    .truncate(self.draft.text.len() - MODEL.len());
+                self.draft.text.truncate(start);
             }
         }
     }
