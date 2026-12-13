@@ -3,6 +3,8 @@ use crate::app::id;
 use crate::locale::{message, tr};
 use crate::settings::{Policy, lock_note, managed_checkbox};
 
+mod intent;
+
 fn collection(kind: &str) -> &'static str {
     match kind {
         "ssh" => "deviceHosts",
@@ -56,6 +58,7 @@ pub(super) struct Editor {
     remove: bool,
     key: &'static str,
     existing: bool,
+    intent: intent::Intent,
 }
 impl Editor {
     pub(super) fn new(config: Option<&Value>, kind: &str) -> Self {
@@ -75,6 +78,7 @@ impl Editor {
                 "agentToken"
             },
             existing: config.is_some(),
+            intent: Default::default(),
         }
     }
     pub(super) fn receive(&mut self, v: Value) {
@@ -162,6 +166,7 @@ impl Editor {
     fn ui(&mut self, ui: &mut Ui) -> Decision {
         let kind = s(&self.host, "kind").to_string();
         let old = self.host.clone();
+        let clearing = self.clear;
         let token = self.token.clone();
         let mut decision = Decision::None;
         ui.horizontal_wrapped(|ui| {
@@ -171,6 +176,7 @@ impl Editor {
             ui.strong(kind_title(&kind));
         });
         ui.add_space(8.);
+        self.enable_actions(ui);
         entry(
             ui,
             &mut self.host,
@@ -348,7 +354,11 @@ impl Editor {
                 }
             });
         }
+        if old != self.host || token != self.token || clearing != self.clear {
+            self.edited();
+        }
         ui.add_space(10.);
+        let confirming = self.remove;
         if self.remove {
             ui.label(tr(
                 "Remove this host and its saved credentials?",
@@ -358,16 +368,17 @@ impl Editor {
                 if ui.button(tr("Cancel", "취소")).clicked() {
                     self.remove = false;
                 }
-                if ui
-                    .button(RichText::new(tr("Confirm removal", "삭제 확인")).color(error_color()))
-                    .clicked()
-                {
+                if self.clicked(
+                    ui.button(
+                        RichText::new(tr("Confirm removal", "삭제 확인")).color(error_color()),
+                    ),
+                ) {
                     decision = Decision::Save;
                 }
             });
         } else {
             ui.horizontal_wrapped(|ui| {
-                if button(
+                if self.clicked(button(
                     ui,
                     Icon::Refresh,
                     if kind == "ssh" {
@@ -376,18 +387,21 @@ impl Editor {
                         tr("Check account", "계정 확인")
                     },
                     false,
-                )
-                .clicked()
-                {
+                )) {
                     decision = Decision::Verify;
                 }
-                if primary(ui, Icon::Check, tr("Save host", "저장")).clicked() {
+                if self.clicked(primary(ui, Icon::Check, tr("Save host", "저장"))) {
                     decision = Decision::Save;
                 }
-                if self.existing && ui.button(tr("Remove host", "호스트 삭제")).clicked() {
+                if self.existing && self.clicked(ui.button(tr("Remove host", "호스트 삭제"))) {
                     self.remove = true;
                 }
             });
+        }
+        // One gesture must not change Save into Remove, or Cancel into Save.
+        if matches!(decision, Decision::Save) && confirming != self.remove {
+            self.edited();
+            return Decision::None;
         }
         decision
     }
@@ -438,6 +452,8 @@ impl App {
     }
     pub(crate) fn device_options(&mut self, ui: &mut Ui) {
         let busy = self.device_busy();
+        let clock = self.jobs.provider_clock();
+        let ready = !busy && self.device_form_ready(clock);
         let settings = &self.config["settings"];
         let policy = Policy::from_config(&self.config);
         let page = &mut self.tools.device;
@@ -453,7 +469,14 @@ impl App {
             });
         }
         if let Some(editor) = &mut page.editor {
+            editor.begin(ui, &self.config, self.generation, clock, ready);
             let decision = ui.add_enabled_ui(!busy, |ui| editor.ui(ui)).inner;
+            if (editor.remove || matches!(decision, Decision::Verify | Decision::Save))
+                && !self.jobs.provider_catalog_ready(clock)
+            {
+                editor.retire();
+                return;
+            }
             match decision {
                 Decision::None => {}
                 Decision::Back => {
@@ -471,6 +494,7 @@ impl App {
                             .unwrap()
                             .remove("simlockDeviceHostsEnabled");
                     }
+                    editor.retire();
                     self.device_job(Save, "server.updateSettings", json!({"patch":patch}));
                 }
             }
@@ -517,7 +541,7 @@ impl App {
                 if button(ui,Icon::Refresh,tr("Check", "확인"),false).clicked(){job=Some((Inspect,"device.list",json!({"inspectOnly":true})));}
                 for kind in ["ssh","eas","simlock"]{
                     let lock=policy.setting(collection(kind));
-                    if ui.add_enabled_ui(lock.is_none(),|ui|button(ui,Icon::Plus,label(kind),false)).inner.clicked(){page.editor=Some(Editor::new(None,kind));}
+                    if ui.add_enabled_ui(ready&&lock.is_none(),|ui|button(ui,Icon::Plus,label(kind),false)).inner.clicked(){page.editor=Some(Editor::new(None,kind));}
                     lock_note(ui,lock);
                 }
             });
@@ -542,7 +566,7 @@ impl App {
                             if state["status"]!="idle"{
                                 status_chip(ui,state);
                             }
-                            if kind!="local"&&ui.add_enabled(!policy.locked(collection(kind)),egui::Button::new(tr("Edit", "편집"))).clicked(){page.editor=Some(Editor::new(Some(host),kind));}
+                            if kind!="local"&&ui.add_enabled(ready&&!policy.locked(collection(kind)),egui::Button::new(tr("Edit", "편집"))).clicked(){page.editor=Some(Editor::new(Some(host),kind));}
                             if enabled&&ui.button(tr("Reconnect", "다시 연결")).clicked(){job=Some((List,"device.list",json!({"retryHostId":host["id"]})));}
                         });
                         if let Some(detail)=state["detail"].as_str(){caption(ui,detail);}

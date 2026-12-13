@@ -1,7 +1,7 @@
 //! Scope-specific callers must reset the press whenever the target changes.
 // Keep egui's button ID stable across language changes. A release followed
 // by a new press in the same input batch cannot authorize the old release.
-pub(super) fn clicked(response: egui::Response, pressed: &mut Option<egui::Id>) -> bool {
+pub(crate) fn clicked(response: egui::Response, pressed: &mut Option<egui::Id>) -> bool {
     if !response.enabled() {
         response.surrender_focus();
         return false;

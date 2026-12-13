@@ -48,7 +48,7 @@ mod access;
 mod accounts;
 pub(crate) mod agents;
 mod chat_width;
-mod confirmation;
+pub(crate) mod confirmation;
 mod connect;
 mod flows;
 pub(crate) mod forms;

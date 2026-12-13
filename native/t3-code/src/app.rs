@@ -640,6 +640,7 @@ impl App {
                 return;
             }
         };
+        self.observe_device_config(job, &data);
         match job {
             Job::MoveOptions
             | Job::Handoff
