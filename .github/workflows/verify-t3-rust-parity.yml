@@ -48,6 +48,23 @@ jobs:
       - name: Test native application widgets
         if: ${{ !cancelled() }}
         run: cargo +1.100.1 test --locked -p t3-code --bin t3-code --all-features
+      # libtest succeeds for an empty filter; require each exact named pass.
+      - name: Check native folder selection and draft recovery in a temporary profile
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          export GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
+          case_name=desktop_selection_and_drafts_survive_restart_but_do_not_grant_rpc_access
+          cargo +1.100.1 test --offline --locked -p t3-server --all-features --test native "$case_name" -- --exact --format pretty --color never |
+            awk -v name="$case_name" '{ sub(/\r$/, ""); print } $0 == ("test " name " ... ok") { hits++ } END { exit (hits != 1) }'
+      - name: Check declined edits, context and replay with the offline ACP fixture
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          export GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
+          case_name=acp_sessions_permission_modes_context_and_replay
+          cargo +1.100.1 test --offline --locked -p t3-code --features smoke --test providers "$case_name" -- --exact --format pretty --color never |
+            awk -v name="$case_name" '{ sub(/\r$/, ""); print } $0 == ("test " name " ... ok") { hits++ } END { exit (hits != 1) }'
       - name: Test independent Rust mobile Home view
         if: ${{ !cancelled() }}
         run: cargo +1.100.1 test --manifest-path mobile-view/Cargo.toml --locked
