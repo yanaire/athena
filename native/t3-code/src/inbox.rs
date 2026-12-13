@@ -402,6 +402,17 @@ impl Inbox {
     }
 }
 
+pub(crate) fn settlement_action(t: &Value) -> Value {
+    if t["settledOverride"] == "settled" {
+        return json!({"type":"thread.unsettle","reason":"user"});
+    }
+    let mut a = json!({"type":"thread.settle"});
+    if !t["latestRunId"].is_null() {
+        a["expectedLatestRunId"] = t["latestRunId"].clone();
+    }
+    a
+}
+
 // egui keeps the original widget ID while a button is down, even if a
 // refresh moves that row. Don't activate it on release over another row.
 // Keyboard activation does not have a pointer position.
@@ -571,7 +582,7 @@ impl App {
                     .button(tr("Un-settle thread", "진행 중으로 되돌리기"))
                     .clicked()
                 {
-                    action = Some(json!({"type":"thread.unsettle","reason":"user"}));
+                    action = Some(settlement_action(t));
                 }
             } else if ui
                 .add_enabled(
@@ -584,11 +595,7 @@ impl App {
                 ))
                 .clicked()
             {
-                let mut a = json!({"type":"thread.settle"});
-                if !t["latestRunId"].is_null() {
-                    a["expectedLatestRunId"] = t["latestRunId"].clone();
-                }
-                action = Some(a);
+                action = Some(settlement_action(t));
             }
             let mut enabled = t["autoSettleDisabledAt"].is_null();
             if ui

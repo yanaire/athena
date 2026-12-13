@@ -15,6 +15,7 @@ mod keyboard;
 mod new_thread;
 mod path_completion;
 mod picker;
+mod settle;
 pub(crate) use keyboard::{composer_id, insert_suggestion, take_send, take_suggestion};
 
 const COMMANDS: &[(&str, &str, &str)] = &[
@@ -347,6 +348,7 @@ impl PermissionRequest {
 
 #[derive(Default)]
 pub struct Commands {
+    settle: settle::Guard,
     favorite_change: Option<favorites::Change>,
     permission_request: Option<PermissionRequest>,
     pub palette: bool,
@@ -410,10 +412,10 @@ fn fits(binding: &Value, key: &str, m: Modifiers, requires_modifier: bool) -> bo
         && m.shift == (rule["shiftKey"] == true || shifted_send)
 }
 
-// consume_key(COMMAND, O) ignores extra Shift/Alt. Leave those chords
-// intact for the configured bindings (notably chat.new on Mod+Shift+O).
-fn take_folder_key(events: &mut Vec<egui::Event>) -> Option<bool> {
-    let mut open = None;
+// consume_key ignores extra Shift/Alt. Let configured chords such as
+// Mod+Shift+O (new thread) and Mod+Shift+S (settle thread) resolve normally.
+fn take_file_key(events: &mut Vec<egui::Event>, target: Key) -> Option<bool> {
+    let mut matched = None;
     let mut presses = 0;
     events.retain(|event| {
         if let egui::Event::Key {
@@ -425,17 +427,17 @@ fn take_folder_key(events: &mut Vec<egui::Event>) -> Option<bool> {
         } = event
         {
             presses += 1;
-            if *key == Key::O
+            if *key == target
                 && modifiers.matches_exact(Modifiers::COMMAND)
                 && !(modifiers.ctrl && modifiers.mac_cmd)
             {
-                open = Some(!repeat);
+                matched = Some(!repeat);
                 return false;
             }
         }
         true
     });
-    open.map(|fresh| fresh && presses == 1)
+    matched.map(|fresh| fresh && presses == 1)
 }
 
 fn queue_owns_enter(detail: &Value) -> bool {
@@ -778,6 +780,7 @@ impl App {
             self.commands.permission_request = None;
         }
         let ime = self.commands.begin_keyboard_frame(ctx, &self.thread);
+        let settle_owner = settle::observe(self, ctx);
         let modal = self.moving.is_some() || self.rewind.is_some();
         let settings =
             !ime && !modal && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma));
@@ -803,7 +806,7 @@ impl App {
             }
             return;
         }
-        if let Some(open) = ctx.input_mut(|i| take_folder_key(&mut i.events)) {
+        if let Some(open) = ctx.input_mut(|i| take_file_key(&mut i.events, Key::O)) {
             if open && ctx.input(|i| i.focused) {
                 self.pick_folder();
             }
@@ -813,9 +816,11 @@ impl App {
         // not steal a composer stash, nor should a clean file stash the chat.
         if !self.commands.composer_focus
             && self.tools.dirty()
-            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S))
+            && let Some(save) = ctx.input_mut(|i| take_file_key(&mut i.events, Key::S))
         {
-            self.save_file();
+            if save && ctx.input(|i| i.focused) {
+                self.save_file();
+            }
             return;
         }
         let events = ctx.input(|i| {
@@ -972,6 +977,28 @@ impl App {
                 });
                 continue;
             }
+            if command.as_deref() == Some("thread.settle") {
+                // Do not turn the former modified-S save collision into
+                // a different write. Unrelated custom bindings still win.
+                let collision = key == Key::S
+                    && mods.command
+                    && !self.commands.composer_focus
+                    && self.tools.dirty();
+                if single_key
+                    && !repeat
+                    && !collision
+                    && let Some(owner) = settle_owner
+                {
+                    self.commands.settle.shortcut(ctx, owner);
+                    self.perform(ctx, "thread.settle");
+                }
+                ctx.input_mut(|i| {
+                    i.events.retain(|e| {
+                        !matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && *modifiers == mods)
+                    });
+                });
+                continue;
+            }
             if let Some(command) = command
                 && self.perform(ctx, &command)
             {
@@ -1107,7 +1134,10 @@ impl App {
             "thread.stop"=>self.command(Job::Mutate,json!({"type":"thread.stop"})),
             "thread.pin"=>self.command(Job::Mutate,json!({"type":if self.detail["thread"]["pinnedAt"].is_string(){"thread.unpin"}else{"thread.pin"}})),
             "thread.archive"=>self.command(Job::Mutate,json!({"type":if self.detail["thread"]["archivedAt"].is_string(){"thread.unarchive"}else{"thread.archive"}})),
-            "thread.settle"=>self.command(Job::Mutate,json!({"type":if self.detail["thread"]["settledAt"].is_string(){"thread.unsettle"}else{"thread.settle"}})),
+            "thread.settle"=>{
+                let Some(action)=settle::take(self,ctx) else{return false;};
+                self.command(Job::Mutate,action);
+            }
             "thread.copyReference"=>ctx.copy_text(format!("t3code://thread/{}/{}",s(&self.config["environment"],"environmentId"),self.thread)),
             other if other.starts_with("thread.jump.")=>{
                 if let Ok(idx)=other[12..].parse::<usize>(){self.step_thread(0,Some(idx.saturating_sub(1)));}
@@ -1254,6 +1284,7 @@ impl Commands {
         self.new_thread = None;
         self.palette = true;
         self.picker.close();
+        self.settle.open_palette();
         self.palette_visit = Some(visit);
         self.palette_sequence = shell["snapshotSequence"].as_u64();
         self.highlighted = None;
@@ -1361,7 +1392,13 @@ impl Commands {
                                     && response.rect.contains(pos)
                                     && ui.clip_rect().contains(pos)
                             });
-                        if !composing && (clicked || (active && enter && visible)) {
+                        let picked = !composing && (clicked || (active && enter && visible));
+                        if *key == PaletteTarget::Command("thread.settle")
+                            && !self.settle.palette_pick(&response, picked)
+                        {
+                            continue;
+                        }
+                        if picked {
                             selected = Some(key.clone());
                         }
                     }
@@ -1604,8 +1641,17 @@ mod tests {
 
     #[test]
     fn open_folder_does_not_steal_new_thread_or_modified_o() {
+        check_file_key(Key::O);
+    }
+
+    #[test]
+    fn save_does_not_steal_settle_or_modified_s() {
+        check_file_key(Key::S);
+    }
+
+    fn check_file_key(target: Key) {
         let key = |modifiers, pressed, repeat| egui::Event::Key {
-            key: Key::O,
+            key: target,
             physical_key: None,
             pressed,
             repeat,
@@ -1622,16 +1668,16 @@ mod tests {
             ] {
                 let chord = key(cmd | extra, true, false);
                 let mut events = vec![chord.clone(), key(cmd, false, false)];
-                assert_eq!(take_folder_key(&mut events), None);
+                assert_eq!(take_file_key(&mut events, target), None);
                 assert_eq!(events.len(), 2);
                 let mut mixed = vec![key(cmd, true, false), chord.clone()];
-                assert_eq!(take_folder_key(&mut mixed), Some(false));
+                assert_eq!(take_file_key(&mut mixed, target), Some(false));
                 assert_eq!(mixed, vec![chord]);
             }
             for repeat in [true, false] {
                 let release = key(cmd, false, false);
                 let mut events = vec![key(cmd, true, repeat), release.clone()];
-                assert_eq!(take_folder_key(&mut events), Some(!repeat));
+                assert_eq!(take_file_key(&mut events, target), Some(!repeat));
                 assert_eq!(events, vec![release]);
             }
         }
