@@ -15,6 +15,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use tokio::sync::{mpsc, watch};
+mod recovery;
 
 #[derive(Default)]
 pub(super) struct Frames {
@@ -25,6 +26,8 @@ pub(super) struct Frames {
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Viewer {
+    #[serde(skip)]
+    native: bool,
     interactive: Option<bool>,
     paused: bool,
     max_width: Option<u64>,
@@ -76,6 +79,7 @@ async fn upgrade(
         return StatusCode::FORBIDDEN.into_response();
     }
     let options = Viewer {
+        native: false,
         interactive: Some(args.interactive != Some(false) && session.permits("preview:operate")),
         paused: args.paused.unwrap_or(false),
         max_width: args.max_width,
@@ -141,10 +145,18 @@ async fn transport(
     }
 }
 
+impl Viewer {
+    fn desktop() -> Self {
+        Self {
+            native: true,
+            ..Self::default()
+        }
+    }
+}
 impl crate::Workspace {
     pub fn browser_view(&self, thread: &str, tab: &str) -> Result<BrowserView> {
         let tab = self.0.preview.lookup(thread, tab)?;
-        connect(self.0.clone(), tab, Viewer::default(), None)
+        connect(self.0.clone(), tab, Viewer::desktop(), None)
     }
     pub fn browser_changes(&self) -> broadcast::Receiver<Value> {
         self.0.preview.changes.subscribe()
@@ -309,6 +321,7 @@ async fn pump(
     if lock(&tab.data).inline {
         tab.claim(&owner, false)?;
     }
+    let mut repair = recovery::Repair::default();
     let mut paused = options.paused;
     let mut pending = false;
     let mut size = viewport(&tab);
@@ -370,8 +383,14 @@ async fn pump(
                 let Some(msg)=msg else{break;};
                 match s(&msg,"type"){
                     "ack"=>pending=false,
-                    "pause"=>{paused=true;frames=None;pending=false;}
-                    "resume"=>if paused{paused=false;let mut rx=start().await?;rx.mark_changed();frames=Some(rx);},
+                    "pause"=>{paused=true;frames=None;pending=false;repair=Default::default();}
+                    "resume"=>if paused{
+                        paused=false;
+                        let mut rx=start().await?;
+                        rx.mark_changed();
+                        frames=Some(rx);
+                        if options.native{repair.changed(&tab,&owner);}
+                    },
                     "takeControl"|"releaseControl"|"dialog" if enabled=>{
                         if let Some(answer)=input::viewer(&host,&tab,&owner,&msg).await?{post(answer).await?;}
                     }
@@ -379,21 +398,37 @@ async fn pump(
                     _=>{}
                 }
             }
-            event=events.recv()=>match event{
+            event=events.recv()=>{
+                if options.native && !paused && event.as_ref().ok().is_none_or(|v| matches!(s(v,"type"),"control"|"viewport")) {
+                    repair.changed(&tab,&owner);
+                }
+                match event{
                 Ok(v) if v["type"]=="control"=>post(tab.control(&owner,enabled)).await?,
                 Ok(v) if v["type"]=="fileChooser"&&!tab.owns(&owner)=>{},
                 Ok(v)=>post(v).await?,
                 Err(broadcast::error::RecvError::Lagged(_))=>post(tab.control(&owner,enabled)).await?,
                 Err(_)=>break,
+                }
             },
             result=async{frames.as_mut().unwrap().changed().await},if frames.is_some()&&!pending=>{
                 result?;
                 let current=viewport(&tab);
                 if current!=size{post(current.clone()).await?;size=current;}
                 let image=frames.as_mut().unwrap().borrow_and_update().clone();
-                if let Some(data)=image{
+                if let Some(data)=image && (!options.native || repair.forward(&tab,&owner,&data)){
                     out.send(BrowserEvent::Image(data)).await?;
                     pending=true;
+                }
+            }
+            frame=repair.next(&tab,&owner),if repair.pending() && frames.is_some() && !pending=>{
+                if let Some(data)=frame {
+                    let current=viewport(&tab);
+                    if current!=size{post(current.clone()).await?;size=current;}
+                    let slot=out.reserve().await?;
+                    if repair.current(&tab,&owner) {
+                        slot.send(BrowserEvent::Image(data));
+                        pending=true;
+                    }
                 }
             }
         }
@@ -413,3 +448,6 @@ pub(super) async fn desktop(host: &Shared, method: &str, input: &Value) -> Resul
         _ => bail!("Unknown browser request"),
     }
 }
+
+#[cfg(test)]
+mod recovery_tests;
