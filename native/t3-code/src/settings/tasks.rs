@@ -299,29 +299,100 @@ fn edit_webhook(ui: &mut Ui, schedule: &mut Value) {
     });
 }
 
-fn destination(ui: &mut Ui, item: &mut Value, shell: &Value) {
+fn destination(ui: &mut Ui, item: &mut Value, shell: &Value, visit: egui::Id) {
+    // Combo-box rows otherwise inherit clicks by position. Only scope the open
+    // list, never the editor, so a refresh cannot discard input or move focus.
+    fn menu<'a>(
+        ui: &mut Ui,
+        visit: egui::Id,
+        options: impl Iterator<Item = &'a Value>,
+        show: impl FnOnce(&mut Ui),
+    ) {
+        let list = options.fold(visit, |id, row| {
+            id.with((s(row, "id"), s(row, "title"), s(row, "runtimeMode")))
+        });
+        let key = ui.id().with("task-choices");
+        let now = ui.ctx().cumulative_frame_nr();
+        let epoch = ui.data_mut(|data| {
+            // Remember changes even if the same list returns before release.
+            let (last, frame, epoch) = data.get_temp_mut_or(key, (list, now, 0_u64));
+            if *last != list || now.saturating_sub(*frame) > 1 {
+                *epoch = epoch.wrapping_add(1);
+                *last = list;
+            }
+            *frame = now;
+            *epoch
+        });
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        ui.push_id((list, epoch), show);
+    }
+    let visit = visit.with((
+        crate::locale::is_ko(),
+        &item["id"],
+        &item["projectId"],
+        &item["threadId"],
+        &item["threadMode"],
+        &item["modelSelection"]["instanceId"],
+    ));
+
+    // Only the rank among identical titles is visible. The actual list stays
+    // in server order and the existing selected values stay untouched.
+    fn labels<'a>(options: impl Iterator<Item = &'a Value>) -> impl Fn(&Value) -> String {
+        let mut groups = std::collections::HashMap::<&str, Vec<&str>>::new();
+        for option in options {
+            let key = s(option, "id");
+            if !key.is_empty() {
+                groups.entry(s(option, "title")).or_default().push(key);
+            }
+        }
+        groups.retain(|_, ids| {
+            ids.sort_unstable();
+            ids.dedup();
+            ids.len() > 1
+        });
+        move |option| {
+            let title = s(option, "title");
+            if let Some(ids) = groups.get(title)
+                && let Ok(rank) = ids.binary_search(&s(option, "id"))
+            {
+                return format!("{}/{} · {title}", rank + 1, ids.len());
+            }
+            title.to_owned()
+        }
+    }
+
     ui.horizontal_wrapped(|ui| {
         ui.label(tr("Project", "프로젝트"));
-        let name = rows(shell, "projects")
+        let projects = rows(shell, "projects");
+        let label = labels(projects.iter());
+        let name = projects
             .iter()
             .find(|p| p["id"] == item["projectId"])
-            .map_or(tr("Select a project", "프로젝트 선택"), |p| {
-                s(p, "title")
-            });
+            .map_or_else(
+                || tr("Select a project", "프로젝트 선택").to_owned(),
+                &label,
+            );
         egui::ComboBox::from_id_salt("task-project")
-            .selected_text(name)
+            .truncate()
+            .selected_text(&name)
             .show_ui(ui, |ui| {
-                for p in rows(shell, "projects") {
-                    if ui
-                        .selectable_value(&mut item["projectId"], p["id"].clone(), s(p, "title"))
-                        .changed()
-                    {
-                        item["threadId"] = Value::Null;
-                        item["unbindThread"] = json!(true);
-                        item["workspaceStrategy"] = json!({"type":"root"});
+                menu(ui, visit, projects.iter(), |ui| {
+                    for p in projects {
+                        let title = label(p);
+                        if ui
+                            .selectable_value(&mut item["projectId"], p["id"].clone(), &title)
+                            .on_hover_text(title)
+                            .changed()
+                        {
+                            item["threadId"] = Value::Null;
+                            item["unbindThread"] = json!(true);
+                            item["workspaceStrategy"] = json!({"type":"root"});
+                        }
                     }
-                }
-            });
+                });
+            })
+            .response
+            .on_hover_text(name);
         if item["threadId"].is_null() {
             let strategy = &mut item["workspaceStrategy"];
             if ui
@@ -379,41 +450,57 @@ fn destination(ui: &mut Ui, item: &mut Value, shell: &Value) {
         }
         if item["threadMode"] != "new_thread" {
             let threads = rows(shell, "threads");
+            let project = item["projectId"].clone();
+            let options = threads
+                .iter()
+                .filter(|t| t["projectId"] == project && t["archivedAt"].is_null());
+            let label = labels(options.clone());
             let name = threads
                 .iter()
                 .find(|t| t["id"] == item["threadId"])
-                .map_or(tr("Create on first run", "첫 실행에 생성"), |t| {
-                    s(t, "title")
-                });
+                .map_or_else(
+                    || tr("Create on first run", "첫 실행에 생성").to_owned(),
+                    &label,
+                );
+            // ComboBox::width is a minimum: a horizontal child cannot wrap
+            // itself if only a sliver of the previous row remains.
+            const WIDTH: f32 = 174.;
+            if ui.available_size_before_wrap().x < WIDTH {
+                ui.end_row();
+            }
             egui::ComboBox::from_id_salt("bound")
-                .width(174.)
-                .selected_text(name)
+                .width(WIDTH)
+                .truncate()
+                .selected_text(&name)
                 .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(
-                            item["threadId"].is_null(),
-                            tr("Create on first run", "첫 실행에 생성"),
-                        )
-                        .clicked()
-                    {
-                        item["threadId"] = Value::Null;
-                        item["unbindThread"] = json!(true);
-                    }
-                    for t in threads {
-                        if t["projectId"] != item["projectId"] || !t["archivedAt"].is_null() {
-                            continue;
-                        }
+                    menu(ui, visit, options.clone(), |ui| {
                         if ui
-                            .selectable_value(&mut item["threadId"], t["id"].clone(), s(t, "title"))
+                            .selectable_label(
+                                item["threadId"].is_null(),
+                                tr("Create on first run", "첫 실행에 생성"),
+                            )
                             .clicked()
                         {
-                            item["unbindThread"] = json!(false);
-                            if t["runtimeMode"].is_string() {
-                                item["runtimeMode"] = t["runtimeMode"].clone();
+                            item["threadId"] = Value::Null;
+                            item["unbindThread"] = json!(true);
+                        }
+                        for t in options {
+                            let title = label(t);
+                            if ui
+                                .selectable_value(&mut item["threadId"], t["id"].clone(), &title)
+                                .on_hover_text(title)
+                                .clicked()
+                            {
+                                item["unbindThread"] = json!(false);
+                                if t["runtimeMode"].is_string() {
+                                    item["runtimeMode"] = t["runtimeMode"].clone();
+                                }
                             }
                         }
-                    }
-                });
+                    });
+                })
+                .response
+                .on_hover_text(name);
         }
     });
 }
@@ -529,7 +616,12 @@ impl App {
         let policy = Policy::from_config(&self.config);
         let hooks = !lock_note(ui, policy.denial("webhookTasks"));
         card(ui, |ui| choose_schedule(ui, &mut item["schedule"], hooks));
-        destination(ui, &mut item, &self.shell);
+        let visit = egui::Id::new((
+            self.generation,
+            self.jobs.provider_clock(),
+            s(&self.config["environment"], "environmentId"),
+        ));
+        destination(ui, &mut item, &self.shell, visit);
         let permitted = model(ui, &self.config, &mut item);
         if item["threadId"].is_string() {
             caption(

@@ -193,7 +193,7 @@ fn resize_during_press_does_not_activate_another_section_and_close_still_dismiss
 fn switching_into_a_wide_form_and_back_preserves_the_real_page_selection() {
     for (tab, min) in [
         (8, 954_f32),
-        (7, 820.),
+        (7, 640.),
         (2, 820.),
         (3, 640.),
         (11, 820.),
@@ -208,7 +208,7 @@ fn switching_into_a_wide_form_and_back_preserves_the_real_page_selection() {
         assert_eq!(d.requests, vec![tab]);
         let (id, form) = d.page.unwrap();
         assert!(form.width() >= min.min(942.));
-        if tab == 3 {
+        if matches!(tab, 3 | 7) {
             assert!(text(&out, label(tab)).right() < form.left());
         } else {
             assert!(text(&out, label(tab)).bottom() < form.top());
@@ -431,4 +431,30 @@ fn repeated_escape_and_ime_cancellation_do_not_dismiss_settings() {
     d.key(Key::Escape);
     assert!(!d.open);
     assert!(d.requests.is_empty());
+}
+
+#[test]
+fn shortcuts_and_scheduled_tasks_share_the_same_rail_across_tab_changes() {
+    for language in [Language::English, Language::Korean] {
+        for width in [978., 1023., 1024.] {
+            let mut d = Demo::new(vec2(width, 656.), language, false);
+            let (_, body) = d.page.unwrap();
+            let mut shortcuts = None;
+            for tab in [3, 7, 3] {
+                let row = text(&d.draw(vec![]), label(tab));
+                assert!(row.right() < body.left());
+                d.pointer(row.center(), true);
+                d.pointer(row.center(), false);
+                assert_eq!(d.page.unwrap().1, body);
+                let out = d.draw(vec![]);
+                let (id, after) = d.page.unwrap();
+                assert_eq!(after, body);
+                assert_eq!(text(&out, label(tab)), row);
+                if tab == 3 {
+                    assert_eq!(*shortcuts.get_or_insert(id), id);
+                }
+            }
+            assert_eq!(d.requests, [3, 7, 3]);
+        }
+    }
 }
