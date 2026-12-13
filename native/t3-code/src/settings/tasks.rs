@@ -8,6 +8,7 @@ pub struct Tasks {
     requested: Option<TaskVisit>,
     owner: Option<TaskVisit>,
     action_epoch: u64,
+    save_visit: Option<(egui::Id, u64, u64)>,
     confirming_project: Option<egui::Id>,
     pub editor: Option<Value>,
     removing: Option<String>,
@@ -32,6 +33,84 @@ struct TaskVisit {
 }
 
 impl Tasks {
+    // A task can target a different project from the open conversation.
+    // Keep only the routing/version keys, never a provider name, prompt,
+    // model options, webhook data or a copy of the editor.
+    fn save_target(
+        &self,
+        config: &Value,
+        shell: &Value,
+        item: &Value,
+        visit: egui::Id,
+    ) -> Option<egui::Id> {
+        fn unique<'a>(list: &'a [Value], key: &Value) -> Option<&'a Value> {
+            let id = key.as_str()?;
+            let mut matches = list.iter().filter(|row| row["id"] == id);
+            let row = matches.next()?;
+            (!id.trim().is_empty() && matches.next().is_none()).then_some(row)
+        }
+
+        if item["id"].is_string() {
+            let saved = unique(rows(&self.snapshot, "tasks"), &item["id"])?;
+            if saved["updatedAt"] != item["updatedAt"] || saved["createdAt"] != item["createdAt"] {
+                return None;
+            }
+        }
+        let project = unique(rows(shell, "projects"), &item["projectId"])?;
+        let root = s(project, "workspaceRoot");
+        if root.is_empty() || !project["deletedAt"].is_null() {
+            return None;
+        }
+        let providers = rows(config, "providers");
+        let slot = providers
+            .iter()
+            .position(|p| p["instanceId"] == item["modelSelection"]["instanceId"])?;
+        let model_slot = rows(&providers[slot], "models")
+            .iter()
+            .position(|m| m["slug"] == item["modelSelection"]["model"]);
+        let mut target = visit.with((
+            s(item, "id"),
+            s(item, "projectId"),
+            s(project, "updatedAt"),
+            root,
+            project["archivedAt"].is_null(),
+            s(item, "runtimeMode"),
+            s(item, "threadMode"),
+            s(&item["workspaceStrategy"], "type"),
+            s(item, "interactionMode"),
+            slot,
+            model_slot,
+        ));
+        if !item["threadId"].is_null() {
+            let thread = unique(rows(shell, "threads"), &item["threadId"])?;
+            if thread["projectId"] != item["projectId"]
+                || !thread["archivedAt"].is_null()
+                || !thread["deletedAt"].is_null()
+                || thread["runtimeMode"] != item["runtimeMode"]
+            {
+                return None;
+            }
+            target = target.with((s(item, "threadId"), s(thread, "worktreePath")));
+        }
+        Some(target)
+    }
+
+    // The salt changes on a replaced target or a gap in consecutive UI passes.
+    // Returning to the old choice does not resurrect a pointer-down from it.
+    fn press_start(&mut self, target: Option<egui::Id>, now: u64) -> Option<u64> {
+        let previous = self.save_visit.take();
+        target.map(|target| {
+            let first = match previous {
+                Some((last, start, pass)) if last == target && now.saturating_sub(pass) == 1 => {
+                    start
+                }
+                _ => now,
+            };
+            self.save_visit = Some((target, first, now));
+            first
+        })
+    }
+
     fn cancel_actions(&mut self) {
         self.removing = None;
         self.rotating = None;
@@ -508,6 +587,7 @@ fn destination(ui: &mut Ui, item: &mut Value, shell: &Value, visit: egui::Id) {
 impl App {
     // Config may have been replaced even if all its public IDs stayed the same.
     pub(crate) fn invalidate_task_actions(&mut self) {
+        self.settings.tasks.save_visit = None;
         self.settings.tasks.cancel_actions();
     }
 
@@ -555,6 +635,7 @@ impl App {
         let tasks = &mut self.settings.tasks;
         match job {
             Job::Scheduled => {
+                tasks.save_visit = None;
                 tasks.cancel_actions();
                 tasks.owner = tasks.requested.take();
                 tasks.snapshot = data;
@@ -634,17 +715,30 @@ impl App {
         }
         let policy_ok = (hooks || item["schedule"]["type"] != "webhook")
             && !policy.mode_denied(s(&item, "runtimeMode"));
+        let ready = self.task_actions_ready();
+        let target = self
+            .settings
+            .tasks
+            .save_target(&self.config, &self.shell, &item, visit);
         let mut keep = true;
         ui.horizontal(|ui| {
             let valid =
                 !s(&item, "title").trim().is_empty() && !s(&item, "prompt").trim().is_empty();
+            let enabled = valid && ready && policy_ok && permitted && target.is_some();
+            let now = ui.ctx().cumulative_pass_nr();
+            let press = self
+                .settings
+                .tasks
+                .press_start(target.filter(|_| enabled), now);
             if ui
-                .add_enabled(
-                    valid && !busy && policy_ok && permitted,
-                    egui::Button::new(tr("Save task", "예약 저장")),
-                )
-                .clicked()
+                .push_id(("task-save", press), |ui| {
+                    ui.add_enabled(enabled, egui::Button::new(tr("Save task", "예약 저장")))
+                        .clicked()
+                })
+                .inner
+                && self.task_actions_ready()
             {
+                self.settings.tasks.save_visit = None;
                 let mut fields = item.clone();
                 fields["commandId"] = json!(id());
                 fields["requireExisting"] = json!(item["id"].is_string());
@@ -657,6 +751,25 @@ impl App {
                 keep = false;
             }
         });
+        if !busy && !self.jobs.busy(Job::Scheduled) && !self.jobs.busy(Job::Config) {
+            if !ready {
+                caption(
+                    ui,
+                    tr(
+                        "Reopen Tasks to refresh the current workspace.",
+                        "예약 작업을 다시 열어 현재 작업공간을 새로 고치세요.",
+                    ),
+                );
+            } else if permitted && target.is_none() {
+                caption(
+                    ui,
+                    tr(
+                        "Review the destination or reopen the changed task.",
+                        "대상을 확인하거나 변경된 작업을 다시 여세요.",
+                    ),
+                );
+            }
+        }
         if keep {
             self.settings.tasks.editor = Some(item);
         }
@@ -668,7 +781,9 @@ impl App {
             || self.settings.tasks.editor.is_some()
             || self.settings.tasks.inspecting.is_some()
         {
-            self.invalidate_task_actions();
+            // The editor retires list confirmations on every frame, but a
+            // Save press must survive until release on the same target.
+            self.settings.tasks.cancel_actions();
         }
         let zone = s(&self.settings.tasks.snapshot, "timeZone").to_owned();
         if let Some(item) = self.settings.tasks.editor.take() {
@@ -1084,3 +1199,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod save_tests;
