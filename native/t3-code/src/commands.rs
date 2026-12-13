@@ -16,6 +16,7 @@ mod new_thread;
 mod organize;
 mod path_completion;
 mod picker;
+mod reference;
 mod settle;
 mod stop;
 mod unassigned;
@@ -178,9 +179,19 @@ const COMMANDS: &[(&str, &str, &str)] = &[
 
 // Keep action IDs and source order stable across language changes. Only the
 // built-in name is localized; a user's project or thread title stays literal.
+#[cfg(test)]
 fn palette_commands(query: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    palette_actions(query, false)
+}
+
+fn palette_actions(query: &str, forge: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
     let query = query.trim().to_lowercase();
     COMMANDS.iter().filter_map(move |&(id, en, ko)| {
+        let (en, ko) = if forge && id == "thread.copyReference" {
+            ("Copy PR link", "PR 링크 복사")
+        } else {
+            (en, ko)
+        };
         let matches = query.is_empty()
             || [id, en, ko]
                 .iter()
@@ -229,9 +240,21 @@ enum PaletteTarget {
 }
 
 impl PaletteVisit {
-    fn results(&self, query: &str, config: &Value, shell: &Value) -> Vec<(PaletteTarget, String)> {
+    fn results(
+        &self,
+        query: &str,
+        config: &Value,
+        shell: &Value,
+        forge: bool,
+    ) -> Vec<(PaletteTarget, String)> {
         let mut entries = Vec::new();
-        for (cmd, title) in palette_commands(query) {
+        for (cmd, title) in palette_actions(query, forge) {
+            // egui-winit turns even Mod+Shift+C into Event::Copy. Do not
+            // advertise that inherited chord as a working PR action.
+            if forge && cmd == "thread.copyReference" {
+                entries.push((PaletteTarget::Command(cmd), title.to_owned()));
+                continue;
+            }
             let shortcut = rows(config, "keybindings")
                 .iter()
                 .rev()
@@ -353,6 +376,8 @@ impl PermissionRequest {
 pub struct Commands {
     settle: settle::Guard,
     stop: settle::Guard,
+    copy_pr: settle::Guard,
+    forge_palette: bool,
     pin: settle::Guard,
     archive: settle::Guard,
     favorite_change: Option<favorites::Change>,
@@ -786,6 +811,8 @@ impl App {
             self.commands.permission_request = None;
         }
         let ime = self.commands.begin_keyboard_frame(ctx, &self.thread);
+        let forge_was_open = self.forge.open();
+        let pr_owner = reference::observe(self, ctx);
         let stop_owner = stop::observe(self, ctx);
         let settle_owner = settle::observe(self, ctx);
         let (pin_owner, archive_owner) = organize::observe(self, ctx);
@@ -931,6 +958,21 @@ impl App {
                 continue;
             }
             let command = binding.map(|b| s(b, "command").to_owned());
+            if command.as_deref() == Some("thread.copyReference")
+                && (forge_was_open || self.forge.open())
+            {
+                if single_key
+                    && !repeat
+                    && !editable
+                    && let Some(owner) = pr_owner
+                {
+                    self.commands.copy_pr.shortcut(ctx, owner);
+                    if self.perform(ctx, "thread.copyReference") {
+                        ctx.input_mut(|i| i.consume_key(mods, key));
+                    }
+                }
+                continue;
+            }
             if let Some(cmd) = command
                 .as_deref()
                 .filter(|cmd| crate::inbox::navigation::handles(cmd))
@@ -1082,6 +1124,7 @@ impl App {
     }
 
     pub fn show_palette(&mut self) {
+        self.commands.forge_palette = self.forge.open();
         self.commands
             .open_palette(self.palette_visit(), &self.shell);
     }
@@ -1205,6 +1248,10 @@ impl App {
                 let Some(action)=settle::take(self,ctx) else{return false;};
                 self.command(Job::Mutate,action);
             }
+            "thread.copyReference" if self.forge.open()=>{
+                let Some(url) = reference::take(self,ctx) else {return false;};
+                ctx.copy_text(url.to_owned());
+            }
             "thread.copyReference"=>ctx.copy_text(format!("t3code://thread/{}/{}",s(&self.config["environment"],"environmentId"),self.thread)),
             other if other.starts_with("thread.jump.")=>{
                 if let Ok(idx)=other[12..].parse::<usize>(){self.step_thread(0,Some(idx.saturating_sub(1)));}
@@ -1231,6 +1278,8 @@ impl App {
                 && self.palette_visit() == visit
             {
                 match target {
+                    PaletteTarget::Command("thread.copyReference")
+                        if self.commands.forge_palette != self.forge.open() => {}
                     PaletteTarget::Command("composer.mode") => {
                         self.request_permission_menu(ctx, true)
                     }
@@ -1353,6 +1402,7 @@ impl Commands {
         self.picker.close();
         self.settle.open_palette();
         self.stop.open_palette();
+        self.copy_pr.open_palette();
         self.pin.open_palette();
         self.archive.open_palette();
         self.palette_visit = Some(visit);
@@ -1401,7 +1451,7 @@ impl Commands {
                 field.request_focus();
                 self.auto_focus = false;
             }
-            let entries = visit.results(&self.query, config, shell);
+            let entries = visit.results(&self.query, config, shell, self.forge_palette);
             if entries.is_empty() {
                 self.highlighted = None;
                 caption(
@@ -1441,6 +1491,11 @@ impl Commands {
                             PaletteTarget::Command(_) => Icon::Arrow,
                         };
                         let guard = match key {
+                            PaletteTarget::Command("thread.copyReference")
+                                if self.forge_palette =>
+                            {
+                                Some(&mut self.copy_pr)
+                            }
                             PaletteTarget::Command("thread.stop") => Some(&mut self.stop),
                             PaletteTarget::Command("thread.settle") => Some(&mut self.settle),
                             PaletteTarget::Command("thread.pin") => Some(&mut self.pin),

@@ -3,7 +3,7 @@
 use super::*;
 use egui::{Event, Id, PointerButton, Response};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Guard {
     shown: Option<(u64, Id)>,
     menu: Option<(u64, Id)>,
@@ -14,6 +14,20 @@ pub(super) struct Guard {
 // NativeHost owns this in-process Workspace. The capability and local
 // watches are freshness checks, not grants for a remote session.
 pub(super) fn scope(app: &App, ctx: &Context, palette: bool) -> Option<Id> {
+    if egui::Popup::is_any_open(ctx) {
+        return None;
+    }
+    shared_scope(app, ctx, palette)
+}
+
+pub(super) fn title_scope(app: &App, ctx: &Context, popup: Id) -> Option<Id> {
+    if app.commands.palette || !egui::Popup::is_id_open(ctx, popup) {
+        return None;
+    }
+    shared_scope(app, ctx, false)
+}
+
+fn shared_scope(app: &App, ctx: &Context, palette: bool) -> Option<Id> {
     let clock = app.jobs.provider_clock();
     if !app.jobs.provider_catalog_ready(clock)
         || app.pending_sync
@@ -37,7 +51,6 @@ pub(super) fn scope(app: &App, ctx: &Context, palette: bool) -> Option<Id> {
         || app.sending.is_some()
         || app.voice.busy()
         || !ctx.input(|i| i.focused)
-        || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| {
             m.top_modal_layer()
                 .is_some_and(|l| !palette || l.id != Id::new("command-palette"))
@@ -205,6 +218,26 @@ impl Guard {
     }
 
     pub(super) fn palette_pick(&mut self, r: &Response, picked: bool) -> bool {
+        self.pick(r, picked, gesture(&r.ctx))
+    }
+
+    pub(super) fn title_pick(&mut self, r: &Response, picked: bool) -> bool {
+        // egui-winit may emit both events for a single Space keypress.
+        // This exception applies to the focused menu button, never a text field.
+        let paired_space = r.has_focus() && r.ctx.input(|i| {
+            !i.pointer.any_down() && matches!(i.raw.events.as_slice(),
+                [Event::Key { key: Key::Space, pressed:true, repeat:false, modifiers, .. }, Event::Text(s)]
+                if *modifiers == Modifiers::NONE && s == " ")
+        });
+        let input = if paired_space {
+            Gesture::Key(Key::Space, Modifiers::NONE)
+        } else {
+            gesture(&r.ctx)
+        };
+        self.pick(r, picked, input)
+    }
+
+    fn pick(&mut self, r: &Response, picked: bool, input: Gesture) -> bool {
         let pass = r.ctx.cumulative_pass_nr();
         let held = self
             .pressed
@@ -213,7 +246,7 @@ impl Guard {
         let Some((_, id)) = self.menu.filter(|(opening, _)| *opening < pass) else {
             return false;
         };
-        let valid = match gesture(&r.ctx) {
+        let valid = match input {
             Gesture::Press | Gesture::Quiet if r.is_pointer_button_down_on() => {
                 if held || r.ctx.input(|i| i.pointer.primary_pressed()) {
                     self.pressed = Some(pass);

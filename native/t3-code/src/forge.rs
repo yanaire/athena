@@ -15,6 +15,7 @@ use banner::Banner;
 mod banner;
 mod question;
 use question::Question;
+mod copy_candidate;
 mod diff;
 mod drafts;
 mod inbox;
@@ -73,6 +74,7 @@ pub enum Task {
 pub struct Forge {
     pub page: Page,
     epoch: u64,
+    copy_read: Option<copy_candidate::Read>,
     project: String,
     query: String,
     state: String,
@@ -110,6 +112,7 @@ impl Forge {
     }
     fn clear_detail(&mut self) {
         self.cache_draft();
+        self.copy_read = None;
         self.detail = Value::Null;
         self.reference = Value::Null;
         self.linked = Value::Null;
@@ -190,6 +193,7 @@ impl App {
     fn fetch(&mut self, task: Task, method: &'static str, input: Value) {
         self.jobs
             .submit(Job::Forge(task), self.forge.epoch, method, input);
+        self.note_pr_fetch(task);
     }
     fn fetching(&self, task: Task) -> bool {
         self.jobs.busy(Job::Forge(task))
@@ -302,6 +306,7 @@ impl App {
             }
             return;
         }
+        copy_candidate::Read::observe(&mut self.forge.copy_read, task, result.is_ok());
         let value = match result {
             Ok(v) => v,
             Err(e) => {

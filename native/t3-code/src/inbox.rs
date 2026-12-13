@@ -18,6 +18,7 @@ use t3_server::awareness::{self, Phase};
 mod activity;
 mod card;
 pub(crate) mod chrome;
+mod menu;
 pub(crate) mod navigation;
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -45,6 +46,7 @@ fn views() -> [(View, &'static str); 7] {
 #[derive(Default)]
 pub struct Inbox {
     view: View,
+    menu: menu::Guard,
     navigation: Option<navigation::Frame>,
     filter: String,
     // The archive is a local title filter, never a search or visit payload.
@@ -99,6 +101,7 @@ impl Inbox {
     }
 
     pub fn switched(&mut self) {
+        self.menu = menu::Guard::default();
         self.visit = None;
         self.suppressed = None;
     }
@@ -426,6 +429,7 @@ fn row_release_is_valid(r: &egui::Response) -> bool {
 
 impl App {
     pub(crate) fn inbox_tick(&mut self, ctx: &Context) {
+        self.prepare_inbox_menu();
         if !self.archived || self.hidden {
             self.inbox.clear_archive_search(ctx);
         }
@@ -511,6 +515,9 @@ impl App {
         if !row_release_is_valid(&r) {
             return;
         }
+        if r.secondary_clicked() {
+            self.open_inbox_menu(ui.ctx(), t);
+        }
         r.context_menu(|ui| self.inbox_menu(ui, t, true));
         if r.clicked() {
             self.switch(s(t, "projectId").into(), tid.into());
@@ -529,18 +536,25 @@ impl App {
         }
         ui.set_min_width(158.);
         let running = t["activeRunId"].is_string();
+        let choices = if context {
+            self.menu_actions(ui.ctx(), t)
+        } else {
+            None
+        }
+        .unwrap_or_default();
         let mut action = None;
         if t["archivedAt"].is_null() {
             if context {
                 let pinned = t["pinnedAt"].is_string();
-                if ui
-                    .button(if pinned {
+                if choices.clicked(
+                    ui,
+                    choices.pin,
+                    if pinned {
                         tr("Unpin thread", "고정 해제")
                     } else {
                         tr("Pin thread", "대화 고정")
-                    })
-                    .clicked()
-                {
+                    },
+                ) {
                     action = Some(json!({"type":if pinned{"thread.unpin"}else{"thread.pin"}}));
                 }
             }
@@ -623,17 +637,15 @@ impl App {
                 ui.ctx().copy_text(tid.into());
                 ui.close();
             }
-            if ui
-                .add_enabled(
-                    !running,
-                    egui::Button::new(if t["archivedAt"].is_null() {
-                        tr("Archive thread", "보관함으로 이동")
-                    } else {
-                        tr("Unarchive thread", "보관함에서 꺼내기")
-                    }),
-                )
-                .clicked()
-            {
+            if choices.clicked(
+                ui,
+                choices.archive,
+                if t["archivedAt"].is_null() {
+                    tr("Archive thread", "보관함으로 이동")
+                } else {
+                    tr("Unarchive thread", "보관함에서 꺼내기")
+                },
+            ) {
                 action = Some(
                     json!({"type":if t["archivedAt"].is_null(){"thread.archive"}else{"thread.unarchive"}}),
                 );

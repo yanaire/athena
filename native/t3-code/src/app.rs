@@ -795,7 +795,7 @@ impl App {
                     self.tools.review.default_worktree();
                 }
             }
-            Job::Search => self.results = data,
+            Job::Search => self.receive_inbox_search(reply.serial, data),
             Job::Attachment => self.draft.attachments.push(data),
             Job::Guest => self.received_invite(&data),
             Job::ExportAttachment => {}
@@ -1086,34 +1086,8 @@ impl App {
                         ),
                     );
                 }
-                let pinned = self.detail["thread"]["pinnedAt"].is_string();
-                if ui
-                    .button(if pinned {
-                        crate::locale::tr("Unpin thread", "고정 해제")
-                    } else {
-                        crate::locale::tr("Pin thread", "대화 고정")
-                    })
-                    .clicked()
-                {
-                    self.command(
-                        Job::Mutate,
-                        json!({"type":if pinned{"thread.unpin"}else{"thread.pin"}}),
-                    );
-                    ui.close();
-                }
-                let archived = self.detail["thread"]["archivedAt"].is_string();
-                if ui
-                    .button(if archived {
-                        crate::locale::tr("Unarchive thread", "보관함에서 꺼내기")
-                    } else {
-                        crate::locale::tr("Archive thread", "보관함으로 이동")
-                    })
-                    .clicked()
-                {
-                    self.command(
-                        Job::Mutate,
-                        json!({"type":if archived{"thread.unarchive"}else{"thread.archive"}}),
-                    );
+                if let Some(action) = self.title_thread_action(ui, &bar.title) {
+                    self.command(Job::Mutate, json!({"type":action}));
                     ui.close();
                 }
             });

@@ -183,9 +183,40 @@ fn line(ui: &Ui, a: Pos2, b: Pos2) {
     ui.painter().line_segment([a, b], Stroke::new(1_f32, color));
 }
 
-fn label(ui: &Ui, rect: Rect, value: &str, size: f32, color: Color32) -> f32 {
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(value.into(), FontId::proportional(size), color);
+// Keep layout and hit boxes unchanged. The named Latin face
+// inherits the app's proportional fallbacks, including its Korean fonts.
+// Never elide a previously complete title just to change its typeface.
+fn popup_font(ui: &Ui, value: &str, size: f32, width: f32) -> Option<FontId> {
+    let style = ui.style();
+    if style.override_font_id.is_some()
+        || style.override_text_style.is_some()
+        || egui::FontSelection::Default.resolve(style) != FontId::proportional(14.)
+        || width <= 0.
+    {
+        return None;
+    }
+    let font = crate::theme::heading::font(ui.painter(), size, false);
+    if !matches!(font.family, egui::FontFamily::Name(_))
+        || !ui.fonts(|fonts| {
+            let families = &fonts.definitions().families;
+            families
+                .get(&font.family)
+                .zip(families.get(&egui::FontFamily::Proportional))
+                .is_some_and(|(named, plain)| named.get(1..) == Some(plain.as_slice()))
+        })
+    {
+        return None;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(value.into(), font.clone(), muted());
+    job.wrap.max_width = width;
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
+    (!galley.elided && galley.size().x <= width).then_some(font)
+}
+
+fn label(ui: &Ui, rect: Rect, value: &str, font: FontId, color: Color32) -> f32 {
+    let mut job = egui::text::LayoutJob::simple_singleline(value.into(), font, color);
     job.wrap.max_width = rect.width().max(1.);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -215,12 +246,12 @@ fn note(ui: &mut Ui, rect: Rect, value: &str, size: f32, right: bool) {
         egui::Layout::left_to_right(egui::Align::Center)
     };
     area.with_layout(layout, |ui| {
-        ui.add(
-            egui::Label::new(RichText::new(value).size(size).color(muted()))
-                .truncate()
-                .selectable(false),
-        )
-        .on_hover_text(value);
+        let mut text = RichText::new(value).size(size).color(muted());
+        if let Some(font) = popup_font(ui, value, size, rect.width()) {
+            text = text.font(font);
+        }
+        ui.add(egui::Label::new(text).truncate().selectable(false))
+            .on_hover_text(value);
     });
 }
 
@@ -411,7 +442,7 @@ pub(super) fn trigger(
             .with_clip_rect(bounds.intersect(ui.clip_rect()))
             .galley(at.min + vec2(0., 1.), t, text_color());
     } else {
-        label(ui, bounds, text, 14., text_color());
+        label(ui, bounds, text, FontId::proportional(14.), text_color());
     }
     r.on_hover_text(full).on_disabled_hover_text(tr(
         "Checking the model catalog.",
@@ -553,13 +584,10 @@ pub(super) fn model(
         let mut caption = r;
         caption.min.x += 32.;
         caption.max.x = pick.right() - if active { 24. } else { 2. };
-        let end = label(
-            ui,
-            caption,
-            if qualified { &title } else { &item.name },
-            14.,
-            ink(),
-        );
+        let value = if qualified { &title } else { &item.name };
+        let font = popup_font(ui, value, 14., caption.width())
+            .unwrap_or_else(|| FontId::proportional(14.));
+        let end = label(ui, caption, value, font, ink());
         if active {
             let p = pos2(end + 15., r.center().y);
             ui.painter().add(egui::Shape::line(
@@ -614,6 +642,11 @@ impl Search {
             .line_segment([c + vec2(3.5, 3.5), c + vec2(6.5, 6.5)], pen);
         let mut field_rect = header;
         field_rect.min.x += 20.;
+        let hint = tr("Search models...", "모델 검색...");
+        let mut placeholder = RichText::new(hint).color(muted());
+        if let Some(font) = popup_font(ui, hint, 14., field_rect.width()) {
+            placeholder = placeholder.font(font);
+        }
         let field = pane(ui, "input", field_rect)
             .add_sized(
                 field_rect.size(),
@@ -625,9 +658,7 @@ impl Search {
                     .margin(egui::Margin::ZERO)
                     .return_key(None)
                     .desired_width(f32::INFINITY)
-                    .hint_text(
-                        RichText::new(tr("Search models...", "모델 검색...")).color(muted()),
-                    ),
+                    .hint_text(placeholder),
             )
             .on_hover_text(tr(
                 "Search all providers and models",
@@ -655,3 +686,6 @@ impl Search {
         (list, field)
     }
 }
+
+#[cfg(test)]
+mod typography;
